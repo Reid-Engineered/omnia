@@ -10,6 +10,30 @@ use crate::schema::{ParamKind, ParamLiteral, PartToml, PinRole, PrimitiveKind, S
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentHash(pub [u8; 32]);
 
+impl ContentHash {
+    /// Parses a 64-character lowercase hexadecimal `PK5` SHA-256 digest.
+    pub fn from_hex(hex: &str) -> Option<Self> {
+        let bytes = hex.as_bytes();
+        if bytes.len() != 64 {
+            return None;
+        }
+        let nibble = |b: u8| -> Option<u8> {
+            match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                _ => None,
+            }
+        };
+        let (pairs, remainder) = bytes.as_chunks::<2>();
+        debug_assert!(remainder.is_empty());
+        let mut out = [0u8; 32];
+        for (slot, &[hi, lo]) in out.iter_mut().zip(pairs) {
+            *slot = (nibble(hi)? << 4) | nibble(lo)?;
+        }
+        Some(Self(out))
+    }
+}
+
 impl fmt::Display for ContentHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for byte in self.0 {

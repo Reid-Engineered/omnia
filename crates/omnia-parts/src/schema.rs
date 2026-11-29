@@ -21,6 +21,7 @@ const MAX_TAGS: usize = 64;
 const MAX_TAG_BYTES: usize = 32;
 const MAX_PINS: usize = 256;
 const MAX_SPICE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_MANIFEST_HASHES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PartIdSlug(Arc<str>);
@@ -104,7 +105,7 @@ impl std::error::Error for SchemaError {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestToml {
     pub schema: i64,
@@ -114,6 +115,10 @@ pub struct ManifestToml {
     #[serde(default)]
     pub description: String,
     pub license: Option<String>,
+    /// Optional declared `PK5` SHA-256 hex digests keyed by part id (`PD9`).
+    /// Treated as unverified claims until first `Catalog::resolve`.
+    #[serde(default)]
+    pub hashes: BTreeMap<PartIdSlug, String>,
 }
 
 impl ManifestToml {
@@ -131,6 +136,20 @@ impl ManifestToml {
             MAX_DESCRIPTION_BYTES,
             "bytes",
         )?;
+        check_cap(
+            "hashes",
+            manifest.hashes.len(),
+            MAX_MANIFEST_HASHES,
+            "entries",
+        )?;
+        for (id, digest) in &manifest.hashes {
+            if crate::hash::ContentHash::from_hex(digest).is_none() {
+                return Err(invalid(
+                    format!("hashes.{id}"),
+                    "expected 64 lowercase hexadecimal characters",
+                ));
+            }
+        }
         Ok(manifest)
     }
 }

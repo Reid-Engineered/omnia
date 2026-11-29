@@ -15,6 +15,7 @@ headless = ["scene-counts", "gpui/test-support"]
 
 [dependencies]
 omnia-doc = { path = "../omnia-doc" }
+omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
 # profiler: Window::frame_duration_snapshot (G13).
 gpui = { workspace = true, features = ["profiler"] }
@@ -68,4 +69,8 @@ harness = false
 
 [[bench]]
 name = "fork"
+harness = false
+
+[[bench]]
+name = "parts"
 harness = false
