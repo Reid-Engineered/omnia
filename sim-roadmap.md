@@ -153,7 +153,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ### S1.1 v1 analog symbol set and symbol class · done
 - Lane: assets · Depends: S0.2, parts P2.3 (`XD1`, `XD7`), parts P1.4 (`pins.toml` order, `XD5`), parts P2.4 (shared placement helper, `XD3`) · Read: `sim-plan.md` SD3, SD10, XD3, XD5; `parts-plan.md` PK6, PK11, PK12, PD1, PD5, PD7, PD11; `crates/omnia-symbols/{pins.toml,src/lib.rs}`, `xtask/src/symbols.rs`
-- Owns: `crates/omnia-symbols/` (`pins.toml`, `svg/`, regenerated `src/generated.rs`, symbol class in `src/lib.rs`, `tests/symbols.rs`), `xtask/src/symbols.rs` (explicit contiguous `id`, `class`, and optional `svg` path so every existing `SymbolId` stays unchanged), `xtask/src/parts.rs` (1-parameter rustfmt parity in `render_rust`), `crates/omnia-app/src/parts/picker.rs` (`SYMBOL_CATALOG` rows and completeness test for new symbols), `crates/omnia-parts/src/{catalog.rs,embed.rs}` (built-in count/default/S1.1 assertions and `SD10` rail display-name placement keeping `dc` separate); new `library/parts/**` and `library/models/**` files for the extra `SD3` definitions (rail definitions included), the regenerated `crates/omnia-parts/src/generated.rs`, and their `THIRD_PARTY.md` rows. No `omnia-doc` file and no document schema work (`XD1`).
+- Owns: `crates/omnia-symbols/` (`pins.toml`, `svg/`, regenerated `src/generated.rs`, symbol class in `src/lib.rs`, `tests/symbols.rs`), `xtask/src/symbols.rs` (explicit contiguous `id`, `class`, and optional `svg` path so every existing `SymbolId` stays unchanged), `xtask/src/parts.rs` (1-parameter rustfmt parity in `render_rust`), `crates/omnia-app/src/parts/picker.rs` (`SYMBOL_CATALOG` rows and completeness test for new symbols), `crates/omnia-parts/src/{catalog.rs,embed.rs}` (built-in count/default/S1.1 assertions and `SD10` rail display-name placement keeping `dc` separate); new `library/parts/**` and `library/models/**` files for the extra `SD3` definitions (rail definitions included) plus `[params.period]` `min = "1p"` on `library/parts/sources/{vsource-ac,vsource-dc}.toml`, the regenerated `crates/omnia-parts/src/generated.rs`, and their `THIRD_PARTY.md` rows. No `omnia-doc` file and no document schema work (`XD1`).
 - Do: add the symbol class (`SymbolClass`: `Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), a per-symbol type kept separate from parts `PD5` per-pin roles (`XD5`); compile the v1 analog symbols that parts `P1.4` did not add from `vendor/electronic-symbols/` (inductor, remaining independent DC/AC/pulse sources, VCVS/VCCS dependent sources, NPN & PNP BJT, NMOS & PMOS MOSFET, supply rail tags), appending them so every existing `SymbolId` stays unchanged; contribute their part definitions to the shared `library/` under generic ids and `PK11` licences (`XD3`, no second deck tree): BJT and MOSFET `.model`s, inductor and source primitives, op-amp macromodels built only from `R`/`C`/`E`/`G`/`D` and using parts `PD5`'s `SupplyDecl` (`SD3`), and `rail` definitions (`dc` parameter, no `primary_param`, class `PowerRail`, `SD10`).
 - Done when: every existing `SymbolId` is unchanged and all 12 goldens match with 0 differing pixels; every compiled symbol has a class; placing a generic op-amp with `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`) embeds its `[symbol] default = true` definition with the `SQ8` binding, and reading its `SupplyDecl` verifies the ordered `+15 V`/`−15 V` fallback (`XD3`); `INV12` and `cargo xtask parts --check` pass.
 
@@ -526,10 +526,12 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        explicit printable rail names via `place_symbol`/`place_command_with_value`
                        while keeping `dc` as a separate typed parameter (`SD10`), verified by
                        `s1_1_sd10_rail_placement_sets_distinct_preset_or_explicit_names_keeping_dc_separate`;
-                       (3) P2 — changed `[params.period]` `min` from `"0"` to `"1p"` in
-                       `library/parts/sources/{vsource-pulse,isource-dc}.toml`, added
-                       `s1_1_pulse_sources_refuse_zero_period`, and recorded the defensive
-                       `period <= 0` diagnostic for previously embedded sources in `S1.2`.
+                       (3) P2 — changed `[params.period]` `min` from `"0"` to `"1p"` across all
+                       four pulse-capable source definitions
+                       (`library/parts/sources/{vsource-pulse,isource-dc,vsource-ac,vsource-dc}.toml`),
+                       added `s1_1_pulse_sources_refuse_zero_period` covering all four, and
+                       recorded the defensive `period <= 0` diagnostic for previously embedded
+                       sources in `S1.2`.
                        Re-ran `cargo xtask parts --check`, `cargo fmt --all --check`, workspace
                        and `omnia-bench` clippy, `cargo test -p omnia-parts -p omnia-symbols -p xtask`,
                        `cargo deny check`, and Rule-1 scan locally.
