@@ -2,13 +2,16 @@
 # W3.7 Milestone W3 wiring budget gate (WB6 + T2.7 table) on Orion, started by the owner at the desk.
 #
 # One command, from a clean checkout of this repository on Orion, in a terminal in the local
-# Wayland session:
+# Wayland session (defaults to `OWNER_RUN_REF=origin/main` after merge; set
+# `OWNER_RUN_REF=origin/<branch>` for an owner-approved pre-merge branch run):
 #
 #     bash docs/measurements/W3.7/owner-run.sh --check   # preflight only; changes nothing
 #     bash docs/measurements/W3.7/owner-run.sh           # the campaign (WB6 + T2.7, ~40-45 min)
+#     OWNER_RUN_REF=origin/task/W3.7-gate-m3 bash docs/measurements/W3.7/owner-run.sh
 #
 # Remote start (requires fresh owner approval for W3.7, after confirming the lid is open, the
-# panel on and unlocked, AC connected and nobody using the laptop):
+# panel on and unlocked, AC connected and nobody using the laptop; pass
+# `-E OWNER_RUN_REF=origin/<branch>` for an owner-approved branch run):
 #
 #     umask 077; cat > /run/user/$UID/w37-pw
 #     systemd-run --user --collect --unit=omnia-w37-owner \
@@ -35,7 +38,7 @@ main() {
             *) echo "usage: owner-run.sh [--check] [--remote]" >&2; return 2 ;;
         esac
     done
-    if ((remote)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
+    if ((remote && !check)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
         trap 'rm -f -- "$OWNER_RUN_PASSFILE"' EXIT
     fi
 
@@ -60,7 +63,7 @@ main() {
     if ((mains == 0)); then blockers+=("AC power is not connected"); fi
     busy=$(busy_processes)
     if [[ -n $busy ]]; then
-        blockers+=("close these first (T3 Code, coding agents, builds):"$'\n'"$busy")
+        blockers+=("close these first (coding agents, builds):"$'\n'"$busy")
     fi
     if [[ -n $(git -C "$root" status --porcelain) ]]; then
         blockers+=("the checkout at $root is not clean (untracked files count too)")

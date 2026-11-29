@@ -4,7 +4,10 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -512,6 +515,27 @@ class GateTest(unittest.TestCase):
                     write_campaign(Path(tmp), {("s100", "dense-drag-segment"): override})
                     with self.assertRaisesRegex(ValueError, pattern):
                         gate.summarize(Path(tmp))
+
+    def test_owner_run_remote_check_preserves_passfile(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available")
+        script = Path(__file__).resolve().parent / "owner-run.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            passfile = Path(tmp) / "w37-pw"
+            passfile.write_text("dummy-secret\n", encoding="utf-8")
+            env = {**os.environ, "OWNER_RUN_PASSFILE": str(passfile)}
+            subprocess.run(
+                [bash, str(script), "--remote", "--check"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertTrue(
+                passfile.exists(),
+                "owner-run.sh --remote --check must not delete OWNER_RUN_PASSFILE",
+            )
+            self.assertEqual(passfile.read_text(encoding="utf-8"), "dummy-secret\n")
 
 
 if __name__ == "__main__":
