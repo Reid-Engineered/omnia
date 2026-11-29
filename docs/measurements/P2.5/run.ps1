@@ -137,27 +137,27 @@ try {
         Set-Content -Encoding UTF8 (Join-Path $results "conditions-before-$Label.txt")
     $conditionsBeforeWritten = $true
 
-    # Precompute and persist the fixed rotating schedule before the first timed run.
-    $schedule = @()
-    $plannedLines = @("# rep slot case")
-    for ($rep = 1; $rep -le $Reps; $rep++) {
-        $offset = ($rep - 1) % $Cases.Count
-        for ($slot = 0; $slot -lt $Cases.Count; $slot++) {
-            $caseName = $Cases[($offset + $slot) % $Cases.Count]
-            $schedule += [pscustomobject]@{
-                Rep = $rep
-                Slot = $slot + 1
-                Case = $caseName
-            }
-            $plannedLines += ("{0:D2} {1} {2}" -f $rep, ($slot + 1), $caseName)
-        }
-    }
-    $plannedLines | Set-Content -Encoding UTF8 (Join-Path $results "planned-order-$Label.txt")
-
-    $orderPath = Join-Path $results "order-$Label.txt"
-    "# rep slot case timestamp" | Set-Content -Encoding UTF8 -LiteralPath $orderPath
-
     try {
+        # Precompute and persist the fixed rotating schedule before the first timed run.
+        $schedule = @()
+        $plannedLines = @("# rep slot case")
+        for ($rep = 1; $rep -le $Reps; $rep++) {
+            $offset = ($rep - 1) % $Cases.Count
+            for ($slot = 0; $slot -lt $Cases.Count; $slot++) {
+                $caseName = $Cases[($offset + $slot) % $Cases.Count]
+                $schedule += [pscustomobject]@{
+                    Rep = $rep
+                    Slot = $slot + 1
+                    Case = $caseName
+                }
+                $plannedLines += ("{0:D2} {1} {2}" -f $rep, ($slot + 1), $caseName)
+            }
+        }
+        $plannedLines | Set-Content -Encoding UTF8 (Join-Path $results "planned-order-$Label.txt")
+
+        $orderPath = Join-Path $results "order-$Label.txt"
+        "# rep slot case timestamp" | Set-Content -Encoding UTF8 -LiteralPath $orderPath
+
         $env:CRITERION_HOME = $critDir
         foreach ($item in $schedule) {
             $tag = ("rep{0:D2}-{1}" -f $item.Rep, $item.Case)
@@ -330,14 +330,35 @@ try {
                 }
             }
             $reason = if ($failureMessage) { $failureMessage } else { "campaign aborted before completion" }
+            $summaryJsonPath = Join-Path $results "summary-$Label.json"
+            $summaryTxtPath = Join-Path $results "summary-$Label.txt"
+            Remove-Item -LiteralPath $summaryJsonPath -Force -ErrorAction SilentlyContinue
+            try {
+                [ordered]@{
+                    task = "P2.5"
+                    status = "incomplete"
+                    reason = $reason
+                    label = $Label
+                    reference_machine = $false
+                    git_head = $headBefore
+                    binary_sha256 = $binHashBefore
+                } | ConvertTo-Json -Depth 4 |
+                    Set-Content -Encoding UTF8 -LiteralPath $summaryJsonPath
+            } catch {
+                # Keep stale complete JSON removed even if writing the incomplete JSON fails.
+            }
+            try {
+                @(
+                    "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
+                    "status: incomplete",
+                    "reason: $reason",
+                    "git_head: $headBefore",
+                    "binary_sha256: $binHashBefore"
+                ) | Set-Content -Encoding UTF8 -LiteralPath $summaryTxtPath
+            } catch {
+                Remove-Item -LiteralPath $summaryTxtPath -Force -ErrorAction SilentlyContinue
+            }
             Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value ("incomplete: " + $reason)
-            @(
-                "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
-                "status: incomplete",
-                "reason: $reason",
-                "git_head: $headBefore",
-                "binary_sha256: $binHashBefore"
-            ) | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
         }
     }
 } finally {
