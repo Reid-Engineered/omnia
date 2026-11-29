@@ -1,7 +1,15 @@
 //! Deterministic test sheets. SplitMix64 is specified here so seeds survive dependency updates.
 
-use omnia_doc::{Doc, Label, Orient, PIN_LATTICE_NM, Part, Pt, SymbolId, Wire};
+use omnia_doc::{
+    Command, Doc, EmbeddedPartDef, Label, Orient, PIN_LATTICE_NM, Params, Part, PlaceDef, Pt,
+    SymbolId, Wire, part_def::validate,
+};
+use omnia_parts::{Catalog, PartQuery};
 use omnia_symbols::SymbolLibrary;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Fixed list of the six original built-in symbols in their original `SymbolId` order (`PD11`).
 ///
@@ -17,20 +25,25 @@ const STRESS_SYMBOLS: [SymbolId; 6] = [
     SymbolId(5),
 ];
 
+/// Number of unique embedded definitions placed on [`StressSheet::Embedded10k`] (`PB4`, `P2.5`).
+pub const EMBEDDED_10K_DEF_COUNT: usize = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StressSheet {
     Parts100,
     Parts1k,
     Parts10k,
+    Embedded10k,
     DenseWiring,
     TextHeavy,
 }
 
 impl StressSheet {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Parts100,
         Self::Parts1k,
         Self::Parts10k,
+        Self::Embedded10k,
         Self::DenseWiring,
         Self::TextHeavy,
     ];
@@ -40,10 +53,20 @@ impl StressSheet {
         match self {
             Self::Parts100 => (100, 200),
             Self::Parts1k | Self::TextHeavy => (1_000, 2_000),
-            Self::Parts10k => (10_000, 20_000),
+            Self::Parts10k | Self::Embedded10k => (10_000, 20_000),
             Self::DenseWiring => (1_000, 12_000),
         }
     }
+}
+
+/// The `Embedded10k` fixture and its matching unmodelled baseline (`PB4`, `PB5`, `P2.5`).
+///
+/// Both sheets carry the same parts, designators, value text, wires, labels and revision, and
+/// both have empty undo history (obtained via a `save`/`load` round trip so measurements
+/// represent an opened sheet).
+pub struct Embedded10kPair {
+    pub embedded: Doc,
+    pub unmodelled: Doc,
 }
 
 struct SplitMix64(u64);
@@ -61,7 +84,12 @@ impl SplitMix64 {
 /// eight orientations.
 /// Each part's first pin is shared by its outgoing wires, providing real junction work.
 /// `TextHeavy` has exactly 12,000 designator/value characters (six per field).
+/// `Embedded10k` embeds 50 distinct built-in-derived definitions across the 10,000 parts of
+/// `Parts10k` (`PB4`, `PB5`, `PD11`, `P2.5`).
 pub fn generate(sheet: StressSheet, seed: u64) -> Doc {
+    if sheet == StressSheet::Embedded10k {
+        return build_embedded_10k(seed, false).0;
+    }
     let symbols = SymbolLibrary::builtin();
     let defs: Vec<_> = STRESS_SYMBOLS.iter().map(|&id| symbols.get(id)).collect();
     let (count, wire_count) = sheet.counts();
@@ -125,11 +153,232 @@ pub fn generate(sheet: StressSheet, seed: u64) -> Doc {
         .expect("generator geometry fits K1 and INV1")
 }
 
+fn primary_default_value(def: &EmbeddedPartDef) -> Arc<str> {
+    match def
+        .primary_param
+        .as_deref()
+        .and_then(|name| def.param(name))
+    {
+        Some(spec) => Arc::from(spec.default.display_text().as_ref()),
+        None => Arc::from(""),
+    }
+}
+
+fn round_trip_clear_history(doc: &Doc) -> Doc {
+    let mut bytes = Vec::new();
+    doc.save(&mut bytes)
+        .expect("generated embedded fixture saves");
+    Doc::load(bytes.as_slice()).expect("generated embedded fixture reloads")
+}
+
+/// Builds the deterministic `Embedded10k` workload (`PB4`, `PB5`, `P2.5`) through public APIs
+/// only, and optionally its matching unmodelled baseline.
+fn build_embedded_10k(seed: u64, with_baseline: bool) -> (Doc, Option<Doc>) {
+    let base_doc = generate(StressSheet::Parts10k, seed);
+    let occurring: BTreeSet<SymbolId> = base_doc.parts().map(|(_, p)| p.symbol).collect();
+
+    // (1) Built-in catalog definitions whose symbol occurs in `Parts10k`, in `source_id` order.
+    let catalog = Catalog::builtin();
+    let mut base_defs: Vec<(String, Arc<str>, Arc<EmbeddedPartDef>)> = Vec::new();
+    for summary in catalog.search(&PartQuery::default()) {
+        if summary.symbol.is_some_and(|s| occurring.contains(&s)) {
+            let embedded = catalog
+                .to_embedded(&summary.source_id)
+                .expect("built-in catalog entry embeds");
+            base_defs.push((
+                summary.id.as_str().to_owned(),
+                Arc::clone(&summary.source_id),
+                embedded,
+            ));
+        }
+    }
+    base_defs.sort_by(|a, b| a.1.cmp(&b.1));
+    assert!(
+        !base_defs.is_empty(),
+        "built-in catalog must cover symbols occurring in Parts10k"
+    );
+
+    // (2) 50 distinct validated variants V[0..50].
+    let mut variants: Vec<Arc<EmbeddedPartDef>> = Vec::with_capacity(EMBEDDED_10K_DEF_COUNT);
+    for i in 0..EMBEDDED_10K_DEF_COUNT {
+        let (base_id, _, base_embedded) = &base_defs[i % base_defs.len()];
+        let mut variant = (**base_embedded).clone();
+        variant.source_id = Arc::from(format!("bench:{base_id}-{i:02}"));
+        variant.description = Arc::from(format!("{} #{i:02}", variant.description));
+        variant.content_hash = None;
+        validate(&variant).expect("generated benchmark variant passes PD10 validate");
+        variants.push(Arc::new(variant));
+    }
+
+    struct VariantSlot {
+        def: Arc<EmbeddedPartDef>,
+        value: Arc<str>,
+    }
+
+    let mut by_symbol: BTreeMap<SymbolId, Vec<VariantSlot>> = BTreeMap::new();
+    for variant in &variants {
+        let value = primary_default_value(variant);
+        by_symbol
+            .entry(variant.symbol)
+            .or_default()
+            .push(VariantSlot {
+                def: Arc::clone(variant),
+                value,
+            });
+    }
+
+    // (3) Seed wires and labels from `base_doc` via public `Doc::from_items` so all 20,000
+    // generated wire segments survive verbatim alongside `Parts10k`, then walk `base_doc`'s parts
+    // in id order and apply `PlacePart { def: Embed(V[j]) }` (round-robin per symbol).
+    let wires: Vec<Wire> = base_doc.wires().map(|(_, &w)| w).collect();
+    let labels: Vec<Label> = base_doc.labels().map(|(_, l)| l.clone()).collect();
+    let mut embedded_doc = Doc::from_items(
+        std::iter::empty(),
+        wires.iter().copied(),
+        labels.iter().cloned(),
+    )
+    .expect("Parts10k wires and labels fit K1");
+    let mut unmodelled_doc = with_baseline.then(|| {
+        Doc::from_items(std::iter::empty(), wires, labels)
+            .expect("Parts10k wires and labels fit K1")
+    });
+    let mut next_for_symbol: BTreeMap<SymbolId, usize> = BTreeMap::new();
+
+    for (_, part) in base_doc.parts() {
+        let list = by_symbol
+            .get(&part.symbol)
+            .expect("every Parts10k symbol has at least one built-in variant");
+        let cursor = next_for_symbol.entry(part.symbol).or_insert(0);
+        let slot = &list[*cursor % list.len()];
+        *cursor += 1;
+
+        let placed = Part {
+            symbol: part.symbol,
+            at: part.at,
+            orient: part.orient,
+            designator: Arc::clone(&part.designator),
+            value: Arc::clone(&slot.value),
+        };
+        embedded_doc
+            .apply(Command::PlacePart {
+                part: placed.clone(),
+                local_pins: slot.def.local_pins.clone(),
+                local_bounds: slot.def.local_bounds,
+                def: PlaceDef::Embed(Arc::clone(&slot.def)),
+                params: Params::new(),
+            })
+            .expect("embedded PlacePart succeeds");
+
+        if let Some(baseline) = unmodelled_doc.as_mut() {
+            baseline
+                .apply(Command::PlacePart {
+                    part: placed,
+                    local_pins: slot.def.local_pins.clone(),
+                    local_bounds: slot.def.local_bounds,
+                    def: PlaceDef::Unmodelled,
+                    params: Params::new(),
+                })
+                .expect("unmodelled baseline PlacePart succeeds");
+        }
+    }
+
+    assert_eq!(
+        embedded_doc.part_defs().count(),
+        EMBEDDED_10K_DEF_COUNT,
+        "Embedded10k fixture must embed exactly {EMBEDDED_10K_DEF_COUNT} unique definitions"
+    );
+
+    let embedded = round_trip_clear_history(&embedded_doc);
+    assert_eq!(embedded.part_defs().count(), EMBEDDED_10K_DEF_COUNT);
+    let baseline = unmodelled_doc.as_ref().map(round_trip_clear_history);
+    (embedded, baseline)
+}
+
+/// Generates the `Embedded10k` workload together with its matching unmodelled baseline (`PB4`,
+/// `PB5`, `P2.5`). Both documents have empty undo history so benchmarks measure an opened sheet.
+pub fn generate_embedded_10k_pair(seed: u64) -> Embedded10kPair {
+    let (embedded, unmodelled) = build_embedded_10k(seed, true);
+    Embedded10kPair {
+        embedded,
+        unmodelled: unmodelled.expect("baseline requested"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use omnia_doc::{PartId, Rect, SHEET_LIMIT_NM, WireId};
     use std::{collections::HashMap, time::Instant};
+
+    #[test]
+    fn embedded_10k_fixture_invariants_and_byte_identity() {
+        use omnia_doc::EmbeddedSimBinding;
+
+        let pair_a = generate_embedded_10k_pair(crate::scene::STRESS_SEED);
+        let pair_b = generate_embedded_10k_pair(crate::scene::STRESS_SEED);
+
+        assert_eq!(pair_a.embedded.parts().count(), 10_000);
+        assert_eq!(pair_a.embedded.wires().count(), 20_000);
+        assert_eq!(pair_a.embedded.part_defs().count(), EMBEDDED_10K_DEF_COUNT);
+        assert!(!pair_a.embedded.can_undo());
+        assert!(!pair_a.embedded.can_redo());
+
+        assert_eq!(pair_a.unmodelled.parts().count(), 10_000);
+        assert_eq!(pair_a.unmodelled.wires().count(), 20_000);
+        assert!(!pair_a.unmodelled.can_undo());
+        assert!(!pair_a.unmodelled.can_redo());
+        assert_eq!(pair_a.embedded.revision(), pair_a.unmodelled.revision());
+
+        // Same parts (designator, value, geometry) and wires across embedded and baseline.
+        for ((id_e, part_e), (id_u, part_u)) in
+            pair_a.embedded.parts().zip(pair_a.unmodelled.parts())
+        {
+            assert_eq!(id_e, id_u);
+            assert_eq!(part_e, part_u);
+        }
+        for ((id_e, wire_e), (id_u, wire_u)) in
+            pair_a.embedded.wires().zip(pair_a.unmodelled.wires())
+        {
+            assert_eq!(id_e, id_u);
+            assert_eq!(wire_e, wire_u);
+        }
+
+        // Mix of primitives, `.model` (diode-signal) and `.subckt` (opamp-generic).
+        let mut primitives = 0usize;
+        let mut models = 0usize;
+        let mut subckts = 0usize;
+        for (_, def) in pair_a.embedded.part_defs() {
+            assert!(def.source_id.starts_with("bench:"));
+            assert_eq!(def.content_hash, None);
+            match &def.sim {
+                EmbeddedSimBinding::Primitive { .. } => primitives += 1,
+                EmbeddedSimBinding::Model { .. } => models += 1,
+                EmbeddedSimBinding::Subckt { .. } => subckts += 1,
+                EmbeddedSimBinding::None => panic!("unexpected unmodelled def in Embedded10k"),
+            }
+        }
+        assert!(primitives > 0 && models > 0 && subckts > 0);
+        assert_eq!(primitives + models + subckts, EMBEDDED_10K_DEF_COUNT);
+
+        // Saves byte-identical across two runs (`PINV4`, `P2.5`).
+        let mut bytes_a = Vec::new();
+        let mut bytes_b = Vec::new();
+        pair_a.embedded.save(&mut bytes_a).unwrap();
+        pair_b.embedded.save(&mut bytes_b).unwrap();
+        assert_eq!(bytes_a, bytes_b);
+
+        let mut base_a = Vec::new();
+        let mut base_b = Vec::new();
+        pair_a.unmodelled.save(&mut base_a).unwrap();
+        pair_b.unmodelled.save(&mut base_b).unwrap();
+        assert_eq!(base_a, base_b);
+
+        // `generate(StressSheet::Embedded10k, seed)` matches the pair's embedded doc.
+        assert_eq!(
+            generate(StressSheet::Embedded10k, crate::scene::STRESS_SEED),
+            pair_a.embedded
+        );
+    }
 
     #[test]
     fn deterministic_counts_round_trip_and_invariants() {
@@ -285,15 +534,18 @@ mod tests {
 
     #[test]
     fn stress_sheet_fingerprints_stay_fixed_across_symbol_additions() {
-        // Expected 64-bit FNV-1a fingerprints computed on `main` before adding new symbols to
-        // `crates/omnia-symbols/pins.toml` (PD11, P1.4).
-        const EXPECTED: [(StressSheet, u64, u64); 10] = [
+        // Expected 64-bit FNV-1a fingerprints: the original five stress sheets were computed on
+        // `main` before adding new symbols to `crates/omnia-symbols/pins.toml` (PD11, P1.4), and
+        // `Embedded10k` was recorded when added in `P2.5`.
+        const EXPECTED: [(StressSheet, u64, u64); 12] = [
             (StressSheet::Parts100, 42, 0x30a1_33dc_d049_3e6c),
             (StressSheet::Parts100, 0, 0xd5fe_6d0d_75ee_ae8f),
             (StressSheet::Parts1k, 42, 0xf5c4_aef3_7200_22c0),
             (StressSheet::Parts1k, 0, 0x2d65_1bd0_9c9e_1f7e),
             (StressSheet::Parts10k, 42, 0x8e2c_84ae_42a7_d2b6),
             (StressSheet::Parts10k, 0, 0xe083_fb50_1369_ea9f),
+            (StressSheet::Embedded10k, 42, 0xeffa_39cf_91a2_3590),
+            (StressSheet::Embedded10k, 0, 0x46df_b4fe_ec81_8de4),
             (StressSheet::DenseWiring, 42, 0x103a_ab79_5b4e_ba2b),
             (StressSheet::DenseWiring, 0, 0x9498_8e48_0e27_6044),
             (StressSheet::TextHeavy, 42, 0x8438_4af0_5621_420e),

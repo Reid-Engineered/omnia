@@ -1,0 +1,12 @@
+﻿P2.5 10-repetition rotating campaign (windows; non-reference, certifies nothing)
+git_head: fb4be1dc9be07e7d4de2c565110cdf17af42e761
+binary_sha256: 6766016390b3a9c0ef87a52ae85fb19c7912adec0b7ffb012fddd5e5414b0605
+
+pb4_save_embedded_10k        median_p99=  16.7899 ms  range=[ 13.5943,  89.2843] ms  all_p50= 14.4206 ms
+pb4_save_unmodelled_10k      median_p99=  19.5325 ms  range=[ 14.2765,  48.2763] ms  all_p50= 13.8824 ms
+pb4_load_embedded_10k        median_p99= 102.5677 ms  range=[ 72.1750, 301.7949] ms  all_p50= 60.6512 ms
+pb4_load_unmodelled_10k      median_p99= 101.2518 ms  range=[ 67.5005, 266.7295] ms  all_p50= 56.4801 ms
+pb5_set_param_embedded_10k   median_p99=   0.0024 ms  range=[  0.0015,   0.0327] ms  all_p50=  0.0005 ms
+
+pb4_load_overhead: median_p99_delta=+1.30%  all_p50_delta=+7.39%
+inv7_headless: pan_ours_max=0  zoom_ours_max=0
