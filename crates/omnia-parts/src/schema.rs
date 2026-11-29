@@ -154,7 +154,7 @@ impl ManifestToml {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartToml {
     pub schema: i64,
@@ -177,7 +177,7 @@ pub struct PartToml {
     pub license: Option<LicenseToml>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolToml {
     pub builtin: String,
@@ -185,7 +185,7 @@ pub struct SymbolToml {
     pub default: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PinToml {
     pub number: String,
@@ -205,7 +205,7 @@ pub enum PinRole {
     NoConnect,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParamToml {
     pub kind: ParamKind,
@@ -229,7 +229,7 @@ pub enum ParamKind {
     Text,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ParamLiteral {
     String(String),
@@ -237,7 +237,7 @@ pub enum ParamLiteral {
     Bool(bool),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SimToml {
     Primitive {
         primitive: PrimitiveKind,
@@ -345,14 +345,14 @@ pub enum PrimitiveKind {
     Rail,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SupplyToml {
     pub pins: [String; 2],
     pub implicit: Option<[String; 2]>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LicenseToml {
     pub spdx: String,

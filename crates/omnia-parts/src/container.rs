@@ -402,6 +402,16 @@ impl LibrarySource {
 
     pub fn resolve_part(&self, path: &str) -> Result<ResolvedPart, LibraryError> {
         let part = self.part(path)?;
+        self.resolve_parsed_part(path, part)
+    }
+
+    /// Resolves a part using a [`PartToml`] snapshot already parsed from `path` (avoiding
+    /// stale-metadata drift if an unpacked directory TOML changes between mount and resolve).
+    pub(crate) fn resolve_parsed_part(
+        &self,
+        path: &str,
+        part: PartToml,
+    ) -> Result<ResolvedPart, LibraryError> {
         let symbols = SymbolLibrary::builtin();
         let symbol = symbols
             .by_name(&part.symbol.builtin)
