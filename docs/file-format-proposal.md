@@ -78,10 +78,12 @@ Sections, in kind order, then a trailer:
   namespaced `omnia-doc` `DocExt` blocks (`PluginNamespace` -> `ExtEntry`, document-level and
   item-level) if this binary proposal is accepted at `FH0`. Not marked must-understand; note that
   an older binary reader that skips unknown sections would drop `EXT_DATA` if it re-saves the
-  file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly. If
-  `E2.1` (`DocExt` / RON v4) has landed before `F1.3`, `F1.2` must include the `EXT_DATA` codec and
-  round-trip tests covering unknown namespaces at both document and item level before `F1.3`
-  switches `Doc::save` to the binary format for extension-bearing documents.
+  file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly.
+  Whichever of `E2.1` (`DocExt` / RON v4) and `F1.3` (binary `Doc::save`/`Doc::load` switch) lands
+  second must wire the `EXT_DATA` binary codec and verify that unknown namespaces round-trip
+  through `Doc::save` and `Doc::load` at both document and item level (if `E2.1` lands first,
+  `F1.2` adds the codec and tests before `F1.3` switches `Doc::save`; if `F1.3` lands first, `E2.1`
+  adds the `EXT_DATA` binary codec alongside RON v4).
 - **Unknown sections**: skipped on load. If marked must-understand, the file is refused with a
   clear message instead.
 
