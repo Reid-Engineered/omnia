@@ -7,7 +7,7 @@ mod hash;
 pub mod schema;
 pub mod spice;
 
-pub use catalog::{Catalog, LicenseInfo, PartDef};
+pub use catalog::{Catalog, LicenseInfo, PartDef, PartQuery, PartSummary, ProvenanceStatus};
 pub use container::{
     LibraryError, LibrarySource, PackSummary, ResolvedPart, pack_olib, pack_opart,
 };

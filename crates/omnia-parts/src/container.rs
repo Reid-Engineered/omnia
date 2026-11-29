@@ -41,14 +41,32 @@ pub enum LibraryError {
     TotalTooLarge,
     ExpansionRatio(String),
     SizeMismatch(String),
-    CorruptEntry { path: String, error: io::Error },
-    NotUtf8 { path: String, offset: usize },
-    Schema { path: String, error: SchemaError },
+    CorruptEntry {
+        path: String,
+        error: io::Error,
+    },
+    NotUtf8 {
+        path: String,
+        offset: usize,
+    },
+    Schema {
+        path: String,
+        error: SchemaError,
+    },
     Spice(SpiceError),
     UnknownSymbol(String),
     PinMismatch(String),
-    TerminalCount { expected: usize, actual: usize },
+    TerminalCount {
+        expected: usize,
+        actual: usize,
+    },
     DuplicatePartId(String),
+    HashMismatch {
+        source_id: String,
+        declared: ContentHash,
+        computed: ContentHash,
+    },
+    InvalidDef(omnia_doc::DefError),
 }
 
 impl fmt::Display for LibraryError {
@@ -83,6 +101,15 @@ impl fmt::Display for LibraryError {
                 "expected {expected} simulation terminals, found {actual}"
             ),
             Self::DuplicatePartId(id) => write!(f, "duplicate part id {id:?}"),
+            Self::HashMismatch {
+                source_id,
+                declared,
+                computed,
+            } => write!(
+                f,
+                "content hash mismatch for {source_id:?}: manifest declared {declared}, computed {computed}"
+            ),
+            Self::InvalidDef(error) => write!(f, "invalid part definition: {error}"),
         }
     }
 }
@@ -158,6 +185,41 @@ impl LibrarySource {
             Some("olib") => "manifest.toml",
             _ => return Err(LibraryError::InvalidContainer("expected .opart or .olib")),
         };
+        let source = Self::from_zip(open_regular(&path, || checked_metadata(&path))?)?;
+        if !source.files.contains_key(layout) {
+            return Err(LibraryError::MissingEntry(layout.into()));
+        }
+        Ok(source)
+    }
+
+    pub(crate) fn open_opart(path: &Path) -> Result<Self, LibraryError> {
+        Self::open_typed_archive(path, "opart", "part.toml", "expected .opart archive")
+    }
+
+    pub(crate) fn open_olib(path: &Path) -> Result<Self, LibraryError> {
+        Self::open_typed_archive(path, "olib", "manifest.toml", "expected .olib archive")
+    }
+
+    pub(crate) fn open_dir(path: &Path) -> Result<Self, LibraryError> {
+        let path = std::path::absolute(path)?;
+        let metadata = checked_metadata(&path)?;
+        if !metadata.is_dir() {
+            return Err(LibraryError::InvalidContainer("expected library directory"));
+        }
+        Self::index_directory(path)
+    }
+
+    fn open_typed_archive(
+        path: &Path,
+        extension: &str,
+        layout: &str,
+        error_msg: &'static str,
+    ) -> Result<Self, LibraryError> {
+        let path = std::path::absolute(path)?;
+        let metadata = checked_metadata(&path)?;
+        if !metadata.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some(extension) {
+            return Err(LibraryError::InvalidContainer(error_msg));
+        }
         let source = Self::from_zip(open_regular(&path, || checked_metadata(&path))?)?;
         if !source.files.contains_key(layout) {
             return Err(LibraryError::MissingEntry(layout.into()));
@@ -340,6 +402,16 @@ impl LibrarySource {
 
     pub fn resolve_part(&self, path: &str) -> Result<ResolvedPart, LibraryError> {
         let part = self.part(path)?;
+        self.resolve_parsed_part(path, part)
+    }
+
+    /// Resolves a part using a [`PartToml`] snapshot already parsed from `path` (avoiding
+    /// stale-metadata drift if an unpacked directory TOML changes between mount and resolve).
+    pub(crate) fn resolve_parsed_part(
+        &self,
+        path: &str,
+        part: PartToml,
+    ) -> Result<ResolvedPart, LibraryError> {
         let symbols = SymbolLibrary::builtin();
         let symbol = symbols
             .by_name(&part.symbol.builtin)
@@ -663,7 +735,7 @@ pub fn pack_olib(dir: &Path, out_path: &Path) -> Result<PackSummary, LibraryErro
     })
 }
 
-fn part_path(path: &str) -> bool {
+pub(crate) fn part_path(path: &str) -> bool {
     let mut components = path.split('/');
     matches!(
         (components.next(), components.next(), components.next(), components.next()),

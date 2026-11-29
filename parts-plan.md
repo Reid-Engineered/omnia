@@ -225,8 +225,10 @@ Lane separation (AGENTS.md) stays strict:
 - A multi-part library pack is `<name>.olib`, a ZIP archive with `manifest.toml` at its root
   plus `parts/<category>/<id>.toml` and `models/...` — mirroring `library/` directly.
 - The v1 `manifest.toml` requires `schema = 1`, a `PK2` pack `id`, and the strings `name`
-  and `version`. It permits optional strings `description` (up to `PK7`'s description cap)
-  and `license`. Unknown fields are refused. This is the manifest shape used in `PS1`.
+  and `version`. It permits optional strings `description` (up to `PK7`'s description cap),
+  `license`, and an optional `[hashes]` table mapping `PK2` part ids to 64-character lowercase
+  hex `PK5` SHA-256 claims verified lazily on first resolve (`PD9`, recorded in `P1.5`). Unknown
+  fields are refused. This is the manifest shape used in `PS1`.
 - One internal `LibrarySource` trait reads both unpacked directories and ZIP archives, so built-in
   parts, local user folders, `.opart` files and `.olib` packs go through the exact same parser,
   validator and hasher.
@@ -825,14 +827,42 @@ pub struct PartDef {                       // resolved, verified library definit
     pub embedded: Arc<omnia_doc::EmbeddedPartDef>, // what a document stores (PD3)
 }
 
+pub struct PartQuery {
+    pub text: Option<String>,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+    pub symbol: Option<SymbolId>,
+}
+
+pub struct PartSummary {
+    pub source_id: Arc<str>,
+    pub id: PartIdSlug,
+    pub name: Arc<str>,
+    pub category: Arc<str>,
+    pub description: Arc<str>,
+    pub tags: Vec<Arc<str>>,
+    pub symbol: Option<SymbolId>,
+    pub symbol_name: Arc<str>,
+    pub verified: bool,
+}
+
+pub enum ProvenanceStatus {
+    UpToDate,
+    UpdateAvailable { to: Arc<PartDef> },
+    SameContentDifferentSource { library_source_id: Arc<str> },
+    NotFound,
+}
+
 pub struct Catalog { /* static built-ins + mounted user folders / .opart / .olib */ }
 impl Catalog {
-    pub fn builtin() -> Self;                                      // PB1, PINV10
+    pub const fn builtin() -> Self;                                // PB1, PINV10
     pub fn mount_opart(&mut self, path: &Path) -> Result<PartIdSlug, LibraryError>;
     pub fn mount_olib(&mut self, path: &Path) -> Result<PackSummary, LibraryError>;
     pub fn mount_dir(&mut self, path: &Path) -> Result<PackSummary, LibraryError>;
     pub fn search(&self, query: &PartQuery) -> Vec<PartSummary>;   // metadata only; deterministic order
     pub fn resolve(&self, source_id: &str) -> Result<Arc<PartDef>, LibraryError>; // reads model, verifies PK5 (PD9)
+    pub fn check_provenance(&self, source_id: &str, content_hash: ContentHash)
+        -> Result<ProvenanceStatus, LibraryError>;                 // PD9 provenance rules (P1.5)
     pub fn to_embedded(&self, source_id: &str) -> Result<Arc<omnia_doc::EmbeddedPartDef>, LibraryError>;
     pub fn place_command(&self, source_id: &str, at: Pt, orient: Orient,
                          designator: Arc<str>) -> Result<omnia_doc::Command, LibraryError>; // PlaceDef::Embed; value from resolved primary
