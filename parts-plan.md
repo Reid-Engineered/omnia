@@ -866,23 +866,36 @@ impl Catalog {
     pub fn to_embedded(&self, source_id: &str) -> Result<Arc<omnia_doc::EmbeddedPartDef>, LibraryError>;
     pub fn place_command(&self, source_id: &str, at: Pt, orient: Orient,
                          designator: Arc<str>) -> Result<omnia_doc::Command, LibraryError>; // PlaceDef::Embed; value from resolved primary
+    pub fn place_command_with_value(&self, source_id: &str, at: Pt, orient: Orient,
+                                    designator: Arc<str>, value: Option<&str>)
+        -> Result<omnia_doc::Command, PlaceError>;                 // PlaceDef::Embed with optional primary override
     pub fn place_symbol(&self, symbol: SymbolId, at: Pt, orient: Orient, designator: Arc<str>,
-                        value: Option<&str>) -> Result<omnia_doc::Command, LibraryError>;
+                        value: Option<&str>) -> Result<omnia_doc::Command, PlaceError>;
     // Default definition if any, else Unmodelled (PD11). `value`: None or empty -> the default
     // (no override); otherwise parsed under PK4 as the default definition's `primary_param`; equal
     // to the default -> no override (PD6); unparseable or out of range -> InvalidValue; a non-empty
     // value for a definition with no `primary_param` (e.g. ground, opamp-generic) -> NoPrimaryParam;
-    // with no default definition (Unmodelled) the text is kept as legacy display text.
+    // unknown SymbolId -> UnknownSymbol; with no default definition (Unmodelled) the text is kept
+    // as legacy display text.
     pub fn diff_embedded(&self, doc: &omnia_doc::Doc) -> Vec<DefUpdateAvailable>;
 }
 
-pub enum DefUpdateAvailable {
+pub enum PlaceError {
+    UnknownSymbol(SymbolId),
+    NoPrimaryParam { source_id: Arc<str> },
+    InvalidValue { source_id: Arc<str>, param: Arc<str>, reason: String },
+    Library(LibraryError),
+}
+
+pub enum DefUpdateAvailable { // def_id() -> PartDefId
     Newer { def: PartDefId, to: Arc<PartDef> },
     SameContentDifferentSource { def: PartDefId, library_source_id: Arc<str> },
     LocallyModified { def: PartDefId },
     SymbolMismatch { def: PartDefId },
     UnknownSymbol { def: PartDefId },
 }
+// Re-exported at the crate root: DefUpdateAvailable, PlaceError; `embed::to_embedded(&PartDef)`
+// converts a resolved `PartDef` to a validated `Arc<omnia_doc::EmbeddedPartDef>`.
 
 // Packing helpers for export and tests
 pub fn pack_opart(dir: &Path, out_path: &Path) -> Result<ContentHash, LibraryError>;
