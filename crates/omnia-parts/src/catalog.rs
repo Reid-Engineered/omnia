@@ -7,11 +7,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
 use omnia_doc::{
-    EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64, ParamKind,
-    ParamValue, PinRole, PrimitiveKind, Pt, Rect, SupplyDecl, SymbolId, parse_value,
-    part_def::validate,
+    Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
+    Orient, ParamKind, ParamValue, PinRole, PrimitiveKind, Pt, Rect, SupplyDecl, SymbolId,
+    parse_value, part_def::validate,
 };
 use omnia_symbols::{SymbolDef, SymbolLibrary};
+
+use crate::embed::{DefUpdateAvailable, PlaceError};
 
 use crate::schema::{
     ParamKind as TomlParamKind, ParamLiteral, PartToml, PinRole as TomlPinRole,
@@ -759,6 +761,134 @@ impl Catalog {
             .iter()
             .find(|entry| entry.symbol == symbol && entry.symbol_default)
             .map(|entry| Arc::new(entry.to_part_def()))
+    }
+
+    /// Resolves `source_id` and returns its validated [`EmbeddedPartDef`] anchored to the built-in
+    /// symbol's geometry via [`SymbolLibrary::try_get`] (`PD8`, `PD9`, `PD10`).
+    pub fn to_embedded(&self, source_id: &str) -> Result<Arc<EmbeddedPartDef>, LibraryError> {
+        let def = self.resolve(source_id)?;
+        crate::embed::to_embedded(&def)
+    }
+
+    /// Builds a [`Command::PlacePart`] embedding the resolved definition for `source_id`
+    /// (`PlaceDef::Embed`), setting `Part::value` from the definition's resolved primary parameter
+    /// default (or empty when the definition declares no `primary_param`) (`PD8`, `PD10`).
+    pub fn place_command(
+        &self,
+        source_id: &str,
+        at: Pt,
+        orient: Orient,
+        designator: Arc<str>,
+    ) -> Result<Command, LibraryError> {
+        let embedded = self.to_embedded(source_id)?;
+        match crate::embed::place_embedded(embedded, at, orient, designator, None) {
+            Ok(cmd) => Ok(cmd),
+            Err(PlaceError::Library(err)) => Err(err),
+            Err(other) => unreachable!(
+                "default placement of a validated EmbeddedPartDef cannot fail value parsing: {other}"
+            ),
+        }
+    }
+
+    /// Builds a [`Command::PlacePart`] embedding the resolved definition for `source_id` with an
+    /// optional primary-parameter value override (`PD6`, `PD8`, `PK4`).
+    ///
+    /// `None` or `Some("")` uses the definition's default with empty `params`; a value equal to the
+    /// default leaves `params` empty (`PD6`); an unparseable or out-of-range value returns
+    /// [`PlaceError::InvalidValue`]; a non-empty value for a definition with no `primary_param`
+    /// returns [`PlaceError::NoPrimaryParam`].
+    pub fn place_command_with_value(
+        &self,
+        source_id: &str,
+        at: Pt,
+        orient: Orient,
+        designator: Arc<str>,
+        value: Option<&str>,
+    ) -> Result<Command, PlaceError> {
+        let embedded = self.to_embedded(source_id)?;
+        crate::embed::place_embedded(embedded, at, orient, designator, value)
+    }
+
+    /// Builds a [`Command::PlacePart`] for `symbol`, embedding its built-in default definition if
+    /// one exists (`PD11`) or falling back to `PlaceDef::Unmodelled` otherwise (`XD3`).
+    ///
+    /// When a default definition exists, `value` becomes the primary-parameter override in
+    /// `PlacePart::params`: `None` or `Some("")` uses the default with empty `params`; a value
+    /// equal to the default produces empty `params` (`PD6`); an invalid value returns
+    /// [`PlaceError::InvalidValue`]; a non-empty value when the default definition has no
+    /// `primary_param` (such as `ground` or `opamp-generic`) returns
+    /// [`PlaceError::NoPrimaryParam`]. When no default definition exists, `value` is kept as
+    /// legacy display text on `Part::value`.
+    pub fn place_symbol(
+        &self,
+        symbol: SymbolId,
+        at: Pt,
+        orient: Orient,
+        designator: Arc<str>,
+        value: Option<&str>,
+    ) -> Result<Command, PlaceError> {
+        let symbols = SymbolLibrary::builtin();
+        let sym = symbols
+            .try_get(symbol)
+            .ok_or(PlaceError::UnknownSymbol(symbol))?;
+        match self.default_for_symbol(symbol) {
+            Some(part_def) => {
+                let embedded = crate::embed::to_embedded(&part_def)?;
+                crate::embed::place_embedded(embedded, at, orient, designator, value)
+            }
+            None => Ok(crate::embed::place_unmodelled(
+                sym, at, orient, designator, value,
+            )),
+        }
+    }
+
+    /// Compares every referenced embedded definition in `doc` against this catalog and the
+    /// built-in symbol library (`PD8`, `PD9`, `PINV2`).
+    ///
+    /// Uses [`SymbolLibrary::try_get`] so out-of-range symbol ids are reported as
+    /// [`DefUpdateAvailable::UnknownSymbol`] and never panic. Results are emitted in deterministic
+    /// ascending [`omnia_doc::PartDefId`] order.
+    pub fn diff_embedded(&self, doc: &Doc) -> Vec<DefUpdateAvailable> {
+        crate::embed::diff_embedded_doc(self, doc)
+    }
+
+    /// Looks up a catalog entry strictly by canonical `source_id` without bare-slug fallback.
+    pub(crate) fn resolve_exact_source(
+        &self,
+        source_id: &str,
+    ) -> Option<Result<Arc<PartDef>, LibraryError>> {
+        if let Some(entry) = self.builtins.iter().find(|e| e.source_id == source_id) {
+            return Some(Ok(Arc::new(entry.to_part_def())));
+        }
+        self.mounted.get(source_id).map(|entry| entry.resolve())
+    }
+
+    /// Finds the verified catalog entry with the lexicographically lowest `source_id` whose `PK5`
+    /// hash equals `content_hash` (`PD9`, `PINV2`).
+    pub(crate) fn find_by_content_hash(&self, content_hash: ContentHash) -> Option<Arc<PartDef>> {
+        let mut best: Option<Arc<PartDef>> = None;
+        let mut consider = |candidate: Arc<PartDef>| {
+            if best
+                .as_ref()
+                .is_none_or(|prev| candidate.source_id < prev.source_id)
+            {
+                best = Some(candidate);
+            }
+        };
+
+        for entry in self.builtins {
+            if entry.content_hash == content_hash.0 {
+                consider(Arc::new(entry.to_part_def()));
+            }
+        }
+        for entry in self.mounted.values() {
+            if let Ok(resolved) = entry.resolve()
+                && resolved.content_hash == content_hash
+            {
+                consider(resolved);
+            }
+        }
+        best
     }
 }
 
