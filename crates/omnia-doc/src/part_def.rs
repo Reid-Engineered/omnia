@@ -248,7 +248,7 @@ impl EmbeddedSimBinding {
 
 /// A self-contained part definition as a document stores it (`PD3`). Admitted only after
 /// [`validate`] (`PD10`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EmbeddedPartDef {
     pub source_id: Arc<str>,
     /// `PK5` hash; `None` for a definition with no library provenance (v2 migration,
