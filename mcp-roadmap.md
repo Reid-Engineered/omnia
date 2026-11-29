@@ -841,26 +841,31 @@ p99 `26.292 ms` (range `14.336`–`46.987 ms`, p50 `16.847 ms`, quiet passes `14
 separate `agent-mem-probe`: `inspect_summary_10k` peak extra `15,730 B` (`0.02 MiB`),
 `preview_move_100_10k` peak extra `24,497,286 B` (`23.36 MiB`). Status remains `needs-human`.
 
-2026-11-29 A1.10 needs-human — executed the frozen Orion reference campaign (`bash
-docs/measurements/A1.10/run.sh --with-invariants`) on `orion-laptop` (`Intel(R) Core(TM)
-i5-7300U`, 2 cores / 4 threads, `Intel HD Graphics 620` [unused, CPU-only], `Arch Linux` `7.2.7-arch1-1`,
-KDE Plasma Wayland `1920x1080` 100% 60.01 Hz, AC `Mains` online and `performance` governor on
-all 4 CPUs in all 40/40 before/after snapshots) at `origin/main` (`fb4be1d`); artifacts retained
-in `docs/measurements/A1.10/orion-2026-11-29/` and recorded in `docs/measurements/A1.10.md`.
-Uninstrumented 10-pass rotating latency verdict (no retries, no discarded runs; `summarize.py`
-reproduces `summary.txt` byte-for-byte): `AB1` (`inspect_summary_10k`, `< 5 ms` p99) **PASS** —
-median p99 `0.256 ms` (range `0.064`–`0.538 ms`, median p50 `0.053 ms`, max `0.862 ms`, Criterion
-median `0.060 ms`); `AB2` (`preview_move_100_10k`, `< 25 ms` p99) **MISS** — median p99
-`25.938 ms` (range `24.724`–`29.430 ms`, median p50 `19.620 ms`, max `30.569 ms`, Criterion median
-`18.056 ms`, `+0.938 ms` over budget; passes 04–05 dipped to `24.851` / `24.724 ms`; condition
-snapshots note remote agent session, open browser window, and active Baloo indexer at `1m`
-loadavg `1.87`–`2.58`, retained for owner §2.1 review). Separate Orion `agent-mem-probe`:
-`inspect_summary_10k` open `27,109,463 B` (`25.85 MiB`), peak extra `15,730 B` (`0.02 MiB`),
-`159` allocs; `preview_move_100_10k` open `27,111,387 B` (`25.86 MiB`), peak extra `24,497,286 B`
-(`23.36 MiB`, recorded against `B9`), `97,107` allocs. Post-timing 10× Milestone A1 `AINV`
-verification on Orion at `fb4be1d` (completed cleanly right after an earlier turn/server
-cancellation interrupted initial `omnia-doc` compilation, without re-running the completed timed
-campaign): **PASS** — `omnia-doc` `Doc::fork` (`PROPTEST_CASES=1280`, 1/1 in `102.12 s`), `xtask`
+2026-11-29 A1.10 needs-human — executed the frozen Orion campaign (`bash
+docs/measurements/A1.10/run.sh --with-invariants`) on `orion-laptop` (`i5-7300U`, 2 cores /
+4 threads, `HD Graphics 620` [unused, CPU-only], `Arch Linux` `7.2.7-arch1-1`, KDE Plasma
+Wayland `1920x1080` 100% 60.01 Hz, AC `Mains` online and `performance` governor on all 4 CPUs
+in all 40/40 before/after snapshots) at `origin/main` (`fb4be1d`); artifacts retained in
+`docs/measurements/A1.10/orion-2026-11-29/` and recorded in `docs/measurements/A1.10.md`.
+**Diagnostic evidence only (certifies neither `AB1` nor `AB2`):** an open browser process
+appeared in all 40 condition snapshots, violating canvas plan §2.1's requirement that other user
+applications be closed (Baloo `baloo_file_extractor` is a background desktop service recorded
+per §2.1; `1m` loadavg `1.87`–`2.58`). Uninstrumented 10-pass rotating latency numbers (no
+retries, no discarded runs; `summarize.py` reproduces `summary.txt` byte-for-byte): `AB1`
+(`inspect_summary_10k`, `< 5 ms` p99 threshold) measured median p99 `0.256 ms` (range
+`0.064`–`0.538 ms`, median p50 `0.053 ms`, max `0.862 ms`, Criterion median `0.060 ms`; below
+threshold, not certified); `AB2` (`preview_move_100_10k`, `< 25 ms` p99 threshold) measured
+median p99 `25.938 ms` (range `24.724`–`29.430 ms`, median p50 `19.620 ms`, max `30.569 ms`,
+Criterion median `18.056 ms`, `+0.938 ms` over threshold; passes 04–05 dipped to `24.851` /
+`24.724 ms`; not certified). Separate Orion `agent-mem-probe`: `inspect_summary_10k` open
+`27,109,463 B` (`25.85 MiB`), peak extra `15,730 B` (`0.02 MiB`), `159` allocs;
+`preview_move_100_10k` open `27,111,387 B` (`25.86 MiB`), peak extra `24,497,286 B` (`23.36 MiB`,
+recorded against `B9`), `97,107` allocs. The original `run.sh --with-invariants` invocation was
+interrupted during initial `omnia-doc` compilation inside the post-timing invariant step and is
+recorded as `incomplete` in `status.txt`; the 10-pass timed data, memory probes, and
+`summarize.py` output were preserved intact without retry, and the exact post-timing 10×
+Milestone A1 `AINV` suite was executed separately against identical `HEAD` `fb4be1d` and
+**passed**: `omnia-doc` `Doc::fork` (`PROPTEST_CASES=1280`, 1/1 in `102.12 s`), `xtask`
 `AINV8`/`INV12` (1/1 in `2.37 s`), `omnia-cli` (29/29: 25 unit + 4 contract), `omnia-agent`
 `--lib` across 10 `PROPTEST_RNG_SEED`s `1001`–`1010` (115/115 × 10 = `1,150/1,150`, 0 failed,
 `294.49 s` test time). Lightweight checks run locally on Orion (zero Rust source changes):
@@ -869,4 +874,5 @@ Rule-1 scan clean; `cargo deny check` (not installed on Orion), workspace `clipp
 pre-existing Linux unused-variable warning at `crates/omnia-bench/src/spike/shell_cache.rs:1657`,
 untouched as outside A1.10's **Owns** list), and full `cargo test --workspace` (skipped after
 reclaiming `target/debug` disk space on Orion) left to CI. Status remains `needs-human → HA2`
-awaiting owner review of the `AB2` miss/conditions and the owner's `HA2` MCP loop transcript.
+awaiting a §2.1-compliant Orion run with other user apps closed (plus owner decision on `AB2`)
+and the owner's `HA2` MCP loop transcript.
