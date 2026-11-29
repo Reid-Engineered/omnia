@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
-    path::Path,
+    path::{Component, Path},
 };
 
 use omnia_doc::{GRID_NM, PIN_LATTICE_NM, Pt, Rect};
@@ -31,6 +31,41 @@ const AXIS_EPS: f32 = 1e-2;
 
 type Error = String;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SymbolClass {
+    Component,
+    Ground,
+    PowerRail,
+    Instrument,
+    Probe,
+}
+
+impl SymbolClass {
+    fn parse(raw: &str, ctx: &str) -> Result<Self, Error> {
+        match raw {
+            "component" => Ok(Self::Component),
+            "ground" => Ok(Self::Ground),
+            "power_rail" => Ok(Self::PowerRail),
+            "instrument" => Ok(Self::Instrument),
+            "probe" => Ok(Self::Probe),
+            other => Err(format!(
+                "{PINS_TOML}: `{ctx}` has unknown symbol class {other:?} \
+                 (expected one of: component, ground, power_rail, instrument, probe)"
+            )),
+        }
+    }
+
+    const fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Component => "SymbolClass::Component",
+            Self::Ground => "SymbolClass::Ground",
+            Self::PowerRail => "SymbolClass::PowerRail",
+            Self::Instrument => "SymbolClass::Instrument",
+            Self::Probe => "SymbolClass::Probe",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PinSpec {
     number: String,
@@ -39,6 +74,10 @@ struct PinSpec {
 
 #[derive(Debug, Clone)]
 struct SymbolSpec {
+    id: u16,
+    name: String,
+    class: SymbolClass,
+    svg: Option<String>,
     size_px: f64,
     anchor: [f64; 2],
     pins: Vec<PinSpec>,
@@ -77,7 +116,9 @@ struct CompiledPath {
 
 #[derive(Debug, Clone)]
 struct CompiledSymbol {
+    id: u16,
     name: String,
+    class: SymbolClass,
     bounds: Rect,
     pins: Vec<CompiledPin>,
     original_stroke_units: f32,
@@ -98,29 +139,51 @@ pub fn run(root: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Reads `pins.toml` and vendor SVGs under `root`, and renders `generated.rs`.
+/// Reads `pins.toml` and referenced SVGs under `root`, and renders `generated.rs`.
 pub fn render_from_files(root: &Path) -> Result<String, Error> {
     let pins_path = root.join(PINS_TOML);
     let pins_text =
         fs::read_to_string(&pins_path).map_err(|e| format!("read {}: {e}", pins_path.display()))?;
     let specs = parse_pins_toml(&pins_text)?;
-    let svg_dir = root.join(VENDOR_SVG_DIR);
-    let compiled = compile_all(&specs, &svg_dir)?;
+    let compiled = compile_all(&specs, root)?;
     Ok(render_rust(&compiled))
 }
 
-fn parse_pins_toml(text: &str) -> Result<BTreeMap<String, SymbolSpec>, Error> {
+fn parse_pins_toml(text: &str) -> Result<Vec<SymbolSpec>, Error> {
     let table: toml::Table = text.parse().map_err(|e| format!("{PINS_TOML}: {e}"))?;
     let symbols = table
         .get("symbols")
         .and_then(toml::Value::as_table)
         .ok_or_else(|| format!("{PINS_TOML}: missing [symbols] table"))?;
 
-    let mut out = BTreeMap::new();
+    let mut by_id: BTreeMap<u16, SymbolSpec> = BTreeMap::new();
     for (name, val) in symbols {
         let entry = val
             .as_table()
             .ok_or_else(|| format!("{PINS_TOML}: symbols.{name} must be a table"))?;
+        let id_raw = entry
+            .get("id")
+            .and_then(toml::Value::as_integer)
+            .ok_or_else(|| {
+                format!("{PINS_TOML}: symbols.{name}.id must be a non-negative integer")
+            })?;
+        let id = u16::try_from(id_raw)
+            .map_err(|_| format!("{PINS_TOML}: symbols.{name}.id {id_raw} out of u16 range"))?;
+        let class_str = entry
+            .get("class")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| format!("{PINS_TOML}: symbols.{name}.class must be a string"))?;
+        let class = SymbolClass::parse(class_str, &format!("symbols.{name}.class"))?;
+        let svg = match entry.get("svg") {
+            Some(val) => {
+                let raw = val
+                    .as_str()
+                    .ok_or_else(|| format!("{PINS_TOML}: symbols.{name}.svg must be a string"))?;
+                validate_svg_rel_path(raw, &format!("symbols.{name}.svg"))?;
+                Some(raw.to_owned())
+            }
+            None => None,
+        };
         let size_px = number_field(entry.get("size_px"), &format!("symbols.{name}.size_px"))?;
         if !size_px.is_finite() || size_px <= 0.0 {
             return Err(format!(
@@ -169,19 +232,60 @@ fn parse_pins_toml(text: &str) -> Result<BTreeMap<String, SymbolSpec>, Error> {
                 at,
             });
         }
-        out.insert(
-            name.clone(),
+        if let Some(prev) = by_id.insert(
+            id,
             SymbolSpec {
+                id,
+                name: name.clone(),
+                class,
+                svg,
                 size_px,
                 anchor,
                 pins,
             },
-        );
+        ) {
+            return Err(format!(
+                "{PINS_TOML}: duplicate symbol id {id} shared by `{}` and `{name}`",
+                prev.name
+            ));
+        }
     }
-    if out.is_empty() {
+    if by_id.is_empty() {
         return Err(format!("{PINS_TOML}: no symbols defined"));
     }
+    let mut out = Vec::with_capacity(by_id.len());
+    for (expected, (actual, spec)) in by_id.into_iter().enumerate() {
+        if usize::from(actual) != expected {
+            return Err(format!(
+                "{PINS_TOML}: symbol ids must be contiguous 0..N; expected {expected}, found {actual} (`{}`)",
+                spec.name
+            ));
+        }
+        out.push(spec);
+    }
     Ok(out)
+}
+
+fn validate_svg_rel_path(raw: &str, ctx: &str) -> Result<(), Error> {
+    if raw.is_empty() || !raw.ends_with(".svg") {
+        return Err(format!(
+            "{PINS_TOML}: `{ctx}` must be a non-empty relative `.svg` path"
+        ));
+    }
+    let path = Path::new(raw);
+    if path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!(
+            "{PINS_TOML}: `{ctx}` ({raw:?}) must stay within the workspace root"
+        ));
+    }
+    Ok(())
 }
 
 fn number_field(val: Option<&toml::Value>, ctx: &str) -> Result<f64, Error> {
@@ -208,25 +312,23 @@ fn point_field(val: &toml::Value, ctx: &str) -> Result<[f64; 2], Error> {
     Ok([x, y])
 }
 
-fn compile_all(
-    specs: &BTreeMap<String, SymbolSpec>,
-    svg_dir: &Path,
-) -> Result<Vec<CompiledSymbol>, Error> {
+fn compile_all(specs: &[SymbolSpec], root: &Path) -> Result<Vec<CompiledSymbol>, Error> {
+    let svg_dir = root.join(VENDOR_SVG_DIR);
     let mut out = Vec::with_capacity(specs.len());
-    for (name, spec) in specs {
-        let svg_path = svg_dir.join(format!("{name}.svg"));
+    for spec in specs {
+        let svg_path = match &spec.svg {
+            Some(rel) => root.join(rel),
+            None => svg_dir.join(format!("{}.svg", spec.name)),
+        };
         let svg_bytes =
             fs::read(&svg_path).map_err(|e| format!("read {}: {e}", svg_path.display()))?;
-        out.push(compile_symbol(name, spec, &svg_bytes)?);
+        out.push(compile_symbol(spec, &svg_bytes)?);
     }
     Ok(out)
 }
 
-fn compile_symbol(
-    name: &str,
-    spec: &SymbolSpec,
-    svg_bytes: &[u8],
-) -> Result<CompiledSymbol, Error> {
+fn compile_symbol(spec: &SymbolSpec, svg_bytes: &[u8]) -> Result<CompiledSymbol, Error> {
+    let name = spec.name.as_str();
     let size_nm_f = spec.size_px * (NM_PER_PX as f64);
     let size_nm = size_nm_f.round() as i64;
     if (size_nm_f - size_nm as f64).abs() > 1e-3 || size_nm <= 0 {
@@ -282,7 +384,9 @@ fn compile_symbol(
     let (original_stroke_units, paths) = extract_svg_paths(name, svg_bytes, &pin_coords)?;
 
     Ok(CompiledSymbol {
+        id: spec.id,
         name: name.to_owned(),
+        class: spec.class,
         bounds,
         pins,
         original_stroke_units,
@@ -585,11 +689,12 @@ fn render_rust(symbols: &[CompiledSymbol]) -> String {
     let _ = writeln!(w);
     let _ = writeln!(
         w,
-        "use crate::{{ArtPath, LineCap, LineJoin, Pin, SymbolArt, SymbolDef, SymbolId}};"
+        "use crate::{{ArtPath, LineCap, LineJoin, Pin, SymbolArt, SymbolClass, SymbolDef, SymbolId}};"
     );
     let _ = writeln!(w);
 
-    for (idx, sym) in symbols.iter().enumerate() {
+    for sym in symbols {
+        let idx = sym.id;
         let ident = const_ident(&sym.name);
         if sym.pins.len() == 1 {
             let pin = &sym.pins[0];
@@ -661,11 +766,13 @@ fn render_rust(symbols: &[CompiledSymbol]) -> String {
     }
 
     let _ = writeln!(w, "pub static SYMBOLS: &[SymbolDef] = &[");
-    for (idx, sym) in symbols.iter().enumerate() {
+    for sym in symbols {
+        let idx = sym.id;
         let ident = const_ident(&sym.name);
         let _ = writeln!(w, "    SymbolDef {{");
         let _ = writeln!(w, "        id: SymbolId({idx}),");
         let _ = writeln!(w, "        name: {:?},", sym.name);
+        let _ = writeln!(w, "        class: {},", sym.class.rust_expr());
         let _ = writeln!(w, "        bounds: Rect {{");
         let _ = writeln!(
             w,
@@ -732,10 +839,11 @@ mod tests {
     #[test]
     fn fails_when_a_pin_is_off_the_lattice() {
         let root = workspace_root();
-        let svg_dir = root.join(VENDOR_SVG_DIR);
         // (0, 60) at 80 px maps to an exact integer (-5_080_000, -1_016_000) nm, off 1,270,000 nm.
         let bad_toml = r#"
 [symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [0.0, 60.0] },
@@ -743,7 +851,7 @@ pins = [
 ]
 "#;
         let specs = parse_pins_toml(bad_toml).expect("parse pins.toml");
-        let err = compile_all(&specs, &svg_dir).expect_err("off-lattice pin must fail");
+        let err = compile_all(&specs, &root).expect_err("off-lattice pin must fail");
         assert!(
             err.contains("pin lattice"),
             "unexpected error message: {err}"
@@ -751,6 +859,8 @@ pins = [
 
         let non_int_toml = r#"
 [symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [0.0, 74.0] },
@@ -758,7 +868,7 @@ pins = [
 ]
 "#;
         let specs = parse_pins_toml(non_int_toml).expect("parse pins.toml");
-        let err = compile_all(&specs, &svg_dir).expect_err("fractional-nm pin must fail");
+        let err = compile_all(&specs, &root).expect_err("fractional-nm pin must fail");
         assert!(
             err.contains("non-integer nm"),
             "unexpected error message: {err}"
@@ -766,6 +876,8 @@ pins = [
 
         let bad_ground = r#"
 [symbols.Ground-COM-General]
+id = 0
+class = "ground"
 size_px = 48
 anchor = [75.0, 75.0]
 pins = [
@@ -773,12 +885,92 @@ pins = [
 ]
 "#;
         let specs = parse_pins_toml(bad_ground).expect("parse pins.toml");
-        let err = compile_all(&specs, &svg_dir)
-            .expect_err("center-anchored 48px ground pin is off-lattice");
+        let err =
+            compile_all(&specs, &root).expect_err("center-anchored 48px ground pin is off-lattice");
         assert!(
             err.contains("pin lattice"),
             "unexpected error message: {err}"
         );
+    }
+
+    #[test]
+    fn enforces_explicit_contiguous_ids_classes_and_safe_svg_paths() {
+        // Explicit id order overrides alphabetical order (XD5: existing SymbolIds never shift).
+        let ordered = r#"
+[symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+
+[symbols.Capacitor-IEEE-NonPolarized]
+id = 1
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+"#;
+        let specs = parse_pins_toml(ordered).expect("parse ordered pins.toml");
+        assert_eq!(specs[0].name, "Resistor-IEEE-Standard");
+        assert_eq!(specs[0].id, 0);
+        assert_eq!(specs[1].name, "Capacitor-IEEE-NonPolarized");
+        assert_eq!(specs[1].id, 1);
+
+        // Duplicate id is refused.
+        let dup_id = r#"
+[symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+
+[symbols.Capacitor-IEEE-NonPolarized]
+id = 0
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+"#;
+        let err = parse_pins_toml(dup_id).expect_err("duplicate id must fail");
+        assert!(err.contains("duplicate symbol id"), "{err}");
+
+        // Non-contiguous id is refused.
+        let gap_id = r#"
+[symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+
+[symbols.Capacitor-IEEE-NonPolarized]
+id = 2
+class = "component"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+"#;
+        let err = parse_pins_toml(gap_id).expect_err("gap in ids must fail");
+        assert!(err.contains("contiguous"), "{err}");
+
+        // Unknown symbol class is refused.
+        let bad_class = r#"
+[symbols.Resistor-IEEE-Standard]
+id = 0
+class = "passive"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+"#;
+        let err = parse_pins_toml(bad_class).expect_err("unknown class must fail");
+        assert!(err.contains("unknown symbol class"), "{err}");
+
+        // Parent-dir svg path is refused.
+        let escape_svg = r#"
+[symbols.Resistor-IEEE-Standard]
+id = 0
+class = "component"
+svg = "../escape.svg"
+size_px = 80
+pins = [{ number = "1", at = [0.0, 75.0] }]
+"#;
+        let err = parse_pins_toml(escape_svg).expect_err("escaping svg path must fail");
+        assert!(err.contains("workspace root"), "{err}");
     }
 
     #[test]

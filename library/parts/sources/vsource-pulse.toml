@@ -1,0 +1,124 @@
+schema = 1
+id = "vsource-pulse"
+name = "Pulse voltage source"
+category = "Sources"
+description = "Independent voltage source defaulting to a rectangular pulse waveform"
+tags = ["source", "voltage", "pulse", "square"]
+designator_prefix = "V"
+primary_param = "v2"
+
+[symbol]
+builtin = "Source-COM-Square"
+default = true
+
+[[pins]]
+number = "1"
+name = "+"
+role = "power"
+
+[[pins]]
+number = "2"
+name = "-"
+role = "power"
+
+[params.waveform]
+kind = "enum"
+variants = ["dc", "sin", "pulse"]
+default = "pulse"
+label = "Waveform"
+
+[params.dc]
+kind = "real"
+unit = "V"
+default = "0"
+label = "DC voltage"
+optional = true
+
+[params.ac_mag]
+kind = "real"
+unit = "V"
+default = "0"
+min = "0"
+label = "AC magnitude"
+optional = true
+
+[params.ac_phase]
+kind = "real"
+default = "0"
+label = "AC phase (deg)"
+optional = true
+
+[params.offset]
+kind = "real"
+unit = "V"
+default = "0"
+label = "Sine offset"
+optional = true
+
+[params.ampl]
+kind = "real"
+unit = "V"
+default = "0"
+label = "Sine amplitude"
+optional = true
+
+[params.freq]
+kind = "real"
+unit = "Hz"
+default = "1k"
+min = "0"
+label = "Sine frequency"
+optional = true
+
+[params.delay]
+kind = "real"
+unit = "s"
+default = "0"
+min = "0"
+label = "Delay"
+optional = true
+
+[params.v1]
+kind = "real"
+unit = "V"
+default = "0"
+label = "Pulse initial value"
+
+[params.v2]
+kind = "real"
+unit = "V"
+default = "5"
+label = "Pulse pulsed value"
+
+[params.rise]
+kind = "real"
+unit = "s"
+default = "1u"
+min = "0"
+label = "Pulse rise time"
+
+[params.fall]
+kind = "real"
+unit = "s"
+default = "1u"
+min = "0"
+label = "Pulse fall time"
+
+[params.width]
+kind = "real"
+unit = "s"
+default = "500u"
+min = "0"
+label = "Pulse width"
+
+[params.period]
+kind = "real"
+unit = "s"
+default = "1m"
+min = "1p"
+label = "Pulse period"
+
+[sim]
+kind = "primitive"
+primitive = "vsource"
+pins = ["1", "2"]

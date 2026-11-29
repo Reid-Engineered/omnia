@@ -791,12 +791,16 @@ impl Catalog {
     }
 
     /// Builds a [`Command::PlacePart`] embedding the resolved definition for `source_id` with an
-    /// optional primary-parameter value override (`PD6`, `PD8`, `PK4`).
+    /// optional primary-parameter value override (`PD6`, `PD8`, `PK4`) or free-text rail name
+    /// (`SD10`).
     ///
-    /// `None` or `Some("")` uses the definition's default with empty `params`; a value equal to the
-    /// default leaves `params` empty (`PD6`); an unparseable or out-of-range value returns
-    /// [`PlaceError::InvalidValue`]; a non-empty value for a definition with no `primary_param`
-    /// returns [`PlaceError::NoPrimaryParam`].
+    /// `None` or `Some("")` uses the definition's default with empty `params` (for `rail`
+    /// definitions, a preset display name derived from `dc`, such as `"+5V"` or `"-12V"`); a value
+    /// equal to the default leaves `params` empty (`PD6`); an unparseable or out-of-range value
+    /// returns [`PlaceError::InvalidValue`]; for `rail` definitions (`primary_param: None`), a
+    /// non-empty printable value sets `Part::value` as the free-text rail node name while leaving
+    /// `dc` as a separate typed parameter; a non-empty value for any other definition with no
+    /// `primary_param` returns [`PlaceError::NoPrimaryParam`].
     pub fn place_command_with_value(
         &self,
         source_id: &str,
@@ -813,10 +817,12 @@ impl Catalog {
     /// one exists (`PD11`) or falling back to `PlaceDef::Unmodelled` otherwise (`XD3`).
     ///
     /// When a default definition exists, `value` becomes the primary-parameter override in
-    /// `PlacePart::params`: `None` or `Some("")` uses the default with empty `params`; a value
-    /// equal to the default produces empty `params` (`PD6`); an invalid value returns
-    /// [`PlaceError::InvalidValue`]; a non-empty value when the default definition has no
-    /// `primary_param` (such as `ground` or `opamp-generic`) returns
+    /// `PlacePart::params` (or, for `rail` definitions with no `primary_param`, the free-text rail
+    /// name on `Part::value` per `SD10`, defaulting to the preset rail name such as `"+5V"` or
+    /// `"-12V"` while keeping `dc` separate): `None` or `Some("")` uses the default with empty
+    /// `params`; a value equal to the default produces empty `params` (`PD6`); an invalid value
+    /// returns [`PlaceError::InvalidValue`]; a non-empty value when a non-rail default definition
+    /// has no `primary_param` (such as `ground` or `opamp-generic`) returns
     /// [`PlaceError::NoPrimaryParam`]. When no default definition exists, `value` is kept as
     /// legacy display text on `Part::value`.
     pub fn place_symbol(
@@ -1335,7 +1341,11 @@ mod tests {
     #[test]
     fn ptc_builtin_load_pinv3_pinv10_pinv11() {
         let catalog = STATIC_BUILTIN;
-        assert_eq!(catalog.len(), 8, "starter library has 8 built-in parts");
+        assert_eq!(
+            catalog.len(),
+            26,
+            "built-in library has 8 starter parts + 18 S1.1 analog/rail definitions"
+        );
         let symbols = SymbolLibrary::builtin();
 
         // Every compiled built-in validates against omnia-doc PD10, matches omnia-symbols pins
@@ -1430,17 +1440,28 @@ mod tests {
             "opamp-generic carries SupplyDecl with pins 8/4 and +/-15 V implicit fallback"
         );
 
-        // PD11 / PTC-builtin-load: each starter default is the only default for its symbol.
-        let starter_defaults = [
+        // PD11 / PTC-builtin-load / S1.1: each symbol default is the only default for its symbol.
+        let expected_defaults = [
             ("Resistor-IEEE-Standard", "resistor"),
             ("Resistor-IEEE-Potentiometer", "potentiometer"),
             ("Capacitor-IEEE-NonPolarized", "capacitor"),
+            ("Inductor-COM-Air", "inductor"),
             ("Ground-COM-General", "ground"),
             ("Diode-COM-Standard", "diode-signal"),
             ("IC-COM-OpAmp", "opamp-generic"),
+            ("Source-COM-Square", "vsource-pulse"),
+            ("Source-COM-Current", "isource-dc"),
+            ("Source-Omnia-VCVS", "vcvs"),
+            ("Source-Omnia-VCCS", "vccs"),
+            ("Transistor-COM-BJT-NPN", "bjt-npn-gp"),
+            ("Transistor-COM-BJT-PNP", "bjt-pnp-gp"),
+            ("Transistor-COM-MOSFET-N-Enhancement", "mosfet-nmos-enh"),
+            ("Transistor-COM-MOSFET-P-Enhancement", "mosfet-pmos-enh"),
+            ("Power-Omnia-RailPos", "rail-pos-5v"),
+            ("Power-Omnia-RailNeg", "rail-neg-12v"),
         ];
-        assert_eq!(defaults_by_symbol.len(), starter_defaults.len());
-        for (sym_name, expected_part_id) in starter_defaults {
+        assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
+        for (sym_name, expected_part_id) in expected_defaults {
             let sym_id = symbols.by_name(sym_name).expect(sym_name);
             assert_eq!(
                 defaults_by_symbol.get(&sym_id).map(Vec::as_slice),
@@ -1451,6 +1472,70 @@ mod tests {
                 .default_for_symbol(sym_id)
                 .expect("default_for_symbol");
             assert_eq!(&*default_def.source_id, format!("omnia:{expected_part_id}"));
+        }
+
+        // S1.1 (`SD3`, `SD10`, `XD3`): verify rail definitions (dc param, no primary_param,
+        // PowerRail symbol class) and explicit-supply op-amp macromodels (R/C/E/G/D only).
+        for (rail_id, expected_dc) in [
+            ("rail-pos-3v3", 3.3),
+            ("rail-pos-5v", 5.0),
+            ("rail-pos-12v", 12.0),
+            ("rail-pos-15v", 15.0),
+            ("rail-neg-5v", -5.0),
+            ("rail-neg-12v", -12.0),
+            ("rail-neg-15v", -15.0),
+        ] {
+            let rail = catalog.resolve(rail_id).expect(rail_id);
+            assert_eq!(
+                symbols.get(rail.embedded.symbol).class,
+                omnia_symbols::SymbolClass::PowerRail,
+                "{rail_id} must bind to a PowerRail symbol"
+            );
+            assert_eq!(
+                rail.embedded.primary_param, None,
+                "{rail_id} must declare no primary_param (SD10)"
+            );
+            assert_eq!(
+                rail.embedded.sim,
+                EmbeddedSimBinding::Primitive {
+                    kind: PrimitiveKind::Rail,
+                    terminals: vec![0],
+                }
+            );
+            let dc = rail.embedded.param("dc").expect("rail dc param");
+            assert!(matches!(
+                dc.default,
+                ParamValue::Real { value, .. } if value == FiniteF64::new(expected_dc).unwrap()
+            ));
+        }
+
+        for opamp_id in ["opamp-jfet", "opamp-gp"] {
+            let def = catalog.resolve(opamp_id).expect(opamp_id);
+            assert_eq!(
+                def.embedded.sim.supply(),
+                Some(&SupplyDecl {
+                    pos: idx_8,
+                    neg: idx_4,
+                    implicit: None,
+                }),
+                "{opamp_id} must declare explicit supply pins 8/4 with no implicit fallback"
+            );
+            let spice = def.embedded.sim.spice().expect("op-amp SPICE block");
+            for line in spice.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty()
+                    || trimmed.starts_with('*')
+                    || trimmed.starts_with('.')
+                    || trimmed.starts_with('+')
+                {
+                    continue;
+                }
+                let prefix = trimmed.chars().next().unwrap().to_ascii_uppercase();
+                assert!(
+                    matches!(prefix, 'R' | 'C' | 'E' | 'G' | 'D'),
+                    "{opamp_id} macromodel must use only R/C/E/G/D elements (SD3), found: {trimmed}"
+                );
+            }
         }
 
         // Hashes match PK5 computed directly from the unpacked library/.

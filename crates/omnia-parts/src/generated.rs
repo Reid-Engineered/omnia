@@ -8,6 +8,76 @@ use crate::catalog::{
     BuiltinSimBinding, BuiltinSupplyDecl,
 };
 
+static PART_BJT_HNPN_HGP_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_BJT_HNPN_HGP_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_BJT_HNPN_HGP_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_BJT_HPNP_HGP_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_BJT_HPNP_HGP_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_BJT_HPNP_HGP_PARAMS: &[BuiltinParamSpec] = &[];
+
 static PART_CAPACITOR_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -5_080_000,
@@ -93,6 +163,341 @@ static PART_GROUND_PINS: &[BuiltinPin] = &[BuiltinPin {
 
 static PART_GROUND_PARAMS: &[BuiltinParamSpec] = &[];
 
+static PART_INDUCTOR_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_INDUCTOR_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_INDUCTOR_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ic",
+        label: "Initial current",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "inductance",
+        label: "Inductance",
+        kind: BuiltinParamKind::Real {
+            unit: Some("H"),
+            min_bits: Some(0x3c32725dd1d243ac),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "10m",
+            value_bits: 0x3f847ae147ae147b,
+        },
+        optional: false,
+    },
+];
+
+static PART_ISOURCE_HDC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_ISOURCE_HDC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "+",
+        role: PinRole::Power,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "-",
+        role: PinRole::Power,
+    },
+];
+
+static PART_ISOURCE_HDC_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ac_mag",
+        label: "AC magnitude",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "ac_phase",
+        label: "AC phase (deg)",
+        kind: BuiltinParamKind::Real {
+            unit: None,
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "ampl",
+        label: "Sine amplitude",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "dc",
+        label: "DC current",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1m",
+            value_bits: 0x3f50624dd2f1a9fc,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "delay",
+        label: "Delay",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "fall",
+        label: "Pulse fall time",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1u",
+            value_bits: 0x3eb0c6f7a0b5ed8d,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "freq",
+        label: "Sine frequency",
+        kind: BuiltinParamKind::Real {
+            unit: Some("Hz"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1k",
+            value_bits: 0x408f400000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "offset",
+        label: "Sine offset",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "period",
+        label: "Pulse period",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x3d719799812dea11),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1m",
+            value_bits: 0x3f50624dd2f1a9fc,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "rise",
+        label: "Pulse rise time",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1u",
+            value_bits: 0x3eb0c6f7a0b5ed8d,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "v1",
+        label: "Pulse initial current",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "v2",
+        label: "Pulse pulsed current",
+        kind: BuiltinParamKind::Real {
+            unit: Some("A"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1m",
+            value_bits: 0x3f50624dd2f1a9fc,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "waveform",
+        label: "Waveform",
+        kind: BuiltinParamKind::Enum(&["dc", "sin", "pulse"]),
+        default: BuiltinParamValue::Enum("dc"),
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "width",
+        label: "Pulse width",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "500u",
+            value_bits: 0x3f40624dd2f1a9fc,
+        },
+        optional: true,
+    },
+];
+
+static PART_MOSFET_HNMOS_HENH_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_MOSFET_HNMOS_HENH_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "d",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "g",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "s",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_MOSFET_HNMOS_HENH_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_MOSFET_HPMOS_HENH_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_MOSFET_HPMOS_HENH_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "d",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "g",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "s",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_MOSFET_HPMOS_HENH_PARAMS: &[BuiltinParamSpec] = &[];
+
 static PART_OPAMP_HGENERIC_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -11_430_000,
@@ -145,6 +550,112 @@ static PART_OPAMP_HGENERIC_PINS: &[BuiltinPin] = &[
 ];
 
 static PART_OPAMP_HGENERIC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_OPAMP_HGP_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -11_430_000,
+        y: -3_810_000,
+    },
+    Pt {
+        x: -11_430_000,
+        y: 3_810_000,
+    },
+    Pt {
+        x: 11_430_000,
+        y: 0,
+    },
+    Pt {
+        x: 0,
+        y: -11_430_000,
+    },
+    Pt {
+        x: 0,
+        y: 11_430_000,
+    },
+];
+
+static PART_OPAMP_HGP_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "3",
+        name: "in+",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "in-",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "1",
+        name: "out",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "8",
+        name: "v+",
+        role: PinRole::Power,
+    },
+    BuiltinPin {
+        number: "4",
+        name: "v-",
+        role: PinRole::Power,
+    },
+];
+
+static PART_OPAMP_HGP_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_OPAMP_HJFET_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -11_430_000,
+        y: -3_810_000,
+    },
+    Pt {
+        x: -11_430_000,
+        y: 3_810_000,
+    },
+    Pt {
+        x: 11_430_000,
+        y: 0,
+    },
+    Pt {
+        x: 0,
+        y: -11_430_000,
+    },
+    Pt {
+        x: 0,
+        y: 11_430_000,
+    },
+];
+
+static PART_OPAMP_HJFET_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "3",
+        name: "in+",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "in-",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "1",
+        name: "out",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "8",
+        name: "v+",
+        role: PinRole::Power,
+    },
+    BuiltinPin {
+        number: "4",
+        name: "v-",
+        role: PinRole::Power,
+    },
+];
+
+static PART_OPAMP_HJFET_PARAMS: &[BuiltinParamSpec] = &[];
 
 static PART_POTENTIOMETER_LOCAL_PINS: &[Pt] = &[
     Pt {
@@ -204,6 +715,167 @@ static PART_POTENTIOMETER_PARAMS: &[BuiltinParamSpec] = &[
     },
 ];
 
+static PART_RAIL_HNEG_H12V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HNEG_H12V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HNEG_H12V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "-12",
+        value_bits: 0xc028000000000000,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HNEG_H15V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HNEG_H15V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HNEG_H15V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "-15",
+        value_bits: 0xc02e000000000000,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HNEG_H5V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HNEG_H5V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HNEG_H5V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "-5",
+        value_bits: 0xc014000000000000,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HPOS_H12V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HPOS_H12V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HPOS_H12V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "12",
+        value_bits: 0x4028000000000000,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HPOS_H15V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HPOS_H15V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HPOS_H15V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "15",
+        value_bits: 0x402e000000000000,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HPOS_H3V3_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HPOS_H3V3_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HPOS_H3V3_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "3.3",
+        value_bits: 0x400a666666666666,
+    },
+    optional: false,
+}];
+
+static PART_RAIL_HPOS_H5V_LOCAL_PINS: &[Pt] = &[Pt { x: 0, y: 0 }];
+
+static PART_RAIL_HPOS_H5V_PINS: &[BuiltinPin] = &[BuiltinPin {
+    number: "1",
+    name: "v",
+    role: PinRole::Power,
+}];
+
+static PART_RAIL_HPOS_H5V_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "dc",
+    label: "Rail voltage",
+    kind: BuiltinParamKind::Real {
+        unit: Some("V"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "5",
+        value_bits: 0x4014000000000000,
+    },
+    optional: false,
+}];
+
 static PART_RESISTOR_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -5_080_000,
@@ -255,6 +927,120 @@ static PART_RESISTOR_PARAMS: &[BuiltinParamSpec] = &[
         optional: true,
     },
 ];
+
+static PART_VCCS_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: -2_540_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 2_540_000,
+    },
+];
+
+static PART_VCCS_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "out+",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "out-",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "in+",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "4",
+        name: "in-",
+        role: PinRole::Input,
+    },
+];
+
+static PART_VCCS_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "gm",
+    label: "Transconductance (S)",
+    kind: BuiltinParamKind::Real {
+        unit: Some("S"),
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "1m",
+        value_bits: 0x3f50624dd2f1a9fc,
+    },
+    optional: false,
+}];
+
+static PART_VCVS_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: -2_540_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 2_540_000,
+    },
+];
+
+static PART_VCVS_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "out+",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "out-",
+        role: PinRole::Output,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "in+",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "4",
+        name: "in-",
+        role: PinRole::Input,
+    },
+];
+
+static PART_VCVS_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {
+    name: "gain",
+    label: "Voltage gain (V/V)",
+    kind: BuiltinParamKind::Real {
+        unit: None,
+        min_bits: None,
+        max_bits: None,
+    },
+    default: BuiltinParamValue::Real {
+        raw: "1",
+        value_bits: 0x3ff0000000000000,
+    },
+    optional: false,
+}];
 
 static PART_VSOURCE_HAC_LOCAL_PINS: &[Pt] = &[
     Pt { x: 5_080_000, y: 0 },
@@ -395,7 +1181,7 @@ static PART_VSOURCE_HAC_PARAMS: &[BuiltinParamSpec] = &[
         label: "Pulse period",
         kind: BuiltinParamKind::Real {
             unit: Some("s"),
-            min_bits: Some(0x0000000000000000),
+            min_bits: Some(0x3d719799812dea11),
             max_bits: None,
         },
         default: BuiltinParamValue::Real {
@@ -608,7 +1394,7 @@ static PART_VSOURCE_HDC_PARAMS: &[BuiltinParamSpec] = &[
         label: "Pulse period",
         kind: BuiltinParamKind::Real {
             unit: Some("s"),
-            min_bits: Some(0x0000000000000000),
+            min_bits: Some(0x3d719799812dea11),
             max_bits: None,
         },
         default: BuiltinParamValue::Real {
@@ -682,7 +1468,304 @@ static PART_VSOURCE_HDC_PARAMS: &[BuiltinParamSpec] = &[
     },
 ];
 
+static PART_VSOURCE_HPULSE_LOCAL_PINS: &[Pt] = &[
+    Pt { x: 5_080_000, y: 0 },
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+];
+
+static PART_VSOURCE_HPULSE_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "+",
+        role: PinRole::Power,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "-",
+        role: PinRole::Power,
+    },
+];
+
+static PART_VSOURCE_HPULSE_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ac_mag",
+        label: "AC magnitude",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "ac_phase",
+        label: "AC phase (deg)",
+        kind: BuiltinParamKind::Real {
+            unit: None,
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "ampl",
+        label: "Sine amplitude",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "dc",
+        label: "DC voltage",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "delay",
+        label: "Delay",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "fall",
+        label: "Pulse fall time",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1u",
+            value_bits: 0x3eb0c6f7a0b5ed8d,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "freq",
+        label: "Sine frequency",
+        kind: BuiltinParamKind::Real {
+            unit: Some("Hz"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1k",
+            value_bits: 0x408f400000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "offset",
+        label: "Sine offset",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: true,
+    },
+    BuiltinParamSpec {
+        name: "period",
+        label: "Pulse period",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x3d719799812dea11),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1m",
+            value_bits: 0x3f50624dd2f1a9fc,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "rise",
+        label: "Pulse rise time",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "1u",
+            value_bits: 0x3eb0c6f7a0b5ed8d,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "v1",
+        label: "Pulse initial value",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "0",
+            value_bits: 0x0000000000000000,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "v2",
+        label: "Pulse pulsed value",
+        kind: BuiltinParamKind::Real {
+            unit: Some("V"),
+            min_bits: None,
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "5",
+            value_bits: 0x4014000000000000,
+        },
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "waveform",
+        label: "Waveform",
+        kind: BuiltinParamKind::Enum(&["dc", "sin", "pulse"]),
+        default: BuiltinParamValue::Enum("pulse"),
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "width",
+        label: "Pulse width",
+        kind: BuiltinParamKind::Real {
+            unit: Some("s"),
+            min_bits: Some(0x0000000000000000),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "500u",
+            value_bits: 0x3f40624dd2f1a9fc,
+        },
+        optional: false,
+    },
+];
+
 pub static BUILTINS: &[BuiltinPart] = &[
+    BuiltinPart {
+        id: "bjt-npn-gp",
+        source_id: "omnia:bjt-npn-gp",
+        content_hash: [
+            0xde, 0x33, 0xb8, 0x6b, 0x6a, 0x06, 0x28, 0xe5, 0xe3, 0xd2, 0x55, 0x5a, 0xec, 0xbc,
+            0x64, 0x35, 0x65, 0x65, 0x4b, 0xc5, 0x51, 0xdc, 0x38, 0x7a, 0x6c, 0x3c, 0x20, 0x48,
+            0xf9, 0x16, 0x6e, 0x61,
+        ],
+        name: "NPN BJT (general-purpose)",
+        category: "Transistors",
+        description: "Generic small-signal silicon NPN bipolar junction transistor",
+        tags: &["transistor", "bjt", "npn", "silicon"],
+        datasheet: None,
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: true,
+        local_pins: PART_BJT_HNPN_HGP_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_BJT_HNPN_HGP_PINS,
+        params: PART_BJT_HNPN_HGP_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "BJT_NPN_GP",
+            terminals: &[0, 1, 2],
+            spice: ".model BJT_NPN_GP NPN(\n+ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.2\n+ BR=5 NR=1.0 RB=10 RC=1.0 RE=0.5\n+ CJE=20e-12 VJE=0.75 MJE=0.35 TF=400e-12\n+ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/bjt-gp.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "bjt-pnp-gp",
+        source_id: "omnia:bjt-pnp-gp",
+        content_hash: [
+            0xfc, 0x96, 0x60, 0x86, 0x37, 0x21, 0xe6, 0xb0, 0x28, 0x9c, 0x61, 0x16, 0x63, 0x96,
+            0x46, 0xa3, 0xea, 0x0b, 0x23, 0x7a, 0xab, 0x12, 0xa3, 0xab, 0xe5, 0xb1, 0x5b, 0xb6,
+            0x0d, 0x49, 0xf3, 0xd4,
+        ],
+        name: "PNP BJT (general-purpose)",
+        category: "Transistors",
+        description: "Generic small-signal silicon PNP bipolar junction transistor",
+        tags: &["transistor", "bjt", "pnp", "silicon"],
+        datasheet: None,
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: true,
+        local_pins: PART_BJT_HPNP_HGP_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_BJT_HPNP_HGP_PINS,
+        params: PART_BJT_HPNP_HGP_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "BJT_PNP_GP",
+            terminals: &[0, 1, 2],
+            spice: ".model BJT_PNP_GP PNP(\n+ IS=1e-14 BF=180 NF=1.0 VAF=80 IKF=0.1\n+ BR=4 NR=1.0 RB=10 RC=1.0 RE=0.5\n+ CJE=20e-12 VJE=0.75 MJE=0.35 TF=450e-12\n+ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/bjt-gp.lib"),
+        }),
+    },
     BuiltinPart {
         id: "capacitor",
         source_id: "omnia:capacitor",
@@ -798,6 +1881,160 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: None,
     },
     BuiltinPart {
+        id: "inductor",
+        source_id: "omnia:inductor",
+        content_hash: [
+            0xa1, 0x1f, 0x7d, 0x65, 0x61, 0xb1, 0x82, 0x4b, 0x7c, 0x84, 0xa4, 0xce, 0x1a, 0x26,
+            0x7c, 0xa4, 0xc5, 0x4d, 0xed, 0x1c, 0x2e, 0xd6, 0x75, 0xf7, 0x69, 0x6f, 0x12, 0x70,
+            0xf1, 0x03, 0xe8, 0x42,
+        ],
+        name: "Inductor",
+        category: "Passives",
+        description: "Ideal linear two-terminal air-core inductor",
+        tags: &["passive", "inductor", "linear"],
+        datasheet: None,
+        designator_prefix: "L",
+        symbol: SymbolId(8),
+        symbol_default: true,
+        local_pins: PART_INDUCTOR_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_INDUCTOR_PINS,
+        params: PART_INDUCTOR_PARAMS,
+        primary_param: Some("inductance"),
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Inductor,
+            terminals: &[0, 1],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "isource-dc",
+        source_id: "omnia:isource-dc",
+        content_hash: [
+            0x19, 0x81, 0x20, 0x45, 0xa4, 0xa5, 0xdf, 0x71, 0x89, 0x08, 0xe4, 0xa8, 0x22, 0x59,
+            0x70, 0x69, 0xe5, 0x3b, 0x03, 0xcc, 0xc9, 0x82, 0x39, 0x8a, 0xcc, 0x66, 0x47, 0xf6,
+            0x36, 0x9a, 0xd0, 0xb6,
+        ],
+        name: "DC current source",
+        category: "Sources",
+        description: "Independent current source defaulting to a DC waveform",
+        tags: &["source", "current", "dc"],
+        datasheet: None,
+        designator_prefix: "I",
+        symbol: SymbolId(10),
+        symbol_default: true,
+        local_pins: PART_ISOURCE_HDC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_ISOURCE_HDC_PINS,
+        params: PART_ISOURCE_HDC_PARAMS,
+        primary_param: Some("dc"),
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::ISource,
+            terminals: &[0, 1],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "mosfet-nmos-enh",
+        source_id: "omnia:mosfet-nmos-enh",
+        content_hash: [
+            0x8e, 0x5e, 0xd4, 0x5a, 0xc6, 0x4d, 0x06, 0x51, 0x1e, 0xf2, 0x82, 0x08, 0x1f, 0x82,
+            0xb4, 0x9b, 0x0a, 0x17, 0xe7, 0x24, 0xde, 0xa7, 0x4f, 0x6d, 0x3e, 0x62, 0xb3, 0xbb,
+            0xe9, 0x2b, 0x63, 0x4e,
+        ],
+        name: "N-channel MOSFET (enhancement)",
+        category: "Transistors",
+        description: "Generic three-terminal small-signal enhancement N-channel MOSFET (body tied to source)",
+        tags: &["transistor", "mosfet", "nmos", "enhancement"],
+        datasheet: None,
+        designator_prefix: "M",
+        symbol: SymbolId(15),
+        symbol_default: true,
+        local_pins: PART_MOSFET_HNMOS_HENH_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_MOSFET_HNMOS_HENH_PINS,
+        params: PART_MOSFET_HNMOS_HENH_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Subckt {
+            entry: "MOSFET_NMOS_ENH",
+            terminals: &[0, 1, 2],
+            spice: ".model MOSFET_NMOS_ENH_MOD NMOS(\n+ LEVEL=1 VTO=2.0 KP=0.12 LAMBDA=0.01 RD=1.0 RS=0.5\n+ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)\n.subckt MOSFET_NMOS_ENH d g s\nM1 d g s s MOSFET_NMOS_ENH_MOD\n.ends MOSFET_NMOS_ENH\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/mosfet-enh.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "mosfet-pmos-enh",
+        source_id: "omnia:mosfet-pmos-enh",
+        content_hash: [
+            0xef, 0xf2, 0x3f, 0x42, 0x4c, 0xb2, 0xdb, 0x11, 0x07, 0x88, 0xf8, 0x69, 0x05, 0x0c,
+            0xf4, 0x0c, 0x61, 0x77, 0xf9, 0x0a, 0x55, 0x57, 0xd8, 0x2e, 0xf5, 0xf5, 0xc2, 0x6a,
+            0x20, 0x72, 0xd5, 0xc0,
+        ],
+        name: "P-channel MOSFET (enhancement)",
+        category: "Transistors",
+        description: "Generic three-terminal small-signal enhancement P-channel MOSFET (body tied to source)",
+        tags: &["transistor", "mosfet", "pmos", "enhancement"],
+        datasheet: None,
+        designator_prefix: "M",
+        symbol: SymbolId(16),
+        symbol_default: true,
+        local_pins: PART_MOSFET_HPMOS_HENH_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_MOSFET_HPMOS_HENH_PINS,
+        params: PART_MOSFET_HPMOS_HENH_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Subckt {
+            entry: "MOSFET_PMOS_ENH",
+            terminals: &[0, 1, 2],
+            spice: ".model MOSFET_PMOS_ENH_MOD PMOS(\n+ LEVEL=1 VTO=-2.0 KP=0.06 LAMBDA=0.01 RD=1.5 RS=0.8\n+ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)\n.subckt MOSFET_PMOS_ENH d g s\nM1 d g s s MOSFET_PMOS_ENH_MOD\n.ends MOSFET_PMOS_ENH\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/mosfet-enh.lib"),
+        }),
+    },
+    BuiltinPart {
         id: "opamp-generic",
         source_id: "omnia:opamp-generic",
         content_hash: [
@@ -843,6 +2080,96 @@ pub static BUILTINS: &[BuiltinPart] = &[
         }),
     },
     BuiltinPart {
+        id: "opamp-gp",
+        source_id: "omnia:opamp-gp",
+        content_hash: [
+            0x3e, 0xb8, 0x99, 0x6c, 0x34, 0xce, 0x4c, 0xec, 0xfd, 0x0f, 0xfb, 0x51, 0xea, 0xe1,
+            0x05, 0x7f, 0x1a, 0x92, 0x80, 0x6e, 0x87, 0xb7, 0x2e, 0x5e, 0xbd, 0xaf, 0x52, 0x7c,
+            0xd3, 0x23, 0xb0, 0x43,
+        ],
+        name: "Op-amp (general-purpose BJT)",
+        category: "Op-Amps",
+        description: "Generic compensated bipolar operational amplifier macromodel requiring explicit supplies",
+        tags: &["opamp", "bjt", "analog"],
+        datasheet: None,
+        designator_prefix: "U",
+        symbol: SymbolId(3),
+        symbol_default: false,
+        local_pins: PART_OPAMP_HGP_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: PART_OPAMP_HGP_PINS,
+        params: PART_OPAMP_HGP_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Subckt {
+            entry: "OPAMP_GP",
+            terminals: &[0, 1, 3, 4, 2],
+            spice: ".model OPAMP_GP_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_GP inp inn vcc vee out\n* Mid-supply reference\nRmid1 vcc mid 100k\nRmid2 mid vee 100k\n* Differential and common-mode input impedance\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 5 Hz -> Cgain = 159.1549 pF -> GBW = 1 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.1549e-12\n* Supply-referenced rail clamps (~2 V headroom on +/-15 V supplies)\nEhi vhi mid vcc mid 0.85\nElo vlo mid vee mid 0.85\nDcp gain vhi OPAMP_GP_CLAMP\nDcn vlo gain OPAMP_GP_CLAMP\n* Buffered output stage with 75 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OPAMP_GP\n",
+            supply: Some(BuiltinSupplyDecl {
+                pos: 3,
+                neg: 4,
+                implicit_bits: None,
+            }),
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/opamps/opamp-gp.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "opamp-jfet",
+        source_id: "omnia:opamp-jfet",
+        content_hash: [
+            0x86, 0xb1, 0x48, 0xa0, 0x37, 0x76, 0x29, 0x56, 0xe1, 0x98, 0x1e, 0xa5, 0x8f, 0xe4,
+            0x0b, 0x98, 0x8d, 0x32, 0xd3, 0x31, 0x1b, 0x6e, 0x10, 0x4e, 0xdb, 0x3c, 0x31, 0x2b,
+            0x97, 0x83, 0x4f, 0x83,
+        ],
+        name: "Op-amp (JFET-input)",
+        category: "Op-Amps",
+        description: "Generic high-impedance JFET-input operational amplifier macromodel requiring explicit supplies",
+        tags: &["opamp", "jfet", "analog"],
+        datasheet: None,
+        designator_prefix: "U",
+        symbol: SymbolId(3),
+        symbol_default: false,
+        local_pins: PART_OPAMP_HJFET_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: PART_OPAMP_HJFET_PINS,
+        params: PART_OPAMP_HJFET_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Subckt {
+            entry: "OPAMP_JFET",
+            terminals: &[0, 1, 3, 4, 2],
+            spice: ".model OPAMP_JFET_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_JFET inp inn vcc vee out\n* Mid-supply reference\nRmid1 vcc mid 100k\nRmid2 mid vee 100k\n* High-impedance JFET input stage\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 15 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps (~1.5 V headroom on +/-12 V supplies)\nEhi vhi mid vcc mid 0.875\nElo vlo mid vee mid 0.875\nDcp gain vhi OPAMP_JFET_CLAMP\nDcn vlo gain OPAMP_JFET_CLAMP\n* Buffered output stage with 100 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 100\n.ends OPAMP_JFET\n",
+            supply: Some(BuiltinSupplyDecl {
+                pos: 3,
+                neg: 4,
+                implicit_bits: None,
+            }),
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/opamps/opamp-jfet.lib"),
+        }),
+    },
+    BuiltinPart {
         id: "potentiometer",
         source_id: "omnia:potentiometer",
         content_hash: [
@@ -875,6 +2202,246 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Primitive {
             kind: PrimitiveKind::Potentiometer,
             terminals: &[0, 1, 2],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-neg-12v",
+        source_id: "omnia:rail-neg-12v",
+        content_hash: [
+            0x44, 0x4e, 0xa1, 0x23, 0x7e, 0x24, 0xc2, 0x8e, 0x46, 0x38, 0xa7, 0x4c, 0xff, 0x8a,
+            0x87, 0xde, 0xec, 0x94, 0x89, 0xa8, 0x15, 0x2b, 0x45, 0x60, 0x2a, 0x33, 0x12, 0x21,
+            0x37, 0x94, 0xdb, 0xc7,
+        ],
+        name: "Supply rail (-12 V)",
+        category: "Power",
+        description: "Named negative -12 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "-12v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(18),
+        symbol_default: true,
+        local_pins: PART_RAIL_HNEG_H12V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: 0,
+            },
+            max: Pt {
+                x: 3_048_000,
+                y: 6_096_000,
+            },
+        },
+        pins: PART_RAIL_HNEG_H12V_PINS,
+        params: PART_RAIL_HNEG_H12V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-neg-15v",
+        source_id: "omnia:rail-neg-15v",
+        content_hash: [
+            0x97, 0x49, 0x49, 0x45, 0xf8, 0x32, 0x97, 0x17, 0xb3, 0x56, 0xc8, 0x97, 0xaa, 0x7d,
+            0xb4, 0x9b, 0xee, 0x1c, 0xbe, 0xe6, 0x8c, 0x09, 0x89, 0x93, 0x49, 0x4e, 0x5c, 0x1a,
+            0x9a, 0xe2, 0x3d, 0x89,
+        ],
+        name: "Supply rail (-15 V)",
+        category: "Power",
+        description: "Named negative -15 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "-15v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(18),
+        symbol_default: false,
+        local_pins: PART_RAIL_HNEG_H15V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: 0,
+            },
+            max: Pt {
+                x: 3_048_000,
+                y: 6_096_000,
+            },
+        },
+        pins: PART_RAIL_HNEG_H15V_PINS,
+        params: PART_RAIL_HNEG_H15V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-neg-5v",
+        source_id: "omnia:rail-neg-5v",
+        content_hash: [
+            0xcd, 0xf7, 0xe7, 0x94, 0xc9, 0x44, 0xee, 0xc3, 0x98, 0xb9, 0x6c, 0x37, 0x5c, 0x51,
+            0xb8, 0x3d, 0x86, 0xf6, 0x46, 0xa0, 0x7e, 0x02, 0x42, 0x00, 0xf0, 0x61, 0x42, 0x8b,
+            0xe5, 0x77, 0x13, 0xea,
+        ],
+        name: "Supply rail (-5 V)",
+        category: "Power",
+        description: "Named negative -5 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "-5v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(18),
+        symbol_default: false,
+        local_pins: PART_RAIL_HNEG_H5V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: 0,
+            },
+            max: Pt {
+                x: 3_048_000,
+                y: 6_096_000,
+            },
+        },
+        pins: PART_RAIL_HNEG_H5V_PINS,
+        params: PART_RAIL_HNEG_H5V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-pos-12v",
+        source_id: "omnia:rail-pos-12v",
+        content_hash: [
+            0x3b, 0xd4, 0x5b, 0xfc, 0xcd, 0x57, 0x59, 0x5c, 0xd8, 0x5a, 0xcb, 0xb8, 0x86, 0x4d,
+            0x44, 0xac, 0x36, 0xac, 0x49, 0x46, 0x53, 0xd3, 0x01, 0xdb, 0x95, 0xb5, 0x55, 0x86,
+            0xd0, 0x02, 0x60, 0x7c,
+        ],
+        name: "Supply rail (+12 V)",
+        category: "Power",
+        description: "Named positive +12 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "12v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(17),
+        symbol_default: false,
+        local_pins: PART_RAIL_HPOS_H12V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: -6_096_000,
+            },
+            max: Pt { x: 3_048_000, y: 0 },
+        },
+        pins: PART_RAIL_HPOS_H12V_PINS,
+        params: PART_RAIL_HPOS_H12V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-pos-15v",
+        source_id: "omnia:rail-pos-15v",
+        content_hash: [
+            0x6e, 0x24, 0xcc, 0x00, 0xe0, 0x82, 0x1a, 0xd5, 0x85, 0xe9, 0xd0, 0xb9, 0xe9, 0x28,
+            0x84, 0xb8, 0x78, 0x04, 0x3a, 0x5c, 0x30, 0x99, 0xe8, 0xd2, 0xd4, 0xf1, 0xbe, 0x34,
+            0x91, 0x37, 0xb6, 0x5b,
+        ],
+        name: "Supply rail (+15 V)",
+        category: "Power",
+        description: "Named positive +15 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "15v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(17),
+        symbol_default: false,
+        local_pins: PART_RAIL_HPOS_H15V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: -6_096_000,
+            },
+            max: Pt { x: 3_048_000, y: 0 },
+        },
+        pins: PART_RAIL_HPOS_H15V_PINS,
+        params: PART_RAIL_HPOS_H15V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-pos-3v3",
+        source_id: "omnia:rail-pos-3v3",
+        content_hash: [
+            0x29, 0x35, 0x34, 0x9e, 0xa8, 0x24, 0x5f, 0x3d, 0x87, 0x2c, 0x75, 0x4a, 0x45, 0x1d,
+            0x7a, 0x4f, 0xa7, 0x5d, 0x52, 0xec, 0x01, 0xfa, 0xdf, 0x23, 0x02, 0xc2, 0x3a, 0xca,
+            0xb6, 0x71, 0x18, 0x2b,
+        ],
+        name: "Supply rail (+3.3 V)",
+        category: "Power",
+        description: "Named positive +3.3 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "3.3v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(17),
+        symbol_default: false,
+        local_pins: PART_RAIL_HPOS_H3V3_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: -6_096_000,
+            },
+            max: Pt { x: 3_048_000, y: 0 },
+        },
+        pins: PART_RAIL_HPOS_H3V3_PINS,
+        params: PART_RAIL_HPOS_H3V3_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "rail-pos-5v",
+        source_id: "omnia:rail-pos-5v",
+        content_hash: [
+            0x33, 0x12, 0x77, 0xcf, 0xd8, 0x17, 0xb6, 0xfd, 0x9a, 0x78, 0xa8, 0x3e, 0x7d, 0x84,
+            0x9a, 0x69, 0xc4, 0xca, 0x30, 0x65, 0x90, 0x2e, 0x59, 0x80, 0xb5, 0x5f, 0x5f, 0x5b,
+            0x6b, 0xfd, 0xec, 0x2f,
+        ],
+        name: "Supply rail (+5 V)",
+        category: "Power",
+        description: "Named positive +5 V DC supply rail referenced to ground",
+        tags: &["power", "rail", "supply", "5v"],
+        datasheet: None,
+        designator_prefix: "",
+        symbol: SymbolId(17),
+        symbol_default: true,
+        local_pins: PART_RAIL_HPOS_H5V_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -3_048_000,
+                y: -6_096_000,
+            },
+            max: Pt { x: 3_048_000, y: 0 },
+        },
+        pins: PART_RAIL_HPOS_H5V_PINS,
+        params: PART_RAIL_HPOS_H5V_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: &[0],
         },
         license: None,
     },
@@ -915,12 +2482,84 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: None,
     },
     BuiltinPart {
+        id: "vccs",
+        source_id: "omnia:vccs",
+        content_hash: [
+            0x2d, 0xce, 0x6a, 0xc6, 0x7e, 0x21, 0x74, 0xc3, 0x63, 0x90, 0x01, 0x97, 0x22, 0x9d,
+            0x42, 0xaa, 0x03, 0x2b, 0x0b, 0xbb, 0xe0, 0x5c, 0x00, 0x1e, 0xa6, 0x72, 0xa0, 0x5a,
+            0xc9, 0xdc, 0xdf, 0x28,
+        ],
+        name: "VCCS (voltage-controlled current source)",
+        category: "Sources",
+        description: "Ideal linear four-terminal voltage-controlled current source (SPICE G)",
+        tags: &["source", "dependent", "vccs", "linear"],
+        datasheet: None,
+        designator_prefix: "G",
+        symbol: SymbolId(12),
+        symbol_default: true,
+        local_pins: PART_VCCS_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_VCCS_PINS,
+        params: PART_VCCS_PARAMS,
+        primary_param: Some("gm"),
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Vccs,
+            terminals: &[0, 1, 2, 3],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "vcvs",
+        source_id: "omnia:vcvs",
+        content_hash: [
+            0xcc, 0xd5, 0x17, 0xef, 0xb4, 0x32, 0x61, 0x92, 0x88, 0xb0, 0x32, 0x82, 0x1c, 0x7a,
+            0xe3, 0x9f, 0x0d, 0xd4, 0xb1, 0xe8, 0x93, 0x13, 0x45, 0x3e, 0xf9, 0x48, 0x56, 0xbf,
+            0x70, 0x3a, 0x36, 0xb6,
+        ],
+        name: "VCVS (voltage-controlled voltage source)",
+        category: "Sources",
+        description: "Ideal linear four-terminal voltage-controlled voltage source (SPICE E)",
+        tags: &["source", "dependent", "vcvs", "linear"],
+        datasheet: None,
+        designator_prefix: "E",
+        symbol: SymbolId(11),
+        symbol_default: true,
+        local_pins: PART_VCVS_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_VCVS_PINS,
+        params: PART_VCVS_PARAMS,
+        primary_param: Some("gain"),
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::Vcvs,
+            terminals: &[0, 1, 2, 3],
+        },
+        license: None,
+    },
+    BuiltinPart {
         id: "vsource-ac",
         source_id: "omnia:vsource-ac",
         content_hash: [
-            0xba, 0x2b, 0xd4, 0x51, 0x8a, 0x3c, 0x62, 0x81, 0xfa, 0x3e, 0x6e, 0x50, 0x01, 0x0f,
-            0x20, 0x25, 0x84, 0xc8, 0x04, 0xb5, 0x82, 0x65, 0x70, 0x00, 0xcd, 0xf5, 0x8c, 0x58,
-            0x5d, 0x6b, 0x8f, 0xef,
+            0x2b, 0x29, 0x15, 0x55, 0x60, 0x1c, 0xd4, 0x4e, 0x2f, 0x35, 0x9e, 0x03, 0xfb, 0x45,
+            0xed, 0x40, 0x0d, 0x3c, 0xbe, 0x98, 0xd5, 0xb3, 0xbf, 0x1e, 0x93, 0xdd, 0xa6, 0xc1,
+            0xf5, 0xd1, 0xa8, 0xaa,
         ],
         name: "AC voltage source",
         category: "Sources",
@@ -954,9 +2593,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "vsource-dc",
         source_id: "omnia:vsource-dc",
         content_hash: [
-            0xa4, 0x88, 0x38, 0xa6, 0x83, 0x2c, 0x77, 0x8c, 0x7f, 0x5b, 0x65, 0xdf, 0xaa, 0xea,
-            0xf5, 0x83, 0xaf, 0xf9, 0x1d, 0x6f, 0xd7, 0x31, 0x59, 0xf6, 0x36, 0xa7, 0x77, 0x17,
-            0x3f, 0xb1, 0x52, 0xce,
+            0x10, 0xe0, 0xa4, 0xb3, 0x1b, 0x97, 0x0d, 0xe8, 0xe3, 0xcb, 0x23, 0x86, 0x38, 0xb7,
+            0x4e, 0x7f, 0xfc, 0x57, 0x05, 0x6c, 0x9f, 0x34, 0x19, 0x84, 0x8f, 0x93, 0xfc, 0xc2,
+            0x65, 0x53, 0x08, 0x82,
         ],
         name: "DC voltage source",
         category: "Sources",
@@ -980,6 +2619,42 @@ pub static BUILTINS: &[BuiltinPart] = &[
         pins: PART_VSOURCE_HDC_PINS,
         params: PART_VSOURCE_HDC_PARAMS,
         primary_param: Some("dc"),
+        sim: BuiltinSimBinding::Primitive {
+            kind: PrimitiveKind::VSource,
+            terminals: &[0, 1],
+        },
+        license: None,
+    },
+    BuiltinPart {
+        id: "vsource-pulse",
+        source_id: "omnia:vsource-pulse",
+        content_hash: [
+            0xc6, 0x5b, 0xad, 0x0e, 0x24, 0xe7, 0xfd, 0xf8, 0xc4, 0xd7, 0x1b, 0xc3, 0x1c, 0x7d,
+            0xa0, 0xe3, 0x01, 0x93, 0x3f, 0x36, 0x36, 0x59, 0xc3, 0x7d, 0xb8, 0x40, 0x09, 0x6f,
+            0x8a, 0x15, 0xce, 0x00,
+        ],
+        name: "Pulse voltage source",
+        category: "Sources",
+        description: "Independent voltage source defaulting to a rectangular pulse waveform",
+        tags: &["source", "voltage", "pulse", "square"],
+        datasheet: None,
+        designator_prefix: "V",
+        symbol: SymbolId(9),
+        symbol_default: true,
+        local_pins: PART_VSOURCE_HPULSE_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_VSOURCE_HPULSE_PINS,
+        params: PART_VSOURCE_HPULSE_PARAMS,
+        primary_param: Some("v2"),
         sim: BuiltinSimBinding::Primitive {
             kind: PrimitiveKind::VSource,
             terminals: &[0, 1],

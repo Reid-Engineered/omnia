@@ -1,0 +1,26 @@
+schema = 1
+id = "rail-neg-12v"
+name = "Supply rail (-12 V)"
+category = "Power"
+description = "Named negative -12 V DC supply rail referenced to ground"
+tags = ["power", "rail", "supply", "-12v"]
+
+[symbol]
+builtin = "Power-Omnia-RailNeg"
+default = true
+
+[[pins]]
+number = "1"
+name = "v"
+role = "power"
+
+[params.dc]
+kind = "real"
+unit = "V"
+default = "-12"
+label = "Rail voltage"
+
+[sim]
+kind = "primitive"
+primitive = "rail"
+pins = ["1"]

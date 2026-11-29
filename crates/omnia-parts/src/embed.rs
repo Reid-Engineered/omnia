@@ -6,8 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use omnia_doc::{
-    Command, Doc, EmbeddedPartDef, Orient, ParamKind, ParamValue, Params, Part, PartDefId,
-    PlaceDef, Pt, SymbolId, parse_value,
+    Command, Doc, EmbeddedPartDef, EmbeddedSimBinding, Orient, ParamKind, ParamValue, Params, Part,
+    PartDefId, PlaceDef, PrimitiveKind, Pt, SymbolId, parse_value,
     part_def::{MAX_PARAM_STRING_BYTES, validate, validate_instance},
 };
 use omnia_symbols::{SymbolDef, SymbolLibrary};
@@ -149,8 +149,40 @@ pub(crate) fn to_embedded(def: &PartDef) -> Result<Arc<EmbeddedPartDef>, Library
     Ok(Arc::new(embedded))
 }
 
+fn is_rail_def(embedded: &EmbeddedPartDef) -> bool {
+    matches!(
+        embedded.sim,
+        EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            ..
+        }
+    )
+}
+
+fn default_rail_display_name(embedded: &EmbeddedPartDef) -> Arc<str> {
+    if let Some(spec) = embedded.param("dc")
+        && let ParamValue::Real { raw, value } = &spec.default
+    {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let needs_plus = !trimmed.starts_with(['+', '-']) && value.get() > 0.0;
+            let suffix = if trimmed.ends_with(['V', 'v']) {
+                ""
+            } else {
+                "V"
+            };
+            return if needs_plus {
+                Arc::from(format!("+{trimmed}{suffix}"))
+            } else {
+                Arc::from(format!("{trimmed}{suffix}"))
+            };
+        }
+    }
+    Arc::clone(&embedded.name)
+}
+
 /// Builds a [`Command::PlacePart`] for an already-validated [`EmbeddedPartDef`] with an optional
-/// primary-parameter value override (`PD6`, `PD8`, `PD11`).
+/// primary-parameter value override (`PD6`, `PD8`, `PD11`) or free-text rail name (`SD10`).
 pub(crate) fn place_embedded(
     embedded: Arc<EmbeddedPartDef>,
     at: Pt,
@@ -189,6 +221,22 @@ pub(crate) fn place_embedded(
             })?;
             param_display_arc(&spec.default)
         }
+        (None, Some(raw)) if is_rail_def(&embedded) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > MAX_PARAM_STRING_BYTES
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err(PlaceError::InvalidValue {
+                    source_id: Arc::clone(&embedded.source_id),
+                    param: Arc::from(""),
+                    reason: "rail display name must be non-empty printable text within PK7 length"
+                        .into(),
+                });
+            }
+            Arc::from(trimmed)
+        }
+        (None, None) if is_rail_def(&embedded) => default_rail_display_name(&embedded),
         (None, Some(_)) => {
             return Err(PlaceError::NoPrimaryParam {
                 source_id: Arc::clone(&embedded.source_id),
@@ -2285,5 +2333,161 @@ spice = \".model DTEST D(IS=1e-14)\"\n"
                 library_source_id: Arc::from("alt/diode-case"),
             }]
         );
+    }
+
+    #[test]
+    fn s1_1_sd10_rail_placement_sets_distinct_preset_or_explicit_names_keeping_dc_separate() {
+        let catalog = Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let pos_sym = symbols
+            .by_name("Power-Omnia-RailPos")
+            .expect("Power-Omnia-RailPos");
+        let neg_sym = symbols
+            .by_name("Power-Omnia-RailNeg")
+            .expect("Power-Omnia-RailNeg");
+
+        let mut doc = Doc::new();
+        let pos_id = single_part_id(
+            &doc.apply(
+                catalog
+                    .place_symbol(pos_sym, Pt::ZERO, Orient::IDENTITY, "".into(), None)
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        let neg_id = single_part_id(
+            &doc.apply(
+                catalog
+                    .place_symbol(
+                        neg_sym,
+                        Pt::new(10_160_000, 0).unwrap(),
+                        Orient::IDENTITY,
+                        "".into(),
+                        None,
+                    )
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        let custom_id = single_part_id(
+            &doc.apply(
+                catalog
+                    .place_command_with_value(
+                        "omnia:rail-pos-5v",
+                        Pt::new(20_320_000, 0).unwrap(),
+                        Orient::IDENTITY,
+                        "".into(),
+                        Some("VDD_IO"),
+                    )
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(doc.part(pos_id).unwrap().value.as_ref(), "+5V");
+        assert_eq!(doc.part(neg_id).unwrap().value.as_ref(), "-12V");
+        assert_ne!(
+            doc.part(pos_id).unwrap().value,
+            doc.part(neg_id).unwrap().value
+        );
+        assert_eq!(doc.part(custom_id).unwrap().value.as_ref(), "VDD_IO");
+
+        // `dc` remains a separate typed parameter with empty overrides on default placement.
+        assert!(doc.part_params(pos_id).unwrap().is_empty());
+        assert!(doc.part_params(neg_id).unwrap().is_empty());
+        assert!(doc.part_params(custom_id).unwrap().is_empty());
+        assert!(matches!(
+            doc.resolved_param(pos_id, "dc"),
+            Some(ParamValue::Real { value, .. }) if (value.get() - 5.0).abs() < 1e-12
+        ));
+        assert!(matches!(
+            doc.resolved_param(neg_id, "dc"),
+            Some(ParamValue::Real { value, .. }) if (value.get() - (-12.0)).abs() < 1e-12
+        ));
+        assert!(matches!(
+            doc.resolved_param(custom_id, "dc"),
+            Some(ParamValue::Real { value, .. }) if (value.get() - 5.0).abs() < 1e-12
+        ));
+
+        // Explicit rail name with `place_symbol` works and control chars are rejected.
+        let explicit_pos = catalog
+            .place_symbol(pos_sym, Pt::ZERO, Orient::IDENTITY, "".into(), Some("+5V"))
+            .unwrap();
+        assert!(matches!(
+            explicit_pos,
+            Command::PlacePart { ref part, ref params, .. } if part.value.as_ref() == "+5V" && params.is_empty()
+        ));
+        assert!(matches!(
+            catalog.place_command_with_value(
+                "omnia:rail-pos-5v",
+                Pt::ZERO,
+                Orient::IDENTITY,
+                "".into(),
+                Some("BAD\nNAME"),
+            ),
+            Err(PlaceError::InvalidValue { .. })
+        ));
+
+        // Every built-in rail preset places with its own distinct non-empty name.
+        let mut names = std::collections::BTreeSet::new();
+        for (id, expected) in [
+            ("omnia:rail-pos-3v3", "+3.3V"),
+            ("omnia:rail-pos-5v", "+5V"),
+            ("omnia:rail-pos-12v", "+12V"),
+            ("omnia:rail-pos-15v", "+15V"),
+            ("omnia:rail-neg-5v", "-5V"),
+            ("omnia:rail-neg-12v", "-12V"),
+            ("omnia:rail-neg-15v", "-15V"),
+        ] {
+            let cmd = catalog
+                .place_command(id, Pt::ZERO, Orient::IDENTITY, "".into())
+                .unwrap();
+            let Command::PlacePart { part, .. } = cmd else {
+                panic!("expected PlacePart for {id}");
+            };
+            assert_eq!(part.value.as_ref(), expected);
+            assert!(names.insert(part.value));
+        }
+        assert_eq!(names.len(), 7);
+    }
+
+    #[test]
+    fn s1_1_pulse_sources_refuse_zero_period() {
+        let catalog = Catalog::builtin();
+        for (source_id, designator) in [
+            ("omnia:vsource-pulse", "V1"),
+            ("omnia:isource-dc", "I1"),
+            ("omnia:vsource-ac", "V2"),
+            ("omnia:vsource-dc", "V3"),
+        ] {
+            let mut doc = Doc::new();
+            let pid = single_part_id(
+                &doc.apply(
+                    catalog
+                        .place_command(source_id, Pt::ZERO, Orient::IDENTITY, designator.into())
+                        .unwrap(),
+                )
+                .unwrap(),
+            );
+            let zero = ParamValue::Real {
+                raw: Arc::from("0"),
+                value: omnia_doc::FiniteF64::new(0.0).unwrap(),
+            };
+            let err = doc
+                .apply(Command::SetParam {
+                    part: pid,
+                    name: Arc::from("period"),
+                    value: Some(zero),
+                })
+                .expect_err("zero PULSE period must be refused by schema min");
+            assert!(
+                matches!(
+                    err,
+                    omnia_doc::CommandError::InvalidParam { part, ref name }
+                        if part == pid && &**name == "period"
+                ),
+                "expected InvalidParam for zero period on {source_id}, got {err:?}"
+            );
+        }
     }
 }
