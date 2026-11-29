@@ -1605,7 +1605,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(128))]
+        #![proptest_config(crate::proptest_config(128))]
         #[test]
         fn t5_5_winv6_winv8_rigid_transform_and_labels(
             orientation in 0usize..8,
@@ -2587,7 +2587,7 @@ mod view_tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(crate::proptest_config(256))]
         #[test]
         fn w22_view_reads_as_the_full_copy(
             parts in prop::collection::vec(part_spec(), 1..8),
