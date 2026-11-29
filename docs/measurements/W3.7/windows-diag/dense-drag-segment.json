@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "kind": "run",
+  "config": {
+    "sheet": "dense",
+    "script": "drag-segment",
+    "frames": 600,
+    "warmup": 600,
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "scene_counts": false
+  },
+  "scene_details": {
+    "seed": 42,
+    "parts": 1000,
+    "wires": 12000
+  },
+  "spike": null,
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 60.0
+  },
+  "frames": {
+    "drawn": 600,
+    "on_time": 600,
+    "late": 0,
+    "unmeasured": 0,
+    "startup_draws": 11,
+    "wall_s": 20.3996
+  },
+  "warnings": [],
+  "metrics": {
+    "frame_ms": {
+      "mean": 0.4191,
+      "p50": 0.3804,
+      "p95": 0.6707,
+      "p99": 0.8381,
+      "max": 1.047
+    },
+    "draw_ms": {
+      "mean": 0.4085,
+      "p50": 0.3704,
+      "p95": 0.6574,
+      "p99": 0.8074,
+      "max": 1.0342
+    },
+    "dirty_to_present_ms": {
+      "mean": 1.0278,
+      "p50": 0.7844,
+      "p95": 1.6978,
+      "p99": 5.2101,
+      "max": 24.2647
+    },
+    "present_interval_ms": {
+      "mean": 16.8586,
+      "p50": 16.6543,
+      "p95": 17.7603,
+      "p99": 21.0698,
+      "max": 142.9996
+    },
+    "paint_samples": 600,
+    "paint_sampling": "overlay-every-frame",
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 41.0,
+        "p50": 41.0,
+        "p95": 41.0,
+        "p99": 41.0,
+        "max": 41.0
+      },
+      "total": {
+        "mean": 96.0,
+        "p50": 96.0,
+        "p95": 96.0,
+        "p99": 96.0,
+        "max": 96.0
+      }
+    },
+    "alloc_bytes_per_frame": {
+      "ours": {
+        "mean": 3576.0,
+        "p50": 3576.0,
+        "p95": 3576.0,
+        "p99": 3576.0,
+        "max": 3576.0
+      },
+      "total": {
+        "mean": 8760.0,
+        "p50": 8760.0,
+        "p95": 8760.0,
+        "p99": 8760.0,
+        "max": 8760.0
+      }
+    },
+    "late_frames": 0,
+    "missed_refreshes": 3,
+    "present_intervals_over_2_5_refreshes": 1,
+    "max_present_interval_ms": 142.9996,
+    "work_missed_refreshes": 0,
+    "memory_mb": 101.2266,
+    "working_set_mb": 102.9102,
+    "heap_peak_mb": 27.0842,
+    "sheet_paints": 0
+  },
+  "diagnostic_trace": null,
+  "drag": {
+    "wire_id": 6346,
+    "horizontal": true,
+    "overlay_paints": 600,
+    "sheet_paints": 0,
+    "press_sheet_paints": 0,
+    "lift_sheet_paints": 1,
+    "transitions": 600,
+    "mismatches": 0,
+    "refused_frames": 0,
+    "revision_changes": 0,
+    "waypoints": 14
+  }
+}

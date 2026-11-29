@@ -566,7 +566,7 @@ mod tests {
     }
 
     proptest! {
-            #![proptest_config(ProptestConfig::with_cases(256))]
+            #![proptest_config(crate::proptest_config(256))]
 
             /// Every wire belongs to exactly one run; interior points are corners; ends are anchors.
             #[test]
