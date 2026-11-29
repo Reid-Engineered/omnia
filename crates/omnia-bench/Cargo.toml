@@ -12,6 +12,9 @@ publish.workspace = true
 scene-counts = ["gpui/bench-support"]
 readback = ["gpui/test-support", "gpui_platform/test-support", "dep:resvg"]
 headless = ["scene-counts", "gpui/test-support"]
+# Opt-in peak-heap allocator probe for `benches/agent.rs` (A1.10 AB2 memory record).
+# Default builds keep the standard System allocator so AB1/AB2 latency runs uninstrumented.
+agent-mem-probe = []
 
 [dependencies]
 omnia-doc = { path = "../omnia-doc" }
@@ -38,6 +41,7 @@ libc = "0.2"
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+omnia-agent = { path = "../omnia-agent" }
 
 [[bench]]
 name = "index"
@@ -69,6 +73,10 @@ harness = false
 
 [[bench]]
 name = "fork"
+harness = false
+
+[[bench]]
+name = "agent"
 harness = false
 
 [[bench]]

@@ -3546,6 +3546,7 @@ dependencies = [
  "gpui_platform",
  "hdrhistogram",
  "libc",
+ "omnia-agent",
  "omnia-canvas",
  "omnia-doc",
  "omnia-parts",
