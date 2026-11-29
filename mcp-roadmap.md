@@ -202,7 +202,7 @@ own in turn.
 - Done when: a test fails if a documented tool, operation or error code is missing from the
   catalog, or the reverse; the rule-1 scan passes.
 
-### A1.10 Gate: milestone A1 · todo → HA2
+### A1.10 Gate: milestone A1 · needs-human → HA2
 - Lane: bench · Depends: A1.9
 - Owns: `crates/omnia-bench/benches/agent.rs`, `docs/measurements/A1.10.md`
 - Do: run and record:
@@ -788,3 +788,31 @@ orientations and text fields as strict sets, check planned tokens against active
 reject duplicate count/unit keys and orphan/commented test citations, check non-planned gate
 records, and expand negative mutation coverage. Merged `origin/main` (PR #131). Nothing measured;
 Rule-1 scan clean.
+
+2026-11-28 A1.10 needs-human — prepared Milestone A1 gate (`AB1`, `AB2`, `AINV1`–`AINV12`, `HA2`).
+Added `crates/omnia-bench/benches/agent.rs` (`[[bench]]` entry and `omnia-agent` dev-dependency in
+`crates/omnia-bench/Cargo.toml`) exercising `inspect` summary (`inspect_summary_10k`, `AB1` < 5 ms
+p99) and `preview` of a 100-part `Move` (`PartId(0)..PartId(100)`, delta `(GRID_NM, GRID_NM)`,
+`preview_move_100_10k`, `AB2` < 25 ms p99, peak extra heap vs `B9`) on the seeded `10k` stress
+sheet loaded via `AgentService`'s public `open` API, timing full `Request::from_slice ->
+AgentService::handle -> Response::to_json` with a bench-local resettable peak-tracking allocator.
+Added frozen 10-pass rotating campaign scripts (`docs/measurements/A1.10/run.sh` for Orion under
+canvas plan §2.1, `run.ps1` for Windows, and `summarize.py`). Non-reference Windows diagnostic
+campaign (`i7-14650HX`, Windows 11, `Silent` scheme, mixed battery passes 01–05 / AC passes 07–10,
+shared session; certifies nothing, `docs/measurements/A1.10.md`): `inspect_summary_10k` median p99
+`0.133 ms` (range `0.046`–`0.188 ms`, median p50 `0.042 ms`, peak extra heap `15,730 B` / `0.02 MiB`,
+`159` allocs); `preview_move_100_10k` median p99 `47.559 ms` (range `17.683`–`100.690 ms`, quiet
+passes `17.7`–`21.1 ms`, median p50 `32.276 ms`, peak extra heap `24,497,286 B` / `23.36 MiB` /
+`24.50 MB` vs `B9` `300 MB`, `97,107` allocs; `AB2` flagged as a risk on Orion `i5-7300U`). 10×
+Milestone A1 `AINV` verification (isolated GPUI-free target on Windows, all passed): `omnia-doc`
+`a1_1_fork_equals_original_and_commits_identically` at `PROPTEST_CASES=1280` (1/1, `93.86 s`);
+`xtask` `AINV8`/`INV12` (1/1); `omnia-cli` (29/29: 25 unit + 4 contract); `omnia-agent` `--lib`
+across 10 distinct `PROPTEST_RNG_SEED`s `1001`–`1010` (113/113 × 10 = 1,130/1,130 in `205.08 s`,
+giving `640` cases for `AINV2`/`3`/`4`/`6`/`7`, `1,280` for `AINV12`, `2,560` for `AINV5` read,
+`5,120` for `AINV5`/`11` schema). Logged for the `agent` lane: `crates/omnia-agent` uses
+`ProptestConfig::with_cases(N)` which ignores `PROPTEST_CASES`; adopting `omnia-doc`'s
+`proptest_config(default_cases)` helper will allow single-run `PROPTEST_CASES` scaling at `A2.5`.
+Standard checks passed locally on Windows (fmt, workspace clippy, `omnia-bench` clippy with
+`scene-counts,readback`, `cargo test --workspace`, `cargo deny check`). Rule-1 scan clean. Status
+left `needs-human` awaiting Orion reference run (`bash docs/measurements/A1.10/run.sh
+--with-invariants`) and owner `HA2` MCP client transcript.

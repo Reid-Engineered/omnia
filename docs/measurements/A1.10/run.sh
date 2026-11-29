@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# One-command fixed ten-pass rotating Orion campaign for A1.10 (Milestone A1 gate: AB1, AB2).
+# Follows canvas-plan.md section 2.1 (CPU-only run rules, owner decision 2026-11-17):
+#   - reference hardware (Orion, Linux), AC power, `performance` governor
+#   - other user apps closed, before/after condition snapshots
+#   - 10 interleaved rotating repetitions over the frozen case list
+#   - planned order written before timing; frozen binary and source recorded before and after
+#   - optional post-timing 10x Milestone A1 AINV test verification (pass --with-invariants)
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+
+run_invariants=0
+for arg in "$@"; do
+    case "$arg" in
+        --with-invariants) run_invariants=1 ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: bash docs/measurements/A1.10/run.sh [--with-invariants]
+
+Runs the frozen 10-pass rotating AB1/AB2 campaign on Orion under canvas-plan.md section 2.1.
+Pass --with-invariants to also execute the 10x Milestone A1 AINV suite after timing completes.
+EOF
+            exit 0
+            ;;
+        *)
+            printf 'Preflight refused: unknown argument: %s\n' "$arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+phase=Preflight
+fail() { printf '%s refused: %s\n' "$phase" "$*" >&2; exit 1; }
+
+# All refusal checks precede creation of any evidence directory.
+for tool in date cat ps uname lscpu free rustc cargo sha256sum git find sort xargs timeout python3 tar mktemp mkdir; do
+    command -v "$tool" >/dev/null || fail "missing tool: $tool"
+done
+[[ $(uname -s) == Linux ]] || fail 'requires Linux on Orion'
+
+shopt -s nullglob
+supplies=(/sys/class/power_supply/*)
+governors=(/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor)
+
+check_power() {
+    local supply ac=0 governor
+    for supply in "${supplies[@]}"; do
+        if [[ -r $supply/type && -r $supply/online ]] &&
+           [[ $(cat "$supply/type") == Mains && $(cat "$supply/online") == 1 ]]; then
+            ac=1
+        fi
+    done
+    (( ac == 1 )) || fail 'AC power could not be verified'
+    (( ${#governors[@]} > 0 )) || fail 'CPU governor files unavailable'
+    for governor in "${governors[@]}"; do
+        [[ $(cat "$governor") == performance ]] || fail "performance governor required: $governor"
+    done
+}
+check_power
+
+# Resolve and freeze the release bench binary before creating any attempt directory.
+if [[ -n ${AGENT_BIN:-} ]]; then
+    [[ -x $AGENT_BIN ]] || fail "AGENT_BIN is not executable: $AGENT_BIN"
+    binary=$AGENT_BIN
+else
+    build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --offline --message-format=json 2>/dev/null) ||
+        build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --message-format=json) ||
+        fail 'failed to build omnia-bench agent bench'
+    binary=$(printf '%s\n' "$build_json" | python3 -c '
+import json, sys
+paths = []
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("{"):
+        continue
+    msg = json.loads(line)
+    if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == "agent":
+        exe = msg.get("executable")
+        if exe:
+            paths.append(exe)
+assert len(paths) == 1, f"expected 1 agent executable, got {paths}"
+print(paths[0])
+')
+    [[ -x $binary ]] || fail "built binary is not executable: $binary"
+fi
+
+base=docs/measurements/A1.10
+attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
+evidence=$attempt/raw
+complete=0
+phase=Campaign
+trap 'if (( complete == 0 )); then printf "INCOMPLETE\n" > "$attempt/status.txt"; printf "Campaign incomplete; retained in %s\n" "$attempt" >&2; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+mkdir -p "$evidence" "$attempt/criterion"
+printf 'INCOMPLETE\n' > "$attempt/status.txt"
+
+conditions() {
+    date -Is
+    for supply in "${supplies[@]}"; do
+        [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
+    done
+    cat "${governors[@]}"
+    if command -v powerprofilesctl >/dev/null; then
+        powerprofilesctl get
+    else
+        printf 'power profile: unavailable\n'
+    fi
+    cat /proc/loadavg
+    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+}
+
+bin_sha_before=$(sha256sum "$binary")
+head_before=$(git rev-parse HEAD)
+{
+    uname -a
+    lscpu
+    free -h
+    cat /sys/class/dmi/id/product_name 2>/dev/null || true
+    cat /etc/os-release
+    rustc -Vv
+    cargo -V
+    printf '%s\n' "$bin_sha_before"
+    printf 'HEAD=%s\n' "$head_before"
+    git status --short -- . ':!docs/measurements/A1.10/attempt-*'
+    find crates/omnia-doc crates/omnia-symbols crates/omnia-agent -type f -print0 | sort -z | xargs -0 sha256sum
+    sha256sum \
+        crates/omnia-bench/Cargo.toml \
+        crates/omnia-bench/src/generate.rs \
+        crates/omnia-bench/benches/agent.rs \
+        docs/measurements/A1.10/run.sh \
+        docs/measurements/A1.10/run.ps1 \
+        docs/measurements/A1.10/summarize.py
+} > "$evidence/machine.txt" 2>&1
+
+# Frozen case list; mirrors CASES in crates/omnia-bench/benches/agent.rs.
+cases=(inspect_summary_10k preview_move_100_10k)
+planned=()
+for pass in {1..10}; do
+    for offset in "${!cases[@]}"; do
+        name=${cases[$(((pass - 1 + offset) % ${#cases[@]}))]}
+        planned+=("$(printf '%02d-%s' "$pass" "$name")")
+    done
+done
+printf '%s\n' "${planned[@]}" > "$evidence/planned-order.txt"
+
+for tag in "${planned[@]}"; do
+    name=${tag#*-}
+    check_power
+    conditions > "$evidence/$tag.before.txt"
+    printf '%s %s\n' "$(date -Is)" "$tag" >> "$evidence/order.txt"
+    result=0
+    OMNIA_AGENT_CASE="$name" \
+    OMNIA_AGENT_CSV="$evidence/$tag.csv" \
+    CRITERION_HOME="$attempt/criterion" \
+        timeout --signal=TERM --kill-after=5s 180s \
+        "$binary" --bench --exact "$name" --noplot \
+        > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$?
+    conditions > "$evidence/$tag.after.txt"
+    (( result == 0 )) || {
+        printf "Invocation failed (%s): %s; incomplete campaign\n" "$result" "$tag" >&2
+        exit "$result"
+    }
+    check_power
+done
+
+bin_sha_after=$(sha256sum "$binary")
+head_after=$(git rev-parse HEAD)
+{
+    printf '%s\n' "$bin_sha_after"
+    printf 'HEAD=%s\n' "$head_after"
+    git status --short -- . ':!docs/measurements/A1.10/attempt-*'
+} > "$evidence/preserved.txt"
+[[ $bin_sha_before == "$bin_sha_after" ]] || fail 'binary sha256 changed during campaign'
+[[ $head_before == "$head_after" ]] || fail 'git HEAD changed during campaign'
+
+tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
+python3 "$base/summarize.py" "$attempt/raw.tar.gz" > "$attempt/summary.txt"
+
+if (( run_invariants == 1 )); then
+    inv_log=$attempt/invariants-10x.txt
+    {
+        printf '=== Milestone A1 AINV 10x verification (post-timing) ===\n'
+        printf 'commit=%s\n' "$head_after"
+        printf 'date=%s\n' "$(date -Is)"
+        printf '\n--- A1.1 Doc::fork proptest (10x = 1280 cases via PROPTEST_CASES) ---\n'
+        PROPTEST_CASES=1280 cargo test --locked -p omnia-doc --lib a1_1_fork_equals_original_and_commits_identically
+        printf '\n--- AINV8 (INV12 GPUI independence) ---\n'
+        cargo test --locked -p xtask inv12_document_and_symbols_are_gpui_independent
+        printf '\n--- omnia-cli AINV7 / AINV11 / ATC-mcp / contract ---\n'
+        cargo test --locked -p omnia-cli
+        printf '\n--- omnia-agent full lib suite across 10 distinct PROPTEST_RNG_SEEDs (10x cases per proptest) ---\n'
+        for seed in 1001 1002 1003 1004 1005 1006 1007 1008 1009 1010; do
+            printf '\n[PROPTEST_RNG_SEED=%s]\n' "$seed"
+            PROPTEST_RNG_SEED="$seed" cargo test --locked -p omnia-agent --lib
+        done
+    } > "$inv_log" 2>&1
+    printf '10x AINV log written to %s\n' "$inv_log"
+fi
+
+printf 'complete (conditions require separate human review)\n' > "$attempt/status.txt"
+complete=1
+trap - EXIT INT TERM
+
+cat "$attempt/summary.txt"
+printf 'Campaign retained in %s\n' "$attempt"
