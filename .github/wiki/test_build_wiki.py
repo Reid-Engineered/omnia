@@ -232,6 +232,10 @@ class Readiness(unittest.TestCase):
     def test_no_dependencies(self):
         self.assertEqual(wiki.readiness(self.tasks["X0.1"], self.tasks), "ready")
 
+    def test_plugin_roadmap_prefix_is_filler(self):
+        self.assertEqual(self.depends("plugin X0.2"), "ready")
+        self.assertEqual(self.depends("plugin X1.1"), "waiting")
+
 
 class Build(unittest.TestCase):
     def write_repo(self, directory: Path, order):
@@ -380,6 +384,10 @@ class RealRepository(unittest.TestCase):
     def test_builds(self):
         pages = wiki.build(REPO_ROOT, "owner/name", "0" * 40)
         self.assertIn("Home.md", pages)
+        self.assertIn("Plugin-roadmap.md", pages)
+        self.assertIn("plugin-plan.md", pages["Plans.md"])
+        for cp in ("HE0", "HE1", "HE2", "HE3"):
+            self.assertIn(f"| {cp} |", pages["Human-checkpoints.md"])
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ ROADMAPS = (
     ("sim-roadmap.md", "Simulation-roadmap", "Simulation"),
     ("parts-roadmap.md", "Parts-roadmap", "Parts"),
     ("context-roadmap.md", "Circuit-context-roadmap", "Circuit context"),
+    ("plugin-roadmap.md", "Plugin-roadmap", "Plugins"),
 )
 
 PLANS = (
@@ -41,6 +42,7 @@ PLANS = (
     ("sim-plan.md", "Simulation"),
     ("parts-plan.md", "Parts"),
     ("context-plan.md", "Circuit context"),
+    ("plugin-plan.md", "Plugins"),
 )
 
 STATUSES = ("todo", "doing", "done", "blocked", "needs-human")
@@ -61,7 +63,7 @@ UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 CODE_SPAN = re.compile(r"(?<!`)(?P<run>`+)(?!`).+?(?<!`)(?P=run)(?!`)", re.DOTALL)
 # Words allowed in a Depends line besides task ids before it needs a human to read it.
 DEPENDS_FILLER = re.compile(
-    r"\b(?:and|parts|sim|context|ui|agent|canvas|wiring)\b|[,;.:\s]|`[^`]*`",
+    r"\b(?:and|parts|sim|context|ui|agent|canvas|wiring|plugin)\b|[,;.:\s]|`[^`]*`",
     re.IGNORECASE,
 )
 # What follows a link's "]": "(destination", an optional title, then ")".
