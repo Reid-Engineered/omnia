@@ -334,6 +334,16 @@ enum ResolveState {
     },
 }
 
+#[cfg(test)]
+struct TestResolveHook(Mutex<Option<Box<dyn FnMut() + Send>>>);
+
+#[cfg(test)]
+impl std::fmt::Debug for TestResolveHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TestResolveHook(..)")
+    }
+}
+
 #[derive(Debug)]
 struct MountedEntry {
     source_id: Arc<str>,
@@ -350,6 +360,10 @@ struct MountedEntry {
     declared_hash: Option<ContentHash>,
     resolve_lock: Mutex<()>,
     state: RwLock<ResolveState>,
+    #[cfg(test)]
+    disk_resolves: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    after_disk_resolve_hook: TestResolveHook,
 }
 
 impl MountedEntry {
@@ -407,6 +421,21 @@ impl MountedEntry {
             .source
             .resolve_parsed_part(&self.part_path, self.part.clone())?;
         let def = Arc::new(build_part_def(&resolved, Arc::clone(&self.source_id))?);
+
+        #[cfg(test)]
+        {
+            self.disk_resolves
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(mut hook) = self
+                .after_disk_resolve_hook
+                .0
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .take()
+            {
+                hook();
+            }
+        }
 
         let mut guard = self.state.write().unwrap_or_else(|err| err.into_inner());
         match &*guard {
@@ -745,6 +774,10 @@ fn build_mounted_entry(
         declared_hash,
         resolve_lock: Mutex::new(()),
         state: RwLock::new(state),
+        #[cfg(test)]
+        disk_resolves: std::sync::atomic::AtomicUsize::new(0),
+        #[cfg(test)]
+        after_disk_resolve_hook: TestResolveHook(Mutex::new(None)),
     }
 }
 
@@ -2106,33 +2139,48 @@ pins = ["1", "2"]
 
     #[test]
     fn concurrent_first_resolve_serializes_and_preserves_terminal_state() {
-        use std::sync::Barrier;
+        use std::sync::atomic::Ordering;
+        use std::sync::mpsc;
 
         let scratch = Scratch::new();
         let amp_ok = custom_opamp_toml("amp-ok", "Amp OK", "models/amp-ok.lib");
         let amp_bad = custom_opamp_toml("amp-bad", "Amp Bad", "models/amp-bad.lib");
 
-        // Compute the true hash for the clean model, and prepare a same-size tampered model.
+        // Prepare a same-size tampered model so directory size caps still pass.
         let tampered_model = CUSTOM_AMP_MODEL.replace("100000", "200000");
         assert_eq!(CUSTOM_AMP_MODEL.len(), tampered_model.len());
 
-        let probe = scratch.populate(
-            "conc-probe",
+        // Compute distinct clean hashes for `amp-ok` and `amp-bad` so repairing `amp-bad`'s
+        // model makes it genuinely valid on a fresh mount.
+        let ok_probe = scratch.populate(
+            "conc-probe-ok",
             [
                 ("part.toml", amp_ok.as_bytes()),
                 ("models/amp-ok.lib", CUSTOM_AMP_MODEL.as_bytes()),
             ],
         );
-        let clean_hash = LibrarySource::open(&probe)
+        let ok_clean_hash = LibrarySource::open(&ok_probe)
             .unwrap()
             .resolve_part("part.toml")
             .unwrap()
             .content_hash;
 
-        // Pack declares `clean_hash` for both `amp-ok` (which starts with the clean model) and
-        // `amp-bad` (which starts with the tampered model, so first resolve must hit HashMismatch).
+        let bad_probe = scratch.populate(
+            "conc-probe-bad",
+            [
+                ("part.toml", amp_bad.as_bytes()),
+                ("models/amp-bad.lib", CUSTOM_AMP_MODEL.as_bytes()),
+            ],
+        );
+        let bad_clean_hash = LibrarySource::open(&bad_probe)
+            .unwrap()
+            .resolve_part("part.toml")
+            .unwrap()
+            .content_hash;
+        assert_ne!(ok_clean_hash, bad_clean_hash);
+
         let manifest = format!(
-            "schema = 1\nid = \"conc\"\nname = \"Concurrent\"\nversion = \"1.0.0\"\n\n[hashes]\namp-ok = \"{clean_hash}\"\namp-bad = \"{clean_hash}\"\n"
+            "schema = 1\nid = \"conc\"\nname = \"Concurrent\"\nversion = \"1.0.0\"\n\n[hashes]\namp-ok = \"{ok_clean_hash}\"\namp-bad = \"{bad_clean_hash}\"\n"
         );
         let dir = scratch.populate(
             "conc-pack",
@@ -2149,64 +2197,113 @@ pins = ["1", "2"]
         catalog.mount_dir(&dir).unwrap();
         let catalog = Arc::new(catalog);
 
-        // Concurrent first resolve of valid entry: all threads receive the exact same Arc<PartDef>.
-        let threads = 8usize;
-        let barrier = Arc::new(Barrier::new(threads));
-        let results: Vec<Arc<PartDef>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    let cat = Arc::clone(&catalog);
-                    let bar = Arc::clone(&barrier);
-                    scope.spawn(move || {
-                        bar.wait();
-                        cat.resolve("conc/amp-ok").expect("valid entry resolves")
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        // Case 1: Thread 1 reads clean bytes and pauses before committing Verified.
+        // While Thread 1 is in flight, the disk model is tampered and Thread 2 calls resolve().
+        // Without per-entry serialization, Thread 2 would perform a second disk read on the
+        // tampered model and race to overwrite Verified with HashMismatch.
+        let ok_entry = Arc::clone(catalog.mounted.get("conc/amp-ok").unwrap());
+        let (ok_entered_tx, ok_entered_rx) = mpsc::channel();
+        let (ok_release_tx, ok_release_rx) = mpsc::channel();
+        *ok_entry.after_disk_resolve_hook.0.lock().unwrap() = Some(Box::new(move || {
+            ok_entered_tx.send(()).unwrap();
+            ok_release_rx.recv().unwrap();
+        }));
+
+        let (ok_t1, ok_t2) = std::thread::scope(|scope| {
+            let cat1 = Arc::clone(&catalog);
+            let h1 = scope.spawn(move || cat1.resolve("conc/amp-ok"));
+            ok_entered_rx.recv().unwrap();
+
+            // Mutate disk to tampered bytes while Thread 1 is paused before committing.
+            fs::write(dir.join("models/amp-ok.lib"), tampered_model.as_bytes()).unwrap();
+
+            let (t2_started_tx, t2_started_rx) = mpsc::channel();
+            let cat2 = Arc::clone(&catalog);
+            let h2 = scope.spawn(move || {
+                t2_started_tx.send(()).unwrap();
+                cat2.resolve("conc/amp-ok")
+            });
+            t2_started_rx.recv().unwrap();
+            // Give Thread 2 time to reach `resolve_lock`; it must block, not perform a 2nd read.
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            assert_eq!(ok_entry.disk_resolves.load(Ordering::SeqCst), 1);
+
+            ok_release_tx.send(()).unwrap();
+            (h1.join().unwrap(), h2.join().unwrap())
         });
-        for def in &results[1..] {
-            assert!(Arc::ptr_eq(&results[0], def));
-        }
+        let ok_t1 = ok_t1.expect("first caller must commit Verified");
+        let ok_t2 = ok_t2.expect("second caller must observe terminal Verified");
+        assert!(Arc::ptr_eq(&ok_t1, &ok_t2));
+        assert_eq!(ok_entry.disk_resolves.load(Ordering::SeqCst), 1);
+        assert!(Arc::ptr_eq(
+            &ok_t1,
+            &catalog.resolve("conc/amp-ok").unwrap()
+        ));
 
-        // Tampering with the disk model after Verified must not replace the terminal Verified state.
-        fs::write(dir.join("models/amp-ok.lib"), tampered_model.as_bytes()).unwrap();
-        let after_tamper = catalog.resolve("conc/amp-ok").unwrap();
-        assert!(Arc::ptr_eq(&results[0], &after_tamper));
+        // Case 2: Thread 1 reads tampered bytes for `amp-bad` and pauses before committing
+        // HashMismatch. While in flight, the disk model is repaired to clean bytes and Thread 2
+        // calls resolve(). Thread 2 must serialize behind Thread 1 and observe terminal
+        // HashMismatch (never overwriting a refused PD9 entry with Verified).
+        let bad_entry = Arc::clone(catalog.mounted.get("conc/amp-bad").unwrap());
+        let (bad_entered_tx, bad_entered_rx) = mpsc::channel();
+        let (bad_release_tx, bad_release_rx) = mpsc::channel();
+        *bad_entry.after_disk_resolve_hook.0.lock().unwrap() = Some(Box::new(move || {
+            bad_entered_tx.send(()).unwrap();
+            bad_release_rx.recv().unwrap();
+        }));
 
-        // Concurrent first resolve of mismatched entry: all threads receive HashMismatch.
-        let bad_barrier = Arc::new(Barrier::new(threads));
-        let bad_hashes: Vec<(ContentHash, ContentHash)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    let cat = Arc::clone(&catalog);
-                    let bar = Arc::clone(&bad_barrier);
-                    scope.spawn(move || {
-                        bar.wait();
-                        match cat.resolve("conc/amp-bad") {
-                            Err(LibraryError::HashMismatch {
-                                declared, computed, ..
-                            }) => (declared, computed),
-                            other => panic!("expected HashMismatch, got {other:?}"),
-                        }
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        let (bad_t1, bad_t2) = std::thread::scope(|scope| {
+            let cat1 = Arc::clone(&catalog);
+            let h1 = scope.spawn(move || cat1.resolve("conc/amp-bad"));
+            bad_entered_rx.recv().unwrap();
+
+            // Repair disk to clean bytes while Thread 1 is paused before committing.
+            fs::write(dir.join("models/amp-bad.lib"), CUSTOM_AMP_MODEL.as_bytes()).unwrap();
+
+            let (t2_started_tx, t2_started_rx) = mpsc::channel();
+            let cat2 = Arc::clone(&catalog);
+            let h2 = scope.spawn(move || {
+                t2_started_tx.send(()).unwrap();
+                cat2.resolve("conc/amp-bad")
+            });
+            t2_started_rx.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            assert_eq!(bad_entry.disk_resolves.load(Ordering::SeqCst), 1);
+
+            bad_release_tx.send(()).unwrap();
+            (h1.join().unwrap(), h2.join().unwrap())
         });
-        for pair in &bad_hashes {
-            assert_eq!(*pair, bad_hashes[0]);
-            assert_eq!(pair.0, clean_hash);
-            assert_ne!(pair.0, pair.1);
-        }
+        let (bad_decl_1, bad_comp_1) = match bad_t1 {
+            Err(LibraryError::HashMismatch {
+                declared, computed, ..
+            }) => (declared, computed),
+            other => panic!("expected HashMismatch for thread 1, got {other:?}"),
+        };
+        let (bad_decl_2, bad_comp_2) = match bad_t2 {
+            Err(LibraryError::HashMismatch {
+                declared, computed, ..
+            }) => (declared, computed),
+            other => panic!("expected HashMismatch for thread 2, got {other:?}"),
+        };
+        assert_eq!(bad_decl_1, bad_clean_hash);
+        assert_ne!(bad_decl_1, bad_comp_1);
+        assert_eq!((bad_decl_1, bad_comp_1), (bad_decl_2, bad_comp_2));
+        assert_eq!(bad_entry.disk_resolves.load(Ordering::SeqCst), 1);
 
-        // Repairing the disk model after HashMismatch must never make a refused PD9 entry usable.
-        fs::write(dir.join("models/amp-bad.lib"), CUSTOM_AMP_MODEL.as_bytes()).unwrap();
+        // Subsequent resolves on the existing mount stay refused.
         assert!(matches!(
             catalog.resolve("conc/amp-bad"),
             Err(LibraryError::HashMismatch { declared, computed, .. })
-                if declared == bad_hashes[0].0 && computed == bad_hashes[0].1
+                if declared == bad_decl_1 && computed == bad_comp_1
         ));
+
+        // A fresh mount after the repair resolves cleanly against `bad_clean_hash`.
+        let mut fresh = Catalog::builtin();
+        fresh.mount_dir(&dir).unwrap();
+        let repaired = fresh
+            .resolve("conc/amp-bad")
+            .expect("repaired amp-bad resolves cleanly in a fresh mount");
+        assert_eq!(repaired.content_hash, bad_clean_hash);
     }
 
     #[test]
