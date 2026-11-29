@@ -363,6 +363,8 @@ struct MountedEntry {
     #[cfg(test)]
     disk_resolves: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    before_lock_hook: TestResolveHook,
+    #[cfg(test)]
     after_disk_resolve_hook: TestResolveHook,
 }
 
@@ -406,6 +408,16 @@ impl MountedEntry {
     fn resolve(&self) -> Result<Arc<PartDef>, LibraryError> {
         if let Some(terminal) = self.read_terminal() {
             return terminal;
+        }
+        #[cfg(test)]
+        if let Some(mut hook) = self
+            .before_lock_hook
+            .0
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .take()
+        {
+            hook();
         }
         // Serialize first resolution per entry so concurrent callers cannot race on a mutable
         // directory model or overwrite a terminal Verified / HashMismatch state (PD9).
@@ -776,6 +788,8 @@ fn build_mounted_entry(
         state: RwLock::new(state),
         #[cfg(test)]
         disk_resolves: std::sync::atomic::AtomicUsize::new(0),
+        #[cfg(test)]
+        before_lock_hook: TestResolveHook(Mutex::new(None)),
         #[cfg(test)]
         after_disk_resolve_hook: TestResolveHook(Mutex::new(None)),
     }
@@ -2197,19 +2211,35 @@ pins = ["1", "2"]
         catalog.mount_dir(&dir).unwrap();
         let catalog = Arc::new(catalog);
 
+        struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
+        impl ReleaseOnDrop {
+            fn release(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.release();
+            }
+        }
+
         // Case 1: Thread 1 reads clean bytes and pauses before committing Verified.
-        // While Thread 1 is in flight, the disk model is tampered and Thread 2 calls resolve().
-        // Without per-entry serialization, Thread 2 would perform a second disk read on the
-        // tampered model and race to overwrite Verified with HashMismatch.
+        // While Thread 1 holds `resolve_lock`, the disk model is tampered and Thread 2 enters
+        // `resolve()` up to `before_lock_hook`. Without per-entry serialization, `try_lock()`
+        // would succeed and Thread 2 would perform a second disk read on the tampered model and
+        // race to overwrite Verified with HashMismatch.
         let ok_entry = Arc::clone(catalog.mounted.get("conc/amp-ok").unwrap());
         let (ok_entered_tx, ok_entered_rx) = mpsc::channel();
         let (ok_release_tx, ok_release_rx) = mpsc::channel();
         *ok_entry.after_disk_resolve_hook.0.lock().unwrap() = Some(Box::new(move || {
-            ok_entered_tx.send(()).unwrap();
-            ok_release_rx.recv().unwrap();
+            let _ = ok_entered_tx.send(());
+            let _ = ok_release_rx.recv();
         }));
 
-        let (ok_t1, ok_t2) = std::thread::scope(|scope| {
+        let (ok_lock_held, ok_reads_in_flight, ok_t1, ok_t2) = std::thread::scope(|scope| {
+            let mut ok_release = ReleaseOnDrop(Some(ok_release_tx));
             let cat1 = Arc::clone(&catalog);
             let h1 = scope.spawn(move || cat1.resolve("conc/amp-ok"));
             ok_entered_rx.recv().unwrap();
@@ -2217,20 +2247,31 @@ pins = ["1", "2"]
             // Mutate disk to tampered bytes while Thread 1 is paused before committing.
             fs::write(dir.join("models/amp-ok.lib"), tampered_model.as_bytes()).unwrap();
 
-            let (t2_started_tx, t2_started_rx) = mpsc::channel();
+            // Register explicit handshake right before Thread 2 contends on `resolve_lock`.
+            let (t2_at_lock_tx, t2_at_lock_rx) = mpsc::channel();
+            *ok_entry.before_lock_hook.0.lock().unwrap() = Some(Box::new(move || {
+                let _ = t2_at_lock_tx.send(());
+            }));
             let cat2 = Arc::clone(&catalog);
-            let h2 = scope.spawn(move || {
-                t2_started_tx.send(()).unwrap();
-                cat2.resolve("conc/amp-ok")
-            });
-            t2_started_rx.recv().unwrap();
-            // Give Thread 2 time to reach `resolve_lock`; it must block, not perform a 2nd read.
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            assert_eq!(ok_entry.disk_resolves.load(Ordering::SeqCst), 1);
+            let h2 = scope.spawn(move || cat2.resolve("conc/amp-ok"));
+            t2_at_lock_rx.recv().unwrap();
 
-            ok_release_tx.send(()).unwrap();
-            (h1.join().unwrap(), h2.join().unwrap())
+            let lock_held = ok_entry.resolve_lock.try_lock().is_err();
+            let reads_in_flight = ok_entry.disk_resolves.load(Ordering::SeqCst);
+            ok_release.release();
+
+            (
+                lock_held,
+                reads_in_flight,
+                h1.join().unwrap(),
+                h2.join().unwrap(),
+            )
         });
+        assert!(
+            ok_lock_held,
+            "resolve_lock must stay held across first resolve"
+        );
+        assert_eq!(ok_reads_in_flight, 1);
         let ok_t1 = ok_t1.expect("first caller must commit Verified");
         let ok_t2 = ok_t2.expect("second caller must observe terminal Verified");
         assert!(Arc::ptr_eq(&ok_t1, &ok_t2));
@@ -2242,17 +2283,18 @@ pins = ["1", "2"]
 
         // Case 2: Thread 1 reads tampered bytes for `amp-bad` and pauses before committing
         // HashMismatch. While in flight, the disk model is repaired to clean bytes and Thread 2
-        // calls resolve(). Thread 2 must serialize behind Thread 1 and observe terminal
-        // HashMismatch (never overwriting a refused PD9 entry with Verified).
+        // contends on `resolve_lock`. Thread 2 must serialize behind Thread 1 and observe
+        // terminal HashMismatch (never overwriting a refused PD9 entry with Verified).
         let bad_entry = Arc::clone(catalog.mounted.get("conc/amp-bad").unwrap());
         let (bad_entered_tx, bad_entered_rx) = mpsc::channel();
         let (bad_release_tx, bad_release_rx) = mpsc::channel();
         *bad_entry.after_disk_resolve_hook.0.lock().unwrap() = Some(Box::new(move || {
-            bad_entered_tx.send(()).unwrap();
-            bad_release_rx.recv().unwrap();
+            let _ = bad_entered_tx.send(());
+            let _ = bad_release_rx.recv();
         }));
 
-        let (bad_t1, bad_t2) = std::thread::scope(|scope| {
+        let (bad_lock_held, bad_reads_in_flight, bad_t1, bad_t2) = std::thread::scope(|scope| {
+            let mut bad_release = ReleaseOnDrop(Some(bad_release_tx));
             let cat1 = Arc::clone(&catalog);
             let h1 = scope.spawn(move || cat1.resolve("conc/amp-bad"));
             bad_entered_rx.recv().unwrap();
@@ -2260,19 +2302,30 @@ pins = ["1", "2"]
             // Repair disk to clean bytes while Thread 1 is paused before committing.
             fs::write(dir.join("models/amp-bad.lib"), CUSTOM_AMP_MODEL.as_bytes()).unwrap();
 
-            let (t2_started_tx, t2_started_rx) = mpsc::channel();
+            let (t2_at_lock_tx, t2_at_lock_rx) = mpsc::channel();
+            *bad_entry.before_lock_hook.0.lock().unwrap() = Some(Box::new(move || {
+                let _ = t2_at_lock_tx.send(());
+            }));
             let cat2 = Arc::clone(&catalog);
-            let h2 = scope.spawn(move || {
-                t2_started_tx.send(()).unwrap();
-                cat2.resolve("conc/amp-bad")
-            });
-            t2_started_rx.recv().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            assert_eq!(bad_entry.disk_resolves.load(Ordering::SeqCst), 1);
+            let h2 = scope.spawn(move || cat2.resolve("conc/amp-bad"));
+            t2_at_lock_rx.recv().unwrap();
 
-            bad_release_tx.send(()).unwrap();
-            (h1.join().unwrap(), h2.join().unwrap())
+            let lock_held = bad_entry.resolve_lock.try_lock().is_err();
+            let reads_in_flight = bad_entry.disk_resolves.load(Ordering::SeqCst);
+            bad_release.release();
+
+            (
+                lock_held,
+                reads_in_flight,
+                h1.join().unwrap(),
+                h2.join().unwrap(),
+            )
         });
+        assert!(
+            bad_lock_held,
+            "resolve_lock must stay held across first resolve"
+        );
+        assert_eq!(bad_reads_in_flight, 1);
         let (bad_decl_1, bad_comp_1) = match bad_t1 {
             Err(LibraryError::HashMismatch {
                 declared, computed, ..
