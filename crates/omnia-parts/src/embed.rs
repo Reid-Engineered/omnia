@@ -2173,4 +2173,117 @@ kind = "none"
             prop_assert!(second_ok, "unexpected second diff: {:?}", canon_diff[1]);
         }
     }
+
+    #[test]
+    fn diff_embedded_model_spice_prefix_case_change_is_newer_not_locally_modified() {
+        let scratch = Scratch::new();
+        let diode_toml = |prefix: &str| {
+            format!(
+                "schema = 1\n\
+id = \"diode-case\"\n\
+name = \"Case Test Diode\"\n\
+category = \"Diodes\"\n\
+description = \"Checks verbatim spice_prefix hashing\"\n\
+designator_prefix = \"D\"\n\
+\n\
+[symbol]\n\
+builtin = \"Diode-COM-Standard\"\n\
+\n\
+[[pins]]\n\
+number = \"1\"\n\
+name = \"A\"\n\
+role = \"passive\"\n\
+\n\
+[[pins]]\n\
+number = \"2\"\n\
+name = \"K\"\n\
+role = \"passive\"\n\
+\n\
+[sim]\n\
+kind = \"model\"\n\
+spice_prefix = \"{prefix}\"\n\
+entry = \"DTEST\"\n\
+pins = [\"1\", \"2\"]\n\
+spice = \".model DTEST D(IS=1e-14)\"\n"
+            )
+        };
+        let manifest = |id: &str| {
+            format!("schema = 1\nid = \"{id}\"\nname = \"Pack {id}\"\nversion = \"1.0.0\"\n")
+        };
+
+        let lower_dir = scratch.populate(
+            "diode-lower",
+            [
+                ("manifest.toml", manifest("lab").as_bytes()),
+                ("parts/diodes/diode-case.toml", diode_toml("d").as_bytes()),
+            ],
+        );
+        let upper_same_source = scratch.populate(
+            "diode-upper-same",
+            [
+                ("manifest.toml", manifest("lab").as_bytes()),
+                ("parts/diodes/diode-case.toml", diode_toml("D").as_bytes()),
+            ],
+        );
+        let upper_other_source = scratch.populate(
+            "diode-upper-other",
+            [
+                ("manifest.toml", manifest("alt").as_bytes()),
+                ("parts/diodes/diode-case.toml", diode_toml("D").as_bytes()),
+            ],
+        );
+        let lower_other_source = scratch.populate(
+            "diode-lower-other",
+            [
+                ("manifest.toml", manifest("alt").as_bytes()),
+                ("parts/diodes/diode-case.toml", diode_toml("d").as_bytes()),
+            ],
+        );
+
+        let mut cat_v1 = Catalog::builtin();
+        cat_v1.mount_dir(&lower_dir).unwrap();
+        let mut doc = Doc::new();
+        let pid = single_part_id(
+            &doc.apply(
+                cat_v1
+                    .place_command("lab/diode-case", Pt::ZERO, Orient::IDENTITY, "D1".into())
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        let def_id = doc.part_def_id(pid).unwrap();
+        let mut saved = Vec::new();
+        doc.save(&mut saved).unwrap();
+        let reloaded = Doc::load(saved.as_slice()).unwrap();
+
+        // Same source_id with opposite spice_prefix case has a distinct PK5 hash -> Newer.
+        let mut cat_v2 = Catalog::builtin();
+        cat_v2.mount_dir(&upper_same_source).unwrap();
+        let diff_same = cat_v2.diff_embedded(&reloaded);
+        assert_eq!(diff_same.len(), 1);
+        assert!(
+            matches!(&diff_same[0], DefUpdateAvailable::Newer { def, to } if *def == def_id && &*to.source_id == "lab/diode-case"),
+            "expected Newer for spice_prefix case change, got {diff_same:?}"
+        );
+
+        // Different source_id with opposite spice_prefix case does not collide on PK5.
+        let mut cat_alt_upper = Catalog::builtin();
+        cat_alt_upper.mount_dir(&upper_other_source).unwrap();
+        assert!(
+            cat_alt_upper.diff_embedded(&reloaded).is_empty(),
+            "opposite spice_prefix case must not match by hash or report LocallyModified"
+        );
+
+        // Different source_id with identical lowercase spice_prefix matches as SameContentDifferentSource.
+        let mut cat_alt_lower = Catalog::builtin();
+        cat_alt_lower.mount_dir(&lower_other_source).unwrap();
+        let diff_alt = cat_alt_lower.diff_embedded(&reloaded);
+        assert_eq!(
+            diff_alt,
+            vec![DefUpdateAvailable::SameContentDifferentSource {
+                def: def_id,
+                library_source_id: Arc::from("alt/diode-case"),
+            }]
+        );
+    }
 }
