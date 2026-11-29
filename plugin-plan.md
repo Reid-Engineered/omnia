@@ -22,7 +22,8 @@ finding tiers (`CK5`).
 
 Written 2026-11-25 against `main` at `a022e6a`, updated 2026-11-25 against `main` at `ad10f58`
 after independent review of pull request #135, recording the owner's architectural decisions from
-the 2026-11-25 design session (`ED1`–`ED10`). No `omnia-plugin*` code exists yet.
+the 2026-11-25 design session (`ED1`–`ED10`); owner sign-off at `HE0` 2026-11-29 (`EB1`–`EB9`,
+`EK1`–`EK12`, `ED11`–`ED13`, `EQ1`–`EQ8`). No `omnia-plugin*` code exists yet.
 
 ## How to read this file
 
@@ -47,6 +48,10 @@ Status words follow the repository conventions:
 - **HYPOTHESIS**: build only after the named `ES` spike confirms it.
 - **DEFAULT**: open question with a default; build to the default until the owner's dated answer
   replaces it.
+
+`HE0` was signed off by the owner on 2026-11-29: `EB1`–`EB5`, `EB7`–`EB9`, `EK1`–`EK12`, and
+`ED11`–`ED13` are **DECIDED** (`EB6` remains **HYPOTHESIS** until settled by `ES2` at `HE1`), and
+all `EQ1`–`EQ8` defaults were accepted. No entry is PROPOSED.
 
 WebAssembly (Wasm), WIT, WASI, TOML, RON, ZIP, JSON, JSON-RPC, SPDX, SHA-256, Ed25519, Wayland,
 X11, DMA-BUF, Vulkan, AccessKit, `wasmtime`, `wit-bindgen`, `gpui`, `wgpu`, `ngspice` and `RIS-C`
@@ -155,7 +160,9 @@ Checked against `main` at `ad10f58`:
 
 ## 3. Budgets
 
-All budgets are **PROPOSED** until `HE0`, and certified only on the Orion reference laptop (Linux,
+Budgets `EB1`–`EB5` and `EB7`–`EB9` are **DECIDED** (owner sign-off at `HE0`, 2026-11-29; `EB6`
+remains **HYPOTHESIS** until settled by `ES2` at `HE1`), and certified only on the Orion reference
+laptop (Linux,
 Wayland, wgpu/Vulkan, 1920x1080 at 60 Hz, 100% and 125%, ten interleaved repetitions, canvas plan
 section 2.1). Every existing canvas (`B1`–`B10`), wiring (`WB*`), UI (`UB1`–`UB10`), agent
 (`AB1`–`AB4`), parts (`PB1`–`PB5`), context (`CB*`) and simulation (`SB*`) budget continues to hold
@@ -175,7 +182,7 @@ with plugins enabled.
 
 ## 4. Constants
 
-All constants are **PROPOSED** until `HE0`.
+All constants (`EK1`–`EK12`) are **DECIDED** (owner sign-off at `HE0`, 2026-11-29).
 
 | ID | Constant | Value |
 | --- | --- | --- |
@@ -450,7 +457,7 @@ Omnia ships in v1:
    (Milestone E1), followed by `omnia plugin new <name>` and headless
    `omnia plugin run <id> <command> --doc <file>` (Milestone E2).
 
-### ED11 Unified Host API contract and gesture safety. PROPOSED
+### ED11 Unified Host API contract and gesture safety. DECIDED (HE0, 2026-11-29)
 
 - Level 1 (WIT) and Level 2 (binary IPC) expose the **same logical service model** (`doc`,
   `circuit`, `parts`, `sim`, `erc`, `ui`, `viewport`, `workspace`, `host`), defined once in
@@ -467,15 +474,19 @@ Omnia ships in v1:
   text) are sanitised for control characters, length-capped (`EK8`), and never concatenated into
   SPICE decks (`PK10`) or shell commands.
 
-### ED12 Determinism and conflict resolution. PROPOSED
+### ED12 Determinism and conflict resolution. DECIDED (HE0, 2026-11-29)
 
 - Installed plugins load and execute hooks (ERC passes, exporters, menu registration) in strict
   lexicographical `plugin_id` order — never filesystem enumeration order or hash-map order
   (`EINV9`).
-- **Wasm execution determinism (`E2.2`):** `wasmtime` compiles with canonical NaN handling
-  (`cranelift_nan_canonicalization(true)`), and WASI wall-clock / monotonic-clock / random
-  interfaces are disabled (returning `PermissionDenied` / deterministic stubs) during ERC passes
-  and deterministic exporters so repeated runs over the same `Doc` produce byte-identical outputs.
+- **Wasm execution determinism (`E2.2`, `E2.3`):** `wasmtime` compiles with canonical NaN handling
+  (`cranelift_nan_canonicalization(true)`). During deterministic hook invocations (`erc.contribute`
+  passes and deterministic exporters), the host passes only the frozen `Doc` / `Circuit` read views
+  and declared plugin configuration; WASI wall-clock / monotonic-clock / random interfaces **and**
+  live external I/O (`fs.read`, `net.hosts`, and any host environment or filesystem reads, even when
+  granted to the plugin for other commands) are denied (returning `PermissionDenied` / deterministic
+  stubs) so repeated runs over the same `Doc` produce byte-identical outputs regardless of external
+  workspace or network state.
 - **Conflict rules:**
   - Duplicate `plugin_id` within the same scope: refused with a diagnostic; workspace-local shadows
     user-global across scopes (`ED8`).
@@ -486,7 +497,7 @@ Omnia ships in v1:
     deterministically.
   - Themes (Level 0): registered by `<plugin_id>:<theme_name>`; cannot overwrite built-in themes.
 
-### ED13 Crash, timeout and missing-plugin degradation. PROPOSED
+### ED13 Crash, timeout and missing-plugin degradation. DECIDED (HE0, 2026-11-29)
 
 - **Level 1 fault quarantine:** if a Wasm plugin traps, runs out of memory, or exceeds its `EK5`
   deadline, its instance is dropped immediately, pending UI/overlay contributions from that plugin
@@ -751,30 +762,30 @@ by `wasmtime`) requires explicit owner approval at `HE1` before editing `deny.to
 
 ## 13. Open questions
 
-Each open question has a single **DEFAULT**; build to the default until the owner's dated answer
-replaces it at `HE0` (or `HE1` for spike-dependent defaults).
+Each has a default. All `EQ1`–`EQ8` defaults were accepted by the owner at `HE0` (2026-11-29).
 
-| ID | Question | Default |
+| ID | Question | Answer |
 | --- | --- | --- |
-| EQ1 | Should Level 1 Wasm cache locally compiled native artifacts after first load? | **DEFAULT:** Ship portable `.wasm` components inside `.oplugin`; `wasmtime` compiles on first load and caches per-host-version artifacts under `<cache_dir>/omnia/wasm-cache/` (invalidated automatically when Omnia's `wasmtime` version changes). |
-| EQ2 | How should `ExtPayload` be encoded in RON `version: 4`? | **DEFAULT:** Tagged enum `ExtPayload::Text(Arc<str>)` (plain UTF-8 string for JSON/TOML plugin metadata, readable in diffs) and `ExtPayload::Bytes(Arc<[u8]>)` (canonical base64 string in RON for binary payloads). |
-| EQ3 | Should `Doc::save` write RON `version: 4` unconditionally after `E2.1`, or keep `version: 3` when `ext` is empty? | **DEFAULT:** Write `version: 3` when `ext` is empty (keeping existing v3 fixtures byte-identical) and `version: 4` whenever any `ext` block is present; `Doc::load` reads v2, v3 and v4 and refuses v1 and v5+. |
-| EQ4 | Should Ed25519 publisher signatures for Level 2 sidecars be implemented in v1 alongside directory-tree SHA-256 pinning, or deferred to v1.1? | **DEFAULT:** Mandatory directory-tree SHA-256 pinning in v1 (`ED7`); optional Ed25519 signature field reserved in `plugin.toml` and `plugin-trust.ron`, implemented if `ed25519-dalek` adds zero friction in `E1.2`. |
-| EQ5 | Should `plugin.toml` reserve optional registry metadata (`homepage`, `repository`, `license`, `categories`) now for a future community index? | **DEFAULT:** Yes — optional descriptive fields in `schema = 1`, with no network registry fetches in v1. |
-| EQ6 | How should `omnia-agent` / MCP interact with installed plugins in v1? | **DEFAULT:** Read-only exposure first: plugin ERC findings flow into `omnia_context` findings (`EINV13`); exposing plugin-contributed commands as dynamic MCP tools is deferred past v1 to preserve `mcp-plan.md`'s static tool-schema guarantee (`AD14`). |
-| EQ7 | Should custom simulation engines (`SimEngine`) and custom vector symbols (`PQ3`) join the plugin WIT/IPC contract in a follow-up minor version (`0.2.0`)? | **DEFAULT:** Yes — keep `omnia:plugin@0.1.0` focused on bundles, schematic tools/ERC/exporters, UI/2D workbenches, and Level 2 workbenches; add `sim-engine` and `symbol-provider` interfaces in `0.2.0` once `omnia-sim` (`S2.3`) and `PQ3` stabilise. |
-| EQ8 | For Level 2 workbenches like `Reid-Engineered/Spectare`, how should multi-file workbench state accompany a `.omnia` sheet before a project container exists? | **DEFAULT:** Start with sibling sidecar files next to the `.omnia` file (resolved relative to the document directory, gated by `fs.workspace.*`), and align with any future project container decided in `ROADMAP.md`'s open file-experience decision. |
+| EQ1 | Should Level 1 Wasm cache locally compiled native artifacts after first load? | **Answered 2026-11-29 (`HE0`):** default accepted — ship portable `.wasm` components inside `.oplugin`; `wasmtime` compiles on first load and caches per-host-version artifacts under `<cache_dir>/omnia/wasm-cache/` (invalidated automatically when Omnia's `wasmtime` version changes). |
+| EQ2 | How should `ExtPayload` be encoded in RON `version: 4`? | **Answered 2026-11-29 (`HE0`):** default accepted — tagged enum `ExtPayload::Text(Arc<str>)` (plain UTF-8 string for JSON/TOML plugin metadata, readable in diffs) and `ExtPayload::Bytes(Arc<[u8]>)` (canonical base64 string in RON for binary payloads). |
+| EQ3 | Should `Doc::save` write RON `version: 4` unconditionally after `E2.1`, or keep `version: 3` when `ext` is empty? | **Answered 2026-11-29 (`HE0`):** default accepted — write `version: 3` when `ext` is empty (keeping existing v3 fixtures byte-identical) and `version: 4` whenever any `ext` block is present; `Doc::load` reads v2, v3 and v4 and refuses v1 and v5+. |
+| EQ4 | Should Ed25519 publisher signatures for Level 2 sidecars be implemented in v1 alongside directory-tree SHA-256 pinning, or deferred to v1.1? | **Answered 2026-11-29 (`HE0`):** default accepted — mandatory directory-tree SHA-256 pinning in v1 (`ED7`); optional Ed25519 signature field reserved in `plugin.toml` and `plugin-trust.ron`, implemented if `ed25519-dalek` adds zero friction in `E1.2`. |
+| EQ5 | Should `plugin.toml` reserve optional registry metadata (`homepage`, `repository`, `license`, `categories`) now for a future community index? | **Answered 2026-11-29 (`HE0`):** default accepted — yes, optional descriptive fields in `schema = 1`, with no network registry fetches in v1. |
+| EQ6 | How should `omnia-agent` / MCP interact with installed plugins in v1? | **Answered 2026-11-29 (`HE0`):** default accepted — read-only exposure first: plugin ERC findings flow into `omnia_context` findings (`EINV13`); exposing plugin-contributed commands as dynamic MCP tools is deferred past v1 to preserve `mcp-plan.md`'s static tool-schema guarantee (`AD14`). |
+| EQ7 | Should custom simulation engines (`SimEngine`) and custom vector symbols (`PQ3`) join the plugin WIT/IPC contract in a follow-up minor version (`0.2.0`)? | **Answered 2026-11-29 (`HE0`):** default accepted — yes, keep `omnia:plugin@0.1.0` focused on bundles, schematic tools/ERC/exporters, UI/2D workbenches, and Level 2 workbenches; add `sim-engine` and `symbol-provider` interfaces in `0.2.0` once `omnia-sim` (`S2.3`) and `PQ3` stabilise. |
+| EQ8 | For Level 2 workbenches like `Reid-Engineered/Spectare`, how should multi-file workbench state accompany a `.omnia` sheet before a project container exists? | **Answered 2026-11-29 (`HE0`):** default accepted — start with sibling sidecar files next to the `.omnia` file (resolved relative to the document directory, gated by `fs.workspace.*`), and align with any future project container decided in `ROADMAP.md`'s open file-experience decision. |
 
 ## 14. Changes to other files
 
-None of the files below are edited by `E0.1`; each row names the task that makes the change.
+Each row names the task that makes the change; the `E0.2` registration rows were applied on
+2026-11-29 upon `HE0` sign-off.
 
 | Where | Change | Made by |
 | --- | --- | --- |
-| `AGENTS.md` | Add `plugin-plan.md` / `plugin-roadmap.md` to the sources-of-truth table, register the `E`-prefixed ids (`EB`, `EK`, `ED`, `EINV`, `ETC`, `ES`, `EQ`, `HE`, tasks `E0.1`…), and add `HE*` to hard rule 4. | `E0.2` (upon `HE0` sign-off) |
-| `ROADMAP.md` | Link `plugin-plan.md` and `plugin-roadmap.md` in the intro and section 6 (*Grow from a reliable baseline*, as a candidate post-baseline addition). | `E0.2` |
-| `.github/wiki/build_wiki.py` | Register `("plugin-roadmap.md", "Plugin-roadmap", "Plugins")` in `ROADMAPS`, `("plugin-plan.md", "Plugins")` in `PLANS`, and add `plugin` to `DEPENDS_FILLER`. | `E0.2` |
-| `docs/file-format-proposal.md` | Reserve optional section kind `EXT_DATA` for namespaced `omnia-doc` extension blocks (`EK7`, noting older binary readers that skip unknown sections do not preserve `EXT_DATA` on re-save). | `E0.2` |
+| `AGENTS.md` | Add `plugin-plan.md` / `plugin-roadmap.md` to the sources-of-truth table, register the `E`-prefixed ids (`EB`, `EK`, `ED`, `EINV`, `ETC`, `ES`, `EQ`, `HE`, tasks `E0.1`…), and add `HE*` to hard rule 4. | `E0.2` (applied 2026-11-29) |
+| `ROADMAP.md` | Link `plugin-plan.md` and `plugin-roadmap.md` in the intro and section 6 (*Grow from a reliable baseline*, as a candidate post-baseline addition). | `E0.2` (applied 2026-11-29) |
+| `.github/wiki/build_wiki.py` | Register `("plugin-roadmap.md", "Plugin-roadmap", "Plugins")` in `ROADMAPS`, `("plugin-plan.md", "Plugins")` in `PLANS`, and add `plugin` to `DEPENDS_FILLER`. | `E0.2` (applied 2026-11-29) |
+| `docs/file-format-proposal.md` | Reserve optional section kind `EXT_DATA` for namespaced `omnia-doc` extension blocks (`EK7`, noting older binary readers that skip unknown sections do not preserve `EXT_DATA` on re-save). | `E0.2` (applied 2026-11-29) |
 | `deny.toml` | Log any approved `wasmtime` / `wit-bindgen` SPDX licence exception (only after `ES1` audit and owner `HE1` sign-off). | `E0.5` (`HE1`) |
 | `parts-plan.md`, `ui-plan.md`, `mcp-plan.md`, `canvas-plan.md` (section 9), `crates/omnia-agent/src/files.rs`, and (if `U2.3` has already merged) `UTC-open-bad` app fixture in `crates/omnia-app/src/files.rs` or `crates/omnia-app/tests/shell_*.rs` | Update RON version facts from v3 to v4 (`EK7`, `EQ3`): `Doc::load` accepts v2, v3 and v4; bump unsupported-version fixtures (`PTC-version-refuse`, `files.rs`, and `UTC-open-bad` in whichever of `E2.1`/`U2.3` merges second) from `version: 4` to `version: 5`; document `DocExt`, `Command::PluginPatch` and `Change::ext_changed`. | `E2.1` (in the same PR as `omnia-doc` changes, after `P2.3`, `C1.9` and `C1.1`; `UTC-open-bad` app fixture by whichever of `E2.1` and `U2.3` merges second) |
 | `ui-plan.md` (sections 1, 5 and 10) | Document the workbench mode/tab host slot, plugin dock/overlay slots, Plugin Manager dialog, and `--safe-mode`. | `E3.3` |
