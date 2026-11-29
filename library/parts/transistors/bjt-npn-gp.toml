@@ -1,0 +1,37 @@
+schema = 1
+id = "bjt-npn-gp"
+name = "NPN BJT (general-purpose)"
+category = "Transistors"
+description = "Generic small-signal silicon NPN bipolar junction transistor"
+tags = ["transistor", "bjt", "npn", "silicon"]
+designator_prefix = "Q"
+
+[symbol]
+builtin = "Transistor-COM-BJT-NPN"
+default = true
+
+[[pins]]
+number = "1"
+name = "c"
+role = "passive"
+
+[[pins]]
+number = "2"
+name = "b"
+role = "input"
+
+[[pins]]
+number = "3"
+name = "e"
+role = "passive"
+
+[sim]
+kind = "model"
+spice_prefix = "Q"
+file = "models/transistors/bjt-gp.lib"
+entry = "BJT_NPN_GP"
+pins = ["1", "2", "3"]
+
+[license]
+spdx = "CC0-1.0"
+source = "models/transistors/bjt-gp.lib"

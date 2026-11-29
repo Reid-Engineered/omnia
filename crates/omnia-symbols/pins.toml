@@ -1,26 +1,16 @@
-# Symbol placement and pin definitions for `cargo xtask symbols` (K2, K7, plan section 9).
+# Symbol placement, class and pin definitions for `cargo xtask symbols` (K2, K7, SD10, XD5).
 #
-# Coordinates in `anchor` and `pin.at` are in the vendor SVG's 150-unit viewBox (Y-down).
+# Each entry declares an immutable `id` (0..N, never renumbered once published) and a `class`
+# (`component`, `ground`, `power_rail`, `instrument`, `probe`).
+# Coordinates in `anchor` and `pin.at` are in the 150-unit SVG viewBox (Y-down).
 # `size_px` is the placed size in logical pixels at 100% zoom (K3: 1 px = 127,000 nm).
 # `anchor` defaults to [75.0, 75.0] (box centre) and maps to (0, 0) in symbol-local nm.
+# `svg` defaults to `vendor/electronic-symbols/SVG/<name>.svg` when omitted.
 # Every pin must land on the 1.27 mm (1,270,000 nm) K2 pin lattice relative to `anchor`.
 
-[symbols.Resistor-IEEE-Standard]
-size_px = 80
-pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
-]
-
-[symbols.Resistor-IEEE-Potentiometer]
-size_px = 80
-pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
-  { number = "3", at = [75.0, 150.0] },
-]
-
 [symbols.Capacitor-IEEE-NonPolarized]
+id = 0
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [0.0, 75.0] },
@@ -28,13 +18,26 @@ pins = [
 ]
 
 [symbols.Diode-COM-Standard]
+id = 1
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [0.0, 75.0] },
   { number = "2", at = [150.0, 75.0] },
 ]
 
+[symbols.Ground-COM-General]
+id = 2
+class = "ground"
+size_px = 48
+anchor = [75.0, 0.0]
+pins = [
+  { number = "1", at = [75.0, 0.0] },
+]
+
 [symbols.IC-COM-OpAmp]
+id = 3
+class = "component"
 size_px = 180
 pins = [
   { number = "3", at = [0.0, 50.0] },
@@ -44,14 +47,28 @@ pins = [
   { number = "4", at = [75.0, 150.0] },
 ]
 
-[symbols.Ground-COM-General]
-size_px = 48
-anchor = [75.0, 0.0]
+[symbols.Resistor-IEEE-Potentiometer]
+id = 4
+class = "component"
+size_px = 80
 pins = [
-  { number = "1", at = [75.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+  { number = "3", at = [75.0, 150.0] },
+]
+
+[symbols.Resistor-IEEE-Standard]
+id = 5
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
 ]
 
 [symbols.Source-COM-AC]
+id = 6
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [150.0, 75.0] },
@@ -59,8 +76,121 @@ pins = [
 ]
 
 [symbols.Source-COM-DC]
+id = 7
+class = "component"
 size_px = 80
 pins = [
   { number = "1", at = [150.0, 75.0] },
   { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Inductor-COM-Air]
+id = 8
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Source-COM-Square]
+id = 9
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Source-COM-Current]
+id = 10
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Source-Omnia-VCVS]
+id = 11
+class = "component"
+svg = "crates/omnia-symbols/svg/Source-Omnia-VCVS.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [100.0, 150.0] },
+  { number = "3", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 100.0] },
+]
+
+[symbols.Source-Omnia-VCCS]
+id = 12
+class = "component"
+svg = "crates/omnia-symbols/svg/Source-Omnia-VCCS.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [100.0, 150.0] },
+  { number = "3", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 100.0] },
+]
+
+[symbols.Transistor-COM-BJT-NPN]
+id = 13
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-BJT-PNP]
+id = 14
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-N-Enhancement]
+id = 15
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-P-Enhancement]
+id = 16
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Power-Omnia-RailPos]
+id = 17
+class = "power_rail"
+svg = "crates/omnia-symbols/svg/Power-Omnia-RailPos.svg"
+size_px = 48
+anchor = [75.0, 150.0]
+pins = [
+  { number = "1", at = [75.0, 150.0] },
+]
+
+[symbols.Power-Omnia-RailNeg]
+id = 18
+class = "power_rail"
+svg = "crates/omnia-symbols/svg/Power-Omnia-RailNeg.svg"
+size_px = 48
+anchor = [75.0, 0.0]
+pins = [
+  { number = "1", at = [75.0, 0.0] },
 ]

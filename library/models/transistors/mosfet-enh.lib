@@ -1,0 +1,19 @@
+* SPDX-License-Identifier: CC0-1.0
+* Generic small-signal enhancement MOSFET models (authored for Omnia)
+* Level-1 SPICE models with 3-terminal discrete wrappers (body tied to source),
+* compatible with ngspice and RIS-C.
+.model MOSFET_NMOS_ENH_MOD NMOS(
++ LEVEL=1 VTO=2.0 KP=0.12 LAMBDA=0.01 RD=1.0 RS=0.5
++ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)
+
+.subckt MOSFET_NMOS_ENH d g s
+M1 d g s s MOSFET_NMOS_ENH_MOD
+.ends MOSFET_NMOS_ENH
+
+.model MOSFET_PMOS_ENH_MOD PMOS(
++ LEVEL=1 VTO=-2.0 KP=0.06 LAMBDA=0.01 RD=1.5 RS=0.8
++ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)
+
+.subckt MOSFET_PMOS_ENH d g s
+M1 d g s s MOSFET_PMOS_ENH_MOD
+.ends MOSFET_PMOS_ENH

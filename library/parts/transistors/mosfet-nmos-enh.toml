@@ -1,0 +1,36 @@
+schema = 1
+id = "mosfet-nmos-enh"
+name = "N-channel MOSFET (enhancement)"
+category = "Transistors"
+description = "Generic three-terminal small-signal enhancement N-channel MOSFET (body tied to source)"
+tags = ["transistor", "mosfet", "nmos", "enhancement"]
+designator_prefix = "M"
+
+[symbol]
+builtin = "Transistor-COM-MOSFET-N-Enhancement"
+default = true
+
+[[pins]]
+number = "1"
+name = "d"
+role = "passive"
+
+[[pins]]
+number = "2"
+name = "g"
+role = "input"
+
+[[pins]]
+number = "3"
+name = "s"
+role = "passive"
+
+[sim]
+kind = "subckt"
+file = "models/transistors/mosfet-enh.lib"
+entry = "MOSFET_NMOS_ENH"
+pins = ["1", "2", "3"]
+
+[license]
+spdx = "CC0-1.0"
+source = "models/transistors/mosfet-enh.lib"
