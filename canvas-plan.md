@@ -584,10 +584,10 @@ impl Doc {
     pub fn snapshot(&self) -> DocSnapshot;
     pub fn save(&self, w: impl io::Write) -> io::Result<()>;
     pub fn load(r: impl io::Read) -> io::Result<Self>;
-    // Version 2 RON embeds local bounds and pins (omnia-symbols depends on omnia-doc).
-    // P2.3 (parts-plan.md PD3, PD8, PK9): Version 3 adds the deduplicated part_defs table and per-part def/params;
-    // v2 loads by migration to unmodelled definitions. P2.1 extended PartialEq/content_eq per parts-plan.md PD8
-    // and added temporary save refusal until v3 lands.
+    // Version 3 RON (P2.3, parts-plan.md PD3, PD8, PK9) writes the deduplicated part_defs table
+    // indexed by PartDefId (None for retained/empty slots, trailing Nones kept) and per-part def/params
+    // (part geometry comes from the definition). Version 2 loads by strict migration to unmodelled
+    // definitions; every other version is refused. PartialEq/content_eq follow parts-plan.md PD8.
     // Saves retain reserved arena slots and revision; loads validate inserts and rebuild points, index and connectivity.
     pub fn content_eq(&self, other: &Self) -> bool; // live items, exact live IDs, interior gaps, bounds/pins
     // PartialEq compares persistent state, including revision and every reserved slot (pre-T5.1 contract).

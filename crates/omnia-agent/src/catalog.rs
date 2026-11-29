@@ -222,7 +222,7 @@ pub const fn spec(op: OpName) -> OpSpec {
             "omnia_open",
             &[0],
             READ_ONCE,
-            "Open a RON v2 test sheet inside the configured roots and return its doc_id.",
+            "Open a RON v3 (or migrated v2) test sheet inside the configured roots and return its doc_id.",
         ),
         OpName::Close => row(
             op,

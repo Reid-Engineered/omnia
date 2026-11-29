@@ -1,26 +1,46 @@
-//! Versioned RON test sheets. Derived state is rebuilt through validated inserts.
+//! Versioned RON test sheets (`PK9`, `PD8`). Derived state is rebuilt through validated inserts.
+//!
+//! `Doc::save` writes RON `version: 3` with the deduplicated `part_defs` table indexed by
+//! `PartDefId` (`None` for retained or empty slots, trailing `None`s kept so the arena length
+//! survives without renumbering) and per-part `def` + `params` (no duplicated pin/bound geometry).
+//! `Doc::load` reads `version: 3` through `validate` and `validate_instance`, migrates `version: 2`
+//! strictly into unmodelled definitions (`PD8`, `XD1`), and refuses every other version.
 
-use std::io::{self, Read, Write};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    io::{self, Read, Write},
+    sync::Arc,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
+};
+
+use crate::{
+    EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64, ParamKind,
+    ParamValue, Params, PartDefId, PinRole, PrimitiveKind, SupplyDecl,
+};
 
 use super::*;
 
 type Coords = (i32, i32);
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sheet {
+struct SheetV2 {
     version: u32,
     revision: u64,
-    parts: Vec<Option<PartRecord>>,
+    parts: Vec<Option<PartRecordV2>>,
     wires: Vec<Option<(Coords, Coords)>>,
     labels: Vec<Option<(Coords, String)>>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(deny_unknown_fields)]
-struct PartRecord {
+struct PartRecordV2 {
     symbol: u16,
     at: Coords,
     orient: u8,
@@ -30,14 +50,716 @@ struct PartRecord {
     local_bounds: (Coords, Coords),
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SheetV3 {
+    version: u32,
+    revision: u64,
+    part_defs: Vec<Option<PartDefRecord>>,
+    parts: Vec<Option<PartRecordV3>>,
+    wires: Vec<Option<(Coords, Coords)>>,
+    labels: Vec<Option<(Coords, String)>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartRecordV3 {
+    symbol: u16,
+    at: Coords,
+    orient: u8,
+    designator: String,
+    value: String,
+    def: u32,
+    params: BTreeMap<String, ParamValueRecord>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartDefRecord {
+    source_id: String,
+    content_hash: Option<String>,
+    name: String,
+    category: String,
+    description: String,
+    designator_prefix: String,
+    symbol: u16,
+    local_pins: Vec<Coords>,
+    local_bounds: (Coords, Coords),
+    pins: Vec<EmbeddedPinRecord>,
+    params: Vec<EmbeddedParamSpecRecord>,
+    primary_param: Option<String>,
+    sim: EmbeddedSimBindingRecord,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmbeddedPinRecord {
+    number: String,
+    name: String,
+    role: PinRoleRecord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum PinRoleRecord {
+    Passive,
+    Input,
+    Output,
+    Bidir,
+    Power,
+    Ground,
+    NoConnect,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmbeddedParamSpecRecord {
+    name: String,
+    label: String,
+    kind: ParamKindRecord,
+    default: ParamValueRecord,
+    optional: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum ParamKindRecord {
+    Real {
+        unit: Option<String>,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Int {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Bool,
+    Enum(Vec<String>),
+    Text,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum ParamValueRecord {
+    Real { raw: String, value: f64 },
+    Int(i64),
+    Bool(bool),
+    Enum(String),
+    Text(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum PrimitiveKindRecord {
+    Resistor,
+    Capacitor,
+    Inductor,
+    Potentiometer,
+    VSource,
+    ISource,
+    Vcvs,
+    Cccs,
+    Vccs,
+    Ccvs,
+    Ground,
+    Switch,
+    Rail,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupplyDeclRecord {
+    pos: u16,
+    neg: u16,
+    implicit: Option<(f64, f64)>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum EmbeddedSimBindingRecord {
+    None,
+    Primitive {
+        kind: PrimitiveKindRecord,
+        terminals: Vec<u16>,
+    },
+    Model {
+        spice_prefix: char,
+        entry: String,
+        terminals: Vec<u16>,
+        spice: String,
+        supply: Option<SupplyDeclRecord>,
+    },
+    Subckt {
+        entry: String,
+        terminals: Vec<u16>,
+        spice: String,
+        supply: Option<SupplyDeclRecord>,
+    },
+}
+
+/// Result of single-pass version-dispatched top-level struct deserialization.
+///
+/// When `version` is the first field (every `Doc::save` output and standard fixture), the sheet
+/// is deserialized directly in one pass without buffering. Hand-edited files that place `version`
+/// after another field return `Fallback(version)` so `Doc::load` re-parses with the matching
+/// strict schema.
+enum ParsedSheet {
+    V2(SheetV2),
+    V3(SheetV3),
+    Unsupported,
+    Fallback(u32),
+}
+
+enum MaybeVersionKey {
+    Version,
+    Other,
+}
+
+impl<'de> Deserialize<'de> for MaybeVersionKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl Visitor<'_> for KeyVisitor {
+            type Value = MaybeVersionKey;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a field identifier")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(if v == "version" {
+                    MaybeVersionKey::Version
+                } else {
+                    MaybeVersionKey::Other
+                })
+            }
+        }
+        deserializer.deserialize_identifier(KeyVisitor)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum FieldV2 {
+    Version,
+    Revision,
+    Parts,
+    Wires,
+    Labels,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum FieldV3 {
+    Version,
+    Revision,
+    PartDefs,
+    Parts,
+    Wires,
+    Labels,
+}
+
+impl<'de> Deserialize<'de> for ParsedSheet {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SheetVisitor;
+        impl<'de> Visitor<'de> for SheetVisitor {
+            type Value = ParsedSheet;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a versioned Omnia RON sheet")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let Some(first) = map.next_key::<MaybeVersionKey>()? else {
+                    return Err(de::Error::missing_field("version"));
+                };
+                if matches!(first, MaybeVersionKey::Other) {
+                    let _ = map.next_value::<de::IgnoredAny>()?;
+                    let mut version: Option<u32> = None;
+                    while let Some(key) = map.next_key::<MaybeVersionKey>()? {
+                        match key {
+                            MaybeVersionKey::Version => {
+                                if version.is_some() {
+                                    return Err(de::Error::duplicate_field("version"));
+                                }
+                                version = Some(map.next_value::<u32>()?);
+                            }
+                            MaybeVersionKey::Other => {
+                                let _ = map.next_value::<de::IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    let version = version.ok_or_else(|| de::Error::missing_field("version"))?;
+                    return Ok(ParsedSheet::Fallback(version));
+                }
+
+                let version: u32 = map.next_value()?;
+                match version {
+                    2 => {
+                        let mut revision = None;
+                        let mut parts = None;
+                        let mut wires = None;
+                        let mut labels = None;
+                        while let Some(key) = map.next_key::<FieldV2>()? {
+                            match key {
+                                FieldV2::Version => {
+                                    return Err(de::Error::duplicate_field("version"));
+                                }
+                                FieldV2::Revision => {
+                                    if revision.is_some() {
+                                        return Err(de::Error::duplicate_field("revision"));
+                                    }
+                                    revision = Some(map.next_value()?);
+                                }
+                                FieldV2::Parts => {
+                                    if parts.is_some() {
+                                        return Err(de::Error::duplicate_field("parts"));
+                                    }
+                                    parts = Some(map.next_value()?);
+                                }
+                                FieldV2::Wires => {
+                                    if wires.is_some() {
+                                        return Err(de::Error::duplicate_field("wires"));
+                                    }
+                                    wires = Some(map.next_value()?);
+                                }
+                                FieldV2::Labels => {
+                                    if labels.is_some() {
+                                        return Err(de::Error::duplicate_field("labels"));
+                                    }
+                                    labels = Some(map.next_value()?);
+                                }
+                            }
+                        }
+                        Ok(ParsedSheet::V2(SheetV2 {
+                            version,
+                            revision: revision
+                                .ok_or_else(|| de::Error::missing_field("revision"))?,
+                            parts: parts.ok_or_else(|| de::Error::missing_field("parts"))?,
+                            wires: wires.ok_or_else(|| de::Error::missing_field("wires"))?,
+                            labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
+                        }))
+                    }
+                    3 => {
+                        let mut revision = None;
+                        let mut part_defs = None;
+                        let mut parts = None;
+                        let mut wires = None;
+                        let mut labels = None;
+                        while let Some(key) = map.next_key::<FieldV3>()? {
+                            match key {
+                                FieldV3::Version => {
+                                    return Err(de::Error::duplicate_field("version"));
+                                }
+                                FieldV3::Revision => {
+                                    if revision.is_some() {
+                                        return Err(de::Error::duplicate_field("revision"));
+                                    }
+                                    revision = Some(map.next_value()?);
+                                }
+                                FieldV3::PartDefs => {
+                                    if part_defs.is_some() {
+                                        return Err(de::Error::duplicate_field("part_defs"));
+                                    }
+                                    part_defs = Some(map.next_value()?);
+                                }
+                                FieldV3::Parts => {
+                                    if parts.is_some() {
+                                        return Err(de::Error::duplicate_field("parts"));
+                                    }
+                                    parts = Some(map.next_value()?);
+                                }
+                                FieldV3::Wires => {
+                                    if wires.is_some() {
+                                        return Err(de::Error::duplicate_field("wires"));
+                                    }
+                                    wires = Some(map.next_value()?);
+                                }
+                                FieldV3::Labels => {
+                                    if labels.is_some() {
+                                        return Err(de::Error::duplicate_field("labels"));
+                                    }
+                                    labels = Some(map.next_value()?);
+                                }
+                            }
+                        }
+                        Ok(ParsedSheet::V3(SheetV3 {
+                            version,
+                            revision: revision
+                                .ok_or_else(|| de::Error::missing_field("revision"))?,
+                            part_defs: part_defs
+                                .ok_or_else(|| de::Error::missing_field("part_defs"))?,
+                            parts: parts.ok_or_else(|| de::Error::missing_field("parts"))?,
+                            wires: wires.ok_or_else(|| de::Error::missing_field("wires"))?,
+                            labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
+                        }))
+                    }
+                    _ => {
+                        while let Some(key) = map.next_key::<MaybeVersionKey>()? {
+                            if matches!(key, MaybeVersionKey::Version) {
+                                return Err(de::Error::duplicate_field("version"));
+                            }
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                        Ok(ParsedSheet::Unsupported)
+                    }
+                }
+            }
+        }
+
+        const FIELDS: &[&str] = &[
+            "version",
+            "revision",
+            "part_defs",
+            "parts",
+            "wires",
+            "labels",
+        ];
+        deserializer.deserialize_struct("Sheet", FIELDS, SheetVisitor)
+    }
+}
+
 fn coords(p: Pt) -> Coords {
     (p.x, p.y)
 }
+
 fn point(p: Coords) -> Pt {
     Pt { x: p.0, y: p.1 }
 }
+
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+fn encode_hash(hash: [u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for byte in hash {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn decode_hash(text: &str) -> io::Result<[u8; 32]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 64 {
+        return Err(invalid("content hash must be 64 lowercase hex characters"));
+    }
+    let nibble = |b: u8| -> io::Result<u8> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            _ => Err(invalid("content hash must be lowercase hex")),
+        }
+    };
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = (nibble(bytes[i * 2])? << 4) | nibble(bytes[i * 2 + 1])?;
+    }
+    Ok(out)
+}
+
+impl From<PinRole> for PinRoleRecord {
+    fn from(role: PinRole) -> Self {
+        match role {
+            PinRole::Passive => Self::Passive,
+            PinRole::Input => Self::Input,
+            PinRole::Output => Self::Output,
+            PinRole::Bidir => Self::Bidir,
+            PinRole::Power => Self::Power,
+            PinRole::Ground => Self::Ground,
+            PinRole::NoConnect => Self::NoConnect,
+        }
+    }
+}
+
+impl From<PinRoleRecord> for PinRole {
+    fn from(role: PinRoleRecord) -> Self {
+        match role {
+            PinRoleRecord::Passive => Self::Passive,
+            PinRoleRecord::Input => Self::Input,
+            PinRoleRecord::Output => Self::Output,
+            PinRoleRecord::Bidir => Self::Bidir,
+            PinRoleRecord::Power => Self::Power,
+            PinRoleRecord::Ground => Self::Ground,
+            PinRoleRecord::NoConnect => Self::NoConnect,
+        }
+    }
+}
+
+impl From<PrimitiveKind> for PrimitiveKindRecord {
+    fn from(kind: PrimitiveKind) -> Self {
+        match kind {
+            PrimitiveKind::Resistor => Self::Resistor,
+            PrimitiveKind::Capacitor => Self::Capacitor,
+            PrimitiveKind::Inductor => Self::Inductor,
+            PrimitiveKind::Potentiometer => Self::Potentiometer,
+            PrimitiveKind::VSource => Self::VSource,
+            PrimitiveKind::ISource => Self::ISource,
+            PrimitiveKind::Vcvs => Self::Vcvs,
+            PrimitiveKind::Cccs => Self::Cccs,
+            PrimitiveKind::Vccs => Self::Vccs,
+            PrimitiveKind::Ccvs => Self::Ccvs,
+            PrimitiveKind::Ground => Self::Ground,
+            PrimitiveKind::Switch => Self::Switch,
+            PrimitiveKind::Rail => Self::Rail,
+        }
+    }
+}
+
+impl From<PrimitiveKindRecord> for PrimitiveKind {
+    fn from(kind: PrimitiveKindRecord) -> Self {
+        match kind {
+            PrimitiveKindRecord::Resistor => Self::Resistor,
+            PrimitiveKindRecord::Capacitor => Self::Capacitor,
+            PrimitiveKindRecord::Inductor => Self::Inductor,
+            PrimitiveKindRecord::Potentiometer => Self::Potentiometer,
+            PrimitiveKindRecord::VSource => Self::VSource,
+            PrimitiveKindRecord::ISource => Self::ISource,
+            PrimitiveKindRecord::Vcvs => Self::Vcvs,
+            PrimitiveKindRecord::Cccs => Self::Cccs,
+            PrimitiveKindRecord::Vccs => Self::Vccs,
+            PrimitiveKindRecord::Ccvs => Self::Ccvs,
+            PrimitiveKindRecord::Ground => Self::Ground,
+            PrimitiveKindRecord::Switch => Self::Switch,
+            PrimitiveKindRecord::Rail => Self::Rail,
+        }
+    }
+}
+
+impl ParamValueRecord {
+    fn from_value(value: &ParamValue) -> Self {
+        match value {
+            ParamValue::Real { raw, value } => Self::Real {
+                raw: raw.to_string(),
+                value: value.get(),
+            },
+            ParamValue::Int(v) => Self::Int(*v),
+            ParamValue::Bool(v) => Self::Bool(*v),
+            ParamValue::Enum(v) => Self::Enum(v.to_string()),
+            ParamValue::Text(v) => Self::Text(v.to_string()),
+        }
+    }
+
+    fn into_value(self) -> io::Result<ParamValue> {
+        Ok(match self {
+            Self::Real { raw, value } => ParamValue::Real {
+                raw: raw.into(),
+                value: FiniteF64::new(value).map_err(invalid)?,
+            },
+            Self::Int(v) => ParamValue::Int(v),
+            Self::Bool(v) => ParamValue::Bool(v),
+            Self::Enum(v) => ParamValue::Enum(v.into()),
+            Self::Text(v) => ParamValue::Text(v.into()),
+        })
+    }
+}
+
+impl ParamKindRecord {
+    fn from_kind(kind: &ParamKind) -> Self {
+        match kind {
+            ParamKind::Real { unit, min, max } => Self::Real {
+                unit: unit.as_ref().map(|u| u.to_string()),
+                min: min.map(FiniteF64::get),
+                max: max.map(FiniteF64::get),
+            },
+            ParamKind::Int { min, max } => Self::Int {
+                min: *min,
+                max: *max,
+            },
+            ParamKind::Bool => Self::Bool,
+            ParamKind::Enum(variants) => {
+                Self::Enum(variants.iter().map(|v| v.to_string()).collect())
+            }
+            ParamKind::Text => Self::Text,
+        }
+    }
+
+    fn into_kind(self) -> io::Result<ParamKind> {
+        Ok(match self {
+            Self::Real { unit, min, max } => ParamKind::Real {
+                unit: unit.map(Into::into),
+                min: min.map(FiniteF64::new).transpose().map_err(invalid)?,
+                max: max.map(FiniteF64::new).transpose().map_err(invalid)?,
+            },
+            Self::Int { min, max } => ParamKind::Int { min, max },
+            Self::Bool => ParamKind::Bool,
+            Self::Enum(variants) => ParamKind::Enum(variants.into_iter().map(Into::into).collect()),
+            Self::Text => ParamKind::Text,
+        })
+    }
+}
+
+impl SupplyDeclRecord {
+    fn from_supply(supply: &SupplyDecl) -> Self {
+        Self {
+            pos: supply.pos,
+            neg: supply.neg,
+            implicit: supply.implicit.map(|(p, n)| (p.get(), n.get())),
+        }
+    }
+
+    fn into_supply(self) -> io::Result<SupplyDecl> {
+        let implicit = match self.implicit {
+            Some((p, n)) => Some((
+                FiniteF64::new(p).map_err(invalid)?,
+                FiniteF64::new(n).map_err(invalid)?,
+            )),
+            None => None,
+        };
+        Ok(SupplyDecl {
+            pos: self.pos,
+            neg: self.neg,
+            implicit,
+        })
+    }
+}
+
+impl EmbeddedSimBindingRecord {
+    fn from_binding(sim: &EmbeddedSimBinding) -> Self {
+        match sim {
+            EmbeddedSimBinding::None => Self::None,
+            EmbeddedSimBinding::Primitive { kind, terminals } => Self::Primitive {
+                kind: (*kind).into(),
+                terminals: terminals.clone(),
+            },
+            EmbeddedSimBinding::Model {
+                spice_prefix,
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => Self::Model {
+                spice_prefix: *spice_prefix,
+                entry: entry.to_string(),
+                terminals: terminals.clone(),
+                spice: spice.to_string(),
+                supply: supply.as_ref().map(SupplyDeclRecord::from_supply),
+            },
+            EmbeddedSimBinding::Subckt {
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => Self::Subckt {
+                entry: entry.to_string(),
+                terminals: terminals.clone(),
+                spice: spice.to_string(),
+                supply: supply.as_ref().map(SupplyDeclRecord::from_supply),
+            },
+        }
+    }
+
+    fn into_binding(self) -> io::Result<EmbeddedSimBinding> {
+        Ok(match self {
+            Self::None => EmbeddedSimBinding::None,
+            Self::Primitive { kind, terminals } => EmbeddedSimBinding::Primitive {
+                kind: kind.into(),
+                terminals,
+            },
+            Self::Model {
+                spice_prefix,
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => EmbeddedSimBinding::Model {
+                spice_prefix,
+                entry: entry.into(),
+                terminals,
+                spice: spice.into(),
+                supply: supply.map(SupplyDeclRecord::into_supply).transpose()?,
+            },
+            Self::Subckt {
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => EmbeddedSimBinding::Subckt {
+                entry: entry.into(),
+                terminals,
+                spice: spice.into(),
+                supply: supply.map(SupplyDeclRecord::into_supply).transpose()?,
+            },
+        })
+    }
+}
+
+impl PartDefRecord {
+    fn from_def(def: &EmbeddedPartDef) -> Self {
+        Self {
+            source_id: def.source_id.to_string(),
+            content_hash: def.content_hash.map(encode_hash),
+            name: def.name.to_string(),
+            category: def.category.to_string(),
+            description: def.description.to_string(),
+            designator_prefix: def.designator_prefix.to_string(),
+            symbol: def.symbol.raw(),
+            local_pins: def.local_pins.iter().copied().map(coords).collect(),
+            local_bounds: (coords(def.local_bounds.min), coords(def.local_bounds.max)),
+            pins: def
+                .pins
+                .iter()
+                .map(|p| EmbeddedPinRecord {
+                    number: p.number.to_string(),
+                    name: p.name.to_string(),
+                    role: p.role.into(),
+                })
+                .collect(),
+            params: def
+                .params
+                .iter()
+                .map(|spec| EmbeddedParamSpecRecord {
+                    name: spec.name.to_string(),
+                    label: spec.label.to_string(),
+                    kind: ParamKindRecord::from_kind(&spec.kind),
+                    default: ParamValueRecord::from_value(&spec.default),
+                    optional: spec.optional,
+                })
+                .collect(),
+            primary_param: def.primary_param.as_ref().map(|p| p.to_string()),
+            sim: EmbeddedSimBindingRecord::from_binding(&def.sim),
+        }
+    }
+
+    fn into_def(self) -> io::Result<EmbeddedPartDef> {
+        let content_hash = self.content_hash.as_deref().map(decode_hash).transpose()?;
+        let local_bounds =
+            Rect::new(point(self.local_bounds.0), point(self.local_bounds.1)).map_err(invalid)?;
+        let pins = self
+            .pins
+            .into_iter()
+            .map(|p| EmbeddedPin {
+                number: p.number.into(),
+                name: p.name.into(),
+                role: p.role.into(),
+            })
+            .collect();
+        let params = self
+            .params
+            .into_iter()
+            .map(|spec| {
+                Ok(EmbeddedParamSpec {
+                    name: spec.name.into(),
+                    label: spec.label.into(),
+                    kind: spec.kind.into_kind()?,
+                    default: spec.default.into_value()?,
+                    optional: spec.optional,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(EmbeddedPartDef {
+            source_id: self.source_id.into(),
+            content_hash,
+            name: self.name.into(),
+            category: self.category.into(),
+            description: self.description.into(),
+            designator_prefix: self.designator_prefix.into(),
+            symbol: SymbolId(self.symbol),
+            local_pins: self.local_pins.into_iter().map(point).collect(),
+            local_bounds,
+            pins,
+            params,
+            primary_param: self.primary_param.map(Into::into),
+            sim: self.sim.into_binding()?,
+        })
+    }
 }
 
 impl Doc {
@@ -61,26 +783,31 @@ impl Doc {
         Ok(doc)
     }
 
-    fn sheet(&self) -> Sheet {
-        Sheet {
-            version: 2,
+    fn sheet_v3(&self) -> SheetV3 {
+        SheetV3 {
+            version: 3,
             revision: self.revision,
+            part_defs: self
+                .part_defs
+                .slots_for_save()
+                .map(|slot| slot.map(PartDefRecord::from_def))
+                .collect(),
             parts: self
                 .parts
                 .slots
                 .iter()
                 .map(|slot| {
-                    slot.as_ref().map(|s| PartRecord {
+                    slot.as_ref().map(|s| PartRecordV3 {
                         symbol: s.part.symbol.raw(),
-                        local_bounds: (coords(s.local_bounds.min), coords(s.local_bounds.max)),
                         at: coords(s.part.at),
                         orient: s.part.orient.to_raw(),
                         designator: s.part.designator.to_string(),
                         value: s.part.value.to_string(),
-                        local_pins: s
-                            .pins
+                        def: s.def.0,
+                        params: s
+                            .params
                             .iter()
-                            .map(|&p| coords(s.part.orient.inverse().apply(p - s.part.at)))
+                            .map(|(k, v)| (k.to_string(), ParamValueRecord::from_value(v)))
                             .collect(),
                     })
                 })
@@ -100,74 +827,191 @@ impl Doc {
         }
     }
 
-    /// Writes version 2 RON, including reserved IDs and revision, in stable slot order.
-    /// Local bounds and pin geometry are embedded to keep this crate independent of `omnia-symbols`.
-    ///
-    /// Version 2 holds no definitions or parameters, so until the version 3 writer lands
-    /// (`P2.3`) a document whose parts use a definition other than an unmodelled one, or carry
-    /// parameter overrides, is refused with `InvalidData` and nothing is written (`PD8`, no
-    /// lossy save). A document of unmodelled parts saves exactly as before.
+    /// Writes version 3 RON (`PK9`, `PD8`), including the deduplicated `part_defs` table (with
+    /// `None` at retained or empty slots and trailing `None`s preserved so arena length and ids
+    /// survive without renumbering), per-part `def` + `params`, reserved item slots and revision,
+    /// in stable slot order.
     pub fn save(&self, mut w: impl Write) -> io::Result<()> {
-        if !self.is_v2_representable() {
-            return Err(invalid(
-                "document holds part definitions or parameters that this build cannot save",
-            ));
-        }
-        let text = ron::ser::to_string_pretty(&self.sheet(), ron::ser::PrettyConfig::default())
+        let text = ron::ser::to_string_pretty(&self.sheet_v3(), ron::ser::PrettyConfig::default())
             .map_err(invalid)?;
         w.write_all(text.as_bytes())
     }
 
-    /// Whether every live part has no overrides and uses an unmodelled definition (`PD8`).
-    fn is_v2_representable(&self) -> bool {
-        self.parts.slots.iter().flatten().all(|stored| {
-            stored.params.is_empty()
-                && self
-                    .part_defs
-                    .get(stored.def)
-                    .is_some_and(|def| def.is_unmodelled())
-        })
+    /// Loads a self-contained RON test sheet (`PK9`, `PD8`), validating definitions, instances
+    /// and geometry and rebuilding incidence, spatial index and connectivity.
+    ///
+    /// - `version: 3`: validates every definition through [`crate::part_def::validate`] (`PD10`)
+    ///   and every part through [`crate::part_def::validate_instance`] (`PD8`, `PINV12`), taking
+    ///   part pin and art geometry from the referenced definition.
+    /// - `version: 2`: strict migration (`PD8`, `XD1`): each unique
+    ///   `(symbol, local_pins, local_bounds)` tuple becomes one unmodelled definition in part-slot
+    ///   order, with empty `params` on every loaded part.
+    /// - Any other version is refused with `InvalidData` (`"unsupported test-sheet version"`).
+    pub fn load(mut r: impl Read) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        r.read_to_end(&mut bytes)?;
+        let parsed: ParsedSheet = ron::de::from_bytes(&bytes).map_err(invalid)?;
+        match parsed {
+            ParsedSheet::V2(sheet) => Self::load_v2(sheet),
+            ParsedSheet::V3(sheet) => Self::load_v3(sheet),
+            ParsedSheet::Fallback(2) => {
+                let sheet: SheetV2 = ron::de::from_bytes(&bytes).map_err(invalid)?;
+                Self::load_v2(sheet)
+            }
+            ParsedSheet::Fallback(3) => {
+                let sheet: SheetV3 = ron::de::from_bytes(&bytes).map_err(invalid)?;
+                Self::load_v3(sheet)
+            }
+            ParsedSheet::Unsupported | ParsedSheet::Fallback(_) => {
+                Err(invalid("unsupported test-sheet version"))
+            }
+        }
     }
 
-    /// Loads a self-contained test sheet, validating geometry and rebuilding incidence.
-    /// Symbol IDs retain their meaning in the library used to generate the sheet.
-    ///
-    /// Strict v2 migration (`PD8`, `XD1`): each part is inserted through the same path as an
-    /// unmodelled placement, so each unique `(symbol, local_pins, local_bounds)` becomes one
-    /// unmodelled definition, in order of first appearance by part slot, and every part has
-    /// empty `params`.
-    pub fn load(r: impl Read) -> io::Result<Self> {
-        let sheet: Sheet = ron::de::from_reader(r).map_err(invalid)?;
-        if sheet.version != 2 {
-            return Err(invalid("unsupported test-sheet version"));
-        }
+    fn load_v2(sheet: SheetV2) -> io::Result<Self> {
+        debug_assert_eq!(sheet.version, 2);
         for len in [sheet.parts.len(), sheet.wires.len(), sheet.labels.len()] {
             if len > u32::MAX as usize {
                 return Err(invalid("arena id space exhausted"));
             }
         }
         let mut doc = Self::new();
-        for slot in sheet.parts {
+        for (idx, slot) in sheet.parts.into_iter().enumerate() {
             if let Some(p) = slot {
-                let orient =
-                    Orient::from_raw(p.orient).ok_or_else(|| invalid("invalid orientation"))?;
-                doc.insert_part(
-                    Part {
-                        symbol: SymbolId(p.symbol),
-                        at: point(p.at),
-                        orient,
-                        designator: p.designator.into(),
-                        value: p.value.into(),
-                    },
-                    &p.local_pins.into_iter().map(point).collect::<Vec<_>>(),
-                    Rect::new(point(p.local_bounds.0), point(p.local_bounds.1)).map_err(invalid)?,
-                )
-                .map_err(invalid)?;
+                let orient = Orient::from_raw(p.orient)
+                    .ok_or_else(|| invalid(format!("part {idx}: invalid orientation")))?;
+                let local_pins: Vec<Pt> = p.local_pins.into_iter().map(point).collect();
+                let local_bounds =
+                    Rect::new(point(p.local_bounds.0), point(p.local_bounds.1)).map_err(invalid)?;
+                let pid = doc
+                    .insert_part(
+                        Part {
+                            symbol: SymbolId(p.symbol),
+                            at: point(p.at),
+                            orient,
+                            designator: p.designator.into(),
+                            value: p.value.into(),
+                        },
+                        &local_pins,
+                        local_bounds,
+                    )
+                    .map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                let def_id = doc.part_def_id(pid).expect("inserted part has definition");
+                let def = doc.part_def(def_id).expect("definition exists");
+                crate::part_def::validate(def)
+                    .map_err(|err| invalid(format!("part {idx}: {err}")))?;
             } else {
                 doc.parts.slots.push(None);
             }
         }
-        for slot in sheet.wires {
+        Self::load_wires_and_labels(&mut doc, sheet.wires, sheet.labels)?;
+        doc.revision = sheet.revision;
+        Ok(doc)
+    }
+
+    fn load_v3(sheet: SheetV3) -> io::Result<Self> {
+        debug_assert_eq!(sheet.version, 3);
+        for len in [
+            sheet.part_defs.len(),
+            sheet.parts.len(),
+            sheet.wires.len(),
+            sheet.labels.len(),
+        ] {
+            if len > u32::MAX as usize {
+                return Err(invalid("arena id space exhausted"));
+            }
+        }
+        let mut doc = Self::new();
+        for (idx, slot) in sheet.part_defs.into_iter().enumerate() {
+            match slot {
+                Some(rec) => {
+                    let def = rec
+                        .into_def()
+                        .map_err(|err| invalid(format!("part definition {idx}: {err}")))?;
+                    crate::part_def::validate(&def)
+                        .map_err(|err| invalid(format!("part definition {idx}: {err}")))?;
+                    doc.part_defs.push_slot(Some(Arc::new(def)));
+                }
+                None => doc.part_defs.push_slot(None),
+            }
+        }
+        for (idx, slot) in sheet.parts.into_iter().enumerate() {
+            if let Some(p) = slot {
+                let def_id = PartDefId(p.def);
+                let def = doc.part_defs.get_arc(def_id).ok_or_else(|| {
+                    invalid(format!("part {idx}: missing part definition {}", p.def))
+                })?;
+                let orient = Orient::from_raw(p.orient)
+                    .ok_or_else(|| invalid(format!("part {idx}: invalid orientation")))?;
+                let mut params = Params::new();
+                for (name, val_rec) in p.params {
+                    let val = val_rec
+                        .into_value()
+                        .map_err(|err| invalid(format!("part {idx}: parameter {name:?}: {err}")))?;
+                    params.insert(name.into(), val);
+                }
+                let part = Part {
+                    symbol: SymbolId(p.symbol),
+                    at: point(p.at),
+                    orient,
+                    designator: p.designator.into(),
+                    value: p.value.into(),
+                };
+                crate::part_def::validate_instance(
+                    &def,
+                    part.symbol,
+                    &def.local_pins,
+                    def.local_bounds,
+                    &part.value,
+                    &params,
+                )
+                .map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                check_point(part.at).map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                let pins = def
+                    .local_pins
+                    .iter()
+                    .map(|&pin| {
+                        check_point(pin)?;
+                        part.at
+                            .checked_add(part.orient.apply(pin))
+                            .map_err(|_| StoreError::OutOfBounds)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                let local_bounds = def.local_bounds;
+                let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
+                    .map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                doc.part_defs.acquire(def_id);
+                let id = PartId(doc.parts.insert(StoredPart {
+                    part,
+                    pins,
+                    local_bounds,
+                    def: def_id,
+                    params,
+                }));
+                debug_assert_eq!(id.0 as usize, idx);
+                doc.index.insert(ItemId::Part(id), area).unwrap();
+                let pins_slice = &doc.parts.get(id.0).unwrap().pins;
+                doc.connectivity.add_part(id, pins_slice);
+                for (pin, &at) in pins_slice.iter().enumerate() {
+                    doc.points.insert(at, End::Pin { part: id, pin });
+                }
+            } else {
+                doc.parts.slots.push(None);
+            }
+        }
+        doc.part_defs.prune_unreferenced();
+        Self::load_wires_and_labels(&mut doc, sheet.wires, sheet.labels)?;
+        doc.revision = sheet.revision;
+        Ok(doc)
+    }
+
+    fn load_wires_and_labels(
+        doc: &mut Self,
+        wires: Vec<Option<(Coords, Coords)>>,
+        labels: Vec<Option<(Coords, String)>>,
+    ) -> io::Result<()> {
+        for slot in wires {
             if let Some((a, b)) = slot {
                 doc.insert_wire(Wire {
                     a: point(a),
@@ -178,7 +1022,7 @@ impl Doc {
                 doc.wires.slots.push(None);
             }
         }
-        for slot in sheet.labels {
+        for slot in labels {
             if let Some((at, text)) = slot {
                 doc.insert_label(Label {
                     at: point(at),
@@ -189,8 +1033,7 @@ impl Doc {
                 doc.labels.slots.push(None);
             }
         }
-        doc.revision = sheet.revision;
-        Ok(doc)
+        Ok(())
     }
 }
 
@@ -242,7 +1085,258 @@ impl Eq for Doc {}
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::{Command, PIN_LATTICE_NM, PlaceDef, parse_value};
+
+    #[derive(Serialize)]
+    struct SheetV2Ser {
+        version: u32,
+        revision: u64,
+        parts: Vec<Option<PartRecordV2>>,
+        wires: Vec<Option<(Coords, Coords)>>,
+        labels: Vec<Option<(Coords, String)>>,
+    }
+
+    fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
+        Rect::new(Pt { x: x0, y: y0 }, Pt { x: x1, y: y1 }).unwrap()
+    }
+
+    fn real(raw: &str, unit: Option<&str>) -> ParamValue {
+        ParamValue::Real {
+            raw: raw.into(),
+            value: parse_value(raw, unit).unwrap(),
+        }
+    }
+
+    fn f(v: f64) -> FiniteF64 {
+        FiniteF64::new(v).unwrap()
+    }
+
+    fn resistor_def() -> EmbeddedPartDef {
+        EmbeddedPartDef {
+            source_id: "omnia:resistor".into(),
+            content_hash: Some([0xab; 32]),
+            name: "Resistor".into(),
+            category: "Passives".into(),
+            description: "Ideal linear two-terminal resistor".into(),
+            designator_prefix: "R".into(),
+            symbol: SymbolId(5),
+            local_pins: vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }],
+            local_bounds: rect(-10, -5, 10, 5),
+            pins: vec![
+                EmbeddedPin {
+                    number: "1".into(),
+                    name: "a".into(),
+                    role: PinRole::Passive,
+                },
+                EmbeddedPin {
+                    number: "2".into(),
+                    name: "b".into(),
+                    role: PinRole::Passive,
+                },
+            ],
+            params: vec![
+                EmbeddedParamSpec {
+                    name: "resistance".into(),
+                    label: "Resistance".into(),
+                    kind: ParamKind::Real {
+                        unit: Some("ohm".into()),
+                        min: Some(f(1e-6)),
+                        max: Some(f(1e12)),
+                    },
+                    default: real("10k", Some("ohm")),
+                    optional: false,
+                },
+                EmbeddedParamSpec {
+                    name: "tc1".into(),
+                    label: "Linear tempco".into(),
+                    kind: ParamKind::Real {
+                        unit: None,
+                        min: Some(f(-1.0)),
+                        max: Some(f(1.0)),
+                    },
+                    default: real("0", None),
+                    optional: true,
+                },
+            ],
+            primary_param: Some("resistance".into()),
+            sim: EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::Resistor,
+                terminals: vec![0, 1],
+            },
+        }
+    }
+
+    fn opamp_def() -> EmbeddedPartDef {
+        let spice = "* Behavioural op-amp\n.subckt OPAMP_GENERIC inp inn vcc vee out\nRin inp inn 1e6\n+ ; continuation comment\nE1 out 0 inp inn 1e5\n.ends OPAMP_GENERIC\n";
+        EmbeddedPartDef {
+            source_id: "custom:opamp-generic".into(),
+            content_hash: Some([
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54,
+                0x32, 0x10, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
+                0xdd, 0xee, 0xff, 0x00,
+            ]),
+            name: "Op-amp (generic)".into(),
+            category: "Op-Amps".into(),
+            description: "Behavioural voltage-feedback op-amp".into(),
+            designator_prefix: "U".into(),
+            symbol: SymbolId(3),
+            local_pins: vec![
+                Pt { x: -20, y: 10 },
+                Pt { x: -20, y: -10 },
+                Pt { x: 0, y: 20 },
+                Pt { x: 0, y: -20 },
+                Pt { x: 20, y: 0 },
+            ],
+            local_bounds: rect(-20, -20, 20, 20),
+            pins: vec![
+                EmbeddedPin {
+                    number: "3".into(),
+                    name: "in+".into(),
+                    role: PinRole::Input,
+                },
+                EmbeddedPin {
+                    number: "2".into(),
+                    name: "in-".into(),
+                    role: PinRole::Input,
+                },
+                EmbeddedPin {
+                    number: "8".into(),
+                    name: "v+".into(),
+                    role: PinRole::Power,
+                },
+                EmbeddedPin {
+                    number: "4".into(),
+                    name: "v-".into(),
+                    role: PinRole::Power,
+                },
+                EmbeddedPin {
+                    number: "1".into(),
+                    name: "out".into(),
+                    role: PinRole::Output,
+                },
+            ],
+            params: vec![
+                EmbeddedParamSpec {
+                    name: "enabled".into(),
+                    label: "Enabled".into(),
+                    kind: ParamKind::Bool,
+                    default: ParamValue::Bool(true),
+                    optional: true,
+                },
+                EmbeddedParamSpec {
+                    name: "grade".into(),
+                    label: "Grade".into(),
+                    kind: ParamKind::Enum(vec!["std".into(), "low-noise".into()]),
+                    default: ParamValue::Enum("std".into()),
+                    optional: true,
+                },
+                EmbeddedParamSpec {
+                    name: "note".into(),
+                    label: "Note".into(),
+                    kind: ParamKind::Text,
+                    default: ParamValue::Text("default".into()),
+                    optional: true,
+                },
+                EmbeddedParamSpec {
+                    name: "stages".into(),
+                    label: "Stages".into(),
+                    kind: ParamKind::Int {
+                        min: Some(1),
+                        max: Some(4),
+                    },
+                    default: ParamValue::Int(2),
+                    optional: true,
+                },
+            ],
+            primary_param: None,
+            sim: EmbeddedSimBinding::Subckt {
+                entry: "OPAMP_GENERIC".into(),
+                terminals: vec![0, 1, 2, 3, 4],
+                spice: spice.into(),
+                supply: Some(SupplyDecl {
+                    pos: 2,
+                    neg: 3,
+                    implicit: Some((f(15.0), f(-15.0))),
+                }),
+            },
+        }
+    }
+
+    fn diode_def() -> EmbeddedPartDef {
+        let spice = ".model DIODE_SIG D(IS=2.52n RS=0.568 N=1.752)\n";
+        EmbeddedPartDef {
+            source_id: "omnia:diode-signal".into(),
+            content_hash: None,
+            name: "Signal diode".into(),
+            category: "Diodes".into(),
+            description: "Generic small-signal silicon diode".into(),
+            designator_prefix: "D".into(),
+            symbol: SymbolId(1),
+            local_pins: vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }, Pt { x: 0, y: 10 }],
+            local_bounds: rect(-10, -10, 10, 10),
+            pins: vec![
+                EmbeddedPin {
+                    number: "1".into(),
+                    name: "a".into(),
+                    role: PinRole::Passive,
+                },
+                EmbeddedPin {
+                    number: "2".into(),
+                    name: "k".into(),
+                    role: PinRole::Passive,
+                },
+                EmbeddedPin {
+                    number: "3".into(),
+                    name: "nc".into(),
+                    role: PinRole::NoConnect,
+                },
+            ],
+            params: vec![EmbeddedParamSpec {
+                name: "model".into(),
+                label: "Model".into(),
+                kind: ParamKind::Enum(vec!["DIODE_SIG".into()]),
+                default: ParamValue::Enum("DIODE_SIG".into()),
+                optional: false,
+            }],
+            primary_param: None,
+            sim: EmbeddedSimBinding::Model {
+                spice_prefix: 'D',
+                entry: "DIODE_SIG".into(),
+                terminals: vec![0, 1],
+                spice: spice.into(),
+                supply: None,
+            },
+        }
+    }
+
+    fn assert_pinv12_all_live_parts(doc: &Doc) {
+        for (pid, part) in doc.parts() {
+            let def_id = doc.part_def_id(pid).expect("live part has def id");
+            let def = doc.part_def(def_id).expect("def id resolves");
+            assert_eq!(crate::part_def::validate(def), Ok(()));
+            let params = doc.part_params(pid).expect("live part has params");
+            assert_eq!(
+                crate::part_def::validate_instance(
+                    def,
+                    part.symbol,
+                    &def.local_pins,
+                    def.local_bounds,
+                    &part.value,
+                    params,
+                ),
+                Ok(())
+            );
+            let expected_pins: Vec<Pt> = def
+                .local_pins
+                .iter()
+                .map(|&p| part.at + part.orient.apply(p))
+                .collect();
+            assert_eq!(doc.pins(pid).unwrap(), expected_pins.as_slice());
+        }
+    }
 
     #[test]
     fn content_equality_does_not_hide_revision_or_reserved_ids() {
@@ -343,11 +1437,11 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save(&mut bytes).unwrap();
         let mut loaded = Doc::load(bytes.as_slice()).unwrap();
-        // Version 2 carries no definition table, so a trailing retained definition from the
-        // removed part cannot survive save/load until RON v3 lands in P2.3 (`PINV4`); live
-        // content, reserved item slots, revision and v2 bytes all match.
+        // RON v3 preserves the trailing retained definition slot as `None` (`PINV4`).
+        assert_eq!(loaded, doc);
         assert!(doc.content_eq(&loaded));
         assert_eq!(doc.revision(), loaded.revision());
+        assert_eq!(loaded.part_def(PartDefId(1)), None);
         let mut again = Vec::new();
         loaded.save(&mut again).unwrap();
         assert_eq!(again, bytes);
@@ -373,38 +1467,73 @@ mod tests {
                 .unwrap(),
             LabelId(1)
         );
-        assert_eq!(
-            loaded
-                .insert_part(
-                    Part {
-                        symbol: SymbolId(0),
-                        at: Pt::ZERO,
-                        orient: Orient::IDENTITY,
-                        designator: "new".into(),
-                        value: "".into()
-                    },
-                    &[],
-                    Rect::new(Pt::ZERO, Pt::ZERO).unwrap()
-                )
-                .unwrap(),
-            PartId(2)
-        );
+        let new_pid = loaded
+            .insert_part(
+                Part {
+                    symbol: SymbolId(0),
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: "new".into(),
+                    value: "".into(),
+                },
+                &[],
+                Rect::new(Pt::ZERO, Pt::ZERO).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(new_pid, PartId(2));
+        // Future definition id skips the trailing `None` slot at id 1 (`PD8`).
+        assert_eq!(loaded.part_def_id(new_pid), Some(PartDefId(2)));
     }
 
+    /// `PTC-version-refuse` (doc half) and corrupt geometry checks (`PK9`).
     #[test]
     fn rejects_corrupt_geometry_and_versions() {
         for text in [
             "garbage",
-            "(version:3,revision:0,parts:[],wires:[],labels:[])",
+            "(version:4,revision:0,parts:[],wires:[],labels:[])",
+            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
+            "(version:1,revision:0,parts:[],wires:[],labels:[])",
+            "(version:1,parts:[],wires:[],labels:[])",
+            "(revision:0,version:4,parts:[],wires:[],labels:[])",
+            "(version:0,revision:0,part_defs:[],parts:[],wires:[],labels:[])",
             "(version:2,revision:0,parts:[],wires:[Some(((0,0),(1,1)))],labels:[])",
             "(version:2,revision:0,parts:[],wires:[Some(((0,0),(0,0)))],labels:[])",
             "(version:2,revision:0,parts:[],wires:[],labels:[Some(((1000000001,0),\"bad\"))])",
+            "(version:3,revision:0,part_defs:[],parts:[],wires:[Some(((0,0),(1,1)))],labels:[])",
+            "(version:3,revision:0,part_defs:[],parts:[],wires:[],labels:[],extra:1)",
+            "(version:2,revision:0,part_defs:[],parts:[],wires:[],labels:[])",
         ] {
             assert_eq!(
                 Doc::load(text.as_bytes()).unwrap_err().kind(),
-                io::ErrorKind::InvalidData
+                io::ErrorKind::InvalidData,
+                "expected refusal for: {text}"
             );
         }
+        // Unsupported versions specifically report "unsupported test-sheet version".
+        for text in [
+            "(version:4,revision:0,parts:[],wires:[],labels:[])",
+            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
+            "(version:1,parts:[],wires:[],labels:[])",
+            "(revision:0,version:1,parts:[],wires:[],labels:[])",
+        ] {
+            let err = Doc::load(text.as_bytes()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(
+                err.to_string().contains("unsupported test-sheet version"),
+                "unexpected message for {text}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn loads_out_of_order_fields_in_v2_and_v3() {
+        let v2 = "(revision:3,parts:[],wires:[],labels:[],version:2)";
+        let d2 = Doc::load(v2.as_bytes()).unwrap();
+        assert_eq!(d2.revision(), 3);
+
+        let v3 = "(labels:[],wires:[],parts:[],part_defs:[],revision:9,version:3)";
+        let d3 = Doc::load(v3.as_bytes()).unwrap();
+        assert_eq!(d3.revision(), 9);
     }
 
     #[test]
@@ -444,6 +1573,34 @@ mod tests {
             .unwrap_err(),
             StoreError::OutOfBounds
         );
+        // Invalid v2 part orientation / out-of-bounds pin / overflow.
+        for (orient, at, pin) in [
+            (8, (0, 0), (0, 0)),
+            (0, (crate::SHEET_LIMIT_NM, 0), (1, 0)),
+            (0, (0, 0), (i32::MIN, 0)),
+        ] {
+            let sheet = SheetV2Ser {
+                version: 2,
+                revision: 1,
+                parts: vec![Some(PartRecordV2 {
+                    symbol: 0,
+                    at,
+                    orient,
+                    designator: "R1".into(),
+                    value: "1k".into(),
+                    local_pins: vec![pin],
+                    local_bounds: ((0, 0), (0, 0)),
+                })],
+                wires: vec![],
+                labels: vec![],
+            };
+            let text = ron::ser::to_string(&sheet).unwrap();
+            assert_eq!(
+                Doc::load(text.as_bytes()).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        // Invalid v3 part orientation / out-of-bounds world pin / out-of-bounds local pin.
         let doc = Doc::from_items(
             [(p, vec![Pt::ZERO], Rect::new(Pt::ZERO, Pt::ZERO).unwrap())],
             [],
@@ -455,11 +1612,11 @@ mod tests {
             (0, (crate::SHEET_LIMIT_NM, 0), (1, 0)),
             (0, (0, 0), (i32::MIN, 0)),
         ] {
-            let mut sheet = doc.sheet();
+            let mut sheet = doc.sheet_v3();
+            sheet.part_defs[0].as_mut().unwrap().local_pins = vec![pin];
             let part = sheet.parts[0].as_mut().unwrap();
             part.orient = orient;
             part.at = at;
-            part.local_pins = vec![pin];
             let text = ron::ser::to_string(&sheet).unwrap();
             assert_eq!(
                 Doc::load(text.as_bytes()).unwrap_err().kind(),
@@ -468,48 +1625,164 @@ mod tests {
         }
     }
 
-    /// `PTC-v2-compat` (`PD8`, `P2.1`): unmodelled documents still save as version 2, byte for
-    /// byte. The committed goldens were written by the v2 writer. The writer's line ending is
-    /// the platform's and a checkout may rewrite the goldens' line endings, so both sides are
-    /// compared with CRLF folded to LF; everything else must match exactly.
+    /// `PTC-v2-compat` (`PD8`, `P2.3`): existing RON v2 goldens and a 1k-part RON v2 stress sheet
+    /// load through `Doc::load`, synthesising unmodelled definitions while preserving every part,
+    /// wire, label, net and `SymbolId`; `Doc::save` writes v3 and round-trips cleanly (`PINV4`).
     #[test]
-    fn p2_1_v2_save_load_is_byte_compatible_for_unmodelled_documents() {
+    fn ptc_v2_compat_goldens_and_1k_v2_sheet() {
         for golden in [
             include_str!("../../../tests/golden/inverting-amp.ron"),
             include_str!("../../../tests/golden/wien-oscillator.ron"),
         ] {
-            let golden = golden.replace("\r\n", "\n");
             let doc = Doc::load(golden.as_bytes()).unwrap();
-            let mut saved = Vec::new();
-            doc.save(&mut saved).unwrap();
-            let text = String::from_utf8(saved.clone()).unwrap();
-            assert_eq!(text.replace("\r\n", "\n"), golden);
-            let mut again = Vec::new();
-            Doc::load(saved.as_slice())
-                .unwrap()
-                .save(&mut again)
-                .unwrap();
-            assert_eq!(again, saved);
+            assert!(doc.part_count() > 0);
+            assert!(doc.net_count() > 0);
+            assert_pinv12_all_live_parts(&doc);
+            for (_, def) in doc.part_defs() {
+                assert!(def.is_unmodelled());
+                assert!(def.content_hash.is_none());
+                assert!(def.pins.is_empty());
+                assert!(def.params.is_empty());
+                assert_eq!(def.sim, EmbeddedSimBinding::None);
+            }
+            for (pid, _) in doc.parts() {
+                assert!(doc.part_params(pid).unwrap().is_empty());
+            }
+
+            let mut v3_bytes = Vec::new();
+            doc.save(&mut v3_bytes).unwrap();
+            let v3_text = std::str::from_utf8(&v3_bytes).unwrap();
+            assert!(v3_text.contains("version: 3"));
+            let reloaded = Doc::load(v3_bytes.as_slice()).unwrap();
+            assert_eq!(reloaded, doc);
+            assert_pinv12_all_live_parts(&reloaded);
+            let mut v3_again = Vec::new();
+            reloaded.save(&mut v3_again).unwrap();
+            assert_eq!(v3_again, v3_bytes);
         }
+
+        // 1k-part, 2k-wire RON v2 stress sheet (6 distinct symbols, all 8 orientations).
+        let mut parts_v2 = Vec::with_capacity(1_000);
+        let mut wires_v2 = Vec::with_capacity(2_000);
+        let mut direct_parts = Vec::with_capacity(1_000);
+        let mut direct_wires = Vec::with_capacity(2_000);
+        let pitch = 12 * PIN_LATTICE_NM;
+        for i in 0..1_000usize {
+            let sym = (i % 6) as u16;
+            let orient = (i % 8) as u8;
+            let x = (i % 32) as i32 * pitch;
+            let y = (i / 32) as i32 * pitch;
+            let local_pins = vec![(-PIN_LATTICE_NM, 0), (PIN_LATTICE_NM, 0)];
+            let local_bounds = (
+                (-PIN_LATTICE_NM, -PIN_LATTICE_NM),
+                (PIN_LATTICE_NM, PIN_LATTICE_NM),
+            );
+            let p0 = Pt { x, y }
+                + Orient::from_raw(orient).unwrap().apply(Pt {
+                    x: -PIN_LATTICE_NM,
+                    y: 0,
+                });
+            let w0 = Wire {
+                a: p0,
+                b: Pt {
+                    x: p0.x + PIN_LATTICE_NM,
+                    y: p0.y,
+                },
+            };
+            let w1 = Wire {
+                a: p0,
+                b: Pt {
+                    x: p0.x,
+                    y: p0.y + PIN_LATTICE_NM,
+                },
+            };
+            wires_v2.push(Some((coords(w0.a), coords(w0.b))));
+            wires_v2.push(Some((coords(w1.a), coords(w1.b))));
+            direct_wires.push(w0);
+            direct_wires.push(w1);
+            direct_parts.push((
+                Part {
+                    symbol: SymbolId(sym),
+                    at: Pt { x, y },
+                    orient: Orient::from_raw(orient).unwrap(),
+                    designator: format!("U{i}").into(),
+                    value: format!("{i}k").into(),
+                },
+                local_pins.iter().copied().map(point).collect(),
+                Rect::new(point(local_bounds.0), point(local_bounds.1)).unwrap(),
+            ));
+            parts_v2.push(Some(PartRecordV2 {
+                symbol: sym,
+                at: (x, y),
+                orient,
+                designator: format!("U{i}"),
+                value: format!("{i}k"),
+                local_pins,
+                local_bounds,
+            }));
+        }
+        let direct = Doc::from_items(
+            direct_parts,
+            direct_wires,
+            [Label {
+                at: Pt::ZERO,
+                text: "GND".into(),
+            }],
+        )
+        .unwrap();
+        let v2_1k = SheetV2Ser {
+            version: 2,
+            revision: direct.revision(),
+            parts: parts_v2,
+            wires: wires_v2,
+            labels: vec![Some(((0, 0), "GND".into()))],
+        };
+        let v2_text = ron::ser::to_string(&v2_1k).unwrap();
+        let doc = Doc::load(v2_text.as_bytes()).unwrap();
+        assert_eq!(doc, direct);
+        assert_eq!(doc.part_count(), 1_000);
+        assert_eq!(doc.wires().count(), 2_000);
+        assert_eq!(doc.labels().count(), 1);
+        assert_eq!(doc.part_defs().count(), 6);
+        assert_eq!(doc.net_count(), direct.net_count());
+        assert_eq!(doc.revision(), direct.revision());
+        for i in 0..1_000u32 {
+            assert_eq!(
+                doc.net_of(WireId(i * 2)),
+                doc.net_of(WireId(i * 2 + 1)),
+                "pair {i} shares a net"
+            );
+        }
+        assert_pinv12_all_live_parts(&doc);
+
+        let mut v3_bytes = Vec::new();
+        doc.save(&mut v3_bytes).unwrap();
+        let reloaded = Doc::load(v3_bytes.as_slice()).unwrap();
+        assert_eq!(reloaded, doc);
+        assert_eq!(reloaded.net_count(), doc.net_count());
+        let mut again = Vec::new();
+        reloaded.save(&mut again).unwrap();
+        assert_eq!(again, v3_bytes);
     }
 
-    /// `PD8` (`P2.1`): strict v2 migration interns one unmodelled definition per unique
+    /// `PD8` (`P2.1`/`P2.3`): strict v2 migration interns one unmodelled definition per unique
     /// `(symbol, local_pins, local_bounds)` tuple in part-slot order (skipping holes), with
     /// empty `params` on every loaded part.
     #[test]
     fn p2_1_v2_load_interns_unmodelled_defs_in_part_slot_order() {
         let bounds_a = ((-10, -5), (10, 5));
         let bounds_b = ((-4, -4), (4, 4));
-        let part = |symbol: u16, x: i32, pins: Vec<Coords>, bounds: (Coords, Coords)| PartRecord {
-            symbol,
-            at: (x, 0),
-            orient: 0,
-            designator: format!("U{x}"),
-            value: "1k".into(),
-            local_pins: pins,
-            local_bounds: bounds,
-        };
-        let sheet = Sheet {
+        let part =
+            |symbol: u16, x: i32, pins: Vec<Coords>, bounds: (Coords, Coords)| PartRecordV2 {
+                symbol,
+                at: (x, 0),
+                orient: 0,
+                designator: format!("U{x}"),
+                value: "1k".into(),
+                local_pins: pins,
+                local_bounds: bounds,
+            };
+        let sheet = SheetV2Ser {
             version: 2,
             revision: 7,
             parts: vec![
@@ -541,23 +1814,639 @@ mod tests {
         assert_eq!(defs[2].0, PartDefId(2));
         assert_eq!(&*defs[2].1.source_id, "legacy:0");
         assert_ne!(defs[0].1.local_pins, defs[2].1.local_pins);
+        assert_pinv12_all_live_parts(&doc);
+    }
 
-        for (pid, p) in doc.parts() {
-            assert_eq!(doc.part_params(pid), Some(&crate::Params::new()));
-            let def = doc.part_def(doc.part_def_id(pid).unwrap()).unwrap();
-            assert!(def.is_unmodelled());
-            assert_eq!(crate::part_def::validate(def), Ok(()));
-            assert_eq!(
-                crate::part_def::validate_instance(
-                    def,
-                    p.symbol,
-                    &def.local_pins,
-                    def.local_bounds,
-                    &p.value,
-                    doc.part_params(pid).unwrap(),
-                ),
-                Ok(())
+    /// `PTC-offline-omnia` (`PINV4`): a document with hand-built embedded definitions (primitive,
+    /// `.model` and `.subckt` with `SupplyDecl`), metadata, pin roles and parameter overrides
+    /// saves and reloads cleanly with no library mounted; every field and id survives byte-for-byte.
+    #[test]
+    fn ptc_offline_omnia_embedded_defs_survive_save_load() {
+        let mut doc = Doc::new();
+        let opamp = Arc::new(opamp_def());
+        let resistor = Arc::new(resistor_def());
+        let diode = Arc::new(diode_def());
+
+        let mut op_params = Params::new();
+        op_params.insert("enabled".into(), ParamValue::Bool(false));
+        op_params.insert("grade".into(), ParamValue::Enum("low-noise".into()));
+        op_params.insert("note".into(), ParamValue::Text("offline test".into()));
+        op_params.insert("stages".into(), ParamValue::Int(4));
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp.symbol,
+                at: Pt { x: 100, y: 200 },
+                orient: Orient::ROT_90,
+                designator: "U1".into(),
+                value: "OPAMP".into(),
+            },
+            local_pins: opamp.local_pins.clone(),
+            local_bounds: opamp.local_bounds,
+            def: PlaceDef::Embed(opamp.clone()),
+            params: op_params.clone(),
+        })
+        .unwrap();
+
+        let mut r_params = Params::new();
+        r_params.insert("resistance".into(), real("4.7k", Some("ohm")));
+        r_params.insert("tc1".into(), real("1e-3", None));
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: resistor.symbol,
+                at: Pt { x: -40, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "4.7k".into(),
+            },
+            local_pins: resistor.local_pins.clone(),
+            local_bounds: resistor.local_bounds,
+            def: PlaceDef::Embed(resistor.clone()),
+            params: r_params.clone(),
+        })
+        .unwrap();
+
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: diode.symbol,
+                at: Pt { x: 40, y: -40 },
+                orient: Orient::FLIP_X,
+                designator: "D1".into(),
+                value: "D".into(),
+            },
+            local_pins: diode.local_pins.clone(),
+            local_bounds: diode.local_bounds,
+            def: PlaceDef::Embed(diode.clone()),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        let loaded = Doc::load(bytes.as_slice()).unwrap();
+        assert_eq!(loaded, doc);
+        assert!(loaded.content_eq(&doc));
+        assert_pinv12_all_live_parts(&loaded);
+
+        assert_eq!(loaded.part_def_id(PartId(0)), Some(PartDefId(0)));
+        assert_eq!(loaded.part_def_id(PartId(1)), Some(PartDefId(1)));
+        assert_eq!(loaded.part_def_id(PartId(2)), Some(PartDefId(2)));
+        assert_eq!(loaded.part_def(PartDefId(0)), Some(opamp.as_ref()));
+        assert_eq!(loaded.part_def(PartDefId(1)), Some(resistor.as_ref()));
+        assert_eq!(loaded.part_def(PartDefId(2)), Some(diode.as_ref()));
+        assert_eq!(loaded.part_params(PartId(0)), Some(&op_params));
+        assert_eq!(loaded.part_params(PartId(1)), Some(&r_params));
+        assert_eq!(loaded.part_params(PartId(2)), Some(&Params::new()));
+
+        let mut again = Vec::new();
+        loaded.save(&mut again).unwrap();
+        assert_eq!(again, bytes);
+    }
+
+    /// `PTC-def-lifecycle` (both branches, `PD8`, `PINV4`, `PINV7`).
+    #[test]
+    fn ptc_def_lifecycle_both_branches() {
+        let resistor = Arc::new(resistor_def());
+        let opamp = Arc::new(opamp_def());
+
+        let build_d = || {
+            let mut d = Doc::new();
+            // Def 0: resistor (stays live).
+            d.apply(Command::PlacePart {
+                part: Part {
+                    symbol: resistor.symbol,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: "R1".into(),
+                    value: "10k".into(),
+                },
+                local_pins: resistor.local_pins.clone(),
+                local_bounds: resistor.local_bounds,
+                def: PlaceDef::Embed(resistor.clone()),
+                params: Params::new(),
+            })
+            .unwrap();
+            // Def 1: opamp, placed then deleted -> state D.
+            let change = d
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: opamp.symbol,
+                        at: Pt { x: 100, y: 0 },
+                        orient: Orient::IDENTITY,
+                        designator: "U1".into(),
+                        value: "".into(),
+                    },
+                    local_pins: opamp.local_pins.clone(),
+                    local_bounds: opamp.local_bounds,
+                    def: PlaceDef::Embed(opamp.clone()),
+                    params: Params::new(),
+                })
+                .unwrap();
+            let op_id = change.added[0];
+            assert_eq!(d.part_def_id(PartId(1)), Some(PartDefId(1)));
+            d.apply(Command::Delete {
+                items: vec![op_id],
+                with_wires: false,
+            })
+            .unwrap();
+            d
+        };
+
+        let place_opamp = |doc: &mut Doc, x: i32| {
+            let change = doc
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: opamp.symbol,
+                        at: Pt { x, y: 0 },
+                        orient: Orient::IDENTITY,
+                        designator: "U2".into(),
+                        value: "".into(),
+                    },
+                    local_pins: opamp.local_pins.clone(),
+                    local_bounds: opamp.local_bounds,
+                    def: PlaceDef::Embed(opamp.clone()),
+                    params: Params::new(),
+                })
+                .unwrap();
+            let ItemId::Part(pid) = change.added[0] else {
+                panic!("expected Part");
+            };
+            pid
+        };
+
+        // Branch A: save D -> check `None` at id 1 & arena len 2 -> load as L -> L == D ->
+        // placing the same definition in both D and L allocates id 2.
+        let mut d = build_d();
+        let mut saved = Vec::new();
+        d.save(&mut saved).unwrap();
+        let parsed_sheet: SheetV3 = ron::de::from_bytes(&saved).unwrap();
+        assert_eq!(parsed_sheet.version, 3);
+        assert_eq!(parsed_sheet.part_defs.len(), 2);
+        assert!(parsed_sheet.part_defs[0].is_some());
+        assert!(parsed_sheet.part_defs[1].is_none());
+
+        let mut l = Doc::load(saved.as_slice()).unwrap();
+        assert_eq!(l, d);
+        assert_eq!(l.part_def(PartDefId(1)), None);
+
+        let pid_d = place_opamp(&mut d, 200);
+        let pid_l = place_opamp(&mut l, 200);
+        assert_eq!(d.part_def_id(pid_d), Some(PartDefId(2)));
+        assert_eq!(l.part_def_id(pid_l), Some(PartDefId(2)));
+        assert_eq!(l, d);
+
+        // Branch B: rebuild D on a fresh doc, undo the delete -> restores part with def == 1
+        // and equal record; new placement reuses id 1 because it is referenced again.
+        let mut b = build_d();
+        b.undo().unwrap();
+        assert_eq!(b.part_def_id(PartId(1)), Some(PartDefId(1)));
+        assert_eq!(b.part_def(PartDefId(1)), Some(opamp.as_ref()));
+        let pid_b = place_opamp(&mut b, 200);
+        assert_eq!(b.part_def_id(pid_b), Some(PartDefId(1)));
+    }
+
+    /// Load half of `PTC-instance-refuse` (`PD8`, `PINV12`): every invalid instance record is
+    /// refused at load with an error naming the part and parameter.
+    #[test]
+    fn ptc_instance_refuse_load_half() {
+        let mut doc = Doc::new();
+        let resistor = Arc::new(resistor_def());
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: resistor.symbol,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            local_pins: resistor.local_pins.clone(),
+            local_bounds: resistor.local_bounds,
+            def: PlaceDef::Embed(resistor),
+            params: Params::new(),
+        })
+        .unwrap();
+        let base_sheet = doc.sheet_v3();
+
+        let expect_refused = |sheet: &SheetV3, expected_part: &str, expected_param: &str| {
+            let text = ron::ser::to_string(sheet).unwrap();
+            let err = Doc::load(text.as_bytes()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected_part) && msg.contains(expected_param),
+                "expected error naming {expected_part:?} and {expected_param:?}, got: {msg}"
             );
+        };
+
+        // (a) Override below its min (`min = 1e-6`).
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().value = "-5".into();
+        s.parts[0].as_mut().unwrap().params.insert(
+            "resistance".into(),
+            ParamValueRecord::Real {
+                raw: "-5".into(),
+                value: -5.0,
+            },
+        );
+        expect_refused(&s, "part 0", "resistance");
+
+        // (b) Undeclared override name.
+        let mut s = doc.sheet_v3();
+        s.parts[0]
+            .as_mut()
+            .unwrap()
+            .params
+            .insert("bogus".into(), ParamValueRecord::Int(1));
+        expect_refused(&s, "part 0", "bogus");
+
+        // (c) Override of the wrong kind.
+        let mut s = doc.sheet_v3();
+        s.parts[0]
+            .as_mut()
+            .unwrap()
+            .params
+            .insert("tc1".into(), ParamValueRecord::Bool(true));
+        expect_refused(&s, "part 0", "tc1");
+
+        // (d) Override equal to its default.
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().params.insert(
+            "resistance".into(),
+            ParamValueRecord::Real {
+                raw: "10k".into(),
+                value: 10_000.0,
+            },
+        );
+        expect_refused(&s, "part 0", "resistance");
+
+        // (e) Real override with `raw = "10M"` and `value = 0.01`.
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().value = "10M".into();
+        s.parts[0].as_mut().unwrap().params.insert(
+            "resistance".into(),
+            ParamValueRecord::Real {
+                raw: "10M".into(),
+                value: 0.01,
+            },
+        );
+        expect_refused(&s, "part 0", "resistance");
+
+        // (f) Resistor whose `Part::value` differs from its resolved `resistance` text.
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().value = "22k".into();
+        expect_refused(&s, "part 0", "resistance");
+
+        // Also with an override present whose raw text disagrees with `Part::value`.
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().value = "10k".into();
+        s.parts[0].as_mut().unwrap().params.insert(
+            "resistance".into(),
+            ParamValueRecord::Real {
+                raw: "4.7k".into(),
+                value: 4_700.0,
+            },
+        );
+        expect_refused(&s, "part 0", "resistance");
+
+        // Non-finite real override (`NaN` / `inf`).
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().params.insert(
+            "tc1".into(),
+            ParamValueRecord::Real {
+                raw: "0".into(),
+                value: f64::NAN,
+            },
+        );
+        expect_refused(&s, "part 0", "tc1");
+
+        // Part naming a missing def id, a `None` def slot, or a wrong symbol.
+        let mut s = doc.sheet_v3();
+        s.parts[0].as_mut().unwrap().def = 99;
+        let err = Doc::load(ron::ser::to_string(&s).unwrap().as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("part 0"));
+
+        let mut s = doc.sheet_v3();
+        s.part_defs[0] = None;
+        let err = Doc::load(ron::ser::to_string(&s).unwrap().as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("part 0"));
+
+        let mut s = base_sheet;
+        s.parts[0].as_mut().unwrap().symbol = 99;
+        let err = Doc::load(ron::ser::to_string(&s).unwrap().as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("part 0"));
+    }
+
+    /// Load half of `PTC-hostile-embedded` (`PD10`, `PINV9`): hostile embedded SPICE decks
+    /// (`.control`, `.include`, `shell`, CR/NUL) are refused on v3 load, whether referenced or not.
+    #[test]
+    fn ptc_hostile_embedded_load_half() {
+        let mut doc = Doc::new();
+        let opamp = Arc::new(opamp_def());
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp.symbol,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "U1".into(),
+                value: "".into(),
+            },
+            local_pins: opamp.local_pins.clone(),
+            local_bounds: opamp.local_bounds,
+            def: PlaceDef::Embed(opamp),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        for hostile_spice in [
+            ".subckt OPAMP_GENERIC inp inn vcc vee out\n.control\nshell rm -rf /\n.endc\n.ends OPAMP_GENERIC\n",
+            ".subckt OPAMP_GENERIC inp inn vcc vee out\n.include x.lib\n.ends OPAMP_GENERIC\n",
+            ".subckt OPAMP_GENERIC inp inn vcc vee out\r\n.ends OPAMP_GENERIC\r\n",
+        ] {
+            let mut s = doc.sheet_v3();
+            let EmbeddedSimBindingRecord::Subckt { spice, .. } =
+                &mut s.part_defs[0].as_mut().unwrap().sim
+            else {
+                panic!("expected Subckt");
+            };
+            *spice = hostile_spice.into();
+            let text = ron::ser::to_string(&s).unwrap();
+            let err = Doc::load(text.as_bytes()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+            // Also refused even if no part references the hostile definition slot (`PD8`/`PD10`).
+            s.parts.clear();
+            let text = ron::ser::to_string(&s).unwrap();
+            let err = Doc::load(text.as_bytes()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+
+        // Malformed content hash is also refused on load.
+        for bad_hash in ["too-short", &"A".repeat(64), &"z".repeat(64)] {
+            let mut s = doc.sheet_v3();
+            s.part_defs[0].as_mut().unwrap().content_hash = Some(bad_hash.into());
+            let text = ron::ser::to_string(&s).unwrap();
+            assert_eq!(
+                Doc::load(text.as_bytes()).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+    }
+
+    /// v3 half of `PTC-no-lossy-save` (`PD8`, `PINV4`): embedded, parameter-overridden and
+    /// unmodelled documents all save as RON v3 and satisfy `PINV4`.
+    #[test]
+    fn ptc_no_lossy_save_v3_half() {
+        let resistor = Arc::new(resistor_def());
+
+        let mut unmodelled = Doc::new();
+        unmodelled
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: SymbolId(5),
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: "R1".into(),
+                    value: "10k".into(),
+                },
+                local_pins: resistor.local_pins.clone(),
+                local_bounds: resistor.local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            })
+            .unwrap();
+
+        let mut embedded = Doc::new();
+        let ItemId::Part(r1) = embedded
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: resistor.symbol,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: "R1".into(),
+                    value: "10k".into(),
+                },
+                local_pins: resistor.local_pins.clone(),
+                local_bounds: resistor.local_bounds,
+                def: PlaceDef::Embed(resistor),
+                params: Params::new(),
+            })
+            .unwrap()
+            .added[0]
+        else {
+            unreachable!();
+        };
+
+        let mut with_override = embedded.fork();
+        with_override
+            .apply(Command::SetParam {
+                part: r1,
+                name: "resistance".into(),
+                value: Some(real("4.7k", Some("ohm"))),
+            })
+            .unwrap();
+
+        for doc in [&unmodelled, &embedded, &with_override] {
+            let mut b1 = Vec::new();
+            doc.save(&mut b1).unwrap();
+            assert!(std::str::from_utf8(&b1).unwrap().contains("version: 3"));
+            let loaded = Doc::load(b1.as_slice()).unwrap();
+            assert_eq!(loaded, *doc);
+            assert_pinv12_all_live_parts(&loaded);
+            let mut b2 = Vec::new();
+            loaded.save(&mut b2).unwrap();
+            assert_eq!(b2, b1);
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Step {
+        PlaceUnmodelled(u8, i32, i32),
+        PlaceResistor(u8, i32, i32, bool),
+        PlaceOpamp(u8, i32, i32, bool, i64),
+        PlaceDiode(u8, i32, i32),
+        SetResistor(usize, bool),
+        DeletePart(usize),
+        AddWire(i32, i32, bool, i32),
+        AddLabel(i32, i32, String),
+        Undo,
+    }
+
+    fn step_strategy() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            (0u8..8, -100i32..100, -100i32..100).prop_map(|(o, x, y)| Step::PlaceUnmodelled(
+                o,
+                x * 10,
+                y * 10
+            )),
+            (0u8..8, -100i32..100, -100i32..100, any::<bool>())
+                .prop_map(|(o, x, y, ov)| Step::PlaceResistor(o, x * 10, y * 10, ov)),
+            (0u8..8, -100i32..100, -100i32..100, any::<bool>(), 1i64..=4)
+                .prop_map(|(o, x, y, en, st)| Step::PlaceOpamp(o, x * 10, y * 10, en, st)),
+            (0u8..8, -100i32..100, -100i32..100).prop_map(|(o, x, y)| Step::PlaceDiode(
+                o,
+                x * 10,
+                y * 10
+            )),
+            (0usize..8, any::<bool>()).prop_map(|(i, ov)| Step::SetResistor(i, ov)),
+            (0usize..8).prop_map(Step::DeletePart),
+            (-50i32..50, -50i32..50, any::<bool>(), 1i32..20)
+                .prop_map(|(x, y, horiz, len)| Step::AddWire(x * 10, y * 10, horiz, len * 10)),
+            (-50i32..50, -50i32..50, "[A-Z0-9_]{1,6}").prop_map(|(x, y, text)| Step::AddLabel(
+                x * 10,
+                y * 10,
+                text
+            )),
+            Just(Step::Undo),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+        /// `PINV4`: for any `doc`, `load(save(doc)) == doc` under `PD8` persistent equality,
+        /// `save(load(save(doc)))` is byte-identical to `save(doc)`, and every loaded live part
+        /// passes `validate` and `validate_instance` (`PINV12`).
+        #[test]
+        fn pinv4_save_load_persistent_eq_and_byte_identity(
+            steps in prop::collection::vec(step_strategy(), 0..24)
+        ) {
+            let resistor = Arc::new(resistor_def());
+            let opamp = Arc::new(opamp_def());
+            let diode = Arc::new(diode_def());
+            let mut doc = Doc::new();
+
+            for (i, step) in steps.into_iter().enumerate() {
+                match step {
+                    Step::PlaceUnmodelled(o, x, y) => {
+                        let _ = doc.apply(Command::PlacePart {
+                            part: Part {
+                                symbol: SymbolId((i % 6) as u16),
+                                at: Pt { x, y },
+                                orient: Orient::from_raw(o).unwrap(),
+                                designator: format!("X{i}").into(),
+                                value: format!("v{i}").into(),
+                            },
+                            local_pins: vec![Pt { x: -5, y: 0 }, Pt { x: 5, y: 0 }],
+                            local_bounds: rect(-5, -5, 5, 5),
+                            def: PlaceDef::Unmodelled,
+                            params: Params::new(),
+                        });
+                    }
+                    Step::PlaceResistor(o, x, y, ov) => {
+                        let mut params = Params::new();
+                        let value = if ov {
+                            params.insert("resistance".into(), real("4.7k", Some("ohm")));
+                            "4.7k"
+                        } else {
+                            "10k"
+                        };
+                        let _ = doc.apply(Command::PlacePart {
+                            part: Part {
+                                symbol: resistor.symbol,
+                                at: Pt { x, y },
+                                orient: Orient::from_raw(o).unwrap(),
+                                designator: format!("R{i}").into(),
+                                value: value.into(),
+                            },
+                            local_pins: resistor.local_pins.clone(),
+                            local_bounds: resistor.local_bounds,
+                            def: PlaceDef::Embed(resistor.clone()),
+                            params,
+                        });
+                    }
+                    Step::PlaceOpamp(o, x, y, en, st) => {
+                        let mut params = Params::new();
+                        if !en {
+                            params.insert("enabled".into(), ParamValue::Bool(false));
+                        }
+                        if st != 2 {
+                            params.insert("stages".into(), ParamValue::Int(st));
+                        }
+                        let _ = doc.apply(Command::PlacePart {
+                            part: Part {
+                                symbol: opamp.symbol,
+                                at: Pt { x, y },
+                                orient: Orient::from_raw(o).unwrap(),
+                                designator: format!("U{i}").into(),
+                                value: "".into(),
+                            },
+                            local_pins: opamp.local_pins.clone(),
+                            local_bounds: opamp.local_bounds,
+                            def: PlaceDef::Embed(opamp.clone()),
+                            params,
+                        });
+                    }
+                    Step::PlaceDiode(o, x, y) => {
+                        let _ = doc.apply(Command::PlacePart {
+                            part: Part {
+                                symbol: diode.symbol,
+                                at: Pt { x, y },
+                                orient: Orient::from_raw(o).unwrap(),
+                                designator: format!("D{i}").into(),
+                                value: "D".into(),
+                            },
+                            local_pins: diode.local_pins.clone(),
+                            local_bounds: diode.local_bounds,
+                            def: PlaceDef::Embed(diode.clone()),
+                            params: Params::new(),
+                        });
+                    }
+                    Step::SetResistor(idx, ov) => {
+                        let live: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+                        if let Some(&pid) = live.get(idx % live.len().max(1)) {
+                            let val = if ov {
+                                Some(real("2.2k", Some("ohm")))
+                            } else {
+                                None
+                            };
+                            let _ = doc.apply(Command::SetParam {
+                                part: pid,
+                                name: "resistance".into(),
+                                value: val,
+                            });
+                        }
+                    }
+                    Step::DeletePart(idx) => {
+                        let live: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+                        if let Some(&pid) = live.get(idx % live.len().max(1)) {
+                            let _ = doc.apply(Command::Delete {
+                                items: vec![ItemId::Part(pid)],
+                                with_wires: false,
+                            });
+                        }
+                    }
+                    Step::AddWire(x, y, horiz, len) => {
+                        let a = Pt { x, y };
+                        let b = if horiz {
+                            Pt { x: x + len, y }
+                        } else {
+                            Pt { x, y: y + len }
+                        };
+                        let _ = doc.apply(Command::AddWires(vec![Wire { a, b }]));
+                    }
+                    Step::AddLabel(x, y, text) => {
+                        let _ = doc.apply(Command::AddLabel(Label {
+                            at: Pt { x, y },
+                            text: text.into(),
+                        }));
+                    }
+                    Step::Undo => {
+                        let _ = doc.undo();
+                    }
+                }
+            }
+
+            let mut bytes = Vec::new();
+            doc.save(&mut bytes).unwrap();
+            let loaded = Doc::load(bytes.as_slice()).unwrap();
+            prop_assert_eq!(&loaded, &doc);
+            prop_assert!(loaded.content_eq(&doc));
+            assert_pinv12_all_live_parts(&loaded);
+
+            let mut again = Vec::new();
+            loaded.save(&mut again).unwrap();
+            prop_assert_eq!(again, bytes);
         }
     }
 
