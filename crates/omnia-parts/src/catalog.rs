@@ -791,12 +791,16 @@ impl Catalog {
     }
 
     /// Builds a [`Command::PlacePart`] embedding the resolved definition for `source_id` with an
-    /// optional primary-parameter value override (`PD6`, `PD8`, `PK4`).
+    /// optional primary-parameter value override (`PD6`, `PD8`, `PK4`) or free-text rail name
+    /// (`SD10`).
     ///
-    /// `None` or `Some("")` uses the definition's default with empty `params`; a value equal to the
-    /// default leaves `params` empty (`PD6`); an unparseable or out-of-range value returns
-    /// [`PlaceError::InvalidValue`]; a non-empty value for a definition with no `primary_param`
-    /// returns [`PlaceError::NoPrimaryParam`].
+    /// `None` or `Some("")` uses the definition's default with empty `params` (for `rail`
+    /// definitions, a preset display name derived from `dc`, such as `"+5V"` or `"-12V"`); a value
+    /// equal to the default leaves `params` empty (`PD6`); an unparseable or out-of-range value
+    /// returns [`PlaceError::InvalidValue`]; for `rail` definitions (`primary_param: None`), a
+    /// non-empty printable value sets `Part::value` as the free-text rail node name while leaving
+    /// `dc` as a separate typed parameter; a non-empty value for any other definition with no
+    /// `primary_param` returns [`PlaceError::NoPrimaryParam`].
     pub fn place_command_with_value(
         &self,
         source_id: &str,
@@ -813,10 +817,12 @@ impl Catalog {
     /// one exists (`PD11`) or falling back to `PlaceDef::Unmodelled` otherwise (`XD3`).
     ///
     /// When a default definition exists, `value` becomes the primary-parameter override in
-    /// `PlacePart::params`: `None` or `Some("")` uses the default with empty `params`; a value
-    /// equal to the default produces empty `params` (`PD6`); an invalid value returns
-    /// [`PlaceError::InvalidValue`]; a non-empty value when the default definition has no
-    /// `primary_param` (such as `ground` or `opamp-generic`) returns
+    /// `PlacePart::params` (or, for `rail` definitions with no `primary_param`, the free-text rail
+    /// name on `Part::value` per `SD10`, defaulting to the preset rail name such as `"+5V"` or
+    /// `"-12V"` while keeping `dc` separate): `None` or `Some("")` uses the default with empty
+    /// `params`; a value equal to the default produces empty `params` (`PD6`); an invalid value
+    /// returns [`PlaceError::InvalidValue`]; a non-empty value when a non-rail default definition
+    /// has no `primary_param` (such as `ground` or `opamp-generic`) returns
     /// [`PlaceError::NoPrimaryParam`]. When no default definition exists, `value` is kept as
     /// legacy display text on `Part::value`.
     pub fn place_symbol(

@@ -1,14 +1,14 @@
 * SPDX-License-Identifier: CC0-1.0
-* Generic small-signal silicon BJT models (authored for Omnia)
-* Classic SPICE Gummel-Poon parameters compatible with ngspice and RIS-C.
+* Generic small-signal silicon BJT models (independently authored textbook
+* Gummel-Poon parameters for Omnia; compatible with ngspice and RIS-C).
 .model BJT_NPN_GP NPN(
-+ IS=1.434e-14 BF=255.9 NF=1.0 VAF=74.03 IKF=0.2847
-+ BR=6.092 NR=1.0 RB=10 RC=1.0 RE=0.1
-+ CJE=22.01e-12 VJE=0.75 MJE=0.377 TF=411.1e-12
-+ CJC=7.306e-12 VJC=0.75 MJC=0.3416 TR=46.91e-9)
++ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.2
++ BR=5 NR=1.0 RB=10 RC=1.0 RE=0.5
++ CJE=20e-12 VJE=0.75 MJE=0.35 TF=400e-12
++ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)
 
 .model BJT_PNP_GP PNP(
-+ IS=6.734e-15 BF=231.7 NF=1.0 VAF=73.6 IKF=0.06678
-+ BR=3.563 NR=1.0 RB=10 RC=1.0 RE=0.1
-+ CJE=18.0e-12 VJE=0.75 MJE=0.35 TF=400e-12
-+ CJC=7.5e-12 VJC=0.75 MJC=0.33 TR=50e-9)
++ IS=1e-14 BF=180 NF=1.0 VAF=80 IKF=0.1
++ BR=4 NR=1.0 RB=10 RC=1.0 RE=0.5
++ CJE=20e-12 VJE=0.75 MJE=0.35 TF=450e-12
++ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)

@@ -115,7 +115,7 @@ label = "Pulse width"
 kind = "real"
 unit = "s"
 default = "1m"
-min = "0"
+min = "1p"
 label = "Pulse period"
 
 [sim]
