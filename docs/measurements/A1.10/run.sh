@@ -81,16 +81,34 @@ print(paths[0])
 '
 }
 
-# Build and freeze both binaries from this checkout before creating any attempt directory.
+check_checkout_clean() {
+    local dirty
+    dirty=$(git status --porcelain -- . ':!docs/measurements/A1.10/attempt-*')
+    [[ -z $dirty ]] || fail "working tree is not clean: ${dirty//$'\n'/; }"
+}
+
+head_before=$(git rev-parse HEAD)
+check_checkout_clean
+
+verify_checkout_frozen() {
+    local stage=$1 head_now
+    head_now=$(git rev-parse HEAD)
+    [[ $head_before == "$head_now" ]] || fail "git HEAD changed during $stage ($head_before -> $head_now)"
+    check_checkout_clean
+}
+
+# Build and freeze both binaries from this clean checkout before creating any attempt directory.
 build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --offline --message-format=json 2>/dev/null) ||
     build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --message-format=json) ||
     fail 'failed to build uninstrumented omnia-bench agent bench'
+verify_checkout_frozen 'latency binary build'
 binary=$(printf '%s\n' "$build_json" | extract_bench_exe)
 [[ -x $binary ]] || fail "built latency binary is not executable: $binary"
 
 mem_build_json=$(cargo bench -p omnia-bench --bench agent --features agent-mem-probe --no-run --locked --offline --message-format=json 2>/dev/null) ||
     mem_build_json=$(cargo bench -p omnia-bench --bench agent --features agent-mem-probe --no-run --locked --message-format=json) ||
     fail 'failed to build agent-mem-probe bench'
+verify_checkout_frozen 'memory-probe binary build'
 mem_binary=$(printf '%s\n' "$mem_build_json" | extract_bench_exe)
 [[ -x $mem_binary ]] || fail "built memory-probe binary is not executable: $mem_binary"
 
@@ -123,7 +141,6 @@ conditions() {
 
 bin_sha_before=$(sha256sum "$binary")
 mem_bin_sha_before=$(sha256sum "$mem_binary")
-head_before=$(git rev-parse HEAD)
 {
     uname -a
     lscpu
@@ -202,7 +219,7 @@ head_after=$(git rev-parse HEAD)
 } > "$evidence/preserved.txt"
 [[ $bin_sha_before == "$bin_sha_after" ]] || fail 'latency binary sha256 changed during campaign'
 [[ $mem_bin_sha_before == "$mem_bin_sha_after" ]] || fail 'memory-probe binary sha256 changed during campaign'
-[[ $head_before == "$head_after" ]] || fail 'git HEAD changed during campaign'
+verify_checkout_frozen 'campaign'
 
 tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
 python3 "$base/summarize.py" "$attempt/raw.tar.gz" > "$attempt/summary.txt"

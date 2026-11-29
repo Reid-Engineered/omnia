@@ -158,6 +158,11 @@ def main() -> None:
                 continue
 
             check(len(rows) == EXPECTED_ROWS, f"{member.name}: expected {EXPECTED_ROWS} rows, got {len(rows)}")
+            samples = [int(row["sample"]) for row in rows]
+            check(
+                samples == list(range(EXPECTED_ROWS)),
+                f"{member.name}: expected sample indices 0..{EXPECTED_ROWS - 1}, got {samples[:5]}..{samples[-5:]}",
+            )
             check("-" in stem, f"invalid latency CSV name: {stem}")
             pass_id, case = stem.split("-", 1)
             check(pass_id in EXPECTED_PASSES, f"invalid pass: {stem}")
