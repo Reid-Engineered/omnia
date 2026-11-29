@@ -1,0 +1,9 @@
+﻿P1.5 10-repetition rotating campaign (windows; non-reference, certifies nothing)
+git_head: 53e87d13064c6684066bf8846f8f2f72edc95bc3
+binary_sha256: b7509cb751a2a73ea8625b964885775dcec35ef15bfd84ec6fe43ee35c1c22bf
+
+pb1_builtin_init     median_p99=   0.0001 ms  range=[  0.0001,   0.0001] ms  all_p50=  0.0000 ms
+pb2_opart_opamp      median_p99=   0.7534 ms  range=[  0.4369,   3.1486] ms  all_p50=  0.3209 ms
+pb2_opart_1mib       median_p99= 100.1192 ms  range=[ 70.2494, 502.6064] ms  all_p50= 75.9129 ms
+pb3_olib_500_index   median_p99=  23.4536 ms  range=[ 14.2636,  59.9499] ms  all_p50= 12.7884 ms
+pb3_dir_500_index    median_p99= 640.2522 ms  range=[222.7618, 1004.7386] ms  all_p50=210.7719 ms

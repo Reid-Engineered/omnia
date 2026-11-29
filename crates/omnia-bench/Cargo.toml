@@ -18,6 +18,7 @@ agent-mem-probe = []
 
 [dependencies]
 omnia-doc = { path = "../omnia-doc" }
+omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
 # profiler: Window::frame_duration_snapshot (G13).
 gpui = { workspace = true, features = ["profiler"] }
@@ -76,4 +77,8 @@ harness = false
 
 [[bench]]
 name = "agent"
+harness = false
+
+[[bench]]
+name = "parts"
 harness = false

@@ -3549,6 +3549,7 @@ dependencies = [
  "omnia-agent",
  "omnia-canvas",
  "omnia-doc",
+ "omnia-parts",
  "omnia-symbols",
  "omnia-theme",
  "resvg",
