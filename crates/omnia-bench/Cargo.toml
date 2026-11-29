@@ -82,3 +82,7 @@ harness = false
 [[bench]]
 name = "parts"
 harness = false
+
+[[bench]]
+name = "parts_doc"
+harness = false
