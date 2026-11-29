@@ -3548,6 +3548,7 @@ dependencies = [
  "libc",
  "omnia-canvas",
  "omnia-doc",
+ "omnia-parts",
  "omnia-symbols",
  "omnia-theme",
  "resvg",
