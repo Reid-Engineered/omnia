@@ -64,7 +64,7 @@ function Publish-ClaimMarker([string]$ResultsDir, [string]$Value) {
         $stream.Dispose()
     }
     try {
-        [System.IO.File]::Replace($tmpPath, $claimPath, $null)
+        [System.IO.File]::Replace($tmpPath, $claimPath, [NullString]::Value)
     } catch {
         Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
         throw
