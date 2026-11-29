@@ -25,6 +25,12 @@ $gpus = @(Get-CimInstance Win32_VideoController)
 $idx = 0
 foreach ($g in $gpus) {
     $idx += 1
+    $hwId = if ($g.PNPDeviceID -match 'VEN_[0-9A-Fa-f]{4}&DEV_[0-9A-Fa-f]{4}') {
+        "PCI\" + $Matches[0].ToUpper()
+    } else {
+        "unknown-hw-id"
+    }
+    "gpu_{0}_id: {1} (unexercised; headless CPU-only benchmark)" -f $idx, $hwId
     "display_{0}: {1}x{2} @ {3} Hz" -f $idx, $g.CurrentHorizontalResolution, $g.CurrentVerticalResolution, $g.CurrentRefreshRate
 }
 

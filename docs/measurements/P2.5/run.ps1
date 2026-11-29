@@ -60,6 +60,25 @@ function Get-Median([double[]]$Values) {
     return ($s[($n / 2) - 1] + $s[$n / 2]) / 2.0
 }
 
+function Assert-NumericField($Parent, [string]$FieldName, [string]$Context) {
+    if ($null -eq $Parent) {
+        throw "Missing parent object for required numeric metric '$FieldName' ($Context)"
+    }
+    $prop = $Parent.PSObject.Properties[$FieldName]
+    if ($null -eq $prop -or $null -eq $prop.Value) {
+        throw "Missing required numeric metric '$FieldName' ($Context)"
+    }
+    $v = $prop.Value
+    if ($v -is [bool] -or -not ($v -is [byte] -or $v -is [int16] -or $v -is [int32] -or $v -is [int64] -or $v -is [single] -or $v -is [double] -or $v -is [decimal])) {
+        throw "Non-numeric value for '$FieldName' ($Context): '$v' ($($v.GetType().FullName))"
+    }
+    $d = [double]$v
+    if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) {
+        throw "Non-finite value for '$FieldName' ($Context): $d"
+    }
+    return $d
+}
+
 if (-not $OutDir) {
     $OutDir = Join-Path $here ("results/runs/{0}-{1}" -f $Label, (Get-Date -Format "yyyyMMddTHHmmss"))
 }
@@ -109,11 +128,18 @@ try {
     }
     $benchBinary = $benchExes[0]
 
+    $conditionsBeforeWritten = $false
+    $conditionsAfterWritten = $false
+    $campaignCompleted = $false
+    $failureMessage = $null
+
     & (Join-Path $here "conditions.ps1") |
         Set-Content -Encoding UTF8 (Join-Path $results "conditions-before-$Label.txt")
+    $conditionsBeforeWritten = $true
 
-    # Precompute the fixed rotating order before the first timed run.
+    # Precompute and persist the fixed rotating schedule before the first timed run.
     $schedule = @()
+    $plannedLines = @("# rep slot case")
     for ($rep = 1; $rep -le $Reps; $rep++) {
         $offset = ($rep - 1) % $Cases.Count
         for ($slot = 0; $slot -lt $Cases.Count; $slot++) {
@@ -123,154 +149,197 @@ try {
                 Slot = $slot + 1
                 Case = $caseName
             }
+            $plannedLines += ("{0:D2} {1} {2}" -f $rep, ($slot + 1), $caseName)
         }
     }
+    $plannedLines | Set-Content -Encoding UTF8 (Join-Path $results "planned-order-$Label.txt")
 
-    $orderLines = @("# rep slot case timestamp")
-    $env:CRITERION_HOME = $critDir
-    foreach ($item in $schedule) {
-        $tag = ("rep{0:D2}-{1}" -f $item.Rep, $item.Case)
-        $csvPath = Join-Path $rawDir "$tag.csv"
-        $ts = Get-Date -Format o
-        $orderLines += ("{0:D2} {1} {2} {3}" -f $item.Rep, $item.Slot, $item.Case, $ts)
+    $orderPath = Join-Path $results "order-$Label.txt"
+    "# rep slot case timestamp" | Set-Content -Encoding UTF8 -LiteralPath $orderPath
 
-        $env:OMNIA_PARTS_DOC_CASE = $item.Case
-        $env:OMNIA_PARTS_DOC_CSV = $csvPath
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        & $binary --bench --exact $item.Case --noplot --warm-up-time 0.5 --measurement-time 1 --sample-size 10 > (Join-Path $rawDir "$tag.stdout.txt") 2>&1
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = $prevEap
-        if ($code -ne 0) {
-            throw "Bench invocation failed (exit $code): $tag"
-        }
-    }
-    Remove-Item Env:OMNIA_PARTS_DOC_CASE -ErrorAction SilentlyContinue
-    Remove-Item Env:OMNIA_PARTS_DOC_CSV -ErrorAction SilentlyContinue
-    Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $critDir -ErrorAction SilentlyContinue
-
-    $orderLines | Set-Content -Encoding UTF8 (Join-Path $results "order-$Label.txt")
-
-    # Run headless INV7 warm-paint allocation checks on `embedded-10k` (`pan` and `zoom`).
-    $inv7Summary = [ordered]@{}
-    foreach ($script in @("pan", "zoom")) {
-        $jsonOut = Join-Path $results "inv7-$script-$Label.json"
-        & $benchBinary run --sheet embedded-10k --script $script --frames 120 --warmup 20 --headless --json $jsonOut > $null
-        if ($LASTEXITCODE -ne 0) { throw "INV7 headless run failed for script $script" }
-        $repObj = Get-Content -Raw -LiteralPath $jsonOut | ConvertFrom-Json
-        $oursMax = [double]$repObj.metrics.allocs_per_frame.ours.max
-        $inv7Summary[$script] = [ordered]@{
-            parts = [int]$repObj.scene_details.parts
-            wires = [int]$repObj.scene_details.wires
-            frames = [int]$repObj.config.frames
-            warmup = [int]$repObj.config.warmup
-            allocs_ours_max = $oursMax
-            allocs_ours_mean = [double]$repObj.metrics.allocs_per_frame.ours.mean
-            pass = ($oursMax -eq 0.0)
-        }
-        if ($oursMax -ne 0.0) {
-            throw "INV7 failed on embedded-10k ($script): allocs_per_frame.ours.max = $oursMax"
-        }
-    }
-
-    & (Join-Path $here "conditions.ps1") |
-        Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
-
-    $binHashAfter = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLower()
-    if ($binHashBefore -ne $binHashAfter) { throw "Binary SHA-256 changed during campaign." }
-    if ($headBefore -ne (& git rev-parse HEAD).Trim()) { throw "Git HEAD changed during campaign." }
-
-    # Aggregate raw CSVs into per-rep and cross-rep summary (median and range of run p99s).
-    $caseSummaries = [ordered]@{}
-    $textLines = @(
-        "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
-        "git_head: $headBefore",
-        "binary_sha256: $binHashBefore",
-        ""
-    )
-    foreach ($caseName in $Cases) {
-        $runP99Ms = @()
-        $runP50Ms = @()
-        $allNs = New-Object System.Collections.Generic.List[long]
-        $runs = @()
-        for ($rep = 1; $rep -le $Reps; $rep++) {
-            $tag = ("rep{0:D2}-{1}" -f $rep, $caseName)
+    try {
+        $env:CRITERION_HOME = $critDir
+        foreach ($item in $schedule) {
+            $tag = ("rep{0:D2}-{1}" -f $item.Rep, $item.Case)
             $csvPath = Join-Path $rawDir "$tag.csv"
-            $samples = @(Import-Csv -LiteralPath $csvPath | ForEach-Object { [long]$_.ns })
-            foreach ($s in $samples) { $allNs.Add($s) }
-            $sorted = [long[]]@($samples | Sort-Object)
-            $p50 = (Get-NearestRank $sorted 50) / 1e6
-            $p99 = (Get-NearestRank $sorted 99) / 1e6
-            $max = $sorted[$sorted.Length - 1] / 1e6
-            $mean = (($samples | Measure-Object -Average).Average) / 1e6
-            $runP50Ms += $p50
-            $runP99Ms += $p99
-            $runs += [ordered]@{
-                rep = $rep
-                n = $samples.Length
-                p50_ms = [math]::Round($p50, 6)
-                p99_ms = [math]::Round($p99, 6)
-                max_ms = [math]::Round($max, 6)
-                mean_ms = [math]::Round($mean, 6)
+            $ts = Get-Date -Format o
+            # Persist each attempted invocation as it starts so a mid-campaign failure preserves the log.
+            ("{0:D2} {1} {2} {3}" -f $item.Rep, $item.Slot, $item.Case, $ts) |
+                Add-Content -Encoding UTF8 -LiteralPath $orderPath
+
+            $env:OMNIA_PARTS_DOC_CASE = $item.Case
+            $env:OMNIA_PARTS_DOC_CSV = $csvPath
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            & $binary --bench --exact $item.Case --noplot --warm-up-time 0.5 --measurement-time 1 --sample-size 10 > (Join-Path $rawDir "$tag.stdout.txt") 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $prevEap
+            if ($code -ne 0) {
+                throw "Bench invocation failed (exit $code): $tag"
             }
         }
-        $allSorted = [long[]]@($allNs.ToArray() | Sort-Object)
-        $medianP99 = Get-Median $runP99Ms
-        $minP99 = ($runP99Ms | Measure-Object -Minimum).Minimum
-        $maxP99 = ($runP99Ms | Measure-Object -Maximum).Maximum
-        $allP50 = (Get-NearestRank $allSorted 50) / 1e6
-        $allMean = (($allSorted | Measure-Object -Average).Average) / 1e6
+        Remove-Item -Recurse -Force $critDir -ErrorAction SilentlyContinue
 
-        $caseSummaries[$caseName] = [ordered]@{
+        # Run headless INV7 warm-paint allocation checks on `embedded-10k` (`pan` and `zoom`).
+        $inv7Summary = [ordered]@{}
+        foreach ($script in @("pan", "zoom")) {
+            $jsonOut = Join-Path $results "inv7-$script-$Label.json"
+            & $benchBinary run --sheet embedded-10k --script $script --frames 120 --warmup 20 --headless --json $jsonOut > $null
+            if ($LASTEXITCODE -ne 0) { throw "INV7 headless run failed for script $script" }
+            $repObj = Get-Content -Raw -LiteralPath $jsonOut | ConvertFrom-Json
+            $ctx = "inv7-$script-$Label.json"
+            if ($null -eq $repObj.metrics -or $null -eq $repObj.metrics.allocs_per_frame -or $null -eq $repObj.metrics.allocs_per_frame.ours) {
+                throw "Missing required metrics.allocs_per_frame.ours object in $ctx"
+            }
+            $ours = $repObj.metrics.allocs_per_frame.ours
+            $oursMax = Assert-NumericField $ours "max" $ctx
+            $oursMean = Assert-NumericField $ours "mean" $ctx
+            $partsCount = [int](Assert-NumericField $repObj.scene_details "parts" $ctx)
+            $wiresCount = [int](Assert-NumericField $repObj.scene_details "wires" $ctx)
+            $framesCount = [int](Assert-NumericField $repObj.config "frames" $ctx)
+            $warmupCount = [int](Assert-NumericField $repObj.config "warmup" $ctx)
+            $inv7Summary[$script] = [ordered]@{
+                parts = $partsCount
+                wires = $wiresCount
+                frames = $framesCount
+                warmup = $warmupCount
+                allocs_ours_max = $oursMax
+                allocs_ours_mean = $oursMean
+                pass = ($oursMax -eq 0.0)
+            }
+            if ($oursMax -ne 0.0) {
+                throw "INV7 failed on embedded-10k ($script): allocs_per_frame.ours.max = $oursMax"
+            }
+        }
+
+        & (Join-Path $here "conditions.ps1") |
+            Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
+        $conditionsAfterWritten = $true
+
+        $binHashAfter = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLower()
+        if ($binHashBefore -ne $binHashAfter) { throw "Binary SHA-256 changed during campaign." }
+        if ($headBefore -ne (& git rev-parse HEAD).Trim()) { throw "Git HEAD changed during campaign." }
+
+        # Aggregate raw CSVs into per-rep and cross-rep summary (median and range of run p99s).
+        $caseSummaries = [ordered]@{}
+        $textLines = @(
+            "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
+            "status: complete",
+            "git_head: $headBefore",
+            "binary_sha256: $binHashBefore",
+            ""
+        )
+        foreach ($caseName in $Cases) {
+            $runP99Ms = @()
+            $runP50Ms = @()
+            $allNs = New-Object System.Collections.Generic.List[long]
+            $runs = @()
+            for ($rep = 1; $rep -le $Reps; $rep++) {
+                $tag = ("rep{0:D2}-{1}" -f $rep, $caseName)
+                $csvPath = Join-Path $rawDir "$tag.csv"
+                $samples = @(Import-Csv -LiteralPath $csvPath | ForEach-Object { [long]$_.ns })
+                foreach ($s in $samples) { $allNs.Add($s) }
+                $sorted = [long[]]@($samples | Sort-Object)
+                $p50 = (Get-NearestRank $sorted 50) / 1e6
+                $p99 = (Get-NearestRank $sorted 99) / 1e6
+                $max = $sorted[$sorted.Length - 1] / 1e6
+                $mean = (($samples | Measure-Object -Average).Average) / 1e6
+                $runP50Ms += $p50
+                $runP99Ms += $p99
+                $runs += [ordered]@{
+                    rep = $rep
+                    n = $samples.Length
+                    p50_ms = [math]::Round($p50, 6)
+                    p99_ms = [math]::Round($p99, 6)
+                    max_ms = [math]::Round($max, 6)
+                    mean_ms = [math]::Round($mean, 6)
+                }
+            }
+            $allSorted = [long[]]@($allNs.ToArray() | Sort-Object)
+            $medianP99 = Get-Median $runP99Ms
+            $minP99 = ($runP99Ms | Measure-Object -Minimum).Minimum
+            $maxP99 = ($runP99Ms | Measure-Object -Maximum).Maximum
+            $allP50 = (Get-NearestRank $allSorted 50) / 1e6
+            $allMean = (($allSorted | Measure-Object -Average).Average) / 1e6
+
+            $caseSummaries[$caseName] = [ordered]@{
+                reps = $Reps
+                samples_per_rep = $runs[0].n
+                total_samples = $allSorted.Length
+                median_run_p99_ms = [math]::Round($medianP99, 6)
+                run_p99_min_ms = [math]::Round($minP99, 6)
+                run_p99_max_ms = [math]::Round($maxP99, 6)
+                all_p50_ms = [math]::Round($allP50, 6)
+                all_mean_ms = [math]::Round($allMean, 6)
+                runs = $runs
+            }
+            $textLines += ("{0,-28} median_p99={1,9:F4} ms  range=[{2,8:F4}, {3,8:F4}] ms  all_p50={4,8:F4} ms" -f `
+                $caseName, $medianP99, $minP99, $maxP99, $allP50)
+        }
+
+        # Compute PB4 load overhead relative to matching unmodelled baseline.
+        $loadEmbP99 = $caseSummaries["pb4_load_embedded_10k"].median_run_p99_ms
+        $loadUnmP99 = $caseSummaries["pb4_load_unmodelled_10k"].median_run_p99_ms
+        $loadDeltaP99Pct = (($loadEmbP99 - $loadUnmP99) / $loadUnmP99) * 100.0
+        $loadEmbP50 = $caseSummaries["pb4_load_embedded_10k"].all_p50_ms
+        $loadUnmP50 = $caseSummaries["pb4_load_unmodelled_10k"].all_p50_ms
+        $loadDeltaP50Pct = (($loadEmbP50 - $loadUnmP50) / $loadUnmP50) * 100.0
+        $textLines += ""
+        $textLines += ("pb4_load_overhead: median_p99_delta={0:+0.00;-0.00;0.00}%  all_p50_delta={1:+0.00;-0.00;0.00}%" -f `
+            $loadDeltaP99Pct, $loadDeltaP50Pct)
+        $textLines += ("inv7_headless: pan_ours_max={0}  zoom_ours_max={1}" -f `
+            $inv7Summary["pan"].allocs_ours_max, $inv7Summary["zoom"].allocs_ours_max)
+
+        $summaryObj = [ordered]@{
+            task = "P2.5"
+            status = "complete"
+            label = $Label
+            reference_machine = $false
+            git_head = $headBefore
+            binary_sha256 = $binHashBefore
             reps = $Reps
-            samples_per_rep = $runs[0].n
-            total_samples = $allSorted.Length
-            median_run_p99_ms = [math]::Round($medianP99, 6)
-            run_p99_min_ms = [math]::Round($minP99, 6)
-            run_p99_max_ms = [math]::Round($maxP99, 6)
-            all_p50_ms = [math]::Round($allP50, 6)
-            all_mean_ms = [math]::Round($allMean, 6)
-            runs = $runs
+            cases = $caseSummaries
+            pb4_load_overhead = [ordered]@{
+                median_run_p99_pct = [math]::Round($loadDeltaP99Pct, 3)
+                all_p50_pct = [math]::Round($loadDeltaP50Pct, 3)
+            }
+            inv7_headless = $inv7Summary
         }
-        $textLines += ("{0,-28} median_p99={1,9:F4} ms  range=[{2,8:F4}, {3,8:F4}] ms  all_p50={4,8:F4} ms" -f `
-            $caseName, $medianP99, $minP99, $maxP99, $allP50)
-    }
+        $summaryObj | ConvertTo-Json -Depth 6 |
+            Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.json")
+        $textLines | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
 
-    # Compute PB4 load overhead relative to matching unmodelled baseline.
-    $loadEmbP99 = $caseSummaries["pb4_load_embedded_10k"].median_run_p99_ms
-    $loadUnmP99 = $caseSummaries["pb4_load_unmodelled_10k"].median_run_p99_ms
-    $loadDeltaP99Pct = (($loadEmbP99 - $loadUnmP99) / $loadUnmP99) * 100.0
-    $loadEmbP50 = $caseSummaries["pb4_load_embedded_10k"].all_p50_ms
-    $loadUnmP50 = $caseSummaries["pb4_load_unmodelled_10k"].all_p50_ms
-    $loadDeltaP50Pct = (($loadEmbP50 - $loadUnmP50) / $loadUnmP50) * 100.0
-    $textLines += ""
-    $textLines += ("pb4_load_overhead: median_p99_delta={0:+0.00;-0.00;0.00}%  all_p50_delta={1:+0.00;-0.00;0.00}%" -f `
-        $loadDeltaP99Pct, $loadDeltaP50Pct)
-    $textLines += ("inv7_headless: pan_ours_max={0}  zoom_ours_max={1}" -f `
-        $inv7Summary["pan"].allocs_ours_max, $inv7Summary["zoom"].allocs_ours_max)
-
-    $summaryObj = [ordered]@{
-        task = "P2.5"
-        label = $Label
-        reference_machine = $false
-        git_head = $headBefore
-        binary_sha256 = $binHashBefore
-        reps = $Reps
-        cases = $caseSummaries
-        pb4_load_overhead = [ordered]@{
-            median_run_p99_pct = [math]::Round($loadDeltaP99Pct, 3)
-            all_p50_pct = [math]::Round($loadDeltaP50Pct, 3)
+        # Keep `.claim` permanently so this completed directory can never be claimed again.
+        Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value "complete"
+        $campaignCompleted = $true
+        Write-Host ($textLines -join "`n")
+    } catch {
+        $failureMessage = $_.Exception.Message
+        throw
+    } finally {
+        Remove-Item Env:OMNIA_PARTS_DOC_CASE -ErrorAction SilentlyContinue
+        Remove-Item Env:OMNIA_PARTS_DOC_CSV -ErrorAction SilentlyContinue
+        Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
+        if (-not $campaignCompleted -and $conditionsBeforeWritten) {
+            if (-not $conditionsAfterWritten) {
+                try {
+                    & (Join-Path $here "conditions.ps1") |
+                        Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
+                } catch {
+                    # Best-effort after-condition snapshot on aborted campaign.
+                }
+            }
+            $reason = if ($failureMessage) { $failureMessage } else { "campaign aborted before completion" }
+            Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value ("incomplete: " + $reason)
+            @(
+                "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
+                "status: incomplete",
+                "reason: $reason",
+                "git_head: $headBefore",
+                "binary_sha256: $binHashBefore"
+            ) | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
         }
-        inv7_headless = $inv7Summary
     }
-    $summaryObj | ConvertTo-Json -Depth 6 |
-        Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.json")
-    $textLines | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
-
-    # Keep `.claim` permanently so this completed directory can never be claimed again.
-    Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value "complete"
-    Write-Host ($textLines -join "`n")
 } finally {
     Pop-Location
 }
