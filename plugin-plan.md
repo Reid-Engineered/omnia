@@ -479,10 +479,14 @@ Omnia ships in v1:
 - Installed plugins load and execute hooks (ERC passes, exporters, menu registration) in strict
   lexicographical `plugin_id` order — never filesystem enumeration order or hash-map order
   (`EINV9`).
-- **Wasm execution determinism (`E2.2`):** `wasmtime` compiles with canonical NaN handling
-  (`cranelift_nan_canonicalization(true)`), and WASI wall-clock / monotonic-clock / random
-  interfaces are disabled (returning `PermissionDenied` / deterministic stubs) during ERC passes
-  and deterministic exporters so repeated runs over the same `Doc` produce byte-identical outputs.
+- **Wasm execution determinism (`E2.2`, `E2.3`):** `wasmtime` compiles with canonical NaN handling
+  (`cranelift_nan_canonicalization(true)`). During deterministic hook invocations (`erc.contribute`
+  passes and deterministic exporters), the host passes only the frozen `Doc` / `Circuit` read views
+  and declared plugin configuration; WASI wall-clock / monotonic-clock / random interfaces **and**
+  live external I/O (`fs.read`, `net.hosts`, and any host environment or filesystem reads, even when
+  granted to the plugin for other commands) are denied (returning `PermissionDenied` / deterministic
+  stubs) so repeated runs over the same `Doc` produce byte-identical outputs regardless of external
+  workspace or network state.
 - **Conflict rules:**
   - Duplicate `plugin_id` within the same scope: refused with a diagnostic; workspace-local shadows
     user-global across scopes (`ED8`).

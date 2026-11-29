@@ -78,7 +78,10 @@ Sections, in kind order, then a trailer:
   namespaced `omnia-doc` `DocExt` blocks (`PluginNamespace` -> `ExtEntry`, document-level and
   item-level) if this binary proposal is accepted at `FH0`. Not marked must-understand; note that
   an older binary reader that skips unknown sections would drop `EXT_DATA` if it re-saves the
-  file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly.
+  file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly. If
+  `E2.1` (`DocExt` / RON v4) has landed before `F1.3`, `F1.2` must include the `EXT_DATA` codec and
+  round-trip tests covering unknown namespaces at both document and item level before `F1.3`
+  switches `Doc::save` to the binary format for extension-bearing documents.
 - **Unknown sections**: skipped on load. If marked must-understand, the file is refused with a
   clear message instead.
 
@@ -146,8 +149,8 @@ to feel fast. Windows numbers are recorded and labelled; Orion decides.
 | F0.1 | Spike FS1: load-stage split and prototype codec timings | U0.5's bench |
 | FH0 | Owner reviews FS1 and FQ1 to FQ6 (human checkpoint) | F0.1 |
 | F1.1 | Container: header, table, trailer, CRC-32C; FINV2, FINV4 tests | FH0 |
-| F1.2 | Sheet sections: columns, strings, symbols; FINV3 tests | F1.1 |
-| F1.3 | `Doc::save` / `Doc::load` switch to the binary format; RON kept as dump and agent format | F1.2 |
+| F1.2 | Sheet sections: columns, strings, symbols (plus `EXT_DATA` codec if `E2.1` has landed); FINV3 tests including unknown document/item namespaces | F1.1 |
+| F1.3 | `Doc::save` / `Doc::load` switch to the binary format (requiring `EXT_DATA` support for extension-bearing documents if `E2.1` has landed); RON kept as dump and agent format | F1.2 |
 | F1.4 | FINV1 crash-point tests on the shell's save path | F1.3, U-lane save task |
 | F1.5 | `xtask sheet dump` / `pack`; fuzz target | F1.2 |
 | F1.6 | FB1 to FB4 gate on Orion | F1.3 |
