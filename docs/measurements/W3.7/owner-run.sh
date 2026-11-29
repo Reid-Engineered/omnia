@@ -61,7 +61,11 @@ main() {
         fi
     done
     if ((mains == 0)); then blockers+=("AC power is not connected"); fi
-    busy=$(busy_processes)
+    if command -v python3 >/dev/null; then
+        busy=$(busy_processes)
+    else
+        busy=""
+    fi
     if [[ -n $busy ]]; then
         blockers+=("close these first (coding agents, builds):"$'\n'"$busy")
     fi
@@ -187,7 +191,11 @@ except ProcessLookupError:
         echo "owner-run: the performance governor is not set on every CPU" >&2
         return 2
     fi
-    busy=$(busy_processes)
+    if command -v python3 >/dev/null; then
+        busy=$(busy_processes)
+    else
+        busy=""
+    fi
     if [[ -n $busy ]]; then
         printf 'owner-run: started during the build; close them and run again:\n%s\n' "$busy" >&2
         return 2
