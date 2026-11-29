@@ -66,3 +66,11 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   silicon diode model).
 - `library/models/opamps/opamp-generic.lib` — `CC0-1.0` (authored for Omnia; behavioural
   voltage-feedback operational amplifier macromodel).
+- `library/models/opamps/opamp-gp.lib` — `CC0-1.0` (authored for Omnia; general-purpose bipolar
+  operational amplifier macromodel).
+- `library/models/opamps/opamp-jfet.lib` — `CC0-1.0` (authored for Omnia; JFET-input operational
+  amplifier macromodel).
+- `library/models/transistors/bjt-gp.lib` — `CC0-1.0` (authored for Omnia; generic small-signal
+  NPN and PNP silicon BJT models).
+- `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
+  small-signal enhancement NMOS and PMOS MOSFET models).

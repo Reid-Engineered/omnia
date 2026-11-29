@@ -1,0 +1,43 @@
+schema = 1
+id = "vccs"
+name = "VCCS (voltage-controlled current source)"
+category = "Sources"
+description = "Ideal linear four-terminal voltage-controlled current source (SPICE G)"
+tags = ["source", "dependent", "vccs", "linear"]
+designator_prefix = "G"
+primary_param = "gm"
+
+[symbol]
+builtin = "Source-Omnia-VCCS"
+default = true
+
+[[pins]]
+number = "1"
+name = "out+"
+role = "output"
+
+[[pins]]
+number = "2"
+name = "out-"
+role = "output"
+
+[[pins]]
+number = "3"
+name = "in+"
+role = "input"
+
+[[pins]]
+number = "4"
+name = "in-"
+role = "input"
+
+[params.gm]
+kind = "real"
+unit = "S"
+default = "1m"
+label = "Transconductance (S)"
+
+[sim]
+kind = "primitive"
+primitive = "vccs"
+pins = ["1", "2", "3", "4"]

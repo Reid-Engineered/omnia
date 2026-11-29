@@ -1,0 +1,25 @@
+schema = 1
+id = "rail-pos-3v3"
+name = "Supply rail (+3.3 V)"
+category = "Power"
+description = "Named positive +3.3 V DC supply rail referenced to ground"
+tags = ["power", "rail", "supply", "3.3v"]
+
+[symbol]
+builtin = "Power-Omnia-RailPos"
+
+[[pins]]
+number = "1"
+name = "v"
+role = "power"
+
+[params.dc]
+kind = "real"
+unit = "V"
+default = "3.3"
+label = "Rail voltage"
+
+[sim]
+kind = "primitive"
+primitive = "rail"
+pins = ["1"]

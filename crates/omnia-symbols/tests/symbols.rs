@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use omnia_doc::{GRID_NM, Orient, PIN_LATTICE_NM, Pt};
-use omnia_symbols::SymbolLibrary;
+use omnia_symbols::{SymbolClass, SymbolLibrary};
 
 const NM_PER_PX: i32 = GRID_NM / 20; // K3: 20 px per 2,540,000 nm grid step = 127,000 nm/px
 
@@ -60,45 +60,78 @@ fn diff_fraction(a: &resvg::tiny_skia::Pixmap, b: &resvg::tiny_skia::Pixmap) -> 
 }
 
 #[test]
-fn builtin_library_has_all_six_mockup_symbols() {
+fn builtin_library_has_all_v1_analog_symbols_with_stable_ids_and_classes() {
     let lib = SymbolLibrary::builtin();
     let expected = [
-        "Capacitor-IEEE-NonPolarized",
-        "Diode-COM-Standard",
-        "Ground-COM-General",
-        "IC-COM-OpAmp",
-        "Resistor-IEEE-Potentiometer",
-        "Resistor-IEEE-Standard",
-        "Source-COM-AC",
-        "Source-COM-DC",
+        ("Capacitor-IEEE-NonPolarized", SymbolClass::Component),
+        ("Diode-COM-Standard", SymbolClass::Component),
+        ("Ground-COM-General", SymbolClass::Ground),
+        ("IC-COM-OpAmp", SymbolClass::Component),
+        ("Resistor-IEEE-Potentiometer", SymbolClass::Component),
+        ("Resistor-IEEE-Standard", SymbolClass::Component),
+        ("Source-COM-AC", SymbolClass::Component),
+        ("Source-COM-DC", SymbolClass::Component),
+        ("Inductor-COM-Air", SymbolClass::Component),
+        ("Source-COM-Square", SymbolClass::Component),
+        ("Source-COM-Current", SymbolClass::Component),
+        ("Source-Omnia-VCVS", SymbolClass::Component),
+        ("Source-Omnia-VCCS", SymbolClass::Component),
+        ("Transistor-COM-BJT-NPN", SymbolClass::Component),
+        ("Transistor-COM-BJT-PNP", SymbolClass::Component),
+        (
+            "Transistor-COM-MOSFET-N-Enhancement",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-MOSFET-P-Enhancement",
+            SymbolClass::Component,
+        ),
+        ("Power-Omnia-RailPos", SymbolClass::PowerRail),
+        ("Power-Omnia-RailNeg", SymbolClass::PowerRail),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());
     assert_eq!(lib.by_name("No-Such-Symbol"), None);
 
-    for (idx, name) in expected.iter().enumerate() {
+    for (idx, &(name, expected_class)) in expected.iter().enumerate() {
         let id = lib
             .by_name(name)
             .unwrap_or_else(|| panic!("missing symbol {name}"));
-        assert_eq!(id.index(), idx);
+        assert_eq!(id.index(), idx, "SymbolId changed for {name}");
         assert_eq!(id.raw(), idx as u16);
         let def = lib.get(id);
         assert_eq!(def.id, id);
-        assert_eq!(def.name, *name);
+        assert_eq!(def.name, name);
+        assert_eq!(def.class, expected_class, "wrong SymbolClass for {name}");
     }
 
-    let iterated: Vec<&str> = lib.iter().map(|d| d.name).collect();
+    let iterated: Vec<(&str, SymbolClass)> = lib.iter().map(|d| (d.name, d.class)).collect();
     assert_eq!(iterated, expected);
 }
 
 #[test]
-fn write_svg_at_original_stroke_matches_vendor_svg_under_resvg() {
+fn write_svg_at_original_stroke_matches_source_svg_under_resvg() {
     let lib = SymbolLibrary::builtin();
-    let svg_dir = workspace_root().join("vendor/electronic-symbols/SVG");
+    let vendor_svg_dir = workspace_root().join("vendor/electronic-symbols/SVG");
+    let omnia_svg_dir = workspace_root().join("crates/omnia-symbols/svg");
 
     for def in lib.iter() {
-        let vendor_bytes = fs::read(svg_dir.join(format!("{}.svg", def.name)))
-            .unwrap_or_else(|e| panic!("read vendor SVG for {}: {e}", def.name));
+        let filename = format!("{}.svg", def.name);
+        let svg_path = {
+            let vendor = vendor_svg_dir.join(&filename);
+            if vendor.exists() {
+                vendor
+            } else {
+                omnia_svg_dir.join(&filename)
+            }
+        };
+        let source_bytes = fs::read(&svg_path).unwrap_or_else(|e| {
+            panic!(
+                "read source SVG for {} at {}: {e}",
+                def.name,
+                svg_path.display()
+            )
+        });
 
         let mut generated = Vec::new();
         def.art
@@ -107,9 +140,9 @@ fn write_svg_at_original_stroke_matches_vendor_svg_under_resvg() {
         // Compare at the 150-unit art box resolution and at placed 100%-zoom size.
         let placed_px = (def.bounds.width() / i64::from(NM_PER_PX)) as u32;
         for raster_px in [150_u32, placed_px] {
-            let vendor_pm = rasterise_svg(&vendor_bytes, raster_px);
+            let source_pm = rasterise_svg(&source_bytes, raster_px);
             let gen_pm = rasterise_svg(&generated, raster_px);
-            let frac = diff_fraction(&vendor_pm, &gen_pm);
+            let frac = diff_fraction(&source_pm, &gen_pm);
             assert!(
                 frac < 0.01,
                 "{} at {raster_px}x{raster_px}: pixel diff {frac:.4} >= 0.01",

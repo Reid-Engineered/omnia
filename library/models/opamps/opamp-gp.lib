@@ -1,0 +1,28 @@
+* SPDX-License-Identifier: CC0-1.0
+* Generic general-purpose bipolar operational amplifier macromodel (authored for Omnia)
+* Specs: A_OL = 200k, GBW = 1 MHz, R_in = 2 MOhm, R_out = 75 Ohm,
+* diode rail clamp referenced to vcc/vee using R, C, E, G, D only.
+.model OPAMP_GP_CLAMP D(IS=1e-12 N=1 RS=1)
+
+.subckt OPAMP_GP inp inn vcc vee out
+* Mid-supply reference
+Rmid1 vcc mid 100k
+Rmid2 mid vee 100k
+* Differential and common-mode input impedance
+Rin inp inn 2e6
+Ricm1 inp mid 1e9
+Ricm2 inn mid 1e9
+* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,
+* f_p = 5 Hz -> Cgain = 159.1549 pF -> GBW = 1 MHz
+G1 mid gain inp inn 1e-3
+Rgain gain mid 2e8
+Cgain gain mid 159.1549e-12
+* Supply-referenced rail clamps (~2 V headroom on +/-15 V supplies)
+Ehi vhi mid vcc mid 0.85
+Elo vlo mid vee mid 0.85
+Dcp gain vhi OPAMP_GP_CLAMP
+Dcn vlo gain OPAMP_GP_CLAMP
+* Buffered output stage with 75 Ohm output resistance
+Eout out_int mid gain mid 1.0
+Rout out_int out 75
+.ends OPAMP_GP

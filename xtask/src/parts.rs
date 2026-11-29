@@ -768,6 +768,22 @@ fn render_rust(parts: &[CompiledPart]) -> String {
 
         if emb.params.is_empty() {
             let _ = writeln!(w, "static {ident}_PARAMS: &[BuiltinParamSpec] = &[];");
+        } else if emb.params.len() == 1 {
+            let spec = &emb.params[0];
+            let _ = writeln!(
+                w,
+                "static {ident}_PARAMS: &[BuiltinParamSpec] = &[BuiltinParamSpec {{"
+            );
+            let _ = writeln!(w, "    name: {:?},", &*spec.name);
+            let _ = writeln!(w, "    label: {:?},", &*spec.label);
+            let _ = writeln!(w, "    kind: {},", fmt_param_kind(&spec.kind, "    "));
+            let _ = writeln!(
+                w,
+                "    default: {},",
+                fmt_param_value(&spec.default, "    ")
+            );
+            let _ = writeln!(w, "    optional: {},", spec.optional);
+            let _ = writeln!(w, "}}];");
         } else {
             let _ = writeln!(w, "static {ident}_PARAMS: &[BuiltinParamSpec] = &[");
             for spec in &emb.params {
