@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..\..")).Path
-$diag = [System.IO.Path]::GetFullPath($OutDir)
+$diag = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 if (Test-Path -LiteralPath $diag) {
     throw "Output directory already exists (use a fresh directory to avoid mixing runs): $diag"
 }
