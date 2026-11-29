@@ -42,13 +42,14 @@ pub enum Sheet {
 }
 
 impl Sheet {
-    const NAMES: [&str; 8] = [
+    const NAMES: [&str; 9] = [
         "empty",
         "t01",
         "placeholder",
         "100",
         "1k",
         "10k",
+        "embedded-10k",
         "dense",
         "text",
     ];
@@ -61,6 +62,7 @@ impl Sheet {
             "100" => Ok(Self::Stress(StressSheet::Parts100)),
             "1k" => Ok(Self::Stress(StressSheet::Parts1k)),
             "10k" => Ok(Self::Stress(StressSheet::Parts10k)),
+            "embedded-10k" => Ok(Self::Stress(StressSheet::Embedded10k)),
             "dense" => Ok(Self::Stress(StressSheet::DenseWiring)),
             "text" => Ok(Self::Stress(StressSheet::TextHeavy)),
             _ => Err(format!(
@@ -78,6 +80,7 @@ impl Sheet {
             Self::Stress(StressSheet::Parts100) => "100",
             Self::Stress(StressSheet::Parts1k) => "1k",
             Self::Stress(StressSheet::Parts10k) => "10k",
+            Self::Stress(StressSheet::Embedded10k) => "embedded-10k",
             Self::Stress(StressSheet::DenseWiring) => "dense",
             Self::Stress(StressSheet::TextHeavy) => "text",
             Self::Spike(_) => "spike",
@@ -395,6 +398,11 @@ mod tests {
             Sheet::parse("10k"),
             Ok(Sheet::Stress(StressSheet::Parts10k))
         );
+        assert_eq!(
+            Sheet::parse("embedded-10k"),
+            Ok(Sheet::Stress(StressSheet::Embedded10k))
+        );
+        assert!(Sheet::parse("embedded-10k").unwrap().supports_zoom());
         assert!(Sheet::parse("1k").unwrap().supports_zoom());
         assert!(!Sheet::Placeholder.supports_zoom());
         assert!(Sheet::parse("nope").is_err());

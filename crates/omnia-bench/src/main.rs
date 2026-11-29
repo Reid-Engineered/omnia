@@ -29,7 +29,7 @@ usage: bench <command> [options]
   spike   shell-cache [--hover-frames 300] [--pan-frames 600] [--warmup 60] [--size 1440x900] [--json FILE]
   spike   sim-scope [--hz 30|60] [--frames 600] [--warmup 600] [--size 1536x864] [--json FILE]
 
-Sheets: empty, t01, placeholder, 100, 1k, 10k, dense, text.
+Sheets: empty, t01, placeholder, 100, 1k, 10k, embedded-10k, dense, text.
 Headless runs report deterministic costs for real sheets (requires --features headless).
 Every command exits by itself. Exit codes: 0 ok; 1 compare found a regression or a missing
 metric; 2 usage or input error, including reports that cannot be compared or a --metrics
