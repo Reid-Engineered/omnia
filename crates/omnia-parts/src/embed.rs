@@ -2454,7 +2454,12 @@ spice = \".model DTEST D(IS=1e-14)\"\n"
     #[test]
     fn s1_1_pulse_sources_refuse_zero_period() {
         let catalog = Catalog::builtin();
-        for (source_id, designator) in [("omnia:vsource-pulse", "V1"), ("omnia:isource-dc", "I1")] {
+        for (source_id, designator) in [
+            ("omnia:vsource-pulse", "V1"),
+            ("omnia:isource-dc", "I1"),
+            ("omnia:vsource-ac", "V2"),
+            ("omnia:vsource-dc", "V3"),
+        ] {
             let mut doc = Doc::new();
             let pid = single_part_id(
                 &doc.apply(
