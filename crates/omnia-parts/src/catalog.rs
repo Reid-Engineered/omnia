@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use omnia_doc::{
     EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64, ParamKind,
@@ -346,7 +346,9 @@ struct MountedEntry {
     symbol_name: Arc<str>,
     source: Arc<LibrarySource>,
     part_path: String,
+    part: PartToml,
     declared_hash: Option<ContentHash>,
+    resolve_lock: Mutex<()>,
     state: RwLock<ResolveState>,
 }
 
@@ -372,29 +374,56 @@ impl MountedEntry {
         }
     }
 
-    fn resolve(&self) -> Result<Arc<PartDef>, LibraryError> {
-        {
-            let guard = self.state.read().unwrap_or_else(|err| err.into_inner());
-            match &*guard {
-                ResolveState::Verified(def) => return Ok(Arc::clone(def)),
-                ResolveState::HashMismatch { declared, computed } => {
-                    return Err(LibraryError::HashMismatch {
-                        source_id: self.source_id.to_string(),
-                        declared: *declared,
-                        computed: *computed,
-                    });
-                }
-                ResolveState::Unverified => {}
+    fn read_terminal(&self) -> Option<Result<Arc<PartDef>, LibraryError>> {
+        let guard = self.state.read().unwrap_or_else(|err| err.into_inner());
+        match &*guard {
+            ResolveState::Verified(def) => Some(Ok(Arc::clone(def))),
+            ResolveState::HashMismatch { declared, computed } => {
+                Some(Err(LibraryError::HashMismatch {
+                    source_id: self.source_id.to_string(),
+                    declared: *declared,
+                    computed: *computed,
+                }))
             }
+            ResolveState::Unverified => None,
+        }
+    }
+
+    fn resolve(&self) -> Result<Arc<PartDef>, LibraryError> {
+        if let Some(terminal) = self.read_terminal() {
+            return terminal;
+        }
+        // Serialize first resolution per entry so concurrent callers cannot race on a mutable
+        // directory model or overwrite a terminal Verified / HashMismatch state (PD9).
+        let _flight = self
+            .resolve_lock
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(terminal) = self.read_terminal() {
+            return terminal;
         }
 
-        let resolved = self.source.resolve_part(&self.part_path)?;
+        let resolved = self
+            .source
+            .resolve_parsed_part(&self.part_path, self.part.clone())?;
         let def = Arc::new(build_part_def(&resolved, Arc::clone(&self.source_id))?);
+
+        let mut guard = self.state.write().unwrap_or_else(|err| err.into_inner());
+        match &*guard {
+            ResolveState::Verified(existing) => return Ok(Arc::clone(existing)),
+            ResolveState::HashMismatch { declared, computed } => {
+                return Err(LibraryError::HashMismatch {
+                    source_id: self.source_id.to_string(),
+                    declared: *declared,
+                    computed: *computed,
+                });
+            }
+            ResolveState::Unverified => {}
+        }
 
         if let Some(declared) = self.declared_hash
             && declared != resolved.content_hash
         {
-            let mut guard = self.state.write().unwrap_or_else(|err| err.into_inner());
             *guard = ResolveState::HashMismatch {
                 declared,
                 computed: resolved.content_hash,
@@ -406,10 +435,6 @@ impl MountedEntry {
             });
         }
 
-        let mut guard = self.state.write().unwrap_or_else(|err| err.into_inner());
-        if let ResolveState::Verified(existing) = &*guard {
-            return Ok(Arc::clone(existing));
-        }
         *guard = ResolveState::Verified(Arc::clone(&def));
         Ok(def)
     }
@@ -469,7 +494,7 @@ impl Catalog {
         }
         let def = Arc::new(build_part_def(&resolved, Arc::clone(&source_id))?);
         let entry = build_mounted_entry(
-            &resolved.part,
+            resolved.part,
             source_id.clone(),
             Some(def.embedded.symbol),
             source,
@@ -518,7 +543,7 @@ impl Catalog {
                 .and_then(|hex| ContentHash::from_hex(hex));
             let symbol = symbols.by_name(&part.symbol.builtin);
             let entry = build_mounted_entry(
-                &part,
+                part,
                 Arc::clone(&source_id),
                 symbol,
                 Arc::clone(&source),
@@ -697,7 +722,7 @@ impl Catalog {
 }
 
 fn build_mounted_entry(
-    part: &PartToml,
+    part: PartToml,
     source_id: Arc<str>,
     symbol: Option<SymbolId>,
     source: Arc<LibrarySource>,
@@ -716,7 +741,9 @@ fn build_mounted_entry(
         symbol_name: Arc::from(part.symbol.builtin.as_str()),
         source,
         part_path,
+        part,
         declared_hash,
+        resolve_lock: Mutex::new(()),
         state: RwLock::new(state),
     }
 }
@@ -731,16 +758,16 @@ struct SearchCandidate<'a> {
     symbol: Option<SymbolId>,
 }
 
-struct CompiledQuery<'a> {
+struct CompiledQuery {
     symbol: Option<SymbolId>,
-    category: Option<&'a str>,
-    tags: Vec<&'a str>,
+    category: Option<String>,
+    tags: Vec<String>,
     full_text: Option<String>,
     terms: Vec<String>,
 }
 
-impl<'a> CompiledQuery<'a> {
-    fn new(query: &'a PartQuery) -> Self {
+impl CompiledQuery {
+    fn new(query: &PartQuery) -> Self {
         let full_text = query
             .text
             .as_deref()
@@ -757,13 +784,15 @@ impl<'a> CompiledQuery<'a> {
                 .category
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty()),
+                .filter(|s| !s.is_empty())
+                .map(str::to_lowercase),
             tags: query
                 .tags
                 .iter()
                 .map(String::as_str)
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
+                .map(str::to_lowercase)
                 .collect(),
             full_text,
             terms,
@@ -771,24 +800,32 @@ impl<'a> CompiledQuery<'a> {
     }
 }
 
-fn match_metadata(candidate: &SearchCandidate<'_>, query: &CompiledQuery<'_>) -> Option<u8> {
+fn match_metadata(candidate: &SearchCandidate<'_>, query: &CompiledQuery) -> Option<u8> {
     if let Some(wanted_sym) = query.symbol
         && candidate.symbol != Some(wanted_sym)
     {
         return None;
     }
-    if let Some(wanted_cat) = query.category
-        && !candidate.category.eq_ignore_ascii_case(wanted_cat)
+    let cat_l = if query.category.is_some() || query.full_text.is_some() {
+        Some(candidate.category.to_lowercase())
+    } else {
+        None
+    };
+    if let Some(wanted_cat) = query.category.as_deref()
+        && cat_l.as_deref() != Some(wanted_cat)
     {
         return None;
     }
-    for wanted_tag in &query.tags {
-        if !candidate
-            .tags
-            .iter()
-            .any(|tag| tag.eq_ignore_ascii_case(wanted_tag))
-        {
-            return None;
+    let tags_l: Option<Vec<String>> = if !query.tags.is_empty() || query.full_text.is_some() {
+        Some(candidate.tags.iter().map(|t| t.to_lowercase()).collect())
+    } else {
+        None
+    };
+    if let Some(ref tags_l) = tags_l {
+        for wanted_tag in &query.tags {
+            if !tags_l.iter().any(|tag| tag == wanted_tag) {
+                return None;
+            }
         }
     }
 
@@ -799,9 +836,9 @@ fn match_metadata(candidate: &SearchCandidate<'_>, query: &CompiledQuery<'_>) ->
     let source_l = candidate.source_id.to_lowercase();
     let id_l = candidate.id.to_lowercase();
     let name_l = candidate.name.to_lowercase();
-    let cat_l = candidate.category.to_lowercase();
+    let cat_l = cat_l.as_deref().unwrap_or("");
     let desc_l = candidate.description.to_lowercase();
-    let tags_l: Vec<String> = candidate.tags.iter().map(|t| t.to_lowercase()).collect();
+    let tags_l = tags_l.as_deref().unwrap_or(&[]);
 
     for term in &query.terms {
         let matched = source_l.contains(term.as_str())
@@ -1993,6 +2030,217 @@ pins = ["1", "2"]
                 canon.resolve("pack-a/amp-shared").unwrap().content_hash,
                 shuf.resolve("pack-b/amp-shared").unwrap().content_hash
             );
+        }
+    }
+
+    #[test]
+    fn mounted_dir_same_size_toml_edit_does_not_stale_metadata_on_resolve() {
+        let scratch = Scratch::new();
+        let original_toml = custom_opamp_toml("amp-snap", "Snap Amp", "models/amp.lib");
+        // Same byte length as `original_toml`: replaces `amp-snap` -> `amp-edit` and
+        // `Snap Amp` -> `Edit Amp` and `Op-Amps` -> `Changed`.
+        let edited_toml = original_toml
+            .replace("id = \"amp-snap\"", "id = \"amp-edit\"")
+            .replace("name = \"Snap Amp\"", "name = \"Edit Amp\"")
+            .replace("category = \"Op-Amps\"", "category = \"Changed\"");
+        assert_eq!(
+            original_toml.len(),
+            edited_toml.len(),
+            "test fixture must perform an exact same-size edit"
+        );
+
+        let dir = scratch.populate(
+            "snap-pack",
+            [
+                (
+                    "manifest.toml",
+                    b"schema = 1\nid = \"snap\"\nname = \"Snap Pack\"\nversion = \"1.0.0\"\n"
+                        as &[u8],
+                ),
+                ("parts/opamps/amp-snap.toml", original_toml.as_bytes()),
+                ("models/amp.lib", CUSTOM_AMP_MODEL.as_bytes()),
+            ],
+        );
+
+        let mut catalog = Catalog::builtin();
+        catalog.mount_dir(&dir).unwrap();
+
+        // Overwrite the indexed TOML on disk with an exact same-size edit before first resolve.
+        fs::write(
+            dir.join("parts/opamps/amp-snap.toml"),
+            edited_toml.as_bytes(),
+        )
+        .unwrap();
+
+        let summary = catalog
+            .search(&PartQuery {
+                text: Some("snap/amp-snap".to_owned()),
+                ..PartQuery::default()
+            })
+            .into_iter()
+            .next()
+            .expect("indexed entry visible in search");
+        assert_eq!(&*summary.name, "Snap Amp");
+        assert_eq!(&*summary.category, "Op-Amps");
+
+        let resolved = catalog.resolve("snap/amp-snap").unwrap();
+        assert_eq!(&*resolved.source_id, "snap/amp-snap");
+        assert_eq!(&*resolved.embedded.name, "Snap Amp");
+        assert_eq!(&*resolved.embedded.category, "Op-Amps");
+
+        // Confirm the resolved hash matches the mount-time snapshot, not the mutated disk file.
+        let expected_dir = scratch.populate(
+            "snap-expected",
+            [
+                ("part.toml", original_toml.as_bytes()),
+                ("models/amp.lib", CUSTOM_AMP_MODEL.as_bytes()),
+            ],
+        );
+        let expected_hash = LibrarySource::open(&expected_dir)
+            .unwrap()
+            .resolve_part("part.toml")
+            .unwrap()
+            .content_hash;
+        assert_eq!(resolved.content_hash, expected_hash);
+    }
+
+    #[test]
+    fn concurrent_first_resolve_serializes_and_preserves_terminal_state() {
+        use std::sync::Barrier;
+
+        let scratch = Scratch::new();
+        let amp_ok = custom_opamp_toml("amp-ok", "Amp OK", "models/amp-ok.lib");
+        let amp_bad = custom_opamp_toml("amp-bad", "Amp Bad", "models/amp-bad.lib");
+
+        // Compute the true hash for the clean model, and prepare a same-size tampered model.
+        let tampered_model = CUSTOM_AMP_MODEL.replace("100000", "200000");
+        assert_eq!(CUSTOM_AMP_MODEL.len(), tampered_model.len());
+
+        let probe = scratch.populate(
+            "conc-probe",
+            [
+                ("part.toml", amp_ok.as_bytes()),
+                ("models/amp-ok.lib", CUSTOM_AMP_MODEL.as_bytes()),
+            ],
+        );
+        let clean_hash = LibrarySource::open(&probe)
+            .unwrap()
+            .resolve_part("part.toml")
+            .unwrap()
+            .content_hash;
+
+        // Pack declares `clean_hash` for both `amp-ok` (which starts with the clean model) and
+        // `amp-bad` (which starts with the tampered model, so first resolve must hit HashMismatch).
+        let manifest = format!(
+            "schema = 1\nid = \"conc\"\nname = \"Concurrent\"\nversion = \"1.0.0\"\n\n[hashes]\namp-ok = \"{clean_hash}\"\namp-bad = \"{clean_hash}\"\n"
+        );
+        let dir = scratch.populate(
+            "conc-pack",
+            [
+                ("manifest.toml", manifest.as_bytes()),
+                ("parts/opamps/amp-ok.toml", amp_ok.as_bytes()),
+                ("parts/opamps/amp-bad.toml", amp_bad.as_bytes()),
+                ("models/amp-ok.lib", CUSTOM_AMP_MODEL.as_bytes()),
+                ("models/amp-bad.lib", tampered_model.as_bytes()),
+            ],
+        );
+
+        let mut catalog = Catalog::builtin();
+        catalog.mount_dir(&dir).unwrap();
+        let catalog = Arc::new(catalog);
+
+        // Concurrent first resolve of valid entry: all threads receive the exact same Arc<PartDef>.
+        let threads = 8usize;
+        let barrier = Arc::new(Barrier::new(threads));
+        let results: Vec<Arc<PartDef>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let cat = Arc::clone(&catalog);
+                    let bar = Arc::clone(&barrier);
+                    scope.spawn(move || {
+                        bar.wait();
+                        cat.resolve("conc/amp-ok").expect("valid entry resolves")
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for def in &results[1..] {
+            assert!(Arc::ptr_eq(&results[0], def));
+        }
+
+        // Tampering with the disk model after Verified must not replace the terminal Verified state.
+        fs::write(dir.join("models/amp-ok.lib"), tampered_model.as_bytes()).unwrap();
+        let after_tamper = catalog.resolve("conc/amp-ok").unwrap();
+        assert!(Arc::ptr_eq(&results[0], &after_tamper));
+
+        // Concurrent first resolve of mismatched entry: all threads receive HashMismatch.
+        let bad_barrier = Arc::new(Barrier::new(threads));
+        let bad_hashes: Vec<(ContentHash, ContentHash)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let cat = Arc::clone(&catalog);
+                    let bar = Arc::clone(&bad_barrier);
+                    scope.spawn(move || {
+                        bar.wait();
+                        match cat.resolve("conc/amp-bad") {
+                            Err(LibraryError::HashMismatch {
+                                declared, computed, ..
+                            }) => (declared, computed),
+                            other => panic!("expected HashMismatch, got {other:?}"),
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for pair in &bad_hashes {
+            assert_eq!(*pair, bad_hashes[0]);
+            assert_eq!(pair.0, clean_hash);
+            assert_ne!(pair.0, pair.1);
+        }
+
+        // Repairing the disk model after HashMismatch must never make a refused PD9 entry usable.
+        fs::write(dir.join("models/amp-bad.lib"), CUSTOM_AMP_MODEL.as_bytes()).unwrap();
+        assert!(matches!(
+            catalog.resolve("conc/amp-bad"),
+            Err(LibraryError::HashMismatch { declared, computed, .. })
+                if declared == bad_hashes[0].0 && computed == bad_hashes[0].1
+        ));
+    }
+
+    #[test]
+    fn search_category_and_tag_filters_fold_unicode_case() {
+        let scratch = Scratch::new();
+        let unicode_part = resistor_toml("res-uni", "Résistance Ω", "\"Ωmega\", \"Précision\"")
+            .replace("category = \"Passives\"", "category = \"Électronique\"");
+        let dir = scratch.populate(
+            "uni-pack",
+            [
+                (
+                    "manifest.toml",
+                    b"schema = 1\nid = \"uni\"\nname = \"Unicode\"\nversion = \"1.0.0\"\n"
+                        as &[u8],
+                ),
+                ("parts/passives/res-uni.toml", unicode_part.as_bytes()),
+            ],
+        );
+
+        let mut catalog = Catalog::builtin();
+        catalog.mount_dir(&dir).unwrap();
+
+        for (category, tag) in [
+            ("électronique", "ωmega"),
+            ("ÉLECTRONIQUE", "ΩMEGA"),
+            ("Électronique", "précision"),
+        ] {
+            let hits = catalog.search(&PartQuery {
+                category: Some(category.to_owned()),
+                tags: vec![tag.to_owned()],
+                ..PartQuery::default()
+            });
+            assert_eq!(hits.len(), 1, "category={category:?} tag={tag:?}");
+            assert_eq!(&*hits[0].source_id, "uni/res-uni");
         }
     }
 }
