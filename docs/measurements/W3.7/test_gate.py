@@ -540,16 +540,21 @@ class GateTest(unittest.TestCase):
                 text=True,
             )
             combined = proc.stdout + proc.stderr
-            self.assertIn(
-                proc.returncode,
-                (0, 1),
-                f"owner-run.sh --remote --check failed to execute preflight (rc={proc.returncode}): {combined}",
-            )
-            if proc.returncode == 1:
+            if proc.returncode == 0:
                 self.assertIn(
-                    "not ",
-                    combined.lower(),
-                    f"unexpected preflight failure output: {combined}",
+                    "owner-run: ready",
+                    proc.stdout,
+                    f"exit 0 without ready marker: {combined}",
+                )
+            elif proc.returncode == 2:
+                self.assertIn(
+                    "owner-run: not ready",
+                    proc.stderr,
+                    f"exit 2 without preflight not-ready marker: {combined}",
+                )
+            else:
+                self.fail(
+                    f"owner-run.sh --remote --check exited {proc.returncode} (expected 0 or 2): {combined}"
                 )
             self.assertTrue(
                 passfile.exists(),

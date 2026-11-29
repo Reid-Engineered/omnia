@@ -253,7 +253,9 @@ baloo_idle() {
 
 busy_processes() {
     python3 -I -c '
-import os
+import os, sys
+if not os.path.isdir("/proc"):
+    sys.exit(0)
 names = {"t3code", "t3-code", "claude", "claude-code", "codex", "cargo", "rustc"}
 me = os.getpid()
 for pid in sorted((p for p in os.listdir("/proc") if p.isdigit()), key=int):
