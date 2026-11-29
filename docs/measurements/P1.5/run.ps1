@@ -31,6 +31,9 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = (Resolve-Path (Join-Path $here "..\..\..")).Path
 
 function New-RunDirectory([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        throw "Output directory already exists (provide a fresh -OutDir to avoid overwriting completed evidence): $Path"
+    }
     [System.IO.Directory]::CreateDirectory($Path) | Out-Null
     $claim = [System.IO.File]::Open((Join-Path $Path ".claim"), [System.IO.FileMode]::CreateNew)
     $claim.Dispose()
@@ -55,7 +58,7 @@ function Get-Median([double[]]$Values) {
 if (-not $OutDir) {
     $OutDir = Join-Path $here ("results/runs/{0}-{1}" -f $Label, (Get-Date -Format "yyyyMMddTHHmmss"))
 }
-$results = [System.IO.Path]::GetFullPath($OutDir)
+$results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 New-RunDirectory $results
 $rawDir = Join-Path $results "raw"
 $critDir = Join-Path $results "criterion-tmp"
