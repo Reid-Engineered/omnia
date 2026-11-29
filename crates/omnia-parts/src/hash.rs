@@ -249,7 +249,7 @@ fn hash_canonical(mut content: CanonicalContent<'_>) -> ContentHash {
             spice,
         } => {
             out.text("model");
-            out.bytes(&u32::from(spice_prefix.to_ascii_uppercase()).to_le_bytes());
+            out.bytes(&u32::from(*spice_prefix).to_le_bytes());
             out.text(entry);
             out.texts(terminals);
             encode_supply(&mut out, supply.as_ref());
