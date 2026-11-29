@@ -11,21 +11,35 @@
 //! (`Response::to_json`). The `10k` sheet is loaded through the public `open` operation against a
 //! temporary root directory.
 //!
-//! With `--bench`, each selected case records `OBSERVATIONS` individual `Instant` samples (nearest-
-//! rank p50/p99, no warm-up discarded from the timed loop after setup verification) and then runs
-//! Criterion. Environment variables:
-//! - `OMNIA_AGENT_CASE`: select one frozen case (`inspect_summary_10k` or `preview_move_100_10k`).
-//! - `OMNIA_AGENT_CSV`: write per-observation CSV rows for the selected case (requires
-//!   `OMNIA_AGENT_CASE`).
+//! Two build modes keep latency uninstrumented while probing exact peak extra heap memory against
+//! the identical frozen workload:
+//! - **Default (latency mode):** no counting `#[global_allocator]` (uses the standard allocator).
+//!   With `--bench` (and not `--test`), each selected case records `OBSERVATIONS` individual
+//!   `Instant` samples (nearest-rank p50/p99) and then runs Criterion.
+//!   - `OMNIA_AGENT_CASE`: select one frozen case (`inspect_summary_10k` or `preview_move_100_10k`).
+//!   - `OMNIA_AGENT_CSV`: write per-observation latency CSV rows (requires `OMNIA_AGENT_CASE`).
+//! - **`--features agent-mem-probe` (memory-probe mode):** installs a resettable peak-tracking
+//!   `GlobalAlloc` (`AgentPeakAlloc`) and runs only the steady-state memory probe (no latency
+//!   timing loop or Criterion), printing `memory <case>: ...` and optionally writing a 1-row CSV
+//!   to `OMNIA_AGENT_MEM_CSV` (requires `OMNIA_AGENT_CASE`).
 
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
     fs::{self, File},
-    hint::black_box,
     io::{BufWriter, Write},
     path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(feature = "agent-mem-probe")]
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(not(feature = "agent-mem-probe"))]
+use std::{
+    hint::black_box,
+    time::{Duration, Instant},
 };
 
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -36,82 +50,124 @@ use omnia_agent::{
 use omnia_bench::generate::{StressSheet, generate};
 use omnia_doc::{GRID_NM, ItemId, PartId, Pt};
 
-/// Bench-local global allocator delegating to [`System`] while tracking live heap bytes, a
-/// resettable peak high-water mark, and allocation counts so `AB2` reports exact per-call peak
-/// extra heap memory uncontaminated by setup.
-struct AgentPeakAlloc;
+#[cfg(feature = "agent-mem-probe")]
+mod mem_probe {
+    use super::*;
 
-static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
-static PEAK_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
-static TOTAL_ALLOCS: AtomicU64 = AtomicU64::new(0);
+    /// Bench-local global allocator delegating to [`System`] while tracking live heap bytes, a
+    /// resettable peak high-water mark, and allocation counts. Compiled only under
+    /// `--features agent-mem-probe` so timed latency runs stay completely uninstrumented.
+    pub struct AgentPeakAlloc;
 
-#[inline]
-fn grow_live(by: usize) {
-    let live = LIVE_BYTES.fetch_add(by, Relaxed) + by;
-    PEAK_LIVE_BYTES.fetch_max(live, Relaxed);
-}
+    static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static PEAK_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static TOTAL_ALLOCS: AtomicU64 = AtomicU64::new(0);
 
-// SAFETY: forwards every call to `System` with identical arguments; counters are lock-free atomics.
-unsafe impl GlobalAlloc for AgentPeakAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: forwarded contract.
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            TOTAL_ALLOCS.fetch_add(1, Relaxed);
-            grow_live(layout.size());
-        }
-        ptr
+    #[inline]
+    fn grow_live(by: usize) {
+        let live = LIVE_BYTES.fetch_add(by, Relaxed) + by;
+        PEAK_LIVE_BYTES.fetch_max(live, Relaxed);
     }
 
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: forwarded contract.
-        let ptr = unsafe { System.alloc_zeroed(layout) };
-        if !ptr.is_null() {
-            TOTAL_ALLOCS.fetch_add(1, Relaxed);
-            grow_live(layout.size());
-        }
-        ptr
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded contract.
-        unsafe { System.dealloc(ptr, layout) };
-        LIVE_BYTES.fetch_sub(layout.size(), Relaxed);
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: forwarded contract.
-        let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
-        if !new_ptr.is_null() {
-            TOTAL_ALLOCS.fetch_add(1, Relaxed);
-            if new_size >= layout.size() {
-                grow_live(new_size - layout.size());
-            } else {
-                LIVE_BYTES.fetch_sub(layout.size() - new_size, Relaxed);
+    // SAFETY: forwards every call to `System` with identical arguments; counters are lock-free atomics.
+    unsafe impl GlobalAlloc for AgentPeakAlloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: forwarded contract.
+            let ptr = unsafe { System.alloc(layout) };
+            if !ptr.is_null() {
+                TOTAL_ALLOCS.fetch_add(1, Relaxed);
+                grow_live(layout.size());
             }
+            ptr
         }
-        new_ptr
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: forwarded contract.
+            let ptr = unsafe { System.alloc_zeroed(layout) };
+            if !ptr.is_null() {
+                TOTAL_ALLOCS.fetch_add(1, Relaxed);
+                grow_live(layout.size());
+            }
+            ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: forwarded contract.
+            unsafe { System.dealloc(ptr, layout) };
+            LIVE_BYTES.fetch_sub(layout.size(), Relaxed);
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: forwarded contract.
+            let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+            if !new_ptr.is_null() {
+                TOTAL_ALLOCS.fetch_add(1, Relaxed);
+                if new_size >= layout.size() {
+                    grow_live(new_size - layout.size());
+                } else {
+                    LIVE_BYTES.fetch_sub(layout.size() - new_size, Relaxed);
+                }
+            }
+            new_ptr
+        }
     }
-}
 
-#[global_allocator]
-static GLOBAL: AgentPeakAlloc = AgentPeakAlloc;
+    #[global_allocator]
+    static GLOBAL: AgentPeakAlloc = AgentPeakAlloc;
 
-fn reset_peak_to_live() -> (usize, u64) {
-    let live = LIVE_BYTES.load(Relaxed);
-    PEAK_LIVE_BYTES.store(live, Relaxed);
-    (live, TOTAL_ALLOCS.load(Relaxed))
-}
+    pub fn reset_peak_to_live() -> (usize, u64) {
+        let live = LIVE_BYTES.load(Relaxed);
+        PEAK_LIVE_BYTES.store(live, Relaxed);
+        (live, TOTAL_ALLOCS.load(Relaxed))
+    }
 
-fn peak_snapshot() -> (usize, usize, u64) {
-    (
-        LIVE_BYTES.load(Relaxed),
-        PEAK_LIVE_BYTES.load(Relaxed),
-        TOTAL_ALLOCS.load(Relaxed),
-    )
+    pub fn peak_snapshot() -> (usize, usize, u64) {
+        (
+            LIVE_BYTES.load(Relaxed),
+            PEAK_LIVE_BYTES.load(Relaxed),
+            TOTAL_ALLOCS.load(Relaxed),
+        )
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct MemoryProbe {
+        pub doc_live_heap_bytes: usize,
+        pub peak_extra_heap_bytes: usize,
+        /// Live heap bytes held by decoded `Request` + returned `Response` + serialized JSON
+        /// string immediately after `Response::to_json()` (after the forked `Doc` has dropped
+        /// inside `preview`).
+        pub call_artifacts_live_heap_bytes: usize,
+        pub call_allocs: u64,
+        pub request_json_bytes: usize,
+        pub response_json_bytes: usize,
+    }
+
+    pub fn write_mem_csv(path: &str, case_name: &str, probe: MemoryProbe) {
+        let file =
+            File::create(path).unwrap_or_else(|e| panic!("failed to create CSV {path}: {e}"));
+        let mut w = BufWriter::new(file);
+        writeln!(
+            w,
+            "case,doc_live_heap_bytes,peak_extra_heap_bytes,call_artifacts_live_heap_bytes,call_allocs,request_json_bytes,response_json_bytes"
+        )
+        .expect("write memory CSV header");
+        writeln!(
+            w,
+            "{case_name},{},{},{},{},{},{}",
+            probe.doc_live_heap_bytes,
+            probe.peak_extra_heap_bytes,
+            probe.call_artifacts_live_heap_bytes,
+            probe.call_allocs,
+            probe.request_json_bytes,
+            probe.response_json_bytes
+        )
+        .expect("write memory CSV row");
+        w.flush().expect("flush memory CSV");
+    }
 }
 
 const SEED: u64 = 42;
+#[cfg(not(feature = "agent-mem-probe"))]
 const OBSERVATIONS: usize = 100;
 const MOVE_PART_COUNT: u32 = 100;
 
@@ -140,16 +196,6 @@ const CASES: [Case; 2] = [
     },
 ];
 
-#[derive(Clone, Copy)]
-struct MemoryProbe {
-    doc_live_heap_bytes: usize,
-    peak_extra_heap_bytes: usize,
-    response_live_heap_bytes: usize,
-    call_allocs: u64,
-    request_json_bytes: usize,
-    response_json_bytes: usize,
-}
-
 struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
@@ -174,31 +220,25 @@ impl Drop for TempDirGuard {
     }
 }
 
+#[cfg(not(feature = "agent-mem-probe"))]
 fn nearest_rank(sorted: &[u64], pct: usize) -> u64 {
     let idx = (sorted.len() * pct).div_ceil(100).saturating_sub(1);
     sorted[idx]
 }
 
-fn write_csv(path: &str, probe: MemoryProbe, samples_ns: &[u64]) {
+#[cfg(not(feature = "agent-mem-probe"))]
+fn write_latency_csv(
+    path: &str,
+    request_json_bytes: usize,
+    response_json_bytes: usize,
+    samples_ns: &[u64],
+) {
     let file = File::create(path).unwrap_or_else(|e| panic!("failed to create CSV {path}: {e}"));
     let mut w = BufWriter::new(file);
-    writeln!(
-        w,
-        "sample,ns,doc_live_heap_bytes,peak_extra_heap_bytes,response_live_heap_bytes,call_allocs,request_json_bytes,response_json_bytes"
-    )
-    .expect("write CSV header");
+    writeln!(w, "sample,ns,request_json_bytes,response_json_bytes").expect("write CSV header");
     for (idx, &ns) in samples_ns.iter().enumerate() {
-        writeln!(
-            w,
-            "{idx},{ns},{},{},{},{},{},{}",
-            probe.doc_live_heap_bytes,
-            probe.peak_extra_heap_bytes,
-            probe.response_live_heap_bytes,
-            probe.call_allocs,
-            probe.request_json_bytes,
-            probe.response_json_bytes
-        )
-        .expect("write CSV row");
+        writeln!(w, "{idx},{ns},{request_json_bytes},{response_json_bytes}")
+            .expect("write CSV row");
     }
     w.flush().expect("flush CSV");
 }
@@ -319,15 +359,32 @@ fn verify_response(
     }
 }
 
-fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
-    let (mut service, session, doc_id, revision) = setup_service_with_10k(case.name);
-    let req_bytes = build_request_bytes(case.kind, doc_id, revision);
-
-    // One unmeasured verification call warms any one-time static schema caches before probing
-    // steady-state memory and verifies exact AINV3 / result invariants.
-    let warmup_req = Request::from_slice(&req_bytes).expect("decode benchmark request");
+fn verify_warmup(
+    case: &Case,
+    service: &mut AgentService,
+    session: omnia_agent::SessionId,
+    doc_id: DocId,
+    revision: u64,
+    req_bytes: &[u8],
+) -> usize {
+    // One unmeasured verification call warms any one-time static schema caches and verifies
+    // exact AINV3 / result invariants before measuring.
+    let warmup_req = Request::from_slice(req_bytes).expect("decode benchmark request");
     let warmup_resp = service.handle(session, &warmup_req);
     verify_response(case.kind, &warmup_resp, doc_id, revision);
+    if let Ok(Output::Preview(preview)) = warmup_resp.outcome() {
+        println!(
+            "detail {}: change_added={} change_removed={} nets_changed={} diff_added={} diff_removed={} diff_modified={} diff_truncated={}",
+            case.name,
+            preview.change.added.len(),
+            preview.change.removed.len(),
+            preview.change.nets_changed,
+            preview.diff.added.len(),
+            preview.diff.removed.len(),
+            preview.diff.modified.len(),
+            preview.diff.truncated,
+        );
+    }
     let warmup_json = warmup_resp.to_json();
     let expected_json_len = warmup_json.len();
     drop(warmup_json);
@@ -341,36 +398,32 @@ fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
         revision,
         "AINV3: document revision unchanged after warm-up"
     );
+    expected_json_len
+}
+
+#[cfg(feature = "agent-mem-probe")]
+fn run_case(_c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
+    let (mut service, session, doc_id, revision) = setup_service_with_10k(case.name);
+    let req_bytes = build_request_bytes(case.kind, doc_id, revision);
+    let expected_json_len =
+        verify_warmup(case, &mut service, session, doc_id, revision, &req_bytes);
 
     // Steady-state memory probe for one full call (decode -> handle -> encode).
-    let (live_before, allocs_before) = reset_peak_to_live();
+    let (live_before, allocs_before) = mem_probe::reset_peak_to_live();
     let probe_req = Request::from_slice(&req_bytes).expect("decode benchmark request");
     let probe_resp = service.handle(session, &probe_req);
     let probe_json = probe_resp.to_json();
-    let (live_with_resp, peak_during, allocs_after) = peak_snapshot();
+    let (live_with_artifacts, peak_during, allocs_after) = mem_probe::peak_snapshot();
     assert_eq!(probe_json.len(), expected_json_len);
     verify_response(case.kind, &probe_resp, doc_id, revision);
-    if let Ok(Output::Preview(preview)) = probe_resp.outcome() {
-        println!(
-            "detail {}: change_added={} change_removed={} nets_changed={} diff_added={} diff_removed={} diff_modified={} diff_truncated={}",
-            case.name,
-            preview.change.added.len(),
-            preview.change.removed.len(),
-            preview.change.nets_changed,
-            preview.diff.added.len(),
-            preview.diff.removed.len(),
-            preview.diff.modified.len(),
-            preview.diff.truncated,
-        );
-    }
     drop(probe_json);
     drop(probe_resp);
     drop(probe_req);
 
-    let probe = MemoryProbe {
+    let probe = mem_probe::MemoryProbe {
         doc_live_heap_bytes: live_before,
         peak_extra_heap_bytes: peak_during.saturating_sub(live_before),
-        response_live_heap_bytes: live_with_resp.saturating_sub(live_before),
+        call_artifacts_live_heap_bytes: live_with_artifacts.saturating_sub(live_before),
         call_allocs: allocs_after.saturating_sub(allocs_before),
         request_json_bytes: req_bytes.len(),
         response_json_bytes: expected_json_len,
@@ -378,16 +431,35 @@ fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
     let (parts, wires) = StressSheet::Parts10k.counts();
     println!(
         "memory {}: budget={} sheet=10k parts={parts} wires={wires} revision={revision} \
-         doc_live_heap_bytes={} peak_extra_heap_bytes={} response_live_heap_bytes={} \
+         doc_live_heap_bytes={} peak_extra_heap_bytes={} call_artifacts_live_heap_bytes={} \
          call_allocs={} request_json_bytes={} response_json_bytes={}",
         case.name,
         case.budget_id,
         probe.doc_live_heap_bytes,
         probe.peak_extra_heap_bytes,
-        probe.response_live_heap_bytes,
+        probe.call_artifacts_live_heap_bytes,
         probe.call_allocs,
         probe.request_json_bytes,
         probe.response_json_bytes,
+    );
+    if let Some(path) = csv_path {
+        mem_probe::write_mem_csv(path, case.name, probe);
+    }
+}
+
+#[cfg(not(feature = "agent-mem-probe"))]
+fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
+    let (mut service, session, doc_id, revision) = setup_service_with_10k(case.name);
+    let req_bytes = build_request_bytes(case.kind, doc_id, revision);
+    let expected_json_len =
+        verify_warmup(case, &mut service, session, doc_id, revision, &req_bytes);
+    let (parts, wires) = StressSheet::Parts10k.counts();
+    println!(
+        "wire {}: budget={} sheet=10k parts={parts} wires={wires} revision={revision} \
+         request_json_bytes={} response_json_bytes={expected_json_len}",
+        case.name,
+        case.budget_id,
+        req_bytes.len(),
     );
 
     let obs_count =
@@ -412,7 +484,7 @@ fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
     }
 
     if let Some(path) = csv_path {
-        write_csv(path, probe, &samples_ns);
+        write_latency_csv(path, req_bytes.len(), expected_json_len, &samples_ns);
     }
 
     let sum_ns: u128 = samples_ns.iter().map(|&ns| u128::from(ns)).sum();
@@ -449,9 +521,13 @@ fn run_case(c: &mut Criterion, case: &Case, csv_path: Option<&str>) {
 
 fn bench(c: &mut Criterion) {
     let selected = std::env::var("OMNIA_AGENT_CASE").ok();
-    let csv_path = std::env::var("OMNIA_AGENT_CSV").ok();
+    #[cfg(feature = "agent-mem-probe")]
+    let csv_env_name = "OMNIA_AGENT_MEM_CSV";
+    #[cfg(not(feature = "agent-mem-probe"))]
+    let csv_env_name = "OMNIA_AGENT_CSV";
+    let csv_path = std::env::var(csv_env_name).ok();
     if csv_path.is_some() && selected.is_none() {
-        panic!("OMNIA_AGENT_CSV requires OMNIA_AGENT_CASE to select one case");
+        panic!("{csv_env_name} requires OMNIA_AGENT_CASE to select one case");
     }
 
     match selected.as_deref() {
@@ -470,6 +546,7 @@ fn bench(c: &mut Criterion) {
     }
 }
 
+#[cfg(not(feature = "agent-mem-probe"))]
 criterion_group! {
     name = benches;
     config = Criterion::default()
@@ -478,4 +555,12 @@ criterion_group! {
         .measurement_time(Duration::from_secs(4));
     targets = bench
 }
+
+#[cfg(feature = "agent-mem-probe")]
+criterion_group! {
+    name = benches;
+    config = Criterion::default();
+    targets = bench
+}
+
 criterion_main!(benches);

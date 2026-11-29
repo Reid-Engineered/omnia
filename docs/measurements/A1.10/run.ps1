@@ -1,27 +1,41 @@
 # A1.10: Milestone A1 agent gate benchmarks (AB1, AB2) on a Windows development machine.
 # Non-reference diagnostic campaign: certifies nothing (AGENTS.md hard rule 3).
 # Follows canvas-plan.md section 2.1 schedule: 10 interleaved rotating passes over the frozen
-# case list (inspect_summary_10k, preview_move_100_10k), condition snapshots before and after
-# each invocation, planned order written before timing, partial evidence retained on abort.
+# case list (inspect_summary_10k, preview_move_100_10k) using the uninstrumented latency binary
+# (standard allocator), followed by a separate `agent-mem-probe` binary run for allocator-tracked
+# peak extra heap bytes against the identical workload.
 # Usage: pwsh -File docs/measurements/A1.10/run.ps1 -OutputDirectory docs/measurements/A1.10/windows
 param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if (-not $OutputDirectory) { throw 'Specify a fresh output directory (e.g. docs/measurements/A1.10/windows).' }
-if (Test-Path -LiteralPath $OutputDirectory) { throw "Output directory already exists: $OutputDirectory" }
+
+# Resolve relative paths against the caller's working directory before switching to repo root.
+$resolvedOutput = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $resolvedOutput) { throw "Output directory already exists: $resolvedOutput" }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $complete = $false
 $statusPath = $null
 
-Push-Location $repoRoot
-try {
-    if (-not $env:CARGO_TARGET_DIR) {
-        $env:CARGO_TARGET_DIR = 'C:\Users\marcu\omnia\target'
+$savedEnv = @{
+    OMNIA_AGENT_CASE    = $env:OMNIA_AGENT_CASE
+    OMNIA_AGENT_CSV     = $env:OMNIA_AGENT_CSV
+    OMNIA_AGENT_MEM_CSV = $env:OMNIA_AGENT_MEM_CSV
+    CRITERION_HOME      = $env:CRITERION_HOME
+}
+
+function Restore-EnvVar([string]$Name, $Value) {
+    if ($null -eq $Value) {
+        Remove-Item "Env:$Name" -ErrorAction SilentlyContinue
+    } else {
+        Set-Item "Env:$Name" -Value $Value
     }
+}
 
-    $buildOutput = & cargo bench -p omnia-bench --bench agent --no-run --locked --message-format=json
-    if ($LASTEXITCODE -ne 0) { throw 'Build failed before timing.' }
-
+function Build-BenchBinary([string[]]$ExtraArgs, [string]$Label) {
+    $args = @('bench', '-p', 'omnia-bench', '--bench', 'agent', '--no-run', '--locked', '--message-format=json') + $ExtraArgs
+    $buildOutput = & cargo @args
+    if ($LASTEXITCODE -ne 0) { throw "Build failed before timing ($Label)." }
     $executables = @()
     foreach ($line in $buildOutput) {
         if ($line -and $line.StartsWith('{')) {
@@ -32,14 +46,21 @@ try {
         }
     }
     if ($executables.Count -ne 1) {
-        throw "Expected 1 agent executable, found $($executables.Count)"
+        throw "Expected 1 agent executable ($Label), found $($executables.Count)"
     }
-    $binary = $executables[0]
+    return $executables[0]
+}
 
-    New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
-    $rawDir = Join-Path $OutputDirectory 'raw'
-    $critDir = Join-Path $OutputDirectory 'criterion'
-    $statusPath = Join-Path $OutputDirectory 'status.txt'
+Push-Location $repoRoot
+try {
+    # Build both frozen binaries from this checkout before creating any output directory.
+    $binary = Build-BenchBinary @() 'uninstrumented latency'
+    $memBinary = Build-BenchBinary @('--features', 'agent-mem-probe') 'agent-mem-probe'
+
+    New-Item -ItemType Directory -Path $resolvedOutput | Out-Null
+    $rawDir = Join-Path $resolvedOutput 'raw'
+    $critDir = Join-Path $resolvedOutput 'criterion'
+    $statusPath = Join-Path $resolvedOutput 'status.txt'
     New-Item -ItemType Directory -Path $rawDir | Out-Null
     New-Item -ItemType Directory -Path $critDir | Out-Null
     'INCOMPLETE' | Set-Content -LiteralPath $statusPath
@@ -66,13 +87,16 @@ try {
     }
 
     $binHashBefore = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+    $memBinHashBefore = (Get-FileHash -LiteralPath $memBinary -Algorithm SHA256).Hash
     $headBefore = (& git rev-parse HEAD).Trim()
     $machineInfo = [ordered]@{
         utc = (Get-Date).ToUniversalTime().ToString('o')
         rustc = (& rustc -Vv | Out-String).Trim()
         cargo = (& cargo -V | Out-String).Trim()
-        binary = $binary
-        binary_sha256 = $binHashBefore
+        latency_binary = $binary
+        latency_binary_sha256 = $binHashBefore
+        mem_probe_binary = $memBinary
+        mem_probe_binary_sha256 = $memBinHashBefore
         git_head = $headBefore
         git_status = @(& git status --short -- . ':!docs/measurements/A1.10/windows*')
         source_hashes = @(
@@ -108,6 +132,7 @@ try {
         "$(Get-Date -Format o) $tag" | Add-Content -LiteralPath $orderPath
         $env:OMNIA_AGENT_CASE = $name
         $env:OMNIA_AGENT_CSV = Join-Path $rawDir "$tag.csv"
+        Remove-Item Env:OMNIA_AGENT_MEM_CSV -ErrorAction SilentlyContinue
         $stdoutPath = Join-Path $rawDir "$tag.stdout.txt"
         $stderrPath = Join-Path $rawDir "$tag.stderr.txt"
         $prevEap = $ErrorActionPreference
@@ -117,30 +142,46 @@ try {
         $ErrorActionPreference = $prevEap
         Save-Conditions (Join-Path $rawDir "$tag.after.json")
         if ($code -ne 0) {
-            throw "Invocation failed ($code): $tag"
+            throw "Latency invocation failed ($code): $tag"
         }
     }
 
-    Remove-Item Env:OMNIA_AGENT_CASE -ErrorAction SilentlyContinue
+    # Separate post-timing allocator-tracked peak heap probe on the exact same frozen cases.
     Remove-Item Env:OMNIA_AGENT_CSV -ErrorAction SilentlyContinue
-    Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
+    foreach ($name in $cases) {
+        $env:OMNIA_AGENT_CASE = $name
+        $env:OMNIA_AGENT_MEM_CSV = Join-Path $rawDir "memory-$name.csv"
+        $stdoutPath = Join-Path $rawDir "memory-$name.stdout.txt"
+        $stderrPath = Join-Path $rawDir "memory-$name.stderr.txt"
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $memBinary --test > $stdoutPath 2> $stderrPath
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($code -ne 0) {
+            throw "Memory probe failed ($code): $name"
+        }
+    }
 
     $binHashAfter = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+    $memBinHashAfter = (Get-FileHash -LiteralPath $memBinary -Algorithm SHA256).Hash
     $headAfter = (& git rev-parse HEAD).Trim()
     [ordered]@{
         utc = (Get-Date).ToUniversalTime().ToString('o')
-        binary_sha256 = $binHashAfter
+        latency_binary_sha256 = $binHashAfter
+        mem_probe_binary_sha256 = $memBinHashAfter
         git_head = $headAfter
         git_status = @(& git status --short -- . ':!docs/measurements/A1.10/windows*')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $rawDir 'preserved.json')
-    if ($binHashBefore -ne $binHashAfter) { throw 'Binary SHA-256 changed during campaign.' }
+    if ($binHashBefore -ne $binHashAfter) { throw 'Latency binary SHA-256 changed during campaign.' }
+    if ($memBinHashBefore -ne $memBinHashAfter) { throw 'Memory-probe binary SHA-256 changed during campaign.' }
     if ($headBefore -ne $headAfter) { throw 'Git HEAD changed during campaign.' }
 
-    $archivePath = Join-Path $OutputDirectory 'raw.tar.gz'
-    & tar -czf $archivePath -C $OutputDirectory raw
+    $archivePath = Join-Path $resolvedOutput 'raw.tar.gz'
+    & tar -czf $archivePath -C $resolvedOutput raw
     if ($LASTEXITCODE -ne 0) { throw 'tar archive failed.' }
 
-    $summaryPath = Join-Path $OutputDirectory 'summary.txt'
+    $summaryPath = Join-Path $resolvedOutput 'summary.txt'
     & python (Join-Path $PSScriptRoot 'summarize.py') $archivePath | Set-Content -LiteralPath $summaryPath
     if ($LASTEXITCODE -ne 0) { throw 'summarize.py failed.' }
 
@@ -150,12 +191,12 @@ try {
     Get-Content -LiteralPath $summaryPath
 }
 finally {
-    Remove-Item Env:OMNIA_AGENT_CASE -ErrorAction SilentlyContinue
-    Remove-Item Env:OMNIA_AGENT_CSV -ErrorAction SilentlyContinue
-    Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
+    foreach ($entry in $savedEnv.GetEnumerator()) {
+        Restore-EnvVar $entry.Key $entry.Value
+    }
     if (-not $complete -and $statusPath -and (Test-Path -LiteralPath $statusPath)) {
         'INCOMPLETE' | Set-Content -LiteralPath $statusPath
-        Write-Warning "Campaign incomplete; partial evidence retained in $OutputDirectory"
+        Write-Warning "Campaign incomplete; partial evidence retained in $resolvedOutput"
     }
     Pop-Location
 }

@@ -1,28 +1,28 @@
-01-inspect_summary_10k: p50_ms=0.080300 p99_ms=0.187500 max_ms=0.217400 mean_ms=0.085909 peak_extra_bytes=15730 call_allocs=159
-01-preview_move_100_10k: p50_ms=27.507200 p99_ms=35.631400 max_ms=37.729800 mean_ms=28.052043 peak_extra_bytes=24497286 call_allocs=97107
-02-inspect_summary_10k: p50_ms=0.042600 p99_ms=0.151800 max_ms=0.182600 mean_ms=0.047228 peak_extra_bytes=15730 call_allocs=159
-02-preview_move_100_10k: p50_ms=15.729700 p99_ms=18.756700 max_ms=18.870000 mean_ms=15.927457 peak_extra_bytes=24497286 call_allocs=97107
-03-inspect_summary_10k: p50_ms=0.033500 p99_ms=0.097600 max_ms=0.102600 mean_ms=0.037128 peak_extra_bytes=15730 call_allocs=159
-03-preview_move_100_10k: p50_ms=37.045500 p99_ms=67.318200 max_ms=68.597600 mean_ms=38.679522 peak_extra_bytes=24497286 call_allocs=97107
-04-inspect_summary_10k: p50_ms=0.042200 p99_ms=0.119000 max_ms=0.120700 mean_ms=0.045471 peak_extra_bytes=15730 call_allocs=159
-04-preview_move_100_10k: p50_ms=15.129900 p99_ms=17.682900 max_ms=17.831700 mean_ms=15.303434 peak_extra_bytes=24497286 call_allocs=97107
-05-inspect_summary_10k: p50_ms=0.033100 p99_ms=0.046200 max_ms=0.052500 mean_ms=0.033602 peak_extra_bytes=15730 call_allocs=159
-05-preview_move_100_10k: p50_ms=39.282300 p99_ms=54.030700 max_ms=54.280900 mean_ms=36.912708 peak_extra_bytes=24497286 call_allocs=97107
-06-inspect_summary_10k: p50_ms=0.117500 p99_ms=0.164000 max_ms=0.177900 mean_ms=0.121454 peak_extra_bytes=15730 call_allocs=159
-06-preview_move_100_10k: p50_ms=50.038600 p99_ms=90.207800 max_ms=121.457500 mean_ms=52.626980 peak_extra_bytes=24497286 call_allocs=97107
-07-inspect_summary_10k: p50_ms=0.037100 p99_ms=0.082600 max_ms=0.083300 mean_ms=0.039651 peak_extra_bytes=15730 call_allocs=159
-07-preview_move_100_10k: p50_ms=55.547100 p99_ms=99.394200 max_ms=113.418000 mean_ms=58.894385 peak_extra_bytes=24497286 call_allocs=97107
-08-inspect_summary_10k: p50_ms=0.064900 p99_ms=0.147600 max_ms=0.206800 mean_ms=0.076225 peak_extra_bytes=15730 call_allocs=159
-08-preview_move_100_10k: p50_ms=60.687000 p99_ms=100.690300 max_ms=128.839300 mean_ms=63.526326 peak_extra_bytes=24497286 call_allocs=97107
-09-inspect_summary_10k: p50_ms=0.032700 p99_ms=0.046600 max_ms=0.053100 mean_ms=0.033543 peak_extra_bytes=15730 call_allocs=159
-09-preview_move_100_10k: p50_ms=26.985100 p99_ms=41.088000 max_ms=52.834500 mean_ms=28.048351 peak_extra_bytes=24497286 call_allocs=97107
-10-inspect_summary_10k: p50_ms=0.052400 p99_ms=0.169900 max_ms=0.263400 mean_ms=0.063659 peak_extra_bytes=15730 call_allocs=159
-10-preview_move_100_10k: p50_ms=16.918100 p99_ms=21.061300 max_ms=21.147000 mean_ms=17.097606 peak_extra_bytes=24497286 call_allocs=97107
+01-inspect_summary_10k: p50_ms=0.030400 p99_ms=0.118300 max_ms=0.194100 mean_ms=0.036917
+01-preview_move_100_10k: p50_ms=17.202600 p99_ms=46.986800 max_ms=91.504600 mean_ms=19.639243
+02-inspect_summary_10k: p50_ms=0.034900 p99_ms=0.071400 max_ms=0.121600 mean_ms=0.036932
+02-preview_move_100_10k: p50_ms=16.970300 p99_ms=24.506800 max_ms=37.536700 mean_ms=17.063174
+03-inspect_summary_10k: p50_ms=0.028900 p99_ms=0.097200 max_ms=0.171100 mean_ms=0.032238
+03-preview_move_100_10k: p50_ms=15.063000 p99_ms=42.742900 max_ms=50.851100 mean_ms=17.593831
+04-inspect_summary_10k: p50_ms=0.055500 p99_ms=0.310400 max_ms=0.331600 mean_ms=0.064076
+04-preview_move_100_10k: p50_ms=19.801000 p99_ms=30.724700 max_ms=31.416800 mean_ms=20.559765
+05-inspect_summary_10k: p50_ms=0.075600 p99_ms=0.125300 max_ms=0.125800 mean_ms=0.076293
+05-preview_move_100_10k: p50_ms=24.641700 p99_ms=36.045200 max_ms=39.356900 mean_ms=24.962853
+06-inspect_summary_10k: p50_ms=0.038600 p99_ms=0.064600 max_ms=0.065400 mean_ms=0.039630
+06-preview_move_100_10k: p50_ms=19.279000 p99_ms=28.076500 max_ms=28.826500 mean_ms=19.990967
+07-inspect_summary_10k: p50_ms=0.031800 p99_ms=0.073800 max_ms=0.144500 mean_ms=0.034001
+07-preview_move_100_10k: p50_ms=16.723700 p99_ms=20.928700 max_ms=25.436100 mean_ms=16.689240
+08-inspect_summary_10k: p50_ms=0.080300 p99_ms=0.119500 max_ms=0.126800 mean_ms=0.073659
+08-preview_move_100_10k: p50_ms=14.972100 p99_ms=17.471900 max_ms=18.040600 mean_ms=14.954543
+09-inspect_summary_10k: p50_ms=0.045800 p99_ms=0.126800 max_ms=0.255100 mean_ms=0.055552
+09-preview_move_100_10k: p50_ms=13.840100 p99_ms=19.235900 max_ms=19.827100 mean_ms=14.399494
+10-inspect_summary_10k: p50_ms=0.025900 p99_ms=0.036400 max_ms=0.044700 mean_ms=0.026580
+10-preview_move_100_10k: p50_ms=12.210500 p99_ms=14.336100 max_ms=14.864200 mean_ms=12.379819
 
-Memory and wire sizes (across 10 passes):
-  inspect_summary_10k: doc_live_heap_bytes=27108690..27108694 peak_extra_heap_bytes=15730 (0.02 MiB / 0.02 MB vs B9 300 MB) response_live_heap_bytes=257 call_allocs=159 request_json_bytes=63 response_json_bytes=133
-  preview_move_100_10k: doc_live_heap_bytes=27110617..27110619 peak_extra_heap_bytes=24497286 (23.36 MiB / 24.50 MB vs B9 300 MB) response_live_heap_bytes=168840 call_allocs=97107 request_json_bytes=1122 response_json_bytes=49884
+Separate memory probe (agent-mem-probe binary; allocator-tracked heap bytes, 1 MiB = 1,048,576 B):
+  inspect_summary_10k: doc_live_heap_bytes=27108871 (25.85 MiB) peak_extra_heap_bytes=15730 (0.02 MiB) call_artifacts_live_heap_bytes=257 (0.0002 MiB) call_allocs=159 request_json_bytes=63 response_json_bytes=133
+  preview_move_100_10k: doc_live_heap_bytes=27110793 (25.85 MiB) peak_extra_heap_bytes=24497286 (23.36 MiB) call_artifacts_live_heap_bytes=168840 (0.1610 MiB) call_allocs=97107 request_json_bytes=1122 response_json_bytes=49884
 
-Median of 10 passes (nearest-rank per pass, n=100 observations/pass):
-inspect_summary_10k: median_p50_ms=0.042400 p50_range_ms=0.032700..0.117500 median_p99_ms=0.133300 p99_range_ms=0.046200..0.187500 mean_ms=0.058387 max_ms=0.263400 criterion_median_est_ms=0.038190 (0.030470..0.095453) ab1_comparison=median_p99 < 5.0 ms (not a gate verdict until Orion section 2.1 conditions verified)
-preview_move_100_10k: median_p50_ms=32.276350 p50_range_ms=15.129900..60.687000 median_p99_ms=47.559350 p99_range_ms=17.682900..100.690300 mean_ms=35.506881 max_ms=128.839300 criterion_median_est_ms=27.632500 (15.966000..48.419000) ab2_comparison=median_p99 >= 25.0 ms (not a gate verdict until Orion section 2.1 conditions verified)
+Median of 10 uninstrumented passes (nearest-rank per pass, n=100 observations/pass):
+inspect_summary_10k: median_p50_ms=0.036750 p50_range_ms=0.025900..0.080300 median_p99_ms=0.107750 p99_range_ms=0.036400..0.310400 mean_ms=0.047588 max_ms=0.331600 criterion_median_est_ms=0.035516 (0.025723..0.122770) ab1_comparison=median_p99 < 5.0 ms (not a gate verdict until Orion section 2.1 conditions verified)
+preview_move_100_10k: median_p50_ms=16.847000 p50_range_ms=12.210500..24.641700 median_p99_ms=26.291650 p99_range_ms=14.336100..46.986800 mean_ms=17.823293 max_ms=91.504600 criterion_median_est_ms=17.719000 (13.096000..21.482000) ab2_comparison=median_p99 >= 25.0 ms (not a gate verdict until Orion section 2.1 conditions verified)

@@ -3,8 +3,10 @@
 # Follows canvas-plan.md section 2.1 (CPU-only run rules, owner decision 2026-11-17):
 #   - reference hardware (Orion, Linux), AC power, `performance` governor
 #   - other user apps closed, before/after condition snapshots
-#   - 10 interleaved rotating repetitions over the frozen case list
-#   - planned order written before timing; frozen binary and source recorded before and after
+#   - 10 interleaved rotating repetitions over the frozen case list using an uninstrumented
+#     latency binary (standard allocator), built directly from the recorded checkout
+#   - separate `agent-mem-probe` binary run after timing for allocator-tracked peak heap bytes
+#   - planned order written before timing; binaries and HEAD hashed before and verified after
 #   - optional post-timing 10x Milestone A1 AINV test verification (pass --with-invariants)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -18,7 +20,9 @@ for arg in "$@"; do
 Usage: bash docs/measurements/A1.10/run.sh [--with-invariants]
 
 Runs the frozen 10-pass rotating AB1/AB2 campaign on Orion under canvas-plan.md section 2.1.
-Pass --with-invariants to also execute the 10x Milestone A1 AINV suite after timing completes.
+Both the uninstrumented latency binary and the separate `agent-mem-probe` binary are built
+from the current checkout. Pass --with-invariants to also execute the 10x Milestone A1 AINV
+suite after timing completes.
 EOF
             exit 0
             ;;
@@ -58,15 +62,8 @@ check_power() {
 }
 check_power
 
-# Resolve and freeze the release bench binary before creating any attempt directory.
-if [[ -n ${AGENT_BIN:-} ]]; then
-    [[ -x $AGENT_BIN ]] || fail "AGENT_BIN is not executable: $AGENT_BIN"
-    binary=$AGENT_BIN
-else
-    build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --offline --message-format=json 2>/dev/null) ||
-        build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --message-format=json) ||
-        fail 'failed to build omnia-bench agent bench'
-    binary=$(printf '%s\n' "$build_json" | python3 -c '
+extract_bench_exe() {
+    python3 -c '
 import json, sys
 paths = []
 for line in sys.stdin:
@@ -78,11 +75,24 @@ for line in sys.stdin:
         exe = msg.get("executable")
         if exe:
             paths.append(exe)
-assert len(paths) == 1, f"expected 1 agent executable, got {paths}"
+if len(paths) != 1:
+    raise SystemExit(f"expected 1 agent executable, got {paths}")
 print(paths[0])
-')
-    [[ -x $binary ]] || fail "built binary is not executable: $binary"
-fi
+'
+}
+
+# Build and freeze both binaries from this checkout before creating any attempt directory.
+build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --offline --message-format=json 2>/dev/null) ||
+    build_json=$(cargo bench -p omnia-bench --bench agent --no-run --locked --message-format=json) ||
+    fail 'failed to build uninstrumented omnia-bench agent bench'
+binary=$(printf '%s\n' "$build_json" | extract_bench_exe)
+[[ -x $binary ]] || fail "built latency binary is not executable: $binary"
+
+mem_build_json=$(cargo bench -p omnia-bench --bench agent --features agent-mem-probe --no-run --locked --offline --message-format=json 2>/dev/null) ||
+    mem_build_json=$(cargo bench -p omnia-bench --bench agent --features agent-mem-probe --no-run --locked --message-format=json) ||
+    fail 'failed to build agent-mem-probe bench'
+mem_binary=$(printf '%s\n' "$mem_build_json" | extract_bench_exe)
+[[ -x $mem_binary ]] || fail "built memory-probe binary is not executable: $mem_binary"
 
 base=docs/measurements/A1.10
 attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
@@ -112,6 +122,7 @@ conditions() {
 }
 
 bin_sha_before=$(sha256sum "$binary")
+mem_bin_sha_before=$(sha256sum "$mem_binary")
 head_before=$(git rev-parse HEAD)
 {
     uname -a
@@ -121,7 +132,8 @@ head_before=$(git rev-parse HEAD)
     cat /etc/os-release
     rustc -Vv
     cargo -V
-    printf '%s\n' "$bin_sha_before"
+    printf 'LATENCY_BIN=%s\n' "$bin_sha_before"
+    printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_before"
     printf 'HEAD=%s\n' "$head_before"
     git status --short -- . ':!docs/measurements/A1.10/attempt-*'
     find crates/omnia-doc crates/omnia-symbols crates/omnia-agent -type f -print0 | sort -z | xargs -0 sha256sum
@@ -159,20 +171,37 @@ for tag in "${planned[@]}"; do
         > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$?
     conditions > "$evidence/$tag.after.txt"
     (( result == 0 )) || {
-        printf "Invocation failed (%s): %s; incomplete campaign\n" "$result" "$tag" >&2
+        printf "Latency invocation failed (%s): %s; incomplete campaign\n" "$result" "$tag" >&2
         exit "$result"
     }
     check_power
 done
 
+# Separate post-timing allocator-tracked peak heap probe on the identical frozen workload.
+for name in "${cases[@]}"; do
+    result=0
+    OMNIA_AGENT_CASE="$name" \
+    OMNIA_AGENT_MEM_CSV="$evidence/memory-$name.csv" \
+        timeout --signal=TERM --kill-after=5s 180s \
+        "$mem_binary" --test \
+        > "$evidence/memory-$name.stdout.txt" 2> "$evidence/memory-$name.stderr.txt" || result=$?
+    (( result == 0 )) || {
+        printf "Memory probe failed (%s): %s; incomplete campaign\n" "$result" "$name" >&2
+        exit "$result"
+    }
+done
+
 bin_sha_after=$(sha256sum "$binary")
+mem_bin_sha_after=$(sha256sum "$mem_binary")
 head_after=$(git rev-parse HEAD)
 {
-    printf '%s\n' "$bin_sha_after"
+    printf 'LATENCY_BIN=%s\n' "$bin_sha_after"
+    printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_after"
     printf 'HEAD=%s\n' "$head_after"
     git status --short -- . ':!docs/measurements/A1.10/attempt-*'
 } > "$evidence/preserved.txt"
-[[ $bin_sha_before == "$bin_sha_after" ]] || fail 'binary sha256 changed during campaign'
+[[ $bin_sha_before == "$bin_sha_after" ]] || fail 'latency binary sha256 changed during campaign'
+[[ $mem_bin_sha_before == "$mem_bin_sha_after" ]] || fail 'memory-probe binary sha256 changed during campaign'
 [[ $head_before == "$head_after" ]] || fail 'git HEAD changed during campaign'
 
 tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
