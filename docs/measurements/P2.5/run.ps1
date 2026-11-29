@@ -55,15 +55,15 @@ function New-RunDirectory([string]$Path) {
 function Publish-ClaimMarker([string]$ResultsDir, [string]$Value) {
     $claimPath = Join-Path $ResultsDir ".claim"
     $tmpPath = Join-Path $ResultsDir (".claim.tmp.{0}" -f [System.Guid]::NewGuid().ToString("N"))
-    $stream = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
     try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value + "`n")
-        $stream.Write($bytes, 0, $bytes.Length)
-        $stream.Flush($true)
-    } finally {
-        $stream.Dispose()
-    }
-    try {
+        $stream = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value + "`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally {
+            $stream.Dispose()
+        }
         [System.IO.File]::Replace($tmpPath, $claimPath, [NullString]::Value)
     } catch {
         Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
@@ -119,6 +119,11 @@ $campaignCompleted = $false
 $failureMessage = $null
 
 $pushed = $false
+$savedEnv = @{}
+foreach ($envName in @("OMNIA_PARTS_DOC_CASE", "OMNIA_PARTS_DOC_CSV", "CRITERION_HOME")) {
+    $envItem = Get-Item -LiteralPath ("Env:" + $envName) -ErrorAction SilentlyContinue
+    $savedEnv[$envName] = if ($null -ne $envItem) { $envItem.Value } else { $null }
+}
 try {
     Push-Location $repoRoot
     $pushed = $true
@@ -344,9 +349,14 @@ try {
     $failureMessage = $_.Exception.Message
     throw
 } finally {
-    Remove-Item Env:OMNIA_PARTS_DOC_CASE -ErrorAction SilentlyContinue
-    Remove-Item Env:OMNIA_PARTS_DOC_CSV -ErrorAction SilentlyContinue
-    Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
+    foreach ($envName in $savedEnv.Keys) {
+        $prevVal = $savedEnv[$envName]
+        if ($null -eq $prevVal) {
+            Remove-Item -LiteralPath ("Env:" + $envName) -ErrorAction SilentlyContinue
+        } else {
+            Set-Item -LiteralPath ("Env:" + $envName) -Value $prevVal
+        }
+    }
     if (-not $campaignCompleted) {
         if ($conditionsBeforeWritten -and -not $conditionsAfterWritten) {
             try {
