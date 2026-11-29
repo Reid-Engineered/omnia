@@ -1,0 +1,15 @@
+{
+  "note": "Observed single-pass Windows diagnostic order (non-reference; incomplete under canvas plan 2.1's ten-repetition interleaved protocol).",
+  "repetitions": 1,
+  "size": "1536x864",
+  "cases": [
+    { "case": "start-empty", "command": ["start", "--sheet", "empty", "--runs", "10", "--size", "1536x864"], "traced": false },
+    { "case": "start-1k", "command": ["start", "--sheet", "1k", "--runs", "10", "--size", "1536x864"], "traced": false },
+    { "case": "dense-drag-segment", "command": ["run", "--sheet", "dense", "--script", "drag-segment", "--warmup", "600", "--frames", "600", "--size", "1536x864"], "traced": false },
+    { "case": "1k-pan", "command": ["run", "--sheet", "1k", "--script", "pan", "--warmup", "600", "--frames", "600", "--size", "1536x864"], "traced": false },
+    { "case": "1k-zoom", "command": ["run", "--sheet", "1k", "--script", "zoom", "--warmup", "600", "--frames", "600", "--size", "1536x864"], "traced": false },
+    { "case": "10k-pan", "command": ["run", "--sheet", "10k", "--script", "pan", "--warmup", "600", "--frames", "600", "--size", "1536x864"], "traced": false },
+    { "case": "10k-zoom", "command": ["run", "--sheet", "10k", "--script", "zoom", "--warmup", "600", "--frames", "600", "--size", "1536x864"], "traced": false },
+    { "case": "dense-drag-segment-traced", "command": ["run", "--sheet", "dense", "--script", "drag-segment", "--warmup", "60", "--frames", "60", "--size", "1536x864"], "traced": true }
+  ]
+}
