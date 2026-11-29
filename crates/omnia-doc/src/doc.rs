@@ -2,6 +2,7 @@
 
 #[path = "io.rs"]
 mod io;
+pub use io::UnsupportedVersionError;
 
 use std::{fmt, sync::Arc};
 

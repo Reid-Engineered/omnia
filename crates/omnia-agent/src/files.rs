@@ -7,8 +7,9 @@
 //! outside roots on Windows), or resolves through a symlink to anything outside the configured
 //! roots is refused with `path_outside_root` before any file content is read or written.
 //!
-//! Opened files are bounded by [`MAX_FILE_BYTES`] (AK2) before and during reading and parsed
-//! solely through `omnia_doc::Doc::load` (RON v2 test sheets, AQ12). Writes are staged through a
+//! Opened files are bounded by [`MAX_FILE_BYTES`] (AK2) before and during reading, parsed solely
+//! through `omnia_doc::Doc::load` (RON v3 test sheets, with v2 read by migration, AQ12) and
+//! checked against `omnia_symbols::SymbolLibrary::check_doc` (PD8). Writes are staged through a
 //! sibling temporary file, synced to disk, and renamed into place so a failure mid-write leaves
 //! any existing file untouched.
 
@@ -20,6 +21,7 @@ use std::{
 };
 
 use omnia_doc::Doc;
+use omnia_symbols::SymbolLibrary;
 
 use crate::{AgentError, ErrorKind, MAX_FILE_BYTES, error::Limit};
 
@@ -503,7 +505,9 @@ pub fn display_path(canon: &Path) -> String {
     text.into_owned()
 }
 
-/// Opens and parses a RON v2 test sheet at canonical `path`, enforcing [`MAX_FILE_BYTES`] (AK2).
+/// Opens and parses a RON v3 (or migrated v2) test sheet at canonical `path`, enforcing
+/// [`MAX_FILE_BYTES`] (AK2) and verifying every symbol id with [`SymbolLibrary::check_doc`]
+/// (`PD8`, `PTC-unknown-symbol`).
 pub fn open_doc(path: &Path) -> Result<Doc, AgentError> {
     let file = File::open(path)
         .map_err(|_| AgentError::with_message(ErrorKind::IoError, "the file could not be read"))?;
@@ -534,23 +538,32 @@ pub fn open_doc(path: &Path) -> Result<Doc, AgentError> {
             value: len,
         }));
     }
-    Doc::load(buf.as_slice()).map_err(map_load_error)
+    let doc = Doc::load(buf.as_slice()).map_err(map_load_error)?;
+    SymbolLibrary::builtin().check_doc(&doc).map_err(|err| {
+        AgentError::with_message(
+            ErrorKind::UnknownSymbol,
+            format!("the file references unknown symbol id {}", err.symbol.raw()),
+        )
+    })?;
+    Ok(doc)
 }
 
 fn map_load_error(err: io::Error) -> AgentError {
     if err.kind() == io::ErrorKind::InvalidData
-        && err.to_string().contains("unsupported test-sheet version")
+        && err
+            .get_ref()
+            .is_some_and(|inner| inner.is::<omnia_doc::UnsupportedVersionError>())
     {
         return AgentError::new(ErrorKind::UnsupportedFileVersion);
     }
     // AD14: do not echo arbitrary file text into error messages.
     AgentError::with_message(
         ErrorKind::IoError,
-        "the file is not a valid version 2 test sheet",
+        "the file is not a valid version 2 or 3 test sheet",
     )
 }
 
-/// Serialises `doc` as RON v2 and writes it atomically to `target` via a sibling temporary file,
+/// Serialises `doc` as RON v3 and writes it atomically to `target` via a sibling temporary file,
 /// enforcing [`MAX_FILE_BYTES`] (AK2) so every saved file can be reopened within the limit.
 pub fn save_doc(doc: &Doc, target: &Path) -> Result<(), AgentError> {
     let mut bytes = Vec::new();
@@ -836,14 +849,27 @@ mod tests {
         let base = TempDir::new("ak2");
         let roots = Roots::new([base.path()]).unwrap();
 
-        // Unsupported version (v3).
-        let v3 = base.path().join("v3.ron");
-        fs::write(&v3, "(version:3,revision:0,parts:[],wires:[],labels:[])").unwrap();
-        let canon = roots.resolve_read("v3.ron").unwrap();
-        assert_eq!(
-            open_doc(&canon).unwrap_err().code(),
-            ErrorCode::UnsupportedFileVersion
-        );
+        // Unsupported versions (v4 and v1, `PTC-version-refuse`).
+        for (name, body) in [
+            (
+                "v4.ron",
+                "(version:4,revision:0,parts:[],wires:[],labels:[])",
+            ),
+            (
+                "v4_v3shape.ron",
+                "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],extra:1)",
+            ),
+            ("v1.ron", "(version:1,parts:[],wires:[],labels:[])"),
+        ] {
+            let p = base.path().join(name);
+            fs::write(&p, body).unwrap();
+            let canon = roots.resolve_read(name).unwrap();
+            assert_eq!(
+                open_doc(&canon).unwrap_err().code(),
+                ErrorCode::UnsupportedFileVersion,
+                "{name}"
+            );
+        }
 
         // Corrupt RON does not leak file content (AD14).
         let bad = base.path().join("corrupt.ron");
@@ -852,6 +878,54 @@ mod tests {
         let err = open_doc(&canon).unwrap_err();
         assert_eq!(err.code(), ErrorCode::IoError);
         assert!(!err.message.contains("SECRET_MARKER_TEXT_12345"));
+
+        // Invalid v3 sheet carrying an undeclared parameter literally named
+        // "unsupported test-sheet version" must report generic IoError, never
+        // UnsupportedFileVersion, and must not echo the parameter name (AD14).
+        let spoof = base.path().join("spoof.ron");
+        fs::write(
+            &spoof,
+            r#"(
+                version: 3,
+                revision: 0,
+                part_defs: [Some((
+                    source_id: "legacy:0",
+                    content_hash: None,
+                    name: "",
+                    category: "",
+                    description: "",
+                    designator_prefix: "",
+                    symbol: 0,
+                    local_pins: [(0, 0)],
+                    local_bounds: ((0, 0), (0, 0)),
+                    pins: [],
+                    params: [],
+                    primary_param: None,
+                    sim: None,
+                ))],
+                parts: [Some((
+                    symbol: 0,
+                    at: (0, 0),
+                    orient: 0,
+                    designator: "C1",
+                    value: "",
+                    def: 0,
+                    params: {
+                        "unsupported test-sheet version": Int(1),
+                    },
+                ))],
+                wires: [],
+                labels: [],
+            )"#,
+        )
+        .unwrap();
+        let canon = roots.resolve_read("spoof.ron").unwrap();
+        let err = open_doc(&canon).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::IoError);
+        assert_eq!(
+            err.message,
+            "the file is not a valid version 2 or 3 test sheet"
+        );
 
         // Over AK2 (8 MiB + 1 byte).
         let big = base.path().join("big.ron");
@@ -867,6 +941,64 @@ mod tests {
         );
     }
 
+    /// `PTC-unknown-symbol` (agent file-host check, `PD8`): a valid RON v3 file whose part names
+    /// `SymbolId(999)` loads through `Doc::load` but is refused by `open_doc` via
+    /// `SymbolLibrary::check_doc`, without echoing document text (`AD14`).
+    #[test]
+    fn ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol() {
+        let base = TempDir::new("ptc-unknown-symbol");
+        let roots = Roots::new([base.path()]).unwrap();
+        let bad_part = omnia_doc::Part {
+            symbol: omnia_doc::SymbolId(999),
+            at: Pt::ZERO,
+            orient: omnia_doc::Orient::IDENTITY,
+            designator: "SECRET_DESIG".into(),
+            value: "SECRET_VAL".into(),
+        };
+        let bounds = omnia_doc::Rect::new(Pt::ZERO, Pt::ZERO).unwrap();
+        let doc = Doc::from_items([(bad_part, vec![Pt::ZERO], bounds)], [], []).unwrap();
+        let path = base.path().join("unknown-symbol.ron");
+        save_doc(&doc, &path).unwrap();
+
+        // Raw `Doc::load` succeeds (`omnia-doc` cannot see `omnia-symbols`), and the saved file
+        // is RON v3.
+        let raw = fs::read(&path).unwrap();
+        assert!(std::str::from_utf8(&raw).unwrap().contains("version: 3"));
+        assert_eq!(Doc::load(raw.as_slice()).unwrap(), doc);
+
+        // Agent file host refuses the file through `SymbolLibrary::check_doc`.
+        let canon = roots.resolve_read("unknown-symbol.ron").unwrap();
+        let err = open_doc(&canon).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::UnknownSymbol);
+        assert!(err.message.contains("999"), "message: {}", err.message);
+        assert!(!err.message.contains("SECRET_DESIG"));
+        assert!(!err.message.contains("SECRET_VAL"));
+    }
+
+    /// `PTC-v2-compat` (agent file-host check, `PD8`, `P2.3`): `open_doc` opens RON v2 sheets,
+    /// `save_doc` writes RON v3, and reopening yields an equal document.
+    #[test]
+    fn ptc_v2_compat_and_v3_save_through_agent_file_host() {
+        let base = TempDir::new("v2-v3");
+        let roots = Roots::new([base.path()]).unwrap();
+        let v2_path = base.path().join("legacy.ron");
+        let v2_text = include_str!("../../../tests/golden/inverting-amp.ron");
+        fs::write(&v2_path, v2_text).unwrap();
+
+        let canon_v2 = roots.resolve_read("legacy.ron").unwrap();
+        let doc = open_doc(&canon_v2).unwrap();
+        assert!(doc.part_count() > 0);
+
+        let v3_path = base.path().join("migrated.ron");
+        save_doc(&doc, &v3_path).unwrap();
+        let v3_text = fs::read_to_string(&v3_path).unwrap();
+        assert!(v3_text.contains("version: 3"));
+
+        let canon_v3 = roots.resolve_read("migrated.ron").unwrap();
+        let reloaded = open_doc(&canon_v3).unwrap();
+        assert_eq!(reloaded, doc);
+    }
+
     #[test]
     fn staged_write_failure_halfway_keeps_old_file_and_cleans_temp() {
         let base = TempDir::new("staged-fail");
@@ -875,7 +1007,7 @@ mod tests {
         let original_bytes = fs::read(&target).unwrap();
 
         let err = write_staged_with(&target, |file| {
-            file.write_all(b"(version:2,revision:999,")?;
+            file.write_all(b"(version:3,revision:999,")?;
             file.flush()?;
             Err(io::Error::other("simulated disk full"))
         })
