@@ -248,7 +248,7 @@ impl EmbeddedSimBinding {
 
 /// A self-contained part definition as a document stores it (`PD3`). Admitted only after
 /// [`validate`] (`PD10`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EmbeddedPartDef {
     pub source_id: Arc<str>,
     /// `PK5` hash; `None` for a definition with no library provenance (v2 migration,
@@ -1186,10 +1186,12 @@ pub fn validate_instance(
 
 /// The document's definition table (`PD8`): records by `PartDefId`, with the number of live
 /// parts using each. Ids are never reused or renumbered; a record with no live part is
-/// retained for undo and redo and is never matched by interning.
+/// retained for undo and redo and is never matched by interning. Slots loaded from a saved v3
+/// file whose definitions were pruned hold `None` so the arena length survives without
+/// renumbering.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DefArena {
-    records: Vec<Arc<EmbeddedPartDef>>,
+    records: Vec<Option<Arc<EmbeddedPartDef>>>,
     refs: Vec<u32>,
 }
 
@@ -1201,12 +1203,12 @@ impl DefArena {
 
     /// The record at `id`, referenced or retained.
     pub(crate) fn get(&self, id: PartDefId) -> Option<&EmbeddedPartDef> {
-        self.records.get(id.0 as usize).map(|record| &**record)
+        self.records.get(id.0 as usize)?.as_deref()
     }
 
     /// Clones the shared record handle at `id`, referenced or retained.
     pub(crate) fn get_arc(&self, id: PartDefId) -> Option<Arc<EmbeddedPartDef>> {
-        self.records.get(id.0 as usize).cloned()
+        self.records.get(id.0 as usize)?.clone()
     }
 
     pub(crate) fn is_referenced(&self, id: PartDefId) -> bool {
@@ -1220,7 +1222,36 @@ impl DefArena {
             .zip(&self.refs)
             .enumerate()
             .filter(|(_, (_, refs))| **refs > 0)
-            .map(|(i, (record, _))| (PartDefId(i as u32), &**record))
+            .map(|(i, (record, _))| {
+                (
+                    PartDefId(i as u32),
+                    record.as_deref().expect("referenced definition slot"),
+                )
+            })
+    }
+
+    /// Every slot in id order for RON v3 serialisation (`PD8`, `PQ6`): `Some` for referenced
+    /// records, `None` for retained or empty slots, keeping trailing `None`s so the arena length
+    /// survives without renumbering.
+    pub(crate) fn slots_for_save(&self) -> impl Iterator<Item = Option<&EmbeddedPartDef>> {
+        self.records.iter().zip(&self.refs).map(|(record, &refs)| {
+            (refs > 0).then(|| record.as_deref().expect("referenced definition slot"))
+        })
+    }
+
+    /// Appends a slot while loading a RON v3 definition table (`PD8`).
+    pub(crate) fn push_slot(&mut self, record: Option<Arc<EmbeddedPartDef>>) {
+        self.records.push(record);
+        self.refs.push(0);
+    }
+
+    /// Clears records that no live part referenced during load while keeping arena length (`PD8`).
+    pub(crate) fn prune_unreferenced(&mut self) {
+        for (record, &refs) in self.records.iter_mut().zip(&self.refs) {
+            if refs == 0 {
+                *record = None;
+            }
+        }
     }
 
     /// Persistent equality (`PD8`): equal arena length and equal records wherever either side
@@ -1246,12 +1277,12 @@ impl DefArena {
             .records
             .iter()
             .zip(&self.refs)
-            .position(|(record, &refs)| refs > 0 && matches(record))
+            .position(|(record, &refs)| refs > 0 && record.as_deref().is_some_and(&matches))
         {
             return PartDefId(i as u32);
         }
         let id = PartDefId(u32::try_from(self.records.len()).expect("definition id space"));
-        self.records.push(make());
+        self.records.push(Some(make()));
         self.refs.push(0);
         id
     }
@@ -2703,19 +2734,18 @@ X1 inp inn STAGE
         assert_eq!(doc.resolved_param(p0, "missing"), None);
         assert_eq!(doc.resolved_param(crate::PartId(99), "resistance"), None);
 
-        // Save refusal (`PD8`, `PTC-no-lossy-save`): non-unmodelled referenced definition
-        // returns `InvalidData` with the exact message and writes 0 bytes.
+        // RON v3 save (`P2.3`, `PD8`, `PINV4`): a document with modelled definitions and overrides
+        // saves cleanly as v3 and round-trips equal under `PartialEq` and byte-identically.
         let mut out = Vec::new();
-        let err = doc.save(&mut out).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(
-            err.to_string(),
-            "document holds part definitions or parameters that this build cannot save"
-        );
-        assert!(out.is_empty(), "refused save must write nothing");
+        doc.save(&mut out).unwrap();
+        let reloaded = Doc::load(out.as_slice()).unwrap();
+        assert_eq!(reloaded, doc);
+        let mut out_again = Vec::new();
+        reloaded.save(&mut out_again).unwrap();
+        assert_eq!(out_again, out);
 
-        // Removing both modelled parts leaves def 0 retained; adding an unmodelled part makes
-        // the document v2-representable again (`PD8`: only referenced definitions block save).
+        // Removing both modelled parts leaves def 0 retained; adding an unmodelled part allocates
+        // def 1 and v3 save writes `None` at id 0 while preserving the arena length (`PD8`).
         doc.remove_part(p0).unwrap();
         doc.remove_part(p1).unwrap();
         let unmod_pid = doc
@@ -2725,11 +2755,14 @@ X1 inp inn STAGE
                 Rect::new(Pt::ZERO, Pt::ZERO).unwrap(),
             )
             .unwrap();
-        let mut v2_bytes = Vec::new();
-        doc.save(&mut v2_bytes).unwrap();
-        assert!(!v2_bytes.is_empty());
+        let mut v3_bytes = Vec::new();
+        doc.save(&mut v3_bytes).unwrap();
+        let v3_loaded = Doc::load(v3_bytes.as_slice()).unwrap();
+        assert_eq!(v3_loaded, doc);
+        assert_eq!(v3_loaded.part_def(PartDefId(0)), None);
 
-        // Non-empty `params` on an unmodelled part is also refused (`PD8`).
+        // Non-empty `params` on an unmodelled part differs under `PartialEq` and `content_eq`
+        // (and is refused on v3 load by `validate_instance`, `PINV12`).
         let mut with_params = doc.fork();
         with_params
             .parts
@@ -2738,13 +2771,11 @@ X1 inp inn STAGE
             .params
             .insert("k".into(), ParamValue::Int(1));
         let mut out2 = Vec::new();
-        let err2 = with_params.save(&mut out2).unwrap_err();
-        assert_eq!(err2.kind(), io::ErrorKind::InvalidData);
+        with_params.save(&mut out2).unwrap();
         assert_eq!(
-            err2.to_string(),
-            "document holds part definitions or parameters that this build cannot save"
+            Doc::load(out2.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
         );
-        assert!(out2.is_empty());
 
         // `PartialEq` vs `content_eq`: retained records are ignored by `PartialEq`, while
         // referenced record differences and arena length differences matter.
@@ -2756,7 +2787,7 @@ X1 inp inn STAGE
         // because neither side references id 0.
         let mut alt = resistor_def();
         alt.description = "different retained copy".into();
-        b.part_defs.records[0] = Arc::new(alt);
+        b.part_defs.records[0] = Some(Arc::new(alt));
         assert_eq!(a, b, "retained records are history state, not persistent");
         assert!(a.content_eq(&b));
 
