@@ -3900,7 +3900,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(crate::proptest_config(256))]
         /// WINV10 and WD4: every returned route is orthogonal, on the lattice, a
         /// chain from a to b, passes check_new_wires, keeps normal form when added,
         /// and joins exactly the nets of a and b. Ok or Err, the answer is the

@@ -1,0 +1,35 @@
+﻿{
+    "phase":  "before",
+    "utc":  "2026-11-29T00:37:33.9777952Z",
+    "cpu":  {
+                "Name":  "Intel(R) Core(TM) i7-14650HX",
+                "NumberOfCores":  16,
+                "NumberOfLogicalProcessors":  24
+            },
+    "os":  {
+               "Caption":  "Microsoft Windows 11 Home",
+               "Version":  "10.0.26200",
+               "OSArchitecture":  "64-bit"
+           },
+    "gpu":  [
+                {
+                    "Name":  "NVIDIA GeForce RTX 5060 Laptop GPU",
+                    "DriverVersion":  "32.0.15.9191",
+                    "CurrentHorizontalResolution":  1920,
+                    "CurrentVerticalResolution":  1080,
+                    "CurrentRefreshRate":  60
+                },
+                {
+                    "Name":  "Intel(R) UHD Graphics",
+                    "DriverVersion":  "32.0.101.7088",
+                    "CurrentHorizontalResolution":  1920,
+                    "CurrentVerticalResolution":  1200,
+                    "CurrentRefreshRate":  60
+                }
+            ],
+    "battery":  {
+                    "BatteryStatus":  1,
+                    "EstimatedChargeRemaining":  43
+                },
+    "power_scheme":  "Power Scheme GUID: 64a64f24-65b9-4b56-befd-5ec1eaced9b3  (Silent)"
+}
