@@ -517,20 +517,40 @@ class GateTest(unittest.TestCase):
                         gate.summarize(Path(tmp))
 
     def test_owner_run_remote_check_preserves_passfile(self):
-        bash = shutil.which("bash")
+        bash = None
+        if os.name == "nt":
+            git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
+            if git_bash.is_file():
+                bash = str(git_bash)
         if not bash:
-            self.skipTest("bash not available")
+            candidate = shutil.which("bash")
+            if candidate and not (os.name == "nt" and candidate.lower().endswith(r"\system32\bash.exe")):
+                bash = candidate
+        if not bash:
+            self.skipTest("usable bash not available")
         script = Path(__file__).resolve().parent / "owner-run.sh"
         with tempfile.TemporaryDirectory() as tmp:
             passfile = Path(tmp) / "w37-pw"
             passfile.write_text("dummy-secret\n", encoding="utf-8")
             env = {**os.environ, "OWNER_RUN_PASSFILE": str(passfile)}
-            subprocess.run(
+            proc = subprocess.run(
                 [bash, str(script), "--remote", "--check"],
                 env=env,
                 capture_output=True,
                 text=True,
             )
+            combined = proc.stdout + proc.stderr
+            self.assertIn(
+                proc.returncode,
+                (0, 1),
+                f"owner-run.sh --remote --check failed to execute preflight (rc={proc.returncode}): {combined}",
+            )
+            if proc.returncode == 1:
+                self.assertIn(
+                    "not ",
+                    combined.lower(),
+                    f"unexpected preflight failure output: {combined}",
+                )
             self.assertTrue(
                 passfile.exists(),
                 "owner-run.sh --remote --check must not delete OWNER_RUN_PASSFILE",
