@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod container;
+pub mod embed;
 mod generated;
 mod hash;
 pub mod schema;
@@ -11,6 +12,7 @@ pub use catalog::{Catalog, LicenseInfo, PartDef, PartQuery, PartSummary, Provena
 pub use container::{
     LibraryError, LibrarySource, PackSummary, ResolvedPart, pack_olib, pack_opart,
 };
+pub use embed::{DefUpdateAvailable, PlaceError};
 pub use hash::ContentHash;
 pub use schema::PartIdSlug;
 pub use spice::{Deck, DeckSource, DefKind, EntryKind, Extraction, MemSource, SpiceError, extract};
