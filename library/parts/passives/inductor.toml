@@ -1,0 +1,41 @@
+schema = 1
+id = "inductor"
+name = "Inductor"
+category = "Passives"
+description = "Ideal linear two-terminal air-core inductor"
+tags = ["passive", "inductor", "linear"]
+designator_prefix = "L"
+primary_param = "inductance"
+
+[symbol]
+builtin = "Inductor-COM-Air"
+default = true
+
+[[pins]]
+number = "1"
+name = "a"
+role = "passive"
+
+[[pins]]
+number = "2"
+name = "b"
+role = "passive"
+
+[params.inductance]
+kind = "real"
+unit = "H"
+default = "10m"
+min = "1e-18"
+label = "Inductance"
+
+[params.ic]
+kind = "real"
+unit = "A"
+default = "0"
+label = "Initial current"
+optional = true
+
+[sim]
+kind = "primitive"
+primitive = "inductor"
+pins = ["1", "2"]

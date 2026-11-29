@@ -1,0 +1,26 @@
+schema = 1
+id = "rail-pos-5v"
+name = "Supply rail (+5 V)"
+category = "Power"
+description = "Named positive +5 V DC supply rail referenced to ground"
+tags = ["power", "rail", "supply", "5v"]
+
+[symbol]
+builtin = "Power-Omnia-RailPos"
+default = true
+
+[[pins]]
+number = "1"
+name = "v"
+role = "power"
+
+[params.dc]
+kind = "real"
+unit = "V"
+default = "5"
+label = "Rail voltage"
+
+[sim]
+kind = "primitive"
+primitive = "rail"
+pins = ["1"]

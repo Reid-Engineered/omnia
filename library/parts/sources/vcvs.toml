@@ -1,0 +1,42 @@
+schema = 1
+id = "vcvs"
+name = "VCVS (voltage-controlled voltage source)"
+category = "Sources"
+description = "Ideal linear four-terminal voltage-controlled voltage source (SPICE E)"
+tags = ["source", "dependent", "vcvs", "linear"]
+designator_prefix = "E"
+primary_param = "gain"
+
+[symbol]
+builtin = "Source-Omnia-VCVS"
+default = true
+
+[[pins]]
+number = "1"
+name = "out+"
+role = "output"
+
+[[pins]]
+number = "2"
+name = "out-"
+role = "output"
+
+[[pins]]
+number = "3"
+name = "in+"
+role = "input"
+
+[[pins]]
+number = "4"
+name = "in-"
+role = "input"
+
+[params.gain]
+kind = "real"
+default = "1"
+label = "Voltage gain (V/V)"
+
+[sim]
+kind = "primitive"
+primitive = "vcvs"
+pins = ["1", "2", "3", "4"]

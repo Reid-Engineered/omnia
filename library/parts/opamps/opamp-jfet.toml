@@ -1,0 +1,48 @@
+schema = 1
+id = "opamp-jfet"
+name = "Op-amp (JFET-input)"
+category = "Op-Amps"
+description = "Generic high-impedance JFET-input operational amplifier macromodel requiring explicit supplies"
+tags = ["opamp", "jfet", "analog"]
+designator_prefix = "U"
+
+[symbol]
+builtin = "IC-COM-OpAmp"
+
+[[pins]]
+number = "3"
+name = "in+"
+role = "input"
+
+[[pins]]
+number = "2"
+name = "in-"
+role = "input"
+
+[[pins]]
+number = "8"
+name = "v+"
+role = "power"
+
+[[pins]]
+number = "4"
+name = "v-"
+role = "power"
+
+[[pins]]
+number = "1"
+name = "out"
+role = "output"
+
+[sim]
+kind = "subckt"
+file = "models/opamps/opamp-jfet.lib"
+entry = "OPAMP_JFET"
+pins = ["3", "2", "8", "4", "1"]
+
+[sim.supply]
+pins = ["8", "4"]
+
+[license]
+spdx = "CC0-1.0"
+source = "models/opamps/opamp-jfet.lib"

@@ -151,9 +151,9 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ## Milestone S1: core IR, ERC, netlist, models, and dual `SimEngine` backends
 
-### S1.1 v1 analog symbol set and symbol class · todo
+### S1.1 v1 analog symbol set and symbol class · done
 - Lane: assets · Depends: S0.2, parts P2.3 (`XD1`, `XD7`), parts P1.4 (`pins.toml` order, `XD5`), parts P2.4 (shared placement helper, `XD3`) · Read: `sim-plan.md` SD3, SD10, XD3, XD5; `parts-plan.md` PK6, PK11, PK12, PD1, PD5, PD7, PD11; `crates/omnia-symbols/{pins.toml,src/lib.rs}`, `xtask/src/symbols.rs`
-- Owns: `crates/omnia-symbols/` (`pins.toml`, regenerated `src/generated.rs`, symbol class in `src/lib.rs`), `xtask/src/symbols.rs` (only if needed to keep every existing `SymbolId` unchanged); new `library/parts/**` and `library/models/**` files for the extra `SD3` definitions (rail definitions included), the regenerated `crates/omnia-parts/src/generated.rs`, and their `THIRD_PARTY.md` rows. No `omnia-doc` file and no document schema work (`XD1`).
+- Owns: `crates/omnia-symbols/` (`pins.toml`, `svg/`, regenerated `src/generated.rs`, symbol class in `src/lib.rs`, `tests/symbols.rs`), `xtask/src/symbols.rs` (explicit contiguous `id`, `class`, and optional `svg` path so every existing `SymbolId` stays unchanged), `xtask/src/parts.rs` (1-parameter rustfmt parity in `render_rust`), `crates/omnia-app/src/parts/picker.rs` (`SYMBOL_CATALOG` rows and completeness test for new symbols), `crates/omnia-parts/src/catalog.rs` (built-in count/default/S1.1 assertions); new `library/parts/**` and `library/models/**` files for the extra `SD3` definitions (rail definitions included), the regenerated `crates/omnia-parts/src/generated.rs`, and their `THIRD_PARTY.md` rows. No `omnia-doc` file and no document schema work (`XD1`).
 - Do: add the symbol class (`SymbolClass`: `Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), a per-symbol type kept separate from parts `PD5` per-pin roles (`XD5`); compile the v1 analog symbols that parts `P1.4` did not add from `vendor/electronic-symbols/` (inductor, remaining independent DC/AC/pulse sources, VCVS/VCCS dependent sources, NPN & PNP BJT, NMOS & PMOS MOSFET, supply rail tags), appending them so every existing `SymbolId` stays unchanged; contribute their part definitions to the shared `library/` under generic ids and `PK11` licences (`XD3`, no second deck tree): BJT and MOSFET `.model`s, inductor and source primitives, op-amp macromodels built only from `R`/`C`/`E`/`G`/`D` and using parts `PD5`'s `SupplyDecl` (`SD3`), and `rail` definitions (`dc` parameter, no `primary_param`, class `PowerRail`, `SD10`).
 - Done when: every existing `SymbolId` is unchanged and all 12 goldens match with 0 differing pixels; every compiled symbol has a class; placing a generic op-amp with `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`) embeds its `[symbol] default = true` definition with the `SQ8` binding, and reading its `SupplyDecl` verifies the ordered `+15 V`/`−15 V` fallback (`XD3`); `INV12` and `cargo xtask parts --check` pass.
 
@@ -480,4 +480,37 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        subprocess regression test covering already-exited `0`/`1`/`2`
                        and live host termination; updated `S0.3.md` to list all nine
                        public `NgspiceLib` methods accurately. Status stays needs-human.
+2026-11-29 S1.1 done — Added `SymbolClass` (`Component`, `Ground`, `PowerRail`, `Instrument`,
+                       `Probe`) to `omnia-symbols` (`SD10`, `XD5`, kept separate from `PD5`
+                       per-pin roles) and updated `xtask/src/symbols.rs` to require explicit
+                       contiguous `id` (`0..N`) and `class` (plus optional workspace-relative
+                       `svg` path) in `crates/omnia-symbols/pins.toml`, keeping existing
+                       `SymbolId(0..=7)` unchanged (`XD5`). Appended 11 v1 analog and supply
+                       rail symbols (`SymbolId(8..=18)`): `Inductor-COM-Air`,
+                       `Source-COM-Square`, `Source-COM-Current`, first-party 4-terminal
+                       `Source-Omnia-VCVS` and `Source-Omnia-VCCS`, `Transistor-COM-BJT-NPN`,
+                       `Transistor-COM-BJT-PNP`, `Transistor-COM-MOSFET-N-Enhancement`,
+                       `Transistor-COM-MOSFET-P-Enhancement`, and `PowerRail`-class
+                       `Power-Omnia-RailPos` and `Power-Omnia-RailNeg`; regenerated
+                       `crates/omnia-symbols/src/generated.rs`. Contributed 18 `SD3`/`SD10`
+                       built-in definitions under `library/parts/**` (26 total) and 4 `CC0-1.0`
+                       models under `library/models/**` (`bjt-gp.lib`, `mosfet-enh.lib` with
+                       3-terminal discrete wrappers around Level-1 NMOS/PMOS `.model`s,
+                       `opamp-jfet.lib`, `opamp-gp.lib` built strictly from `R`/`C`/`E`/`G`/`D`
+                       with explicit `SupplyDecl` pins `8`/`4`), plus `inductor`,
+                       `vsource-pulse`, `isource-dc`, `vcvs`, `vccs`, and 7 `rail` definitions
+                       (`rail-pos-{3v3,5v,12v,15v}`, `rail-neg-{5v,12v,15v}`, `dc` param, no
+                       `primary_param`), recorded in `THIRD_PARTY.md` (`PK11`, `XD3`). Fixed
+                       1-parameter slice formatting in `xtask/src/parts.rs` so generated
+                       output matches `rustfmt`, regenerated `crates/omnia-parts/src/generated.rs`,
+                       and updated symbol-table/count assertions in
+                       `crates/omnia-app/src/parts/picker.rs` and
+                       `crates/omnia-parts/src/catalog.rs`. No `omnia-doc` edits (`XD1`).
+                       Verified `cargo xtask parts --check`, `cargo fmt --all --check`,
+                       workspace and `omnia-bench` (`scene-counts,readback`) clippy,
+                       `cargo deny check`, `INV12`, `Catalog::place_symbol` on `IC-COM-OpAmp`
+                       (`SQ8` + ordered `+15 V`/`-15 V` `SupplyDecl`), all 84 golden images
+                       (12 sheet + 72 overlay, 0 differing pixels), stress-sheet fingerprints,
+                       and workspace tests locally on Windows; CI repeats standard checks.
+                       Rule-1 scan clean; no budgets measured; no dependency added.
 ```

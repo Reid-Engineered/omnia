@@ -65,10 +65,33 @@ pub const SYMBOL_CATALOG: &[(&str, &str, &str)] = &[
     ("Diode-COM-Standard", "diodes", "Diode"),
     ("Ground-COM-General", "sources", "Ground"),
     ("IC-COM-OpAmp", "analog", "Op-amp"),
+    ("Inductor-COM-Air", "basic", "Inductor"),
+    ("Power-Omnia-RailNeg", "power", "Supply rail (-)"),
+    ("Power-Omnia-RailPos", "power", "Supply rail (+)"),
     ("Resistor-IEEE-Potentiometer", "basic", "Potentiometer"),
     ("Resistor-IEEE-Standard", "basic", "Resistor"),
     ("Source-COM-AC", "sources", "Voltage source (AC)"),
+    (
+        "Source-COM-Current",
+        "sources",
+        "Independent current source",
+    ),
     ("Source-COM-DC", "sources", "Voltage source (DC)"),
+    ("Source-COM-Square", "sources", "Pulse voltage source"),
+    ("Source-Omnia-VCCS", "sources", "VCCS dependent source"),
+    ("Source-Omnia-VCVS", "sources", "VCVS dependent source"),
+    ("Transistor-COM-BJT-NPN", "transistors", "BJT (NPN)"),
+    ("Transistor-COM-BJT-PNP", "transistors", "BJT (PNP)"),
+    (
+        "Transistor-COM-MOSFET-N-Enhancement",
+        "transistors",
+        "MOSFET (N-channel)",
+    ),
+    (
+        "Transistor-COM-MOSFET-P-Enhancement",
+        "transistors",
+        "MOSFET (P-channel)",
+    ),
 ];
 
 /// The category id and display name of `def` ([`SYMBOL_CATALOG`], else the fallback).
@@ -656,7 +679,10 @@ mod tests {
         let basic = &menu[1];
         assert_eq!(basic.category.id, "basic");
         let labels: Vec<_> = basic.entries.iter().map(|e| e.label).collect();
-        assert_eq!(labels, ["Capacitor", "Potentiometer", "Resistor"]);
+        assert_eq!(
+            labels,
+            ["Capacitor", "Inductor", "Potentiometer", "Resistor"]
+        );
         let empty: Vec<_> = menu
             .iter()
             .filter(|group| group.entries.is_empty())
@@ -665,11 +691,9 @@ mod tests {
         assert_eq!(
             empty,
             [
-                "transistors",
                 "logic",
                 "mcu",
                 "indicators",
-                "power",
                 "misc",
                 "electromech",
                 "switches"
@@ -896,7 +920,7 @@ mod tests {
 
     /// Debug selector of a symbol row in a category popover.
     fn row_selector(symbol: SymbolId) -> &'static str {
-        const ROWS: [&str; 8] = [
+        const ROWS: [&str; 19] = [
             "picker-place-0",
             "picker-place-1",
             "picker-place-2",
@@ -905,6 +929,17 @@ mod tests {
             "picker-place-5",
             "picker-place-6",
             "picker-place-7",
+            "picker-place-8",
+            "picker-place-9",
+            "picker-place-10",
+            "picker-place-11",
+            "picker-place-12",
+            "picker-place-13",
+            "picker-place-14",
+            "picker-place-15",
+            "picker-place-16",
+            "picker-place-17",
+            "picker-place-18",
         ];
         ROWS[symbol.index()]
     }

@@ -9,6 +9,21 @@ mod generated;
 /// Identifier of a symbol definition inside [`SymbolLibrary`] (defined in `omnia-doc`).
 pub use omnia_doc::SymbolId;
 
+/// Per-symbol semantic class, kept separate from per-pin electrical roles (`SD10`, `XD5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SymbolClass {
+    /// Ordinary electrical component (passive, source, semiconductor, op-amp, etc.).
+    Component,
+    /// Reference ground symbol (SPICE node `0`, `SK10`).
+    Ground,
+    /// Named supply rail tag (`SD10`, lowered with the `rail` primitive).
+    PowerRail,
+    /// On-sheet virtual instrument block (`XSC1`, `XMM1`, `XBP1`, `SD10`).
+    Instrument,
+    /// On-sheet signal probe (`SD10`).
+    Probe,
+}
+
 /// A connection pin on a [`SymbolDef`], in symbol-local nanometre coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pin {
@@ -110,11 +125,12 @@ fn clean_f32(v: f32) -> f32 {
     if v == 0.0 { 0.0 } else { v }
 }
 
-/// Complete definition of one schematic symbol: identity, placed bounds, pins, and artwork.
+/// Complete definition of one schematic symbol: identity, class, placed bounds, pins, and artwork.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SymbolDef {
     pub id: SymbolId,
     pub name: &'static str,
+    pub class: SymbolClass,
     pub bounds: Rect,
     pub pins: &'static [Pin],
     pub art: &'static SymbolArt,
@@ -308,19 +324,32 @@ mod tests {
         }
         assert!(library.try_get(SymbolId(999)).is_none());
 
-        // Existing symbol ids remain unchanged when new symbols are added (PD11).
-        for (expected_id, expected_name) in [
-            (SymbolId(0), "Capacitor-IEEE-NonPolarized"),
-            (SymbolId(1), "Diode-COM-Standard"),
-            (SymbolId(2), "Ground-COM-General"),
-            (SymbolId(3), "IC-COM-OpAmp"),
-            (SymbolId(4), "Resistor-IEEE-Potentiometer"),
-            (SymbolId(5), "Resistor-IEEE-Standard"),
+        // Existing symbol ids remain unchanged when new symbols are added (PD11, XD5).
+        for (expected_id, expected_name, expected_class) in [
+            (
+                SymbolId(0),
+                "Capacitor-IEEE-NonPolarized",
+                SymbolClass::Component,
+            ),
+            (SymbolId(1), "Diode-COM-Standard", SymbolClass::Component),
+            (SymbolId(2), "Ground-COM-General", SymbolClass::Ground),
+            (SymbolId(3), "IC-COM-OpAmp", SymbolClass::Component),
+            (
+                SymbolId(4),
+                "Resistor-IEEE-Potentiometer",
+                SymbolClass::Component,
+            ),
+            (
+                SymbolId(5),
+                "Resistor-IEEE-Standard",
+                SymbolClass::Component,
+            ),
+            (SymbolId(6), "Source-COM-AC", SymbolClass::Component),
+            (SymbolId(7), "Source-COM-DC", SymbolClass::Component),
         ] {
-            assert_eq!(
-                library.try_get(expected_id).map(|d| d.name),
-                Some(expected_name)
-            );
+            let def = library.try_get(expected_id).expect("existing symbol id");
+            assert_eq!(def.name, expected_name);
+            assert_eq!(def.class, expected_class);
         }
 
         // Empty and valid documents pass check_doc.
