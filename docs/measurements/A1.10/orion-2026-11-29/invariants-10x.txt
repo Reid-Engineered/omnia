@@ -1,0 +1,1370 @@
+=== Milestone A1 AINV 10x verification (post-timing) ===
+commit=fb4be1dc9be07e7d4de2c565110cdf17af42e761
+date=2026-11-29T17:59:54-05:00
+
+--- A1.1 Doc::fork proptest (10x = 1280 cases via PROPTEST_CASES) ---
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.76s
+     Running unittests src/lib.rs (target/debug/deps/omnia_doc-2981c8a0ff9d2880)
+
+running 1 test
+test doc::tests::a1_1_fork_equals_original_and_commits_identically has been running for over 60 seconds
+test doc::tests::a1_1_fork_equals_original_and_commits_identically ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; finished in 102.12s
+
+
+--- AINV8 (INV12 GPUI independence) ---
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling rustversion v1.0.23
+   Compiling smallvec v1.16.5
+   Compiling bitflags v2.13.2
+   Compiling simd-adler32 v0.3.10
+   Compiling slotmap v1.1.1
+   Compiling miniz_oxide v0.9.1
+   Compiling zlib-rs v0.6.8
+   Compiling constant_time_eq v0.6.1
+   Compiling log v0.4.35
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling arrayvec v0.7.8
+   Compiling polycool v0.4.0
+   Compiling ttf-parser v0.25.1
+   Compiling serde_derive v1.0.229
+   Compiling flate2 v1.1.11
+   Compiling winnow v1.0.5
+   Compiling bytemuck v1.25.2
+   Compiling hashbrown v0.17.1
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling indexmap v2.14.2
+   Compiling zeroize_derive v1.5.0
+   Compiling digest v0.10.7
+   Compiling zeroize v1.9.1
+   Compiling serde v1.0.229
+   Compiling kurbo v0.13.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling serde_json v1.0.154
+   Compiling typed-path v0.13.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling ron v0.12.3
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling zip v9.6.0
+   Compiling svgtypes v0.16.2
+   Compiling rustybuzz v0.20.1
+   Compiling fontdb v0.23.0
+   Compiling tiny-skia-path v0.11.4
+   Compiling sha2 v0.10.9
+   Compiling simplecss v0.2.2
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
+   Compiling usvg v0.46.0
+   Compiling xtask v0.1.0 (/home/marcus/omnia/xtask)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 45.04s
+     Running unittests src/main.rs (target/debug/deps/xtask-d2174a116ea862ba)
+
+running 1 test
+test tests::inv12_document_and_symbols_are_gpui_independent ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 2.37s
+
+
+--- omnia-cli AINV7 / AINV11 / ATC-mcp / contract ---
+   Compiling memchr v2.8.3
+   Compiling ron v0.12.3
+   Compiling serde_json v1.0.154
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+   Compiling omnia-cli v0.1.0 (/home/marcus/omnia/crates/omnia-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.30s
+     Running unittests src/main.rs (target/debug/deps/omnia-b4b556eb611d76e3)
+
+running 25 tests
+test mcp::tests::a1_8_ad1_outer_parser_preserves_raw_arguments_for_overflow_numbers_and_inspect_prompt ... ok
+test mcp::tests::a1_8_ad1_tools_call_structured_content_strict_arguments_and_errors ... ok
+test mcp::tests::a1_8_handshake_versions_and_aq15_no_tasks ... ok
+test mcp::tests::a1_8_invalid_opening_request_does_not_lock_era_and_handshake_requires_initialized ... ok
+test mcp::tests::a1_8_logging_filtering_and_ad14_no_document_text_leak ... ok
+test mcp::tests::a1_8_ak2_oversized_mcp_line_refused_and_session_continues ... ok
+test mcp::tests::a1_8_method_and_handshake_validation_precede_era_selection_and_deep_nesting_is_safe ... ok
+test mcp::tests::a1_8_one_era_per_process_and_no_guessing ... ok
+test mcp::tests::a1_8_mcp_with_root_tracks_save_and_close_in_docs_resource ... ok
+test mcp::tests::a1_8_resources_all_uris_and_handshake_subscriptions ... ok
+test mcp::tests::a1_8_stateless_discover_version_error_and_aq15 ... ok
+test mcp::tests::a1_8_stateless_resource_misses_use_invalid_params_and_listen_requires_filter ... ok
+test tests::a1_7_a_closed_stdout_exits_1_with_the_reason_on_stderr ... ok
+test mcp::tests::a1_8_ainv11_tools_list_matches_catalog_and_schemas ... ok
+test mcp::tests::a1_8_save_replay_does_not_roll_back_docs_path ... ok
+test mcp::tests::a1_8_exact_transcript_fixtures ... ok
+test tests::a1_7_ad1_serve_session_equals_the_service_in_process ... ok
+test tests::a1_7_call_exit_codes_follow_the_outcome ... ok
+test tests::a1_7_capabilities_prints_the_result_of_a_capabilities_call ... ok
+test tests::a1_7_serve_refuses_an_id_that_is_not_a_string_or_integer ... ok
+test tests::a1_7_ainv11_schema_prints_the_committed_files ... ok
+test tests::a1_7_usage_errors_exit_2_with_nothing_on_stdout ... ok
+test tests::a1_7_serve_refuses_an_oversized_line_and_goes_on ... ok
+test tests::a1_7_ad1_a_carriage_return_at_the_end_of_input_is_part_of_the_line ... ok
+test tests::a1_7_ad1_call_and_serve_give_byte_identical_responses ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.63s
+
+     Running tests/contract.rs (target/debug/deps/contract-aa7381e7237417bd)
+
+running 4 tests
+test a1_9_transcript_fixtures_are_complete_and_valid ... ok
+test a1_9_contract_matches_catalog_and_schemas ... ok
+test a1_9_contract_check_detects_missing_and_extra_entries ... ok
+test a1_9_evidence_register_paths_and_tests_exist ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+
+--- omnia-agent full lib suite across 10 distinct PROPTEST_RNG_SEEDs (10x cases per proptest) ---
+
+[PROPTEST_RNG_SEED=1001]
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.69s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.61s
+
+
+[PROPTEST_RNG_SEED=1002]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.37s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.46s
+
+
+[PROPTEST_RNG_SEED=1003]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.68s
+
+
+[PROPTEST_RNG_SEED=1004]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.13s
+
+
+[PROPTEST_RNG_SEED=1005]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.08s
+
+
+[PROPTEST_RNG_SEED=1006]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.01s
+
+
+[PROPTEST_RNG_SEED=1007]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.51s
+
+
+[PROPTEST_RNG_SEED=1008]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.62s
+
+
+[PROPTEST_RNG_SEED=1009]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.19s
+
+
+[PROPTEST_RNG_SEED=1010]
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
+
+running 115 tests
+test approval::tests::deny_policy_returns_approval_denied ... ok
+test approval::tests::effect_digests_are_deterministic_and_bind_every_input ... ok
+test approval::tests::ainv9_tier3_requires_matching_echo_and_consumes_grant ... ok
+test catalog::tests::ainv11_catalog_rows_follow_the_dispatch_table ... ok
+test catalog::tests::ak8_units_and_ak2_to_ak6_limits ... ok
+test catalog::tests::job_tools_wait_for_a3 ... ok
+test catalog::tests::section_10_1_tiers_and_annotations ... ok
+test error::tests::ainv10_command_error_details_keep_their_ids ... ok
+test error::tests::ainv10_every_command_error_variant_has_its_own_code ... ok
+test diff::tests::a_no_op_has_an_empty_diff ... ok
+test error::tests::section_9_4_stale_revision_example ... ok
+test error::tests::error_codes_are_unique_snake_case ... ok
+test error::tests::unit_codes_refuse_details_and_detail_codes_require_them ... ok
+test diff::tests::merge_split_move_and_text_are_reported_with_full_fields ... ok
+test files::tests::open_enforces_ak2_file_size_and_version_check ... ok
+test diff::tests::a_large_edit_is_truncated_to_one_page ... ok
+test files::tests::prefix_boundary_sibling_directory_is_outside_root ... ok
+test files::tests::ptc_unknown_symbol_agent_file_host_refuses_unknown_symbol ... ok
+test files::tests::atc_path_01_refuses_traversal_outside_absolute_and_symlink_escapes ... ok
+test files::tests::staged_write_failure_halfway_keeps_old_file_and_cleans_temp ... ok
+test files::tests::windows_unc_and_device_paths_are_refused_lexically_without_probing ... ok
+test files::tests::ptc_v2_compat_and_v3_save_through_agent_file_host ... ok
+test ops::tests::an_unknown_symbol_is_refused_without_echoing_its_name ... ok
+test ops::tests::each_operation_maps_to_its_command ... ok
+test preview::tests::preview_ids_are_deterministic_and_bind_every_input ... ok
+test host::tests::headless_host_forwards_to_the_document_and_never_reuses_handles ... ok
+test read::tests::a_cursor_survives_edits ... ok
+test preview::tests::run_leaves_the_document_untouched_and_matches_the_commit ... ok
+test read::tests::a_part_with_a_foreign_symbol_is_internal_not_a_guess ... ok
+test files::tests::valid_paths_inside_roots_and_multi_root_resolution_work ... ok
+test files::tests::ainv12_escaping_paths_are_refused_in_windows_and_posix_forms ... ok
+test read::tests::bad_cursors_and_limits_are_refused ... ok
+test read::tests::atc_net_01_wires_crossing_at_interiors_are_two_nets ... ok
+test read::tests::atc_read_01_summary_of_an_opened_100_sheet ... ok
+test read::tests::inspect_returns_only_what_include_names ... ok
+test read::tests::items_carry_their_stored_fields ... ok
+test read::tests::default_page_is_ak4_and_a_full_last_page_has_no_cursor ... ok
+test read::tests::nets_keys_prefer_pins_then_wires_then_labels ... ok
+test read::tests::query_modes_differ_as_wd8_says ... ok
+test read::tests::query_modes_project_the_doc_queries ... ok
+test read::tests::symbols_project_the_library_in_id_order ... ok
+test schema::codec::tests::ad12_orientation_names_follow_the_orient_constants ... ok
+test schema::codec::tests::ak8_points_are_integer_pairs_and_bounds_are_checked ... ok
+test schema::codec::tests::aq5_ids_are_canonical ... ok
+test schema::json::tests::stored_successes_are_the_keyed_operations ... ok
+test schema::tests::a_documents_result_carries_its_handle_and_revision ... ok
+test schema::tests::a_response_with_both_result_and_error_is_refused ... ok
+test schema::tests::ainv11_committed_schemas_equal_generated ... ok
+test schema::tests::ainv11_decoder_dispatches_exactly_the_catalog ... ok
+test read::tests::items_are_paged_in_canonical_order_at_every_limit ... ok
+test schema::tests::ainv5_error_paths_do_not_depend_on_key_order ... ok
+test schema::tests::ainv11_generation_is_deterministic_and_covers_the_catalog ... ok
+test schema::tests::ak2_to_ak4_limits_are_refused_not_truncated ... ok
+test schema::tests::arguments_decoder_and_schema_agree ... ok
+test schema::tests::both_forms_check_limits_first_and_report_in_byte_order ... ok
+test schema::tests::both_request_forms_report_the_same_fault ... ok
+test schema::tests::decoder_refuses_nulls_positional_arrays_and_null_errors ... ok
+test schema::tests::duplicate_keys_report_alike_in_both_forms ... ok
+test schema::tests::envelope_decoder_and_schema_agree ... ok
+test schema::tests::errors_round_trip ... ok
+test schema::tests::every_request_the_api_builds_decodes_back ... ok
+test read::tests::nets_equal_a_brute_force_partition ... ok
+test schema::tests::every_result_knows_whether_it_belongs_to_a_document ... ok
+test schema::tests::id_patterns_agree_with_the_codecs ... ok
+test schema::tests::job_dtos_round_trip_before_they_are_published ... ok
+test schema::tests::malformed_requests_get_typed_errors ... ok
+test schema::tests::mcp_arguments_carry_the_idempotency_key ... ok
+test schema::tests::minus_zero_reads_as_zero ... ok
+test schema::tests::misplaced_keys_are_refused_as_such ... ok
+test schema::tests::per_op_response_schemas_agree_with_the_decoder ... ok
+test schema::tests::request_status_applied_is_a_matching_success ... ok
+test schema::tests::every_response_the_api_builds_decodes_back ... ok
+test schema::tests::response_decoder_and_schema_agree ... ok
+test schema::tests::responses_refuse_unknown_fields_and_wrong_shapes ... ok
+test schema::tests::requests_round_trip_and_validate ... ok
+test schema::tests::retryable_cannot_contradict_the_code ... ok
+test schema::tests::schema_checks_refuse_mutated_documents ... ok
+test schema::tests::schemas_refuse_values_the_codecs_cannot_hold ... ok
+test schema::tests::section_9_1_objects_reject_unknown_fields ... ok
+test schema::tests::section_9_3_example_shapes ... ok
+test schema::tests::stored_responses_cannot_name_another_operation ... ok
+test schema::tests::the_capabilities_result_validates ... ok
+test schema::validate::tests::decimal_ranges_are_exact_at_their_edges ... ok
+test schema::validate::tests::integers_compare_exactly_beyond_64_bits ... ok
+test schema::validate::tests::patterns_match_the_regular_expression_subset ... ok
+test schema::validate::tests::unions_report_the_failure_with_most_segments ... ok
+test service::tests::ainv1_omnia_agent_calls_no_doc_mutator_but_apply_undo_and_redo ... ok
+test schema::tests::responses_round_trip_and_validate ... ok
+test service::tests::ainv2_preview_equals_commit ... ok
+test service::tests::ainv4_a_refused_request_changes_nothing ... ok
+test service::tests::ainv5_the_same_state_and_request_give_the_same_bytes ... ok
+test service::tests::ainv6_no_mutation_without_the_current_revision ... ok
+test service::tests::ainv3_reads_leave_the_document_and_its_history_unchanged ... ok
+test service::tests::ainv9_close_dirty_document_requires_discard_flag_and_matching_approval ... ok
+test service::tests::atc_edit_01_preview_apply_with_the_preview_id_then_undo ... ok
+test service::tests::atc_edit_02_an_old_expected_revision_is_stale ... ok
+test service::tests::atc_edit_03_the_same_key_twice_is_byte_identical_in_both_forms ... ok
+test service::tests::atc_edit_04_a_missing_item_in_the_third_operation_refuses_the_batch ... ok
+test service::tests::atc_edit_05_a_preview_id_from_other_operations_is_a_mismatch ... ok
+test service::tests::atc_edit_06_a_persons_edit_between_apply_and_undo_makes_the_undo_stale ... ok
+test service::tests::atc_path_01_service_refuses_outside_paths_without_reading ... ok
+test service::tests::atc_save_01_and_ainv9_save_new_then_overwrite_with_echoed_digest_and_idempotency ... ok
+test service::tests::capabilities_answer_the_catalog ... ok
+test service::tests::custom_policy_enforces_discard_flag_under_allow_and_denies_save_under_deny ... ok
+test service::tests::new_is_limited_to_ak6_documents_and_doc_ids_are_never_reused ... ok
+test service::tests::read_errors_point_into_the_form_the_request_came_in ... ok
+test service::tests::request_status_reports_not_run_applied_and_failed ... ok
+test service::tests::sessions_are_separate_and_an_unknown_session_is_refused ... ok
+test service::tests::the_idempotency_cache_keeps_the_newest_ak5_entries ... ok
+test service::tests::the_same_key_with_another_request_is_a_conflict ... ok
+test service::tests::undo_and_redo_need_a_step_and_the_current_revision ... ok
+test service::tests::unknown_symbols_and_document_rules_are_refused_with_their_codes ... ok
+test service::tests::ainv7_replaying_a_key_returns_identical_bytes_and_applies_at_most_once ... ok
+test schema::tests::ak2_bounds_both_canonical_forms ... ok
+test read::tests::ainv5_reverse_insertion_gives_identical_bytes_up_to_ids ... ok
+
+test result: ok. 115 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.20s
+
+
+=== COMPLETE (2026-11-29T18:08:55-05:00) ===
