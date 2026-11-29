@@ -2238,11 +2238,15 @@ pins = ["1", "2"]
             let _ = ok_release_rx.recv();
         }));
 
+        let handshake_timeout = std::time::Duration::from_secs(5);
+
         let (ok_lock_held, ok_reads_in_flight, ok_t1, ok_t2) = std::thread::scope(|scope| {
             let mut ok_release = ReleaseOnDrop(Some(ok_release_tx));
             let cat1 = Arc::clone(&catalog);
             let h1 = scope.spawn(move || cat1.resolve("conc/amp-ok"));
-            ok_entered_rx.recv().unwrap();
+            ok_entered_rx
+                .recv_timeout(handshake_timeout)
+                .expect("thread 1 should reach after_disk_resolve_hook");
 
             // Mutate disk to tampered bytes while Thread 1 is paused before committing.
             fs::write(dir.join("models/amp-ok.lib"), tampered_model.as_bytes()).unwrap();
@@ -2254,7 +2258,9 @@ pins = ["1", "2"]
             }));
             let cat2 = Arc::clone(&catalog);
             let h2 = scope.spawn(move || cat2.resolve("conc/amp-ok"));
-            t2_at_lock_rx.recv().unwrap();
+            t2_at_lock_rx
+                .recv_timeout(handshake_timeout)
+                .expect("thread 2 should reach before_lock_hook");
 
             let lock_held = ok_entry.resolve_lock.try_lock().is_err();
             let reads_in_flight = ok_entry.disk_resolves.load(Ordering::SeqCst);
@@ -2297,7 +2303,9 @@ pins = ["1", "2"]
             let mut bad_release = ReleaseOnDrop(Some(bad_release_tx));
             let cat1 = Arc::clone(&catalog);
             let h1 = scope.spawn(move || cat1.resolve("conc/amp-bad"));
-            bad_entered_rx.recv().unwrap();
+            bad_entered_rx
+                .recv_timeout(handshake_timeout)
+                .expect("thread 1 should reach after_disk_resolve_hook");
 
             // Repair disk to clean bytes while Thread 1 is paused before committing.
             fs::write(dir.join("models/amp-bad.lib"), CUSTOM_AMP_MODEL.as_bytes()).unwrap();
@@ -2308,7 +2316,9 @@ pins = ["1", "2"]
             }));
             let cat2 = Arc::clone(&catalog);
             let h2 = scope.spawn(move || cat2.resolve("conc/amp-bad"));
-            t2_at_lock_rx.recv().unwrap();
+            t2_at_lock_rx
+                .recv_timeout(handshake_timeout)
+                .expect("thread 2 should reach before_lock_hook");
 
             let lock_held = bad_entry.resolve_lock.try_lock().is_err();
             let reads_in_flight = bad_entry.disk_resolves.load(Ordering::SeqCst);
