@@ -1059,19 +1059,18 @@ impl Doc {
         }
         doc.part_defs.prune_unreferenced();
         // PD3: every unique referenced definition appears at most once in the definition table.
-        let referenced: Vec<(PartDefId, &EmbeddedPartDef)> = doc.part_defs.referenced().collect();
-        for (i, &(id_a, def_a)) in referenced.iter().enumerate() {
-            for &(id_b, def_b) in &referenced[i + 1..] {
-                if def_a.source_id == def_b.source_id
-                    && def_a.content_hash == def_b.content_hash
-                    && def_a == def_b
-                {
-                    return Err(invalid(format!(
-                        "part definition {} duplicates part definition {}",
-                        id_b.0, id_a.0
-                    )));
-                }
+        // Traverse in ascending PartDefId order with an O(n) structural lookup so duplicate
+        // diagnostics remain deterministic without quadratic pairwise scanning.
+        let mut seen_defs: std::collections::HashMap<&EmbeddedPartDef, PartDefId> =
+            std::collections::HashMap::new();
+        for (def_id, def) in doc.part_defs.referenced() {
+            if let Some(&first_id) = seen_defs.get(def) {
+                return Err(invalid(format!(
+                    "part definition {} duplicates part definition {}",
+                    def_id.0, first_id.0
+                )));
             }
+            seen_defs.insert(def, def_id);
         }
         Self::load_wires_and_labels(&mut doc, sheet.wires, sheet.labels)?;
         doc.revision = sheet.revision;
