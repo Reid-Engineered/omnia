@@ -54,7 +54,7 @@ Header (32 bytes, fixed)
   reserved     4   zero
 
 Section table (section_cnt × 24 bytes)
-  kind   u32   e.g. META, STRINGS, PARTS, WIRES, LABELS, SYMBOLS, PART_DEFS
+  kind   u32   e.g. META, STRINGS, PARTS, WIRES, LABELS, SYMBOLS, PART_DEFS, EXT_DATA
   flags  u32   bit 0 compressed, bit 1 must-understand
   offset u64
   len    u32   stored length
@@ -74,6 +74,11 @@ Sections, in kind order, then a trailer:
 - **`PART_DEFS`** (reserved for `parts-plan.md` `PD3`, `PQ8`): deduplicated `EmbeddedPartDef`
   records referenced by `PARTS` (`def` id + non-default `params` overrides) if this binary
   proposal is accepted at `FH0`.
+- **`EXT_DATA`** (reserved for `plugin-plan.md` `ED5`, `EK7`): optional section storing
+  namespaced `omnia-doc` `DocExt` blocks (`PluginNamespace` -> `ExtEntry`, document-level and
+  item-level) if this binary proposal is accepted at `FH0`. Not marked must-understand; note that
+  an older binary reader that skips unknown sections would drop `EXT_DATA` if it re-saves the
+  file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly.
 - **Unknown sections**: skipped on load. If marked must-understand, the file is refused with a
   clear message instead.
 
