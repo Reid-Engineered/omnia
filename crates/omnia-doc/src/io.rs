@@ -27,8 +27,23 @@ use super::*;
 
 type Coords = (i32, i32);
 
+/// Typed error payload wrapped in an `io::Error` (`InvalidData`) when [`Doc::load`] encounters an
+/// unsupported RON test-sheet version (`PK9`, `PTC-version-refuse`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsupportedVersionError {
+    pub version: u32,
+}
+
+impl fmt::Display for UnsupportedVersionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unsupported test-sheet version: {}", self.version)
+    }
+}
+
+impl std::error::Error for UnsupportedVersionError {}
+
 #[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename = "Sheet", deny_unknown_fields)]
 struct SheetV2 {
     version: u32,
     revision: u64,
@@ -39,7 +54,7 @@ struct SheetV2 {
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
-#[serde(deny_unknown_fields)]
+#[serde(rename = "PartRecord", deny_unknown_fields)]
 struct PartRecordV2 {
     symbol: u16,
     at: Coords,
@@ -51,7 +66,7 @@ struct PartRecordV2 {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename = "Sheet", deny_unknown_fields)]
 struct SheetV3 {
     version: u32,
     revision: u64,
@@ -70,7 +85,41 @@ struct PartRecordV3 {
     designator: String,
     value: String,
     def: u32,
+    #[serde(deserialize_with = "deserialize_unique_params")]
     params: BTreeMap<String, ParamValueRecord>,
+}
+
+/// Deserializes a part's parameter override map, refusing duplicate keys instead of silently
+/// overwriting earlier entries (`PD8`, `PINV12`).
+fn deserialize_unique_params<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, ParamValueRecord>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct UniqueParamsVisitor;
+
+    impl<'de> Visitor<'de> for UniqueParamsVisitor {
+        type Value = BTreeMap<String, ParamValueRecord>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a parameter override map with unique keys")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, ParamValueRecord>()? {
+                if out.insert(key.clone(), value).is_some() {
+                    return Err(de::Error::custom(format!(
+                        "duplicate parameter override {key:?}"
+                    )));
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_map(UniqueParamsVisitor)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -204,7 +253,7 @@ enum EmbeddedSimBindingRecord {
 enum ParsedSheet {
     V2(SheetV2),
     V3(SheetV3),
-    Unsupported,
+    Unsupported(u32),
     Fallback(u32),
 }
 
@@ -389,14 +438,14 @@ impl<'de> Deserialize<'de> for ParsedSheet {
                             labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
                         }))
                     }
-                    _ => {
+                    other => {
                         while let Some(key) = map.next_key::<MaybeVersionKey>()? {
                             if matches!(key, MaybeVersionKey::Version) {
                                 return Err(de::Error::duplicate_field("version"));
                             }
                             let _ = map.next_value::<de::IgnoredAny>()?;
                         }
-                        Ok(ParsedSheet::Unsupported)
+                        Ok(ParsedSheet::Unsupported(other))
                     }
                 }
             }
@@ -772,6 +821,14 @@ impl Doc {
     ) -> Result<Self, StoreError> {
         let mut doc = Self::new();
         for (part, pins, bounds) in parts {
+            // Enforce the PK7 pin cap and K1 local-bounds limits up front so every constructed
+            // document passes v3 validation on save/load (`PINV4`).
+            if pins.len() > crate::part_def::MAX_PINS
+                || !bounds.min.is_in_bounds()
+                || !bounds.max.is_in_bounds()
+            {
+                return Err(StoreError::OutOfBounds);
+            }
             doc.insert_part(part, &pins, bounds)?;
         }
         for wire in wires {
@@ -862,8 +919,8 @@ impl Doc {
                 let sheet: SheetV3 = ron::de::from_bytes(&bytes).map_err(invalid)?;
                 Self::load_v3(sheet)
             }
-            ParsedSheet::Unsupported | ParsedSheet::Fallback(_) => {
-                Err(invalid("unsupported test-sheet version"))
+            ParsedSheet::Unsupported(version) | ParsedSheet::Fallback(version) => {
+                Err(invalid(UnsupportedVersionError { version }))
             }
         }
     }
@@ -1001,6 +1058,21 @@ impl Doc {
             }
         }
         doc.part_defs.prune_unreferenced();
+        // PD3: every unique referenced definition appears at most once in the definition table.
+        let referenced: Vec<(PartDefId, &EmbeddedPartDef)> = doc.part_defs.referenced().collect();
+        for (i, &(id_a, def_a)) in referenced.iter().enumerate() {
+            for &(id_b, def_b) in &referenced[i + 1..] {
+                if def_a.source_id == def_b.source_id
+                    && def_a.content_hash == def_b.content_hash
+                    && def_a == def_b
+                {
+                    return Err(invalid(format!(
+                        "part definition {} duplicates part definition {}",
+                        id_b.0, id_a.0
+                    )));
+                }
+            }
+        }
         Self::load_wires_and_labels(&mut doc, sheet.wires, sheet.labels)?;
         doc.revision = sheet.revision;
         Ok(doc)
@@ -1509,24 +1581,33 @@ mod tests {
                 "expected refusal for: {text}"
             );
         }
-        // Unsupported versions specifically report "unsupported test-sheet version".
-        for text in [
-            "(version:4,revision:0,parts:[],wires:[],labels:[])",
-            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
-            "(version:1,parts:[],wires:[],labels:[])",
-            "(revision:0,version:1,parts:[],wires:[],labels:[])",
+        // Unsupported versions specifically wrap `UnsupportedVersionError`.
+        for (expected_ver, text) in [
+            (4, "(version:4,revision:0,parts:[],wires:[],labels:[])"),
+            (
+                4,
+                "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
+            ),
+            (1, "(version:1,parts:[],wires:[],labels:[])"),
+            (1, "(revision:0,version:1,parts:[],wires:[],labels:[])"),
         ] {
             let err = Doc::load(text.as_bytes()).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-            assert!(
-                err.to_string().contains("unsupported test-sheet version"),
-                "unexpected message for {text}: {err}"
+            let typed = err
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<UnsupportedVersionError>());
+            assert_eq!(
+                typed,
+                Some(&UnsupportedVersionError {
+                    version: expected_ver
+                }),
+                "expected typed UnsupportedVersionError for {text}, got: {err}"
             );
         }
     }
 
     #[test]
-    fn loads_out_of_order_fields_in_v2_and_v3() {
+    fn loads_out_of_order_and_named_v2_and_v3_sheets() {
         let v2 = "(revision:3,parts:[],wires:[],labels:[],version:2)";
         let d2 = Doc::load(v2.as_bytes()).unwrap();
         assert_eq!(d2.revision(), 3);
@@ -1534,6 +1615,179 @@ mod tests {
         let v3 = "(labels:[],wires:[],parts:[],part_defs:[],revision:9,version:3)";
         let d3 = Doc::load(v3.as_bytes()).unwrap();
         assert_eq!(d3.revision(), 9);
+
+        // Named v2 structs (`Sheet(...)` / `PartRecord(...)`) with `version` first and later.
+        let named_v2_first = r#"Sheet(
+            version: 2,
+            revision: 4,
+            parts: [Some(PartRecord(
+                symbol: 5,
+                at: (0, 0),
+                orient: 0,
+                designator: "R1",
+                value: "10k",
+                local_pins: [(-10, 0), (10, 0)],
+                local_bounds: ((-10, -5), (10, 5)),
+            ))],
+            wires: [Some(((10, 0), (20, 0)))],
+            labels: [Some(((20, 0), "OUT"))],
+        )"#;
+        let named_v2_later = r#"Sheet(
+            revision: 4,
+            parts: [Some(PartRecord(
+                symbol: 5,
+                at: (0, 0),
+                orient: 0,
+                designator: "R1",
+                value: "10k",
+                local_pins: [(-10, 0), (10, 0)],
+                local_bounds: ((-10, -5), (10, 5)),
+            ))],
+            wires: [Some(((10, 0), (20, 0)))],
+            labels: [Some(((20, 0), "OUT"))],
+            version: 2,
+        )"#;
+        let d_first = Doc::load(named_v2_first.as_bytes()).unwrap();
+        let d_later = Doc::load(named_v2_later.as_bytes()).unwrap();
+        assert_eq!(d_first, d_later);
+        assert_eq!(d_first.revision(), 4);
+        assert_eq!(d_first.part_count(), 1);
+        assert_eq!(d_first.part(PartId(0)).unwrap().symbol, SymbolId(5));
+        assert_pinv12_all_live_parts(&d_first);
+    }
+
+    #[test]
+    fn from_items_enforces_max_pins_and_local_bounds_for_pinv4() {
+        let p = Part {
+            symbol: SymbolId(0),
+            at: Pt::ZERO,
+            orient: Orient::IDENTITY,
+            designator: "U1".into(),
+            value: "".into(),
+        };
+        let bounds = Rect::new(Pt::ZERO, Pt::ZERO).unwrap();
+
+        // Exactly MAX_PINS (256) succeeds and satisfies PINV4 round-trip.
+        let pins_256: Vec<Pt> = (0..crate::part_def::MAX_PINS as i32)
+            .map(|x| Pt { x, y: 0 })
+            .collect();
+        let doc = Doc::from_items([(p.clone(), pins_256, bounds)], [], []).unwrap();
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        assert_eq!(Doc::load(bytes.as_slice()).unwrap(), doc);
+
+        // MAX_PINS + 1 (257) is refused by `Doc::from_items`.
+        let pins_257: Vec<Pt> = (0..=(crate::part_def::MAX_PINS as i32))
+            .map(|x| Pt { x, y: 0 })
+            .collect();
+        assert_eq!(
+            Doc::from_items([(p.clone(), pins_257, bounds)], [], []).unwrap_err(),
+            StoreError::OutOfBounds
+        );
+
+        // Out-of-bounds `local_bounds` (bypassing `Rect::new`) is also refused by `Doc::from_items`.
+        let oob_bounds = Rect {
+            min: Pt {
+                x: -crate::SHEET_LIMIT_NM - 1,
+                y: 0,
+            },
+            max: Pt::ZERO,
+        };
+        assert_eq!(
+            Doc::from_items([(p, vec![Pt::ZERO], oob_bounds)], [], []).unwrap_err(),
+            StoreError::OutOfBounds
+        );
+    }
+
+    #[test]
+    fn v3_load_rejects_duplicate_param_override_keys() {
+        let mut doc = Doc::new();
+        let resistor = Arc::new(resistor_def());
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: resistor.symbol,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "4.7k".into(),
+            },
+            local_pins: resistor.local_pins.clone(),
+            local_bounds: resistor.local_bounds,
+            def: PlaceDef::Embed(resistor),
+            params: Params::from([("resistance".into(), real("4.7k", Some("ohm")))]),
+        })
+        .unwrap();
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        let valid_ron = String::from_utf8(bytes).unwrap();
+        let needle = "\"resistance\": Real(";
+        assert!(valid_ron.contains(needle));
+
+        // Invalid entry shadowed by a later valid entry for the same key must be refused.
+        let dup_invalid_then_valid = valid_ron.replacen(
+            needle,
+            "\"resistance\": Real(raw: \"-5\", value: -5.0), \"resistance\": Real(",
+            1,
+        );
+        let err = Doc::load(dup_invalid_then_valid.as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        // Identical duplicate keys must also be refused.
+        let dup_same = valid_ron.replacen(
+            needle,
+            "\"resistance\": Real(raw: \"4.7k\", value: 4700.0), \"resistance\": Real(",
+            1,
+        );
+        let err = Doc::load(dup_same.as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn v3_load_rejects_duplicate_live_definitions_and_keeps_distinct_ids() {
+        let mut doc = Doc::new();
+        let resistor = Arc::new(resistor_def());
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: resistor.symbol,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            local_pins: resistor.local_pins.clone(),
+            local_bounds: resistor.local_bounds,
+            def: PlaceDef::Embed(resistor.clone()),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        // Two live parts referencing structurally identical definitions at id 0 and id 2 (with
+        // `None` at id 1) violate PD3 and must be refused.
+        let mut sheet = doc.sheet_v3();
+        let dup_def = PartDefRecord::from_def(&resistor);
+        sheet.part_defs.push(None);
+        sheet.part_defs.push(Some(dup_def));
+        sheet.parts.push(Some(PartRecordV3 {
+            symbol: resistor.symbol.raw(),
+            at: (40, 0),
+            orient: 0,
+            designator: "R2".into(),
+            value: "10k".into(),
+            def: 2,
+            params: BTreeMap::new(),
+        }));
+        let err = Doc::load(ron::ser::to_string(&sheet).unwrap().as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        // Two live parts referencing definitions with equal content/hash but different `source_id`
+        // are distinct records (`PD9`) and load with their original ids (0 and 2) and hole (1)
+        // preserved.
+        sheet.part_defs[2].as_mut().unwrap().source_id = "custom:resistor-copy".into();
+        let loaded = Doc::load(ron::ser::to_string(&sheet).unwrap().as_bytes()).unwrap();
+        assert_eq!(loaded.part_def_id(PartId(0)), Some(PartDefId(0)));
+        assert_eq!(loaded.part_def_id(PartId(1)), Some(PartDefId(2)));
+        assert_eq!(loaded.part_def(PartDefId(1)), None);
+        assert_eq!(loaded.part_defs().count(), 2);
     }
 
     #[test]

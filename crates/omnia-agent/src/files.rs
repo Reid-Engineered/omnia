@@ -550,7 +550,9 @@ pub fn open_doc(path: &Path) -> Result<Doc, AgentError> {
 
 fn map_load_error(err: io::Error) -> AgentError {
     if err.kind() == io::ErrorKind::InvalidData
-        && err.to_string().contains("unsupported test-sheet version")
+        && err
+            .get_ref()
+            .is_some_and(|inner| inner.is::<omnia_doc::UnsupportedVersionError>())
     {
         return AgentError::new(ErrorKind::UnsupportedFileVersion);
     }
@@ -876,6 +878,54 @@ mod tests {
         let err = open_doc(&canon).unwrap_err();
         assert_eq!(err.code(), ErrorCode::IoError);
         assert!(!err.message.contains("SECRET_MARKER_TEXT_12345"));
+
+        // Invalid v3 sheet carrying an undeclared parameter literally named
+        // "unsupported test-sheet version" must report generic IoError, never
+        // UnsupportedFileVersion, and must not echo the parameter name (AD14).
+        let spoof = base.path().join("spoof.ron");
+        fs::write(
+            &spoof,
+            r#"(
+                version: 3,
+                revision: 0,
+                part_defs: [Some((
+                    source_id: "legacy:0",
+                    content_hash: None,
+                    name: "",
+                    category: "",
+                    description: "",
+                    designator_prefix: "",
+                    symbol: 0,
+                    local_pins: [(0, 0)],
+                    local_bounds: ((0, 0), (0, 0)),
+                    pins: [],
+                    params: [],
+                    primary_param: None,
+                    sim: None,
+                ))],
+                parts: [Some((
+                    symbol: 0,
+                    at: (0, 0),
+                    orient: 0,
+                    designator: "C1",
+                    value: "",
+                    def: 0,
+                    params: {
+                        "unsupported test-sheet version": Int(1),
+                    },
+                ))],
+                wires: [],
+                labels: [],
+            )"#,
+        )
+        .unwrap();
+        let canon = roots.resolve_read("spoof.ron").unwrap();
+        let err = open_doc(&canon).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::IoError);
+        assert_eq!(
+            err.message,
+            "the file is not a valid version 2 or 3 test sheet"
+        );
 
         // Over AK2 (8 MiB + 1 byte).
         let big = base.path().join("big.ron");
