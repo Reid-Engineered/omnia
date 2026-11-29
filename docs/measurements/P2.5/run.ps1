@@ -39,9 +39,24 @@ function New-RunDirectory([string]$Path) {
     }
     [System.IO.Directory]::CreateDirectory($Path) | Out-Null
     # Atomic OS-level claim (O_CREAT|O_EXCL via CreateNew); intentionally retained after
-    # completion so a concurrent or subsequent run can never reuse or overwrite this directory.
-    $claim = [System.IO.File]::Open((Join-Path $Path ".claim"), [System.IO.FileMode]::CreateNew)
-    $claim.Dispose()
+    # completion as the single authoritative campaign status marker (`in-progress`,
+    # `complete`, or `incomplete: <reason>`).
+    $claimPath = Join-Path $Path ".claim"
+    $claim = [System.IO.File]::Open($claimPath, [System.IO.FileMode]::CreateNew)
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes("in-progress`n")
+        $claim.Write($bytes, 0, $bytes.Length)
+        $claim.Flush($true)
+    } finally {
+        $claim.Dispose()
+    }
+}
+
+function Publish-ClaimMarker([string]$ResultsDir, [string]$Value) {
+    $claimPath = Join-Path $ResultsDir ".claim"
+    $tmpPath = Join-Path $ResultsDir (".claim.tmp.{0}" -f [System.Guid]::NewGuid().ToString("N"))
+    [System.IO.File]::WriteAllText($tmpPath, ($Value + "`n"), [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmpPath -Destination $claimPath -Force
 }
 
 function Get-NearestRank([long[]]$Sorted, [int]$Pct) {
@@ -224,7 +239,6 @@ try {
         $caseSummaries = [ordered]@{}
         $textLines = @(
             "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
-            "status: complete",
             "git_head: $headBefore",
             "binary_sha256: $binHashBefore",
             ""
@@ -292,7 +306,6 @@ try {
 
         $summaryObj = [ordered]@{
             task = "P2.5"
-            status = "complete"
             label = $Label
             reference_machine = $false
             git_head = $headBefore
@@ -309,8 +322,9 @@ try {
             Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.json")
         $textLines | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
 
-        # Keep `.claim` permanently so this completed directory can never be claimed again.
-        Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value "complete"
+        # Atomically publish `.claim` as the single authoritative completion marker only after
+        # both summaries are written; retained permanently so this directory is never reused.
+        Publish-ClaimMarker $results "complete"
         $campaignCompleted = $true
         Write-Host ($textLines -join "`n")
     } catch {
@@ -330,35 +344,7 @@ try {
                 }
             }
             $reason = if ($failureMessage) { $failureMessage } else { "campaign aborted before completion" }
-            $summaryJsonPath = Join-Path $results "summary-$Label.json"
-            $summaryTxtPath = Join-Path $results "summary-$Label.txt"
-            Remove-Item -LiteralPath $summaryJsonPath -Force -ErrorAction SilentlyContinue
-            try {
-                [ordered]@{
-                    task = "P2.5"
-                    status = "incomplete"
-                    reason = $reason
-                    label = $Label
-                    reference_machine = $false
-                    git_head = $headBefore
-                    binary_sha256 = $binHashBefore
-                } | ConvertTo-Json -Depth 4 |
-                    Set-Content -Encoding UTF8 -LiteralPath $summaryJsonPath
-            } catch {
-                # Keep stale complete JSON removed even if writing the incomplete JSON fails.
-            }
-            try {
-                @(
-                    "P2.5 10-repetition rotating campaign ($Label; non-reference, certifies nothing)",
-                    "status: incomplete",
-                    "reason: $reason",
-                    "git_head: $headBefore",
-                    "binary_sha256: $binHashBefore"
-                ) | Set-Content -Encoding UTF8 -LiteralPath $summaryTxtPath
-            } catch {
-                Remove-Item -LiteralPath $summaryTxtPath -Force -ErrorAction SilentlyContinue
-            }
-            Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value ("incomplete: " + $reason)
+            Publish-ClaimMarker $results ("incomplete: " + $reason)
         }
     }
 } finally {
