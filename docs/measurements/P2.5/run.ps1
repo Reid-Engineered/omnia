@@ -55,8 +55,20 @@ function New-RunDirectory([string]$Path) {
 function Publish-ClaimMarker([string]$ResultsDir, [string]$Value) {
     $claimPath = Join-Path $ResultsDir ".claim"
     $tmpPath = Join-Path $ResultsDir (".claim.tmp.{0}" -f [System.Guid]::NewGuid().ToString("N"))
-    [System.IO.File]::WriteAllText($tmpPath, ($Value + "`n"), [System.Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $tmpPath -Destination $claimPath -Force
+    $stream = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value + "`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    } finally {
+        $stream.Dispose()
+    }
+    try {
+        [System.IO.File]::Replace($tmpPath, $claimPath, $null)
+    } catch {
+        Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
 
 function Get-NearestRank([long[]]$Sorted, [int]$Pct) {
@@ -101,10 +113,17 @@ $results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 New-RunDirectory $results
 $rawDir = Join-Path $results "raw"
 $critDir = Join-Path $results "criterion-tmp"
-[System.IO.Directory]::CreateDirectory($rawDir) | Out-Null
+$conditionsBeforeWritten = $false
+$conditionsAfterWritten = $false
+$campaignCompleted = $false
+$failureMessage = $null
 
-Push-Location $repoRoot
+$pushed = $false
 try {
+    Push-Location $repoRoot
+    $pushed = $true
+    [System.IO.Directory]::CreateDirectory($rawDir) | Out-Null
+
     $buildLines = & cargo bench -p omnia-bench --bench parts_doc --no-run --locked --message-format=json
     if ($LASTEXITCODE -ne 0) { throw "Build of parts_doc bench failed before timing." }
     $executables = @()
@@ -143,37 +162,31 @@ try {
     }
     $benchBinary = $benchExes[0]
 
-    $conditionsBeforeWritten = $false
-    $conditionsAfterWritten = $false
-    $campaignCompleted = $false
-    $failureMessage = $null
-
     & (Join-Path $here "conditions.ps1") |
         Set-Content -Encoding UTF8 (Join-Path $results "conditions-before-$Label.txt")
     $conditionsBeforeWritten = $true
 
-    try {
-        # Precompute and persist the fixed rotating schedule before the first timed run.
-        $schedule = @()
-        $plannedLines = @("# rep slot case")
-        for ($rep = 1; $rep -le $Reps; $rep++) {
-            $offset = ($rep - 1) % $Cases.Count
-            for ($slot = 0; $slot -lt $Cases.Count; $slot++) {
-                $caseName = $Cases[($offset + $slot) % $Cases.Count]
-                $schedule += [pscustomobject]@{
-                    Rep = $rep
-                    Slot = $slot + 1
-                    Case = $caseName
-                }
-                $plannedLines += ("{0:D2} {1} {2}" -f $rep, ($slot + 1), $caseName)
+    # Precompute and persist the fixed rotating schedule before the first timed run.
+    $schedule = @()
+    $plannedLines = @("# rep slot case")
+    for ($rep = 1; $rep -le $Reps; $rep++) {
+        $offset = ($rep - 1) % $Cases.Count
+        for ($slot = 0; $slot -lt $Cases.Count; $slot++) {
+            $caseName = $Cases[($offset + $slot) % $Cases.Count]
+            $schedule += [pscustomobject]@{
+                Rep = $rep
+                Slot = $slot + 1
+                Case = $caseName
             }
+            $plannedLines += ("{0:D2} {1} {2}" -f $rep, ($slot + 1), $caseName)
         }
-        $plannedLines | Set-Content -Encoding UTF8 (Join-Path $results "planned-order-$Label.txt")
+    }
+    $plannedLines | Set-Content -Encoding UTF8 (Join-Path $results "planned-order-$Label.txt")
 
-        $orderPath = Join-Path $results "order-$Label.txt"
-        "# rep slot case timestamp" | Set-Content -Encoding UTF8 -LiteralPath $orderPath
+    $orderPath = Join-Path $results "order-$Label.txt"
+    "# rep slot case timestamp" | Set-Content -Encoding UTF8 -LiteralPath $orderPath
 
-        $env:CRITERION_HOME = $critDir
+    $env:CRITERION_HOME = $critDir
         foreach ($item in $schedule) {
             $tag = ("rep{0:D2}-{1}" -f $item.Rep, $item.Case)
             $csvPath = Join-Path $rawDir "$tag.csv"
@@ -327,26 +340,30 @@ try {
         Publish-ClaimMarker $results "complete"
         $campaignCompleted = $true
         Write-Host ($textLines -join "`n")
-    } catch {
-        $failureMessage = $_.Exception.Message
-        throw
-    } finally {
-        Remove-Item Env:OMNIA_PARTS_DOC_CASE -ErrorAction SilentlyContinue
-        Remove-Item Env:OMNIA_PARTS_DOC_CSV -ErrorAction SilentlyContinue
-        Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
-        if (-not $campaignCompleted -and $conditionsBeforeWritten) {
-            if (-not $conditionsAfterWritten) {
-                try {
-                    & (Join-Path $here "conditions.ps1") |
-                        Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
-                } catch {
-                    # Best-effort after-condition snapshot on aborted campaign.
-                }
+} catch {
+    $failureMessage = $_.Exception.Message
+    throw
+} finally {
+    Remove-Item Env:OMNIA_PARTS_DOC_CASE -ErrorAction SilentlyContinue
+    Remove-Item Env:OMNIA_PARTS_DOC_CSV -ErrorAction SilentlyContinue
+    Remove-Item Env:CRITERION_HOME -ErrorAction SilentlyContinue
+    if (-not $campaignCompleted) {
+        if ($conditionsBeforeWritten -and -not $conditionsAfterWritten) {
+            try {
+                & (Join-Path $here "conditions.ps1") |
+                    Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
+            } catch {
+                # Best-effort after-condition snapshot on aborted campaign.
             }
-            $reason = if ($failureMessage) { $failureMessage } else { "campaign aborted before completion" }
+        }
+        $reason = if ($failureMessage) { $failureMessage } else { "campaign aborted before completion" }
+        try {
             Publish-ClaimMarker $results ("incomplete: " + $reason)
+        } catch {
+            # Preserve existing `.claim` (`in-progress`) if marker replacement itself fails.
         }
     }
-} finally {
-    Pop-Location
+    if ($pushed) {
+        Pop-Location
+    }
 }
