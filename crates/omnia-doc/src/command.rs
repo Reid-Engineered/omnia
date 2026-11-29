@@ -1925,16 +1925,12 @@ mod tests {
             assert!(doc.part_defs.is_referenced(def_id));
             validate(def).expect("referenced definition must pass PD10 validate");
         }
-        let mut all_unmodelled_no_params = true;
         for (part_id, part) in doc.parts() {
             let def_id = doc.part_def_id(part_id).expect("live part has def_id");
             assert!(doc.part_defs.is_referenced(def_id));
             let def = doc.part_def(def_id).expect("live part def exists");
             let stored = doc.parts.get(part_id.0).unwrap();
             let params = doc.part_params(part_id).expect("live part has params");
-            if !def.is_unmodelled() || !params.is_empty() {
-                all_unmodelled_no_params = false;
-            }
             let local_pins: Vec<Pt> = stored
                 .pins
                 .iter()
@@ -1951,21 +1947,14 @@ mod tests {
             .expect("PINV12: every live part must pass validate_instance");
         }
 
-        // v2 save/load stays byte-compatible for unmodelled sheets, and refuses lossy saves for
-        // documents holding modelled definitions or parameter overrides (`PD8`, `PTC-no-lossy-save`).
+        // RON v3 save/load satisfies `PINV4` for every document (unmodelled or modelled).
         let mut bytes = Vec::new();
-        if all_unmodelled_no_params {
-            doc.save(&mut bytes).unwrap();
-            let loaded = Doc::load(bytes.as_slice()).unwrap();
-            let mut again = Vec::new();
-            loaded.save(&mut again).unwrap();
-            assert_eq!(again, bytes);
-            assert_eq!(loaded.revision(), doc.revision());
-        } else {
-            let err = doc.save(&mut bytes).unwrap_err();
-            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-            assert!(bytes.is_empty());
-        }
+        doc.save(&mut bytes).unwrap();
+        let loaded = Doc::load(bytes.as_slice()).unwrap();
+        assert_eq!(loaded, *doc);
+        let mut again = Vec::new();
+        loaded.save(&mut again).unwrap();
+        assert_eq!(again, bytes);
     }
 
     // W3.5 fixtures use the pin lattice so the normal-form oracle checks WINV3 too.
@@ -6418,12 +6407,23 @@ mod tests {
         assert_doc_consistent(&doc);
     }
 
-    /// Refusal half of `PTC-no-lossy-save` (`PD8`): placing a part with `PlaceDef::Embed` or
-    /// applying `SetParam` causes `Doc::save` to return `InvalidData` and write 0 bytes, while
-    /// an unmodelled document still saves byte-identical v2.
+    /// v3 half of `PTC-no-lossy-save` (`PD8`, `PINV4`): unmodelled documents, documents with
+    /// `PlaceDef::Embed`, and documents with `SetParam` overrides all save as RON v3 and
+    /// round-trip equal under `PartialEq` and byte-identically.
     #[test]
-    fn ptc_no_lossy_save_refusal_half() {
-        // 1. Unmodelled doc saves byte-identical v2.
+    fn ptc_no_lossy_save_v3_round_trip() {
+        let assert_v3_pinv4 = |doc: &Doc| {
+            let mut bytes = Vec::new();
+            doc.save(&mut bytes).unwrap();
+            assert!(std::str::from_utf8(&bytes).unwrap().contains("version: 3"));
+            let reloaded = Doc::load(bytes.as_slice()).unwrap();
+            assert_eq!(reloaded, *doc);
+            let mut again = Vec::new();
+            reloaded.save(&mut again).unwrap();
+            assert_eq!(again, bytes);
+        };
+
+        // 1. Unmodelled doc saves as v3 and satisfies PINV4.
         let mut unmodelled = Doc::new();
         p2_2_place_resistor(
             &mut unmodelled,
@@ -6434,14 +6434,9 @@ mod tests {
             Params::new(),
         )
         .unwrap();
-        let mut v2_bytes = Vec::new();
-        unmodelled.save(&mut v2_bytes).unwrap();
-        let reloaded = Doc::load(v2_bytes.as_slice()).unwrap();
-        let mut v2_again = Vec::new();
-        reloaded.save(&mut v2_again).unwrap();
-        assert_eq!(v2_again, v2_bytes);
+        assert_v3_pinv4(&unmodelled);
 
-        // 2. Document with PlaceDef::Embed is refused on save.
+        // 2. Document with PlaceDef::Embed saves as v3 and satisfies PINV4.
         let mut embedded = Doc::new();
         let resistor = Arc::new(p2_2_resistor_def(
             "omnia:resistor",
@@ -6461,12 +6456,9 @@ mod tests {
         .added[0] else {
             unreachable!();
         };
-        let mut out = Vec::new();
-        let err = embedded.save(&mut out).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-        assert!(out.is_empty());
+        assert_v3_pinv4(&embedded);
 
-        // 3. After SetParam, save is still refused and writes nothing.
+        // 3. After SetParam, save writes v3 with the override intact and satisfies PINV4.
         embedded
             .apply(Command::SetParam {
                 part: r1,
@@ -6474,9 +6466,7 @@ mod tests {
                 value: Some(p2_2_real("4.7k", Some("ohm"))),
             })
             .unwrap();
-        let err = embedded.save(&mut out).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-        assert!(out.is_empty());
+        assert_v3_pinv4(&embedded);
     }
 
     /// Covers `SetText(Value)` sync for `Int`, `Bool`, `Enum` and `Text` primary parameters,
