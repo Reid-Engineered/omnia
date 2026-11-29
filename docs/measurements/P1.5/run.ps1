@@ -35,6 +35,8 @@ function New-RunDirectory([string]$Path) {
         throw "Output directory already exists (provide a fresh -OutDir to avoid overwriting completed evidence): $Path"
     }
     [System.IO.Directory]::CreateDirectory($Path) | Out-Null
+    # Atomic OS-level claim (O_CREAT|O_EXCL via CreateNew); intentionally retained after
+    # completion so a concurrent or subsequent run can never reuse or overwrite this directory.
     $claim = [System.IO.File]::Open((Join-Path $Path ".claim"), [System.IO.FileMode]::CreateNew)
     $claim.Dispose()
 }
@@ -206,8 +208,8 @@ try {
         Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.json")
     $textLines | Set-Content -Encoding UTF8 (Join-Path $results "summary-$Label.txt")
 
-    # Remove the temporary claim marker once the run completes cleanly.
-    Remove-Item -LiteralPath (Join-Path $results ".claim") -ErrorAction SilentlyContinue
+    # Keep `.claim` permanently so this completed directory can never be claimed again.
+    Set-Content -Encoding UTF8 -LiteralPath (Join-Path $results ".claim") -Value "complete"
     Write-Host ($textLines -join "`n")
 } finally {
     Pop-Location
