@@ -37,6 +37,7 @@ libc = "0.2"
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+omnia-agent = { path = "../omnia-agent" }
 
 [[bench]]
 name = "index"
@@ -68,4 +69,8 @@ harness = false
 
 [[bench]]
 name = "fork"
+harness = false
+
+[[bench]]
+name = "agent"
 harness = false

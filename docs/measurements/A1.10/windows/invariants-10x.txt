@@ -1,0 +1,208 @@
+=== Milestone A1 AINV 10x verification (Windows development machine, isolated GPUI-free target) ===
+UTC: 2026-11-29T01:00:13.9777035Z
+HEAD: 91256563d72e1afa7ea70c32e814edb297d918eb
+
+--- 1. A1.1 Doc::fork proptest (PROPTEST_CASES=1280, 10x of default 128) ---
+   Compiling proc-macro2 v1.0.107
+   Compiling rand_core v0.10.1
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling getrandom v0.4.3
+   Compiling windows-link v0.2.1
+   Compiling autocfg v1.5.1
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling serde v1.0.229
+   Compiling typeid v1.0.3
+   Compiling quick-error v1.2.3
+   Compiling cpufeatures v0.3.1
+   Compiling fnv v1.0.7
+   Compiling bit-vec v0.10.2
+   Compiling wait-timeout v0.2.1
+   Compiling core_detect v1.0.0
+   Compiling regex-syntax v0.8.11
+   Compiling unarray v0.1.4
+   Compiling rustc-hash v2.1.3
+   Compiling smallvec v1.16.5
+   Compiling windows-sys v0.61.2
+   Compiling rand_xorshift v0.5.0
+   Compiling chacha20 v0.10.2
+   Compiling bit-set v0.11.1
+   Compiling num-traits v0.2.19
+   Compiling tempfile v3.27.0
+   Compiling rand v0.10.3
+   Compiling rusty-fork v0.3.1
+   Compiling syn v3.0.10
+   Compiling bitflags v2.13.2
+   Compiling proptest v1.12.0
+   Compiling serde_derive v1.0.229
+   Compiling ron v0.12.3
+   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 43.55s
+     Running unittests src\lib.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia_doc-9fd7b4910e2ec811.exe)
+
+running 1 test
+test doc::tests::a1_1_fork_equals_original_and_commits_identically has been running for over 60 seconds
+test doc::tests::a1_1_fork_equals_original_and_commits_identically ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 237 filtered out; finished in 93.86s
+
+exit=0 elapsed_s=139.4
+
+--- 2. AINV8 (INV12 GPUI independence) ---
+   Compiling proc-macro2 v1.0.107
+   Compiling version_check v0.9.5
+   Compiling quote v1.0.47
+   Compiling smallvec v1.16.5
+   Compiling libm v0.2.16
+   Compiling rustversion v1.0.23
+   Compiling crc32fast v1.5.5
+   Compiling typenum v1.20.1
+   Compiling adler2 v2.0.1
+   Compiling simd-adler32 v0.3.10
+   Compiling memchr v2.8.3
+   Compiling log v0.4.35
+   Compiling zlib-rs v0.6.8
+   Compiling arrayvec v0.7.8
+   Compiling getrandom v0.4.3
+   Compiling bytemuck v1.25.2
+   Compiling equivalent v1.0.3
+   Compiling winnow v1.0.5
+   Compiling float-cmp v0.9.0
+   Compiling zmij v1.0.23
+   Compiling hashbrown v0.17.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling windows-sys v0.61.2
+   Compiling serde_spanned v1.1.3
+   Compiling unicode-script v0.5.9
+   Compiling cpufeatures v0.2.17
+   Compiling tinyvec v1.13.3
+   Compiling polycool v0.4.0
+   Compiling strict-num v0.1.1
+   Compiling serde_json v1.0.154
+   Compiling arrayref v0.3.9
+   Compiling miniz_oxide v0.9.1
+   Compiling generic-array v0.14.7
+   Compiling slotmap v1.1.1
+   Compiling siphasher v1.0.4
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling unicode-ccc v0.4.0
+   Compiling unicode-properties v0.1.3
+   Compiling memmap2 v0.9.12
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling typed-path v0.13.0
+   Compiling kurbo v0.13.1
+   Compiling unicode-bidi-mirroring v0.4.0
+   Compiling indexmap v2.14.2
+   Compiling roxmltree v0.21.2
+   Compiling tiny-skia-path v0.11.4
+   Compiling simplecss v0.2.2
+   Compiling itoa v1.0.19
+   Compiling data-url v0.3.2
+   Compiling base64 v0.22.1
+   Compiling imagesize v0.14.0
+   Compiling pico-args v0.5.0
+   Compiling xmlwriter v0.1.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling unicode-bidi v0.3.18
+   Compiling constant_time_eq v0.6.1
+   Compiling unicode-vo v0.1.0
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling svgtypes v0.16.2
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling flate2 v1.1.11
+   Compiling serde_derive v1.0.229
+   Compiling core_maths v0.1.1
+   Compiling ttf-parser v0.25.1
+   Compiling serde v1.0.229
+   Compiling zeroize_derive v1.5.0
+   Compiling ron v0.12.3
+   Compiling zeroize v1.9.1
+   Compiling zip v9.6.0
+   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+   Compiling fontdb v0.23.0
+   Compiling rustybuzz v0.20.1
+   Compiling omnia-symbols v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
+   Compiling omnia-parts v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-parts)
+   Compiling usvg v0.46.0
+   Compiling xtask v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\xtask)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.93s
+     Running unittests src\main.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\xtask-a9509eadb3f4abe3.exe)
+
+running 1 test
+test tests::inv12_document_and_symbols_are_gpui_independent ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 4.92s
+
+exit=0 elapsed_s=44.53
+
+--- 3. omnia-cli (AINV7, AINV11, ATC-mcp-01..02, contract) ---
+   Compiling memchr v2.8.3
+   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+   Compiling serde_json v1.0.154
+   Compiling omnia-symbols v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
+   Compiling omnia-agent v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-agent)
+   Compiling omnia-cli v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.81s
+     Running unittests src\main.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia-13febd8c6cf7bcc8.exe)
+
+running 25 tests
+test mcp::tests::a1_8_stateless_discover_version_error_and_aq15 ... ok
+test mcp::tests::a1_8_one_era_per_process_and_no_guessing ... ok
+test mcp::tests::a1_8_handshake_versions_and_aq15_no_tasks ... ok
+test tests::a1_7_serve_refuses_an_id_that_is_not_a_string_or_integer ... ok
+test mcp::tests::a1_8_method_and_handshake_validation_precede_era_selection_and_deep_nesting_is_safe ... ok
+test tests::a1_7_usage_errors_exit_2_with_nothing_on_stdout ... ok
+test mcp::tests::a1_8_invalid_opening_request_does_not_lock_era_and_handshake_requires_initialized ... ok
+test tests::a1_7_a_closed_stdout_exits_1_with_the_reason_on_stderr ... ok
+test tests::a1_7_capabilities_prints_the_result_of_a_capabilities_call ... ok
+test mcp::tests::a1_8_stateless_resource_misses_use_invalid_params_and_listen_requires_filter ... ok
+test mcp::tests::a1_8_ad1_outer_parser_preserves_raw_arguments_for_overflow_numbers_and_inspect_prompt ... ok
+test mcp::tests::a1_8_ad1_tools_call_structured_content_strict_arguments_and_errors ... ok
+test mcp::tests::a1_8_logging_filtering_and_ad14_no_document_text_leak ... ok
+test tests::a1_7_call_exit_codes_follow_the_outcome ... ok
+test mcp::tests::a1_8_ak2_oversized_mcp_line_refused_and_session_continues ... ok
+test mcp::tests::a1_8_resources_all_uris_and_handshake_subscriptions ... ok
+test tests::a1_7_ainv11_schema_prints_the_committed_files ... ok
+test mcp::tests::a1_8_ainv11_tools_list_matches_catalog_and_schemas ... ok
+test tests::a1_7_serve_refuses_an_oversized_line_and_goes_on ... ok
+test mcp::tests::a1_8_mcp_with_root_tracks_save_and_close_in_docs_resource ... ok
+test mcp::tests::a1_8_save_replay_does_not_roll_back_docs_path ... ok
+test mcp::tests::a1_8_exact_transcript_fixtures ... ok
+test tests::a1_7_ad1_serve_session_equals_the_service_in_process ... ok
+test tests::a1_7_ad1_a_carriage_return_at_the_end_of_input_is_part_of_the_line ... ok
+test tests::a1_7_ad1_call_and_serve_give_byte_identical_responses ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests\contract.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\contract-7e5a9a758a0affef.exe)
+
+running 4 tests
+test a1_9_transcript_fixtures_are_complete_and_valid ... ok
+test a1_9_contract_check_detects_missing_and_extra_entries ... ok
+test a1_9_evidence_register_paths_and_tests_exist ... ok
+test a1_9_contract_matches_catalog_and_schemas ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+
+exit=0 elapsed_s=25.71
+
+--- 4. omnia-agent full lib suite across 10 distinct PROPTEST_RNG_SEEDs (1001..1010) ---
+seed=1001 exit=0 elapsed_s=40.62 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.13s
+seed=1002 exit=0 elapsed_s=17.56 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.67s
+seed=1003 exit=0 elapsed_s=16.2 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.43s
+seed=1004 exit=0 elapsed_s=16.1 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.35s
+seed=1005 exit=0 elapsed_s=16.51 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.69s
+seed=1006 exit=0 elapsed_s=16.95 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.14s
+seed=1007 exit=0 elapsed_s=18.79 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.01s
+seed=1008 exit=0 elapsed_s=19.9 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.87s
+seed=1009 exit=0 elapsed_s=20.81 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.03s
+seed=1010 exit=0 elapsed_s=21.63 | test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.55s
+omnia-agent 10-seed total elapsed_s=205.08
+
