@@ -345,7 +345,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: the WINV9 property test passes; TC-label-01 to TC-label-04 pass; INV10 holds
   through each.
 
-### W3.7 Gate: milestone W3 · todo
+### W3.7 Gate: milestone W3 · needs-human
 - Lane: bench · Depends: W3.1, W3.3, W3.4, W3.5, W3.6
 - Do: `bench run --sheet dense --script drag-segment` (WB6: dirty-to-present p99 ≤ one
   refresh); every `WINV` property test at 10× the default case count; the W2.5 table and
@@ -1028,3 +1028,31 @@ repaints) with zero warm Omnia allocations (`B10`), updating `wiring-plan.md` an
 the `WINV4` refusal check in `follow.rs` from `content_eq` to full `Doc` `PartialEq`.
 Merged `origin/main` (keeping `W3.1` and `W3.6` entries in order). All five standard
 checks pass locally.
+
+2026-11-28 W3.7 needs-human — prepared the Milestone W3 Orion reference campaign (`WB6` +
+`T2.7` table, canvas plan §2.1: 10 rotating interleaved repetitions at 100% and 125%, 140
+invocations) in `docs/measurements/W3.7/{gate.py,owner-run.sh,test_gate.py,order.json}`
+(14/14 gate unit tests passing) and recorded non-reference Windows diagnostics in
+`docs/measurements/W3.7.md` and `docs/measurements/W3.7/windows-diag/` (i7-14650HX, Intel
+UHD Graphics driver `32.0.101.7088`, Windows 11 Home `10.0.26200`, `1536×864` logical /
+`1920×1080` device at `scale_factor = 1.25`, `60.0 Hz`, battery 43%→40%, `Silent` scheme;
+certifies nothing). Wired the existing `#[cfg(test)]` `crate::proptest_config` helper onto
+the four remaining `ProptestConfig::with_cases(...)` blocks in `crates/omnia-doc/src/
+{follow.rs,route.rs,run.rs}` (zero production code changed; defaults unchanged) so
+`PROPTEST_CASES=2560` scales every `WINV` property test to ≥10× its default. 10× Windows
+results: `PROPTEST_CASES=2560 cargo test --locked -p omnia-doc --lib` passed 238/238
+(`597.24 s`, covering `WINV1`–`WINV4`, `WINV6`–`WINV10` at 10×–26.7×), `PROPTEST_CASES=2560`
+`wd8_rubber_band` passed 3/3 (`0.98 s`), `WINV5`/`WINV11` simulated-input tests passed in
+`cargo test --workspace`, and the `WB3` `follow_command --test` smoke check passed.
+Windows release diagnostics (`600` warmup + `600` frames): `dense-drag-segment` `d2p` p99
+`5.210 ms`, `frame_ms` p99 `0.838 ms`, `sheet_paints = 0`, `press_sheet_paints = 0`,
+`lift_sheet_paints = 1`, `revision_changes = 0`, traced attribution `PASS` (`0` counted
+misses); `1k-pan` `2.042 ms`, `1k-zoom` `2.796 ms`, `10k-pan` `3.002 ms`, `10k-zoom`
+`4.235 ms` (all four `T2.7` cases `ours.max = 0`). Two blockers/deferrals recorded for
+owner review before Orion certification: (1) `W2.4`/`W2.5` benches (`WB1`, `WB2`, `WB4`,
+`WB7`) do not exist yet (blocked behind `W2.3` `needs-human`) and are deferred until
+`W2.4`/`W2.5` land; (2) `dense-drag-segment` recorded `allocs_per_frame.ours.max = 41`
+(regression vs `0` at `W3.3`) because `W2.3` (`0e875ba`) wrapped `on_mouse_move`
+`pointer_move_with_radii_and_alt` inside `run_omnia` where `plan_segment_drag_inner`
+allocates per snapped offset change (`B10` left strict at `== 0` in `gate.py`). All five
+standard checks pass locally on Windows; status left `needs-human`.

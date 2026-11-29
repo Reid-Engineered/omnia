@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "kind": "start",
+  "config": {
+    "sheet": "empty",
+    "runs": 10,
+    "window_logical": [
+      1536.0,
+      864.0
+    ]
+  },
+  "environment": {
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24
+  },
+  "samples_ms": [
+    174.8588,
+    140.5666,
+    141.4796,
+    160.082,
+    175.9802,
+    263.7658,
+    163.1579,
+    178.8606,
+    165.8607,
+    143.67
+  ],
+  "metrics": {
+    "start_ms": {
+      "median": 164.5093,
+      "max": 263.7658
+    }
+  }
+}

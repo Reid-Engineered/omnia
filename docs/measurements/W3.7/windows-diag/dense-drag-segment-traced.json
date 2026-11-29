@@ -1,0 +1,4157 @@
+{
+  "schema": 1,
+  "kind": "run",
+  "config": {
+    "sheet": "dense",
+    "script": "drag-segment",
+    "frames": 60,
+    "warmup": 60,
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "scene_counts": false,
+    "diagnostic_trace": true
+  },
+  "scene_details": {
+    "seed": 42,
+    "parts": 1000,
+    "wires": 12000
+  },
+  "spike": null,
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 60.0
+  },
+  "frames": {
+    "drawn": 60,
+    "on_time": 60,
+    "late": 0,
+    "unmeasured": 0,
+    "startup_draws": 11,
+    "wall_s": 2.1814
+  },
+  "warnings": [],
+  "metrics": {
+    "frame_ms": {
+      "mean": 0.4165,
+      "p50": 0.3988,
+      "p95": 0.5133,
+      "p99": 0.8689,
+      "max": 0.8689
+    },
+    "draw_ms": {
+      "mean": 0.4049,
+      "p50": 0.3884,
+      "p95": 0.502,
+      "p99": 0.8545,
+      "max": 0.8545
+    },
+    "dirty_to_present_ms": {
+      "mean": 0.8732,
+      "p50": 0.8018,
+      "p95": 1.2585,
+      "p99": 2.2794,
+      "max": 2.2794
+    },
+    "present_interval_ms": {
+      "mean": 16.6772,
+      "p50": 16.6707,
+      "p95": 17.3015,
+      "p99": 18.2026,
+      "max": 18.2026
+    },
+    "paint_samples": 60,
+    "paint_sampling": "overlay-every-frame",
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 41.0,
+        "p50": 41.0,
+        "p95": 41.0,
+        "p99": 41.0,
+        "max": 41.0
+      },
+      "total": {
+        "mean": 96.0333,
+        "p50": 96.0,
+        "p95": 96.0,
+        "p99": 98.0,
+        "max": 98.0
+      }
+    },
+    "alloc_bytes_per_frame": {
+      "ours": {
+        "mean": 3576.0,
+        "p50": 3576.0,
+        "p95": 3576.0,
+        "p99": 3576.0,
+        "max": 3576.0
+      },
+      "total": {
+        "mean": 10057.0667,
+        "p50": 8760.0,
+        "p95": 8760.0,
+        "p99": 86584.0,
+        "max": 86584.0
+      }
+    },
+    "late_frames": 0,
+    "missed_refreshes": 0,
+    "present_intervals_over_2_5_refreshes": 0,
+    "max_present_interval_ms": 18.2026,
+    "work_missed_refreshes": 0,
+    "memory_mb": 101.1875,
+    "working_set_mb": 102.668,
+    "heap_peak_mb": 27.0384,
+    "sheet_paints": 0
+  },
+  "diagnostic_trace": {
+    "units": "nanoseconds since trace creation",
+    "scope": "includes warmup; ends before reporting draw; diagnostic overhead enabled",
+    "events": [
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": null,
+        "dirty_ns": 0,
+        "signal_source": null,
+        "start_ns": 10600,
+        "end_ns": 12130800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 0,
+        "dirty_ns": 12240600,
+        "signal_source": "native",
+        "start_ns": 12493300,
+        "end_ns": 13739800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 13743000,
+        "end_ns": 16280900,
+        "animation_interval_ns": null
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 29386600,
+        "dirty_ns": 29520200,
+        "signal_source": "native",
+        "start_ns": 29526400,
+        "end_ns": 30507100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 30510800,
+        "end_ns": 30899900,
+        "animation_interval_ns": 14619000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 46371800,
+        "dirty_ns": 46425300,
+        "signal_source": "native",
+        "start_ns": 46429300,
+        "end_ns": 47429900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 47434500,
+        "end_ns": 48103900,
+        "animation_interval_ns": 17204000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 63107800,
+        "dirty_ns": 63147900,
+        "signal_source": "native",
+        "start_ns": 63151500,
+        "end_ns": 63926100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 63930700,
+        "end_ns": 64354600,
+        "animation_interval_ns": 16250700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 79848100,
+        "dirty_ns": 79938400,
+        "signal_source": "native",
+        "start_ns": 79942400,
+        "end_ns": 80852300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 80855900,
+        "end_ns": 81326800,
+        "animation_interval_ns": 16972200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 96689500,
+        "dirty_ns": 96731800,
+        "signal_source": "native",
+        "start_ns": 96735000,
+        "end_ns": 97566400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 97570400,
+        "end_ns": 97884400,
+        "animation_interval_ns": 16557600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 113706900,
+        "dirty_ns": 113787600,
+        "signal_source": "native",
+        "start_ns": 113792900,
+        "end_ns": 115179200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 115184200,
+        "end_ns": 115771900,
+        "animation_interval_ns": 17887500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 131508300,
+        "dirty_ns": 131679500,
+        "signal_source": "native",
+        "start_ns": 131685800,
+        "end_ns": 133472300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 133479100,
+        "end_ns": 134203300,
+        "animation_interval_ns": 18431400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 146516100,
+        "dirty_ns": 146683100,
+        "signal_source": "native",
+        "start_ns": 146686000,
+        "end_ns": 147433400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 147436000,
+        "end_ns": 148041300,
+        "animation_interval_ns": 13838000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 163549200,
+        "dirty_ns": 163890800,
+        "signal_source": "native",
+        "start_ns": 163901300,
+        "end_ns": 164225100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 164228100,
+        "end_ns": 164625500,
+        "animation_interval_ns": 16584200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 180039700,
+        "dirty_ns": 180500800,
+        "signal_source": "native",
+        "start_ns": 180509000,
+        "end_ns": 181425600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 181428500,
+        "end_ns": 181798500,
+        "animation_interval_ns": 17173000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 196571300,
+        "dirty_ns": 196679200,
+        "signal_source": "native",
+        "start_ns": 196685900,
+        "end_ns": 197101400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 197105200,
+        "end_ns": 197486200,
+        "animation_interval_ns": 15687700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 213854800,
+        "dirty_ns": 214136200,
+        "signal_source": "native",
+        "start_ns": 214146300,
+        "end_ns": 214849000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 214855400,
+        "end_ns": 215380500,
+        "animation_interval_ns": 17894300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 230019700,
+        "dirty_ns": 230094200,
+        "signal_source": "native",
+        "start_ns": 230100400,
+        "end_ns": 230425600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 230428400,
+        "end_ns": 230920700,
+        "animation_interval_ns": 15540200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 246899900,
+        "dirty_ns": 247006900,
+        "signal_source": "native",
+        "start_ns": 247016000,
+        "end_ns": 247486700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 247490500,
+        "end_ns": 247960300,
+        "animation_interval_ns": 17039600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 263394300,
+        "dirty_ns": 263514100,
+        "signal_source": "native",
+        "start_ns": 263522200,
+        "end_ns": 264130600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 264137200,
+        "end_ns": 264912000,
+        "animation_interval_ns": 16951700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 279756600,
+        "dirty_ns": 279830000,
+        "signal_source": "native",
+        "start_ns": 279836200,
+        "end_ns": 280168000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 280171400,
+        "end_ns": 280806900,
+        "animation_interval_ns": 15894900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 295508300,
+        "dirty_ns": 295588500,
+        "signal_source": "native",
+        "start_ns": 295593800,
+        "end_ns": 296074600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 296078800,
+        "end_ns": 296507500,
+        "animation_interval_ns": 15700600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 312396800,
+        "dirty_ns": 312537900,
+        "signal_source": "native",
+        "start_ns": 312543400,
+        "end_ns": 312889200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 312892400,
+        "end_ns": 313917300,
+        "animation_interval_ns": 17409800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 329165700,
+        "dirty_ns": 329360900,
+        "signal_source": "native",
+        "start_ns": 329367100,
+        "end_ns": 329831800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 329836400,
+        "end_ns": 330962200,
+        "animation_interval_ns": 17044900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 345879900,
+        "dirty_ns": 345964300,
+        "signal_source": "native",
+        "start_ns": 345970800,
+        "end_ns": 346555800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 346616900,
+        "end_ns": 347134200,
+        "animation_interval_ns": 16172000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 362655200,
+        "dirty_ns": 362898000,
+        "signal_source": "native",
+        "start_ns": 362905400,
+        "end_ns": 363295700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 363299900,
+        "end_ns": 363822600,
+        "animation_interval_ns": 16688400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 379212400,
+        "dirty_ns": 379425200,
+        "signal_source": "native",
+        "start_ns": 379432400,
+        "end_ns": 380032700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 380037900,
+        "end_ns": 380634000,
+        "animation_interval_ns": 16811400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 395688400,
+        "dirty_ns": 395851600,
+        "signal_source": "native",
+        "start_ns": 395858100,
+        "end_ns": 396343600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 396347700,
+        "end_ns": 397305700,
+        "animation_interval_ns": 16671700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 412140000,
+        "dirty_ns": 412245100,
+        "signal_source": "native",
+        "start_ns": 412252000,
+        "end_ns": 412686100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 412689800,
+        "end_ns": 413132600,
+        "animation_interval_ns": 15826900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 429300200,
+        "dirty_ns": 429378000,
+        "signal_source": "native",
+        "start_ns": 429383600,
+        "end_ns": 429798300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 429803300,
+        "end_ns": 430207900,
+        "animation_interval_ns": 17075300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 445734300,
+        "dirty_ns": 445824900,
+        "signal_source": "native",
+        "start_ns": 445830300,
+        "end_ns": 446299700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 446303200,
+        "end_ns": 446940600,
+        "animation_interval_ns": 16732700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 462376200,
+        "dirty_ns": 462474500,
+        "signal_source": "native",
+        "start_ns": 462482900,
+        "end_ns": 462935600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 462940400,
+        "end_ns": 463386300,
+        "animation_interval_ns": 16445700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 478907100,
+        "dirty_ns": 479011500,
+        "signal_source": "native",
+        "start_ns": 479019300,
+        "end_ns": 479564100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 479569000,
+        "end_ns": 479925000,
+        "animation_interval_ns": 16538700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 495698600,
+        "dirty_ns": 495818700,
+        "signal_source": "native",
+        "start_ns": 495826000,
+        "end_ns": 496241700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 496245700,
+        "end_ns": 496714800,
+        "animation_interval_ns": 16789800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 512356100,
+        "dirty_ns": 512456500,
+        "signal_source": "native",
+        "start_ns": 512464300,
+        "end_ns": 513055100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 513059600,
+        "end_ns": 513475300,
+        "animation_interval_ns": 16760500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 529572100,
+        "dirty_ns": 529703100,
+        "signal_source": "native",
+        "start_ns": 529713100,
+        "end_ns": 530534300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 530543600,
+        "end_ns": 531103700,
+        "animation_interval_ns": 17628400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 546087600,
+        "dirty_ns": 546385200,
+        "signal_source": "native",
+        "start_ns": 546394500,
+        "end_ns": 546982200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 546987000,
+        "end_ns": 547418500,
+        "animation_interval_ns": 16314800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 562743300,
+        "dirty_ns": 562909400,
+        "signal_source": "native",
+        "start_ns": 562915900,
+        "end_ns": 563345800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 563348800,
+        "end_ns": 563870800,
+        "animation_interval_ns": 16452300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 579926100,
+        "dirty_ns": 580216600,
+        "signal_source": "native",
+        "start_ns": 580229000,
+        "end_ns": 580929700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 580934800,
+        "end_ns": 581474800,
+        "animation_interval_ns": 17604000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 595714400,
+        "dirty_ns": 595838100,
+        "signal_source": "native",
+        "start_ns": 595843600,
+        "end_ns": 596233900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 596236600,
+        "end_ns": 596616400,
+        "animation_interval_ns": 15141600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 612570900,
+        "dirty_ns": 612719800,
+        "signal_source": "native",
+        "start_ns": 612725300,
+        "end_ns": 613407600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 613409800,
+        "end_ns": 613739900,
+        "animation_interval_ns": 17123500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 629030100,
+        "dirty_ns": 629091900,
+        "signal_source": "native",
+        "start_ns": 629097500,
+        "end_ns": 629483700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 629487100,
+        "end_ns": 629809800,
+        "animation_interval_ns": 16069900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 645688000,
+        "dirty_ns": 645792500,
+        "signal_source": "native",
+        "start_ns": 645796700,
+        "end_ns": 646157600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 646160100,
+        "end_ns": 646512400,
+        "animation_interval_ns": 16702600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 662206800,
+        "dirty_ns": 662361200,
+        "signal_source": "native",
+        "start_ns": 662367300,
+        "end_ns": 662806000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 662810200,
+        "end_ns": 663178400,
+        "animation_interval_ns": 16666000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 679184700,
+        "dirty_ns": 679284700,
+        "signal_source": "native",
+        "start_ns": 679289500,
+        "end_ns": 679759600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 679762600,
+        "end_ns": 680156200,
+        "animation_interval_ns": 16977800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 695858800,
+        "dirty_ns": 695975600,
+        "signal_source": "native",
+        "start_ns": 695981300,
+        "end_ns": 696329600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 696332800,
+        "end_ns": 696719500,
+        "animation_interval_ns": 16563300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 712378000,
+        "dirty_ns": 712495400,
+        "signal_source": "native",
+        "start_ns": 712503500,
+        "end_ns": 713458100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 713460400,
+        "end_ns": 713959800,
+        "animation_interval_ns": 17240300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 728726000,
+        "dirty_ns": 728807700,
+        "signal_source": "native",
+        "start_ns": 728813000,
+        "end_ns": 729163000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 729167200,
+        "end_ns": 729986300,
+        "animation_interval_ns": 16026500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 746486600,
+        "dirty_ns": 746569600,
+        "signal_source": "native",
+        "start_ns": 746575400,
+        "end_ns": 746949500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 746953100,
+        "end_ns": 747412500,
+        "animation_interval_ns": 17426200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 762340900,
+        "dirty_ns": 762442600,
+        "signal_source": "native",
+        "start_ns": 762448000,
+        "end_ns": 762923100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 762926500,
+        "end_ns": 763302100,
+        "animation_interval_ns": 15889600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 779164100,
+        "dirty_ns": 779463200,
+        "signal_source": "native",
+        "start_ns": 779471200,
+        "end_ns": 780088300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 780092400,
+        "end_ns": 780593100,
+        "animation_interval_ns": 17291000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 795513400,
+        "dirty_ns": 795666600,
+        "signal_source": "native",
+        "start_ns": 795672500,
+        "end_ns": 796121100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 796124300,
+        "end_ns": 796576700,
+        "animation_interval_ns": 15983600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 812849900,
+        "dirty_ns": 813232400,
+        "signal_source": "native",
+        "start_ns": 813241800,
+        "end_ns": 814064800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 814069400,
+        "end_ns": 816621900,
+        "animation_interval_ns": 20045200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 828886400,
+        "dirty_ns": 828953300,
+        "signal_source": "native",
+        "start_ns": 828959500,
+        "end_ns": 829382500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 829386300,
+        "end_ns": 831642300,
+        "animation_interval_ns": 15020400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 845591800,
+        "dirty_ns": 845660900,
+        "signal_source": "native",
+        "start_ns": 845667500,
+        "end_ns": 846061100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 846064500,
+        "end_ns": 846491100,
+        "animation_interval_ns": 14848800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 862343400,
+        "dirty_ns": 862443700,
+        "signal_source": "native",
+        "start_ns": 862451300,
+        "end_ns": 863071100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 863075500,
+        "end_ns": 864192800,
+        "animation_interval_ns": 17701700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 878919900,
+        "dirty_ns": 879953900,
+        "signal_source": "native",
+        "start_ns": 879960800,
+        "end_ns": 880411800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 880415900,
+        "end_ns": 880799700,
+        "animation_interval_ns": 16606900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 895721800,
+        "dirty_ns": 896060800,
+        "signal_source": "native",
+        "start_ns": 896178500,
+        "end_ns": 896605000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 896608900,
+        "end_ns": 897156600,
+        "animation_interval_ns": 16356900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 912189600,
+        "dirty_ns": 912319800,
+        "signal_source": "native",
+        "start_ns": 912325500,
+        "end_ns": 912687200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 912690400,
+        "end_ns": 914108500,
+        "animation_interval_ns": 16951900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 928665900,
+        "dirty_ns": 928737200,
+        "signal_source": "native",
+        "start_ns": 928743100,
+        "end_ns": 929161300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 929165600,
+        "end_ns": 929514800,
+        "animation_interval_ns": 15406300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 945464600,
+        "dirty_ns": 946387800,
+        "signal_source": "native",
+        "start_ns": 946394300,
+        "end_ns": 946774600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 946778200,
+        "end_ns": 947086300,
+        "animation_interval_ns": 17571500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 962214200,
+        "dirty_ns": 962443200,
+        "signal_source": "native",
+        "start_ns": 962450400,
+        "end_ns": 962889000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 962892900,
+        "end_ns": 963246900,
+        "animation_interval_ns": 16160600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 978739500,
+        "dirty_ns": 978987700,
+        "signal_source": "native",
+        "start_ns": 978994300,
+        "end_ns": 979417200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 979421300,
+        "end_ns": 979706700,
+        "animation_interval_ns": 16459800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 995376600,
+        "dirty_ns": 995646600,
+        "signal_source": "native",
+        "start_ns": 995653200,
+        "end_ns": 996095900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 996100400,
+        "end_ns": 997313000,
+        "animation_interval_ns": 17606300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1012033400,
+        "dirty_ns": 1012149600,
+        "signal_source": "native",
+        "start_ns": 1012155900,
+        "end_ns": 1012559700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1012563000,
+        "end_ns": 1012883700,
+        "animation_interval_ns": 15570700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1028680700,
+        "dirty_ns": 1028839200,
+        "signal_source": "native",
+        "start_ns": 1028851000,
+        "end_ns": 1029566100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1029569000,
+        "end_ns": 1029932200,
+        "animation_interval_ns": 17048500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1045489700,
+        "dirty_ns": 1045629000,
+        "signal_source": "native",
+        "start_ns": 1045636300,
+        "end_ns": 1046024500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1046027800,
+        "end_ns": 1046408300,
+        "animation_interval_ns": 16476100
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1062137900,
+        "dirty_ns": 1062227700,
+        "signal_source": "native",
+        "start_ns": 1062234000,
+        "end_ns": 1062660500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1062665400,
+        "end_ns": 1063144900,
+        "animation_interval_ns": 16736600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1078844000,
+        "dirty_ns": 1078954600,
+        "signal_source": "native",
+        "start_ns": 1078961800,
+        "end_ns": 1079370600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1079374200,
+        "end_ns": 1094095700,
+        "animation_interval_ns": 30950800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1095164100,
+        "dirty_ns": 1095310700,
+        "signal_source": "native",
+        "start_ns": 1095316800,
+        "end_ns": 1095714700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1095718600,
+        "end_ns": 1096190400,
+        "animation_interval_ns": 2094700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1112242100,
+        "dirty_ns": 1112338200,
+        "signal_source": "native",
+        "start_ns": 1112344300,
+        "end_ns": 1112739600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1112747400,
+        "end_ns": 1113335000,
+        "animation_interval_ns": 17144600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1128795600,
+        "dirty_ns": 1128891100,
+        "signal_source": "native",
+        "start_ns": 1128897700,
+        "end_ns": 1129269100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1129272200,
+        "end_ns": 1129621300,
+        "animation_interval_ns": 16286300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1145457900,
+        "dirty_ns": 1145542900,
+        "signal_source": "native",
+        "start_ns": 1145553100,
+        "end_ns": 1145951600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1145959900,
+        "end_ns": 1146368900,
+        "animation_interval_ns": 16747600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1162028300,
+        "dirty_ns": 1162116300,
+        "signal_source": "native",
+        "start_ns": 1162122400,
+        "end_ns": 1162558000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1162561200,
+        "end_ns": 1163015400,
+        "animation_interval_ns": 16646500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1178872300,
+        "dirty_ns": 1179259100,
+        "signal_source": "native",
+        "start_ns": 1179266500,
+        "end_ns": 1179714200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1179717600,
+        "end_ns": 1180136300,
+        "animation_interval_ns": 17120900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1195414800,
+        "dirty_ns": 1195540600,
+        "signal_source": "native",
+        "start_ns": 1195546800,
+        "end_ns": 1196016900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1196021000,
+        "end_ns": 1196455600,
+        "animation_interval_ns": 16319300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1212105000,
+        "dirty_ns": 1212210400,
+        "signal_source": "native",
+        "start_ns": 1212217900,
+        "end_ns": 1212719900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1212723600,
+        "end_ns": 1213124900,
+        "animation_interval_ns": 16669300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1228867700,
+        "dirty_ns": 1228960600,
+        "signal_source": "native",
+        "start_ns": 1228967000,
+        "end_ns": 1229469800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1229474800,
+        "end_ns": 1229859200,
+        "animation_interval_ns": 16734300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1245618400,
+        "dirty_ns": 1245705300,
+        "signal_source": "native",
+        "start_ns": 1245711700,
+        "end_ns": 1246137900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1246142500,
+        "end_ns": 1246604500,
+        "animation_interval_ns": 16745300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1262222700,
+        "dirty_ns": 1262333700,
+        "signal_source": "native",
+        "start_ns": 1262340000,
+        "end_ns": 1262691900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1262695100,
+        "end_ns": 1263004200,
+        "animation_interval_ns": 16399700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1278837100,
+        "dirty_ns": 1278947900,
+        "signal_source": "native",
+        "start_ns": 1278953600,
+        "end_ns": 1279394800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1279397800,
+        "end_ns": 1279785800,
+        "animation_interval_ns": 16781600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1295614500,
+        "dirty_ns": 1295745100,
+        "signal_source": "native",
+        "start_ns": 1295764000,
+        "end_ns": 1296164100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1296167200,
+        "end_ns": 1296544600,
+        "animation_interval_ns": 16758800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1312201600,
+        "dirty_ns": 1312289000,
+        "signal_source": "native",
+        "start_ns": 1312294500,
+        "end_ns": 1312727500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1312731000,
+        "end_ns": 1313102000,
+        "animation_interval_ns": 16557400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1328817700,
+        "dirty_ns": 1328896700,
+        "signal_source": "native",
+        "start_ns": 1328902400,
+        "end_ns": 1329224600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1329240600,
+        "end_ns": 1329568100,
+        "animation_interval_ns": 16466100
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1345391400,
+        "dirty_ns": 1345534900,
+        "signal_source": "native",
+        "start_ns": 1345545400,
+        "end_ns": 1346399900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1346403500,
+        "end_ns": 1346744800,
+        "animation_interval_ns": 17176700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1362166700,
+        "dirty_ns": 1362309300,
+        "signal_source": "native",
+        "start_ns": 1362315100,
+        "end_ns": 1362695000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1362698400,
+        "end_ns": 1363029800,
+        "animation_interval_ns": 16285000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1378774700,
+        "dirty_ns": 1378857200,
+        "signal_source": "native",
+        "start_ns": 1378863300,
+        "end_ns": 1379229700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1379237900,
+        "end_ns": 1379659200,
+        "animation_interval_ns": 16629400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1395408300,
+        "dirty_ns": 1395477200,
+        "signal_source": "native",
+        "start_ns": 1395482500,
+        "end_ns": 1395871300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1395876000,
+        "end_ns": 1396187500,
+        "animation_interval_ns": 16528300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1412282800,
+        "dirty_ns": 1412366100,
+        "signal_source": "native",
+        "start_ns": 1412371900,
+        "end_ns": 1412726400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1412729300,
+        "end_ns": 1413047200,
+        "animation_interval_ns": 16859700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1429097900,
+        "dirty_ns": 1429187300,
+        "signal_source": "native",
+        "start_ns": 1429193500,
+        "end_ns": 1429561300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1429564400,
+        "end_ns": 1430140300,
+        "animation_interval_ns": 17093100
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1445472100,
+        "dirty_ns": 1445549100,
+        "signal_source": "native",
+        "start_ns": 1445555600,
+        "end_ns": 1445869800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1445872900,
+        "end_ns": 1446272600,
+        "animation_interval_ns": 16132300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1462081300,
+        "dirty_ns": 1462199700,
+        "signal_source": "native",
+        "start_ns": 1462206100,
+        "end_ns": 1462619500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1462623600,
+        "end_ns": 1462942900,
+        "animation_interval_ns": 16670300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1478672100,
+        "dirty_ns": 1478765000,
+        "signal_source": "native",
+        "start_ns": 1478770500,
+        "end_ns": 1479094700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1479098300,
+        "end_ns": 1479451300,
+        "animation_interval_ns": 16508400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1495477000,
+        "dirty_ns": 1495566300,
+        "signal_source": "native",
+        "start_ns": 1495573900,
+        "end_ns": 1496062800
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1496066300,
+        "end_ns": 1496738700,
+        "animation_interval_ns": 17287400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1512051500,
+        "dirty_ns": 1512135800,
+        "signal_source": "native",
+        "start_ns": 1512142100,
+        "end_ns": 1512508500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1512511700,
+        "end_ns": 1512867700,
+        "animation_interval_ns": 16129000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1528656400,
+        "dirty_ns": 1528770200,
+        "signal_source": "native",
+        "start_ns": 1528777300,
+        "end_ns": 1529187100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1529191300,
+        "end_ns": 1529546200,
+        "animation_interval_ns": 16678500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1545365000,
+        "dirty_ns": 1545464700,
+        "signal_source": "native",
+        "start_ns": 1545471800,
+        "end_ns": 1545884900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1545888600,
+        "end_ns": 1547742800,
+        "animation_interval_ns": 18196600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1562012500,
+        "dirty_ns": 1562182000,
+        "signal_source": "native",
+        "start_ns": 1562188800,
+        "end_ns": 1562538700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1562541800,
+        "end_ns": 1563115000,
+        "animation_interval_ns": 15372200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1578818700,
+        "dirty_ns": 1578897300,
+        "signal_source": "native",
+        "start_ns": 1578904200,
+        "end_ns": 1579397000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1579401300,
+        "end_ns": 1580155400,
+        "animation_interval_ns": 17040400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1595376500,
+        "dirty_ns": 1595481300,
+        "signal_source": "native",
+        "start_ns": 1595487400,
+        "end_ns": 1595856400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1595860000,
+        "end_ns": 1596200100,
+        "animation_interval_ns": 16044700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1611986000,
+        "dirty_ns": 1612081100,
+        "signal_source": "native",
+        "start_ns": 1612088700,
+        "end_ns": 1612488600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1612505500,
+        "end_ns": 1612899100,
+        "animation_interval_ns": 16699000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1628727800,
+        "dirty_ns": 1628843600,
+        "signal_source": "native",
+        "start_ns": 1628850900,
+        "end_ns": 1629221300
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1629224900,
+        "end_ns": 1629578600,
+        "animation_interval_ns": 16679500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1645333000,
+        "dirty_ns": 1645442700,
+        "signal_source": "native",
+        "start_ns": 1645454600,
+        "end_ns": 1645842700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1645846500,
+        "end_ns": 1647168700,
+        "animation_interval_ns": 17590100
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1662015100,
+        "dirty_ns": 1662166500,
+        "signal_source": "native",
+        "start_ns": 1662173400,
+        "end_ns": 1662536900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1662540600,
+        "end_ns": 1662998200,
+        "animation_interval_ns": 15829500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1678646300,
+        "dirty_ns": 1678765100,
+        "signal_source": "native",
+        "start_ns": 1678771300,
+        "end_ns": 1679136000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1679139400,
+        "end_ns": 1679639200,
+        "animation_interval_ns": 16641000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1695354700,
+        "dirty_ns": 1695508400,
+        "signal_source": "native",
+        "start_ns": 1695514400,
+        "end_ns": 1695861000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1695864700,
+        "end_ns": 1696201500,
+        "animation_interval_ns": 16562300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1712062500,
+        "dirty_ns": 1712154300,
+        "signal_source": "native",
+        "start_ns": 1712160600,
+        "end_ns": 1712536600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1712540400,
+        "end_ns": 1712893400,
+        "animation_interval_ns": 16691900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1728677800,
+        "dirty_ns": 1728813200,
+        "signal_source": "native",
+        "start_ns": 1728820400,
+        "end_ns": 1729253000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1729257700,
+        "end_ns": 1729665600,
+        "animation_interval_ns": 16772200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1745365100,
+        "dirty_ns": 1745653400,
+        "signal_source": "native",
+        "start_ns": 1745660400,
+        "end_ns": 1746027900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1746030700,
+        "end_ns": 1746339100,
+        "animation_interval_ns": 16673500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1761966300,
+        "dirty_ns": 1762102100,
+        "signal_source": "native",
+        "start_ns": 1762108200,
+        "end_ns": 1762487200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1762490600,
+        "end_ns": 1762825000,
+        "animation_interval_ns": 16485900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1778654000,
+        "dirty_ns": 1778742300,
+        "signal_source": "native",
+        "start_ns": 1778749000,
+        "end_ns": 1779136100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1779139700,
+        "end_ns": 1779840600,
+        "animation_interval_ns": 17015600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1795503600,
+        "dirty_ns": 1795605300,
+        "signal_source": "native",
+        "start_ns": 1795612100,
+        "end_ns": 1795994500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1795998600,
+        "end_ns": 1796507500,
+        "animation_interval_ns": 16666900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1812011300,
+        "dirty_ns": 1812099400,
+        "signal_source": "native",
+        "start_ns": 1812106000,
+        "end_ns": 1812547200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1812551400,
+        "end_ns": 1812944200,
+        "animation_interval_ns": 16436700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1828705900,
+        "dirty_ns": 1828790900,
+        "signal_source": "native",
+        "start_ns": 1828797800,
+        "end_ns": 1829216200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1829219800,
+        "end_ns": 1829646700,
+        "animation_interval_ns": 16702500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1845452600,
+        "dirty_ns": 1845549100,
+        "signal_source": "native",
+        "start_ns": 1845555300,
+        "end_ns": 1845891500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1845894600,
+        "end_ns": 1846204100,
+        "animation_interval_ns": 16557400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1862048300,
+        "dirty_ns": 1862138500,
+        "signal_source": "native",
+        "start_ns": 1862145100,
+        "end_ns": 1862549600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1862554100,
+        "end_ns": 1862940000,
+        "animation_interval_ns": 16735900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1878675900,
+        "dirty_ns": 1878771000,
+        "signal_source": "native",
+        "start_ns": 1878801000,
+        "end_ns": 1879202500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1879205700,
+        "end_ns": 1879558100,
+        "animation_interval_ns": 16618100
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1895394100,
+        "dirty_ns": 1895598300,
+        "signal_source": "native",
+        "start_ns": 1895604900,
+        "end_ns": 1896014200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1896018000,
+        "end_ns": 1896332400,
+        "animation_interval_ns": 16774300
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1912042800,
+        "dirty_ns": 1912171600,
+        "signal_source": "native",
+        "start_ns": 1912177700,
+        "end_ns": 1912696900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1912700800,
+        "end_ns": 1913048600,
+        "animation_interval_ns": 16716200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1928787700,
+        "dirty_ns": 1928884200,
+        "signal_source": "native",
+        "start_ns": 1928891100,
+        "end_ns": 1929281000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1929284500,
+        "end_ns": 1929825800,
+        "animation_interval_ns": 16777200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1945342400,
+        "dirty_ns": 1945458900,
+        "signal_source": "native",
+        "start_ns": 1945465700,
+        "end_ns": 1945880700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1945883500,
+        "end_ns": 1946242500,
+        "animation_interval_ns": 16416700
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1962036600,
+        "dirty_ns": 1962124400,
+        "signal_source": "native",
+        "start_ns": 1962131000,
+        "end_ns": 1962502900
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1962506500,
+        "end_ns": 1962875900,
+        "animation_interval_ns": 16633400
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1978720600,
+        "dirty_ns": 1978818700,
+        "signal_source": "native",
+        "start_ns": 1978825000,
+        "end_ns": 1979200600
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1979203600,
+        "end_ns": 1979543100,
+        "animation_interval_ns": 16667200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 1995237400,
+        "dirty_ns": 1995389600,
+        "signal_source": "native",
+        "start_ns": 1995395200,
+        "end_ns": 1995754100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 1995756600,
+        "end_ns": 1996055100,
+        "animation_interval_ns": 16512000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2012006400,
+        "dirty_ns": 2012116200,
+        "signal_source": "native",
+        "start_ns": 2012123100,
+        "end_ns": 2012495500
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2012499200,
+        "end_ns": 2012893300,
+        "animation_interval_ns": 16838200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2028559600,
+        "dirty_ns": 2028670300,
+        "signal_source": "native",
+        "start_ns": 2028680800,
+        "end_ns": 2029119400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2029123400,
+        "end_ns": 2029652200,
+        "animation_interval_ns": 16758900
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2045362700,
+        "dirty_ns": 2045443000,
+        "signal_source": "native",
+        "start_ns": 2045449100,
+        "end_ns": 2045819400
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2045822800,
+        "end_ns": 2046137800,
+        "animation_interval_ns": 16485600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2061899300,
+        "dirty_ns": 2061996200,
+        "signal_source": "native",
+        "start_ns": 2062002900,
+        "end_ns": 2062376000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2062379700,
+        "end_ns": 2062870800,
+        "animation_interval_ns": 16733000
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2078519500,
+        "dirty_ns": 2078609100,
+        "signal_source": "native",
+        "start_ns": 2078615500,
+        "end_ns": 2079026000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2079029900,
+        "end_ns": 2079377300,
+        "animation_interval_ns": 16506500
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2095415000,
+        "dirty_ns": 2095534800,
+        "signal_source": "native",
+        "start_ns": 2095541300,
+        "end_ns": 2095982000
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2095985300,
+        "end_ns": 2096432900,
+        "animation_interval_ns": 17055600
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2111993100,
+        "dirty_ns": 2112293600,
+        "signal_source": "native",
+        "start_ns": 2112300200,
+        "end_ns": 2112682700
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2112685900,
+        "end_ns": 2113148100,
+        "animation_interval_ns": 16715200
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2128603500,
+        "dirty_ns": 2128683200,
+        "signal_source": "native",
+        "start_ns": 2128688800,
+        "end_ns": 2129106200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2129121800,
+        "end_ns": 2129451900,
+        "animation_interval_ns": 16303800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2145219500,
+        "dirty_ns": 2145306200,
+        "signal_source": "native",
+        "start_ns": 2145312300,
+        "end_ns": 2145645100
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2145648400,
+        "end_ns": 2145963700,
+        "animation_interval_ns": 16511800
+      },
+      {
+        "event": "draw",
+        "window": "WindowId(1v1)",
+        "signal_ns": 2161906600,
+        "dirty_ns": 2162047800,
+        "signal_source": "native",
+        "start_ns": 2162057200,
+        "end_ns": 2162461200
+      },
+      {
+        "event": "present",
+        "window": "WindowId(1v1)",
+        "start_ns": 2162464500,
+        "end_ns": 2163668400,
+        "animation_interval_ns": 17704700
+      }
+    ],
+    "foreground": [
+      {
+        "kind": "draw",
+        "start_ns": 10600,
+        "end_ns": 12130800
+      },
+      {
+        "kind": "small_polls",
+        "start_ns": 12217700,
+        "end_ns": 12260100
+      },
+      {
+        "kind": "task_poll",
+        "start_ns": 12260500,
+        "end_ns": 12444200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 12493300,
+        "end_ns": 13739800
+      },
+      {
+        "kind": "present",
+        "start_ns": 13743000,
+        "end_ns": 16280900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 29526400,
+        "end_ns": 30507100
+      },
+      {
+        "kind": "present",
+        "start_ns": 30510800,
+        "end_ns": 30899900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 46429300,
+        "end_ns": 47429900
+      },
+      {
+        "kind": "present",
+        "start_ns": 47434500,
+        "end_ns": 48103900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 63151500,
+        "end_ns": 63926100
+      },
+      {
+        "kind": "present",
+        "start_ns": 63930700,
+        "end_ns": 64354600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 79942400,
+        "end_ns": 80852300
+      },
+      {
+        "kind": "present",
+        "start_ns": 80855900,
+        "end_ns": 81326800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 96735000,
+        "end_ns": 97566400
+      },
+      {
+        "kind": "present",
+        "start_ns": 97570400,
+        "end_ns": 97884400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 113792900,
+        "end_ns": 115179200
+      },
+      {
+        "kind": "present",
+        "start_ns": 115184200,
+        "end_ns": 115771900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 131685800,
+        "end_ns": 133472300
+      },
+      {
+        "kind": "present",
+        "start_ns": 133479100,
+        "end_ns": 134203300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 146686000,
+        "end_ns": 147433400
+      },
+      {
+        "kind": "present",
+        "start_ns": 147436000,
+        "end_ns": 148041300
+      },
+      {
+        "kind": "input",
+        "start_ns": 163868600,
+        "end_ns": 163896400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 163901300,
+        "end_ns": 164225100
+      },
+      {
+        "kind": "present",
+        "start_ns": 164228100,
+        "end_ns": 164625500
+      },
+      {
+        "kind": "input",
+        "start_ns": 180436000,
+        "end_ns": 180504900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 180509000,
+        "end_ns": 181425600
+      },
+      {
+        "kind": "present",
+        "start_ns": 181428500,
+        "end_ns": 181798500
+      },
+      {
+        "kind": "input",
+        "start_ns": 196646300,
+        "end_ns": 196682100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 196685900,
+        "end_ns": 197101400
+      },
+      {
+        "kind": "present",
+        "start_ns": 197105200,
+        "end_ns": 197486200
+      },
+      {
+        "kind": "input",
+        "start_ns": 214082500,
+        "end_ns": 214140800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 214146300,
+        "end_ns": 214849000
+      },
+      {
+        "kind": "present",
+        "start_ns": 214855400,
+        "end_ns": 215380500
+      },
+      {
+        "kind": "input",
+        "start_ns": 230063300,
+        "end_ns": 230097100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 230100400,
+        "end_ns": 230425600
+      },
+      {
+        "kind": "present",
+        "start_ns": 230428400,
+        "end_ns": 230920700
+      },
+      {
+        "kind": "input",
+        "start_ns": 246953600,
+        "end_ns": 247011100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 247016000,
+        "end_ns": 247486700
+      },
+      {
+        "kind": "present",
+        "start_ns": 247490500,
+        "end_ns": 247960300
+      },
+      {
+        "kind": "input",
+        "start_ns": 263473900,
+        "end_ns": 263517800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 263522200,
+        "end_ns": 264130600
+      },
+      {
+        "kind": "present",
+        "start_ns": 264137200,
+        "end_ns": 264912000
+      },
+      {
+        "kind": "input",
+        "start_ns": 279800300,
+        "end_ns": 279833000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 279836200,
+        "end_ns": 280168000
+      },
+      {
+        "kind": "present",
+        "start_ns": 280171400,
+        "end_ns": 280806900
+      },
+      {
+        "kind": "input",
+        "start_ns": 295560600,
+        "end_ns": 295591000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 295593800,
+        "end_ns": 296074600
+      },
+      {
+        "kind": "present",
+        "start_ns": 296078800,
+        "end_ns": 296507500
+      },
+      {
+        "kind": "input",
+        "start_ns": 312486600,
+        "end_ns": 312540500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 312543400,
+        "end_ns": 312889200
+      },
+      {
+        "kind": "present",
+        "start_ns": 312892400,
+        "end_ns": 313917300
+      },
+      {
+        "kind": "input",
+        "start_ns": 329325300,
+        "end_ns": 329363600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 329367100,
+        "end_ns": 329831800
+      },
+      {
+        "kind": "present",
+        "start_ns": 329836400,
+        "end_ns": 330962200
+      },
+      {
+        "kind": "input",
+        "start_ns": 345928700,
+        "end_ns": 345967000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 345970800,
+        "end_ns": 346555800
+      },
+      {
+        "kind": "present",
+        "start_ns": 346616900,
+        "end_ns": 347134200
+      },
+      {
+        "kind": "input",
+        "start_ns": 362801800,
+        "end_ns": 362901800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 362905400,
+        "end_ns": 363295700
+      },
+      {
+        "kind": "present",
+        "start_ns": 363299900,
+        "end_ns": 363822600
+      },
+      {
+        "kind": "input",
+        "start_ns": 379385300,
+        "end_ns": 379428300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 379432400,
+        "end_ns": 380032700
+      },
+      {
+        "kind": "present",
+        "start_ns": 380037900,
+        "end_ns": 380634000
+      },
+      {
+        "kind": "input",
+        "start_ns": 395817200,
+        "end_ns": 395854700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 395858100,
+        "end_ns": 396343600
+      },
+      {
+        "kind": "present",
+        "start_ns": 396347700,
+        "end_ns": 397305700
+      },
+      {
+        "kind": "input",
+        "start_ns": 412204600,
+        "end_ns": 412248200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 412252000,
+        "end_ns": 412686100
+      },
+      {
+        "kind": "present",
+        "start_ns": 412689800,
+        "end_ns": 413132600
+      },
+      {
+        "kind": "input",
+        "start_ns": 429344800,
+        "end_ns": 429380700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 429383600,
+        "end_ns": 429798300
+      },
+      {
+        "kind": "present",
+        "start_ns": 429803300,
+        "end_ns": 430207900
+      },
+      {
+        "kind": "input",
+        "start_ns": 445795800,
+        "end_ns": 445827400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 445830300,
+        "end_ns": 446299700
+      },
+      {
+        "kind": "present",
+        "start_ns": 446303200,
+        "end_ns": 446940600
+      },
+      {
+        "kind": "input",
+        "start_ns": 462431400,
+        "end_ns": 462478300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 462482900,
+        "end_ns": 462935600
+      },
+      {
+        "kind": "present",
+        "start_ns": 462940400,
+        "end_ns": 463386300
+      },
+      {
+        "kind": "input",
+        "start_ns": 478968100,
+        "end_ns": 479015000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 479019300,
+        "end_ns": 479564100
+      },
+      {
+        "kind": "present",
+        "start_ns": 479569000,
+        "end_ns": 479925000
+      },
+      {
+        "kind": "input",
+        "start_ns": 495771500,
+        "end_ns": 495822300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 495826000,
+        "end_ns": 496241700
+      },
+      {
+        "kind": "present",
+        "start_ns": 496245700,
+        "end_ns": 496714800
+      },
+      {
+        "kind": "input",
+        "start_ns": 512415700,
+        "end_ns": 512460300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 512464300,
+        "end_ns": 513055100
+      },
+      {
+        "kind": "present",
+        "start_ns": 513059600,
+        "end_ns": 513475300
+      },
+      {
+        "kind": "input",
+        "start_ns": 529648400,
+        "end_ns": 529707900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 529713100,
+        "end_ns": 530534300
+      },
+      {
+        "kind": "present",
+        "start_ns": 530543600,
+        "end_ns": 531103700
+      },
+      {
+        "kind": "input",
+        "start_ns": 546335700,
+        "end_ns": 546389600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 546394500,
+        "end_ns": 546982200
+      },
+      {
+        "kind": "present",
+        "start_ns": 546987000,
+        "end_ns": 547418500
+      },
+      {
+        "kind": "input",
+        "start_ns": 562867900,
+        "end_ns": 562912600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 562915900,
+        "end_ns": 563345800
+      },
+      {
+        "kind": "present",
+        "start_ns": 563348800,
+        "end_ns": 563870800
+      },
+      {
+        "kind": "input",
+        "start_ns": 580127400,
+        "end_ns": 580222700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 580229000,
+        "end_ns": 580929700
+      },
+      {
+        "kind": "present",
+        "start_ns": 580934800,
+        "end_ns": 581474800
+      },
+      {
+        "kind": "input",
+        "start_ns": 595807300,
+        "end_ns": 595840800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 595843600,
+        "end_ns": 596233900
+      },
+      {
+        "kind": "present",
+        "start_ns": 596236600,
+        "end_ns": 596616400
+      },
+      {
+        "kind": "input",
+        "start_ns": 612679600,
+        "end_ns": 612722300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 612725300,
+        "end_ns": 613407600
+      },
+      {
+        "kind": "present",
+        "start_ns": 613409800,
+        "end_ns": 613739900
+      },
+      {
+        "kind": "input",
+        "start_ns": 629060800,
+        "end_ns": 629094400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 629097500,
+        "end_ns": 629483700
+      },
+      {
+        "kind": "present",
+        "start_ns": 629487100,
+        "end_ns": 629809800
+      },
+      {
+        "kind": "input",
+        "start_ns": 645770100,
+        "end_ns": 645794700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 645796700,
+        "end_ns": 646157600
+      },
+      {
+        "kind": "present",
+        "start_ns": 646160100,
+        "end_ns": 646512400
+      },
+      {
+        "kind": "input",
+        "start_ns": 662323600,
+        "end_ns": 662363600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 662367300,
+        "end_ns": 662806000
+      },
+      {
+        "kind": "present",
+        "start_ns": 662810200,
+        "end_ns": 663178400
+      },
+      {
+        "kind": "input",
+        "start_ns": 679258700,
+        "end_ns": 679286900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 679289500,
+        "end_ns": 679759600
+      },
+      {
+        "kind": "present",
+        "start_ns": 679762600,
+        "end_ns": 680156200
+      },
+      {
+        "kind": "input",
+        "start_ns": 695945600,
+        "end_ns": 695977900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 695981300,
+        "end_ns": 696329600
+      },
+      {
+        "kind": "present",
+        "start_ns": 696332800,
+        "end_ns": 696719500
+      },
+      {
+        "kind": "input",
+        "start_ns": 712433800,
+        "end_ns": 712499300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 712503500,
+        "end_ns": 713458100
+      },
+      {
+        "kind": "present",
+        "start_ns": 713460400,
+        "end_ns": 713959800
+      },
+      {
+        "kind": "input",
+        "start_ns": 728768700,
+        "end_ns": 728809900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 728813000,
+        "end_ns": 729163000
+      },
+      {
+        "kind": "present",
+        "start_ns": 729167200,
+        "end_ns": 729986300
+      },
+      {
+        "kind": "input",
+        "start_ns": 746525100,
+        "end_ns": 746572200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 746575400,
+        "end_ns": 746949500
+      },
+      {
+        "kind": "present",
+        "start_ns": 746953100,
+        "end_ns": 747412500
+      },
+      {
+        "kind": "input",
+        "start_ns": 762412500,
+        "end_ns": 762445000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 762448000,
+        "end_ns": 762923100
+      },
+      {
+        "kind": "present",
+        "start_ns": 762926500,
+        "end_ns": 763302100
+      },
+      {
+        "kind": "input",
+        "start_ns": 779420100,
+        "end_ns": 779466700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 779471200,
+        "end_ns": 780088300
+      },
+      {
+        "kind": "present",
+        "start_ns": 780092400,
+        "end_ns": 780593100
+      },
+      {
+        "kind": "input",
+        "start_ns": 795629800,
+        "end_ns": 795669200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 795672500,
+        "end_ns": 796121100
+      },
+      {
+        "kind": "present",
+        "start_ns": 796124300,
+        "end_ns": 796576700
+      },
+      {
+        "kind": "input",
+        "start_ns": 813179700,
+        "end_ns": 813237100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 813241800,
+        "end_ns": 814064800
+      },
+      {
+        "kind": "present",
+        "start_ns": 814069400,
+        "end_ns": 816621900
+      },
+      {
+        "kind": "input",
+        "start_ns": 828925900,
+        "end_ns": 828956100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 828959500,
+        "end_ns": 829382500
+      },
+      {
+        "kind": "present",
+        "start_ns": 829386300,
+        "end_ns": 831642300
+      },
+      {
+        "kind": "input",
+        "start_ns": 845632700,
+        "end_ns": 845664100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 845667500,
+        "end_ns": 846061100
+      },
+      {
+        "kind": "present",
+        "start_ns": 846064500,
+        "end_ns": 846491100
+      },
+      {
+        "kind": "input",
+        "start_ns": 862405600,
+        "end_ns": 862447500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 862451300,
+        "end_ns": 863071100
+      },
+      {
+        "kind": "present",
+        "start_ns": 863075500,
+        "end_ns": 864192800
+      },
+      {
+        "kind": "input",
+        "start_ns": 879920500,
+        "end_ns": 879957000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 879960800,
+        "end_ns": 880411800
+      },
+      {
+        "kind": "present",
+        "start_ns": 880415900,
+        "end_ns": 880799700
+      },
+      {
+        "kind": "input",
+        "start_ns": 895824100,
+        "end_ns": 896064800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 896178500,
+        "end_ns": 896605000
+      },
+      {
+        "kind": "present",
+        "start_ns": 896608900,
+        "end_ns": 897156600
+      },
+      {
+        "kind": "input",
+        "start_ns": 912289100,
+        "end_ns": 912322200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 912325500,
+        "end_ns": 912687200
+      },
+      {
+        "kind": "present",
+        "start_ns": 912690400,
+        "end_ns": 914108500
+      },
+      {
+        "kind": "input",
+        "start_ns": 928705800,
+        "end_ns": 928740100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 928743100,
+        "end_ns": 929161300
+      },
+      {
+        "kind": "present",
+        "start_ns": 929165600,
+        "end_ns": 929514800
+      },
+      {
+        "kind": "input",
+        "start_ns": 946291900,
+        "end_ns": 946390800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 946394300,
+        "end_ns": 946774600
+      },
+      {
+        "kind": "present",
+        "start_ns": 946778200,
+        "end_ns": 947086300
+      },
+      {
+        "kind": "input",
+        "start_ns": 962405400,
+        "end_ns": 962446500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 962450400,
+        "end_ns": 962889000
+      },
+      {
+        "kind": "present",
+        "start_ns": 962892900,
+        "end_ns": 963246900
+      },
+      {
+        "kind": "input",
+        "start_ns": 978923200,
+        "end_ns": 978990600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 978994300,
+        "end_ns": 979417200
+      },
+      {
+        "kind": "present",
+        "start_ns": 979421300,
+        "end_ns": 979706700
+      },
+      {
+        "kind": "input",
+        "start_ns": 995609200,
+        "end_ns": 995649500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 995653200,
+        "end_ns": 996095900
+      },
+      {
+        "kind": "present",
+        "start_ns": 996100400,
+        "end_ns": 997313000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1012110600,
+        "end_ns": 1012152500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1012155900,
+        "end_ns": 1012559700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1012563000,
+        "end_ns": 1012883700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1028775100,
+        "end_ns": 1028844600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1028851000,
+        "end_ns": 1029566100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1029569000,
+        "end_ns": 1029932200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1045580600,
+        "end_ns": 1045632400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1045636300,
+        "end_ns": 1046024500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1046027800,
+        "end_ns": 1046408300
+      },
+      {
+        "kind": "input",
+        "start_ns": 1062194500,
+        "end_ns": 1062230700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1062234000,
+        "end_ns": 1062660500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1062665400,
+        "end_ns": 1063144900
+      },
+      {
+        "kind": "input",
+        "start_ns": 1078911700,
+        "end_ns": 1078958100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1078961800,
+        "end_ns": 1079370600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1079374200,
+        "end_ns": 1094095700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1095276200,
+        "end_ns": 1095313500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1095316800,
+        "end_ns": 1095714700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1095718600,
+        "end_ns": 1096190400
+      },
+      {
+        "kind": "input",
+        "start_ns": 1112304900,
+        "end_ns": 1112341000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1112344300,
+        "end_ns": 1112739600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1112747400,
+        "end_ns": 1113335000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1128841000,
+        "end_ns": 1128894200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1128897700,
+        "end_ns": 1129269100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1129272200,
+        "end_ns": 1129621300
+      },
+      {
+        "kind": "input",
+        "start_ns": 1145504900,
+        "end_ns": 1145545600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1145553100,
+        "end_ns": 1145951600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1145959900,
+        "end_ns": 1146368900
+      },
+      {
+        "kind": "input",
+        "start_ns": 1162080000,
+        "end_ns": 1162119000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1162122400,
+        "end_ns": 1162558000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1162561200,
+        "end_ns": 1163015400
+      },
+      {
+        "kind": "input",
+        "start_ns": 1179211100,
+        "end_ns": 1179262400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1179266500,
+        "end_ns": 1179714200
+      },
+      {
+        "kind": "present",
+        "start_ns": 1179717600,
+        "end_ns": 1180136300
+      },
+      {
+        "kind": "input",
+        "start_ns": 1195506400,
+        "end_ns": 1195543500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1195546800,
+        "end_ns": 1196016900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1196021000,
+        "end_ns": 1196455600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1212172600,
+        "end_ns": 1212213800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1212217900,
+        "end_ns": 1212719900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1212723600,
+        "end_ns": 1213124900
+      },
+      {
+        "kind": "input",
+        "start_ns": 1228930100,
+        "end_ns": 1228963400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1228967000,
+        "end_ns": 1229469800
+      },
+      {
+        "kind": "present",
+        "start_ns": 1229474800,
+        "end_ns": 1229859200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1245669400,
+        "end_ns": 1245708300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1245711700,
+        "end_ns": 1246137900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1246142500,
+        "end_ns": 1246604500
+      },
+      {
+        "kind": "input",
+        "start_ns": 1262281100,
+        "end_ns": 1262336900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1262340000,
+        "end_ns": 1262691900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1262695100,
+        "end_ns": 1263004200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1278913700,
+        "end_ns": 1278950800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1278953600,
+        "end_ns": 1279394800
+      },
+      {
+        "kind": "present",
+        "start_ns": 1279397800,
+        "end_ns": 1279785800
+      },
+      {
+        "kind": "input",
+        "start_ns": 1295715900,
+        "end_ns": 1295760900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1295764000,
+        "end_ns": 1296164100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1296167200,
+        "end_ns": 1296544600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1312252500,
+        "end_ns": 1312291500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1312294500,
+        "end_ns": 1312727500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1312731000,
+        "end_ns": 1313102000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1328866700,
+        "end_ns": 1328899700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1328902400,
+        "end_ns": 1329224600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1329240600,
+        "end_ns": 1329568100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1345465600,
+        "end_ns": 1345539900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1345545400,
+        "end_ns": 1346399900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1346403500,
+        "end_ns": 1346744800
+      },
+      {
+        "kind": "input",
+        "start_ns": 1362251800,
+        "end_ns": 1362312000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1362315100,
+        "end_ns": 1362695000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1362698400,
+        "end_ns": 1363029800
+      },
+      {
+        "kind": "input",
+        "start_ns": 1378823700,
+        "end_ns": 1378860000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1378863300,
+        "end_ns": 1379229700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1379237900,
+        "end_ns": 1379659200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1395449000,
+        "end_ns": 1395479800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1395482500,
+        "end_ns": 1395871300
+      },
+      {
+        "kind": "present",
+        "start_ns": 1395876000,
+        "end_ns": 1396187500
+      },
+      {
+        "kind": "input",
+        "start_ns": 1412330800,
+        "end_ns": 1412368900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1412371900,
+        "end_ns": 1412726400
+      },
+      {
+        "kind": "present",
+        "start_ns": 1412729300,
+        "end_ns": 1413047200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1429145100,
+        "end_ns": 1429190200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1429193500,
+        "end_ns": 1429561300
+      },
+      {
+        "kind": "present",
+        "start_ns": 1429564400,
+        "end_ns": 1430140300
+      },
+      {
+        "kind": "input",
+        "start_ns": 1445519200,
+        "end_ns": 1445552300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1445555600,
+        "end_ns": 1445869800
+      },
+      {
+        "kind": "present",
+        "start_ns": 1445872900,
+        "end_ns": 1446272600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1462159600,
+        "end_ns": 1462202500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1462206100,
+        "end_ns": 1462619500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1462623600,
+        "end_ns": 1462942900
+      },
+      {
+        "kind": "input",
+        "start_ns": 1478723700,
+        "end_ns": 1478767200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1478770500,
+        "end_ns": 1479094700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1479098300,
+        "end_ns": 1479451300
+      },
+      {
+        "kind": "input",
+        "start_ns": 1495532300,
+        "end_ns": 1495570300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1495573900,
+        "end_ns": 1496062800
+      },
+      {
+        "kind": "present",
+        "start_ns": 1496066300,
+        "end_ns": 1496738700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1512103600,
+        "end_ns": 1512138300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1512142100,
+        "end_ns": 1512508500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1512511700,
+        "end_ns": 1512867700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1528738000,
+        "end_ns": 1528773600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1528777300,
+        "end_ns": 1529187100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1529191300,
+        "end_ns": 1529546200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1545423200,
+        "end_ns": 1545467800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1545471800,
+        "end_ns": 1545884900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1545888600,
+        "end_ns": 1547742800
+      },
+      {
+        "kind": "input",
+        "start_ns": 1562122000,
+        "end_ns": 1562185300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1562188800,
+        "end_ns": 1562538700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1562541800,
+        "end_ns": 1563115000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1578864600,
+        "end_ns": 1578900300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1578904200,
+        "end_ns": 1579397000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1579401300,
+        "end_ns": 1580155400
+      },
+      {
+        "kind": "input",
+        "start_ns": 1595451100,
+        "end_ns": 1595484200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1595487400,
+        "end_ns": 1595856400
+      },
+      {
+        "kind": "present",
+        "start_ns": 1595860000,
+        "end_ns": 1596200100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1612044400,
+        "end_ns": 1612084600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1612088700,
+        "end_ns": 1612488600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1612505500,
+        "end_ns": 1612899100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1628807600,
+        "end_ns": 1628846900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1628850900,
+        "end_ns": 1629221300
+      },
+      {
+        "kind": "present",
+        "start_ns": 1629224900,
+        "end_ns": 1629578600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1645379100,
+        "end_ns": 1645448300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1645454600,
+        "end_ns": 1645842700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1645846500,
+        "end_ns": 1647168700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1662129900,
+        "end_ns": 1662169800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1662173400,
+        "end_ns": 1662536900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1662540600,
+        "end_ns": 1662998200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1678704200,
+        "end_ns": 1678767900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1678771300,
+        "end_ns": 1679136000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1679139400,
+        "end_ns": 1679639200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1695464800,
+        "end_ns": 1695511000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1695514400,
+        "end_ns": 1695861000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1695864700,
+        "end_ns": 1696201500
+      },
+      {
+        "kind": "input",
+        "start_ns": 1712116800,
+        "end_ns": 1712157400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1712160600,
+        "end_ns": 1712536600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1712540400,
+        "end_ns": 1712893400
+      },
+      {
+        "kind": "input",
+        "start_ns": 1728757300,
+        "end_ns": 1728817000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1728820400,
+        "end_ns": 1729253000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1729257700,
+        "end_ns": 1729665600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1745622900,
+        "end_ns": 1745656600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1745660400,
+        "end_ns": 1746027900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1746030700,
+        "end_ns": 1746339100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1762033400,
+        "end_ns": 1762105000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1762108200,
+        "end_ns": 1762487200
+      },
+      {
+        "kind": "present",
+        "start_ns": 1762490600,
+        "end_ns": 1762825000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1778706700,
+        "end_ns": 1778745200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1778749000,
+        "end_ns": 1779136100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1779139700,
+        "end_ns": 1779840600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1795569100,
+        "end_ns": 1795608500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1795612100,
+        "end_ns": 1795994500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1795998600,
+        "end_ns": 1796507500
+      },
+      {
+        "kind": "input",
+        "start_ns": 1812064900,
+        "end_ns": 1812102300
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1812106000,
+        "end_ns": 1812547200
+      },
+      {
+        "kind": "present",
+        "start_ns": 1812551400,
+        "end_ns": 1812944200
+      },
+      {
+        "kind": "input",
+        "start_ns": 1828758700,
+        "end_ns": 1828794400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1828797800,
+        "end_ns": 1829216200
+      },
+      {
+        "kind": "present",
+        "start_ns": 1829219800,
+        "end_ns": 1829646700
+      },
+      {
+        "kind": "input",
+        "start_ns": 1845503800,
+        "end_ns": 1845551900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1845555300,
+        "end_ns": 1845891500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1845894600,
+        "end_ns": 1846204100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1862102300,
+        "end_ns": 1862141700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1862145100,
+        "end_ns": 1862549600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1862554100,
+        "end_ns": 1862940000
+      },
+      {
+        "kind": "input",
+        "start_ns": 1878741100,
+        "end_ns": 1878797600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1878801000,
+        "end_ns": 1879202500
+      },
+      {
+        "kind": "present",
+        "start_ns": 1879205700,
+        "end_ns": 1879558100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1895557200,
+        "end_ns": 1895601400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1895604900,
+        "end_ns": 1896014200
+      },
+      {
+        "kind": "present",
+        "start_ns": 1896018000,
+        "end_ns": 1896332400
+      },
+      {
+        "kind": "input",
+        "start_ns": 1912129600,
+        "end_ns": 1912174400
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1912177700,
+        "end_ns": 1912696900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1912700800,
+        "end_ns": 1913048600
+      },
+      {
+        "kind": "input",
+        "start_ns": 1928852200,
+        "end_ns": 1928887600
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1928891100,
+        "end_ns": 1929281000
+      },
+      {
+        "kind": "present",
+        "start_ns": 1929284500,
+        "end_ns": 1929825800
+      },
+      {
+        "kind": "input",
+        "start_ns": 1945424500,
+        "end_ns": 1945462100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1945465700,
+        "end_ns": 1945880700
+      },
+      {
+        "kind": "present",
+        "start_ns": 1945883500,
+        "end_ns": 1946242500
+      },
+      {
+        "kind": "input",
+        "start_ns": 1962087600,
+        "end_ns": 1962127700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1962131000,
+        "end_ns": 1962502900
+      },
+      {
+        "kind": "present",
+        "start_ns": 1962506500,
+        "end_ns": 1962875900
+      },
+      {
+        "kind": "input",
+        "start_ns": 1978783200,
+        "end_ns": 1978821700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1978825000,
+        "end_ns": 1979200600
+      },
+      {
+        "kind": "present",
+        "start_ns": 1979203600,
+        "end_ns": 1979543100
+      },
+      {
+        "kind": "input",
+        "start_ns": 1995360800,
+        "end_ns": 1995392200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 1995395200,
+        "end_ns": 1995754100
+      },
+      {
+        "kind": "present",
+        "start_ns": 1995756600,
+        "end_ns": 1996055100
+      },
+      {
+        "kind": "input",
+        "start_ns": 2012081600,
+        "end_ns": 2012119500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2012123100,
+        "end_ns": 2012495500
+      },
+      {
+        "kind": "present",
+        "start_ns": 2012499200,
+        "end_ns": 2012893300
+      },
+      {
+        "kind": "input",
+        "start_ns": 2028627900,
+        "end_ns": 2028675000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2028680800,
+        "end_ns": 2029119400
+      },
+      {
+        "kind": "present",
+        "start_ns": 2029123400,
+        "end_ns": 2029652200
+      },
+      {
+        "kind": "input",
+        "start_ns": 2045411400,
+        "end_ns": 2045446000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2045449100,
+        "end_ns": 2045819400
+      },
+      {
+        "kind": "present",
+        "start_ns": 2045822800,
+        "end_ns": 2046137800
+      },
+      {
+        "kind": "input",
+        "start_ns": 2061959200,
+        "end_ns": 2061999500
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2062002900,
+        "end_ns": 2062376000
+      },
+      {
+        "kind": "present",
+        "start_ns": 2062379700,
+        "end_ns": 2062870800
+      },
+      {
+        "kind": "input",
+        "start_ns": 2078573800,
+        "end_ns": 2078611900
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2078615500,
+        "end_ns": 2079026000
+      },
+      {
+        "kind": "present",
+        "start_ns": 2079029900,
+        "end_ns": 2079377300
+      },
+      {
+        "kind": "input",
+        "start_ns": 2095487700,
+        "end_ns": 2095538000
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2095541300,
+        "end_ns": 2095982000
+      },
+      {
+        "kind": "present",
+        "start_ns": 2095985300,
+        "end_ns": 2096432900
+      },
+      {
+        "kind": "input",
+        "start_ns": 2112259500,
+        "end_ns": 2112296700
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2112300200,
+        "end_ns": 2112682700
+      },
+      {
+        "kind": "present",
+        "start_ns": 2112685900,
+        "end_ns": 2113148100
+      },
+      {
+        "kind": "input",
+        "start_ns": 2128647600,
+        "end_ns": 2128685800
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2128688800,
+        "end_ns": 2129106200
+      },
+      {
+        "kind": "present",
+        "start_ns": 2129121800,
+        "end_ns": 2129451900
+      },
+      {
+        "kind": "input",
+        "start_ns": 2145272600,
+        "end_ns": 2145309100
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2145312300,
+        "end_ns": 2145645100
+      },
+      {
+        "kind": "present",
+        "start_ns": 2145648400,
+        "end_ns": 2145963700
+      },
+      {
+        "kind": "input",
+        "start_ns": 2161947300,
+        "end_ns": 2162052200
+      },
+      {
+        "kind": "draw",
+        "start_ns": 2162057200,
+        "end_ns": 2162461200
+      },
+      {
+        "kind": "present",
+        "start_ns": 2162464500,
+        "end_ns": 2163668400
+      }
+    ],
+    "journal_lost": 0
+  },
+  "drag": {
+    "wire_id": 6346,
+    "horizontal": true,
+    "overlay_paints": 60,
+    "sheet_paints": 0,
+    "press_sheet_paints": 0,
+    "lift_sheet_paints": 1,
+    "transitions": 60,
+    "mismatches": 0,
+    "refused_frames": 0,
+    "revision_changes": 0,
+    "waypoints": 14
+  }
+}
