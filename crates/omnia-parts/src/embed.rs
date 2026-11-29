@@ -114,7 +114,7 @@ impl From<LibraryError> for PlaceError {
 /// Converts a resolved [`PartDef`] into a validated [`EmbeddedPartDef`] anchored to the built-in
 /// symbol's geometry via [`SymbolLibrary::try_get`] and checked by `omnia_doc::part_def::validate`
 /// (`PD8`, `PD10`).
-pub fn to_embedded(def: &PartDef) -> Result<Arc<EmbeddedPartDef>, LibraryError> {
+pub(crate) fn to_embedded(def: &PartDef) -> Result<Arc<EmbeddedPartDef>, LibraryError> {
     let symbols = SymbolLibrary::builtin();
     let sym = symbols.try_get(def.embedded.symbol).ok_or_else(|| {
         LibraryError::UnknownSymbol(format!("SymbolId({})", def.embedded.symbol.raw()))
@@ -273,17 +273,23 @@ pub(crate) fn diff_embedded_doc(catalog: &Catalog, doc: &Doc) -> Vec<DefUpdateAv
         };
         let doc_hash = ContentHash(hash_bytes);
 
+        // PD9: verify the embedded record's own PK5 hash directly from its content before
+        // comparing against mounted libraries, so local edits are reported as `LocallyModified`
+        // even when a newer version is mounted or no library is mounted.
+        if crate::hash::hash_embedded(def, sym.name) != Some(doc_hash) {
+            out.push(DefUpdateAvailable::LocallyModified { def: def_id });
+            continue;
+        }
+
         match catalog.resolve_exact_source(&def.source_id) {
             Some(Ok(lib_part)) => {
-                if lib_part.content_hash == doc_hash {
-                    if *def != *lib_part.embedded {
-                        out.push(DefUpdateAvailable::LocallyModified { def: def_id });
-                    }
-                } else {
+                if lib_part.content_hash != doc_hash {
                     out.push(DefUpdateAvailable::Newer {
                         def: def_id,
                         to: lib_part,
                     });
+                } else if *def != *lib_part.embedded {
+                    out.push(DefUpdateAvailable::LocallyModified { def: def_id });
                 }
             }
             Some(Err(_)) => {
@@ -711,6 +717,13 @@ license = "CC0-1.0"
             "v1 catalog sees no update"
         );
 
+        // Save and reload RON v3 so the update flow starts from a loaded v3 document.
+        let mut saved_v1 = Vec::new();
+        doc.save(&mut saved_v1).unwrap();
+        let mut doc = Doc::load(saved_v1.as_slice()).unwrap();
+        assert_eq!(doc.part_def_id(u1), Some(old_def_id));
+        assert_eq!(doc.part_def_id(u2), Some(old_def_id));
+
         // Remount v2 library into a fresh catalog.
         let mut cat_v2 = Catalog::builtin();
         cat_v2.mount_olib(&v2_olib).unwrap();
@@ -813,7 +826,14 @@ license = "CC0-1.0"
         );
         let modelled_def_id = doc.part_def_id(p2).unwrap();
 
-        let diffs = catalog.diff_embedded(&doc);
+        // Save and reload RON v3 so `diff_embedded` and `SymbolLibrary::check_doc` run on the
+        // `Doc` returned by `Doc::load` (`PTC-unknown-symbol`).
+        let mut saved = Vec::new();
+        doc.save(&mut saved).unwrap();
+        let loaded = Doc::load(saved.as_slice()).unwrap();
+        assert!(SymbolLibrary::builtin().check_doc(&loaded).is_err());
+
+        let diffs = catalog.diff_embedded(&loaded);
         assert_eq!(
             diffs,
             vec![
@@ -1356,20 +1376,78 @@ license = "CC0-1.0"
         assert_eq!(doc.revision(), rev_before);
     }
 
-    /// `PTC-offline-omnia` (`PINV4`): mount a `.opart` archive, place via `Catalog::place_command`,
-    /// save RON v3, drop the catalog and delete the `.opart` file from disk, reload RON v3 with no
-    /// library mounted, and verify part, definition, pins, supply declaration and SPICE deck
-    /// survive intact and re-save byte-identically.
+    /// `PTC-offline-omnia` (`PINV4`): mount a `.opart` archive with a typed primary parameter,
+    /// place via `Catalog::place_command_with_value` with a non-default override (and a second
+    /// default instance via `Catalog::place_command`), save RON v3, drop the catalog and delete
+    /// the `.opart` file from disk, reload RON v3 with no library mounted, and verify the
+    /// override, resolved parameter, `Part::value`, definition, pins, supply declaration and SPICE
+    /// deck survive intact and re-save byte-identically.
     #[test]
     fn ptc_offline_omnia_mounted_opart() {
         let scratch = Scratch::new();
+        let opamp_with_param = r#"
+schema = 1
+id = "offline-amp"
+name = "Offline op-amp"
+category = "Op-Amps"
+description = "Custom behavioural op-amp with primary parameter"
+tags = ["opamp", "custom"]
+designator_prefix = "U"
+primary_param = "gbw"
+
+[symbol]
+builtin = "IC-COM-OpAmp"
+
+[[pins]]
+number = "3"
+name = "in+"
+role = "input"
+
+[[pins]]
+number = "2"
+name = "in-"
+role = "input"
+
+[[pins]]
+number = "8"
+name = "v+"
+role = "power"
+
+[[pins]]
+number = "4"
+name = "v-"
+role = "power"
+
+[[pins]]
+number = "1"
+name = "out"
+role = "output"
+
+[params.gbw]
+kind = "real"
+unit = "Hz"
+default = "1M"
+min = "1k"
+label = "Gain-bandwidth product"
+
+[sim]
+kind = "subckt"
+file = "model.lib"
+entry = "CUSTOM_OPAMP"
+pins = ["3", "2", "8", "4", "1"]
+
+[sim.supply]
+pins = ["8", "4"]
+implicit = ["15", "-15"]
+
+[license]
+spdx = "CC0-1.0"
+source = "model.lib"
+"#;
         let opart_src = scratch.populate(
             "opamp-src",
             [
-                (
-                    "part.toml",
-                    custom_opamp_toml("offline-amp", "Offline op-amp", "model.lib").as_bytes(),
-                ),
+                ("part.toml", opamp_with_param.as_bytes()),
                 ("model.lib", custom_opamp_spice("1.5meg").as_bytes()),
             ],
         );
@@ -1381,10 +1459,11 @@ license = "CC0-1.0"
         assert_eq!(slug.as_str(), "offline-amp");
 
         let mut doc = Doc::new();
+        // Place with a non-default override ("10M" Hz vs default "1M" Hz).
         let u1 = single_part_id(
             &doc.apply(
                 catalog
-                    .place_command(
+                    .place_command_with_value(
                         "custom:offline-amp",
                         Pt {
                             x: 4 * PIN_LATTICE_NM,
@@ -1392,12 +1471,31 @@ license = "CC0-1.0"
                         },
                         Orient::ROT_90,
                         "U1".into(),
+                        Some("10M"),
+                    )
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        // Place a second default instance via `place_command` to exercise dedup (`PINV5`).
+        let u2 = single_part_id(
+            &doc.apply(
+                catalog
+                    .place_command(
+                        "custom:offline-amp",
+                        Pt {
+                            x: 30 * PIN_LATTICE_NM,
+                            y: 0,
+                        },
+                        Orient::IDENTITY,
+                        "U2".into(),
                     )
                     .unwrap(),
             )
             .unwrap(),
         );
         let def_id = doc.part_def_id(u1).unwrap();
+        assert_eq!(doc.part_def_id(u2), Some(def_id));
 
         let mut saved = Vec::new();
         doc.save(&mut saved).unwrap();
@@ -1416,6 +1514,22 @@ license = "CC0-1.0"
         let mut resaved = Vec::new();
         reloaded.save(&mut resaved).unwrap();
         assert_eq!(resaved, saved, "PINV4 byte-identical resave");
+
+        // Non-default override, resolved param and display value survive offline reload.
+        let expected_10m = ParamValue::Real {
+            raw: Arc::from("10M"),
+            value: FiniteF64::new(10_000_000.0).unwrap(),
+        };
+        assert_eq!(&*reloaded.part(u1).unwrap().value, "10M");
+        assert_eq!(
+            reloaded.part_params(u1).unwrap().get("gbw"),
+            Some(&expected_10m)
+        );
+        assert_eq!(reloaded.resolved_param(u1, "gbw"), Some(&expected_10m));
+
+        // Default instance stays override-free and displays "1M".
+        assert_eq!(&*reloaded.part(u2).unwrap().value, "1M");
+        assert!(reloaded.part_params(u2).unwrap().is_empty());
 
         assert_eq!(reloaded.part_def_id(u1), Some(def_id));
         let def = reloaded.part_def(def_id).unwrap();
@@ -1438,6 +1552,231 @@ license = "CC0-1.0"
             }
             other => panic!("expected Subckt binding, got {other:?}"),
         }
+    }
+
+    /// `PK5` / `PD9`: `hash_embedded(embedded, symbol_name)` reproduces `hash_part(part, spice)`
+    /// bit-for-bit across every compiled built-in part and mounted custom parts covering `None`,
+    /// `Primitive`, `Model`, `Subckt`, `SupplyDecl`, and all five `ParamKind`s.
+    #[test]
+    fn pk5_hash_embedded_matches_hash_part_for_all_builtins_and_custom_parts() {
+        let symbols = SymbolLibrary::builtin();
+        let catalog = Catalog::builtin();
+
+        for entry in catalog.builtins() {
+            let def = catalog.resolve(entry.source_id).unwrap();
+            let sym = symbols.try_get(def.embedded.symbol).unwrap();
+            let recomputed = crate::hash::hash_embedded(&def.embedded, sym.name)
+                .expect("hash_embedded must succeed for built-in");
+            assert_eq!(
+                recomputed, def.content_hash,
+                "PK5 hash_embedded mismatch for built-in {}",
+                entry.source_id
+            );
+        }
+
+        // Also check custom mounted parts covering Model, Subckt+SupplyDecl, Primitive, None, and
+        // all five ParamKind variants (Real, Int, Bool, Enum, Text).
+        let scratch = Scratch::new();
+        let diode_toml = r#"
+schema = 1
+id = "custom-diode"
+name = "Custom diode"
+category = "Diodes"
+description = "Custom diode model fixture"
+designator_prefix = "D"
+
+[symbol]
+builtin = "Diode-COM-Standard"
+
+[[pins]]
+number = "1"
+name = "a"
+role = "passive"
+
+[[pins]]
+number = "2"
+name = "k"
+role = "passive"
+
+[sim]
+kind = "model"
+spice_prefix = "d"
+entry = "D_CUST"
+spice = ".model D_CUST D(IS=1e-14 N=1.1)\n"
+pins = ["1", "2"]
+"#;
+        let all_kinds_toml = r#"
+schema = 1
+id = "all-kinds"
+name = "All param kinds"
+category = "Passives"
+description = "Exercises every ParamKind in PK5"
+primary_param = "r"
+
+[symbol]
+builtin = "Resistor-IEEE-Standard"
+
+[[pins]]
+number = "2"
+name = "b"
+role = "passive"
+
+[[pins]]
+number = "1"
+name = "a"
+role = "passive"
+
+[params.r]
+kind = "real"
+unit = "ohm"
+default = "4.7k"
+min = "1e-3"
+max = "10M"
+
+[params.count]
+kind = "int"
+default = 3
+min = 1
+max = 9
+optional = true
+
+[params.flag]
+kind = "bool"
+default = true
+
+[params.mode]
+kind = "enum"
+variants = ["fast", "slow"]
+default = "fast"
+
+[params.note]
+kind = "text"
+default = "abc"
+label = "Custom label"
+
+[sim]
+kind = "none"
+"#;
+        let dir = scratch.populate(
+            "pk5-parity",
+            [
+                (
+                    "manifest.toml",
+                    manifest_toml("pk5-pack", "1.0.0").as_bytes(),
+                ),
+                (
+                    "parts/opamps/amp.toml",
+                    custom_opamp_toml("amp", "Custom amp", "models/amp.lib").as_bytes(),
+                ),
+                ("models/amp.lib", custom_opamp_spice("1meg").as_bytes()),
+                ("parts/diodes/custom-diode.toml", diode_toml.as_bytes()),
+                ("parts/passives/all-kinds.toml", all_kinds_toml.as_bytes()),
+                (
+                    "parts/passives/r-cust.toml",
+                    custom_resistor_toml("r-cust", "2.2k").as_bytes(),
+                ),
+            ],
+        );
+        let mut custom_cat = Catalog::builtin();
+        custom_cat.mount_dir(&dir).unwrap();
+        for sid in [
+            "pk5-pack/amp",
+            "pk5-pack/custom-diode",
+            "pk5-pack/all-kinds",
+            "pk5-pack/r-cust",
+        ] {
+            let def = custom_cat.resolve(sid).unwrap();
+            let sym = symbols.try_get(def.embedded.symbol).unwrap();
+            let recomputed = crate::hash::hash_embedded(&def.embedded, sym.name)
+                .expect("hash_embedded must succeed for custom part");
+            assert_eq!(recomputed, def.content_hash, "PK5 mismatch for {sid}");
+        }
+    }
+
+    /// `PD9` regression: an embedded definition whose fields were locally modified while keeping
+    /// its stored `content_hash` MUST report `LocallyModified` both (a) when a newer v2 library of
+    /// the same `source_id` is mounted (never `Newer`) and (b) when no matching library is mounted
+    /// at all.
+    #[test]
+    fn diff_embedded_locally_modified_even_when_newer_mounted_or_unmounted() {
+        let scratch = Scratch::new();
+        let symbols = SymbolLibrary::builtin();
+        let opamp_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
+
+        let v1_dir = scratch.populate(
+            "lm-v1",
+            [
+                (
+                    "manifest.toml",
+                    manifest_toml("lm-pack", "1.0.0").as_bytes(),
+                ),
+                (
+                    "parts/opamps/amp.toml",
+                    custom_opamp_toml("amp", "Amp v1", "models/amp.lib").as_bytes(),
+                ),
+                ("models/amp.lib", custom_opamp_spice("1meg").as_bytes()),
+            ],
+        );
+        let v2_dir = scratch.populate(
+            "lm-v2",
+            [
+                (
+                    "manifest.toml",
+                    manifest_toml("lm-pack", "2.0.0").as_bytes(),
+                ),
+                (
+                    "parts/opamps/amp.toml",
+                    custom_opamp_toml("amp", "Amp v2", "models/amp.lib").as_bytes(),
+                ),
+                ("models/amp.lib", custom_opamp_spice("2meg").as_bytes()),
+            ],
+        );
+
+        let mut cat_v1 = Catalog::builtin();
+        cat_v1.mount_dir(&v1_dir).unwrap();
+        let mut edited_v1 = (*cat_v1.to_embedded("lm-pack/amp").unwrap()).clone();
+        // Edit the embedded definition while retaining v1's stored `content_hash`.
+        edited_v1.description = Arc::from("Locally edited v1 description");
+        let edited_v1 = Arc::new(edited_v1);
+
+        let mut doc = Doc::new();
+        let u1 = single_part_id(
+            &doc.apply(Command::PlacePart {
+                part: Part {
+                    symbol: opamp_sym,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: "U1".into(),
+                    value: "".into(),
+                },
+                local_pins: edited_v1.local_pins.clone(),
+                local_bounds: edited_v1.local_bounds,
+                def: PlaceDef::Embed(edited_v1),
+                params: Params::new(),
+            })
+            .unwrap(),
+        );
+        let def_id = doc.part_def_id(u1).unwrap();
+
+        // Save and reload RON v3 so the check runs on a loaded document.
+        let mut saved = Vec::new();
+        doc.save(&mut saved).unwrap();
+        let loaded = Doc::load(saved.as_slice()).unwrap();
+
+        // (a) v2 of the same `source_id` is mounted: MUST report LocallyModified, NOT Newer.
+        let mut cat_v2 = Catalog::builtin();
+        cat_v2.mount_dir(&v2_dir).unwrap();
+        assert_eq!(
+            cat_v2.diff_embedded(&loaded),
+            vec![DefUpdateAvailable::LocallyModified { def: def_id }]
+        );
+
+        // (b) No user library is mounted at all: MUST still report LocallyModified.
+        let cat_builtin_only = Catalog::builtin();
+        assert_eq!(
+            cat_builtin_only.diff_embedded(&loaded),
+            vec![DefUpdateAvailable::LocallyModified { def: def_id }]
+        );
     }
 
     /// `PD8` / `PD10`: `to_embedded` validates through `omnia_doc::part_def::validate`, uses
