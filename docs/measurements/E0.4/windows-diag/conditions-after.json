@@ -1,5 +1,5 @@
 {
-  "utc": "2026-11-30T00:56:45.5436829Z",
+  "utc": "2026-11-30T01:33:59.5030818Z",
   "model": "ASUS TUF Gaming F16 FX608JMR_FX608JMR",
   "ram_bytes": 33943097344,
   "os": {
@@ -47,7 +47,6 @@
     "AppActions",
     "ApplicationFrameHost",
     "ApplicationWebServer",
-    "archive-658692f8584556fd",
     "ArmouryCrate",
     "ArmouryCrate.Service",
     "ArmouryCrate.UserSessionHelper",
@@ -73,8 +72,11 @@
     "audiodg",
     "AuraWallpaperService",
     "backgroundTaskHost",
+    "bambu-studio",
     "browser_assistant",
+    "c1-1-runner-off",
     "cargo",
+    "cargo-clippy",
     "cloudflared",
     "codex-windows-sandbox-service",
     "CompatTelRunner",
@@ -186,6 +188,7 @@
     "RtkBtManServ",
     "rundll32",
     "RuntimeBroker",
+    "rustc",
     "SearchFilterHost",
     "SearchHost",
     "SearchIndexer",
@@ -204,6 +207,7 @@
     "spoolsv",
     "SpotifyLauncher",
     "SpotifyXboxGamebarWebView",
+    "ssh",
     "SSScheduler",
     "StartMenuExperienceHost",
     "steam",
@@ -244,5 +248,5 @@
     "XboxPcAppFT",
     "XboxPcTray"
   ],
-  "captured_utc": "2026-11-30T00:56:45.717048+00:00"
+  "captured_utc": "2026-11-30T01:33:59.837657+00:00"
 }

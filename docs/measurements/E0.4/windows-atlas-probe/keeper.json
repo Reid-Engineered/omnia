@@ -48,7 +48,7 @@
     "work_samples": 59,
     "measured_ticks": 60,
     "startup_draws": 0,
-    "wall_s": 0.3812
+    "wall_s": 0.3632
   },
   "atlas": {
     "atlas_mode": "keeper",
@@ -59,9 +59,9 @@
   },
   "sidecar": {
     "frames_received_measured": 60,
-    "measured_stream_hz": 157.4056,
+    "measured_stream_hz": 165.214,
     "empty_mailbox_ticks": 0,
-    "mean_shm_to_image_copy_ms": 0.5374,
+    "mean_shm_to_image_copy_ms": 0.5223,
     "shm_ring_slots": 3,
     "shm_slot_bytes": 4096000
   },
@@ -71,32 +71,32 @@
     "pointer_handled": 3,
     "key_handled": 1,
     "pointer_ipc_rtt_ms": {
-      "mean": 1.374,
-      "p50": 1.201,
-      "p95": 1.8158,
-      "p99": 1.8158,
-      "max": 1.8158
+      "mean": 1.5889,
+      "p50": 1.4225,
+      "p95": 1.9345,
+      "p99": 1.9345,
+      "max": 1.9345
     },
     "key_ipc_rtt_ms": {
-      "mean": 0.8746,
-      "p50": 0.8746,
-      "p95": 0.8746,
-      "p99": 0.8746,
-      "max": 0.8746
+      "mean": 1.2293,
+      "p50": 1.2293,
+      "p95": 1.2293,
+      "p99": 1.2293,
+      "max": 1.2293
     },
     "pointer_to_present_ms": {
-      "mean": 11.375,
-      "p50": 12.3381,
-      "p95": 12.8485,
-      "p99": 12.8485,
-      "max": 12.8485
+      "mean": 11.7825,
+      "p50": 11.9351,
+      "p95": 12.0061,
+      "p99": 12.0061,
+      "max": 12.0061
     },
     "key_to_present_ms": {
-      "mean": 13.6561,
-      "p50": 13.6561,
-      "p95": 13.6561,
-      "p99": 13.6561,
-      "max": 13.6561
+      "mean": 10.3933,
+      "p50": 10.3933,
+      "p95": 10.3933,
+      "p99": 10.3933,
+      "max": 10.3933
     },
     "pointer_to_present_frames": {
       "mean": 1.0,
@@ -113,11 +113,11 @@
       "max": 1.0
     },
     "combined_to_present_ms": {
-      "mean": 11.9452,
-      "p50": 12.3381,
-      "p95": 13.6561,
-      "p99": 13.6561,
-      "max": 13.6561
+      "mean": 11.4352,
+      "p50": 11.4062,
+      "p95": 12.0061,
+      "p99": 12.0061,
+      "max": 12.0061
     },
     "combined_to_present_frames": {
       "mean": 1.0,
@@ -129,45 +129,45 @@
     "max_to_present_frames": 1
   },
   "metrics": {
-    "memory_mb": 421.3789,
-    "working_set_mb": 435.4805,
-    "heap_peak_mb": 32.5933,
+    "memory_mb": 419.0156,
+    "working_set_mb": 432.8242,
+    "heap_peak_mb": 31.8262,
     "frame_ms": {
-      "mean": 1.3057,
-      "p50": 1.2954,
-      "p95": 1.5258,
-      "p99": 1.6906,
-      "max": 1.6906
+      "mean": 1.3728,
+      "p50": 1.3476,
+      "p95": 1.6302,
+      "p99": 2.0122,
+      "max": 2.0122
     },
     "draw_ms": {
-      "mean": 1.2944,
-      "p50": 1.278,
-      "p95": 1.5094,
-      "p99": 1.665,
-      "max": 1.665
+      "mean": 1.3589,
+      "p50": 1.3302,
+      "p95": 1.5903,
+      "p99": 1.9886,
+      "max": 1.9886
     },
     "dirty_to_present_ms": {
-      "mean": 1.762,
-      "p50": 1.7183,
-      "p95": 2.1217,
-      "p99": 2.2036,
-      "max": 2.2036
+      "mean": 1.9349,
+      "p50": 1.8248,
+      "p95": 2.7853,
+      "p99": 3.6291,
+      "max": 3.6291
     },
     "present_interval_ms": {
-      "mean": 6.3241,
-      "p50": 6.7461,
-      "p95": 9.7649,
-      "p99": 10.0434,
-      "max": 10.0434
+      "mean": 6.0242,
+      "p50": 5.9638,
+      "p95": 7.8152,
+      "p99": 8.3722,
+      "max": 8.3722
     },
     "surface_paint_ms": {
-      "mean": 0.7916,
-      "p50": 0.7807,
-      "p95": 0.9555,
-      "p99": 1.0567,
-      "max": 1.0567
+      "mean": 0.8449,
+      "p50": 0.8208,
+      "p95": 1.0002,
+      "p99": 1.1728,
+      "max": 1.1728
     },
-    "missed_refreshes": 10,
+    "missed_refreshes": 0,
     "present_intervals_over_2_5_refreshes": 0,
     "work_missed_refreshes": 0,
     "sheet_paints": 1,
