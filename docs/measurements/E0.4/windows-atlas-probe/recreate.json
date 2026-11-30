@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "kind": "spike-plugin-surface",
+  "config": {
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 60,
+    "warmup": 20,
+    "hz": 0,
+    "seconds": 0.0,
+    "surface_px": [
+      1280,
+      800
+    ],
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "sheet": "1k",
+    "seed": 42,
+    "scene_counts": true
+  },
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 165.0
+  },
+  "frames": {
+    "drawn": 60,
+    "presents": 60,
+    "work_samples": 59,
+    "measured_ticks": 60,
+    "startup_draws": 0,
+    "wall_s": 0.3782
+  },
+  "atlas": {
+    "atlas_mode": "recreate",
+    "distinct_polychrome_texture_ids": 1,
+    "polychrome_texture_ids": [
+      "1:0"
+    ]
+  },
+  "sidecar": {
+    "frames_received_measured": 60,
+    "measured_stream_hz": 158.6549,
+    "empty_mailbox_ticks": 0,
+    "mean_shm_to_image_copy_ms": 0.5603,
+    "shm_ring_slots": 3,
+    "shm_slot_bytes": 4096000
+  },
+  "input": {
+    "pointer_sent": 3,
+    "key_sent": 1,
+    "pointer_handled": 3,
+    "key_handled": 1,
+    "pointer_ipc_rtt_ms": {
+      "mean": 1.3305,
+      "p50": 1.3564,
+      "p95": 1.3861,
+      "p99": 1.3861,
+      "max": 1.3861
+    },
+    "key_ipc_rtt_ms": {
+      "mean": 0.9265,
+      "p50": 0.9265,
+      "p95": 0.9265,
+      "p99": 0.9265,
+      "max": 0.9265
+    },
+    "pointer_to_present_ms": {
+      "mean": 13.2158,
+      "p50": 12.6508,
+      "p95": 14.8006,
+      "p99": 14.8006,
+      "max": 14.8006
+    },
+    "key_to_present_ms": {
+      "mean": 10.4172,
+      "p50": 10.4172,
+      "p95": 10.4172,
+      "p99": 10.4172,
+      "max": 10.4172
+    },
+    "pointer_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "key_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "combined_to_present_ms": {
+      "mean": 12.5162,
+      "p50": 12.1961,
+      "p95": 14.8006,
+      "p99": 14.8006,
+      "max": 14.8006
+    },
+    "combined_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "max_to_present_frames": 1
+  },
+  "metrics": {
+    "memory_mb": 153.2617,
+    "working_set_mb": 167.9766,
+    "heap_peak_mb": 31.8257,
+    "frame_ms": {
+      "mean": 1.3538,
+      "p50": 1.3292,
+      "p95": 1.6067,
+      "p99": 1.708,
+      "max": 1.708
+    },
+    "draw_ms": {
+      "mean": 1.3436,
+      "p50": 1.3148,
+      "p95": 1.5882,
+      "p99": 1.7019,
+      "max": 1.7019
+    },
+    "dirty_to_present_ms": {
+      "mean": 1.9194,
+      "p50": 1.8729,
+      "p95": 2.2979,
+      "p99": 2.517,
+      "max": 2.517
+    },
+    "present_interval_ms": {
+      "mean": 6.2456,
+      "p50": 6.7379,
+      "p95": 9.4618,
+      "p99": 9.7649,
+      "max": 9.7649
+    },
+    "surface_paint_ms": {
+      "mean": 0.8719,
+      "p50": 0.8481,
+      "p95": 1.0645,
+      "p99": 1.102,
+      "max": 1.102
+    },
+    "missed_refreshes": 8,
+    "present_intervals_over_2_5_refreshes": 0,
+    "work_missed_refreshes": 0,
+    "sheet_paints": 1,
+    "sheet_paints_pointer_phase": 0,
+    "sheet_paints_key_phase": 1,
+    "surface_paints": 60,
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 0.0167,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 1.0,
+        "max": 1.0
+      },
+      "total": {
+        "mean": 37.3,
+        "p50": 37.0,
+        "p95": 38.0,
+        "p99": 48.0,
+        "max": 48.0
+      }
+    }
+  },
+  "diagnostic_trace": null
+}

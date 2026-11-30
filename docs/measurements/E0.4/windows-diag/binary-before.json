@@ -1,0 +1,9 @@
+{
+  "sha256": "696984033ebaff0221305ba9e97cdf0435586160e66f8e3db1432228a808c3c4",
+  "source_head": "517d1949bb7629d5259f30a3b3d2bdc3450c934e",
+  "source_sha256": {
+    "main.rs": "bb350b87cd2846ed0407785c88d0ebb7e6c6e067b2e0a95abe96fe2345914fa7",
+    "spike/mod.rs": "05187c510e4d3d8d357c2111c9e88a5f0f9859b7c1d7c168940e229d515a5242",
+    "spike/plugin_surface.rs": "d30c9f1d39e70027b19e60bd4c150c4548705f74d660bca42c8decae96bc5163"
+  }
+}
