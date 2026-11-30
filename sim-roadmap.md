@@ -157,9 +157,9 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: add the symbol class (`SymbolClass`: `Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), a per-symbol type kept separate from parts `PD5` per-pin roles (`XD5`); compile the v1 analog symbols that parts `P1.4` did not add from `vendor/electronic-symbols/` (inductor, remaining independent DC/AC/pulse sources, VCVS/VCCS dependent sources, NPN & PNP BJT, NMOS & PMOS MOSFET, supply rail tags), appending them so every existing `SymbolId` stays unchanged; contribute their part definitions to the shared `library/` under generic ids and `PK11` licences (`XD3`, no second deck tree): BJT and MOSFET `.model`s, inductor and source primitives, op-amp macromodels built only from `R`/`C`/`E`/`G`/`D` and using parts `PD5`'s `SupplyDecl` (`SD3`), and `rail` definitions (`dc` parameter, no `primary_param`, class `PowerRail`, `SD10`).
 - Done when: every existing `SymbolId` is unchanged and all 12 goldens match with 0 differing pixels; every compiled symbol has a class; placing a generic op-amp with `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`) embeds its `[symbol] default = true` definition with the `SQ8` binding, and reading its `SupplyDecl` verifies the ordered `+15 V`/`−15 V` fallback (`XD3`); `INV12` and `cargo xtask parts --check` pass.
 
-### S1.2 `omnia-sim` core: bindings, `CircuitIr`, netlist emitter · todo
+### S1.2 `omnia-sim` core: bindings, `CircuitIr`, netlist emitter · done
 - Lane: sim-core · Depends: S1.1, context C1.9 (`Circuit::bindings`: state-matched pin-to-net bindings and declared ground evidence, `XD4`) · Read: `context-plan.md` CK1, CK4, CD18, CINV14, CTC-bind-01, section 12 (`Bindings`); `sim-plan.md` SK1, SK2, SK3, SK10, SK12, SD3, SD7, SD10, SQ8, SINV1, SINV2, SINV6, SINV12, XD1–XD5; `parts-plan.md` PK4, PK6, PK12, PD3, PD5, PD6
-- Owns: `crates/omnia-sim/Cargo.toml`, `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}` (lowering only; library definitions are S1.1's); declares `Analysis` and `ProbeSpec`, which `lower` takes
+- Owns: `crates/omnia-sim/Cargo.toml`, `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}` (lowering only; library definitions are S1.1's), `crates/omnia-sim/tests/`, `xtask/src/main.rs` (`INV12` GPUI-free crate list); declares `Analysis` and `ProbeSpec`, which `lower` takes
 - Do: create GPUI-free `omnia-sim` (no `omnia-parts` runtime dependency); read embedded definitions and typed parameters through `Doc::part_def` / `Doc::resolved_param` (no value parser: values are `PK4` `FiniteF64`s) and choose the model only from the embedded binding (`Primitive`, `Model`, `Subckt`, `model` enum), never from `Part::value` (`XD3`); implement insertion-order-independent `CircuitIr::lower(doc, bindings, analysis, probes)` (`SD7`) that checks and retains the `(lineage, revision)` pair, collapses ground nets, joins rails by rail name (`SD10`), expands parts (potentiometer split, VCVS/VCCS) in embedded terminal order, diagnoses non-positive explicit `PULSE` periods (`period <= 0`) in previously embedded source definitions before emitting decks, reads `SupplyDecl` to apply the `SD3` supply contract, and builds the many-to-many `SourceMap`; emit deterministic SPICE netlists for `OP`/`DC`/`AC`/`TRAN` with plain numbers only.
 - Done when: property tests prove `SINV2` (any arena insertion order gives identical numbering & netlist text), `SINV6` (emitter writes plain numbers that round-trip bit for bit; `10M` reaches the netlist as `1e7`), `SINV12` (complete many-to-many source map), and `SINV1` (no GPUI in dep tree); lowering records the verified pair and refuses a mismatch in either lineage or revision (`CD18`). Test a stale revision in one lineage and two forks with different edits at the same revision, passing the first fork's valid bindings to `lower` with the second fork's document and asserting stale refusal. Compile-time checks establish that solver `NodeId` has no conversion in either direction with context `CircuitKey` or MCP `NetKey` (`CK1`, `XD4`). Unit tests cover both supplies connected, implicit fallback, one supply connected, and neither connected without a fallback.
 
@@ -535,4 +535,32 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        Re-ran `cargo xtask parts --check`, `cargo fmt --all --check`, workspace
                        and `omnia-bench` clippy, `cargo test -p omnia-parts -p omnia-symbols -p xtask`,
                        `cargo deny check`, and Rule-1 scan locally.
+2026-11-29 S1.2 done — Created GPUI-free crate `omnia-sim` (`crates/omnia-sim/Cargo.toml`,
+                       `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}`,
+                       `crates/omnia-sim/tests/{lowering.rs,properties.rs}`) with zero GPUI,
+                       async, `omnia-app`, `omnia-agent`, or runtime `omnia-parts` dependency
+                       (`SINV1`, `XD8`; added `omnia-sim` to `xtask/src/main.rs` `INV12` check).
+                       Declared `Analysis` (`OP`/`DC`/`AC`/`TRAN`), `AcSweep`, `ProbeSpec`,
+                       `ProbeTarget`, `SolverOptions` (`SK2`/`SK3`), `StaleBindings` (`CD18`),
+                       and `SK12` circuit limits. Implemented typed embedded-definition lowering
+                       via `Doc::part_def`/`Doc::part_def_id`/`Doc::part_params`/
+                       `Doc::resolved_param` (`XD3`, `PD5`, `PK12`), shared `SupplyStatus` /
+                       `classify_supply_status` for the `SD3`/`SQ8` supply contract (all 4 cases),
+                       defensive `PULSE` `period <= 0` diagnosis before deck emission, insertion-
+                       order-independent `CircuitIr::lower(doc, bindings, analysis, probes)`
+                       (`SD7`, `CD18` lineage+revision check, `SK10`/`CK4`/`SQ3` ground collapsing
+                       to `NodeId(0)`, `SD10` ASCII-case-folded rail joining and `ERC010` conflict
+                       refusal, potentiometer split, dependent sources `E`/`G`/`F`/`H`, switch `S`,
+                       deduplicated `.model`/`.subckt` decks, complete many-to-many `SourceMap`
+                       `SINV12`), and plain-number deterministic SPICE emitter (`netlist.rs`,
+                       `SK1`, `SINV6`: `10M` -> `1e7`, bit-for-bit `f64` round-trip). Verified
+                       `SINV1`, `SINV2` and `SINV6` property tests, `SINV12`, `CD18` stale
+                       revision and same-revision divergent-fork refusal, 10 `compile_fail`
+                       doctests proving `NodeId` has no conversion with `CircuitKey`/`NetId`/
+                       foreign key types (`CK1`, `XD4`), all 4 `SupplyDecl` cases, `cargo fmt
+                       --all --check`, workspace and `omnia-bench` (`scene-counts,readback`)
+                       clippy, `cargo test -p omnia-sim -j 2`, `cargo test -p xtask -j 2`,
+                       `cargo deny check`, wiki unittests, and `git diff --check` locally on
+                       Windows; CI repeats full workspace tests. Rule-1 scan clean; no external
+                       crate added; no budgets measured.
 ```
