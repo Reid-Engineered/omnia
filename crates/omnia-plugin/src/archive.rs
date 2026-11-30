@@ -3,11 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crc32fast::Hasher as Crc32Hasher;
+use flate2::read::DeflateDecoder;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest, Sha256};
 use zip::read::Config;
@@ -17,7 +20,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, PreparedZipFile, ZipArchive, ZipWriter};
 
 use crate::error::PluginError;
-use crate::manifest::{PluginLevel, PluginManifest};
+use crate::manifest::{ManifestOptions, PluginLevel, PluginManifest};
 
 /// Relative path of the plugin manifest at the root of every plugin source (`ED8`).
 pub const MANIFEST_PATH: &str = "plugin.toml";
@@ -79,6 +82,11 @@ impl ArchiveLimits {
         max_path_depth: MAX_PATH_DEPTH,
     };
 
+    /// Clamps any caller-supplied limits to the absolute `EK3` upper ceiling before any I/O.
+    pub const fn clamp_to_ek3(self) -> Self {
+        self.tighten(Self::SIDECAR)
+    }
+
     const fn tighten(self, other: Self) -> Self {
         Self {
             max_compressed: min_u64(self.max_compressed, other.max_compressed),
@@ -103,6 +111,49 @@ const fn min_u64(a: u64, b: u64) -> u64 {
 
 const fn min_usize(a: usize, b: usize) -> usize {
     if a < b { a } else { b }
+}
+
+/// Options controlling archive safety limits and manifest policy when opening a [`PluginSource`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadOptions {
+    /// Upper ceiling for `EK3` limits (always clamped to [`ArchiveLimits::SIDECAR`] before I/O
+    /// and tightened to the manifest's level limits once `plugin.toml` is parsed).
+    pub limits: ArchiveLimits,
+    /// Manifest validation policy (rejects reserved `omnia.*` / `org.omnia.*` IDs by default).
+    pub manifest: ManifestOptions,
+}
+
+impl Default for LoadOptions {
+    fn default() -> Self {
+        Self {
+            limits: ArchiveLimits::SIDECAR,
+            manifest: ManifestOptions::default(),
+        }
+    }
+}
+
+impl LoadOptions {
+    /// Options enforcing standard Level 0 / Level 1 limits (`EK3`) and rejecting reserved IDs.
+    pub const fn standard() -> Self {
+        Self {
+            limits: ArchiveLimits::STANDARD,
+            manifest: ManifestOptions {
+                allow_reserved_ids: false,
+            },
+        }
+    }
+
+    /// Sets the caller-supplied `EK3` limit ceiling (still clamped to `EK3` maxima before I/O).
+    pub const fn with_limits(mut self, limits: ArchiveLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Opts in to loading plugins with reserved `omnia.*` or `org.omnia.*` IDs (`EK2`).
+    pub const fn with_allow_reserved_ids(mut self, allow: bool) -> Self {
+        self.manifest.allow_reserved_ids = allow;
+        self
+    }
 }
 
 /// Lowercase hexadecimal SHA-256 digest used for `.oplugin` archives and directory trees (`ED7`, `EINV8`).
@@ -188,32 +239,31 @@ struct ZipEntry {
     compressed: u64,
 }
 
-struct LockedFileArchive {
+struct LockedTempArchive {
     archive: ZipArchive<File>,
-    hash_handle: File,
-    file_len: u64,
+    archive_digest: Sha256Digest,
 }
 
-impl fmt::Debug for LockedFileArchive {
+impl fmt::Debug for LockedTempArchive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LockedFileArchive")
-            .field("file_len", &self.file_len)
+        f.debug_struct("LockedTempArchive")
+            .field("archive_digest", &self.archive_digest)
             .finish()
     }
 }
 
 #[derive(Debug)]
 enum SourceBacking {
-    Directory(PathBuf),
+    Directory(os_dir::AnchoredDir),
     ArchiveBytes {
         archive: ZipArchive<Cursor<Arc<[u8]>>>,
-        raw: Arc<[u8]>,
+        archive_digest: Sha256Digest,
     },
-    ArchiveFile(Mutex<LockedFileArchive>),
+    ArchiveTempFile(Mutex<LockedTempArchive>),
 }
 
-/// Indexed, read-only plugin source backed by either an unpacked directory or a `.oplugin` ZIP
-/// archive (`ED8`, `EK3`, `EINV9`, `EINV10`).
+/// Indexed, read-only plugin source backed by either an anchored directory handle or an immutable
+/// staged `.oplugin` ZIP snapshot (`ED8`, `EK3`, `EINV9`, `EINV10`).
 ///
 /// Opening a source validates all `EK3` limits before allocating entry payloads and parses
 /// `plugin.toml` into a canonical [`PluginManifest`]. Individual files are read on demand within
@@ -226,7 +276,7 @@ pub struct PluginSource {
     limits: ArchiveLimits,
 }
 
-/// Summary returned by [`pack_oplugin`] and [`pack_oplugin_bytes`].
+/// Summary returned by [`pack_oplugin`], [`pack_oplugin_with_options`], and [`pack_oplugin_bytes`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackSummary {
     pub manifest: PluginManifest,
@@ -239,149 +289,188 @@ pub struct PackSummary {
 impl PluginSource {
     /// Opens either an unpacked plugin directory or a `.oplugin` ZIP archive on disk.
     pub fn open(path: &Path) -> Result<Self, PluginError> {
+        Self::open_with_options(path, LoadOptions::default())
+    }
+
+    /// Opens an unpacked plugin directory or `.oplugin` ZIP archive on disk with explicit options.
+    pub fn open_with_options(path: &Path, options: LoadOptions) -> Result<Self, PluginError> {
         let path = std::path::absolute(path)?;
-        let metadata = checked_metadata(&path)?;
-        if metadata.is_dir() {
-            return Self::index_directory(path, ArchiveLimits::SIDECAR);
+        match os_dir::open_root_entry(&path)? {
+            os_dir::OpenedRoot::Directory(dir) => Self::index_directory(dir, options),
+            os_dir::OpenedRoot::RegularFile { file, len } => {
+                if path.extension().and_then(|ext| ext.to_str()) != Some("oplugin") {
+                    return Err(PluginError::InvalidContainer("expected .oplugin archive"));
+                }
+                Self::stage_and_index_file(file, len, options)
+            }
         }
-        if !metadata.is_file() {
-            return Err(PluginError::UnsafePath(path.display().to_string()));
-        }
-        Self::open_oplugin(&path)
     }
 
     /// Opens an unpacked plugin directory on disk, refusing symlinks and Windows junctions inside
     /// or at the root (`EINV10`).
     pub fn open_dir(path: &Path) -> Result<Self, PluginError> {
+        Self::open_dir_with_options(path, LoadOptions::default())
+    }
+
+    /// Opens an unpacked plugin directory on disk with explicit [`LoadOptions`].
+    pub fn open_dir_with_options(path: &Path, options: LoadOptions) -> Result<Self, PluginError> {
         let path = std::path::absolute(path)?;
-        let metadata = checked_metadata(&path)?;
-        if !metadata.is_dir() {
-            return Err(PluginError::InvalidContainer("expected plugin directory"));
-        }
-        Self::index_directory(path, ArchiveLimits::SIDECAR)
+        let dir = os_dir::AnchoredDir::open(&path)?;
+        Self::index_directory(dir, options)
     }
 
     /// Opens a `.oplugin` ZIP archive file on disk, enforcing `EK3` limits before allocation.
     pub fn open_oplugin(path: &Path) -> Result<Self, PluginError> {
-        Self::open_oplugin_with_limits(path, ArchiveLimits::SIDECAR)
+        Self::open_oplugin_with_options(path, LoadOptions::default())
     }
 
     /// Opens a `.oplugin` ZIP archive file on disk with an explicit upper limit ceiling.
     ///
-    /// Once `plugin.toml` is parsed, the manifest's level limits (`EK3`) are still enforced if
-    /// they are stricter than `limits`.
+    /// Caller-supplied limits are always clamped to `EK3` maxima before reading any bytes, and
+    /// tightened to the manifest's level limits once `plugin.toml` is parsed.
     pub fn open_oplugin_with_limits(
         path: &Path,
         limits: ArchiveLimits,
     ) -> Result<Self, PluginError> {
+        Self::open_oplugin_with_options(path, LoadOptions::default().with_limits(limits))
+    }
+
+    /// Opens a `.oplugin` ZIP archive file on disk with explicit [`LoadOptions`].
+    pub fn open_oplugin_with_options(
+        path: &Path,
+        options: LoadOptions,
+    ) -> Result<Self, PluginError> {
         let path = std::path::absolute(path)?;
-        let metadata = checked_metadata(&path)?;
-        if !metadata.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("oplugin") {
+        if path.extension().and_then(|ext| ext.to_str()) != Some("oplugin") {
             return Err(PluginError::InvalidContainer("expected .oplugin archive"));
         }
-        let file = open_regular(&path, || checked_metadata(&path))?;
-        let file_len = file.metadata()?.len();
-        if file_len > limits.max_compressed {
-            return Err(PluginError::ArchiveTooLarge {
-                limit: limits.max_compressed,
-                actual: file_len,
-            });
-        }
-        if file_len <= ArchiveLimits::STANDARD.max_compressed {
-            let bytes: Arc<[u8]> = read_bounded(file, file_len, || PluginError::ArchiveTooLarge {
-                limit: limits.max_compressed,
-                actual: file_len.saturating_add(1),
-            })?
-            .into();
-            if bytes.len() as u64 != file_len {
-                return Err(PluginError::SizeMismatch(path.display().to_string()));
-            }
-            return Self::index_zip_bytes(bytes, limits);
-        }
-        Self::index_zip_file(file, file_len, limits)
+        let (file, len) = os_dir::open_regular_file_path(&path)?;
+        Self::stage_and_index_file(file, len, options)
     }
 
     /// Opens a `.oplugin` ZIP stream within standard Level 0 / Level 1 `EK3` limits (16 MiB
     /// compressed, 64 MiB uncompressed).
     pub fn from_zip(reader: impl Read) -> Result<Self, PluginError> {
-        Self::from_zip_with_limits(reader, ArchiveLimits::STANDARD)
+        Self::from_zip_with_options(reader, LoadOptions::standard())
     }
 
     /// Opens a `.oplugin` ZIP stream with an explicit `EK3` limit ceiling (for example
     /// [`ArchiveLimits::SIDECAR`] for Level 2 streams).
     ///
-    /// Once `plugin.toml` is parsed, the manifest's level limits are enforced if stricter.
+    /// Caller-supplied limits are always clamped to `EK3` maxima before reading any bytes, and
+    /// streams exceeding 16 MiB spill to a private temporary snapshot so RAM never exceeds 16 MiB
+    /// before `plugin.toml` confirms Level 2.
     pub fn from_zip_with_limits(
         reader: impl Read,
         limits: ArchiveLimits,
     ) -> Result<Self, PluginError> {
-        let bytes: Arc<[u8]> = read_bounded(reader, limits.max_compressed, || {
-            PluginError::ArchiveTooLarge {
-                limit: limits.max_compressed,
-                actual: limits.max_compressed.saturating_add(1),
-            }
-        })?
-        .into();
-        Self::index_zip_bytes(bytes, limits)
+        Self::from_zip_with_options(reader, LoadOptions::default().with_limits(limits))
     }
 
-    fn index_zip_bytes(bytes: Arc<[u8]>, ceiling: ArchiveLimits) -> Result<Self, PluginError> {
-        let compressed_len = bytes.len() as u64;
-        let cursor = Cursor::new(Arc::clone(&bytes));
-        let scanned = scan_zip_headers(cursor.clone(), ceiling)?;
-        let mut archive = ZipArchive::new(cursor)?;
-        validate_zip_archive(&mut archive, &scanned.files, &scanned.directories)?;
-        let manifest = read_zip_manifest(&mut archive, &scanned.files, ceiling)?;
-        let effective = enforce_level_limits(
-            &manifest,
-            ceiling,
-            Some(compressed_len),
-            scanned.total_uncompressed,
-            &scanned.files,
-        )?;
-        Ok(Self {
-            backing: SourceBacking::ArchiveBytes {
-                archive,
-                raw: bytes,
-            },
-            manifest,
-            files: scanned.files,
-            limits: effective,
-        })
+    /// Opens a `.oplugin` ZIP stream with explicit [`LoadOptions`].
+    pub fn from_zip_with_options(
+        reader: impl Read,
+        options: LoadOptions,
+    ) -> Result<Self, PluginError> {
+        let ceiling = options.limits.clamp_to_ek3();
+        let snapshot = stage_zip_snapshot(reader, ceiling.max_compressed)?;
+        Self::index_staged_snapshot(snapshot, ceiling, options.manifest)
     }
 
-    fn index_zip_file(
+    fn stage_and_index_file(
         file: File,
         file_len: u64,
-        ceiling: ArchiveLimits,
+        options: LoadOptions,
     ) -> Result<Self, PluginError> {
-        let hash_handle = file.try_clone()?;
-        let scanned = scan_zip_headers(file.try_clone()?, ceiling)?;
-        let mut archive = ZipArchive::new(file)?;
-        validate_zip_archive(&mut archive, &scanned.files, &scanned.directories)?;
-        let manifest = read_zip_manifest(&mut archive, &scanned.files, ceiling)?;
-        let effective = enforce_level_limits(
-            &manifest,
-            ceiling,
-            Some(file_len),
-            scanned.total_uncompressed,
-            &scanned.files,
-        )?;
-        Ok(Self {
-            backing: SourceBacking::ArchiveFile(Mutex::new(LockedFileArchive {
-                archive,
-                hash_handle,
-                file_len,
-            })),
-            manifest,
-            files: scanned.files,
-            limits: effective,
-        })
+        let ceiling = options.limits.clamp_to_ek3();
+        if file_len > ceiling.max_compressed {
+            return Err(PluginError::ArchiveTooLarge {
+                limit: ceiling.max_compressed,
+                actual: file_len,
+            });
+        }
+        let snapshot = stage_zip_snapshot(file, ceiling.max_compressed)?;
+        Self::index_staged_snapshot(snapshot, ceiling, options.manifest)
     }
 
-    fn index_directory(root: PathBuf, ceiling: ArchiveLimits) -> Result<Self, PluginError> {
-        let (files, total_uncompressed) = scan_directory(&root, ceiling)?;
-        let manifest_entry = files
+    fn index_staged_snapshot(
+        snapshot: StagedSnapshot,
+        ceiling: ArchiveLimits,
+        manifest_options: ManifestOptions,
+    ) -> Result<Self, PluginError> {
+        match snapshot {
+            StagedSnapshot::Bytes {
+                raw,
+                archive_digest,
+            } => {
+                let compressed_len = raw.len() as u64;
+                let cursor = Cursor::new(raw);
+                let scanned = scan_zip_headers(cursor.clone(), ceiling)?;
+                let mut archive = ZipArchive::new(cursor)?;
+                validate_zip_archive(&mut archive, &scanned, ceiling)?;
+                let manifest =
+                    read_zip_manifest(&mut archive, &scanned.files, ceiling, manifest_options)?;
+                let effective = enforce_level_limits(
+                    &manifest,
+                    ceiling,
+                    Some(compressed_len),
+                    scanned.total_uncompressed,
+                    scanned.total_entries,
+                    &scanned.files,
+                    &scanned.directories,
+                )?;
+                Ok(Self {
+                    backing: SourceBacking::ArchiveBytes {
+                        archive,
+                        archive_digest,
+                    },
+                    manifest,
+                    files: scanned.files,
+                    limits: effective,
+                })
+            }
+            StagedSnapshot::TempFile {
+                mut file,
+                compressed_len,
+                archive_digest,
+            } => {
+                file.seek(SeekFrom::Start(0))?;
+                let scanned = scan_zip_headers(file.try_clone()?, ceiling)?;
+                file.seek(SeekFrom::Start(0))?;
+                let mut archive = ZipArchive::new(file)?;
+                validate_zip_archive(&mut archive, &scanned, ceiling)?;
+                let manifest =
+                    read_zip_manifest(&mut archive, &scanned.files, ceiling, manifest_options)?;
+                let effective = enforce_level_limits(
+                    &manifest,
+                    ceiling,
+                    Some(compressed_len),
+                    scanned.total_uncompressed,
+                    scanned.total_entries,
+                    &scanned.files,
+                    &scanned.directories,
+                )?;
+                Ok(Self {
+                    backing: SourceBacking::ArchiveTempFile(Mutex::new(LockedTempArchive {
+                        archive,
+                        archive_digest,
+                    })),
+                    manifest,
+                    files: scanned.files,
+                    limits: effective,
+                })
+            }
+        }
+    }
+
+    fn index_directory(
+        root: os_dir::AnchoredDir,
+        options: LoadOptions,
+    ) -> Result<Self, PluginError> {
+        let ceiling = options.limits.clamp_to_ek3();
+        let scanned = scan_directory(&root, ceiling)?;
+        let manifest_entry = scanned
+            .files
             .get(MANIFEST_PATH)
             .ok_or_else(|| PluginError::MissingEntry(MANIFEST_PATH.into()))?;
         if manifest_entry.size > MAX_MANIFEST_BYTES {
@@ -391,22 +480,30 @@ impl PluginSource {
                 actual: manifest_entry.size,
             });
         }
-        let manifest_path = root.join(MANIFEST_PATH);
-        let manifest_file = open_regular(&manifest_path, || {
-            directory_entry_metadata(&root, MANIFEST_PATH)
-        })?;
+        let manifest_file = root.open_file(MANIFEST_PATH)?;
         let manifest_bytes = read_file_entry(
             manifest_file,
             MANIFEST_PATH,
             manifest_entry.size,
             MAX_MANIFEST_BYTES,
         )?;
-        let manifest = PluginManifest::parse(utf8(MANIFEST_PATH, &manifest_bytes)?)?;
-        let effective = enforce_level_limits(&manifest, ceiling, None, total_uncompressed, &files)?;
+        let manifest = PluginManifest::parse_with_options(
+            utf8(MANIFEST_PATH, &manifest_bytes)?,
+            options.manifest,
+        )?;
+        let effective = enforce_level_limits(
+            &manifest,
+            ceiling,
+            None,
+            scanned.total_uncompressed,
+            scanned.total_entries,
+            &scanned.files,
+            &scanned.directories,
+        )?;
         Ok(Self {
             backing: SourceBacking::Directory(root),
             manifest,
-            files,
+            files: scanned.files,
             limits: effective,
         })
     }
@@ -415,7 +512,7 @@ impl PluginSource {
     pub fn kind(&self) -> PluginSourceKind {
         match &self.backing {
             SourceBacking::Directory(_) => PluginSourceKind::Directory,
-            SourceBacking::ArchiveBytes { .. } | SourceBacking::ArchiveFile(_) => {
+            SourceBacking::ArchiveBytes { .. } | SourceBacking::ArchiveTempFile(_) => {
                 PluginSourceKind::ZipArchive
             }
         }
@@ -461,33 +558,16 @@ impl PluginSource {
             .ok_or_else(|| PluginError::MissingEntry(path.into()))?;
         match (&self.backing, &entry.zip) {
             (SourceBacking::Directory(root), None) => {
-                let path_on_disk = root.join(path);
-                let file = open_regular(&path_on_disk, || directory_entry_metadata(root, path))?;
+                let file = root.open_file(path)?;
                 read_file_entry(file, path, entry.size, self.limits.max_entry_uncompressed)
             }
             (SourceBacking::ArchiveBytes { archive, .. }, Some(zip)) => {
                 let mut archive = archive.clone();
-                let member = archive.by_index(zip.index)?;
-                read_zip_entry(
-                    member,
-                    path,
-                    entry.size,
-                    self.limits.max_entry_uncompressed,
-                    zip.compressed.saturating_mul(self.limits.max_ratio),
-                    self.limits.max_ratio,
-                )
+                read_zip_entry_verified(&mut archive, zip, path, entry.size, self.limits)
             }
-            (SourceBacking::ArchiveFile(locked), Some(zip)) => {
-                let mut guard = locked.lock().expect("archive file mutex poisoned");
-                let member = guard.archive.by_index(zip.index)?;
-                read_zip_entry(
-                    member,
-                    path,
-                    entry.size,
-                    self.limits.max_entry_uncompressed,
-                    zip.compressed.saturating_mul(self.limits.max_ratio),
-                    self.limits.max_ratio,
-                )
+            (SourceBacking::ArchiveTempFile(locked), Some(zip)) => {
+                let mut guard = locked.lock().expect("archive mutex poisoned");
+                read_zip_entry_verified(&mut guard.archive, zip, path, entry.size, self.limits)
             }
             _ => unreachable!("entries are indexed with their source backing"),
         }
@@ -502,41 +582,27 @@ impl PluginSource {
             .ok_or_else(|| PluginError::MissingEntry(path.into()))?;
         match (&self.backing, &entry.zip) {
             (SourceBacking::Directory(root), None) => {
-                let path_on_disk = root.join(path);
-                let file = open_regular(&path_on_disk, || directory_entry_metadata(root, path))?;
-                stream_entry_bounded(
+                let file = root.open_file(path)?;
+                stream_file_bounded(
                     file,
                     path,
                     entry.size,
                     self.limits.max_entry_uncompressed,
-                    self.limits.max_ratio,
-                    false,
                     sink,
                 )
             }
             (SourceBacking::ArchiveBytes { archive, .. }, Some(zip)) => {
                 let mut archive = archive.clone();
-                let member = archive.by_index(zip.index)?;
-                stream_entry_bounded(
-                    member,
-                    path,
-                    entry.size,
-                    zip.compressed.saturating_mul(self.limits.max_ratio),
-                    self.limits.max_ratio,
-                    true,
-                    sink,
-                )
+                stream_zip_entry_verified(&mut archive, zip, path, entry.size, self.limits, sink)
             }
-            (SourceBacking::ArchiveFile(locked), Some(zip)) => {
-                let mut guard = locked.lock().expect("archive file mutex poisoned");
-                let member = guard.archive.by_index(zip.index)?;
-                stream_entry_bounded(
-                    member,
+            (SourceBacking::ArchiveTempFile(locked), Some(zip)) => {
+                let mut guard = locked.lock().expect("archive mutex poisoned");
+                stream_zip_entry_verified(
+                    &mut guard.archive,
+                    zip,
                     path,
                     entry.size,
-                    zip.compressed.saturating_mul(self.limits.max_ratio),
-                    self.limits.max_ratio,
-                    true,
+                    self.limits,
                     sink,
                 )
             }
@@ -577,46 +643,23 @@ impl PluginSource {
         Ok(())
     }
 
-    /// Verifies the declared layout and streams every indexed file to check size, ratio and CRC
-    /// integrity, returning the canonical [`Sha256Digest`] of the entire plugin tree.
+    /// Verifies the declared layout and streams every indexed file to check size, actual deflate
+    /// consumption ratio and CRC integrity, returning the canonical [`Sha256Digest`] of the entire
+    /// plugin tree.
     pub fn verify_all(&self) -> Result<Sha256Digest, PluginError> {
         self.verify_layout()?;
         self.tree_digest()
     }
 
-    /// Computes the raw SHA-256 digest of the `.oplugin` archive bytes, or `Ok(None)` when backed
-    /// by an unpacked directory.
+    /// Returns the raw SHA-256 digest of the immutable staged `.oplugin` archive bytes, or
+    /// `Ok(None)` when backed by an unpacked directory.
     pub fn archive_digest(&self) -> Result<Option<Sha256Digest>, PluginError> {
         match &self.backing {
             SourceBacking::Directory(_) => Ok(None),
-            SourceBacking::ArchiveBytes { raw, .. } => Ok(Some(sha256_bytes(raw))),
-            SourceBacking::ArchiveFile(locked) => {
-                let mut guard = locked.lock().expect("archive file mutex poisoned");
-                let file_len = guard.file_len;
-                guard.hash_handle.seek(SeekFrom::Start(0))?;
-                let mut hasher = Sha256::new();
-                let mut written = 0u64;
-                let mut chunk = [0u8; 8192];
-                loop {
-                    let remaining_plus_one = (file_len - written).saturating_add(1);
-                    let request = (chunk.len() as u64).min(remaining_plus_one) as usize;
-                    let count = match guard.hash_handle.read(&mut chunk[..request]) {
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                        result => result?,
-                    };
-                    if count == 0 {
-                        break;
-                    }
-                    written = written.saturating_add(count as u64);
-                    if written > file_len {
-                        return Err(PluginError::SizeMismatch(".oplugin archive".into()));
-                    }
-                    hasher.update(&chunk[..count]);
-                }
-                if written != file_len {
-                    return Err(PluginError::SizeMismatch(".oplugin archive".into()));
-                }
-                Ok(Some(Sha256Digest(hasher.finalize().into())))
+            SourceBacking::ArchiveBytes { archive_digest, .. } => Ok(Some(*archive_digest)),
+            SourceBacking::ArchiveTempFile(locked) => {
+                let guard = locked.lock().expect("archive mutex poisoned");
+                Ok(Some(guard.archive_digest))
             }
         }
     }
@@ -674,37 +717,32 @@ impl PluginSource {
 }
 
 /// Computes the canonical SHA-256 digest of any regular directory tree on disk (`ED7`, `EINV8`,
-/// `EINV9`), refusing symlinks/junctions and enforcing `EK3` path/count/size limits.
+/// `EINV9`), using handle-anchored traversal that refuses symlinks/junctions and enforces `EK3`
+/// path/count/size limits.
 ///
 /// The encoding matches [`PluginSource::tree_digest`] and [`PluginSource::subtree_digest`] byte
 /// for byte.
 pub fn hash_directory_tree(dir: &Path) -> Result<Sha256Digest, PluginError> {
-    let root = std::path::absolute(dir)?;
-    let metadata = checked_metadata(&root)?;
-    if !metadata.is_dir() {
-        return Err(PluginError::InvalidContainer("expected directory"));
-    }
+    let root_path = std::path::absolute(dir)?;
+    let root = os_dir::AnchoredDir::open(&root_path)?;
     let limits = ArchiveLimits::SIDECAR;
-    let (files, _total) = scan_directory(&root, limits)?;
-    if files.is_empty() {
-        return Err(PluginError::MissingEntry(root.display().to_string()));
+    let scanned = scan_directory(&root, limits)?;
+    if scanned.files.is_empty() {
+        return Err(PluginError::MissingEntry(root_path.display().to_string()));
     }
     let mut hasher = Sha256::new();
     hasher.update(TREE_HASH_DOMAIN);
-    hasher.update((files.len() as u64).to_le_bytes());
-    for (path, entry) in &files {
+    hasher.update((scanned.files.len() as u64).to_le_bytes());
+    for (path, entry) in &scanned.files {
         hasher.update((path.len() as u64).to_le_bytes());
         hasher.update(path.as_bytes());
         hasher.update(entry.size.to_le_bytes());
-        let path_on_disk = root.join(path);
-        let file = open_regular(&path_on_disk, || directory_entry_metadata(&root, path))?;
-        stream_entry_bounded(
+        let file = root.open_file(path)?;
+        stream_file_bounded(
             file,
             path,
             entry.size,
             limits.max_entry_uncompressed,
-            limits.max_ratio,
-            false,
             &mut |chunk| hasher.update(chunk),
         )?;
     }
@@ -713,14 +751,25 @@ pub fn hash_directory_tree(dir: &Path) -> Result<Sha256Digest, PluginError> {
 
 /// Packs a validated plugin directory into a deterministic `.oplugin` ZIP archive (`ED8`, `EINV9`).
 ///
-/// Refuses to overwrite an existing output path or follow links.
+/// Rejects reserved plugin IDs (`EK2`) by default and refuses to overwrite an existing output
+/// path or follow links.
 pub fn pack_oplugin(dir: &Path, out_path: &Path) -> Result<PackSummary, PluginError> {
+    pack_oplugin_with_options(dir, out_path, LoadOptions::default())
+}
+
+/// Packs a validated plugin directory into a deterministic `.oplugin` ZIP archive under explicit
+/// [`LoadOptions`] (for example opting in to reserved IDs for bundled plugins).
+pub fn pack_oplugin_with_options(
+    dir: &Path,
+    out_path: &Path,
+    options: LoadOptions,
+) -> Result<PackSummary, PluginError> {
     if out_path.extension().and_then(|ext| ext.to_str()) != Some("oplugin") {
         return Err(PluginError::InvalidContainer(
             "output extension must be .oplugin",
         ));
     }
-    let source = PluginSource::open_dir(dir)?;
+    let source = PluginSource::open_dir_with_options(dir, options)?;
     let (bytes, summary) = pack_oplugin_bytes(&source)?;
     write_pack(out_path, &bytes)?;
     Ok(summary)
@@ -777,7 +826,10 @@ pub fn pack_oplugin_bytes(source: &PluginSource) -> Result<(Vec<u8>, PackSummary
         .into_inner();
     let archive_bytes = bytes.len() as u64;
     let archive_digest = sha256_bytes(&bytes);
-    let reopened = PluginSource::from_zip_with_limits(bytes.as_slice(), limits)?;
+    let reopen_opts = LoadOptions::default()
+        .with_limits(limits)
+        .with_allow_reserved_ids(source.manifest.id.is_reserved());
+    let reopened = PluginSource::from_zip_with_options(bytes.as_slice(), reopen_opts)?;
     let tree_digest = reopened.verify_all()?;
     let summary = PackSummary {
         manifest: reopened.manifest,
@@ -812,10 +864,196 @@ pub(crate) fn check_relative_path(path: &str, max_depth: usize) -> Result<(), Pl
     Ok(())
 }
 
+enum StagedSnapshot {
+    Bytes {
+        raw: Arc<[u8]>,
+        archive_digest: Sha256Digest,
+    },
+    TempFile {
+        file: File,
+        compressed_len: u64,
+        archive_digest: Sha256Digest,
+    },
+}
+
+/// Stages an untrusted ZIP stream into an immutable private snapshot while computing its SHA-256
+/// digest in a single streaming pass.
+///
+/// Up to `MAX_ARCHIVE_STANDARD` (16 MiB) stays in memory; larger streams (allowed only when
+/// `max_compressed > 16 MiB` for Level 2) spill into an exclusive/unlinked private temp file so
+/// RAM stays bounded before `plugin.toml` confirms Level 2.
+fn stage_zip_snapshot(
+    mut reader: impl Read,
+    max_compressed: u64,
+) -> Result<StagedSnapshot, PluginError> {
+    let mem_cap = min_u64(max_compressed, MAX_ARCHIVE_STANDARD);
+    let mut hasher = Sha256::new();
+    let mut in_mem = Vec::<u8>::new();
+    let mut spilled: Option<File> = None;
+    let mut total = 0u64;
+    let mut chunk = [0u8; 8192];
+
+    loop {
+        let remaining_plus_one = (max_compressed - total).saturating_add(1);
+        let request = (chunk.len() as u64).min(remaining_plus_one) as usize;
+        let count = match reader.read(&mut chunk[..request]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            break;
+        }
+        let next_total = total.saturating_add(count as u64);
+        if next_total > max_compressed {
+            return Err(PluginError::ArchiveTooLarge {
+                limit: max_compressed,
+                actual: next_total,
+            });
+        }
+        let slice = &chunk[..count];
+        hasher.update(slice);
+        if let Some(file) = spilled.as_mut() {
+            file.write_all(slice)?;
+        } else if next_total <= mem_cap {
+            let end = in_mem.len() + count;
+            if end > in_mem.capacity() {
+                let cap_limit = usize::try_from(mem_cap).unwrap_or(usize::MAX);
+                let capacity = (in_mem.capacity().saturating_mul(2))
+                    .max(end)
+                    .min(cap_limit);
+                in_mem.reserve_exact(capacity - in_mem.len());
+            }
+            in_mem.extend_from_slice(slice);
+        } else {
+            let mut temp = create_private_temp_file()?;
+            temp.write_all(&in_mem)?;
+            temp.write_all(slice)?;
+            in_mem = Vec::new();
+            spilled = Some(temp);
+        }
+        total = next_total;
+    }
+
+    let archive_digest = Sha256Digest(hasher.finalize().into());
+    match spilled {
+        Some(mut file) => {
+            file.flush()?;
+            file.seek(SeekFrom::Start(0))?;
+            Ok(StagedSnapshot::TempFile {
+                file,
+                compressed_len: total,
+                archive_digest,
+            })
+        }
+        None => Ok(StagedSnapshot::Bytes {
+            raw: in_mem.into(),
+            archive_digest,
+        }),
+    }
+}
+
+/// Creates a private, owner-only/exclusive temporary file that the OS automatically removes on
+/// handle close (unlinked immediately on Unix; `FILE_FLAG_DELETE_ON_CLOSE` + `share_mode(0)` on
+/// Windows).
+fn create_private_temp_file() -> io::Result<File> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp_dir = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..1024 {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = temp_dir.join(format!("omnia-plugin-stage-{pid}-{seq}.tmp"));
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE,
+            };
+            options
+                .share_mode(0)
+                .custom_flags(FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        match options.open(&path) {
+            Ok(file) => {
+                #[cfg(unix)]
+                {
+                    let _ = fs::remove_file(&path);
+                }
+                return Ok(file);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "failed to allocate unique private staging file",
+    ))
+}
+
+/// Tracks case-folded file paths, explicit directories, and implicit parent directory prefixes
+/// so neither case-insensitive duplicates nor case-insensitive file/directory conflicts (such as
+/// `assets` alongside `Assets/sub`) can pass in any entry order.
+#[derive(Default)]
+struct PathRegistry {
+    lower_files: BTreeSet<String>,
+    lower_dirs: BTreeMap<String, String>,
+    explicit_lower_dirs: BTreeSet<String>,
+}
+
+impl PathRegistry {
+    fn register(&mut self, path: &str, is_dir: bool) -> Result<(), PluginError> {
+        let lower = path.to_ascii_lowercase();
+        for (offset, _) in lower.match_indices('/') {
+            let parent_lower = &lower[..offset];
+            let parent_exact = &path[..offset];
+            if self.lower_files.contains(parent_lower) {
+                return Err(PluginError::DuplicatePath(path.into()));
+            }
+            if let Some(prev) = self.lower_dirs.get(parent_lower) {
+                if prev != parent_exact {
+                    return Err(PluginError::DuplicatePath(path.into()));
+                }
+            } else {
+                self.lower_dirs
+                    .insert(parent_lower.to_owned(), parent_exact.to_owned());
+            }
+        }
+
+        if is_dir {
+            if self.lower_files.contains(&lower) {
+                return Err(PluginError::DuplicatePath(path.into()));
+            }
+            if let Some(prev) = self.lower_dirs.get(&lower) {
+                if prev != path {
+                    return Err(PluginError::DuplicatePath(path.into()));
+                }
+            } else {
+                self.lower_dirs.insert(lower.clone(), path.to_owned());
+            }
+            if !self.explicit_lower_dirs.insert(lower) {
+                return Err(PluginError::DuplicatePath(path.into()));
+            }
+        } else {
+            if self.lower_dirs.contains_key(&lower) || !self.lower_files.insert(lower) {
+                return Err(PluginError::DuplicatePath(path.into()));
+            }
+        }
+        Ok(())
+    }
+}
+
 struct ScannedZip {
     files: BTreeMap<String, Entry>,
-    directories: Vec<(usize, String)>,
+    directories: Vec<(usize, String, ZipEntry)>,
     total_uncompressed: u64,
+    total_entries: usize,
 }
 
 fn scan_zip_headers<R: Read + Seek>(
@@ -829,12 +1067,18 @@ fn scan_zip_headers<R: Read + Seek>(
         });
     }
     let mut files = BTreeMap::new();
-    let mut paths = BTreeSet::new();
-    let mut lower_paths = BTreeSet::new();
+    let mut registry = PathRegistry::default();
     let mut directories = Vec::new();
     let mut total = 0u64;
+    let mut total_entries = 0usize;
 
     for (index, member) in headers.files()?.enumerate() {
+        total_entries += 1;
+        if total_entries > limits.max_entries {
+            return Err(PluginError::TooManyEntries {
+                limit: limits.max_entries,
+            });
+        }
         let member = member?;
         let raw = utf8("ZIP entry name", member.name_raw())?;
         let path = if member.is_dir() {
@@ -846,9 +1090,7 @@ fn scan_zip_headers<R: Read + Seek>(
         if member.is_symlink() {
             return Err(PluginError::Link(path.into()));
         }
-        if !paths.insert(path.to_owned()) || !lower_paths.insert(path.to_ascii_lowercase()) {
-            return Err(PluginError::DuplicatePath(path.into()));
-        }
+        registry.register(path, member.is_dir())?;
         if member.encrypted() {
             return Err(PluginError::InvalidContainer(
                 "encrypted ZIP entries are not supported",
@@ -871,57 +1113,54 @@ fn scan_zip_headers<R: Read + Seek>(
         let size = member.size();
         let compressed = member.compressed_size();
         check_size(path, size, &mut total, limits)?;
+        if member.compression() == CompressionMethod::Stored && size != compressed {
+            return Err(PluginError::SizeMismatch(path.into()));
+        }
         if size > compressed.saturating_mul(limits.max_ratio) {
             return Err(PluginError::ExpansionRatio {
                 path: path.into(),
                 max_ratio: limits.max_ratio,
             });
         }
+        let zip_entry = ZipEntry { index, compressed };
         if member.is_dir() {
             if size != 0 {
                 return Err(PluginError::SizeMismatch(path.into()));
             }
-            directories.push((index, path.to_owned()));
+            directories.push((index, path.to_owned(), zip_entry));
             continue;
         }
         files.insert(
             path.to_owned(),
             Entry {
                 size,
-                zip: Some(ZipEntry { index, compressed }),
+                zip: Some(zip_entry),
             },
         );
-    }
-
-    for path in &paths {
-        if path
-            .match_indices('/')
-            .any(|(offset, _)| files.contains_key(&path[..offset]))
-        {
-            return Err(PluginError::DuplicatePath(path.clone()));
-        }
     }
 
     Ok(ScannedZip {
         files,
         directories,
         total_uncompressed: total,
+        total_entries,
     })
 }
 
 fn validate_zip_archive<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
-    files: &BTreeMap<String, Entry>,
-    directories: &[(usize, String)],
+    scanned: &ScannedZip,
+    limits: ArchiveLimits,
 ) -> Result<(), PluginError> {
-    if archive.len() != files.len() + directories.len() {
+    if archive.len() != scanned.total_entries {
         return Err(PluginError::InvalidContainer(
             "inconsistent ZIP entry count",
         ));
     }
     archive.validate_header_consistency()?;
-    for (index, path) in directories {
-        read_zip_entry(archive.by_index(*index)?, path, 0, 0, 0, MAX_RATIO)?;
+    for (_, path, zip_entry) in &scanned.directories {
+        let mut sink = |_chunk: &[u8]| {};
+        stream_zip_entry_verified(archive, zip_entry, path, 0, limits, &mut sink)?;
     }
     Ok(())
 }
@@ -930,6 +1169,7 @@ fn read_zip_manifest<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     files: &BTreeMap<String, Entry>,
     limits: ArchiveLimits,
+    manifest_options: ManifestOptions,
 ) -> Result<PluginManifest, PluginError> {
     let entry = files
         .get(MANIFEST_PATH)
@@ -945,16 +1185,12 @@ fn read_zip_manifest<R: Read + Seek>(
         .zip
         .as_ref()
         .expect("ZIP manifest entry must have zip metadata");
-    let member = archive.by_index(zip.index)?;
-    let bytes = read_zip_entry(
-        member,
-        MANIFEST_PATH,
-        entry.size,
-        MAX_MANIFEST_BYTES,
-        zip.compressed.saturating_mul(limits.max_ratio),
-        limits.max_ratio,
-    )?;
-    PluginManifest::parse(utf8(MANIFEST_PATH, &bytes)?)
+    let manifest_limits = ArchiveLimits {
+        max_entry_uncompressed: min_u64(limits.max_entry_uncompressed, MAX_MANIFEST_BYTES),
+        ..limits
+    };
+    let bytes = read_zip_entry_verified(archive, zip, MANIFEST_PATH, entry.size, manifest_limits)?;
+    PluginManifest::parse_with_options(utf8(MANIFEST_PATH, &bytes)?, manifest_options)
 }
 
 fn enforce_level_limits(
@@ -962,9 +1198,13 @@ fn enforce_level_limits(
     ceiling: ArchiveLimits,
     compressed_len: Option<u64>,
     total_uncompressed: u64,
+    total_entries: usize,
     files: &BTreeMap<String, Entry>,
+    directories: &[(usize, String, ZipEntry)],
 ) -> Result<ArchiveLimits, PluginError> {
-    let effective = ceiling.tighten(manifest.level.archive_limits());
+    let effective = ceiling
+        .clamp_to_ek3()
+        .tighten(manifest.level.archive_limits());
     if let Some(actual) = compressed_len
         && actual > effective.max_compressed
     {
@@ -973,13 +1213,22 @@ fn enforce_level_limits(
             actual,
         });
     }
+    if total_entries > effective.max_entries {
+        return Err(PluginError::TooManyEntries {
+            limit: effective.max_entries,
+        });
+    }
     if total_uncompressed > effective.max_uncompressed_total {
         return Err(PluginError::TotalTooLarge {
             limit: effective.max_uncompressed_total,
             actual: total_uncompressed,
         });
     }
+    for (_, dir_path, _) in directories {
+        check_relative_path(dir_path, effective.max_path_depth)?;
+    }
     for (path, entry) in files {
+        check_relative_path(path, effective.max_path_depth)?;
         if entry.size > effective.max_entry_uncompressed {
             return Err(PluginError::EntryTooLarge {
                 path: path.clone(),
@@ -987,57 +1236,86 @@ fn enforce_level_limits(
                 actual: entry.size,
             });
         }
+        if let Some(zip) = &entry.zip
+            && entry.size > zip.compressed.saturating_mul(effective.max_ratio)
+        {
+            return Err(PluginError::ExpansionRatio {
+                path: path.clone(),
+                max_ratio: effective.max_ratio,
+            });
+        }
     }
-    // Level 2 archives always cap `plugin.toml` itself at MAX_MANIFEST_BYTES, checked earlier.
     debug_assert!(
         manifest.level == PluginLevel::Sidecar || effective.max_compressed <= MAX_ARCHIVE_STANDARD
     );
     Ok(effective)
 }
 
+struct ScannedDirectory {
+    files: BTreeMap<String, Entry>,
+    directories: Vec<(usize, String, ZipEntry)>,
+    total_uncompressed: u64,
+    total_entries: usize,
+}
+
 fn scan_directory(
-    root: &Path,
+    root: &os_dir::AnchoredDir,
     limits: ArchiveLimits,
-) -> Result<(BTreeMap<String, Entry>, u64), PluginError> {
+) -> Result<ScannedDirectory, PluginError> {
+    let limits = limits.clamp_to_ek3();
     let mut files = BTreeMap::new();
-    let mut lower_paths = BTreeSet::new();
-    let mut pending = vec![(String::new(), root.to_path_buf())];
-    let mut count = 0usize;
+    let mut directories = Vec::new();
+    let mut registry = PathRegistry::default();
+    let mut remaining_entries = limits.max_entries;
+    let mut total_entries = 0usize;
     let mut total = 0u64;
 
-    while let Some((prefix, dir)) = pending.pop() {
-        let mut children: Vec<_> = fs::read_dir(&dir)?.collect::<Result<Vec<_>, _>>()?;
-        children.sort_by_key(|e| e.file_name());
-        for entry in children {
-            count += 1;
-            if count > limits.max_entries {
-                return Err(PluginError::TooManyEntries {
-                    limit: limits.max_entries,
-                });
-            }
-            let file_name = entry.file_name();
-            let file_name = file_name
-                .to_str()
-                .ok_or_else(|| PluginError::UnsafePath(entry.path().display().to_string()))?;
-            let rel_path = format!("{prefix}{file_name}");
+    let mut pending: Vec<(String, os_dir::DirWalkHandle)> =
+        vec![(String::new(), root.walk_handle()?)];
+
+    while let Some((prefix, dir_handle)) = pending.pop() {
+        let mut children =
+            dir_handle.read_entries_bounded(&mut remaining_entries, limits.max_entries)?;
+        children.sort_by(|a, b| a.name.cmp(&b.name));
+        for child in children {
+            total_entries += 1;
+            let rel_path = format!("{prefix}{}", child.name);
             check_relative_path(&rel_path, limits.max_path_depth)?;
-            if !lower_paths.insert(rel_path.to_ascii_lowercase()) {
-                return Err(PluginError::DuplicatePath(rel_path));
+            if child.is_link {
+                return Err(PluginError::Link(rel_path));
             }
-            let disk_path = entry.path();
-            let metadata = checked_metadata(&disk_path)?;
-            if metadata.is_dir() {
-                pending.push((format!("{rel_path}/"), disk_path));
-            } else if metadata.is_file() {
-                let size = metadata.len();
-                check_size(&rel_path, size, &mut total, limits)?;
-                files.insert(rel_path, Entry { size, zip: None });
+            registry.register(&rel_path, child.is_dir)?;
+            if child.is_dir {
+                let sub = dir_handle.open_subdir(&child.name, &rel_path)?;
+                directories.push((
+                    0,
+                    rel_path.clone(),
+                    ZipEntry {
+                        index: 0,
+                        compressed: 0,
+                    },
+                ));
+                pending.push((format!("{rel_path}/"), sub));
+            } else if child.is_file {
+                check_size(&rel_path, child.size, &mut total, limits)?;
+                files.insert(
+                    rel_path,
+                    Entry {
+                        size: child.size,
+                        zip: None,
+                    },
+                );
             } else {
                 return Err(PluginError::UnsafePath(rel_path));
             }
         }
     }
-    Ok((files, total))
+    Ok(ScannedDirectory {
+        files,
+        directories,
+        total_uncompressed: total,
+        total_entries,
+    })
 }
 
 fn check_size(
@@ -1063,74 +1341,6 @@ fn check_size(
     Ok(())
 }
 
-fn checked_metadata(path: &Path) -> Result<Metadata, PluginError> {
-    let metadata = fs::symlink_metadata(path)?;
-    if is_link(&metadata) {
-        return Err(PluginError::Link(path.display().to_string()));
-    }
-    Ok(metadata)
-}
-
-fn require_directory(path: &Path) -> Result<(), PluginError> {
-    if !checked_metadata(path)?.is_dir() {
-        return Err(PluginError::UnsafePath(path.display().to_string()));
-    }
-    Ok(())
-}
-
-fn directory_entry_metadata(root: &Path, path: &str) -> Result<Metadata, PluginError> {
-    require_directory(root)?;
-    let mut current = root.to_path_buf();
-    let mut components = path.split('/').peekable();
-    while let Some(component) = components.next() {
-        current.push(component);
-        if components.peek().is_none() {
-            return checked_metadata(&current);
-        }
-        require_directory(&current)?;
-    }
-    Err(PluginError::UnsafePath(path.into()))
-}
-
-fn open_regular(
-    path: &Path,
-    check_metadata: impl Fn() -> Result<Metadata, PluginError>,
-) -> Result<File, PluginError> {
-    if !check_metadata()?.is_file() {
-        return Err(PluginError::UnsafePath(path.display().to_string()));
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if is_link(&metadata) {
-        return Err(PluginError::Link(path.display().to_string()));
-    }
-    if !metadata.is_file() || !check_metadata()?.is_file() {
-        return Err(PluginError::UnsafePath(path.display().to_string()));
-    }
-    Ok(file)
-}
-
-fn is_link(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & REPARSE_POINT != 0 || metadata.file_type().is_symlink()
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
-}
-
 fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, PluginError> {
     std::str::from_utf8(bytes).map_err(|error| PluginError::NotUtf8 {
         path: path.into(),
@@ -1138,41 +1348,121 @@ fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, PluginError> {
     })
 }
 
-fn read_zip_entry(
-    reader: impl Read,
+/// Reads and verifies one ZIP entry from its raw compressed bytes, enforcing CRC-32, exact
+/// uncompressed length, actual Deflate consumed compressed bytes (catching trailing padding that
+/// tries to hide a > 100:1 expansion ratio), and no over-allocation past `size`.
+fn read_zip_entry_verified<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    zip: &ZipEntry,
     path: &str,
     size: u64,
-    entry_limit: u64,
-    ratio_limit: u64,
-    max_ratio: u64,
+    limits: ArchiveLimits,
 ) -> Result<Vec<u8>, PluginError> {
-    let bytes = read_bounded(reader, size, || {
-        if size == entry_limit && entry_limit != 0 {
-            PluginError::EntryTooLarge {
-                path: path.into(),
-                limit: entry_limit,
-                actual: size.saturating_add(1),
-            }
-        } else if size == ratio_limit && ratio_limit != 0 {
-            PluginError::ExpansionRatio {
-                path: path.into(),
-                max_ratio,
-            }
-        } else {
-            PluginError::SizeMismatch(path.into())
+    let cap_limit = usize::try_from(size).unwrap_or(usize::MAX);
+    let mut out = Vec::new();
+    stream_zip_entry_verified(archive, zip, path, size, limits, &mut |chunk| {
+        let end = out.len() + chunk.len();
+        if end > out.capacity() {
+            let capacity = (out.capacity().saturating_mul(2)).max(end).min(cap_limit);
+            out.reserve_exact(capacity - out.len());
         }
-    })
-    .map_err(|error| match error {
-        PluginError::Io(error) => PluginError::CorruptEntry {
-            path: path.into(),
-            error,
-        },
-        error => error,
+        out.extend_from_slice(chunk);
     })?;
-    if bytes.len() as u64 != size {
+    Ok(out)
+}
+
+fn stream_zip_entry_verified<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    zip: &ZipEntry,
+    path: &str,
+    size: u64,
+    limits: ArchiveLimits,
+    sink: &mut impl FnMut(&[u8]),
+) -> Result<u64, PluginError> {
+    let raw = archive.by_index_raw(zip.index)?;
+    let expected_crc = raw.crc32();
+    let method = raw.compression();
+    let declared_compressed = raw.compressed_size();
+    if declared_compressed != zip.compressed {
         return Err(PluginError::SizeMismatch(path.into()));
     }
-    Ok(bytes)
+    let ratio_limit = zip.compressed.saturating_mul(limits.max_ratio);
+
+    match method {
+        CompressionMethod::Stored => {
+            if zip.compressed != size {
+                return Err(PluginError::SizeMismatch(path.into()));
+            }
+            let mut crc = Crc32Hasher::new();
+            let written = stream_bounded_reader(
+                raw,
+                path,
+                StreamBounds {
+                    size,
+                    entry_limit: limits.max_entry_uncompressed,
+                    ratio_limit,
+                    max_ratio: limits.max_ratio,
+                    is_zip: true,
+                },
+                &mut |chunk| {
+                    crc.update(chunk);
+                    sink(chunk);
+                },
+            )?;
+            if crc.finalize() != expected_crc {
+                return Err(PluginError::CorruptEntry {
+                    path: path.into(),
+                    error: io::Error::new(io::ErrorKind::InvalidData, "CRC-32 mismatch"),
+                });
+            }
+            Ok(written)
+        }
+        CompressionMethod::Deflated => {
+            let mut decoder = DeflateDecoder::new(raw);
+            let mut crc = Crc32Hasher::new();
+            let written = stream_bounded_reader(
+                &mut decoder,
+                path,
+                StreamBounds {
+                    size,
+                    entry_limit: limits.max_entry_uncompressed,
+                    ratio_limit,
+                    max_ratio: limits.max_ratio,
+                    is_zip: true,
+                },
+                &mut |chunk| {
+                    crc.update(chunk);
+                    sink(chunk);
+                },
+            )?;
+            let consumed = decoder.total_in();
+            if written > consumed.saturating_mul(limits.max_ratio) {
+                return Err(PluginError::ExpansionRatio {
+                    path: path.into(),
+                    max_ratio: limits.max_ratio,
+                });
+            }
+            if consumed != zip.compressed {
+                return Err(PluginError::CorruptEntry {
+                    path: path.into(),
+                    error: io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "trailing bytes after deflate stream",
+                    ),
+                });
+            }
+            if crc.finalize() != expected_crc {
+                return Err(PluginError::CorruptEntry {
+                    path: path.into(),
+                    error: io::Error::new(io::ErrorKind::InvalidData, "CRC-32 mismatch"),
+                });
+            }
+            Ok(written)
+        }
+        _ => Err(PluginError::InvalidContainer(
+            "unsupported ZIP compression method",
+        )),
+    }
 }
 
 fn read_file_entry(
@@ -1181,41 +1471,64 @@ fn read_file_entry(
     size: u64,
     entry_limit: u64,
 ) -> Result<Vec<u8>, PluginError> {
-    let bytes = read_bounded(reader, size, || {
-        if size == entry_limit && entry_limit != 0 {
-            PluginError::EntryTooLarge {
-                path: path.into(),
-                limit: entry_limit,
-                actual: size.saturating_add(1),
-            }
-        } else {
-            PluginError::SizeMismatch(path.into())
+    let cap_limit = usize::try_from(size).unwrap_or(usize::MAX);
+    let mut out = Vec::new();
+    stream_file_bounded(reader, path, size, entry_limit, &mut |chunk| {
+        let end = out.len() + chunk.len();
+        if end > out.capacity() {
+            let capacity = (out.capacity().saturating_mul(2)).max(end).min(cap_limit);
+            out.reserve_exact(capacity - out.len());
         }
+        out.extend_from_slice(chunk);
     })?;
-    if bytes.len() as u64 != size {
-        return Err(PluginError::SizeMismatch(path.into()));
-    }
-    Ok(bytes)
+    Ok(out)
 }
 
-fn stream_entry_bounded(
-    mut reader: impl Read,
+fn stream_file_bounded(
+    reader: impl Read,
     path: &str,
     size: u64,
-    ratio_or_entry_limit: u64,
+    entry_limit: u64,
+    sink: &mut impl FnMut(&[u8]),
+) -> Result<u64, PluginError> {
+    stream_bounded_reader(
+        reader,
+        path,
+        StreamBounds {
+            size,
+            entry_limit,
+            ratio_limit: 0,
+            max_ratio: MAX_RATIO,
+            is_zip: false,
+        },
+        sink,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct StreamBounds {
+    size: u64,
+    entry_limit: u64,
+    ratio_limit: u64,
     max_ratio: u64,
     is_zip: bool,
+}
+
+fn stream_bounded_reader(
+    mut reader: impl Read,
+    path: &str,
+    bounds: StreamBounds,
     sink: &mut impl FnMut(&[u8]),
 ) -> Result<u64, PluginError> {
     let mut written = 0u64;
     let mut chunk = [0u8; 8192];
     loop {
-        let remaining_plus_one = (size - written).saturating_add(1);
+        let remaining_plus_one = (bounds.size - written).saturating_add(1);
         let request = (chunk.len() as u64).min(remaining_plus_one) as usize;
         let count = match reader.read(&mut chunk[..request]) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
-                return Err(if is_zip {
+                return Err(if bounds.is_zip {
                     PluginError::CorruptEntry {
                         path: path.into(),
                         error,
@@ -1230,12 +1543,21 @@ fn stream_entry_bounded(
             break;
         }
         let next = written.saturating_add(count as u64);
-        if next > size {
+        if next > bounds.size {
             return Err(
-                if is_zip && size == ratio_or_entry_limit && ratio_or_entry_limit != 0 {
+                if bounds.size == bounds.entry_limit && bounds.entry_limit != 0 {
+                    PluginError::EntryTooLarge {
+                        path: path.into(),
+                        limit: bounds.entry_limit,
+                        actual: next,
+                    }
+                } else if bounds.is_zip
+                    && bounds.size == bounds.ratio_limit
+                    && bounds.ratio_limit != 0
+                {
                     PluginError::ExpansionRatio {
                         path: path.into(),
-                        max_ratio,
+                        max_ratio: bounds.max_ratio,
                     }
                 } else {
                     PluginError::SizeMismatch(path.into())
@@ -1245,40 +1567,10 @@ fn stream_entry_bounded(
         sink(&chunk[..count]);
         written = next;
     }
-    if written != size {
+    if written != bounds.size {
         return Err(PluginError::SizeMismatch(path.into()));
     }
     Ok(written)
-}
-
-fn read_bounded(
-    mut reader: impl Read,
-    limit: u64,
-    overflow: impl FnOnce() -> PluginError,
-) -> Result<Vec<u8>, PluginError> {
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        let remaining_plus_one = (limit - bytes.len() as u64).saturating_add(1);
-        let request = (chunk.len() as u64).min(remaining_plus_one) as usize;
-        let count = match reader.read(&mut chunk[..request]) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if count == 0 {
-            return Ok(bytes);
-        }
-        let end = bytes.len() + count;
-        if end as u64 > limit {
-            return Err(overflow());
-        }
-        if end > bytes.capacity() {
-            let cap_limit = usize::try_from(limit).unwrap_or(usize::MAX);
-            let capacity = (bytes.capacity().saturating_mul(2)).max(end).min(cap_limit);
-            bytes.reserve_exact(capacity - bytes.len());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-    }
 }
 
 fn write_pack(out_path: &Path, bytes: &[u8]) -> Result<(), PluginError> {
@@ -1339,4 +1631,663 @@ fn pack_error(error: ZipError, limit: u64) -> PluginError {
         }
         _ => PluginError::Zip(error),
     }
+}
+
+/// Platform handle-anchored directory and regular-file operations.
+///
+/// Once a root directory is anchored to an open OS handle/fd, every directory enumeration,
+/// subdirectory step, and leaf file open is performed strictly relative to its parent handle
+/// without following symlinks or Windows reparse points/junctions.
+mod os_dir {
+    use std::fs::File;
+
+    pub(crate) struct DirChild {
+        pub(crate) name: String,
+        pub(crate) is_dir: bool,
+        pub(crate) is_file: bool,
+        pub(crate) is_link: bool,
+        pub(crate) size: u64,
+    }
+
+    pub(crate) enum OpenedRoot {
+        Directory(AnchoredDir),
+        RegularFile { file: File, len: u64 },
+    }
+
+    #[cfg(unix)]
+    mod imp {
+        use std::ffi::{CStr, CString, OsStr};
+        use std::fs::File;
+        use std::io;
+        use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
+
+        use crate::error::PluginError;
+
+        use super::{DirChild, OpenedRoot};
+
+        #[derive(Debug)]
+        pub(crate) struct AnchoredDir {
+            fd: OwnedFd,
+        }
+
+        pub(crate) struct DirWalkHandle {
+            fd: OwnedFd,
+        }
+
+        impl AnchoredDir {
+            pub(crate) fn open(path: &Path) -> Result<Self, PluginError> {
+                let cpath = path_to_cstring(path)?;
+                let fd = open_path_nofollow(&cpath, libc::O_RDONLY | libc::O_DIRECTORY, path)?;
+                let stat = fstat_fd(fd.as_raw_fd())?;
+                if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+                    return Err(PluginError::InvalidContainer("expected plugin directory"));
+                }
+                Ok(Self { fd })
+            }
+
+            pub(crate) fn walk_handle(&self) -> Result<DirWalkHandle, PluginError> {
+                Ok(DirWalkHandle {
+                    fd: dup_cloexec(self.fd.as_raw_fd())?,
+                })
+            }
+
+            pub(crate) fn open_file(&self, rel_path: &str) -> Result<File, PluginError> {
+                let mut components = rel_path.split('/').peekable();
+                let mut current_owned: Option<OwnedFd> = None;
+                while let Some(component) = components.next() {
+                    let parent_fd = current_owned
+                        .as_ref()
+                        .map_or(self.fd.as_raw_fd(), AsRawFd::as_raw_fd);
+                    let cname = CString::new(component)
+                        .map_err(|_| PluginError::UnsafePath(rel_path.into()))?;
+                    if components.peek().is_some() {
+                        let next_fd = openat_nofollow(
+                            parent_fd,
+                            &cname,
+                            libc::O_RDONLY | libc::O_DIRECTORY,
+                            rel_path,
+                        )?;
+                        let stat = fstat_fd(next_fd.as_raw_fd())?;
+                        if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+                            return Err(PluginError::UnsafePath(rel_path.into()));
+                        }
+                        current_owned = Some(next_fd);
+                    } else {
+                        let file_fd = openat_nofollow(parent_fd, &cname, libc::O_RDONLY, rel_path)?;
+                        let stat = fstat_fd(file_fd.as_raw_fd())?;
+                        if (stat.st_mode & libc::S_IFMT) != libc::S_IFREG {
+                            return Err(PluginError::UnsafePath(rel_path.into()));
+                        }
+                        return Ok(File::from(file_fd));
+                    }
+                }
+                Err(PluginError::UnsafePath(rel_path.into()))
+            }
+        }
+
+        impl DirWalkHandle {
+            pub(crate) fn read_entries_bounded(
+                &self,
+                remaining_entries: &mut usize,
+                max_entries: usize,
+            ) -> Result<Vec<DirChild>, PluginError> {
+                let dup_fd = dup_cloexec(self.fd.as_raw_fd())?;
+                // SAFETY: `dup_fd` is a valid, exclusively owned directory descriptor.
+                let dir_ptr = unsafe { libc::fdopendir(dup_fd.as_raw_fd()) };
+                if dir_ptr.is_null() {
+                    return Err(PluginError::Io(io::Error::last_os_error()));
+                }
+                // Ownership of `dup_fd` transferred to `dir_ptr`.
+                let _ = dup_fd.into_raw_fd();
+
+                struct DirGuard(*mut libc::DIR);
+                impl Drop for DirGuard {
+                    fn drop(&mut self) {
+                        // SAFETY: `self.0` was returned by `fdopendir` and not yet closed.
+                        unsafe {
+                            libc::closedir(self.0);
+                        }
+                    }
+                }
+                let guard = DirGuard(dir_ptr);
+                let mut out = Vec::new();
+                loop {
+                    set_errno(0);
+                    // SAFETY: `guard.0` is a live `DIR*`.
+                    let entry = unsafe { libc::readdir(guard.0) };
+                    if entry.is_null() {
+                        let err = io::Error::last_os_error();
+                        if err.raw_os_error().unwrap_or(0) != 0 {
+                            return Err(PluginError::Io(err));
+                        }
+                        break;
+                    }
+                    // SAFETY: `entry` is non-null and `d_name` is NUL-terminated.
+                    let cname = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+                    let bytes = cname.to_bytes();
+                    if bytes == b"." || bytes == b".." {
+                        continue;
+                    }
+                    if *remaining_entries == 0 {
+                        return Err(PluginError::TooManyEntries { limit: max_entries });
+                    }
+                    *remaining_entries -= 1;
+
+                    let name = std::str::from_utf8(bytes)
+                        .map_err(|_| {
+                            PluginError::UnsafePath(String::from_utf8_lossy(bytes).into_owned())
+                        })?
+                        .to_owned();
+                    let stat = fstatat_nofollow(self.fd.as_raw_fd(), cname)?;
+                    let mode = stat.st_mode & libc::S_IFMT;
+                    out.push(DirChild {
+                        name,
+                        is_dir: mode == libc::S_IFDIR,
+                        is_file: mode == libc::S_IFREG,
+                        is_link: mode == libc::S_IFLNK,
+                        size: u64::try_from(stat.st_size).unwrap_or(0),
+                    });
+                }
+                Ok(out)
+            }
+
+            pub(crate) fn open_subdir(
+                &self,
+                name: &str,
+                rel_path: &str,
+            ) -> Result<Self, PluginError> {
+                let cname =
+                    CString::new(name).map_err(|_| PluginError::UnsafePath(rel_path.into()))?;
+                let fd = openat_nofollow(
+                    self.fd.as_raw_fd(),
+                    &cname,
+                    libc::O_RDONLY | libc::O_DIRECTORY,
+                    rel_path,
+                )?;
+                let stat = fstat_fd(fd.as_raw_fd())?;
+                if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+                    return Err(PluginError::UnsafePath(rel_path.into()));
+                }
+                Ok(Self { fd })
+            }
+        }
+
+        pub(crate) fn open_root_entry(path: &Path) -> Result<OpenedRoot, PluginError> {
+            let cpath = path_to_cstring(path)?;
+            let fd = open_path_nofollow(&cpath, libc::O_RDONLY, path)?;
+            let stat = fstat_fd(fd.as_raw_fd())?;
+            match stat.st_mode & libc::S_IFMT {
+                libc::S_IFDIR => Ok(OpenedRoot::Directory(AnchoredDir { fd })),
+                libc::S_IFREG => Ok(OpenedRoot::RegularFile {
+                    file: File::from(fd),
+                    len: u64::try_from(stat.st_size).unwrap_or(0),
+                }),
+                _ => Err(PluginError::UnsafePath(path.display().to_string())),
+            }
+        }
+
+        pub(crate) fn open_regular_file_path(path: &Path) -> Result<(File, u64), PluginError> {
+            let cpath = path_to_cstring(path)?;
+            let fd = open_path_nofollow(&cpath, libc::O_RDONLY, path)?;
+            let stat = fstat_fd(fd.as_raw_fd())?;
+            if (stat.st_mode & libc::S_IFMT) != libc::S_IFREG {
+                return Err(PluginError::InvalidContainer("expected .oplugin archive"));
+            }
+            Ok((File::from(fd), u64::try_from(stat.st_size).unwrap_or(0)))
+        }
+
+        fn path_to_cstring(path: &Path) -> Result<CString, PluginError> {
+            let os: &OsStr = path.as_os_str();
+            CString::new(os.as_bytes())
+                .map_err(|_| PluginError::UnsafePath(path.display().to_string()))
+        }
+
+        fn open_path_nofollow(
+            cpath: &CStr,
+            flags: libc::c_int,
+            display: &Path,
+        ) -> Result<OwnedFd, PluginError> {
+            // SAFETY: `cpath` is a valid NUL-terminated path.
+            let raw = unsafe {
+                libc::open(
+                    cpath.as_ptr(),
+                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    0,
+                )
+            };
+            if raw < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ELOOP) {
+                    return Err(PluginError::Link(display.display().to_string()));
+                }
+                return Err(PluginError::Io(err));
+            }
+            // SAFETY: `raw` is a newly opened owned file descriptor.
+            Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+        }
+
+        fn openat_nofollow(
+            dir_fd: RawFd,
+            cname: &CStr,
+            flags: libc::c_int,
+            rel_path: &str,
+        ) -> Result<OwnedFd, PluginError> {
+            // SAFETY: `dir_fd` is a live directory fd and `cname` is NUL-terminated.
+            let raw = unsafe {
+                libc::openat(
+                    dir_fd,
+                    cname.as_ptr(),
+                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    0,
+                )
+            };
+            if raw < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ELOOP) {
+                    return Err(PluginError::Link(rel_path.into()));
+                }
+                if err.raw_os_error() == Some(libc::ENOTDIR) {
+                    // Distinguish a symlink replacing an intermediate directory from a regular file.
+                    if let Ok(stat) = fstatat_nofollow(dir_fd, cname)
+                        && (stat.st_mode & libc::S_IFMT) == libc::S_IFLNK
+                    {
+                        return Err(PluginError::Link(rel_path.into()));
+                    }
+                    return Err(PluginError::UnsafePath(rel_path.into()));
+                }
+                return Err(PluginError::Io(err));
+            }
+            // SAFETY: `raw` is a newly opened owned file descriptor.
+            Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+        }
+
+        fn dup_cloexec(fd: RawFd) -> Result<OwnedFd, PluginError> {
+            // SAFETY: `fd` is a live descriptor.
+            let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+            if raw < 0 {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            // SAFETY: `raw` is a freshly duplicated owned fd.
+            Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+        }
+
+        fn fstat_fd(fd: RawFd) -> Result<libc::stat, PluginError> {
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+            // SAFETY: `fd` is valid and `stat` is writable.
+            if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            // SAFETY: `fstat` succeeded and initialized `stat`.
+            Ok(unsafe { stat.assume_init() })
+        }
+
+        fn fstatat_nofollow(dir_fd: RawFd, cname: &CStr) -> Result<libc::stat, PluginError> {
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+            // SAFETY: `dir_fd` is valid, `cname` is NUL-terminated, `stat` is writable.
+            if unsafe {
+                libc::fstatat(
+                    dir_fd,
+                    cname.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } != 0
+            {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            // SAFETY: `fstatat` succeeded and initialized `stat`.
+            Ok(unsafe { stat.assume_init() })
+        }
+
+        fn set_errno(val: libc::c_int) {
+            #[cfg(target_os = "linux")]
+            // SAFETY: `__errno_location` returns a valid thread-local pointer.
+            unsafe {
+                *libc::__errno_location() = val;
+            }
+            #[cfg(not(target_os = "linux"))]
+            // SAFETY: `__error` returns a valid thread-local pointer on BSD/Darwin.
+            unsafe {
+                *libc::__error() = val;
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    mod imp {
+        use std::fs::File;
+        use std::io;
+        use std::mem::{size_of, zeroed};
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::path::Path;
+        use std::ptr::{null, null_mut};
+
+        use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+        use windows_sys::Wdk::Storage::FileSystem::{
+            FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        };
+        use windows_sys::Win32::Foundation::{
+            ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS,
+            RtlNtStatusToDosError, UNICODE_STRING,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FULL_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
+            FileFullDirectoryInfo, FileFullDirectoryRestartInfo, GetFileInformationByHandle,
+            GetFileInformationByHandleEx, GetFileType, OPEN_EXISTING, SYNCHRONIZE,
+        };
+        use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+        use crate::error::PluginError;
+
+        use super::{DirChild, OpenedRoot};
+
+        const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        const DIR_ACCESS: u32 =
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        const FILE_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+        #[derive(Debug)]
+        pub(crate) struct AnchoredDir {
+            handle: OwnedHandle,
+        }
+
+        pub(crate) struct DirWalkHandle {
+            handle: OwnedHandle,
+        }
+
+        impl AnchoredDir {
+            pub(crate) fn open(path: &Path) -> Result<Self, PluginError> {
+                let handle = create_root_handle(path, DIR_ACCESS)?;
+                let info = handle_info(&handle)?;
+                if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(PluginError::Link(path.display().to_string()));
+                }
+                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(PluginError::InvalidContainer("expected plugin directory"));
+                }
+                Ok(Self { handle })
+            }
+
+            pub(crate) fn walk_handle(&self) -> Result<DirWalkHandle, PluginError> {
+                // Re-open "." relative to the anchored handle so each walk gets an independent
+                // directory enumeration cursor without using any pathname.
+                let handle =
+                    open_relative_handle(self.handle.as_raw_handle(), "", DIR_ACCESS, ".")?;
+                let info = handle_info(&handle)?;
+                if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(PluginError::Link(".".into()));
+                }
+                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(PluginError::InvalidContainer("expected plugin directory"));
+                }
+                Ok(DirWalkHandle { handle })
+            }
+
+            pub(crate) fn open_file(&self, rel_path: &str) -> Result<File, PluginError> {
+                let mut components = rel_path.split('/').peekable();
+                let mut current_owned: Option<OwnedHandle> = None;
+                while let Some(component) = components.next() {
+                    let parent = current_owned
+                        .as_ref()
+                        .map_or(self.handle.as_raw_handle(), AsRawHandle::as_raw_handle);
+                    if components.peek().is_some() {
+                        let next = open_relative_handle(parent, component, DIR_ACCESS, rel_path)?;
+                        let info = handle_info(&next)?;
+                        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                            return Err(PluginError::Link(rel_path.into()));
+                        }
+                        if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                            return Err(PluginError::UnsafePath(rel_path.into()));
+                        }
+                        current_owned = Some(next);
+                    } else {
+                        let leaf = open_relative_handle(parent, component, FILE_ACCESS, rel_path)?;
+                        let info = handle_info(&leaf)?;
+                        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                            return Err(PluginError::Link(rel_path.into()));
+                        }
+                        if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                            return Err(PluginError::UnsafePath(rel_path.into()));
+                        }
+                        // SAFETY: `leaf` is a live handle.
+                        if unsafe { GetFileType(leaf.as_raw_handle()) } != FILE_TYPE_DISK {
+                            return Err(PluginError::UnsafePath(rel_path.into()));
+                        }
+                        return Ok(File::from(leaf));
+                    }
+                }
+                Err(PluginError::UnsafePath(rel_path.into()))
+            }
+        }
+
+        impl DirWalkHandle {
+            pub(crate) fn read_entries_bounded(
+                &self,
+                remaining_entries: &mut usize,
+                max_entries: usize,
+            ) -> Result<Vec<DirChild>, PluginError> {
+                let mut out = Vec::new();
+                // 8-byte aligned buffer for FILE_FULL_DIR_INFO records.
+                let mut buf = vec![0u64; 8192];
+                let mut first = true;
+                loop {
+                    let class = if first {
+                        FileFullDirectoryRestartInfo
+                    } else {
+                        FileFullDirectoryInfo
+                    };
+                    first = false;
+                    // SAFETY: `self.handle` is a live directory handle and `buf` is properly
+                    // aligned and sized for `FILE_FULL_DIR_INFO`.
+                    let ok = unsafe {
+                        GetFileInformationByHandleEx(
+                            self.handle.as_raw_handle(),
+                            class,
+                            buf.as_mut_ptr().cast(),
+                            (buf.len() * size_of::<u64>()) as u32,
+                        )
+                    };
+                    if ok == 0 {
+                        // SAFETY: calling `GetLastError` immediately after Win32 failure.
+                        let code = unsafe { GetLastError() };
+                        if code == ERROR_NO_MORE_FILES {
+                            break;
+                        }
+                        return Err(PluginError::Io(io::Error::from_raw_os_error(code as i32)));
+                    }
+
+                    let base = buf.as_ptr().cast::<u8>();
+                    let mut offset = 0usize;
+                    loop {
+                        // SAFETY: `offset` advances strictly by `NextEntryOffset` within `buf`.
+                        let entry = unsafe { &*(base.add(offset).cast::<FILE_FULL_DIR_INFO>()) };
+                        let name_u16_len = (entry.FileNameLength as usize) / size_of::<u16>();
+                        // SAFETY: `FileName` holds `name_u16_len` UTF-16 code units.
+                        let name_slice = unsafe {
+                            std::slice::from_raw_parts(entry.FileName.as_ptr(), name_u16_len)
+                        };
+                        let name = String::from_utf16(name_slice)
+                            .map_err(|_| PluginError::UnsafePath("<invalid UTF-16>".into()))?;
+                        if name != "." && name != ".." {
+                            if *remaining_entries == 0 {
+                                return Err(PluginError::TooManyEntries { limit: max_entries });
+                            }
+                            *remaining_entries -= 1;
+
+                            let attrs = entry.FileAttributes;
+                            let is_link = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+                            let is_dir = !is_link && (attrs & FILE_ATTRIBUTE_DIRECTORY != 0);
+                            let is_file = !is_link && !is_dir;
+                            let size = u64::try_from(entry.EndOfFile).unwrap_or(0);
+                            out.push(DirChild {
+                                name,
+                                is_dir,
+                                is_file,
+                                is_link,
+                                size,
+                            });
+                        }
+                        if entry.NextEntryOffset == 0 {
+                            break;
+                        }
+                        offset = offset.saturating_add(entry.NextEntryOffset as usize);
+                    }
+                }
+                Ok(out)
+            }
+
+            pub(crate) fn open_subdir(
+                &self,
+                name: &str,
+                rel_path: &str,
+            ) -> Result<Self, PluginError> {
+                let handle =
+                    open_relative_handle(self.handle.as_raw_handle(), name, DIR_ACCESS, rel_path)?;
+                let info = handle_info(&handle)?;
+                if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(PluginError::Link(rel_path.into()));
+                }
+                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(PluginError::UnsafePath(rel_path.into()));
+                }
+                Ok(Self { handle })
+            }
+        }
+
+        pub(crate) fn open_root_entry(path: &Path) -> Result<OpenedRoot, PluginError> {
+            let handle = create_root_handle(path, DIR_ACCESS | FILE_READ_DATA)?;
+            let info = handle_info(&handle)?;
+            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(PluginError::Link(path.display().to_string()));
+            }
+            if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                return Ok(OpenedRoot::Directory(AnchoredDir { handle }));
+            }
+            // SAFETY: `handle` is live.
+            if unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_DISK {
+                return Err(PluginError::UnsafePath(path.display().to_string()));
+            }
+            let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+            Ok(OpenedRoot::RegularFile {
+                file: File::from(handle),
+                len,
+            })
+        }
+
+        pub(crate) fn open_regular_file_path(path: &Path) -> Result<(File, u64), PluginError> {
+            let handle = create_root_handle(path, FILE_ACCESS)?;
+            let info = handle_info(&handle)?;
+            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(PluginError::Link(path.display().to_string()));
+            }
+            if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                return Err(PluginError::InvalidContainer("expected .oplugin archive"));
+            }
+            // SAFETY: `handle` is live.
+            if unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_DISK {
+                return Err(PluginError::UnsafePath(path.display().to_string()));
+            }
+            let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+            Ok((File::from(handle), len))
+        }
+
+        fn create_root_handle(
+            path: &Path,
+            desired_access: u32,
+        ) -> Result<OwnedHandle, PluginError> {
+            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+            if wide.contains(&0) {
+                return Err(PluginError::UnsafePath(path.display().to_string()));
+            }
+            wide.push(0);
+            // SAFETY: `wide` is NUL-terminated UTF-16.
+            let raw = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    desired_access,
+                    SHARE_ALL,
+                    null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                    null_mut(),
+                )
+            };
+            if raw == INVALID_HANDLE_VALUE {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            // SAFETY: `raw` is a newly created valid handle.
+            Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+        }
+
+        fn open_relative_handle(
+            parent: HANDLE,
+            component: &str,
+            desired_access: u32,
+            rel_path: &str,
+        ) -> Result<OwnedHandle, PluginError> {
+            let mut wide: Vec<u16> = component.encode_utf16().collect();
+            if wide.contains(&0) {
+                return Err(PluginError::UnsafePath(rel_path.into()));
+            }
+            let byte_len = u16::try_from(wide.len().saturating_mul(size_of::<u16>()))
+                .map_err(|_| PluginError::UnsafePath(rel_path.into()))?;
+            let unicode = UNICODE_STRING {
+                Length: byte_len,
+                MaximumLength: byte_len,
+                Buffer: wide.as_mut_ptr(),
+            };
+            let attrs = OBJECT_ATTRIBUTES {
+                Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+                RootDirectory: parent,
+                ObjectName: &unicode,
+                Attributes: 0,
+                SecurityDescriptor: null(),
+                SecurityQualityOfService: null(),
+            };
+            let mut handle: HANDLE = null_mut();
+            // SAFETY: zero-initializing POD `IO_STATUS_BLOCK`.
+            let mut iosb: IO_STATUS_BLOCK = unsafe { zeroed() };
+            // SAFETY: `parent` is a live directory handle, `attrs` and `unicode` live for the call.
+            let status: NTSTATUS = unsafe {
+                NtCreateFile(
+                    &mut handle,
+                    desired_access,
+                    &attrs,
+                    &mut iosb,
+                    null(),
+                    0,
+                    SHARE_ALL,
+                    FILE_OPEN,
+                    FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                    null(),
+                    0,
+                )
+            };
+            if status < 0 {
+                // SAFETY: pure status-code conversion.
+                let dos = unsafe { RtlNtStatusToDosError(status) };
+                return Err(PluginError::Io(io::Error::from_raw_os_error(dos as i32)));
+            }
+            // SAFETY: `NtCreateFile` succeeded and returned an owned handle.
+            Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+        }
+
+        fn handle_info(handle: &OwnedHandle) -> Result<BY_HANDLE_FILE_INFORMATION, PluginError> {
+            // SAFETY: zero-initializing POD `BY_HANDLE_FILE_INFORMATION`.
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+            // SAFETY: `handle` is live and `info` is writable.
+            if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } == 0 {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            Ok(info)
+        }
+    }
+
+    pub(crate) use imp::{AnchoredDir, DirWalkHandle, open_regular_file_path, open_root_entry};
 }
