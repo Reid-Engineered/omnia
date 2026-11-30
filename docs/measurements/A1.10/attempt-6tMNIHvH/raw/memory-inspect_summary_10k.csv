@@ -1,0 +1,2 @@
+case,doc_live_heap_bytes,peak_extra_heap_bytes,call_artifacts_live_heap_bytes,call_allocs,request_json_bytes,response_json_bytes
+inspect_summary_10k,27636320,15730,257,159,63,133
