@@ -20,7 +20,7 @@ use omnia_circuit::{
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
     ItemId, Label, LabelId, NetId, Orient, ParamKind, ParamValue, Params, Part, PartId, PinRole,
-    PlaceDef, PrimitiveKind, Pt, Rect, Wire, WireId, parse_value, prefs::FollowPolicy,
+    PlaceDef, PrimitiveKind, Pt, Rect, SupplyDecl, Wire, WireId, parse_value, prefs::FollowPolicy,
 };
 use omnia_symbols::SymbolLibrary;
 use proptest::prelude::*;
@@ -1181,6 +1181,153 @@ fn cinv14_unmodelled_coincident_pin_full_geometry_from_items_regression() {
     );
 }
 
+/// Reversed-insertion regression for coincident modelled parts (CD18, CINV3, CINV14):
+/// - Case A: two otherwise identical modelled `R3` resistors at the same origin with identical
+///   displayed primary value (`1k`) and different non-primary `tc1` parameter overrides.
+/// - Case B: two otherwise identical modelled `R3` resistors at the same origin with empty
+///   parameter overrides and different embedded definitions (`source_id`).
+/// Reversing insertion must keep the same physical CK1 anchor and member order after CINV3
+/// canonical remapping (where parts with distinct stored `Params` or `EmbeddedPartDef` are NOT
+/// treated as interchangeable).
+#[test]
+fn cinv14_modelled_coincident_parts_params_and_def_regression() {
+    let symbols = SymbolLibrary::builtin();
+    let base_def = modelled_resistor_def(&symbols);
+
+    // Case A: differing non-primary `tc1` override, identical displayed value ("1k").
+    {
+        let mut high_tc = Params::new();
+        high_tc.insert(Arc::from("resistance"), real_param("1k", Some("ohm")));
+        high_tc.insert(Arc::from("tc1"), real_param("2e-4", None));
+
+        let mut low_tc = Params::new();
+        low_tc.insert(Arc::from("resistance"), real_param("1k", Some("ohm")));
+        low_tc.insert(Arc::from("tc1"), real_param("1e-4", None));
+
+        let specs = [high_tc, low_tc];
+        let build = |rev: bool| {
+            let mut doc = Doc::new();
+            let indices: [usize; 2] = if rev { [1, 0] } else { [0, 1] };
+            for idx in indices {
+                doc.apply(Command::PlacePart {
+                    part: Part {
+                        symbol: base_def.symbol,
+                        at: Pt::ZERO,
+                        orient: Orient::IDENTITY,
+                        designator: Arc::from("R3"),
+                        value: Arc::from("1k"),
+                    },
+                    local_pins: base_def.local_pins.clone(),
+                    local_bounds: base_def.local_bounds,
+                    def: PlaceDef::Embed(Arc::clone(&base_def)),
+                    params: specs[idx].clone(),
+                })
+                .expect("place modelled resistor");
+            }
+            let circuit = Circuit::build(&doc, &symbols);
+            (doc, circuit)
+        };
+
+        let (doc_fwd, c_fwd) = build(false);
+        let (doc_rev, c_rev) = build(true);
+        let b_fwd = c_fwd.bindings(&doc_fwd).expect("forward bindings");
+        let b_rev = c_rev.bindings(&doc_rev).expect("reversed bindings");
+
+        assert_eq!(
+            canonicalize_bindings(&doc_fwd, b_fwd),
+            canonicalize_bindings(&doc_rev, b_rev),
+            "CINV14: reversed modelled parts differing only in tc1 must match canonically"
+        );
+        // Forward order: PartId(1) has lower tc1 ("1e-4" < "2e-4") so it anchors both pins' nets.
+        let fwd_net = b_fwd.net_of_pin(PartId(0), 0).unwrap();
+        assert_eq!(
+            fwd_net.key,
+            &CircuitKey::Pin {
+                part: PartId(1),
+                pin: 0,
+            }
+        );
+        assert_eq!(fwd_net.pins, &[(PartId(1), 0), (PartId(0), 0)]);
+        // Reversed order: that same physical resistor is PartId(0).
+        let rev_net = b_rev.net_of_pin(PartId(0), 0).unwrap();
+        assert_eq!(
+            rev_net.key,
+            &CircuitKey::Pin {
+                part: PartId(0),
+                pin: 0,
+            }
+        );
+        assert_eq!(rev_net.pins, &[(PartId(0), 0), (PartId(1), 0)]);
+    }
+
+    // Case B: identical empty `Params`, differing `EmbeddedPartDef` (`source_id`).
+    {
+        let mut def_b = (*base_def).clone();
+        def_b.source_id = Arc::from("omnia:resistor_b");
+        let def_b = Arc::new(def_b);
+
+        let mut def_a = (*base_def).clone();
+        def_a.source_id = Arc::from("omnia:resistor_a");
+        let def_a = Arc::new(def_a);
+
+        let defs = [def_b, def_a];
+        let build = |rev: bool| {
+            let mut doc = Doc::new();
+            let indices: [usize; 2] = if rev { [1, 0] } else { [0, 1] };
+            for idx in indices {
+                let d = &defs[idx];
+                doc.apply(Command::PlacePart {
+                    part: Part {
+                        symbol: d.symbol,
+                        at: Pt::ZERO,
+                        orient: Orient::IDENTITY,
+                        designator: Arc::from("R3"),
+                        value: Arc::from("10k"),
+                    },
+                    local_pins: d.local_pins.clone(),
+                    local_bounds: d.local_bounds,
+                    def: PlaceDef::Embed(Arc::clone(d)),
+                    params: Params::new(),
+                })
+                .expect("place modelled resistor with distinct def");
+            }
+            let circuit = Circuit::build(&doc, &symbols);
+            (doc, circuit)
+        };
+
+        let (doc_fwd, c_fwd) = build(false);
+        let (doc_rev, c_rev) = build(true);
+        let b_fwd = c_fwd.bindings(&doc_fwd).expect("forward def bindings");
+        let b_rev = c_rev.bindings(&doc_rev).expect("reversed def bindings");
+
+        assert_eq!(
+            canonicalize_bindings(&doc_fwd, b_fwd),
+            canonicalize_bindings(&doc_rev, b_rev),
+            "CINV14: reversed modelled parts differing only in EmbeddedPartDef must match canonically"
+        );
+        // Forward order: PartId(1) has "omnia:resistor_a" < "omnia:resistor_b".
+        let fwd_net = b_fwd.net_of_pin(PartId(0), 0).unwrap();
+        assert_eq!(
+            fwd_net.key,
+            &CircuitKey::Pin {
+                part: PartId(1),
+                pin: 0,
+            }
+        );
+        assert_eq!(fwd_net.pins, &[(PartId(1), 0), (PartId(0), 0)]);
+        // Reversed order: that same physical resistor is PartId(0).
+        let rev_net = b_rev.net_of_pin(PartId(0), 0).unwrap();
+        assert_eq!(
+            rev_net.key,
+            &CircuitKey::Pin {
+                part: PartId(0),
+                pin: 0,
+            }
+        );
+        assert_eq!(rev_net.pins, &[(PartId(0), 0), (PartId(1), 0)]);
+    }
+}
+
 // ---- CTC-gnd-02 ----
 
 /// CTC-gnd-02 (CK4, CD13, XD4, SK10, SQ3):
@@ -1530,6 +1677,268 @@ fn rand_sheet_strategy() -> impl Strategy<Value = RandSheetCase> {
         })
 }
 
+fn oracle_cmp_param_value(a: &ParamValue, b: &ParamValue) -> Ordering {
+    let rank = |v: &ParamValue| match v {
+        ParamValue::Real { .. } => 0u8,
+        ParamValue::Int(_) => 1,
+        ParamValue::Bool(_) => 2,
+        ParamValue::Enum(_) => 3,
+        ParamValue::Text(_) => 4,
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (ParamValue::Real { raw: ra, value: va }, ParamValue::Real { raw: rb, value: vb }) => {
+            ra.as_bytes().cmp(rb.as_bytes()).then_with(|| va.cmp(vb))
+        }
+        (ParamValue::Int(x), ParamValue::Int(y)) => x.cmp(y),
+        (ParamValue::Bool(x), ParamValue::Bool(y)) => x.cmp(y),
+        (ParamValue::Enum(x), ParamValue::Enum(y)) | (ParamValue::Text(x), ParamValue::Text(y)) => {
+            x.as_bytes().cmp(y.as_bytes())
+        }
+        _ => unreachable!(),
+    })
+}
+
+fn oracle_cmp_params(a: Option<&Params>, b: Option<&Params>) -> Ordering {
+    let mut ia = a.into_iter().flat_map(|m| m.iter());
+    let mut ib = b.into_iter().flat_map(|m| m.iter());
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some((ka, va)), Some((kb, vb))) => {
+                let ord = ka
+                    .as_bytes()
+                    .cmp(kb.as_bytes())
+                    .then_with(|| oracle_cmp_param_value(va, vb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+        }
+    }
+}
+
+fn oracle_cmp_embedded_def(a: Option<&EmbeddedPartDef>, b: Option<&EmbeddedPartDef>) -> Ordering {
+    let opt_str = |x: Option<&Arc<str>>, y: Option<&Arc<str>>| match (x, y) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(l), Some(r)) => l.as_bytes().cmp(r.as_bytes()),
+    };
+    let role_rank = |r: PinRole| match r {
+        PinRole::Passive => 0u8,
+        PinRole::Input => 1,
+        PinRole::Output => 2,
+        PinRole::Bidir => 3,
+        PinRole::Power => 4,
+        PinRole::Ground => 5,
+        PinRole::NoConnect => 6,
+    };
+    let prim_rank = |k: PrimitiveKind| match k {
+        PrimitiveKind::Resistor => 0u8,
+        PrimitiveKind::Capacitor => 1,
+        PrimitiveKind::Inductor => 2,
+        PrimitiveKind::Potentiometer => 3,
+        PrimitiveKind::VSource => 4,
+        PrimitiveKind::ISource => 5,
+        PrimitiveKind::Vcvs => 6,
+        PrimitiveKind::Cccs => 7,
+        PrimitiveKind::Vccs => 8,
+        PrimitiveKind::Ccvs => 9,
+        PrimitiveKind::Ground => 10,
+        PrimitiveKind::Switch => 11,
+        PrimitiveKind::Rail => 12,
+    };
+    let cmp_supply = |x: Option<&SupplyDecl>, y: Option<&SupplyDecl>| match (x, y) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(l), Some(r)) => l
+            .pos
+            .cmp(&r.pos)
+            .then_with(|| l.neg.cmp(&r.neg))
+            .then_with(|| l.implicit.cmp(&r.implicit)),
+    };
+    let cmp_kind = |x: &ParamKind, y: &ParamKind| {
+        let rk = |k: &ParamKind| match k {
+            ParamKind::Real { .. } => 0u8,
+            ParamKind::Int { .. } => 1,
+            ParamKind::Bool => 2,
+            ParamKind::Enum(_) => 3,
+            ParamKind::Text => 4,
+        };
+        rk(x).cmp(&rk(y)).then_with(|| match (x, y) {
+            (
+                ParamKind::Real {
+                    unit: ua,
+                    min: mina,
+                    max: maxa,
+                },
+                ParamKind::Real {
+                    unit: ub,
+                    min: minb,
+                    max: maxb,
+                },
+            ) => opt_str(ua.as_ref(), ub.as_ref())
+                .then_with(|| mina.cmp(minb))
+                .then_with(|| maxa.cmp(maxb)),
+            (
+                ParamKind::Int {
+                    min: mina,
+                    max: maxa,
+                },
+                ParamKind::Int {
+                    min: minb,
+                    max: maxb,
+                },
+            ) => mina.cmp(minb).then_with(|| maxa.cmp(maxb)),
+            (ParamKind::Bool, ParamKind::Bool) | (ParamKind::Text, ParamKind::Text) => {
+                Ordering::Equal
+            }
+            (ParamKind::Enum(va), ParamKind::Enum(vb)) => va
+                .iter()
+                .map(|s| s.as_bytes())
+                .cmp(vb.iter().map(|s| s.as_bytes())),
+            _ => unreachable!(),
+        })
+    };
+    let cmp_sim = |x: &EmbeddedSimBinding, y: &EmbeddedSimBinding| {
+        let rk = |s: &EmbeddedSimBinding| match s {
+            EmbeddedSimBinding::None => 0u8,
+            EmbeddedSimBinding::Primitive { .. } => 1,
+            EmbeddedSimBinding::Model { .. } => 2,
+            EmbeddedSimBinding::Subckt { .. } => 3,
+        };
+        rk(x).cmp(&rk(y)).then_with(|| match (x, y) {
+            (EmbeddedSimBinding::None, EmbeddedSimBinding::None) => Ordering::Equal,
+            (
+                EmbeddedSimBinding::Primitive {
+                    kind: ka,
+                    terminals: ta,
+                },
+                EmbeddedSimBinding::Primitive {
+                    kind: kb,
+                    terminals: tb,
+                },
+            ) => prim_rank(*ka).cmp(&prim_rank(*kb)).then_with(|| ta.cmp(tb)),
+            (
+                EmbeddedSimBinding::Model {
+                    spice_prefix: pa,
+                    entry: ea,
+                    terminals: ta,
+                    spice: sa,
+                    supply: sua,
+                },
+                EmbeddedSimBinding::Model {
+                    spice_prefix: pb,
+                    entry: eb,
+                    terminals: tb,
+                    spice: sb,
+                    supply: sub,
+                },
+            ) => pa
+                .cmp(pb)
+                .then_with(|| ea.as_bytes().cmp(eb.as_bytes()))
+                .then_with(|| ta.cmp(tb))
+                .then_with(|| sa.as_bytes().cmp(sb.as_bytes()))
+                .then_with(|| cmp_supply(sua.as_ref(), sub.as_ref())),
+            (
+                EmbeddedSimBinding::Subckt {
+                    entry: ea,
+                    terminals: ta,
+                    spice: sa,
+                    supply: sua,
+                },
+                EmbeddedSimBinding::Subckt {
+                    entry: eb,
+                    terminals: tb,
+                    spice: sb,
+                    supply: sub,
+                },
+            ) => ea
+                .as_bytes()
+                .cmp(eb.as_bytes())
+                .then_with(|| ta.cmp(tb))
+                .then_with(|| sa.as_bytes().cmp(sb.as_bytes()))
+                .then_with(|| cmp_supply(sua.as_ref(), sub.as_ref())),
+            _ => unreachable!(),
+        })
+    };
+
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(a), Some(b)) => a
+            .source_id
+            .as_bytes()
+            .cmp(b.source_id.as_bytes())
+            .then_with(|| a.content_hash.cmp(&b.content_hash))
+            .then_with(|| a.name.as_bytes().cmp(b.name.as_bytes()))
+            .then_with(|| a.category.as_bytes().cmp(b.category.as_bytes()))
+            .then_with(|| a.description.as_bytes().cmp(b.description.as_bytes()))
+            .then_with(|| {
+                a.designator_prefix
+                    .as_bytes()
+                    .cmp(b.designator_prefix.as_bytes())
+            })
+            .then_with(|| a.symbol.raw().cmp(&b.symbol.raw()))
+            .then_with(|| {
+                a.local_pins
+                    .iter()
+                    .map(|p| (p.x, p.y))
+                    .cmp(b.local_pins.iter().map(|p| (p.x, p.y)))
+            })
+            .then_with(|| {
+                (
+                    a.local_bounds.min.x,
+                    a.local_bounds.min.y,
+                    a.local_bounds.max.x,
+                    a.local_bounds.max.y,
+                )
+                    .cmp(&(
+                        b.local_bounds.min.x,
+                        b.local_bounds.min.y,
+                        b.local_bounds.max.x,
+                        b.local_bounds.max.y,
+                    ))
+            })
+            .then_with(|| {
+                for (pa, pb) in a.pins.iter().zip(b.pins.iter()) {
+                    let ord = pa
+                        .number
+                        .as_bytes()
+                        .cmp(pb.number.as_bytes())
+                        .then_with(|| pa.name.as_bytes().cmp(pb.name.as_bytes()))
+                        .then_with(|| role_rank(pa.role).cmp(&role_rank(pb.role)));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                a.pins.len().cmp(&b.pins.len())
+            })
+            .then_with(|| {
+                for (pa, pb) in a.params.iter().zip(b.params.iter()) {
+                    let ord = pa
+                        .name
+                        .as_bytes()
+                        .cmp(pb.name.as_bytes())
+                        .then_with(|| pa.label.as_bytes().cmp(pb.label.as_bytes()))
+                        .then_with(|| cmp_kind(&pa.kind, &pb.kind))
+                        .then_with(|| oracle_cmp_param_value(&pa.default, &pb.default))
+                        .then_with(|| pa.optional.cmp(&pb.optional));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                a.params.len().cmp(&b.params.len())
+            })
+            .then_with(|| opt_str(a.primary_param.as_ref(), b.primary_param.as_ref()))
+            .then_with(|| cmp_sim(&a.sim, &b.sim)),
+    }
+}
+
 /// Independent CD18 pin comparison oracle using only public `Doc` and `SymbolLibrary` APIs.
 fn oracle_cmp_pin(
     doc: &Doc,
@@ -1557,6 +1966,10 @@ fn oracle_cmp_pin(
     let body_b = doc.part_body(b.0).unwrap();
     let pins_a = doc.pins(a.0).unwrap();
     let pins_b = doc.pins(b.0).unwrap();
+    let params_a = doc.part_params(a.0);
+    let params_b = doc.part_params(b.0);
+    let def_a = doc.part_def_id(a.0).and_then(|id| doc.part_def(id));
+    let def_b = doc.part_def_id(b.0).and_then(|id| doc.part_def(id));
 
     cmp_natural(&pa.designator, &pb.designator)
         .then_with(|| cmp_num(pin_num(pa, a.1), pin_num(pb, b.1)))
@@ -1579,6 +1992,8 @@ fn oracle_cmp_pin(
                 .cmp(pins_b.iter().map(|p| (p.x, p.y)))
         })
         .then_with(|| (pa.at.x, pa.at.y).cmp(&(pb.at.x, pb.at.y)))
+        .then_with(|| oracle_cmp_params(params_a, params_b))
+        .then_with(|| oracle_cmp_embedded_def(def_a, def_b))
         .then_with(|| a.0.0.cmp(&b.0.0))
         .then_with(|| a.1.cmp(&b.1))
 }
@@ -1616,39 +2031,47 @@ struct CanonicalNet {
 }
 
 fn canonicalize_bindings(doc: &Doc, bindings: Bindings<'_>) -> CanonicalBindings {
-    // Rank every live part by content + geometry, breaking identical ties by ascending PartId.
-    let mut part_entries: Vec<_> = doc
-        .parts()
-        .map(|(id, p)| {
-            let body = doc.part_body(id).unwrap();
-            let pins: Vec<(i32, i32)> = doc
-                .pins(id)
-                .unwrap()
-                .iter()
-                .map(|pt| (pt.x, pt.y))
-                .collect();
-            (
-                (
-                    p.symbol.raw(),
-                    p.at.x,
-                    p.at.y,
-                    p.orient.to_raw(),
-                    p.designator.to_string(),
-                    p.value.to_string(),
-                    body.min.x,
-                    body.min.y,
-                    body.max.x,
-                    body.max.y,
-                    pins,
-                ),
-                id.0,
-            )
-        })
-        .collect();
-    part_entries.sort();
+    // Rank every live part by ALL stored content + geometry (including parameter overrides and
+    // embedded definitions), breaking only truly identical ties by ascending PartId.
+    let mut part_ids: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+    part_ids.sort_by(|&a, &b| {
+        let pa = doc.part(a).unwrap();
+        let pb = doc.part(b).unwrap();
+        let body_a = doc.part_body(a).unwrap();
+        let body_b = doc.part_body(b).unwrap();
+        let pins_a = doc.pins(a).unwrap();
+        let pins_b = doc.pins(b).unwrap();
+        let def_a = doc.part_def_id(a).and_then(|id| doc.part_def(id));
+        let def_b = doc.part_def_id(b).and_then(|id| doc.part_def(id));
+
+        pa.symbol
+            .raw()
+            .cmp(&pb.symbol.raw())
+            .then_with(|| (pa.at.x, pa.at.y).cmp(&(pb.at.x, pb.at.y)))
+            .then_with(|| pa.orient.to_raw().cmp(&pb.orient.to_raw()))
+            .then_with(|| pa.designator.as_bytes().cmp(pb.designator.as_bytes()))
+            .then_with(|| pa.value.as_bytes().cmp(pb.value.as_bytes()))
+            .then_with(|| {
+                (body_a.min.x, body_a.min.y, body_a.max.x, body_a.max.y).cmp(&(
+                    body_b.min.x,
+                    body_b.min.y,
+                    body_b.max.x,
+                    body_b.max.y,
+                ))
+            })
+            .then_with(|| {
+                pins_a
+                    .iter()
+                    .map(|p| (p.x, p.y))
+                    .cmp(pins_b.iter().map(|p| (p.x, p.y)))
+            })
+            .then_with(|| oracle_cmp_params(doc.part_params(a), doc.part_params(b)))
+            .then_with(|| oracle_cmp_embedded_def(def_a, def_b))
+            .then_with(|| a.0.cmp(&b.0))
+    });
     let mut part_rank = BTreeMap::new();
-    for (rank, (_, id)) in part_entries.into_iter().enumerate() {
-        part_rank.insert(id, rank);
+    for (rank, id) in part_ids.into_iter().enumerate() {
+        part_rank.insert(id.0, rank);
     }
 
     // Rank every live wire by normalized endpoints (lo, hi), breaking ties by ascending WireId.

@@ -568,8 +568,9 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   pins, compare the parts' symbol (numeric symbol id), value text (byte order), orientation
   (encoded `Orient` order), bounds (world body rectangle, minimum corner then maximum,
   each by x then y), full stored world pin positions in stored pin index order (lexicographical
-  by x then y), and part world origin (x, y). Compare part id and stored pin index only after
-  those fields.
+  by x then y), part world origin (x, y), parameter overrides (`Params` in key byte order,
+  comparing variant kind then stored value), and embedded part definition (`EmbeddedPartDef`
+  in canonical field order). Compare part id and stored pin index only after those fields.
   Order nets with pins by their lowest pin in that order, followed by nets with labels and
   no pins, then by wire-only islands. Order the label group by its lowest label (text in
   byte order, position by x then y, label id) and wire-only islands by their CK1 anchor
