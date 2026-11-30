@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "kind": "spike-plugin-surface",
+  "config": {
+    "mode": "stream",
+    "atlas_mode": "keeper",
+    "frames": 60,
+    "warmup": 20,
+    "hz": 0,
+    "seconds": 0.0,
+    "surface_px": [
+      1280,
+      800
+    ],
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "sheet": "1k",
+    "seed": 42,
+    "scene_counts": true
+  },
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 165.0
+  },
+  "frames": {
+    "drawn": 60,
+    "presents": 60,
+    "work_samples": 59,
+    "measured_ticks": 60,
+    "startup_draws": 0,
+    "wall_s": 0.3632
+  },
+  "atlas": {
+    "atlas_mode": "keeper",
+    "distinct_polychrome_texture_ids": 1,
+    "polychrome_texture_ids": [
+      "1:0"
+    ]
+  },
+  "sidecar": {
+    "frames_received_measured": 60,
+    "measured_stream_hz": 165.214,
+    "empty_mailbox_ticks": 0,
+    "mean_shm_to_image_copy_ms": 0.5223,
+    "shm_ring_slots": 3,
+    "shm_slot_bytes": 4096000
+  },
+  "input": {
+    "pointer_sent": 3,
+    "key_sent": 1,
+    "pointer_handled": 3,
+    "key_handled": 1,
+    "pointer_ipc_rtt_ms": {
+      "mean": 1.5889,
+      "p50": 1.4225,
+      "p95": 1.9345,
+      "p99": 1.9345,
+      "max": 1.9345
+    },
+    "key_ipc_rtt_ms": {
+      "mean": 1.2293,
+      "p50": 1.2293,
+      "p95": 1.2293,
+      "p99": 1.2293,
+      "max": 1.2293
+    },
+    "pointer_to_present_ms": {
+      "mean": 11.7825,
+      "p50": 11.9351,
+      "p95": 12.0061,
+      "p99": 12.0061,
+      "max": 12.0061
+    },
+    "key_to_present_ms": {
+      "mean": 10.3933,
+      "p50": 10.3933,
+      "p95": 10.3933,
+      "p99": 10.3933,
+      "max": 10.3933
+    },
+    "pointer_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "key_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "combined_to_present_ms": {
+      "mean": 11.4352,
+      "p50": 11.4062,
+      "p95": 12.0061,
+      "p99": 12.0061,
+      "max": 12.0061
+    },
+    "combined_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "max_to_present_frames": 1
+  },
+  "metrics": {
+    "memory_mb": 419.0156,
+    "working_set_mb": 432.8242,
+    "heap_peak_mb": 31.8262,
+    "frame_ms": {
+      "mean": 1.3728,
+      "p50": 1.3476,
+      "p95": 1.6302,
+      "p99": 2.0122,
+      "max": 2.0122
+    },
+    "draw_ms": {
+      "mean": 1.3589,
+      "p50": 1.3302,
+      "p95": 1.5903,
+      "p99": 1.9886,
+      "max": 1.9886
+    },
+    "dirty_to_present_ms": {
+      "mean": 1.9349,
+      "p50": 1.8248,
+      "p95": 2.7853,
+      "p99": 3.6291,
+      "max": 3.6291
+    },
+    "present_interval_ms": {
+      "mean": 6.0242,
+      "p50": 5.9638,
+      "p95": 7.8152,
+      "p99": 8.3722,
+      "max": 8.3722
+    },
+    "surface_paint_ms": {
+      "mean": 0.8449,
+      "p50": 0.8208,
+      "p95": 1.0002,
+      "p99": 1.1728,
+      "max": 1.1728
+    },
+    "missed_refreshes": 0,
+    "present_intervals_over_2_5_refreshes": 0,
+    "work_missed_refreshes": 0,
+    "sheet_paints": 1,
+    "sheet_paints_pointer_phase": 0,
+    "sheet_paints_key_phase": 1,
+    "surface_paints": 60,
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 0.0167,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 1.0,
+        "max": 1.0
+      },
+      "total": {
+        "mean": 35.3,
+        "p50": 35.0,
+        "p95": 36.0,
+        "p99": 46.0,
+        "max": 46.0
+      }
+    }
+  },
+  "diagnostic_trace": null
+}
