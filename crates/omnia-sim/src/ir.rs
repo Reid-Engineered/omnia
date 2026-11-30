@@ -16,8 +16,8 @@ use omnia_symbols::{SymbolClass, SymbolLibrary};
 use smallvec::SmallVec;
 
 use crate::{
-    AcSweep, Analysis, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget, SolverOptions,
-    StaleBindings,
+    AcSweep, Analysis, EmitError, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget,
+    SolverOptions, StaleBindings,
     binding::{
         ExpandedDevice, SourceSpec, SyntheticSourceRole, expand_component_part, fold_ascii_name,
         required_real,
@@ -329,30 +329,81 @@ pub struct Device {
     pub kind: DeviceKind,
 }
 
-/// Validated, lowered analysis directive stored inside [`CircuitIr`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum LoweredAnalysis {
+/// Kind of top-level SPICE definition extracted from an embedded deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DeckSymbolKind {
+    /// Top-level `.model <name> ...` card.
+    Model,
+    /// Top-level `.subckt <name> ... .ends` block.
+    Subckt,
+}
+
+impl fmt::Display for DeckSymbolKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Model => ".model",
+            Self::Subckt => ".subckt",
+        })
+    }
+}
+
+/// Validated, lowered analysis directive stored inside [`CircuitIr`] (`SD2`).
+///
+/// Constructible only inside `omnia-sim` (by [`CircuitIr::lower`] or
+/// [`CircuitIr::resolve_analysis`]), guaranteeing that every numeric field is finite and in-range
+/// and every DC source name is a verified SPICE element name:
+///
+/// ```compile_fail
+/// use omnia_sim::{LoweredAnalysis, LoweredAnalysisKind};
+///
+/// fn forge() -> LoweredAnalysis {
+///     LoweredAnalysis {
+///         kind: LoweredAnalysisKind::Op,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredAnalysis {
+    kind: LoweredAnalysisKind,
+}
+
+impl LoweredAnalysis {
+    #[inline]
+    pub(crate) const fn new(kind: LoweredAnalysisKind) -> Self {
+        Self { kind }
+    }
+
+    /// Read-only view of the validated analysis variant and its parameters.
+    #[inline]
+    pub const fn kind(&self) -> &LoweredAnalysisKind {
+        &self.kind
+    }
+}
+
+/// Read-only variant payload of a validated [`LoweredAnalysis`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoweredAnalysisKind {
     Op,
     Tran {
-        step_s: f64,
-        stop_s: f64,
-        start_s: f64,
-        max_step_s: Option<f64>,
+        step_s: FiniteF64,
+        stop_s: FiniteF64,
+        start_s: FiniteF64,
+        max_step_s: Option<FiniteF64>,
         uic: bool,
     },
     Ac {
         sweep: AcSweep,
         points: u32,
-        f_start_hz: f64,
-        f_stop_hz: f64,
+        f_start_hz: FiniteF64,
+        f_stop_hz: FiniteF64,
     },
     Dc {
         source_part: PartId,
         source_device: DeviceIdx,
         source_name: String,
-        start: f64,
-        stop: f64,
-        step: f64,
+        start: FiniteF64,
+        stop: FiniteF64,
+        step: FiniteF64,
     },
 }
 
@@ -485,6 +536,25 @@ pub enum LowerError {
         parts: Vec<PartId>,
         voltages: Vec<FiniteF64>,
     },
+    /// A supply rail is wired directly onto reference ground (`NodeId::GROUND`), which would
+    /// short its synthesized voltage source to node `0` (`SD10`, `ERC004`).
+    RailShortedToGround {
+        rail_name: String,
+        parts: Vec<PartId>,
+    },
+    /// Two or more distinct supply rail names are wired onto the same solver node, which would
+    /// place ideal voltage sources in parallel (`SD10`, `ERC004`).
+    ShortedRails {
+        rail_names: Vec<String>,
+        parts: Vec<PartId>,
+    },
+    /// Two distinct embedded SPICE decks (or an embedded deck and a synthesized switch model)
+    /// define the same top-level `.model` or `.subckt` symbol (ASCII case-insensitively).
+    ConflictingSpiceDefinition {
+        kind: DeckSymbolKind,
+        name: String,
+        parts: Vec<PartId>,
+    },
     /// Exactly one of a part's two `SupplyDecl` pins is connected (`SD3`, `ERC008` Error).
     PartialSupply {
         part: PartId,
@@ -561,6 +631,22 @@ impl fmt::Display for LowerError {
             } => write!(
                 f,
                 "conflicting voltages on rail `{rail_name}` across {} parts ({voltages:?})",
+                parts.len()
+            ),
+            Self::RailShortedToGround { rail_name, parts } => write!(
+                f,
+                "supply rail `{rail_name}` ({} part(s)) is shorted to reference ground node 0",
+                parts.len()
+            ),
+            Self::ShortedRails { rail_names, parts } => write!(
+                f,
+                "distinct supply rails ({}) are shorted together onto one solver node across {} part(s)",
+                rail_names.join(", "),
+                parts.len()
+            ),
+            Self::ConflictingSpiceDefinition { kind, name, parts } => write!(
+                f,
+                "conflicting top-level SPICE {kind} definition `{name}` across {} part(s)",
                 parts.len()
             ),
             Self::PartialSupply {
@@ -681,6 +767,9 @@ impl CircuitIr {
                 })?;
 
             // SD10: dispatch Instrument and Probe by symbol class; everything else by binding.
+            // No built-in Instrument or Probe symbols exist in S1.1/S1.2 yet; on-sheet
+            // instrument/probe lowering (SQ5 10 MOhm input impedance / zero-volt ammeter) joins
+            // in S3.2 when those symbols and part definitions are added.
             if matches!(sym.class, SymbolClass::Instrument | SymbolClass::Probe) {
                 continue;
             }
@@ -785,6 +874,41 @@ impl CircuitIr {
             });
         }
 
+        // Refuse rails shorted to reference ground or distinct rail names shorted onto one solver
+        // node (SD10 / ERC004), rather than emitting shorted or parallel ideal voltage sources.
+        let mut rails_by_root: BTreeMap<usize, Vec<&ValidatedRailGroup>> = BTreeMap::new();
+        for rail in &validated_rails {
+            let root = uf.find(rail.members[0].net_idx);
+            if uf.is_ground(root) {
+                return Err(LowerError::RailShortedToGround {
+                    rail_name: rail.members[0].display_name.to_string(),
+                    parts: rail.members.iter().map(|m| m.part_id).collect(),
+                });
+            }
+            rails_by_root.entry(root).or_default().push(rail);
+        }
+
+        let mut shorted_conflicts: Vec<Vec<&ValidatedRailGroup>> = rails_by_root
+            .values()
+            .filter(|groups| groups.len() > 1)
+            .cloned()
+            .collect();
+        if !shorted_conflicts.is_empty() {
+            // Order deterministically by the lowest folded rail name in each conflicting group.
+            shorted_conflicts.sort_by(|a, b| a[0].folded_name.cmp(&b[0].folded_name));
+            let groups = &shorted_conflicts[0];
+            return Err(LowerError::ShortedRails {
+                rail_names: groups
+                    .iter()
+                    .map(|g| g.members[0].display_name.to_string())
+                    .collect(),
+                parts: groups
+                    .iter()
+                    .flat_map(|g| g.members.iter().map(|m| m.part_id))
+                    .collect(),
+            });
+        }
+
         // Group nets by equivalence-class root, separating ground (NodeId::GROUND) from non-ground.
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
         let mut non_ground_groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -797,20 +921,10 @@ impl CircuitIr {
             }
         }
 
-        // Map each non-ground root to its lowest folded rail name (if any) for deterministic sorting.
+        // Each non-ground root has at most one rail group after the conflict check above.
         let mut root_rail_names: BTreeMap<usize, String> = BTreeMap::new();
-        for rail in &validated_rails {
-            let root = uf.find(rail.members[0].net_idx);
-            if !uf.is_ground(root) {
-                root_rail_names
-                    .entry(root)
-                    .and_modify(|existing| {
-                        if rail.folded_name < *existing {
-                            *existing = rail.folded_name.clone();
-                        }
-                    })
-                    .or_insert_with(|| rail.folded_name.clone());
-            }
+        for (root, groups) in &rails_by_root {
+            root_rail_names.insert(*root, groups[0].folded_name.clone());
         }
 
         // Check SK12 node limit (total nodes including ground node 0).
@@ -995,8 +1109,10 @@ impl CircuitIr {
         let mut devices: Vec<Device> = Vec::with_capacity(pending.len());
         let mut decks: Vec<EmbeddedDeck> = Vec::new();
         let mut deck_index_by_text: BTreeMap<Arc<str>, usize> = BTreeMap::new();
+        let mut deck_parts: Vec<Vec<PartId>> = Vec::new();
         let mut switch_models: Vec<SwitchModel> = Vec::new();
         let mut switch_model_by_params: BTreeMap<SwitchParams, String> = BTreeMap::new();
+        let mut switch_model_parts: BTreeMap<String, Vec<PartId>> = BTreeMap::new();
 
         let mut part_devices: BTreeMap<u32, Vec<DeviceIdx>> = BTreeMap::new();
         let mut device_part: Vec<PartId> = Vec::with_capacity(pending.len());
@@ -1156,6 +1272,12 @@ impl CircuitIr {
                             name
                         })
                         .clone();
+                    push_unique_part(
+                        switch_model_parts
+                            .entry(model_name.to_ascii_lowercase())
+                            .or_default(),
+                        item.primary_part,
+                    );
                     DeviceKind::Switch {
                         sw_pos,
                         sw_neg,
@@ -1175,8 +1297,10 @@ impl CircuitIr {
                         .or_insert_with(|| {
                             let idx = decks.len();
                             decks.push(EmbeddedDeck { spice: spice_deck });
+                            deck_parts.push(Vec::new());
                             idx
                         });
+                    push_unique_part(&mut deck_parts[deck_index], item.primary_part);
                     DeviceKind::ModelInstance {
                         spice_prefix,
                         nodes,
@@ -1194,8 +1318,10 @@ impl CircuitIr {
                         .or_insert_with(|| {
                             let idx = decks.len();
                             decks.push(EmbeddedDeck { spice: spice_deck });
+                            deck_parts.push(Vec::new());
                             idx
                         });
+                    push_unique_part(&mut deck_parts[deck_index], item.primary_part);
                     DeviceKind::SubcktInstance {
                         nodes,
                         subckt_name,
@@ -1220,6 +1346,10 @@ impl CircuitIr {
                 kind,
             });
         }
+
+        // Refuse top-level `.model` / `.subckt` symbol clashes across distinct embedded decks or
+        // between an embedded deck and a synthesized switch model (case-insensitive per SPICE).
+        check_spice_deck_symbol_clashes(&decks, &deck_parts, &switch_models, &switch_model_parts)?;
 
         let source_map = SourceMap {
             node_nets,
@@ -1327,10 +1457,12 @@ impl CircuitIr {
     /// Emits a deterministic SPICE netlist with [`SolverOptions::INTERACTIVE`] (`SK2`, `SINV6`).
     pub fn emit_netlist(&self) -> String {
         crate::netlist::emit_netlist(self, &SolverOptions::INTERACTIVE)
+            .expect("SolverOptions::INTERACTIVE and ir.analysis() are always valid")
     }
 
-    /// Emits a deterministic SPICE netlist with explicit [`SolverOptions`] (`SK2`, `SINV6`).
-    pub fn emit_netlist_with_options(&self, options: &SolverOptions) -> String {
+    /// Emits a deterministic SPICE netlist with explicit [`SolverOptions`] (`SK2`, `SINV6`),
+    /// returning [`EmitError`] if any option is non-finite or out of range.
+    pub fn emit_netlist_with_options(&self, options: &SolverOptions) -> Result<String, EmitError> {
         crate::netlist::emit_netlist(self, options)
     }
 
@@ -1714,13 +1846,149 @@ fn make_unique_spice_name(base: &str, used_lower: &mut BTreeSet<String>) -> Stri
     }
 }
 
+fn push_unique_part(parts: &mut Vec<PartId>, part: PartId) {
+    if !parts.contains(&part) {
+        parts.push(part);
+    }
+}
+
+/// Strips inline SPICE comments (`;`, whitespace-delimited `$`, or `//` after whitespace) while
+/// ignoring quoted strings, matching `omnia-doc`'s `part_def.rs` deck parser.
+fn deck_code_part(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_quote = false;
+    for i in 0..bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_quote = !in_quote;
+            continue;
+        }
+        if in_quote {
+            continue;
+        }
+        let prev_ws = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        match c {
+            b';' => return &line[..i],
+            b'$' if prev_ws && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace()) => {
+                return &line[..i];
+            }
+            b'/' if prev_ws && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Extracts all top-level `.model <name>` and `.subckt <name>` symbol definitions from an
+/// embedded SPICE deck, ignoring comment lines (`*`) and nested definitions inside `.subckt`
+/// blocks.
+fn extract_top_level_deck_symbols(spice: &str) -> Vec<(DeckSymbolKind, String)> {
+    let mut logical: Vec<String> = Vec::new();
+    for raw in spice.split('\n') {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with('*') {
+            continue;
+        }
+        if let Some(body) = trimmed.strip_prefix('+') {
+            if let Some(cur) = logical.last_mut() {
+                let code = deck_code_part(body).trim();
+                if !code.is_empty() {
+                    cur.push(' ');
+                    cur.push_str(code);
+                }
+            }
+            continue;
+        }
+        let code = deck_code_part(trimmed).trim();
+        if !code.is_empty() {
+            logical.push(code.to_owned());
+        }
+    }
+
+    let mut depth: usize = 0;
+    let mut symbols: Vec<(DeckSymbolKind, String)> = Vec::new();
+    for line in &logical {
+        let mut toks = line.split_ascii_whitespace();
+        let Some(head) = toks.next() else {
+            continue;
+        };
+        if head.eq_ignore_ascii_case(".subckt") {
+            if depth == 0
+                && let Some(name) = toks.next()
+                && !name.is_empty()
+            {
+                symbols.push((DeckSymbolKind::Subckt, name.to_owned()));
+            }
+            depth = depth.saturating_add(1);
+        } else if head.eq_ignore_ascii_case(".ends") {
+            depth = depth.saturating_sub(1);
+        } else if head.eq_ignore_ascii_case(".model")
+            && depth == 0
+            && let Some(raw_name) = toks.next()
+        {
+            let name = raw_name.split('(').next().unwrap_or_default();
+            if !name.is_empty() {
+                symbols.push((DeckSymbolKind::Model, name.to_owned()));
+            }
+        }
+    }
+    symbols
+}
+
+/// Refuses top-level `.model` / `.subckt` symbol clashes across distinct embedded decks or
+/// between an embedded deck and a synthesized switch model (ASCII case-insensitively per SPICE).
+fn check_spice_deck_symbol_clashes(
+    decks: &[EmbeddedDeck],
+    deck_parts: &[Vec<PartId>],
+    switch_models: &[SwitchModel],
+    switch_model_parts: &BTreeMap<String, Vec<PartId>>,
+) -> Result<(), LowerError> {
+    let mut defined: BTreeMap<(DeckSymbolKind, String), (usize, String)> = BTreeMap::new();
+
+    for (deck_idx, deck) in decks.iter().enumerate() {
+        for (kind, name) in extract_top_level_deck_symbols(&deck.spice) {
+            let folded = name.to_ascii_lowercase();
+            if let Some(&(first_deck_idx, _)) = defined.get(&(kind, folded.clone())) {
+                if first_deck_idx != deck_idx {
+                    let mut parts = deck_parts[first_deck_idx].clone();
+                    for &p in &deck_parts[deck_idx] {
+                        push_unique_part(&mut parts, p);
+                    }
+                    return Err(LowerError::ConflictingSpiceDefinition { kind, name, parts });
+                }
+            } else {
+                defined.insert((kind, folded), (deck_idx, name));
+            }
+        }
+    }
+
+    for sw in switch_models {
+        let folded = sw.name.to_ascii_lowercase();
+        if let Some(&(deck_idx, _)) = defined.get(&(DeckSymbolKind::Model, folded.clone())) {
+            let mut parts = deck_parts[deck_idx].clone();
+            if let Some(sw_parts) = switch_model_parts.get(&folded) {
+                for &p in sw_parts {
+                    push_unique_part(&mut parts, p);
+                }
+            }
+            return Err(LowerError::ConflictingSpiceDefinition {
+                kind: DeckSymbolKind::Model,
+                name: sw.name.clone(),
+                parts,
+            });
+        }
+    }
+
+    Ok(())
+}
+
 fn lower_analysis(
     analysis: &Analysis,
     devices: &[Device],
     primary_source_by_part: &BTreeMap<u32, (DeviceIdx, bool)>,
 ) -> Result<LoweredAnalysis, LowerError> {
     match *analysis {
-        Analysis::Op => Ok(LoweredAnalysis::Op),
+        Analysis::Op => Ok(LoweredAnalysis::new(LoweredAnalysisKind::Op)),
         Analysis::Tran {
             step_s,
             stop_s,
@@ -1728,37 +1996,45 @@ fn lower_analysis(
             max_step_s,
             uic,
         } => {
-            if !step_s.is_finite() || step_s <= 0.0 {
-                return Err(LowerError::InvalidAnalysis {
+            let step_s = FiniteF64::new(step_s)
+                .ok()
+                .filter(|v| v.get() > 0.0)
+                .ok_or_else(|| LowerError::InvalidAnalysis {
                     reason: format!("TRAN step_s must be finite and > 0, got {step_s}"),
-                });
-            }
-            if !stop_s.is_finite() || stop_s <= 0.0 {
-                return Err(LowerError::InvalidAnalysis {
+                })?;
+            let stop_s = FiniteF64::new(stop_s)
+                .ok()
+                .filter(|v| v.get() > 0.0)
+                .ok_or_else(|| LowerError::InvalidAnalysis {
                     reason: format!("TRAN stop_s must be finite and > 0, got {stop_s}"),
-                });
-            }
-            if !start_s.is_finite() || start_s < 0.0 || start_s >= stop_s {
-                return Err(LowerError::InvalidAnalysis {
+                })?;
+            let start_s = FiniteF64::new(start_s)
+                .ok()
+                .filter(|v| v.get() >= 0.0 && v.get() < stop_s.get())
+                .ok_or_else(|| LowerError::InvalidAnalysis {
                     reason: format!(
-                        "TRAN start_s must be finite with 0 <= start_s < stop_s, got {start_s} (stop={stop_s})"
+                        "TRAN start_s must be finite with 0 <= start_s < stop_s, got {start_s} (stop={})",
+                        stop_s.get()
                     ),
-                });
-            }
-            if let Some(max_step) = max_step_s
-                && (!max_step.is_finite() || max_step <= 0.0)
-            {
-                return Err(LowerError::InvalidAnalysis {
-                    reason: format!("TRAN max_step_s must be finite and > 0, got {max_step}"),
-                });
-            }
-            Ok(LoweredAnalysis::Tran {
+                })?;
+            let max_step_s = match max_step_s {
+                Some(m) => Some(
+                    FiniteF64::new(m)
+                        .ok()
+                        .filter(|v| v.get() > 0.0)
+                        .ok_or_else(|| LowerError::InvalidAnalysis {
+                            reason: format!("TRAN max_step_s must be finite and > 0, got {m}"),
+                        })?,
+                ),
+                None => None,
+            };
+            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Tran {
                 step_s,
                 stop_s,
                 start_s,
                 max_step_s,
                 uic,
-            })
+            }))
         }
         Analysis::Ac {
             sweep,
@@ -1771,24 +2047,27 @@ fn lower_analysis(
                     reason: "AC sweep points must be >= 1".into(),
                 });
             }
-            if !f_start_hz.is_finite() || f_start_hz <= 0.0 {
-                return Err(LowerError::InvalidAnalysis {
+            let f_start_hz = FiniteF64::new(f_start_hz)
+                .ok()
+                .filter(|v| v.get() > 0.0)
+                .ok_or_else(|| LowerError::InvalidAnalysis {
                     reason: format!("AC f_start_hz must be finite and > 0, got {f_start_hz}"),
-                });
-            }
-            if !f_stop_hz.is_finite() || f_stop_hz < f_start_hz {
-                return Err(LowerError::InvalidAnalysis {
+                })?;
+            let f_stop_hz = FiniteF64::new(f_stop_hz)
+                .ok()
+                .filter(|v| v.get() >= f_start_hz.get())
+                .ok_or_else(|| LowerError::InvalidAnalysis {
                     reason: format!(
-                        "AC f_stop_hz must be finite and >= f_start_hz, got {f_stop_hz} (start={f_start_hz})"
+                        "AC f_stop_hz must be finite and >= f_start_hz, got {f_stop_hz} (start={})",
+                        f_start_hz.get()
                     ),
-                });
-            }
-            Ok(LoweredAnalysis::Ac {
+                })?;
+            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Ac {
                 sweep,
                 points,
                 f_start_hz,
                 f_stop_hz,
-            })
+            }))
         }
         Analysis::Dc {
             source,
@@ -1796,18 +2075,26 @@ fn lower_analysis(
             stop,
             step,
         } => {
-            if !start.is_finite() || !stop.is_finite() || !step.is_finite() || step == 0.0 {
+            let start = FiniteF64::new(start).map_err(|_| LowerError::InvalidAnalysis {
+                reason: format!("DC sweep start must be finite, got {start}"),
+            })?;
+            let stop = FiniteF64::new(stop).map_err(|_| LowerError::InvalidAnalysis {
+                reason: format!("DC sweep stop must be finite, got {stop}"),
+            })?;
+            let step = FiniteF64::new(step)
+                .ok()
+                .filter(|v| v.get() != 0.0)
+                .ok_or_else(|| LowerError::InvalidAnalysis {
+                    reason: format!("DC sweep step must be finite and != 0, got {step}"),
+                })?;
+            let span = stop.get() - start.get();
+            if (span > 0.0 && step.get() < 0.0) || (span < 0.0 && step.get() > 0.0) {
                 return Err(LowerError::InvalidAnalysis {
                     reason: format!(
-                        "DC sweep start={start}, stop={stop}, step={step} must be finite with step != 0"
-                    ),
-                });
-            }
-            let span = stop - start;
-            if (span > 0.0 && step < 0.0) || (span < 0.0 && step > 0.0) {
-                return Err(LowerError::InvalidAnalysis {
-                    reason: format!(
-                        "DC sweep step ({step}) sign must match direction from {start} to {stop}"
+                        "DC sweep step ({}) sign must match direction from {} to {}",
+                        step.get(),
+                        start.get(),
+                        stop.get()
                     ),
                 });
             }
@@ -1820,14 +2107,14 @@ fn lower_analysis(
                 }
             })?;
             let source_name = devices[source_device.index()].spice_name.clone();
-            Ok(LoweredAnalysis::Dc {
+            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Dc {
                 source_part: source,
                 source_device,
                 source_name,
                 start,
                 stop,
                 step,
-            })
+            }))
         }
     }
 }

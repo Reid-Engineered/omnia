@@ -12,9 +12,10 @@ use omnia_doc::{
 };
 use omnia_parts::Catalog;
 use omnia_sim::{
-    AcSweep, Analysis, CircuitIr, DeviceKind, LowerError, LoweredAnalysis, MAX_PROBES, NodeId,
-    ProbeSpec, ResolvedProbeTarget, SolverOptions, SourceAc, SourceWaveform, SupplyStatus,
-    classify_supply_status, emit_netlist, format_finite_number,
+    AcSweep, Analysis, CircuitIr, DeckSymbolKind, DeviceKind, EmitError, LowerError,
+    LoweredAnalysisKind, MAX_PROBES, NodeId, ProbeSpec, ResolvedProbeTarget, SolverOptions,
+    SourceAc, SourceWaveform, SupplyStatus, classify_supply_status, emit_netlist,
+    emit_netlist_with, format_finite_number,
 };
 use omnia_symbols::SymbolLibrary;
 
@@ -1219,7 +1220,7 @@ fn sd3_all_device_kinds_analyses_and_sinv12_source_map() {
     ];
 
     let (ir_op, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
-    let op_text = emit_netlist(&ir_op, &SolverOptions::INTERACTIVE);
+    let op_text = emit_netlist(&ir_op, &SolverOptions::INTERACTIVE).unwrap();
 
     // SINV6: 10M reaches netlist as `1e7`, never `10M`.
     assert!(
@@ -1309,8 +1310,8 @@ fn sd3_all_device_kinds_analyses_and_sinv12_source_map() {
     )
     .unwrap();
     assert!(matches!(
-        ir_dc.analysis(),
-        LoweredAnalysis::Dc { source_name, .. } if source_name == "V1"
+        ir_dc.analysis().kind(),
+        LoweredAnalysisKind::Dc { source_name, .. } if source_name == "V1"
     ));
     assert!(ir_dc.emit_netlist().contains("\n.dc V1 -2 5 0.1\n.end\n"));
 
@@ -1354,6 +1355,7 @@ fn sd3_all_device_kinds_analyses_and_sinv12_source_map() {
     assert!(
         ir_tran
             .emit_netlist_with_options(&SolverOptions::DIFFERENTIAL)
+            .unwrap()
             .contains(".options reltol=1e-6 abstol=1e-13 vntol=1e-7 itl1=100\n")
     );
     assert!(
@@ -1487,4 +1489,454 @@ fn sinv6_key_engineering_values_format_plain() {
         phase_deg: FiniteF64::new(0.0).unwrap(),
     };
     let _ = SourceWaveform::Dc(FiniteF64::new(5.0).unwrap());
+}
+
+/// Pass-1 review fix 1a (`SD10` / `ERC004`): a supply rail wired onto `NodeId::GROUND` is refused
+/// with `LowerError::RailShortedToGround` naming the rail and its `PartId`s deterministically
+/// rather than emitting a shorted `V__rail 0 0 DC v` source.
+#[test]
+fn sd10_rail_on_ground_net_refused_with_part_attribution() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let rail_a = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-5v",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "",
+        Some("+5V"),
+    );
+    let rail_b = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-5v",
+        pt(16, 0),
+        Orient::IDENTITY,
+        "",
+        Some("+5v"),
+    );
+    let gnd = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(16, 8),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let rb_p = doc.pins(rail_b).unwrap()[0];
+    let gnd_p = doc.pins(gnd).unwrap()[0];
+    // Short only the second +5V rail to ground: rail joining pulls the entire +5V group to node 0.
+    wire_manhattan(&mut doc, rb_p, gnd_p);
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+    assert_eq!(
+        err,
+        LowerError::RailShortedToGround {
+            rail_name: "+5V".to_owned(),
+            parts: vec![rail_a, rail_b],
+        }
+    );
+}
+
+/// Pass-1 review fix 1b (`SD10` / `ERC004`): two distinct rail names shorted onto the same solver
+/// node (even at equal voltage) are refused with `LowerError::ShortedRails` naming both rails and
+/// their `PartId`s rather than emitting parallel ideal voltage sources.
+#[test]
+fn sd10_distinct_rails_shorted_on_one_node_refused_even_at_equal_voltage() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let rail_5v = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-5v",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "",
+        Some("+5V"),
+    );
+    let rail_vcc = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-5v",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "",
+        Some("VCC"),
+    );
+    let r1_p = doc.pins(rail_5v).unwrap()[0];
+    let r2_p = doc.pins(rail_vcc).unwrap()[0];
+    wire_manhattan(&mut doc, r1_p, r2_p);
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+    assert_eq!(
+        err,
+        LowerError::ShortedRails {
+            rail_names: vec!["+5V".to_owned(), "VCC".to_owned()],
+            parts: vec![rail_5v, rail_vcc],
+        }
+    );
+}
+
+/// Pass-1 review fix 2: top-level `.model` / `.subckt` symbol clashes across distinct embedded
+/// decks or against synthesized switch models (`SW_MOD_*`) are refused with
+/// `LowerError::ConflictingSpiceDefinition`, while identical embedded decks deduplicate cleanly
+/// and nested `.model` definitions inside `.subckt` blocks do not clash.
+#[test]
+fn embedded_deck_symbol_clashes_refused_and_identical_decks_deduplicated() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+    let base_diode = catalog.resolve("omnia:diode-signal").unwrap();
+
+    let place_custom_diode =
+        |doc: &mut Doc, source_id: &str, entry: &str, spice: &str, at: Pt, desig: &str| {
+            let mut def = (*base_diode.embedded).clone();
+            def.source_id = source_id.into();
+            def.content_hash = None;
+            def.sim = EmbeddedSimBinding::Model {
+                spice_prefix: 'D',
+                entry: entry.into(),
+                terminals: vec![0, 1],
+                spice: spice.into(),
+                supply: None,
+            };
+            omnia_doc::part_def::validate(&def).unwrap();
+            let sym = def.symbol;
+            let lp = def.local_pins.clone();
+            let lb = def.local_bounds;
+            let ch = doc
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: sym,
+                        at,
+                        orient: Orient::IDENTITY,
+                        designator: desig.into(),
+                        value: "".into(),
+                    },
+                    local_pins: lp,
+                    local_bounds: lb,
+                    def: PlaceDef::Embed(Arc::new(def)),
+                    params: Params::new(),
+                })
+                .unwrap();
+            let [ItemId::Part(id)] = ch.added.as_slice() else {
+                panic!("expected one part");
+            };
+            *id
+        };
+
+    // (a1) Two differing embedded decks declaring the same top-level `.model` name (case-folded).
+    {
+        let mut doc = Doc::new();
+        let d1 = place_custom_diode(
+            &mut doc,
+            "custom:diode-rev1",
+            "D_SHARED",
+            ".model D_SHARED D(IS=1e-9 N=1.5)\n",
+            pt(0, 0),
+            "D1",
+        );
+        let d2 = place_custom_diode(
+            &mut doc,
+            "custom:diode-rev2",
+            "d_shared",
+            ".model d_shared D(IS=2e-9 N=1.8)\n",
+            pt(10, 0),
+            "D2",
+        );
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::ConflictingSpiceDefinition {
+                kind: DeckSymbolKind::Model,
+                name: "d_shared".to_owned(),
+                parts: vec![d1, d2],
+            }
+        );
+    }
+
+    // (a2) Two differing embedded decks declaring the same top-level `.subckt` name are refused,
+    //      while distinct `.subckt`s with identically named nested `.model`s inside them succeed.
+    {
+        let base_mos = catalog.resolve("omnia:mosfet-nmos-enh").unwrap();
+        let place_custom_subckt =
+            |doc: &mut Doc, source_id: &str, entry: &str, spice: &str, at: Pt, desig: &str| {
+                let mut def = (*base_mos.embedded).clone();
+                def.source_id = source_id.into();
+                def.content_hash = None;
+                def.sim = EmbeddedSimBinding::Subckt {
+                    entry: entry.into(),
+                    terminals: vec![0, 1, 2],
+                    spice: spice.into(),
+                    supply: None,
+                };
+                omnia_doc::part_def::validate(&def).unwrap();
+                let sym = def.symbol;
+                let lp = def.local_pins.clone();
+                let lb = def.local_bounds;
+                let ch = doc
+                    .apply(Command::PlacePart {
+                        part: Part {
+                            symbol: sym,
+                            at,
+                            orient: Orient::IDENTITY,
+                            designator: desig.into(),
+                            value: "".into(),
+                        },
+                        local_pins: lp,
+                        local_bounds: lb,
+                        def: PlaceDef::Embed(Arc::new(def)),
+                        params: Params::new(),
+                    })
+                    .unwrap();
+                let [ItemId::Part(id)] = ch.added.as_slice() else {
+                    panic!("expected one part");
+                };
+                *id
+            };
+
+        let mut clash_doc = Doc::new();
+        let m1 = place_custom_subckt(
+            &mut clash_doc,
+            "custom:sub-v1",
+            "SUB_X",
+            ".subckt SUB_X d g s\nR1 d s 100\n.ends SUB_X\n",
+            pt(0, 0),
+            "M1",
+        );
+        let m2 = place_custom_subckt(
+            &mut clash_doc,
+            "custom:sub-v2",
+            "sub_x",
+            ".subckt sub_x d g s\nR1 d s 200\n.ends sub_x\n",
+            pt(12, 0),
+            "M2",
+        );
+        let c = Circuit::build(&clash_doc, &symbols);
+        let b = c.bindings(&clash_doc).unwrap();
+        assert_eq!(
+            CircuitIr::lower(&clash_doc, &b, &Analysis::Op, &[]).unwrap_err(),
+            LowerError::ConflictingSpiceDefinition {
+                kind: DeckSymbolKind::Subckt,
+                name: "sub_x".to_owned(),
+                parts: vec![m1, m2],
+            }
+        );
+
+        // Nested `.model LOCAL_D` inside two distinct top-level `.subckt` blocks must NOT clash.
+        let mut nested_doc = Doc::new();
+        place_custom_subckt(
+            &mut nested_doc,
+            "custom:sub-a",
+            "SUB_A",
+            ".subckt SUB_A d g s\n.model LOCAL_D D(IS=1e-12)\nD1 d s LOCAL_D\n.ends SUB_A\n",
+            pt(0, 0),
+            "M1",
+        );
+        place_custom_subckt(
+            &mut nested_doc,
+            "custom:sub-b",
+            "SUB_B",
+            ".subckt SUB_B d g s\n.model LOCAL_D D(IS=2e-12)\nD1 d s LOCAL_D\n.ends SUB_B\n",
+            pt(12, 0),
+            "M2",
+        );
+        let c_n = Circuit::build(&nested_doc, &symbols);
+        let b_n = c_n.bindings(&nested_doc).unwrap();
+        let (ir_n, _) = CircuitIr::lower(&nested_doc, &b_n, &Analysis::Op, &[]).unwrap();
+        assert_eq!(ir_n.decks().len(), 2);
+    }
+
+    // (b) Identical embedded decks deduplicate cleanly into one deck.
+    {
+        let mut doc = Doc::new();
+        let deck = ".model D_IDENTICAL D(IS=1e-9 N=1.5)\n";
+        place_custom_diode(
+            &mut doc,
+            "custom:diode-a",
+            "D_IDENTICAL",
+            deck,
+            pt(0, 0),
+            "D1",
+        );
+        place_custom_diode(
+            &mut doc,
+            "custom:diode-b",
+            "D_IDENTICAL",
+            deck,
+            pt(10, 0),
+            "D2",
+        );
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+        assert_eq!(ir.decks().len(), 1);
+    }
+
+    // (c) Embedded `.model SW_MOD_1` colliding with a synthesized switch model name is refused.
+    {
+        let mut doc = Doc::new();
+        let d1 = place_custom_diode(
+            &mut doc,
+            "custom:diode-sw-clash",
+            "SW_MOD_1",
+            ".model SW_MOD_1 D(IS=1e-12)\n",
+            pt(0, 0),
+            "D1",
+        );
+
+        let vcvs_def = catalog.resolve("omnia:vcvs").unwrap();
+        let mut sw_def = (*vcvs_def.embedded).clone();
+        sw_def.source_id = "custom:switch-clash".into();
+        sw_def.content_hash = None;
+        sw_def.primary_param = None;
+        sw_def.params.clear();
+        sw_def.sim = EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Switch,
+            terminals: vec![0, 1, 2, 3],
+        };
+        omnia_doc::part_def::validate(&sw_def).unwrap();
+        let sym = sw_def.symbol;
+        let lp = sw_def.local_pins.clone();
+        let lb = sw_def.local_bounds;
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: pt(16, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "S1".into(),
+                    value: "".into(),
+                },
+                local_pins: lp,
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(sw_def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(s1)] = ch.added.as_slice() else {
+            panic!("expected one switch part");
+        };
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::ConflictingSpiceDefinition {
+                kind: DeckSymbolKind::Model,
+                name: "SW_MOD_1".to_owned(),
+                parts: vec![d1, *s1],
+            }
+        );
+    }
+}
+
+/// Pass-1 review fix 3: invalid `SolverOptions` return typed `EmitError` instead of silently
+/// substituting defaults, and `emit_netlist_with` refuses a DC analysis from a different circuit.
+#[test]
+fn emit_netlist_validates_solver_options_and_analysis_source() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let v1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let (ir_dc, _) = CircuitIr::lower(
+        &doc,
+        &bindings,
+        &Analysis::Dc {
+            source: v1,
+            start: 0.0,
+            stop: 5.0,
+            step: 1.0,
+        },
+        &[],
+    )
+    .unwrap();
+
+    for (bad_opt, expected_field) in [
+        (
+            SolverOptions {
+                reltol: f64::NAN,
+                ..SolverOptions::INTERACTIVE
+            },
+            "reltol",
+        ),
+        (
+            SolverOptions {
+                reltol: 0.0,
+                ..SolverOptions::INTERACTIVE
+            },
+            "reltol",
+        ),
+        (
+            SolverOptions {
+                abstol: -1e-12,
+                ..SolverOptions::INTERACTIVE
+            },
+            "abstol",
+        ),
+        (
+            SolverOptions {
+                vntol: f64::INFINITY,
+                ..SolverOptions::INTERACTIVE
+            },
+            "vntol",
+        ),
+        (
+            SolverOptions {
+                itl1: 0,
+                ..SolverOptions::INTERACTIVE
+            },
+            "itl1",
+        ),
+        (
+            SolverOptions {
+                temp_c: -300.0,
+                ..SolverOptions::INTERACTIVE
+            },
+            "temp_c",
+        ),
+    ] {
+        assert!(
+            matches!(
+                ir_dc.emit_netlist_with_options(&bad_opt),
+                Err(EmitError::InvalidSolverOption { option, .. }) if option == expected_field
+            ),
+            "expected InvalidSolverOption({expected_field}) for {bad_opt:?}"
+        );
+    }
+
+    // Passing a DC analysis lowered for `ir_dc` into a different circuit without `V1` is refused.
+    let empty = Doc::new();
+    let c_empty = Circuit::build(&empty, &symbols);
+    let b_empty = c_empty.bindings(&empty).unwrap();
+    let (ir_empty, _) = CircuitIr::lower(&empty, &b_empty, &Analysis::Op, &[]).unwrap();
+    assert_eq!(
+        emit_netlist_with(&ir_empty, ir_dc.analysis(), &SolverOptions::INTERACTIVE),
+        Err(EmitError::AnalysisSourceMismatch {
+            source_name: "V1".to_owned(),
+        })
+    );
 }

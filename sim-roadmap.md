@@ -563,4 +563,24 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `cargo deny check`, wiki unittests, and `git diff --check` locally on
                        Windows; CI repeats full workspace tests. Rule-1 scan clean; no external
                        crate added; no budgets measured.
+2026-11-29 S1.2 done (review fixes) — Addressed all pass-1 independent review findings on
+                       `acbd4e4`: (1) refused supply rails shorted to reference ground
+                       (`LowerError::RailShortedToGround`) and distinct rail names shorted onto
+                       one solver node even at equal voltage (`LowerError::ShortedRails`) with
+                       deterministic `PartId` attribution (`SD10`/`ERC004`); (2) extracted
+                       top-level `.model` and `.subckt` symbols (ignoring `*` comments and
+                       nested `.subckt`-local definitions) and refused ASCII case-insensitive
+                       clashes across distinct embedded decks or against synthesized `SW_MOD_*`
+                       switch models (`LowerError::ConflictingSpiceDefinition`, while identical
+                       embedded decks still deduplicate cleanly); (3) sealed `LoweredAnalysis`
+                       behind a private constructor with `FiniteF64` fields (`LoweredAnalysisKind`
+                       read-only view + `compile_fail` doctest) and validated `SolverOptions`
+                       (`SolverOptions::validate` -> `EmitError`, rejecting non-finite/non-positive
+                       tolerances, `itl1 == 0`, `temp_c <= -273.15`, and cross-circuit DC source
+                       mismatches instead of silently falling back to `INTERACTIVE`); documented
+                       that `Instrument`/`Probe` `SQ5` 10 MOhm input-impedance lowering joins in
+                       `S3.2` when those symbols exist. Added regression unit tests for every
+                       finding and re-ran `cargo fmt --all --check`, workspace clippy,
+                       `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
+                       unittests, and `git diff --check` locally on Windows.
 ```
