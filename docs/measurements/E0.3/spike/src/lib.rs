@@ -292,6 +292,7 @@ pub fn write_verified_cache(
 }
 
 struct VerifiedEntry {
+    #[cfg(windows)]
     path: PathBuf,
     lock_file: File,
     bytes: Vec<u8>,
@@ -419,6 +420,7 @@ fn read_and_authenticate_entry(
     }
 
     Ok(VerifiedEntry {
+        #[cfg(windows)]
         path,
         lock_file,
         bytes,
@@ -486,7 +488,7 @@ fn create_sealed_memfd(bytes: &[u8]) -> std::result::Result<LockedVerifiedCwasm,
     const F_SEAL_WRITE: i32 = 0x0008;
 
     unsafe extern "C" {
-        fn memfd_create(name: *const i8, flags: u32) -> i32;
+        fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
 
