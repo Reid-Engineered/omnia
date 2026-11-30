@@ -190,6 +190,9 @@ def summarize(framed_runs, soak_runs, idle_runs):
                 "key_ipc_rtt_p99_median_ms": median(
                     i["key_ipc_rtt_ms"]["p99"] for i in inputs if i["key_ipc_rtt_ms"]
                 ),
+                "combined_input_to_present_p50_median_ms": median(
+                    i["combined_to_present_ms"]["p50"] for i in inputs if i["combined_to_present_ms"]
+                ),
                 "combined_input_to_present_p99_median_ms": median(
                     i["combined_to_present_ms"]["p99"] for i in inputs if i["combined_to_present_ms"]
                 ),
