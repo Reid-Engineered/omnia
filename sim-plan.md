@@ -240,7 +240,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   (parts `PD11` `opamp-generic`).
 - **Unmodelled parts:** a definition with binding `None` (every migrated v2 part and every
   `PlaceDef::Unmodelled` placement, parts `PD8`) is not lowered. A `Component`-class part of
-  that kind with a connected pin is `ERC009` ("no simulation model", `SD8`). `Instrument` and
+  that kind with a connected pin, or a `PowerRail`-class part of that kind whether or not it is
+  connected, is `ERC009` ("no simulation model", `SD8`). `Instrument` and
   `Probe` parts are lowered by class (`SD10`); ground and supply rails are lowered from their
   `ground` and `rail` primitive bindings (parts `PK6`).
 - **Default binding at placement (`XD3`).** `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`)
@@ -338,7 +339,7 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `DeviceIdx -> PartId`, so every ERC error, convergence failure, and waveform channel highlights
   the exact schematic nets or part.
 
-### SD8 Electrical Rules Check (ERC) ruleset. DECIDED (HS1, 2026-11-23; amended per XD2, XD6, XD9)
+### SD8 Electrical Rules Check (ERC) ruleset. DECIDED (HS1, 2026-11-23; amended per XD2, XD6, XD9; `ERC009` widened with owner sign-off, 2026-11-30)
 
 - Severity levels: **`Error`** (blocks simulation start), **`Warning`** (allows run, shown in
   status bar & Diagnostics), **`Info`**. This Error/Warning policy is the Run gate; context
@@ -364,9 +365,13 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 | `ERC006` | Warning | Floating pin or single-pin net; pins whose role is `no_connect` (parts `PD5`) are exempt. | `pin.unconnected`, `net.single_pin` |
 | `ERC007` | retired | Was "bare `M` on a resistor". Retired by `XD2`: `M` is mega in every user-facing value, so the ambiguity no longer exists. | none |
 | `ERC008` | Error, or Warning when the implicit supply is used | Model-required supply check using `SupplyDecl` (`SD3`). Read roles from the embedded definition and net membership from `C1.9`. Emit Error for one connected supply pin, or neither connected without an `implicit` pair. Emit Warning when neither is connected and the `implicit` pair is used. Both connected passes. | none (context `power.undriven` stays off per `CQ2`) |
-| `ERC009` | Error | No simulation model: a `Component`-class part with a connected pin whose definition's binding is `None` (every migrated v2 part, every `PlaceDef::Unmodelled` placement), naming the part with the hint to replace it with a library part. | none (simulation only) |
+| `ERC009` | Error | No simulation model: a `Component`-class part with a connected pin whose definition's binding is `None` (every migrated v2 part, every `PlaceDef::Unmodelled` placement), or a `PowerRail`-class part whose binding is `None`, connected or not, naming the part with the hint to replace it with a library part. The same code covers a definition lowering cannot read: a symbol outside the library, a part without its embedded definition, or a primitive binding whose terminal count differs from its arity (`PK6`). ERC raises it wherever `CircuitIr::lower` would refuse the part, so a sheet that passes the Run gate lowers. | none (simulation only) |
 | `ERC010` | Error | Conflicting rail voltage: two or more `rail` parts with the same rail name (`SD10`) resolve to different `dc` values. Reported before lowering, naming every part in the group. | none (simulation only) |
 
+- Diagnostics sort by severity, code and geometry (the part's or pin's position), then by
+  pin, probe name, requested net and message, then by item id (`SINV2`). The content
+  tie-breaks keep the order independent of input order for diagnostics that share a position,
+  such as several headless probe `ERC005`s.
 - The same crosswalk is recorded in context plan section 9.4; where the two texts differ, the
   context plan defines case folding and blank designators and this plan defines ERC severities
   and predicates.

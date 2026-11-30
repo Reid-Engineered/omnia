@@ -157,16 +157,16 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: add the symbol class (`SymbolClass`: `Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), a per-symbol type kept separate from parts `PD5` per-pin roles (`XD5`); compile the v1 analog symbols that parts `P1.4` did not add from `vendor/electronic-symbols/` (inductor, remaining independent DC/AC/pulse sources, VCVS/VCCS dependent sources, NPN & PNP BJT, NMOS & PMOS MOSFET, supply rail tags), appending them so every existing `SymbolId` stays unchanged; contribute their part definitions to the shared `library/` under generic ids and `PK11` licences (`XD3`, no second deck tree): BJT and MOSFET `.model`s, inductor and source primitives, op-amp macromodels built only from `R`/`C`/`E`/`G`/`D` and using parts `PD5`'s `SupplyDecl` (`SD3`), and `rail` definitions (`dc` parameter, no `primary_param`, class `PowerRail`, `SD10`).
 - Done when: every existing `SymbolId` is unchanged and all 12 goldens match with 0 differing pixels; every compiled symbol has a class; placing a generic op-amp with `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`) embeds its `[symbol] default = true` definition with the `SQ8` binding, and reading its `SupplyDecl` verifies the ordered `+15 V`/`−15 V` fallback (`XD3`); `INV12` and `cargo xtask parts --check` pass.
 
-### S1.2 `omnia-sim` core: bindings, `CircuitIr`, netlist emitter · todo
+### S1.2 `omnia-sim` core: bindings, `CircuitIr`, netlist emitter · done
 - Lane: sim-core · Depends: S1.1, context C1.9 (`Circuit::bindings`: state-matched pin-to-net bindings and declared ground evidence, `XD4`) · Read: `context-plan.md` CK1, CK4, CD18, CINV14, CTC-bind-01, section 12 (`Bindings`); `sim-plan.md` SK1, SK2, SK3, SK10, SK12, SD3, SD7, SD10, SQ8, SINV1, SINV2, SINV6, SINV12, XD1–XD5; `parts-plan.md` PK4, PK6, PK12, PD3, PD5, PD6
-- Owns: `crates/omnia-sim/Cargo.toml`, `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}` (lowering only; library definitions are S1.1's); declares `Analysis` and `ProbeSpec`, which `lower` takes
+- Owns: `crates/omnia-sim/Cargo.toml`, `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}` (lowering only; library definitions are S1.1's), `crates/omnia-sim/tests/`, `xtask/src/main.rs` (`INV12` GPUI-free crate list); declares `Analysis` and `ProbeSpec`, which `lower` takes
 - Do: create GPUI-free `omnia-sim` (no `omnia-parts` runtime dependency); read embedded definitions and typed parameters through `Doc::part_def` / `Doc::resolved_param` (no value parser: values are `PK4` `FiniteF64`s) and choose the model only from the embedded binding (`Primitive`, `Model`, `Subckt`, `model` enum), never from `Part::value` (`XD3`); implement insertion-order-independent `CircuitIr::lower(doc, bindings, analysis, probes)` (`SD7`) that checks and retains the `(lineage, revision)` pair, collapses ground nets, joins rails by rail name (`SD10`), expands parts (potentiometer split, VCVS/VCCS) in embedded terminal order, diagnoses non-positive explicit `PULSE` periods (`period <= 0`) in previously embedded source definitions before emitting decks, reads `SupplyDecl` to apply the `SD3` supply contract, and builds the many-to-many `SourceMap`; emit deterministic SPICE netlists for `OP`/`DC`/`AC`/`TRAN` with plain numbers only.
 - Done when: property tests prove `SINV2` (any arena insertion order gives identical numbering & netlist text), `SINV6` (emitter writes plain numbers that round-trip bit for bit; `10M` reaches the netlist as `1e7`), `SINV12` (complete many-to-many source map), and `SINV1` (no GPUI in dep tree); lowering records the verified pair and refuses a mismatch in either lineage or revision (`CD18`). Test a stale revision in one lineage and two forks with different edits at the same revision, passing the first fork's valid bindings to `lower` with the second fork's document and asserting stale refusal. Compile-time checks establish that solver `NodeId` has no conversion in either direction with context `CircuitKey` or MCP `NetKey` (`CK1`, `XD4`). Unit tests cover both supplies connected, implicit fallback, one supply connected, and neither connected without a fallback.
 
-### S1.3 Deterministic ERC engine · todo
+### S1.3 Deterministic ERC engine · done
 - Lane: sim-core · Depends: S1.2 · Read: `sim-plan.md` SD3 (supply contract), SD8, SD10, SB1, SK9, SK10, SQ3, SQ8, SINV2, SINV3, STC-erc-01, STC-erc-03, XD6; `context-plan.md` CD18; `context-plan.md` CK4 and section 9.4 (case folding, blank designators, ERC crosswalk)
 - Owns: `crates/omnia-sim/src/erc.rs`
-- Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, and item id. The Error/Warning policy is the Run gate.
+- Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, content tie-breaks (pin, probe, requested net, message), and item id (`SD8`). The Error/Warning policy is the Run gate.
 - Done when: `STC-erc-01` passes for `ERC001`–`ERC004`, `ERC006`, `ERC008` (both severities and the partial-supply Error), `ERC009` and `ERC010`, and `STC-erc-03` (headless-probe `ERC005`); an empty sheet raises nothing; a same-revision divergent-fork `bindings` is refused. Assert that the v3 fixture with `resistance = 0` is refused at load (`PD8`, `PD10`); test any defensive typed `ERC003` check with an internal fixture. `SINV2` determinism and `SINV3` immutability property tests pass.
 
 ### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · todo
@@ -535,4 +535,141 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        Re-ran `cargo xtask parts --check`, `cargo fmt --all --check`, workspace
                        and `omnia-bench` clippy, `cargo test -p omnia-parts -p omnia-symbols -p xtask`,
                        `cargo deny check`, and Rule-1 scan locally.
+2026-11-29 S1.2 done — Created GPUI-free crate `omnia-sim` (`crates/omnia-sim/Cargo.toml`,
+                       `crates/omnia-sim/src/{lib.rs,binding.rs,ir.rs,netlist.rs}`,
+                       `crates/omnia-sim/tests/{lowering.rs,properties.rs}`) with zero GPUI,
+                       async, `omnia-app`, `omnia-agent`, or runtime `omnia-parts` dependency
+                       (`SINV1`, `XD8`; added `omnia-sim` to `xtask/src/main.rs` `INV12` check).
+                       Declared `Analysis` (`OP`/`DC`/`AC`/`TRAN`), `AcSweep`, `ProbeSpec`,
+                       `ProbeTarget`, `SolverOptions` (`SK2`/`SK3`), `StaleBindings` (`CD18`),
+                       and `SK12` circuit limits. Implemented typed embedded-definition lowering
+                       via `Doc::part_def`/`Doc::part_def_id`/`Doc::part_params`/
+                       `Doc::resolved_param` (`XD3`, `PD5`, `PK12`), shared `SupplyStatus` /
+                       `classify_supply_status` for the `SD3`/`SQ8` supply contract (all 4 cases),
+                       defensive `PULSE` `period <= 0` diagnosis before deck emission, insertion-
+                       order-independent `CircuitIr::lower(doc, bindings, analysis, probes)`
+                       (`SD7`, `CD18` lineage+revision check, `SK10`/`CK4`/`SQ3` ground collapsing
+                       to `NodeId(0)`, `SD10` ASCII-case-folded rail joining and `ERC010` conflict
+                       refusal, potentiometer split, dependent sources `E`/`G`/`F`/`H`, switch `S`,
+                       deduplicated `.model`/`.subckt` decks, complete many-to-many `SourceMap`
+                       `SINV12`), and plain-number deterministic SPICE emitter (`netlist.rs`,
+                       `SK1`, `SINV6`: `10M` -> `1e7`, bit-for-bit `f64` round-trip). Verified
+                       `SINV1`, `SINV2` and `SINV6` property tests, `SINV12`, `CD18` stale
+                       revision and same-revision divergent-fork refusal, 10 `compile_fail`
+                       doctests proving `NodeId` has no conversion with `CircuitKey`/`NetId`/
+                       foreign key types (`CK1`, `XD4`), all 4 `SupplyDecl` cases, `cargo fmt
+                       --all --check`, workspace and `omnia-bench` (`scene-counts,readback`)
+                       clippy, `cargo test -p omnia-sim -j 2`, `cargo test -p xtask -j 2`,
+                       `cargo deny check`, wiki unittests, and `git diff --check` locally on
+                       Windows; CI repeats full workspace tests. Rule-1 scan clean; no external
+                       crate added; no budgets measured.
+2026-11-29 S1.2 done (review fixes) — Addressed all pass-1 independent review findings on
+                       `acbd4e4`: (1) refused supply rails shorted to reference ground
+                       (`LowerError::RailShortedToGround`) and distinct rail names shorted onto
+                       one solver node even at equal voltage (`LowerError::ShortedRails`) with
+                       deterministic `PartId` attribution (`SD10`/`ERC004`); (2) extracted
+                       top-level `.model` and `.subckt` symbols (ignoring `*` comments and
+                       nested `.subckt`-local definitions) and refused ASCII case-insensitive
+                       clashes across distinct embedded decks or against synthesized `SW_MOD_*`
+                       switch models (`LowerError::ConflictingSpiceDefinition`, while identical
+                       embedded decks still deduplicate cleanly); (3) sealed `LoweredAnalysis`
+                       behind a private constructor with `FiniteF64` fields (`LoweredAnalysisKind`
+                       read-only view + `compile_fail` doctest) and validated `SolverOptions`
+                       (`SolverOptions::validate` -> `EmitError`, rejecting non-finite/non-positive
+                       tolerances, `itl1 == 0`, `temp_c <= -273.15`, and cross-circuit DC source
+                       mismatches instead of silently falling back to `INTERACTIVE`); documented
+                       that `Instrument`/`Probe` `SQ5` 10 MOhm input-impedance lowering joins in
+                       `S3.2` when those symbols exist. Added regression unit tests for every
+                       finding and re-ran `cargo fmt --all --check`, workspace clippy,
+                       `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
+                       unittests, and `git diff --check` locally on Windows.
+2026-11-29 S1.2 done (pass-2 review fixes) — Addressed pass-2 independent review finding `B1`
+                       and nit `N1` on `dc668db`, and merged `origin/main` (`a82bdce`, preserving
+                       both `omnia-plugin` and `omnia-sim` in `Cargo.lock`): (1) `B1` — extended
+                       embedded SPICE deck screening in `crates/omnia-sim/src/ir.rs`
+                       (`LowerError::DisallowedDeckCard` with deterministic `PartId` attribution)
+                       to permit only `.model` and `.subckt ... .ends` at top level (refusing
+                       top-level stray devices, `.param`, `.end`, `.options`, `.temp`, analysis
+                       cards, etc.) and to refuse global-effect directives (`.end`,
+                       `.opt`/`.option`/`.options`, `.temp`, analysis/output/control cards,
+                       `.ic`, `.nodeset`, `.global`, `.include`/`.inc`/`.lib`) at any nesting
+                       depth including inside `.subckt ... .ends`; (2) `N1` — bound
+                       `LoweredAnalysis` to its originating `(DocLineage, revision)` and verified
+                       lineage, revision, device kind, origin, and `spice_name` in
+                       `emit_netlist_with` (`EmitError::AnalysisSourceMismatch`). Added
+                       regression tests for all disallowed deck cards, cross-circuit `V1` DC
+                       mismatch, and all built-in `library/` model/subckt definitions; re-ran
+                       `cargo fmt --all --check`, workspace and `omnia-bench` clippy,
+                       `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
+                       unittests, and `git diff --check` locally on Windows.
+2026-11-29 S1.2 done (pass-3 review fixes) — Addressed pass-3 independent review finding `B1-a`
+                       on `9442c13`: replaced the exact-word directive deny-list in
+                       `crates/omnia-sim/src/ir.rs` with an explicit subcircuit dot-directive
+                       allow-list (`.model`, `.subckt`, `.ends`, `.param`, `.func`) and SPICE
+                       head-token splitting on ASCII whitespace, vertical tab (`\x0b`), `(`, `,`,
+                       and `=`, closing vertical-tab and engine prefix-match bypasses (`.temp\v150`,
+                       `.tempX`, `.measX`, `.save`, `.print`, `.pss`, etc.) while keeping local
+                       `.param`/`.func` inside `.subckt ... .ends` permitted; added regression
+                       tests in `crates/omnia-sim/tests/lowering.rs` and re-ran fmt, clippy,
+                       `omnia-sim` + `xtask` tests, `cargo deny check`, wiki tests, and
+                       `git diff --check`.
+2026-11-29 S1.2 done (pass-4 review fixes) — Addressed pass-4 independent review finding `B1-b`
+                       and nit `N1` on `5ca4ebb`: trimmed and split `.model`/`.subckt` names with
+                       `is_spice_head_delim`, refused empty `.model`/`.subckt` names and
+                       delimiter-leading lines (e.g. `(stray)`) fail-closed as
+                       `DisallowedDeckCard`, added `.model(X`, `.model,X`, `.subckt,X` clash
+                       regressions in `crates/omnia-sim/tests/lowering.rs`, and re-verified fmt,
+                       clippy, `omnia-sim` + `xtask` tests, `cargo deny check`, wiki tests, and
+                       `git diff --check`.
+2026-11-29 S1.3 done — Implemented deterministic ERC engine in `crates/omnia-sim/src/erc.rs`
+                       (re-exported from `crates/omnia-sim/src/lib.rs`): `run_erc(doc, bindings)`
+                       and `validate_probes(doc, bindings, probes)` returning
+                       `Result<Vec<ErcDiagnostic>, StaleBindings>` with upfront `(lineage, revision)`
+                       verification (`CD18`), `ErcSeverity`, `ErcCode` (structurally omitting
+                       retired `ERC007`, `XD2`), and `blocks_run` (`SD8` Run gate). Implemented
+                       `ERC001` (missing declared ground with non-`Ground`-part condition and
+                       `ground.name_only` `GND`/`AGND`/`DGND`/`PGND`/`VSS` hint, `SK10`/`SQ3`/`CK4`),
+                       `ERC002` (context §9.4 ASCII case-folding duplicates with blank designators
+                       excluded), `ERC003` (defensive `PD6`/`PD10` typed parameter & sim-bound
+                       validation plus legacy unmodelled `PK4` value parse check), `ERC004`
+                       (deterministic spanning-forest cycle & self-loop detection over ideal
+                       voltage sources and supply rails), `ERC005` headless probe validation in
+                       `validate_probes` (`STC-erc-03`, reporting probe name and requested net with
+                       no `PartId`), `ERC006` (floating pin / single-pin net Warning with
+                       `PinRole::NoConnect` exempt, `PD5`), `ERC008` (shared `classify_supply_status`
+                       `SD3`/`SQ8` Error/Warning split), `ERC009` (connected unmodelled `Component`
+                       Error with replacement hint), and `ERC010` (conflicting rail voltage Error
+                       naming every rail part in the group, `SD10`), sorted deterministically by
+                       severity, code, geometry, content tie-breaks, and item id (`SINV2`). Verified
+                       `STC-erc-01` (including v3 `Doc::load` refusal of `resistance = 0` and
+                       defensive internal typed `ERC003` fixtures), `STC-erc-03`, `CD18` stale
+                       revision & same-revision divergent-fork refusal, `SINV2` insertion-order
+                       determinism and `SINV3` immutability property tests, `cargo fmt --all --check`,
+                       `cargo clippy -p omnia-sim --all-targets -- -D warnings`, and full
+                       `cargo test -p omnia-sim` (15 unit + 18 lowering + 3 property + 11 doctests,
+                       including `SINV1`) locally on Linux; full workspace clippy/tests and
+                       `cargo deny check` left to CI. Rule-1 scan clean; no dependency added;
+                       no budgets measured.
+2026-11-30 S1.3 done — Review fixes (PR #180): `run_erc` now raises an Error wherever
+                       `CircuitIr::lower` would refuse the part: `ERC009` for a `PowerRail`-class
+                       part with binding `None` (connected or not), a symbol outside the library,
+                       a part without its embedded definition, and a primitive whose terminal count
+                       differs from its arity; `ERC003` for controlled sources missing `gain`
+                       (VCVS, CCCS), `gm`/`gain` (VCCS) or `rm`/`transresistance`/`gain` (CCVS).
+                       `ERC003`'s defensive predicate keeps the `PK7` string cap. `ERC008` and
+                       source-branch `ERC004` messages name the symbol for blank parts. `SD8` records
+                       the widened `ERC009` predicate and the sort order. Follow-up for the
+                       `omnia-doc` owner: expose `part_def::check_value` so `ERC003` calls the
+                       `PD6` predicate instead of mirroring it (`XD6`). Not changed: `ERC006` still
+                       warns on an op-amp's open supply pins under the implicit supply, since it
+                       shares the context `pin.unconnected` predicate (`XD6`); left for the owner.
+                       Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
+                       warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
+2026-11-30 S1.3 done — Self-check fixes (PR #180): the owner signed off on the widened
+                       `ERC009` predicate (recorded in the `SD8` heading); the `SD3` unmodelled-parts
+                       bullet and the context plan section 9.4 `ERC003` crosswalk row now name
+                       `PowerRail` parts; added a test for the VCCS (`gm`, `gain`) and CCVS (`rm`,
+                       `transresistance`, `gain`) fallback chains and non-real required parameters.
+                       Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
+                       warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
 ```

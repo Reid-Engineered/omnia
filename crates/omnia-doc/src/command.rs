@@ -2,12 +2,13 @@
 
 use std::{fmt, sync::Arc};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
     DefError, Doc, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError, Isometry,
-    ItemId, Label, LabelId, Orient, ParamKind, ParamValue, Params, Part, PartDefId, PartId, Pt,
-    Rect, StoreError, Wire, WireId,
+    ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part, PartDefId,
+    PartId, Pt, Rect, StoreError, Wire, WireId,
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
     prefs::FollowPolicy,
@@ -186,11 +187,14 @@ impl From<GeomError> for CommandError {
 /// What one `apply`, `undo` or `redo` changed.
 ///
 /// `added` and `removed` are membership deltas only. An item that keeps its id while its
-/// geometry changes is in neither list: a moved or reoriented item, the surviving wire of a
-/// merge (lowest id) and the first piece of a split wire (D2). `dirty` always covers the old
-/// and new bounds of every such item, and `revision` always advances on a real change, so
-/// consumers repaint and invalidate per-item caches from `dirty`/`revision`, not from the id
-/// lists. An empty pair of lists does not mean "nothing changed"; `dirty: None` does.
+/// geometry or text changes is in neither list: a moved or reoriented item, the surviving wire
+/// of a merge (lowest id) and the first piece of a split wire (D2). Among items that retain
+/// their ids, `modified` lists parts whose `def` or `params` changed (PD8), `edited_parts`
+/// lists parts whose designator, value, position or orientation changed, `modified_wires` lists
+/// wires whose endpoints changed, and `modified_labels` lists labels whose position or text
+/// changed (CD2, CINV12). `dirty` always covers the old and new bounds of every changed item,
+/// and `revision` always advances on a real change. An empty set of lists does not mean
+/// "nothing changed"; `dirty: None` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub revision: u64,
@@ -199,11 +203,34 @@ pub struct Change {
     /// Added and removed IDs are unordered sets, independent of command input order.
     pub added: Vec<ItemId>,
     pub removed: Vec<ItemId>,
-    /// XD7/PD8: parts whose `params` or `def` changed (`SetParam`, primary-synced `SetText`,
-    /// every instance of an `UpdatePartDef`), even when geometry and text did not.
+    /// XD7/PD8: surviving parts whose `params` or `def` changed (`SetParam`, primary-synced
+    /// `SetText`, every instance of an `UpdatePartDef`), even when geometry and text did not.
     /// Deterministic ascending `PartId` order, deduplicated; reported on apply, undo and redo.
     pub modified: Vec<PartId>,
+    /// CD2/C1.1: surviving parts whose designator, value, position or orientation changed.
+    /// Deterministic ascending `PartId` order, deduplicated; reported on apply, undo and redo.
+    pub edited_parts: Vec<PartId>,
+    /// CD2/C1.1: surviving wires whose endpoints changed.
+    /// Deterministic ascending `WireId` order, deduplicated; reported on apply, undo and redo.
+    pub modified_wires: Vec<WireId>,
+    /// CD2/C1.1: surviving labels whose position or text changed.
+    /// Deterministic ascending `LabelId` order, deduplicated; reported on apply, undo and redo.
+    pub modified_labels: Vec<LabelId>,
+    /// D2/CD2: `true` whenever connectivity was touched. Satisfies `!net_delta.is_empty() => nets_changed`.
     pub nets_changed: bool,
+    /// CD2/CINV12/C1.1: transaction-level logical connectivity delta.
+    pub net_delta: NetDelta,
+}
+
+struct PartBefore {
+    id: PartId,
+    at: Pt,
+    orient: Orient,
+    designator: Arc<str>,
+    value: Arc<str>,
+    def: PartDefId,
+    /// Captured lazily only when a part's `params` may change or the part is removed.
+    params: Option<Params>,
 }
 
 #[derive(Default)]
@@ -211,7 +238,13 @@ pub(crate) struct ChangeAcc {
     pub(crate) dirty: Option<Rect>,
     pub(crate) added: Vec<ItemId>,
     pub(crate) removed: Vec<ItemId>,
-    pub(crate) modified: Vec<PartId>,
+    added_set: Option<FxHashSet<ItemId>>,
+    part_before: SmallVec<[PartBefore; 4]>,
+    part_before_idx: Option<FxHashMap<PartId, usize>>,
+    wire_before: SmallVec<[(WireId, Wire); 8]>,
+    wire_before_idx: Option<FxHashMap<WireId, usize>>,
+    label_before: SmallVec<[(LabelId, Pt, Arc<str>); 4]>,
+    label_before_idx: Option<FxHashMap<LabelId, usize>>,
     pub(crate) nets_changed: bool,
 }
 
@@ -223,36 +256,221 @@ impl ChangeAcc {
         });
     }
 
+    #[inline]
+    fn is_added(&self, item: ItemId) -> bool {
+        if self.added.is_empty() {
+            return false;
+        }
+        if let Some(set) = &self.added_set {
+            set.contains(&item)
+        } else {
+            self.added.contains(&item)
+        }
+    }
+
     pub(crate) fn record_added(&mut self, id: ItemId) {
         if let Some(pos) = self.removed.iter().position(|&existing| existing == id) {
             self.removed.swap_remove(pos);
         } else {
             self.added.push(id);
+            if let Some(set) = &mut self.added_set {
+                set.insert(id);
+            } else if self.added.len() >= 16 {
+                let set: FxHashSet<ItemId> = self.added.iter().copied().collect();
+                self.added_set = Some(set);
+            }
         }
     }
 
     pub(crate) fn record_removed(&mut self, id: ItemId) {
-        if let Some(pos) = self.added.iter().position(|&existing| existing == id) {
-            self.added.swap_remove(pos);
+        if self.is_added(id) {
+            if let Some(pos) = self.added.iter().position(|&existing| existing == id) {
+                self.added.swap_remove(pos);
+            }
+            if let Some(set) = &mut self.added_set {
+                set.remove(&id);
+            }
         } else {
             self.removed.push(id);
         }
     }
 
-    pub(crate) fn record_modified(&mut self, id: PartId) {
-        self.modified.push(id);
+    /// Captures a pre-existing part's state before its first mutation or removal in this
+    /// transaction. Skips parts newly added in the same transaction.
+    pub(crate) fn snapshot_part_before(&mut self, doc: &Doc, id: PartId, capture_params: bool) {
+        if self.is_added(ItemId::Part(id)) {
+            return;
+        }
+        let Some(stored) = doc.parts.get(id.0) else {
+            return;
+        };
+        let existing_idx = if let Some(map) = &self.part_before_idx {
+            map.get(&id).copied()
+        } else {
+            self.part_before.iter().position(|entry| entry.id == id)
+        };
+        if let Some(idx) = existing_idx {
+            if capture_params && self.part_before[idx].params.is_none() {
+                self.part_before[idx].params = Some(stored.params.clone());
+            }
+            return;
+        }
+        let idx = self.part_before.len();
+        self.part_before.push(PartBefore {
+            id,
+            at: stored.part.at,
+            orient: stored.part.orient,
+            designator: Arc::clone(&stored.part.designator),
+            value: Arc::clone(&stored.part.value),
+            def: stored.def,
+            params: capture_params.then(|| stored.params.clone()),
+        });
+        if let Some(map) = &mut self.part_before_idx {
+            map.insert(id, idx);
+        } else if self.part_before.len() >= 16 {
+            let mut map = FxHashMap::default();
+            map.reserve(self.part_before.len() * 2);
+            for (i, entry) in self.part_before.iter().enumerate() {
+                map.insert(entry.id, i);
+            }
+            self.part_before_idx = Some(map);
+        }
     }
 
-    pub(crate) fn into_change(mut self, revision: u64) -> Change {
-        self.modified.sort_unstable_by_key(|id| id.0);
-        self.modified.dedup();
+    /// Captures a pre-existing wire's endpoints before its first mutation or removal in this
+    /// transaction. Skips wires newly added in the same transaction.
+    pub(crate) fn snapshot_wire_before(&mut self, id: WireId, wire: Wire) {
+        if self.is_added(ItemId::Wire(id)) {
+            return;
+        }
+        let already = if let Some(map) = &self.wire_before_idx {
+            map.contains_key(&id)
+        } else {
+            self.wire_before.iter().any(|&(wid, _)| wid == id)
+        };
+        if already {
+            return;
+        }
+        let idx = self.wire_before.len();
+        self.wire_before.push((id, wire));
+        if let Some(map) = &mut self.wire_before_idx {
+            map.insert(id, idx);
+        } else if self.wire_before.len() >= 16 {
+            let mut map = FxHashMap::default();
+            map.reserve(self.wire_before.len() * 2);
+            for (i, &(wid, _)) in self.wire_before.iter().enumerate() {
+                map.insert(wid, i);
+            }
+            self.wire_before_idx = Some(map);
+        }
+    }
+
+    /// Captures a pre-existing label's position and text before its first mutation or removal in
+    /// this transaction. Skips labels newly added in the same transaction.
+    pub(crate) fn snapshot_label_before(&mut self, id: LabelId, label: &Label) {
+        if self.is_added(ItemId::Label(id)) {
+            return;
+        }
+        let already = if let Some(map) = &self.label_before_idx {
+            map.contains_key(&id)
+        } else {
+            self.label_before.iter().any(|(lid, _, _)| *lid == id)
+        };
+        if already {
+            return;
+        }
+        let idx = self.label_before.len();
+        self.label_before
+            .push((id, label.at, Arc::clone(&label.text)));
+        if let Some(map) = &mut self.label_before_idx {
+            map.insert(id, idx);
+        } else if self.label_before.len() >= 16 {
+            let mut map = FxHashMap::default();
+            map.reserve(self.label_before.len() * 2);
+            for (i, (lid, _, _)) in self.label_before.iter().enumerate() {
+                map.insert(*lid, i);
+            }
+            self.label_before_idx = Some(map);
+        }
+    }
+
+    pub(crate) fn into_change(self, doc: &mut Doc, revision: u64) -> Change {
+        let mut modified = Vec::new();
+        let mut edited_parts = Vec::new();
+        for before in &self.part_before {
+            let Some(after) = doc.parts.get(before.id.0) else {
+                continue;
+            };
+            let def_or_params_changed = before.def != after.def
+                || before
+                    .params
+                    .as_ref()
+                    .is_some_and(|prev| *prev != after.params);
+            if def_or_params_changed {
+                modified.push(before.id);
+            }
+            let edited = before.at != after.part.at
+                || before.orient != after.part.orient
+                || before.designator != after.part.designator
+                || before.value != after.part.value;
+            if edited {
+                edited_parts.push(before.id);
+            }
+        }
+        modified.sort_unstable_by_key(|id| id.0);
+        edited_parts.sort_unstable_by_key(|id| id.0);
+
+        let mut modified_wires = Vec::new();
+        for &(id, before) in &self.wire_before {
+            if doc.wires.get(id.0).is_some_and(|&after| after != before) {
+                modified_wires.push(id);
+            }
+        }
+        modified_wires.sort_unstable_by_key(|id| id.0);
+
+        let mut modified_labels = Vec::new();
+        let mut changed_label_texts = Vec::new();
+        for (id, before_at, before_text) in &self.label_before {
+            let Some(after) = doc.labels.get(id.0) else {
+                continue;
+            };
+            let text_changed = *before_text != after.text;
+            if text_changed || *before_at != after.at {
+                modified_labels.push(*id);
+            }
+            if text_changed {
+                changed_label_texts.push(*id);
+            }
+        }
+        modified_labels.sort_unstable_by_key(|id| id.0);
+        changed_label_texts.sort_unstable_by_key(|id| id.0);
+
+        let net_delta = doc.connectivity.finish_tx(changed_label_texts);
+        debug_assert!(
+            net_delta.is_empty() || self.nets_changed,
+            "CD2/CINV12: !net_delta.is_empty() => nets_changed"
+        );
+        debug_assert!(
+            self.dirty.is_some()
+                || (net_delta.is_empty()
+                    && modified.is_empty()
+                    && edited_parts.is_empty()
+                    && modified_wires.is_empty()
+                    && modified_labels.is_empty()),
+            "validated no-op must produce empty delta and edit lists"
+        );
+
         Change {
             revision,
             dirty: self.dirty,
             added: self.added,
             removed: self.removed,
-            modified: self.modified,
+            modified,
+            edited_parts,
+            modified_wires,
+            modified_labels,
             nets_changed: self.nets_changed,
+            net_delta,
         }
     }
 }
@@ -261,13 +479,16 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     let mut acc = ChangeAcc::default();
     // PD8/PINV7: a refused command leaves the definition arena at its prior length.
     let defs_len = doc.part_defs.len();
-    let undo_op =
-        apply_inner(doc, cmd, &mut acc).inspect_err(|_| doc.part_defs.truncate(defs_len))?;
+    doc.connectivity.begin_tx();
+    let undo_op = apply_inner(doc, cmd, &mut acc).inspect_err(|_| {
+        doc.connectivity.abort_tx();
+        doc.part_defs.truncate(defs_len);
+    })?;
     if acc.dirty.is_some() {
         doc.history.push_undo(undo_op);
         doc.bump_revision();
     }
-    Ok(acc.into_change(doc.revision()))
+    Ok(acc.into_change(doc, doc.revision()))
 }
 
 fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoOp, CommandError> {
@@ -404,6 +625,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             for item in items {
                 match item {
                     ItemId::Part(id) => {
+                        acc.snapshot_part_before(doc, id, true);
                         let (stored, bounds) = doc
                             .remove_stored_part_raw(id)
                             .expect("validated part exists");
@@ -417,6 +639,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
                     ItemId::Wire(id) => {
                         let (wire, bounds) =
                             doc.remove_wire_raw(id).expect("validated wire exists");
+                        acc.snapshot_wire_before(id, wire);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
                         acc.nets_changed = true;
@@ -425,6 +648,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
                     ItemId::Label(id) => {
                         let (label, bounds) =
                             doc.remove_label_raw(id).expect("validated label exists");
+                        acc.snapshot_label_before(id, &label);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
                         acc.nets_changed = true;
@@ -471,6 +695,11 @@ pub(crate) fn insert_part_with_def_raw(
     params: Params,
 ) -> PartId {
     doc.part_defs.acquire(def);
+    let pins = if pins.len() <= 4 {
+        SmallVec::from_slice(&pins)
+    } else {
+        SmallVec::from_vec(pins)
+    };
     let id = PartId(doc.parts.insert(crate::doc::StoredPart {
         part,
         pins,
@@ -661,6 +890,17 @@ fn apply_set_text(
             return apply_set_param(doc, part_id, primary, Some(parsed), acc);
         }
     }
+    match item {
+        ItemId::Part(id) if field != TextField::Label => {
+            acc.snapshot_part_before(doc, id, false);
+        }
+        ItemId::Label(id) if field == TextField::Label => {
+            if let Some(label) = doc.labels.get(id.0) {
+                acc.snapshot_label_before(id, label);
+            }
+        }
+        _ => {}
+    }
     let (old_text, bounds, nets_changed) = doc.set_text_raw(item, field, Arc::clone(&text))?;
     if old_text == text {
         return Ok(UndoOp::Batch(Vec::new()));
@@ -734,6 +974,7 @@ fn apply_set_param(
         return Ok(UndoOp::Batch(Vec::new()));
     }
 
+    acc.snapshot_part_before(doc, part, true);
     let stored = doc.parts.get_mut(part.0).expect("validated part exists");
     let old_entry = match new_entry {
         Some(val) => stored.params.insert(Arc::clone(&name), val),
@@ -745,7 +986,6 @@ fn apply_set_param(
         .bounds(ItemId::Part(part))
         .expect("live part must exist in index");
     acc.record_dirty(bounds);
-    acc.record_modified(part);
     Ok(UndoOp::SetParam {
         part,
         name,
@@ -812,6 +1052,7 @@ fn apply_update_part_def(
     debug_assert_ne!(to_id, from);
     let mut undo_parts = Vec::with_capacity(planned.len());
     for (part_id, new_value, new_params) in planned {
+        acc.snapshot_part_before(doc, part_id, true);
         doc.part_defs.release(from);
         doc.part_defs.acquire(to_id);
         let stored = doc.parts.get_mut(part_id.0).expect("validated part exists");
@@ -823,7 +1064,6 @@ fn apply_update_part_def(
             .bounds(ItemId::Part(part_id))
             .expect("live part must exist in index");
         acc.record_dirty(bounds);
-        acc.record_modified(part_id);
         undo_parts.push((part_id, old_value, old_params));
     }
     Ok(UndoOp::UpdatePartDef {
@@ -1288,6 +1528,7 @@ fn apply_batch(
         match apply_inner(doc, cmd, acc) {
             Ok(op) => undo_ops.push(op),
             Err(err) => {
+                doc.connectivity.abort_tx();
                 let mut scratch = ChangeAcc::default();
                 for op in undo_ops.into_iter().rev() {
                     undo::apply_undo_op(doc, op, &mut scratch);
@@ -1465,12 +1706,13 @@ pub(crate) fn apply_move_raw(doc: &mut Doc, items: &[ItemId], delta: Pt, acc: &m
     for &item in items {
         match item {
             ItemId::Part(id) => {
+                acc.snapshot_part_before(doc, id, false);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1480,18 +1722,21 @@ pub(crate) fn apply_move_raw(doc: &mut Doc, items: &[ItemId], delta: Pt, acc: &m
                 }
             }
             ItemId::Wire(id) => {
+                let wire = *doc.wires.get(id.0).expect("validated wire exists");
+                acc.snapshot_wire_before(id, wire);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated wire must exist in index");
                 acc.record_dirty(old_bounds);
                 doc.connectivity.remove_wire(id);
-                let wire = *doc.wires.get(id.0).expect("validated wire exists");
                 doc.points.remove(wire.a, End::Wire(id));
                 doc.points.remove(wire.b, End::Wire(id));
                 acc.nets_changed = true;
             }
             ItemId::Label(id) => {
+                let label = doc.labels.get(id.0).expect("validated label exists");
+                acc.snapshot_label_before(id, label);
                 let old_bounds = doc
                     .index
                     .remove(item)
@@ -1568,12 +1813,13 @@ pub(crate) fn apply_reorient_raw(
     for &item in items {
         match item {
             ItemId::Part(id) => {
+                acc.snapshot_part_before(doc, id, false);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1583,18 +1829,21 @@ pub(crate) fn apply_reorient_raw(
                 }
             }
             ItemId::Wire(id) => {
+                let wire = *doc.wires.get(id.0).expect("validated wire exists");
+                acc.snapshot_wire_before(id, wire);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated wire must exist in index");
                 acc.record_dirty(old_bounds);
                 doc.connectivity.remove_wire(id);
-                let wire = *doc.wires.get(id.0).expect("validated wire exists");
                 doc.points.remove(wire.a, End::Wire(id));
                 doc.points.remove(wire.b, End::Wire(id));
                 acc.nets_changed = true;
             }
             ItemId::Label(id) => {
+                let label = doc.labels.get(id.0).expect("validated label exists");
+                acc.snapshot_label_before(id, label);
                 let old_bounds = doc
                     .index
                     .remove(item)
@@ -1683,12 +1932,13 @@ fn apply_transform_raw(
     for &item in items {
         match item {
             ItemId::Part(id) => {
+                acc.snapshot_part_before(doc, id, false);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let stored = doc.parts.get(id.0).expect("validated part exists");
                 if !stored.pins.is_empty() {
                     acc.nets_changed = true;
@@ -1699,19 +1949,26 @@ fn apply_transform_raw(
                 old_parts.push((id, stored.clone()));
             }
             ItemId::Wire(id) => {
+                let wire = *doc.wires.get(id.0).expect("validated wire exists");
+                acc.snapshot_wire_before(id, wire);
                 let old_bounds = doc
                     .index
                     .remove(item)
                     .expect("validated wire must exist in index");
                 acc.record_dirty(old_bounds);
                 doc.connectivity.remove_wire(id);
-                let wire = *doc.wires.get(id.0).expect("validated wire exists");
                 doc.points.remove(wire.a, End::Wire(id));
                 doc.points.remove(wire.b, End::Wire(id));
                 acc.nets_changed = true;
                 old_wires.push((id, wire));
             }
             ItemId::Label(id) => {
+                let label = doc
+                    .labels
+                    .get(id.0)
+                    .expect("validated label exists")
+                    .clone();
+                acc.snapshot_label_before(id, &label);
                 let old_bounds = doc
                     .index
                     .remove(item)
@@ -1719,11 +1976,6 @@ fn apply_transform_raw(
                 acc.record_dirty(old_bounds);
                 doc.connectivity.remove_label(id);
                 acc.nets_changed = true;
-                let label = doc
-                    .labels
-                    .get(id.0)
-                    .expect("validated label exists")
-                    .clone();
                 old_labels.push((id, label));
             }
         }
@@ -1805,10 +2057,12 @@ pub(crate) fn apply_wire_plan(
     let mut removed: Vec<(WireId, Wire)> = Vec::with_capacity(plan.remove.len());
     for (id, _) in &plan.remove {
         let (wire, bounds) = doc.remove_wire_raw(*id).expect("planned wire must exist");
+        acc.snapshot_wire_before(*id, wire);
         acc.record_dirty(bounds);
         if !kept.contains(id) {
             acc.record_removed(ItemId::Wire(*id));
         }
+        acc.nets_changed = true;
         removed.push((*id, wire));
     }
     let mut added: Vec<WireId> = Vec::with_capacity(plan.insert.len());

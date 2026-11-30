@@ -509,6 +509,7 @@ impl BenchScene for Scene {
 }
 
 mod chrome;
+pub mod plugin_surface;
 pub mod s7;
 pub mod shell_cache;
 pub mod sim_scope;
@@ -527,6 +528,7 @@ pub fn run(args: Vec<String>) -> Result<(), SpikeError> {
         Some("s7") => s7::main(args.collect()),
         Some("chrome") => chrome::main(args.collect()),
         Some("shell-cache") => shell_cache::main(args.collect()),
+        Some("plugin-surface") => plugin_surface::main(args.collect()),
         Some(other) => Err(SpikeError::Usage(format!("unknown spike scene `{other}`"))),
         None => Err(SpikeError::Usage("spike needs a scene name".into())),
     }

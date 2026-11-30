@@ -1,0 +1,183 @@
+Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           39 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  4
+On-line CPU(s) list:                     0-3
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz
+CPU family:                              6
+Model:                                   142
+Thread(s) per core:                      2
+Core(s) per socket:                      2
+Socket(s):                               1
+Stepping:                                9
+Microcode version:                       0xec
+CPU(s) scaling MHz:                      100%
+CPU max MHz:                             3500.0000
+CPU min MHz:                             400.0000
+BogoMIPS:                                5399.81
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb pti ssbd ibrs ibpb stibp tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust sgx bmi1 avx2 smep bmi2 erms invpcid mpx rdseed adx smap clflushopt intel_pt xsaveopt xsavec xgetbv1 xsaves dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp vnmi md_clear flush_l1d arch_capabilities
+Virtualization:                          VT-x
+L1d cache:                               64 KiB (2 instances)
+L1i cache:                               64 KiB (2 instances)
+L2 cache:                                512 KiB (2 instances)
+L3 cache:                                3 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-3
+Vulnerability Gather data sampling:      Vulnerable: No microcode
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             KVM: Mitigation: Split huge pages
+Vulnerability L1tf:                      Mitigation; PTE Inversion; VMX conditional cache flushes, SMT vulnerable
+Vulnerability Mds:                       Mitigation; Clear CPU buffers; SMT vulnerable
+Vulnerability Meltdown:                  Mitigation; PTI
+Vulnerability Mmio stale data:           Mitigation; Clear CPU buffers; SMT vulnerable
+Vulnerability Old microcode:             Vulnerable
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Mitigation; IBRS
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP conditional; RSB filling; PBRSB-eIBRS Not affected; BHI Not affected
+Vulnerability Srbds:                     Mitigation; Microcode
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Mitigation; TSX disabled
+Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspace
+               total        used        free      shared  buff/cache   available
+Mem:           7.5Gi       2.0Gi       1.2Gi       185Mi       4.7Gi       5.5Gi
+Swap:          4.0Gi          0B       4.0Gi
+20HES0Y906
+NAME="Arch Linux"
+PRETTY_NAME="Arch Linux"
+ID=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://archlinux.org/"
+DOCUMENTATION_URL="https://wiki.archlinux.org/"
+SUPPORT_URL="https://bbs.archlinux.org/"
+BUG_REPORT_URL="https://gitlab.archlinux.org/groups/archlinux/-/issues"
+PRIVACY_POLICY_URL="https://terms.archlinux.org/docs/privacy-policy/"
+LOGO=archlinux-logo
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+LATENCY_BIN=e237e4d7825e295cf2022af4bfceb1e0af6eb936318b17727edaa795abbda5b8  /home/marcus/omnia/target/release/deps/agent-9ab78308a831ce7d
+MEM_PROBE_BIN=1376623f1653c2d51dfd67c3aafbe35ee1c2b368e4ccbca603decea627ebb9af  /home/marcus/omnia/target/release/deps/agent-0219f06cb40eb9d1
+HEAD=67cce77816209a395df921707d69073d5bc8ad34
+8b3a43ae1e90a104eef710d90bc04ae9c99564782a0ce1ba9e0c4c79cc18c676  crates/omnia-agent/Cargo.toml
+6874e8bbba0bbf0a6b84fff0d25b776bac80a03182ee11c5f4403e85c9b7cfc0  crates/omnia-agent/proptest-regressions/schema/tests.txt
+404c627b2a782301363ff3a0970ff4112ab7ca8e6046db5649f6b74a970bfd3d  crates/omnia-agent/schema/apply.arguments.json
+1bfdde078a6df7dbd0c6e70cff29cec92c4f9ef026a233b057d60929f72019b8  crates/omnia-agent/schema/apply.params.json
+89f51d8d3c11662724bfdc0253ce02df98c3cbc69428b6ddc9d4b2746f9fd280  crates/omnia-agent/schema/apply.response.json
+73ee48cc7b20f9787eaf9e36d19e1751b3283afbefde7bd0816b8ac2c82e1717  crates/omnia-agent/schema/capabilities.arguments.json
+e4530d78f78db2030abd8a65a74f052605691723fffebf2b95a32dfec11b499b  crates/omnia-agent/schema/capabilities.params.json
+8318786877d10d9570336a48bd5529ac5024428be82c40502ec918c1a6ca4f3e  crates/omnia-agent/schema/capabilities.response.json
+0f8e24213e077d80e83bb84d15c16dd8d5bcd586eedd818fa7c85d7e5c7a5f76  crates/omnia-agent/schema/close.arguments.json
+155eef64fe76b5cf6d8ef45d461040cde59ae4409e73eb87a96acd714b0cd11e  crates/omnia-agent/schema/close.params.json
+8448f75f70116c706ad499ec5a2c98cc84a5b45f7836859d9dbb666d4908e1ab  crates/omnia-agent/schema/close.response.json
+3cf9a0b0e0ad46f59418b917b01c753e97d205578ad5eb22df924f053b30201d  crates/omnia-agent/schema/inspect.arguments.json
+bb31dc2a674ae78a668f7262a82f887b1001de510453e8b2b27284d023bd9b47  crates/omnia-agent/schema/inspect.params.json
+06aff8096e8d6bd299dfc5a638d000d2192e8ab2df03d71a055b3e6222a73283  crates/omnia-agent/schema/inspect.response.json
+cf34c082adff46e604bd84d5ccf397e90a107374fa35b3a848f2ae4e254ad01f  crates/omnia-agent/schema/nets.arguments.json
+b96ce9dc5396da315f862e3ce6006c1b92a23139bc5225940cf02fa608764c34  crates/omnia-agent/schema/nets.params.json
+7376db1e6556f97f105db52249591a3a35ba9541f164a74663b4d5e5587ab004  crates/omnia-agent/schema/nets.response.json
+df245959842933100838a0768f417925b23b51f9f61b166ba30c65d9d38d7265  crates/omnia-agent/schema/new.arguments.json
+8015e68bd0c38ee876edc20f5083a9fe7bce250827880791fff90edbadf7ac54  crates/omnia-agent/schema/new.params.json
+7349951f9f8b41d3fedfaa54bec9de8aa303c24e5ac716e159ff126a6bfcf6d3  crates/omnia-agent/schema/new.response.json
+bf3f12f6d497a0a97b1505988492acff2962d5a4025c0b5336724cf6c2745843  crates/omnia-agent/schema/open.arguments.json
+d602b8def6407821ebd4c3baf805bad812d57ed755b15ef0c2d38ab7c98df0bd  crates/omnia-agent/schema/open.params.json
+c641f3b732360dfb6a18504d0452341b30c259fda994b48a339ecdcc1581a7ef  crates/omnia-agent/schema/open.response.json
+0b7881808c3c7a43b8b2f7615808f71699bc5accc37f4d2b8b17556985d19594  crates/omnia-agent/schema/preview.arguments.json
+46e32ea9e0569b6a26d284ac1760c8334c337183da736991c7025663faabadcd  crates/omnia-agent/schema/preview.params.json
+a112f1001acb70f03c6d7ae7c50c63f97904bf166c415372ff8ec89fc66d1859  crates/omnia-agent/schema/preview.response.json
+077128eebdf851e99db27e417a842e6b27ec992b5ceadef2b4701a17e90cc2ec  crates/omnia-agent/schema/query.arguments.json
+334e9c90e18c2f3452be369ed8db42416d5a9f8fba58a1b6405594181e67309b  crates/omnia-agent/schema/query.params.json
+e12f4934ddd2d58e7ba18f7f58e927535fa7692a8728c56bf1da12809e9c50d0  crates/omnia-agent/schema/query.response.json
+f8d5f10ae0dea66d96228257482374f6b07354566440ac43c2a2a4eb4deeb933  crates/omnia-agent/schema/redo.arguments.json
+e55f70bdcf747fdfaf779e0e0c8aa3c66a603e2371e9e906bfe7634506fa405f  crates/omnia-agent/schema/redo.params.json
+2fdb90092dffef24c4fbce850109083cf2d6b68d2387fdb52e07e0ecdf4ab8e2  crates/omnia-agent/schema/redo.response.json
+dcf5a912fbf4ee8ab9a0616dd3b4f4ffe30df59bcd5325297bfd287e096a14c2  crates/omnia-agent/schema/request.json
+740093af1fe45f925619c71daa0fb6b2e8d6f8d313b3bc5618105d6539ddbb5b  crates/omnia-agent/schema/request_status.arguments.json
+69375a1cb32aa3ec76de61b8d7f1590d7c87c748dd39248e3fa58c7024d4e647  crates/omnia-agent/schema/request_status.params.json
+af35e8d4c5b60b9b80e43732d8821b68408500e5644ad62d4292b5f887943258  crates/omnia-agent/schema/request_status.response.json
+70484858c123919155281de72b551ff971562746f7e0808f65c47419c32f601d  crates/omnia-agent/schema/response.json
+ac2f9022efef2046094db8b9361e00a021effbc1dd2520dd293795c26cb38cd2  crates/omnia-agent/schema/save.arguments.json
+a14a6ba581611bf1a71d609b73e2fdcc4265c406c0ad745a7f3294ab97f6bbac  crates/omnia-agent/schema/save.params.json
+52849302813193bd55f43d4a1dd0fa80e75558a1cbc79f5ac51d0e2eb7872dbf  crates/omnia-agent/schema/save.response.json
+be46a427c3b090ee5939efbdc517fba086cc219138f2add683a8e458751a9c5e  crates/omnia-agent/schema/undo.arguments.json
+98edc8f69d1a5b2ab7b0aa8831ead1082f1971a0cea9437d6bbfc32d3996479f  crates/omnia-agent/schema/undo.params.json
+490106503726d42e9df458fc57559f6221cadf89a91aea8e1834c558edb49747  crates/omnia-agent/schema/undo.response.json
+e43c6a23cd6d777ae43e088b2bece213ad83c7d7f07e9906844f914ecc99bb60  crates/omnia-agent/schema/validate.arguments.json
+5af3af66124aaf5ddc2a7ffde715dc98523fd0c98b0ae70eac193142ca6521a6  crates/omnia-agent/schema/validate.params.json
+7e05687425cca65121b12fa859221662f765f6295e1fdc29905996f6246be9c4  crates/omnia-agent/schema/validate.response.json
+0a78a79b9397ecdc61de55728e2a95ed6098cf2d52570f6b6834b6d2cee5f4f2  crates/omnia-agent/src/approval.rs
+cd78d52e5fda0e90c9ea22610a6c29c50f2a9e20225ada5818dbe2456d58eebf  crates/omnia-agent/src/catalog.rs
+9399157bd2cc89442cc7e3db959d070913cec87c08499bee36ccbb05da9c7dc2  crates/omnia-agent/src/diff.rs
+8a01fcede4c4656aef2bdb2a26baf9b147abc5f3b81726610a2685bf7e023d0b  crates/omnia-agent/src/error.rs
+d387527f4d94a07d5582bfc440cadf740b5391bc43984143cdb22e87d5a31b50  crates/omnia-agent/src/files.rs
+a129db3e93a5800c5e106be9fd1b83fd90d191c7e2a9ca7c8f029f5dcaec563d  crates/omnia-agent/src/host.rs
+3e52f2d71359c69b26a8f6141f761a4d2528e6a00d176af23fbed2d722d33fd1  crates/omnia-agent/src/lib.rs
+6f3e1034de4adf1ae4b9821388395b4cf21adee330b2d1ebf60b3d423575f0af  crates/omnia-agent/src/ops.rs
+8590ddf22dc73e3a868ca0582451288f8634b30f3abba5787f0753d32d4507f8  crates/omnia-agent/src/preview.rs
+2429f8d7cec02cbba3a832329e19380568bf166fc78d3e6856f91298671fac90  crates/omnia-agent/src/read.rs
+8f8d343cc71b227d37621657d05f8926e2e3725cbe3637d1de53adec5df695f4  crates/omnia-agent/src/schema/codec.rs
+beae01888bf801dd6336b897e9300c76b1532b8f5767340c7245d6754dacb38f  crates/omnia-agent/src/schema/json.rs
+1662e3ea5631c485d35c9ccfc74e10311822dce2131d8a57e5c4b1b63a336c0f  crates/omnia-agent/src/schema/mod.rs
+b2f10e2fb73aa146847b08946b8ce1a3747e7bb0d155c43fdc9091a44b6582ad  crates/omnia-agent/src/schema/request.rs
+2c7ec4fb093ccefbc264234e39a7ae62cf519eb314fd74b092d51a5c9573fa0f  crates/omnia-agent/src/schema/response.rs
+1884abb23b86ce7fe56b234d5f9ffb0dcdbe8b9dc35d718cceabc3c011952fb2  crates/omnia-agent/src/schema/tests.rs
+33a977299a441359b04d0ab70900b474f08d50757957b4c3d7388e03ebfddf24  crates/omnia-agent/src/schema/validate.rs
+add8b3d0b9a7c64d8c844ef51102524c6ca406a8c6fd770c13ef752eb2265d67  crates/omnia-agent/src/service.rs
+c3e3ef06cfe324f981cc7100204d563771d90c3ba14c94193078b1b426ab1714  crates/omnia-doc/Cargo.toml
+6294a85a2fa24ff0886b439f609d0e9dc60c3596a15b757b5d1585bf3ce0f97a  crates/omnia-doc/proptest-regressions/command.txt
+7418bd1b536ae30cd0522caa21cce0b63125488dfea83f82ffb070b2e758c298  crates/omnia-doc/proptest-regressions/follow.txt
+ef932ed5f27976c97cf6786e986a75e485a43bc9708a310d320e4f0e380c3034  crates/omnia-doc/proptest-regressions/route.txt
+97b216481e9513d19a4194818403668ceb520ec2a6976304fd515693ffbb0314  crates/omnia-doc/src/arena.rs
+4a2ce591ca844fefb3e0c540914435a51abaf5a2f70e8d587ab930c0dfb772ea  crates/omnia-doc/src/clip.rs
+072c48f7e895012c2b23bd43ac195ed40d04ac9f5f986ecc0483222dc6948c5f  crates/omnia-doc/src/command.rs
+6e432f27c264bb754e524904f11e48db85c1f52c452ff4107c161c40cf1f44b5  crates/omnia-doc/src/connectivity.rs
+b9593b8563a7ed447c38d4a546e7fa88728aad75f3688a2ed7f521168823196c  crates/omnia-doc/src/doc.rs
+bb282b16a960442836bc13c51ee04a13dd22fc327114fde27b569f5a560010f3  crates/omnia-doc/src/follow.rs
+8dd014d1b1b119be455dd364f49ba9cb33a5a8e90f0e44b2f31bf1c53bb5a1f4  crates/omnia-doc/src/geom.rs
+f6faccae44d4d0d9d1fe34e25bee1f3c592ea20a9e07313934b62c46fa50d66a  crates/omnia-doc/src/hit.rs
+fbf7b7a4d933d68ed3f46bf48efeb85d594633a1028e036d7d7bd73d178f15c7  crates/omnia-doc/src/index.rs
+25e0c6ab073aa08ae40941c4dfad442a798fd41c5d304342371f3b573c9505f6  crates/omnia-doc/src/io.rs
+f2f93d5f7efc4610bc354d1e15b7d9881ac98449e960773caa6ec2e5cc17d000  crates/omnia-doc/src/lib.rs
+8859686ee90f6ef846d9bf785fa2c153b9558a71ab7e4bcf580ce3a17a5166c9  crates/omnia-doc/src/part_def.rs
+a6ed7d7fee6e1aca998b16925c98dc990529d7b5e9097d99dab6e0275f4a8ed5  crates/omnia-doc/src/points.rs
+6db348f63b60121ef5c7cc4b9000fb762fb040cfe07d0e4547b36dbaf96d1457  crates/omnia-doc/src/prefs.rs
+69f7814c5a17a0a86df1f85c29492e2f8c95d4fce3ca50b67e53e05dead9e8a1  crates/omnia-doc/src/route.rs
+f18772ac4bc5010c70137d109e9171d598d43a417e08f1bb30dc12563dc5637b  crates/omnia-doc/src/run.rs
+7026835868c56aeb30c71278233806be340cb550d4e7415014d6f05fadc8a4ce  crates/omnia-doc/src/snap.rs
+af0faf5e83e7225b6f153ea38b50f1ddfce64c34112c52c9c285b218a018203e  crates/omnia-doc/src/spice_screen.rs
+9e0c67d2c287ad3c39f95dbe6a1a1ffb8433c93e950ea486ad3fd1911d62ac7c  crates/omnia-doc/src/undo.rs
+8ed5348ebbd415244fbc6ddacd9dad3f019af887127430c38c2cdc46d27aa7f0  crates/omnia-doc/src/units.rs
+41dc0bf38ef8ab6da51f549ac9bbbf6a7c36e2c0122c53cd94611f70a8e203bc  crates/omnia-doc/tests/add_wires_timing.rs
+81a9a2f4b97e14e845b57a87a253558d198f14618c4181648672ba0c44637c53  crates/omnia-doc/tests/change_contract.rs
+38f837ccb172099d1efd56a21e7c0470107f74b82718c1bf645398ebc2020f14  crates/omnia-doc/tests/follow_alloc.rs
+2aa4a14b9983cd8ddcf8f2caef588abfb9bd76fc79e1852514dcd50f1c731cd1  crates/omnia-doc/tests/index_alloc.rs
+8d5c222f4fb96cde993c9fd9a918643dead0b8489940e123f6e46844dec93aed  crates/omnia-doc/tests/net_delta.rs
+fb79fa440ea709f9d4d22e4938d96b9f9da5c380fd3719b884216a409dd79502  crates/omnia-doc/tests/route_alloc.rs
+6a78de44a1acd69c080a15ca73dcb2ca9b8250f9e40d18bdeb9854a0b60e5e1f  crates/omnia-symbols/.gitattributes
+e1c53eafd21e84f753bca5b9e3b927a575bd70335b40da04adfbe252ebca7a72  crates/omnia-symbols/Cargo.toml
+e88838c2bf0c716791534116b6d47530a2951bbddc452dd80b235bc31dc6047f  crates/omnia-symbols/pins.toml
+3e6014b5609351610cb15247d6bd3bcbb119f02fbfb6cc7bc867edda3df1333d  crates/omnia-symbols/src/generated.rs
+8f0e9483b886783be3beb06c7f84841baea2acd68f73d696fcd9e6eddf1b6fda  crates/omnia-symbols/src/lib.rs
+b9ed4c9921c9842eea3cdba43b6969d0e2418e8651fe4b30267e6fcbba37586b  crates/omnia-symbols/svg/Power-Omnia-RailNeg.svg
+6233edcf805a7c67659a508a99b912dbc82e851e27b8bd451925db6c068bf140  crates/omnia-symbols/svg/Power-Omnia-RailPos.svg
+661ea86aa85e0b70b77bede6ca3087185c67dce10cce6e57839746663511b0a7  crates/omnia-symbols/svg/Source-Omnia-VCCS.svg
+b27f9f60638fbd76e21634dd93fff885c70ea5ed31a49eb7733c993aaabe4fb9  crates/omnia-symbols/svg/Source-Omnia-VCVS.svg
+67575497ccc3589d39989a5f899e0e8e08a50cf6feaf5f555382725671fc5a1d  crates/omnia-symbols/tests/symbols.rs
+907592929f3a4f165f568797566bcbe6b62253700f28a2e44a27c3caab67e0bb  crates/omnia-bench/Cargo.toml
+e27a2a87fc54003b90fc55ddfaeb445b03d6f70f304f0f9bf109c65086a564f0  crates/omnia-bench/src/generate.rs
+85bc135ef5fdeea2391d0f87ef40a3bf95d0bc162a5fb13f453e77d3920ecddd  crates/omnia-bench/benches/agent.rs
+0051b256b7f03f57725e070f612459965d32ef6026dd99685a7fefbe8eefc59d  docs/measurements/A1.10/run.sh
+18e17cee9f8e19528645f6e4160686ffc483ea8cf61961ed6eb316204d63464a  docs/measurements/A1.10/run.ps1
+147d0246c454756702d6d7cecc3c253fe454704f78136bdcf483436139c5ae1c  docs/measurements/A1.10/summarize.py

@@ -566,8 +566,11 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 - **Net and pin order.** Bindings and the `net` view's member list compare pins by designator
   and pin number (each in natural order), then by pin world position (x, y). For coincident
   pins, compare the parts' symbol (numeric symbol id), value text (byte order), orientation
-  (encoded `Orient` order) and bounds (world body rectangle, minimum corner then maximum,
-  each by x then y). Compare part id and stored pin index only after those fields.
+  (encoded `Orient` order), bounds (world body rectangle, minimum corner then maximum,
+  each by x then y), full stored world pin positions in stored pin index order (lexicographical
+  by x then y), part world origin (x, y), parameter overrides (`Params` in key byte order,
+  comparing variant kind then stored value), and embedded part definition (`EmbeddedPartDef`
+  in canonical field order). Compare part id and stored pin index only after those fields.
   Order nets with pins by their lowest pin in that order, followed by nets with labels and
   no pins, then by wire-only islands. Order the label group by its lowest label (text in
   byte order, position by x then y, label id) and wire-only islands by their CK1 anchor
@@ -840,7 +843,7 @@ shared cases map; each side keeps its own extra cases.
 | --- | --- | --- |
 | ERC001 | `ground.missing`, `ground.name_only` (the hint for a `GND` label alone) | Declared ground evidence, CK4, read from C1.9, with `ground.missing`'s condition: at least one part whose symbol class is not `Ground` |
 | ERC002 | `designator.duplicate` | Case folding and blank designators, as defined above |
-| ERC003 | none for modelled parts (`apply` validates typed parameters under PD6 and PD10); `value.unparsed` for legacy unmodelled parts | Both surfaces flag legacy unmodelled value text that fails the shared PK4 parser (XD2). ERC003 also guards typed parameters required by the model binding (PD6, PD10). ERC009 covers a `Component` with a connected pin and no model binding, including when its legacy value parses. |
+| ERC003 | none for modelled parts (`apply` validates typed parameters under PD6 and PD10); `value.unparsed` for legacy unmodelled parts | Both surfaces flag legacy unmodelled value text that fails the shared PK4 parser (XD2). ERC003 also guards typed parameters required by the model binding (PD6, PD10). ERC009 covers a `Component` with a connected pin, or any `PowerRail`, that has no model binding, including when its legacy value parses (sim plan SD8). |
 | ERC004 | `source_loop`, where the predicates coincide | A loop of ideal voltage sources, read from C1.9's bindings |
 | ERC005 | none: simulation only (instrument ports and probes) | — |
 | ERC006 | `pin.unconnected`, `net.single_pin` | A pin alone on its net (with roles, not for `no_connect`) |
@@ -937,6 +940,7 @@ pub struct Circuit { /* rows, CSR, interner, journal, caches */ }
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
     pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change); // CB1
+    pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
     pub fn resolve(&self, handle: &str, allowed: Kinds) -> Resolution<'_>;        // CB3, CK13
@@ -953,10 +957,13 @@ impl Circuit {
 // Read-only interface for simulation lowering (XD4). Borrowed, so a read allocates nothing.
 pub struct Bindings<'a> { /* lineage, revision, nets, pins, ground evidence */ }
 impl<'a> Bindings<'a> {
-    pub fn lineage(&self) -> DocLineage;                 // equals Doc::lineage()
-    pub fn revision(&self) -> u64;                       // equals Doc::revision()
-    pub fn nets(&self) -> impl Iterator<Item = BoundNet<'a>>; // CD18 net order
-    pub fn net_of_pin(&self, part: PartId, pin: u32) -> BoundNet<'a>; // pin = stored pin index (PD5)
+    pub fn lineage(&self) -> DocLineage;                               // equals Doc::lineage()
+    pub fn revision(&self) -> u64;                                     // equals Doc::revision()
+    pub fn net_count(&self) -> usize;
+    pub fn nets(&self) -> impl ExactSizeIterator<Item = BoundNet<'a>>; // CD18 net order
+    pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<BoundNet<'a>>; // pin = stored pin index (PD5)
+    pub fn net_by_doc_id(&self, net: NetId) -> Option<BoundNet<'a>>;
+    pub fn net_by_key(&self, key: &CircuitKey) -> Option<BoundNet<'a>>;
 }
 pub struct BoundNet<'a> {
     pub key: &'a CircuitKey,          // CK1; never a NetKey or a NodeId
@@ -965,6 +972,7 @@ pub struct BoundNet<'a> {
     pub labels: &'a [LabelId],
     pub ground: &'a [GroundEvidence], // empty unless declared (CK4)
 }
+impl BoundNet<'_> { pub const fn is_ground_reference(&self) -> bool; }
 pub enum GroundEvidence { GroundSymbol(PartId), ZeroLabel(LabelId) }
 
 pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
@@ -972,18 +980,30 @@ pub enum Format { Lines, Json }
 pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize }
 
 // ---- omnia-doc (C1.9) ----
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocLineage(u64);           // fresh per Doc value: new, Default, load, fork (CD18)
 impl Doc { pub fn lineage(&self) -> DocLineage; }
 
 // ---- omnia-doc (C1.1) ----
 pub struct Change { /* existing fields */
-    pub modified: Vec<PartId>,          // parts P2.2: parts whose def or params changed (PD8)
-    pub edited_parts: Vec<PartId>,      // C1.1: designator, value, position, orientation
-    pub modified_wires: Vec<WireId>,    // C1.1
-    pub modified_labels: Vec<LabelId>,  // C1.1
-    pub net_delta: NetDelta }           // C1.1
-pub struct NetDelta { /* retired, created, mapping, moved, labels: types fixed by C1.1 (CD2) */ }
+    pub modified: Vec<PartId>,          // parts P2.2: surviving parts whose def or params changed (PD8)
+    pub edited_parts: Vec<PartId>,      // C1.1: surviving parts whose designator, value, position or orientation changed
+    pub modified_wires: Vec<WireId>,    // C1.1: surviving wires whose endpoints changed
+    pub modified_labels: Vec<LabelId>,  // C1.1: surviving labels whose position or text changed
+    pub nets_changed: bool,             // D2/CD2: `!net_delta.is_empty() => nets_changed`
+    pub net_delta: NetDelta }           // C1.1 (CD2, CINV12)
+pub enum NetMember { Pin { part: PartId, pin: u32 }, Wire(WireId), Label(LabelId) }
+pub struct MovedMember { pub member: NetMember, pub from: NetId, pub to: NetId }
+pub struct NetMapping { pub net: NetId, pub from: SmallVec<[NetId; 2]> }
+pub struct NetRenumber { pub from: NetId, pub to: NetId }
+pub struct NetDelta {
+    pub retired: Vec<NetId>,            // pre-command logical NetIds that no longer exist
+    pub created: Vec<NetId>,            // post-command logical NetIds that did not exist before
+    pub mapping: Vec<NetMapping>,       // changed post-command nets with >= 1 surviving pre-command source
+    pub moved: Vec<MovedMember>,        // surviving members whose logical net changed (excludes renumbered)
+    pub labels: Vec<LabelId>,           // surviving labels whose text changed
+    pub renumbered: Vec<NetRenumber> }  // unchanged-membership nets whose NetId changed
+impl NetDelta { pub fn is_empty(&self) -> bool; }
 ```
 
 ## 13. Dependencies and risks
@@ -1042,7 +1062,7 @@ Applied by C0.2 after HC1 (2026-11-23), for the decisions HC1 keeps; the Status 
 | mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2 |
 | mcp-plan.md 13 | The safe loop orients with `omnia_context` and verifies with the `circuit` delta | Applied by C0.2 |
 | canvas-plan.md section 10 | Use column: `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram` in `omnia-circuit` | Applied by C0.2 |
-| canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Moved to C1.1, which fixes the shape |
+| canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Applied by C1.1 (`nets_changed` keeps its D2 meaning with `!net_delta.is_empty() ⇒ nets_changed`) |
 | parts-plan.md | Section 13: CQ2 raised as a parts question if the owner wants it. Its XD7 order line `P2.3 -> context C1.1` gains C1.9's lineage token before C1.1 (CD18) | XD7 line already in parts-roadmap.md (PR #85); CQ2 not raised (default kept) |
 
 Recorded for the other plans' own tasks (XD1–XD9 say each plan records its own amendments;

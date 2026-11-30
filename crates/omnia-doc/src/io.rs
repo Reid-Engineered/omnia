@@ -1033,7 +1033,7 @@ impl Doc {
                             .checked_add(part.orient.apply(pin))
                             .map_err(|_| StoreError::OutOfBounds)
                     })
-                    .collect::<Result<Vec<_>, _>>()
+                    .collect::<Result<smallvec::SmallVec<[Pt; 4]>, _>>()
                     .map_err(|err| invalid(format!("part {idx}: {err}")))?;
                 let local_bounds = def.local_bounds;
                 let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
@@ -1108,14 +1108,6 @@ impl Doc {
     }
 }
 
-fn trim_trailing_none<T>(slots: &[Option<T>]) -> &[Option<T>] {
-    let end = slots
-        .iter()
-        .rposition(Option::is_some)
-        .map_or(0, |last| last + 1);
-    &slots[..end]
-}
-
 impl Doc {
     /// Compares live content and exact live IDs, including interior holes and pin/art geometry.
     ///
@@ -1126,9 +1118,9 @@ impl Doc {
     /// Live equality (`PD8`, `PINV7`): each live part's `def` id and `params` are compared with
     /// its slot, and so is the record that id resolves to. The arena length is not compared.
     pub fn content_eq(&self, other: &Self) -> bool {
-        trim_trailing_none(&self.parts.slots) == trim_trailing_none(&other.parts.slots)
-            && trim_trailing_none(&self.wires.slots) == trim_trailing_none(&other.wires.slots)
-            && trim_trailing_none(&self.labels.slots) == trim_trailing_none(&other.labels.slots)
+        self.parts.slots.eq_trimmed(&other.parts.slots)
+            && self.wires.slots.eq_trimmed(&other.wires.slots)
+            && self.labels.slots.eq_trimmed(&other.labels.slots)
             && self
                 .parts
                 .slots
