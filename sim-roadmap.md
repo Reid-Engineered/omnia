@@ -650,7 +650,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        including `SINV1`) locally on Linux; full workspace clippy/tests and
                        `cargo deny check` left to CI. Rule-1 scan clean; no dependency added;
                        no budgets measured.
-2026-11-30 S1.3 review fixes (PR #180) — `run_erc` now raises an Error wherever
+2026-11-30 S1.3 done — Review fixes (PR #180): `run_erc` now raises an Error wherever
                        `CircuitIr::lower` would refuse the part: `ERC009` for a `PowerRail`-class
                        part with binding `None` (connected or not), a symbol outside the library,
                        a part without its embedded definition, and a primitive whose terminal count
@@ -663,6 +663,13 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `PD6` predicate instead of mirroring it (`XD6`). Not changed: `ERC006` still
                        warns on an op-amp's open supply pins under the implicit supply, since it
                        shares the context `pin.unconnected` predicate (`XD6`); left for the owner.
+                       Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
+                       warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
+2026-11-30 S1.3 done — Self-check fixes (PR #180): the owner signed off on the widened
+                       `ERC009` predicate (recorded in the `SD8` heading); the `SD3` unmodelled-parts
+                       bullet and the context plan section 9.4 `ERC003` crosswalk row now name
+                       `PowerRail` parts; added a test for the VCCS (`gm`, `gain`) and CCVS (`rm`,
+                       `transresistance`, `gain`) fallback chains and non-real required parameters.
                        Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
                        warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
 ```

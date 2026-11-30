@@ -240,7 +240,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   (parts `PD11` `opamp-generic`).
 - **Unmodelled parts:** a definition with binding `None` (every migrated v2 part and every
   `PlaceDef::Unmodelled` placement, parts `PD8`) is not lowered. A `Component`-class part of
-  that kind with a connected pin is `ERC009` ("no simulation model", `SD8`). `Instrument` and
+  that kind with a connected pin, or a `PowerRail`-class part of that kind whether or not it is
+  connected, is `ERC009` ("no simulation model", `SD8`). `Instrument` and
   `Probe` parts are lowered by class (`SD10`); ground and supply rails are lowered from their
   `ground` and `rail` primitive bindings (parts `PK6`).
 - **Default binding at placement (`XD3`).** `Catalog::place_symbol(SymbolId, …)` (parts `P2.4`)
