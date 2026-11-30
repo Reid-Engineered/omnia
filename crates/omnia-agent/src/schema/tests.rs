@@ -1577,7 +1577,11 @@ fn section_9_3_example_shapes() {
         ],
         removed: vec![ItemId::Wire(WireId(7))],
         modified: vec![],
+        edited_parts: vec![],
+        modified_wires: vec![],
+        modified_labels: vec![],
         nets_changed: true,
+        net_delta: omnia_doc::NetDelta::default(),
     };
     let dto = ChangeDto::from(&change);
     assert_eq!(
