@@ -14,12 +14,14 @@ use std::fmt;
 use omnia_doc::{DocLineage, NetId, PartId};
 
 pub mod binding;
+pub mod erc;
 pub mod ir;
 pub mod netlist;
 
 pub use binding::{
     SourceAc, SourceSpec, SourceWaveform, SupplyStatus, classify_supply_status, fold_ascii_name,
 };
+pub use erc::{ErcCode, ErcDiagnostic, ErcSeverity, blocks_run, run_erc, validate_probes};
 pub use ir::{
     CircuitIr, DeckSymbolKind, Device, DeviceIdx, DeviceKind, DeviceOrigin, EmbeddedDeck,
     LowerError, LoweredAnalysis, LoweredAnalysisKind, NodeId, ResolvedProbe, ResolvedProbeTarget,
