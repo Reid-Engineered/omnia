@@ -3632,6 +3632,7 @@ dependencies = [
  "flate2",
  "libc",
  "proptest",
+ "ron",
  "serde",
  "sha2",
  "toml 1.2.1+spec-1.1.0",
