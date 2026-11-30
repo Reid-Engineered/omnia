@@ -1,0 +1,3 @@
+LATENCY_BIN=e237e4d7825e295cf2022af4bfceb1e0af6eb936318b17727edaa795abbda5b8  /home/marcus/omnia/target/release/deps/agent-9ab78308a831ce7d
+MEM_PROBE_BIN=1376623f1653c2d51dfd67c3aafbe35ee1c2b368e4ccbca603decea627ebb9af  /home/marcus/omnia/target/release/deps/agent-0219f06cb40eb9d1
+HEAD=67cce77816209a395df921707d69073d5bc8ad34
