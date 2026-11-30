@@ -1,0 +1,7 @@
+{
+  "clean_release_build": true,
+  "binary_mib": 13.142,
+  "binary_bytes": 13779968,
+  "binary_sha256": "f3993b91a60e0c741359f639ca73c364aa0dd1226c39d4e1c8c7f04579844a50",
+  "release_build_seconds": 249.214
+}

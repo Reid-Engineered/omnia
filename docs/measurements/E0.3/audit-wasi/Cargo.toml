@@ -1,0 +1,13 @@
+# E0.3 licence-audit-only manifest: `wasmtime` + `wasmtime-wasi` (p2) as planned for E2.2
+# (`crates/omnia-plugin-wasm/`). Kept out of the root Omnia workspace before HE1 (E0.5).
+[package]
+name = "omnia-e03-audit-wasi"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p2"] }
