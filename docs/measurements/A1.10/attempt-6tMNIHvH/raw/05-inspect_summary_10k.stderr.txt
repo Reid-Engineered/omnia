@@ -1,0 +1,4 @@
+Benchmarking inspect_summary_10k
+Benchmarking inspect_summary_10k: Warming up for 1.0000 s
+Benchmarking inspect_summary_10k: Collecting 20 samples in estimated 4.0003 s (105k iterations)
+Benchmarking inspect_summary_10k: Analyzing
