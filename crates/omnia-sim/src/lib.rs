@@ -21,10 +21,13 @@ pub use binding::{
     SourceAc, SourceSpec, SourceWaveform, SupplyStatus, classify_supply_status, fold_ascii_name,
 };
 pub use ir::{
-    CircuitIr, Device, DeviceIdx, DeviceKind, DeviceOrigin, EmbeddedDeck, LowerError,
-    LoweredAnalysis, NodeId, ResolvedProbe, ResolvedProbeTarget, SourceMap, SwitchModel,
+    CircuitIr, DeckSymbolKind, Device, DeviceIdx, DeviceKind, DeviceOrigin, EmbeddedDeck,
+    LowerError, LoweredAnalysis, LoweredAnalysisKind, NodeId, ResolvedProbe, ResolvedProbeTarget,
+    SourceMap, SwitchModel,
 };
-pub use netlist::{emit_netlist, emit_netlist_with, format_finite_number, format_spice_number};
+pub use netlist::{
+    EmitError, emit_netlist, emit_netlist_with, format_finite_number, format_spice_number,
+};
 
 /// `SK3`: default SPICE nominal and operating temperature (`27.0 °C`, `300.15 K`).
 pub const DEFAULT_TEMP_C: f64 = 27.0;
@@ -66,6 +69,41 @@ impl SolverOptions {
         itl1: 100,
         temp_c: DEFAULT_TEMP_C,
     };
+
+    /// Validates all solver tolerances, iteration limit, and temperature (`SK2`, `SK3`).
+    pub fn validate(&self) -> Result<(), EmitError> {
+        if !self.reltol.is_finite() || self.reltol <= 0.0 {
+            return Err(EmitError::InvalidSolverOption {
+                option: "reltol",
+                reason: format!("must be finite and > 0, got {}", self.reltol),
+            });
+        }
+        if !self.abstol.is_finite() || self.abstol <= 0.0 {
+            return Err(EmitError::InvalidSolverOption {
+                option: "abstol",
+                reason: format!("must be finite and > 0, got {}", self.abstol),
+            });
+        }
+        if !self.vntol.is_finite() || self.vntol <= 0.0 {
+            return Err(EmitError::InvalidSolverOption {
+                option: "vntol",
+                reason: format!("must be finite and > 0, got {}", self.vntol),
+            });
+        }
+        if self.itl1 == 0 {
+            return Err(EmitError::InvalidSolverOption {
+                option: "itl1",
+                reason: "must be >= 1, got 0".to_owned(),
+            });
+        }
+        if !self.temp_c.is_finite() || self.temp_c <= -273.15 {
+            return Err(EmitError::InvalidSolverOption {
+                option: "temp_c",
+                reason: format!("must be finite and > -273.15 C, got {}", self.temp_c),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl Default for SolverOptions {

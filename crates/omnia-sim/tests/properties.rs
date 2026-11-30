@@ -256,7 +256,7 @@ fn build_permuted_circuit(
         ProbeSpec::branch_current("iv1", v1_id),
     ];
     let (ir, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
-    let netlist = emit_netlist(&ir, &SolverOptions::INTERACTIVE);
+    let netlist = emit_netlist(&ir, &SolverOptions::INTERACTIVE).unwrap();
 
     let (ir_dc, _) = CircuitIr::lower(
         &doc,
@@ -270,7 +270,7 @@ fn build_permuted_circuit(
         &probes,
     )
     .unwrap();
-    let dc_netlist = emit_netlist(&ir_dc, &SolverOptions::INTERACTIVE);
+    let dc_netlist = emit_netlist(&ir_dc, &SolverOptions::INTERACTIVE).unwrap();
 
     // Project SourceMap into logical-part order so we verify identical device/node mappings
     // independent of PartId / NetId allocation order.

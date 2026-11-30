@@ -4,15 +4,44 @@
 //! SPICE SI scale suffixes so that `10M` reaches the netlist as `1e7` and every emitted number
 //! parses back to the exact same IEEE-754 `f64` bit pattern (`SINV6`).
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use omnia_doc::FiniteF64;
 
 use crate::{
     SolverOptions,
     binding::{SourceSpec, SourceWaveform},
-    ir::{CircuitIr, Device, DeviceKind, LoweredAnalysis, NodeId},
+    ir::{CircuitIr, Device, DeviceKind, LoweredAnalysis, LoweredAnalysisKind, NodeId},
 };
+
+/// Error returned by [`emit_netlist`] / [`emit_netlist_with`] when [`SolverOptions`] are invalid
+/// or a [`LoweredAnalysis`] does not match the target [`CircuitIr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmitError {
+    /// One of [`SolverOptions`]'s fields is non-finite or out of its valid range (`SK2`, `SK3`).
+    InvalidSolverOption {
+        option: &'static str,
+        reason: String,
+    },
+    /// A `LoweredAnalysis::Dc` references a source device not matching the target `CircuitIr`.
+    AnalysisSourceMismatch { source_name: String },
+}
+
+impl fmt::Display for EmitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSolverOption { option, reason } => {
+                write!(f, "invalid solver option `{option}`: {reason}")
+            }
+            Self::AnalysisSourceMismatch { source_name } => write!(
+                f,
+                "lowered DC analysis source `{source_name}` does not match target circuit"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EmitError {}
 
 /// Formats a finite [`FiniteF64`] in plain decimal or exponent form with no SPICE SI scale suffix
 /// (`SK1`, `SINV6`).
@@ -45,33 +74,52 @@ pub fn format_spice_number(value: f64) -> Option<String> {
 
 /// Emits a complete, deterministic SPICE netlist for `ir` using its lowered analysis and the
 /// supplied `options` (`SK2`, `SK3`, `SINV2`, `SINV6`).
-pub fn emit_netlist(ir: &CircuitIr, options: &SolverOptions) -> String {
+pub fn emit_netlist(ir: &CircuitIr, options: &SolverOptions) -> Result<String, EmitError> {
     emit_netlist_with(ir, ir.analysis(), options)
 }
 
-/// Emits a complete, deterministic SPICE netlist for `ir` using an explicit [`LoweredAnalysis`]
-/// and [`SolverOptions`].
+/// Emits a complete, deterministic SPICE netlist for `ir` using an explicit validated
+/// [`LoweredAnalysis`] and [`SolverOptions`].
 pub fn emit_netlist_with(
     ir: &CircuitIr,
     analysis: &LoweredAnalysis,
     options: &SolverOptions,
-) -> String {
+) -> Result<String, EmitError> {
+    options.validate()?;
+    if let LoweredAnalysisKind::Dc {
+        source_device,
+        source_name,
+        ..
+    } = analysis.kind()
+        && !ir
+            .device(*source_device)
+            .is_some_and(|dev| dev.spice_name == *source_name)
+    {
+        return Err(EmitError::AnalysisSourceMismatch {
+            source_name: source_name.clone(),
+        });
+    }
+
+    let reltol = FiniteF64::new(options.reltol).expect("validated reltol is finite");
+    let abstol = FiniteF64::new(options.abstol).expect("validated abstol is finite");
+    let vntol = FiniteF64::new(options.vntol).expect("validated vntol is finite");
+    let temp_c = FiniteF64::new(options.temp_c).expect("validated temp_c is finite");
+
     let mut out = String::with_capacity(512 + ir.devices().len() * 48);
 
     // Line 1: SPICE title line.
     out.push_str("* Omnia SPICE netlist\n");
 
     // SK2 / SK3 options and temperature.
-    let reltol = format_opt(options.reltol, SolverOptions::INTERACTIVE.reltol);
-    let abstol = format_opt(options.abstol, SolverOptions::INTERACTIVE.abstol);
-    let vntol = format_opt(options.vntol, SolverOptions::INTERACTIVE.vntol);
-    let temp_c = format_opt(options.temp_c, SolverOptions::INTERACTIVE.temp_c);
     let _ = writeln!(
         out,
-        ".options reltol={reltol} abstol={abstol} vntol={vntol} itl1={}",
-        options.itl1
+        ".options reltol={} abstol={} vntol={} itl1={}",
+        format_finite_number(reltol),
+        format_finite_number(abstol),
+        format_finite_number(vntol),
+        options.itl1,
     );
-    let _ = writeln!(out, ".temp {temp_c}");
+    let _ = writeln!(out, ".temp {}", format_finite_number(temp_c));
 
     // Deduplicated embedded .model / .subckt decks in canonical device order.
     for deck in ir.decks() {
@@ -110,13 +158,7 @@ pub fn emit_netlist_with(
     write_analysis(&mut out, analysis);
     out.push('\n');
     out.push_str(".end\n");
-    out
-}
-
-fn format_opt(value: f64, fallback: f64) -> String {
-    format_spice_number(value)
-        .or_else(|| format_spice_number(fallback))
-        .expect("fallback solver option is finite")
+    Ok(out)
 }
 
 fn write_node(out: &mut String, node: NodeId) {
@@ -353,11 +395,11 @@ fn write_source_spec(out: &mut String, spec: &SourceSpec) {
 }
 
 fn write_analysis(out: &mut String, analysis: &LoweredAnalysis) {
-    match analysis {
-        LoweredAnalysis::Op => {
+    match analysis.kind() {
+        LoweredAnalysisKind::Op => {
             out.push_str(".op");
         }
-        LoweredAnalysis::Dc {
+        LoweredAnalysisKind::Dc {
             source_name,
             start,
             stop,
@@ -367,12 +409,12 @@ fn write_analysis(out: &mut String, analysis: &LoweredAnalysis) {
             let _ = write!(
                 out,
                 ".dc {source_name} {} {} {}",
-                format_spice_number(*start).expect("validated DC start is finite"),
-                format_spice_number(*stop).expect("validated DC stop is finite"),
-                format_spice_number(*step).expect("validated DC step is finite"),
+                format_finite_number(*start),
+                format_finite_number(*stop),
+                format_finite_number(*step),
             );
         }
-        LoweredAnalysis::Ac {
+        LoweredAnalysisKind::Ac {
             sweep,
             points,
             f_start_hz,
@@ -382,11 +424,11 @@ fn write_analysis(out: &mut String, analysis: &LoweredAnalysis) {
                 out,
                 ".ac {} {points} {} {}",
                 sweep.spice_keyword(),
-                format_spice_number(*f_start_hz).expect("validated AC f_start_hz is finite"),
-                format_spice_number(*f_stop_hz).expect("validated AC f_stop_hz is finite"),
+                format_finite_number(*f_start_hz),
+                format_finite_number(*f_stop_hz),
             );
         }
-        LoweredAnalysis::Tran {
+        LoweredAnalysisKind::Tran {
             step_s,
             stop_s,
             start_s,
@@ -396,22 +438,18 @@ fn write_analysis(out: &mut String, analysis: &LoweredAnalysis) {
             let _ = write!(
                 out,
                 ".tran {} {}",
-                format_spice_number(*step_s).expect("validated TRAN step_s is finite"),
-                format_spice_number(*stop_s).expect("validated TRAN stop_s is finite"),
+                format_finite_number(*step_s),
+                format_finite_number(*stop_s),
             );
             if let Some(tmax) = max_step_s {
                 let _ = write!(
                     out,
                     " {} {}",
-                    format_spice_number(*start_s).expect("validated TRAN start_s is finite"),
-                    format_spice_number(*tmax).expect("validated TRAN max_step_s is finite"),
+                    format_finite_number(*start_s),
+                    format_finite_number(*tmax),
                 );
-            } else if *start_s > 0.0 {
-                let _ = write!(
-                    out,
-                    " {}",
-                    format_spice_number(*start_s).expect("validated TRAN start_s is finite"),
-                );
+            } else if start_s.get() > 0.0 {
+                let _ = write!(out, " {}", format_finite_number(*start_s));
             }
             if *uic {
                 out.push_str(" uic");
