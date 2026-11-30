@@ -1035,6 +1035,9 @@
         "redo",
         "save",
         "request_status",
+        "route",
+        "snap",
+        "hit",
         "job_status",
         "job_cancel"
       ],

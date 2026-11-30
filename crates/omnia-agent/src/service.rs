@@ -53,7 +53,7 @@ use crate::{
     error::Limit,
     files::{self, Roots},
     host::{DocHandle, DocHost, HeadlessHost},
-    ops, preview, read,
+    ops, plan_tools, preview, read,
     schema::{
         ApplyArgs, ChangeResult, CloseArgs, CloseResult, DocId, DocInfo, EditArgs, EditResult,
         KeyArgs, OpenArgs, PreviewResult, RequestStatus, RevArgs, SaveArgs, SaveResult,
@@ -396,6 +396,15 @@ impl<H: DocHost> AgentService<H> {
                 None,
                 Output::RequestStatus(self.request_status(session, a)),
             ),
+            Operation::Route(a) => self.on_doc(session, a.doc_id, |svc, t| {
+                Ok(Output::Route(plan_tools::route(svc.host.doc(t.handle)?, a)))
+            }),
+            Operation::Snap(a) => self.on_doc(session, a.doc_id, |svc, t| {
+                plan_tools::snap(svc.host.doc(t.handle)?, a).map(Output::Snap)
+            }),
+            Operation::Hit(a) => self.on_doc(session, a.doc_id, |svc, t| {
+                plan_tools::hit(svc.host.doc(t.handle)?, a).map(Output::Hit)
+            }),
             // Not available until A3.1, so the decoder never yields them.
             Operation::JobStatus(_) | Operation::JobCancel(_) => {
                 failure(None, None, AgentError::new(ErrorKind::UnknownOperation))
