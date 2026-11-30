@@ -1979,16 +1979,24 @@ fn extract_and_screen_deck_symbols(
     for line in &logical {
         let head = line.split(is_spice_head_delim).next().unwrap_or_default();
         if head.is_empty() {
-            continue;
+            // Non-empty logical line beginning with `(`, `,`, or `=`: fail closed.
+            return Err(LowerError::DisallowedDeckCard {
+                card: line.to_owned(),
+                parts: parts.to_vec(),
+            });
         }
         let head_lower = head.to_ascii_lowercase();
-        let rest = line[head.len()..].trim_start_matches(is_spice_whitespace);
+        let rest = line[head.len()..].trim_start_matches(is_spice_head_delim);
 
         if head_lower == ".subckt" {
-            if depth == 0
-                && let Some(name) = rest.split(is_spice_whitespace).next()
-                && !name.is_empty()
-            {
+            let name = rest.split(is_spice_head_delim).next().unwrap_or_default();
+            if name.is_empty() {
+                return Err(LowerError::DisallowedDeckCard {
+                    card: line.to_owned(),
+                    parts: parts.to_vec(),
+                });
+            }
+            if depth == 0 {
                 symbols.push((DeckSymbolKind::Subckt, name.to_owned()));
             }
             depth = depth.saturating_add(1);
@@ -2001,13 +2009,15 @@ fn extract_and_screen_deck_symbols(
             }
             depth -= 1;
         } else if head_lower == ".model" {
-            if depth == 0
-                && let Some(raw_name) = rest.split(is_spice_whitespace).next()
-            {
-                let name = raw_name.split('(').next().unwrap_or_default();
-                if !name.is_empty() {
-                    symbols.push((DeckSymbolKind::Model, name.to_owned()));
-                }
+            let name = rest.split(is_spice_head_delim).next().unwrap_or_default();
+            if name.is_empty() {
+                return Err(LowerError::DisallowedDeckCard {
+                    card: line.to_owned(),
+                    parts: parts.to_vec(),
+                });
+            }
+            if depth == 0 {
+                symbols.push((DeckSymbolKind::Model, name.to_owned()));
             }
         } else if depth == 0 || (head.starts_with('.') && !is_allowed_subckt_directive(&head_lower))
         {
