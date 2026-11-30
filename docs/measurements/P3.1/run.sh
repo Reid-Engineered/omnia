@@ -20,7 +20,7 @@ cd "$(dirname "$0")/../../.."
 phase=Preflight
 fail() { printf '%s refused: %s\n' "$phase" "$*" >&2; exit 1; }
 
-for tool in date cat ps uname lscpu free rustc cargo sha256sum git timeout python3 tar mktemp; do
+for tool in date cat ps uname lscpu free rustc cargo sha256sum git timeout python3 tar mktemp awk seq cmp kscreen-doctor sleep; do
     command -v "$tool" >/dev/null || fail "missing tool: $tool"
 done
 [[ $(uname -s) == Linux ]] || fail 'requires Linux on Orion (use run.ps1 on Windows; it certifies nothing)'
@@ -44,6 +44,11 @@ check_power() {
     done
 }
 check_power
+[[ ${XDG_SESSION_TYPE:-} == wayland && -n ${WAYLAND_DISPLAY:-} ]] || fail 'requires the owner Wayland session'
+original_scale=$(kscreen-doctor --json | python3 -c '
+import json, sys
+print(next(o["scale"] for o in json.load(sys.stdin)["outputs"] if o["name"] == "eDP-1"))')
+[[ $original_scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail 'invalid panel scale'
 
 extract_exe() { # $1 = bench target name, reads cargo json on stdin
     python3 -c '
@@ -70,6 +75,15 @@ check_checkout_clean() {
     [[ -z $dirty ]] || fail "working tree is not clean: ${dirty//$'\n'/; }"
 }
 
+# Preparation can be reviewed before these lanes finish; certification cannot.
+python3 - <<'PY'
+from pathlib import Path
+import re
+for file, task in (("ui-roadmap.md", "U2.8"), ("mcp-roadmap.md", "A1.10")):
+    heading = next(line for line in Path(file).read_text().splitlines() if line.startswith(f"### {task} "))
+    if not re.search(r"· done(?:$|[ (])", heading):
+        raise SystemExit(f"Preflight refused: dependency {task} is not done: {heading}")
+PY
 head_before=$(git rev-parse HEAD)
 check_checkout_clean
 verify_frozen() {
@@ -105,7 +119,7 @@ attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
 evidence=$attempt/raw
 complete=0
 phase=Campaign
-trap 'if (( complete == 0 )); then printf "INCOMPLETE\n" > "$attempt/status.txt"; printf "Campaign incomplete; retained in %s\n" "$attempt" >&2; fi' EXIT
+trap 'conditions > "$attempt/conditions-exit.txt" 2>&1 || true; kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1; if (( complete == 0 )); then printf "INCOMPLETE\n" > "$attempt/status.txt"; printf "Campaign incomplete; retained in %s\n" "$attempt" >&2; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$evidence" "$attempt/criterion"
@@ -113,6 +127,7 @@ printf 'INCOMPLETE\n' > "$attempt/status.txt"
 
 conditions() {
     date -Is
+    kscreen-doctor --json
     local supply
     for supply in "${supplies[@]}"; do
         [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
@@ -123,6 +138,10 @@ conditions() {
     ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
 }
 
+hash_binaries() {
+    sha256sum "$parts_bin" "$parts_doc_bin" "$agent_bin" "$agent_mem_bin" "$bench_bin"
+}
+hash_binaries > "$attempt/binaries-before.sha256"
 sha_of() { sha256sum "$1" | awk '{print $1"  "$2}'; }
 {
     uname -a; lscpu; free -h
@@ -155,6 +174,16 @@ for rep in $(seq 1 10); do
 done
 printf '%s\n' "${planned[@]}" > "$attempt/planned-order.txt"
 : > "$attempt/order.txt"
+# Freeze GUI order too, before any measurements.
+for scale in 100 125; do
+    for rep in $(seq 1 10); do
+        gui_cases=(start pan zoom)
+        for slot in 0 1 2; do
+            printf 's%s/rep%02d-%s\n' "$scale" "$rep" "${gui_cases[$(((rep - 1 + slot) % 3))]}"
+        done
+    done
+done > "$attempt/gui-planned-order.txt"
+: > "$attempt/gui-order.txt"
 
 run_timed() { # $1 = tag, $2 = case
     local tag=$1 name=$2 result=0
@@ -191,18 +220,33 @@ OMNIA_AGENT_CASE=preview_move_100_10k OMNIA_AGENT_MEM_CSV="$evidence/memory-prev
     > "$evidence/memory-preview_move_100_10k.stdout.txt" 2> "$evidence/memory-preview_move_100_10k.stderr.txt" || result=$?
 (( result == 0 )) || { printf 'Memory probe failed (%s); incomplete campaign\n' "$result" >&2; exit "$result"; }
 
-# B1 cold start (GUI; run inside the owner's Wayland session).
-"$bench_bin" start --sheet empty --runs 10 --size 1920x1080 --json "$attempt/b1-start.json" \
-    > "$attempt/b1-start.stdout.txt" 2> "$attempt/b1-start.stderr.txt" ||
-    fail 'B1 bench start failed (run inside a Wayland session on Orion)'
-
-# B9 memory + INV7 warm paint on the Embedded10k workload (GUI reports
-# memory_mb and allocs_per_frame; pan also carries the B9 figure).
-for script in pan zoom; do
-    "$bench_bin" run --sheet embedded-10k --script "$script" --frames 120 --warmup 20 \
-        --json "$attempt/inv7-$script.json" \
-        > "$attempt/inv7-$script.stdout.txt" 2> "$attempt/inv7-$script.stderr.txt" ||
-        fail "B9/INV7 bench run failed ($script; run inside a Wayland session on Orion)"
+# Fullscreen native-panel GUI regressions at both protocol scales.
+export OMNIA_BENCH_FULLSCREEN=1
+for scale in 100 125; do
+    if [[ $scale == 100 ]]; then factor=1; size=1920x1080; else factor=1.25; size=1536x864; fi
+    kscreen-doctor "output.eDP-1.scale.$factor"
+    sleep 3
+    mkdir "$attempt/s$scale"
+    for rep in $(seq 1 10); do
+        gui_cases=(start pan zoom)
+        for slot in 0 1 2; do
+            script=${gui_cases[$(((rep - 1 + slot) % 3))]}
+            tag=$(printf 's%s/rep%02d-%s' "$scale" "$rep" "$script")
+            check_power
+            conditions > "$attempt/$tag.before.txt"
+            printf '%s\n' "$tag" >> "$attempt/gui-order.txt"
+            if [[ $script == start ]]; then
+                timeout --kill-after=5s 660s "$bench_bin" start --sheet empty --runs 10 --size "$size" \
+                    --json "$attempt/$tag.json" > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt"
+            else
+                timeout --kill-after=5s 300s "$bench_bin" run --sheet embedded-10k --script "$script" \
+                    --frames 120 --warmup 20 --size "$size" --json "$attempt/$tag.json" \
+                    > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt"
+            fi
+            check_power
+            conditions > "$attempt/$tag.after.txt"
+        done
+    done
 done
 
 conditions > "$attempt/conditions-after.txt"
@@ -214,10 +258,13 @@ conditions > "$attempt/conditions-after.txt"
     printf 'BENCH_BIN=%s\n' "$(sha_of "$bench_bin")"
     printf 'HEAD=%s\n' "$(git rev-parse HEAD)"
 } > "$attempt/preserved.txt"
+hash_binaries > "$attempt/binaries-after.sha256"
+cmp "$attempt/binaries-before.sha256" "$attempt/binaries-after.sha256" || fail 'binaries changed during campaign'
+check_power
 verify_frozen 'campaign'
 
 tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
-python3 "$base/summarize.py" "$attempt" > "$attempt/summary.txt"
+python3 "$base/summarize.py" "$attempt" --reference > "$attempt/summary.txt"
 
 printf 'complete (budgets require separate HP1 human review)\n' > "$attempt/status.txt"
 complete=1

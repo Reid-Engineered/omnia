@@ -114,14 +114,14 @@ try {
     $benchBin = $benchExes[0]
 
     $headBefore = (& git rev-parse HEAD).Trim()
-    @(
-        "{0}  parts" -f (Get-FileHash -LiteralPath $partsBin -Algorithm SHA256).Hash.ToLower(),
-        "{0}  parts_doc" -f (Get-FileHash -LiteralPath $partsDocBin -Algorithm SHA256).Hash.ToLower(),
-        "{0}  agent" -f (Get-FileHash -LiteralPath $agentBin -Algorithm SHA256).Hash.ToLower(),
-        "{0}  agent-mem-probe" -f (Get-FileHash -LiteralPath $agentMemBin -Algorithm SHA256).Hash.ToLower(),
-        "{0}  omnia-bench-headless" -f (Get-FileHash -LiteralPath $benchBin -Algorithm SHA256).Hash.ToLower(),
-        "head  $headBefore"
-    ) | Set-Content -Encoding UTF8 (Join-Path $results "binary-$Label.sha256")
+    $binaryPaths = @($partsBin, $partsDocBin, $agentBin, $agentMemBin, $benchBin)
+    function Get-CampaignHashes {
+        foreach ($binaryPath in $binaryPaths) {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash.ToLower(), $binaryPath
+        }
+    }
+    $hashesBefore = @(Get-CampaignHashes)
+    $hashesBefore + "head  $headBefore" | Set-Content -Encoding UTF8 (Join-Path $results "binary-$Label.sha256")
 
     & (Join-Path $here "conditions.ps1") | Set-Content -Encoding UTF8 (Join-Path $results "conditions-before-$Label.txt")
 
@@ -162,7 +162,7 @@ try {
         if ($code -ne 0) { throw "Bench invocation failed (exit $code): $($item.Tag)" }
     }
     Remove-Item Env:OMNIA_PARTS_CASE, Env:OMNIA_PARTS_CSV, Env:OMNIA_PARTS_DOC_CASE, Env:OMNIA_PARTS_DOC_CSV, Env:OMNIA_AGENT_CASE, Env:OMNIA_AGENT_CSV, Env:CRITERION_HOME -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $critDir -ErrorAction SilentlyContinue
+    # Retain criterion output with the raw evidence.
 
     $env:OMNIA_AGENT_CASE = "preview_move_100_10k"
     $env:OMNIA_AGENT_MEM_CSV = Join-Path $rawDir "memory-preview_move_100_10k.csv"
@@ -171,7 +171,8 @@ try {
     Remove-Item Env:OMNIA_AGENT_CASE, Env:OMNIA_AGENT_MEM_CSV -ErrorAction SilentlyContinue
 
     foreach ($script in @("pan", "zoom")) {
-        & $benchBin run --sheet embedded-10k --script $script --frames 120 --warmup 20 --headless --json (Join-Path $results "inv7-$script.json") > $null
+        $runMode = if ($Gui) { @() } else { @("--headless") }
+        & $benchBin run --sheet embedded-10k --script $script --frames 120 --warmup 20 @runMode --json (Join-Path $results "inv7-$script.json") > $null
         if ($LASTEXITCODE -ne 0) { throw "INV7 headless run failed for script $script" }
     }
 
@@ -182,6 +183,10 @@ try {
 
     & (Join-Path $here "conditions.ps1") | Set-Content -Encoding UTF8 (Join-Path $results "conditions-after-$Label.txt")
     if ($headBefore -ne (& git rev-parse HEAD).Trim()) { throw "Git HEAD changed during campaign." }
+
+    $hashesAfter = @(Get-CampaignHashes)
+    $hashesAfter | Set-Content -Encoding UTF8 (Join-Path $results "binary-after-$Label.sha256")
+    if (Compare-Object $hashesBefore $hashesAfter) { throw "Binaries changed during campaign." }
 
     $python = Get-Command python3 -ErrorAction SilentlyContinue
     if (-not $python) { $python = Get-Command python -ErrorAction SilentlyContinue }
