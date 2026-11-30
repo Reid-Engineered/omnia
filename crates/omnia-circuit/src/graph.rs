@@ -3,9 +3,12 @@
 
 use std::{cmp::Ordering, ops::Range, sync::Arc};
 
-use omnia_doc::{Doc, LabelId, NetId, PartId, Pt, Rect, SymbolId, WireId};
+use omnia_doc::{Doc, DocLineage, LabelId, NetId, PartId, Pt, Rect, SymbolId, WireId};
 use omnia_symbols::SymbolLibrary;
 use smallvec::SmallVec;
+
+/// Per-symbol class from `omnia-symbols`, kept separate from [`PinRole`] (CK3, XD5, sim S1.1).
+pub use omnia_symbols::SymbolClass;
 
 use crate::{
     intern::{Interner, LookupMap, StrId},
@@ -99,19 +102,6 @@ pub enum PinRole {
     Unspecified,
 }
 
-/// Per-symbol class, kept separate from [`PinRole`] (CK3, XD5).
-///
-/// Until sim S1.1 attaches symbol classes directly to `omnia-symbols`, `Ground-COM-General` maps
-/// to [`SymbolClass::Ground`] and every other symbol maps to [`SymbolClass::Component`] (CK4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SymbolClass {
-    Component,
-    Ground,
-    PowerRail,
-    Instrument,
-    Probe,
-}
-
 /// Logical net kind (CK4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NetKind {
@@ -202,6 +192,7 @@ const ROW_NONE: u32 = u32::MAX;
 /// Derived, read-only circuit model for one [`Doc`] revision (CD1, CD7, section 11.2).
 #[derive(Debug, Clone)]
 pub struct Circuit {
+    lineage: DocLineage,
     revision: u64,
     interner: Interner,
 
@@ -273,6 +264,7 @@ impl Circuit {
     /// Derives a complete [`Circuit`] graph from `doc` and `symbols` through `Doc`'s public
     /// read-only API (CD1, CD7, CK1–CK4, CD18).
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Self {
+        let lineage = doc.lineage();
         let revision = doc.revision();
         let estimated_nets = doc.net_count();
 
@@ -386,6 +378,7 @@ impl Circuit {
             let pr = part_row.index();
             let part_id = part_ids[pr];
             let part = doc.part(part_id).expect("live part exists");
+            let part_def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
             PinSortKey {
                 designator: interner.resolve(part_designators[pr]),
                 pin_number: pin_numbers[p_idx].map(|s| interner.resolve(s)),
@@ -394,6 +387,10 @@ impl Circuit {
                 value: interner.resolve(part_values[pr]),
                 orient: part.orient,
                 bounds: part_bodies[pr],
+                part_pins: &pin_positions[part_pin_ranges[pr].as_usize_range()],
+                part_at: part.at,
+                part_params: doc.part_params(part_id),
+                part_def,
                 part: part_id,
                 pin_index: pin_indices[p_idx],
             }
@@ -599,6 +596,7 @@ impl Circuit {
         }
 
         Self {
+            lineage,
             revision,
             interner,
             part_id_to_row,
@@ -634,6 +632,12 @@ impl Circuit {
             key_to_net,
             name_to_nets,
         }
+    }
+
+    /// Document lineage this circuit was built or last updated from (`CD18`, `C1.9`).
+    #[inline]
+    pub const fn lineage(&self) -> DocLineage {
+        self.lineage
     }
 
     /// Document revision this circuit was built or last updated from.
@@ -915,11 +919,9 @@ impl Circuit {
 
 #[inline]
 fn classify_symbol(symbols: &SymbolLibrary, id: SymbolId) -> SymbolClass {
-    if id.index() < symbols.len() && symbols.get(id).name == "Ground-COM-General" {
-        SymbolClass::Ground
-    } else {
-        SymbolClass::Component
-    }
+    symbols
+        .try_get(id)
+        .map_or(SymbolClass::Component, |def| def.class)
 }
 
 #[inline]
