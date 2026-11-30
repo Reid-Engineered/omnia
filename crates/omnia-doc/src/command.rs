@@ -695,6 +695,11 @@ pub(crate) fn insert_part_with_def_raw(
     params: Params,
 ) -> PartId {
     doc.part_defs.acquire(def);
+    let pins = if pins.len() <= 4 {
+        SmallVec::from_slice(&pins)
+    } else {
+        SmallVec::from_vec(pins)
+    };
     let id = PartId(doc.parts.insert(crate::doc::StoredPart {
         part,
         pins,
@@ -1707,7 +1712,7 @@ pub(crate) fn apply_move_raw(doc: &mut Doc, items: &[ItemId], delta: Pt, acc: &m
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1814,7 +1819,7 @@ pub(crate) fn apply_reorient_raw(
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1933,7 +1938,7 @@ fn apply_transform_raw(
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let stored = doc.parts.get(id.0).expect("validated part exists");
                 if !stored.pins.is_empty() {
                     acc.nets_changed = true;
