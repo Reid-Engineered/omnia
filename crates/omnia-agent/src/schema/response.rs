@@ -20,7 +20,7 @@ use super::codec::{
     Bounds, DocId, ItemRef, JobId, LabelRef, OrientName, PartRef, Point, PreviewId, WireRef,
 };
 use super::{json::schema_value, request::parse_strict_raw, validate::validate};
-use crate::{AgentError, Catalog, OpName, SCHEMA, catalog::spec};
+use crate::{AgentError, Catalog, OpName, SCHEMA, catalog::spec, error::BlockerDto};
 
 /// A warning on a response. Schema version 1 defines no warning codes and emits none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -477,6 +477,43 @@ pub struct JobState {
     pub error: Option<AgentError>,
 }
 
+/// The result of `route` (A2.1, WD4, WINV10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RouteResult {
+    /// A valid orthogonal path from `from` to `to` (empty when `from == to`).
+    Routed { wires: Vec<WireBody> },
+    /// No valid candidate exists; `blocker` is the first obstruction on the best candidate.
+    Blocked { blocker: BlockerDto },
+}
+
+/// The result of `snap` (A2.1, WD5): mirrors `omnia_doc::Snap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SnapResult {
+    Pin { part: PartRef, pin: u32, at: Point },
+    WireEnd { wire: WireRef, at: Point },
+    Junction { at: Point },
+    WireBody { wire: WireRef, at: Point },
+    Grid { at: Point },
+}
+
+/// One picked item and the closest point on its geometry (`omnia_doc::Hit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitTarget {
+    pub item: ItemRef,
+    pub at: Point,
+}
+
+/// The result of `hit` (A2.1): `hit` is omitted when nothing lies within `tolerance`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<HitTarget>,
+}
+
 /// The result of a successful request. Which variant answers which operation is fixed by
 /// [`Output::decode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -493,6 +530,9 @@ pub enum Output {
     Change(ChangeResult),
     Saved(SaveResult),
     RequestStatus(RequestStatus),
+    Route(RouteResult),
+    Snap(SnapResult),
+    Hit(HitResult),
     Job(JobState),
 }
 
@@ -516,6 +556,9 @@ impl Output {
             OpName::Undo | OpName::Redo => Self::Change(result_of(value)?),
             OpName::Save => Self::Saved(result_of(value)?),
             OpName::RequestStatus => Self::RequestStatus(result_of(value)?),
+            OpName::Route => Self::Route(result_of(value)?),
+            OpName::Snap => Self::Snap(result_of(value)?),
+            OpName::Hit => Self::Hit(result_of(value)?),
             OpName::JobStatus | OpName::JobCancel => Self::Job(result_of(value)?),
         })
     }
@@ -533,7 +576,10 @@ impl Output {
             | Self::Preview(_)
             | Self::Applied(_)
             | Self::Change(_)
-            | Self::Saved(_) => true,
+            | Self::Saved(_)
+            | Self::Route(_)
+            | Self::Snap(_)
+            | Self::Hit(_) => true,
             Self::Capabilities(_) | Self::RequestStatus(_) | Self::Job(_) => false,
         }
     }
@@ -554,6 +600,9 @@ impl Output {
                 | (Self::Change(_), OpName::Undo | OpName::Redo)
                 | (Self::Saved(_), OpName::Save)
                 | (Self::RequestStatus(_), OpName::RequestStatus)
+                | (Self::Route(_), OpName::Route)
+                | (Self::Snap(_), OpName::Snap)
+                | (Self::Hit(_), OpName::Hit)
                 | (Self::Job(_), OpName::JobStatus | OpName::JobCancel)
         )
     }
@@ -574,6 +623,9 @@ impl Serialize for Output {
             Self::Change(v) => v.serialize(s),
             Self::Saved(v) => v.serialize(s),
             Self::RequestStatus(v) => v.serialize(s),
+            Self::Route(v) => v.serialize(s),
+            Self::Snap(v) => v.serialize(s),
+            Self::Hit(v) => v.serialize(s),
             Self::Job(v) => v.serialize(s),
         }
     }

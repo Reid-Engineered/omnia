@@ -4,6 +4,14 @@ Schema version (`AK7`): **`omnia.agent/1`**. Adding an optional field or a new o
 minor change; removing or changing an existing field or operation is a major change and requires
 a new schema version string.
 
+## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
+
+- **2026-11-30 (`A2.1`):** Added read-only planner query operations `route` (`omnia_route`),
+  `snap` (`omnia_snap`), and `hit` (`omnia_hit`) in `crates/omnia-agent/src/plan_tools.rs`
+  backing `omnia_doc::route::route`, `omnia_doc::snap`, and `omnia_doc::hit_test` (`WD4`, `WD5`,
+  `WINV10`). Added 9 committed JSON Schema 2020-12 files under `crates/omnia-agent/schema/`
+  (53 total) and updated the contract and exact MCP transcripts.
+
 ## `omnia.agent/1` — Milestone A1 (headless read, preview, apply, undo, open, save)
 
 - **2026-11-25 (`A1.9`):** Published the agent contract ([omnia-agent.md](omnia-agent.md)),

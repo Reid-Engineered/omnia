@@ -85,6 +85,9 @@ names! {
         Redo => "redo",
         Save => "save",
         RequestStatus => "request_status",
+        Route => "route",
+        Snap => "snap",
+        Hit => "hit",
         JobStatus => "job_status",
         JobCancel => "job_cancel",
     }
@@ -180,7 +183,10 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Apply
         | OpName::Undo
         | OpName::Redo
-        | OpName::Save => true,
+        | OpName::Save
+        | OpName::Route
+        | OpName::Snap
+        | OpName::Hit => true,
         OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
             false
         }
@@ -300,6 +306,27 @@ pub const fn spec(op: OpName) -> OpSpec {
             &[0],
             READ_ONCE,
             "Report whether the request with this idempotency key ran, and its response.",
+        ),
+        OpName::Route => row(
+            op,
+            "omnia_route",
+            &[0],
+            READ,
+            "Route an orthogonal wire path between two points without touching foreign items (WD4, WINV10).",
+        ),
+        OpName::Snap => row(
+            op,
+            "omnia_snap",
+            &[0],
+            READ,
+            "Snap a sheet point by WD5 priority: pin, wire end or junction, wire body, then grid.",
+        ),
+        OpName::Hit => row(
+            op,
+            "omnia_hit",
+            &[0],
+            READ,
+            "Find the nearest item within an inclusive Euclidean tolerance of a sheet point.",
         ),
         // A3.1 makes these available.
         OpName::JobStatus => later(row(

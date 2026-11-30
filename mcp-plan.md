@@ -484,6 +484,18 @@ Read results as built at A1.4 (`src/read.rs`, 2026-11-22):
   extent in nanometres (K7's placed size) and pins in the order a `PinRef` indexes. It has no
   committed schema yet: resources are A1.8's, which publishes one beside the resource.
 
+Planner query results as built at A2.1 (`src/plan_tools.rs`, 2026-11-30):
+
+- `route {doc_id, from, to, first_leg?}` calls `omnia_doc::route::route` (`WD4`, `WINV10`;
+  `first_leg` is `"horizontal"` or `"vertical"`, defaulting to `"horizontal"`). It returns
+  `{"status": "routed", "wires": [{"a": [..], "b": [..]}, ...]}` (empty when `from == to`) or
+  `{"status": "blocked", "blocker": <Blocker>}`.
+- `snap {doc_id, at, radius, grid?}` calls `omnia_doc::snap` (`WD5`; `at` inside K1, `radius >= 0`,
+  `grid >= 1` defaulting to `GRID_NM`). It returns a `kind`-tagged target: `pin {part, pin, at}`,
+  `wire_end {wire, at}`, `junction {at}`, `wire_body {wire, at}`, or `grid {at}`.
+- `hit {doc_id, at, tolerance}` calls `omnia_doc::hit_test` (`at` inside K1, `tolerance >= 0`).
+  It returns `{"hit": {"item", "at"}}`, or `{}` when nothing lies within `tolerance`.
+
 ### 9.4 Errors
 
 ```json
@@ -568,7 +580,7 @@ Tier is the AD7 tier. Annotations are MCP tool annotations.
 | `omnia_save {doc_id, path?, approval?}` | 2 or 3 | destructive | A1 |
 | `omnia_close {doc_id, discard_unsaved?, approval?}` | 0 or 3 | destructive | A1 |
 | `omnia_request_status {idempotency_key}` | 0 | read-only | A1 |
-| `omnia_route`, `omnia_snap`, `omnia_hit` | 0 | read-only, idempotent | A2 |
+| `omnia_route {doc_id, from, to, first_leg?}`, `omnia_snap {doc_id, at, radius, grid?}`, `omnia_hit {doc_id, at, tolerance}` | 0 | read-only, idempotent | A2 |
 | `omnia_render_svg {doc_id, area?, theme}` | 0 | read-only, idempotent | A2 |
 | `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; not listed before A3.1 |
 | `omnia_context {doc_id, views, budget?, format?}` | 0 | read-only, idempotent | context C2.1 (`circuit?` on preview and apply: C2.2) |
