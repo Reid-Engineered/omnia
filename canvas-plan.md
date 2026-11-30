@@ -531,11 +531,26 @@ impl Clip {
     pub fn anchor_pin(&self) -> Option<Pt>;              // K2: pin 0 of first pinned part
     pub fn reoriented(&self, by: Orient) -> Self;        // reorients around clip-local (0, 0)
 }
+pub enum NetMember { Pin { part: PartId, pin: u32 }, Wire(WireId), Label(LabelId) }
+pub struct MovedMember { pub member: NetMember, pub from: NetId, pub to: NetId }
+pub struct NetMapping { pub net: NetId, pub from: SmallVec<[NetId; 2]> }
+pub struct NetRenumber { pub from: NetId, pub to: NetId }
+pub struct NetDelta { pub retired: Vec<NetId>, pub created: Vec<NetId>,
+                      pub mapping: Vec<NetMapping>, pub moved: Vec<MovedMember>,
+                      pub labels: Vec<LabelId>, pub renumbered: Vec<NetRenumber> }
+impl NetDelta { pub fn is_empty(&self) -> bool; }
 pub struct Change { pub revision: u64, pub dirty: Option<Rect>,
                     pub added: Vec<ItemId>, pub removed: Vec<ItemId>,
-                    pub modified: Vec<PartId>, pub nets_changed: bool }
-// P2.2 (parts-plan.md PD8, XD7): `modified` lists the parts whose params or definition
+                    pub modified: Vec<PartId>, pub edited_parts: Vec<PartId>,
+                    pub modified_wires: Vec<WireId>, pub modified_labels: Vec<LabelId>,
+                    pub nets_changed: bool, pub net_delta: NetDelta }
+// P2.2 (parts-plan.md PD8, XD7): `modified` lists the surviving parts whose params or definition
 // changed (SetParam, primary-synced SetText, every instance of an UpdatePartDef) even when geometry and text did not.
+// C1.1 (context-plan.md CD2, CINV12): `edited_parts` lists surviving parts whose designator,
+// value, position or orientation changed; `modified_wires` lists surviving wires whose endpoints
+// changed; `modified_labels` lists surviving labels whose position or text changed; `net_delta`
+// gives the transaction-level logical connectivity delta (each list deterministically sorted and
+// deduplicated). `nets_changed` keeps its D2 meaning and satisfies `!net_delta.is_empty() => nets_changed`.
 // added/removed are membership deltas only: an item that keeps its id with new geometry
 // (moved, reoriented, merge survivor, first piece of a split) is in neither; `dirty` covers
 // its old and new bounds. Consumers invalidate from dirty/revision, not the id lists.
