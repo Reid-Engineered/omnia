@@ -42,7 +42,7 @@ use std::io::{self, Read, Write};
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::thread::{self, JoinHandle};
@@ -73,8 +73,6 @@ const MSG_SHUTDOWN: u8 = 14;
 
 const INPUT_POINTER_MOVE: u8 = 1;
 const INPUT_KEY_DOWN: u8 = 2;
-
-static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 // ---- CLI configuration ----------------------------------------------------------------------
 
@@ -538,6 +536,16 @@ fn random_token() -> Result<[u8; TOKEN_LEN], String> {
     os::random_token()
 }
 
+fn random_suffix_hex() -> Result<String, String> {
+    use std::fmt::Write as _;
+    let bytes = random_token()?;
+    let mut hex = String::with_capacity(32);
+    for b in &bytes[..16] {
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
 // ---- Shared-memory ring & OS IPC (Windows + Linux) ------------------------------------------
 
 fn ring_layout(width: u32, height: u32) -> Result<(usize, usize, usize), String> {
@@ -617,19 +625,29 @@ impl ShmRing {
     }
 
     fn write_header(&mut self) {
-        // SAFETY: mapping is at least HEADER_SIZE bytes and exclusively owned during creation.
-        let hdr = unsafe { std::slice::from_raw_parts_mut(self.inner.as_ptr(), 28) };
+        let mut hdr = [0u8; 28];
         hdr[0..8].copy_from_slice(&SHM_MAGIC);
         hdr[8..12].copy_from_slice(&SHM_VERSION.to_le_bytes());
         hdr[12..16].copy_from_slice(&self.width.to_le_bytes());
         hdr[16..20].copy_from_slice(&self.height.to_le_bytes());
         hdr[20..24].copy_from_slice(&(self.slot_stride as u32).to_le_bytes());
         hdr[24..28].copy_from_slice(&(RING_SLOTS as u32).to_le_bytes());
+        // SAFETY: mapping is at least HEADER_SIZE (4096) bytes; copy via raw pointer avoids
+        // creating Rust aliasing references into cross-process shared memory.
+        unsafe {
+            std::ptr::copy_nonoverlapping(hdr.as_ptr(), self.inner.as_ptr(), hdr.len());
+        }
+        fence(Ordering::Release);
     }
 
     fn validate_header(&self) -> Result<(), String> {
-        // SAFETY: mapping is at least HEADER_SIZE bytes.
-        let hdr = unsafe { std::slice::from_raw_parts(self.inner.as_ptr(), 28) };
+        fence(Ordering::Acquire);
+        let mut hdr = [0u8; 28];
+        // SAFETY: mapping is at least HEADER_SIZE (4096) bytes; raw pointer copy avoids
+        // creating `&[u8]` references over cross-process shared memory.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.inner.as_ptr(), hdr.as_mut_ptr(), hdr.len());
+        }
         if hdr[0..8] != SHM_MAGIC {
             return Err("invalid shared-memory magic".into());
         }
@@ -660,18 +678,47 @@ impl ShmRing {
         Ok(off)
     }
 
-    fn slot_slice(&self, slot: usize) -> Result<&[u8], String> {
+    /// Copies one slot out of cross-process shared memory into a newly allocated private buffer
+    /// using raw pointers + Acquire fence (never forming `&[u8]` references to SHM).
+    fn read_slot_to_vec(&self, slot: usize) -> Result<Vec<u8>, String> {
         let off = self.slot_offset(slot)?;
-        // SAFETY: offset + pixel_bytes <= total_bytes and caller holds IPC slot ownership.
-        Ok(unsafe { std::slice::from_raw_parts(self.inner.as_ptr().add(off), self.pixel_bytes) })
+        fence(Ordering::Acquire);
+        let mut out = Vec::with_capacity(self.pixel_bytes);
+        // SAFETY: `off + self.pixel_bytes <= self.total_bytes`; `out` has capacity `self.pixel_bytes`
+        // and does not overlap with the OS shared-memory mapping.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                self.inner.as_ptr().add(off),
+                out.as_mut_ptr(),
+                self.pixel_bytes,
+            );
+            out.set_len(self.pixel_bytes);
+        }
+        Ok(out)
     }
 
-    fn slot_slice_mut(&mut self, slot: usize) -> Result<&mut [u8], String> {
+    /// Copies a rendered private pixel buffer into one slot of cross-process shared memory using
+    /// raw pointers + Release fence (never forming `&mut [u8]` references to SHM).
+    fn write_slot_from(&mut self, slot: usize, src: &[u8]) -> Result<(), String> {
+        if src.len() != self.pixel_bytes {
+            return Err(format!(
+                "slot write size mismatch: got {}, expected {}",
+                src.len(),
+                self.pixel_bytes
+            ));
+        }
         let off = self.slot_offset(slot)?;
-        // SAFETY: offset + pixel_bytes <= total_bytes and caller holds IPC slot ownership.
-        Ok(unsafe {
-            std::slice::from_raw_parts_mut(self.inner.as_ptr().add(off), self.pixel_bytes)
-        })
+        // SAFETY: `off + self.pixel_bytes <= self.total_bytes`; `src` is a private slice that
+        // does not overlap with the OS shared-memory mapping.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                src.as_ptr(),
+                self.inner.as_ptr().add(off),
+                self.pixel_bytes,
+            );
+        }
+        fence(Ordering::Release);
+        Ok(())
     }
 }
 
@@ -680,11 +727,11 @@ type BoxWriter = Box<dyn Write + Send>;
 
 #[cfg(windows)]
 mod os {
-    use super::{BoxReader, BoxWriter, TOKEN_LEN};
+    use super::{BoxReader, BoxWriter, TOKEN_LEN, authenticate_host_handshake};
     use std::ffi::c_void;
     use std::io::{self, Read, Write};
     use std::ptr::{null, null_mut};
-    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
 
@@ -693,6 +740,7 @@ mod os {
     const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
     const PIPE_ACCESS_INBOUND: u32 = 0x0000_0001;
     const PIPE_ACCESS_OUTBOUND: u32 = 0x0000_0002;
+    const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
     const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
     const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
     const PIPE_WAIT: u32 = 0x0000_0000;
@@ -700,11 +748,36 @@ mod os {
     const GENERIC_READ: u32 = 0x8000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const OPEN_EXISTING: u32 = 3;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    const ERROR_ALREADY_EXISTS: u32 = 183;
     const ERROR_PIPE_CONNECTED: u32 = 535;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_USER_INFO_CLASS: u32 = 1;
+    const SDDL_REVISION_1: u32 = 1;
     const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        security_descriptor: *mut c_void,
+        inherit_handle: i32,
+    }
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: *mut c_void,
+        attributes: u32,
+    }
+
+    #[repr(C)]
+    struct TokenUser {
+        user: SidAndAttributes,
+    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        safe fn GetCurrentProcess() -> *mut c_void;
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
         fn CreateFileMappingW(
             file: *mut c_void,
             attrs: *const c_void,
@@ -761,6 +834,29 @@ mod os {
         fn GetLastError() -> u32;
     }
 
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(
+            process: *mut c_void,
+            desired_access: u32,
+            token_handle: *mut *mut c_void,
+        ) -> i32;
+        fn GetTokenInformation(
+            token_handle: *mut c_void,
+            info_class: u32,
+            info: *mut c_void,
+            info_len: u32,
+            return_len: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, string_sid: *mut *mut u16) -> i32;
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string_sd: *const u16,
+            string_sd_revision: u32,
+            sd: *mut *mut c_void,
+            sd_size: *mut u32,
+        ) -> i32;
+    }
+
     #[link(name = "bcrypt")]
     unsafe extern "system" {
         fn BCryptGenRandom(alg: *mut c_void, buf: *mut u8, len: u32, flags: u32) -> i32;
@@ -768,6 +864,121 @@ mod os {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    struct OwnerSecurityDescriptor {
+        sd: *mut c_void,
+    }
+
+    impl OwnerSecurityDescriptor {
+        /// Builds a protected owner-only DACL (`D:P(A;;GA;;;<current-user-SID>)`, `EK10`).
+        fn current_user() -> Result<Self, String> {
+            let mut token_raw: *mut c_void = null_mut();
+            // SAFETY: querying the current process token with TOKEN_QUERY.
+            let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_raw) };
+            if ok == 0 || token_raw.is_null() {
+                return Err(format!(
+                    "OpenProcessToken failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            let _token_guard = RawHandle(token_raw);
+
+            let mut needed = 0u32;
+            // SAFETY: probe buffer size for TokenUser.
+            let _ = unsafe {
+                GetTokenInformation(token_raw, TOKEN_USER_INFO_CLASS, null_mut(), 0, &mut needed)
+            };
+            let err = unsafe { GetLastError() };
+            if needed == 0 || err != ERROR_INSUFFICIENT_BUFFER {
+                return Err(format!(
+                    "GetTokenInformation(size) failed (Win32 {err}, needed={needed})"
+                ));
+            }
+            // Allocate word-aligned storage so casting to `TokenUser` is properly aligned.
+            let words = (needed as usize).div_ceil(size_of::<usize>());
+            let mut buf = vec![0usize; words];
+            let byte_len = (words * size_of::<usize>()) as u32;
+            // SAFETY: `buf` is at least `needed` bytes and pointer-aligned.
+            let ok = unsafe {
+                GetTokenInformation(
+                    token_raw,
+                    TOKEN_USER_INFO_CLASS,
+                    buf.as_mut_ptr().cast(),
+                    byte_len,
+                    &mut needed,
+                )
+            };
+            if ok == 0 {
+                return Err(format!(
+                    "GetTokenInformation(TokenUser) failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            // SAFETY: `GetTokenInformation` populated a valid `TokenUser` at the start of `buf`.
+            let sid = unsafe { (*(buf.as_ptr() as *const TokenUser)).user.sid };
+            let mut sid_ptr: *mut u16 = null_mut();
+            // SAFETY: `sid` points into live `buf`; `sid_ptr` is freed via `LocalFree` below.
+            let ok = unsafe { ConvertSidToStringSidW(sid, &mut sid_ptr) };
+            if ok == 0 || sid_ptr.is_null() {
+                return Err(format!(
+                    "ConvertSidToStringSidW failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            let sid_string = {
+                // SAFETY: `ConvertSidToStringSidW` returns a NUL-terminated UTF-16 string.
+                let mut len = 0usize;
+                unsafe {
+                    while *sid_ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(sid_ptr, len);
+                    let decoded = String::from_utf16(slice)
+                        .map_err(|e| format!("invalid UTF-16 SID string: {e}"));
+                    LocalFree(sid_ptr.cast());
+                    decoded?
+                }
+            };
+
+            let sddl = wide(&format!("D:P(A;;GA;;;{sid_string})"));
+            let mut sd: *mut c_void = null_mut();
+            // SAFETY: `sddl` is a valid NUL-terminated UTF-16 SDDL string; freed in `Drop`.
+            let ok = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    null_mut(),
+                )
+            };
+            if ok == 0 || sd.is_null() {
+                return Err(format!(
+                    "ConvertStringSecurityDescriptorToSecurityDescriptorW failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            Ok(Self { sd })
+        }
+
+        fn attrs(&self) -> SecurityAttributes {
+            SecurityAttributes {
+                length: size_of::<SecurityAttributes>() as u32,
+                security_descriptor: self.sd,
+                inherit_handle: 0,
+            }
+        }
+    }
+
+    impl Drop for OwnerSecurityDescriptor {
+        fn drop(&mut self) {
+            if !self.sd.is_null() {
+                // SAFETY: `self.sd` was allocated by `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+                unsafe {
+                    LocalFree(self.sd);
+                }
+            }
+        }
     }
 
     pub fn random_token() -> Result<[u8; TOKEN_LEN], String> {
@@ -794,15 +1005,17 @@ mod os {
 
     impl ShmHandle {
         pub fn create(name_hint: &str, total_bytes: usize) -> Result<(Self, String), String> {
+            let sd = OwnerSecurityDescriptor::current_user()?;
+            let sa = sd.attrs();
             let name = format!("Local\\{name_hint}");
             let name_w = wide(&name);
             let high = ((total_bytes as u64) >> 32) as u32;
             let low = total_bytes as u32;
-            // SAFETY: valid null-terminated UTF-16 name and pagefile-backed mapping.
+            // SAFETY: valid null-terminated UTF-16 name, owner-only DACL, pagefile-backed mapping.
             let mapping = unsafe {
                 CreateFileMappingW(
                     INVALID_HANDLE_VALUE,
-                    null(),
+                    (&sa as *const SecurityAttributes).cast(),
                     PAGE_READWRITE,
                     high,
                     low,
@@ -813,6 +1026,13 @@ mod os {
                 return Err(format!(
                     "CreateFileMappingW({name}) failed: {}",
                     io::Error::last_os_error()
+                ));
+            }
+            // Refuse pre-existing mappings to prevent local squatter attacks (EK10).
+            if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+                unsafe { CloseHandle(mapping) };
+                return Err(format!(
+                    "CreateFileMappingW({name}) refused: mapping already exists"
                 ));
             }
             // SAFETY: `mapping` is a live file-mapping handle of size `total_bytes`.
@@ -879,7 +1099,7 @@ mod os {
 
     struct RawHandle(*mut c_void);
 
-    // SAFETY: Win32 pipe handles are safely transferred across threads when uniquely owned.
+    // SAFETY: Win32 handles are safely transferred across threads when uniquely owned.
     unsafe impl Send for RawHandle {}
 
     impl Drop for RawHandle {
@@ -893,14 +1113,79 @@ mod os {
         }
     }
 
-    struct PipeHandle(RawHandle);
+    struct HandleSlot {
+        raw: Option<*mut c_void>,
+        cancelled: bool,
+    }
+
+    // SAFETY: Win32 pipe handles are thread-safe kernel handles; access is serialised by `Mutex`.
+    unsafe impl Send for HandleSlot {}
+
+    /// Mutex-guarded handle slot so `CancelIoEx` never races with `CloseHandle`.
+    struct GuardedHandle(Arc<Mutex<HandleSlot>>);
+
+    impl GuardedHandle {
+        fn new(raw: *mut c_void) -> Self {
+            Self(Arc::new(Mutex::new(HandleSlot {
+                raw: Some(raw),
+                cancelled: false,
+            })))
+        }
+
+        fn clone_canceller(&self) -> Self {
+            Self(self.0.clone())
+        }
+
+        fn raw_if_active(&self) -> Option<*mut c_void> {
+            let guard = self.0.lock().unwrap();
+            if guard.cancelled { None } else { guard.raw }
+        }
+
+        fn cancel(&self) {
+            let mut guard = self.0.lock().unwrap();
+            guard.cancelled = true;
+            if let Some(h) = guard.raw {
+                // SAFETY: Mutex is held across `CancelIoEx`, preventing concurrent `CloseHandle`.
+                unsafe {
+                    CancelIoEx(h, null_mut());
+                }
+            }
+        }
+
+        fn close(&self) {
+            let mut guard = self.0.lock().unwrap();
+            if let Some(h) = guard.raw.take()
+                && !h.is_null()
+                && h != INVALID_HANDLE_VALUE
+            {
+                // SAFETY: Unique close under mutex; subsequent `cancel`/`close` see `None`.
+                unsafe {
+                    CloseHandle(h);
+                }
+            }
+        }
+    }
+
+    struct PipeHandle(GuardedHandle);
+
+    impl Drop for PipeHandle {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
 
     impl Read for PipeHandle {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Some(h) = self.0.raw_if_active() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "pipe cancelled or closed",
+                ));
+            };
             let mut got = 0u32;
             let len = buf.len().min(u32::MAX as usize) as u32;
-            // SAFETY: `buf` is valid for `len` writable bytes; handle is a live pipe.
-            let ok = unsafe { ReadFile(self.0.0, buf.as_mut_ptr(), len, &mut got, null_mut()) };
+            // SAFETY: `buf` is valid for `len` writable bytes; `PipeHandle` owns `h` until `Drop`.
+            let ok = unsafe { ReadFile(h, buf.as_mut_ptr(), len, &mut got, null_mut()) };
             if ok == 0 {
                 let err = io::Error::last_os_error();
                 // Broken pipe on peer shutdown maps to EOF (0 bytes).
@@ -915,10 +1200,13 @@ mod os {
 
     impl Write for PipeHandle {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let Some(h) = self.0.raw_if_active() else {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+            };
             let mut wrote = 0u32;
             let len = buf.len().min(u32::MAX as usize) as u32;
-            // SAFETY: `buf` is valid for `len` readable bytes; handle is a live pipe.
-            let ok = unsafe { WriteFile(self.0.0, buf.as_ptr(), len, &mut wrote, null_mut()) };
+            // SAFETY: `buf` is valid for `len` readable bytes; `PipeHandle` owns `h` until `Drop`.
+            let ok = unsafe { WriteFile(h, buf.as_ptr(), len, &mut wrote, null_mut()) };
             if ok == 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -934,27 +1222,29 @@ mod os {
 
     pub struct IpcServer {
         addr: String,
-        c2h: Option<RawHandle>,
-        h2c: Option<RawHandle>,
+        c2h: Option<PipeHandle>,
+        h2c: Option<PipeHandle>,
     }
 
     impl IpcServer {
         pub fn bind(name_hint: &str) -> Result<Self, String> {
+            let sd = OwnerSecurityDescriptor::current_user()?;
+            let sa = sd.attrs();
             let base = format!("\\\\.\\pipe\\{name_hint}");
             let c2h_name = wide(&format!("{base}-c2h"));
             let h2c_name = wide(&format!("{base}-h2c"));
             let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
-            // SAFETY: valid null-terminated UTF-16 pipe names; local clients only.
+            // SAFETY: valid UTF-16 pipe name, owner-only DACL, local clients only, first instance.
             let c2h = unsafe {
                 CreateNamedPipeW(
                     c2h_name.as_ptr(),
-                    PIPE_ACCESS_INBOUND,
+                    PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                     mode,
                     1,
                     65_536,
                     65_536,
                     0,
-                    null(),
+                    (&sa as *const SecurityAttributes).cast(),
                 )
             };
             if c2h == INVALID_HANDLE_VALUE {
@@ -963,28 +1253,31 @@ mod os {
                     io::Error::last_os_error()
                 ));
             }
-            // SAFETY: valid null-terminated UTF-16 pipe name; local clients only.
+            let c2h = PipeHandle(GuardedHandle::new(c2h));
+            // SAFETY: valid UTF-16 pipe name, owner-only DACL, local clients only, first instance.
             let h2c = unsafe {
                 CreateNamedPipeW(
                     h2c_name.as_ptr(),
-                    PIPE_ACCESS_OUTBOUND,
+                    PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                     mode,
                     1,
                     65_536,
                     65_536,
                     0,
-                    null(),
+                    (&sa as *const SecurityAttributes).cast(),
                 )
             };
             if h2c == INVALID_HANDLE_VALUE {
-                let err = io::Error::last_os_error();
-                unsafe { CloseHandle(c2h) };
-                return Err(format!("CreateNamedPipeW(h2c) failed: {err}"));
+                return Err(format!(
+                    "CreateNamedPipeW(h2c) failed: {}",
+                    io::Error::last_os_error()
+                ));
             }
+            let h2c = PipeHandle(GuardedHandle::new(h2c));
             Ok(Self {
                 addr: base,
-                c2h: Some(RawHandle(c2h)),
-                h2c: Some(RawHandle(h2c)),
+                c2h: Some(c2h),
+                h2c: Some(h2c),
             })
         }
 
@@ -992,17 +1285,27 @@ mod os {
             &self.addr
         }
 
-        pub fn accept(mut self, timeout: Duration) -> Result<(BoxReader, BoxWriter), String> {
-            let c2h = self.c2h.take().ok_or("pipe already accepted")?;
-            let h2c = self.h2c.take().ok_or("pipe already accepted")?;
-            let c2h_raw = c2h.0 as usize;
-            let h2c_raw = h2c.0 as usize;
+        /// Accepts the sidecar connection and authenticates the 256-bit `Hello` bearer token
+        /// within one bounded `timeout` (`EK10`).
+        pub fn accept_authenticated(
+            mut self,
+            expected_token: &[u8; TOKEN_LEN],
+            timeout: Duration,
+        ) -> Result<(BoxReader, BoxWriter), String> {
+            let mut c2h = self.c2h.take().ok_or("pipe already accepted")?;
+            let mut h2c = self.h2c.take().ok_or("pipe already accepted")?;
+            let c2h_cancel = c2h.0.clone_canceller();
+            let h2c_cancel = h2c.0.clone_canceller();
+            let token = *expected_token;
             let (tx, rx) = mpsc::channel();
             let join = thread::Builder::new()
                 .name("es2-pipe-accept".into())
                 .spawn(move || {
-                    let connect = |h: *mut c_void| -> Result<(), String> {
-                        // SAFETY: `h` is a live server named pipe handle.
+                    let connect = |pipe: &PipeHandle| -> Result<(), String> {
+                        let Some(h) = pipe.0.raw_if_active() else {
+                            return Err("pipe cancelled before connect".into());
+                        };
+                        // SAFETY: `pipe` owns `h` until `Drop` and `CancelIoEx` is mutex-guarded.
                         let ok = unsafe { ConnectNamedPipe(h, null_mut()) };
                         if ok == 0 {
                             let code = unsafe { GetLastError() };
@@ -1012,7 +1315,9 @@ mod os {
                         }
                         Ok(())
                     };
-                    let res = connect(c2h.0).and_then(|()| connect(h2c.0));
+                    let res = connect(&c2h)
+                        .and_then(|()| connect(&h2c))
+                        .and_then(|()| authenticate_host_handshake(&mut c2h, &mut h2c, &token));
                     let _ = tx.send(res.map(|()| (c2h, h2c)));
                 })
                 .map_err(|e| format!("spawn accept thread: {e}"))?;
@@ -1020,20 +1325,25 @@ mod os {
             match rx.recv_timeout(timeout) {
                 Ok(Ok((c2h, h2c))) => {
                     let _ = join.join();
-                    Ok((Box::new(PipeHandle(c2h)), Box::new(PipeHandle(h2c))))
+                    Ok((Box::new(c2h), Box::new(h2c)))
                 }
                 Ok(Err(err)) => {
                     let _ = join.join();
                     Err(err)
                 }
                 Err(_) => {
-                    // SAFETY: cancel any blocking ConnectNamedPipe on these handles before join.
-                    unsafe {
-                        CancelIoEx(c2h_raw as *mut c_void, null_mut());
-                        CancelIoEx(h2c_raw as *mut c_void, null_mut());
+                    // Cancel both pipes repeatedly until the accept thread exits its current
+                    // blocking Win32 call; `GuardedHandle` serialises `CancelIoEx` with `CloseHandle`.
+                    loop {
+                        c2h_cancel.cancel();
+                        h2c_cancel.cancel();
+                        match rx.recv_timeout(Duration::from_millis(10)) {
+                            Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        }
                     }
                     let _ = join.join();
-                    Err(format!("named-pipe accept timed out after {timeout:?}"))
+                    Err(format!("sidecar handshake timed out after {timeout:?}"))
                 }
             }
         }
@@ -1060,6 +1370,7 @@ mod os {
                 io::Error::last_os_error()
             ));
         }
+        let writer = PipeHandle(GuardedHandle::new(writer));
         // SAFETY: opening existing named pipe endpoint.
         let reader = unsafe {
             CreateFileW(
@@ -1073,23 +1384,22 @@ mod os {
             )
         };
         if reader == INVALID_HANDLE_VALUE {
-            let err = io::Error::last_os_error();
-            unsafe { CloseHandle(writer) };
-            return Err(format!("CreateFileW({addr}-h2c) failed: {err}"));
+            return Err(format!(
+                "CreateFileW({addr}-h2c) failed: {}",
+                io::Error::last_os_error()
+            ));
         }
-        Ok((
-            Box::new(PipeHandle(RawHandle(reader))),
-            Box::new(PipeHandle(RawHandle(writer))),
-        ))
+        let reader = PipeHandle(GuardedHandle::new(reader));
+        Ok((Box::new(reader), Box::new(writer)))
     }
 }
 
 #[cfg(target_os = "linux")]
 mod os {
-    use super::{BoxReader, BoxWriter, TOKEN_LEN};
-    use std::fs::{File, OpenOptions};
+    use super::{BoxReader, BoxWriter, TOKEN_LEN, authenticate_host_handshake};
+    use std::fs::{DirBuilder, File, OpenOptions};
     use std::io::{self, Read};
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
@@ -1104,18 +1414,79 @@ mod os {
         Ok(token)
     }
 
-    fn runtime_dir() -> PathBuf {
-        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-            let p = PathBuf::from(dir);
-            if p.is_dir() {
-                return p;
-            }
+    /// Returns an owner-only `0700` runtime directory (`$XDG_RUNTIME_DIR/omnia` when available,
+    /// otherwise a per-UID `0700` directory under `/dev/shm` or `$TMPDIR`).
+    fn runtime_dir() -> Result<PathBuf, String> {
+        // SAFETY: `geteuid` is always safe and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        let base = if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR")
+            && Path::new(&dir).is_dir()
+        {
+            PathBuf::from(dir).join("omnia")
+        } else if Path::new("/dev/shm").is_dir() {
+            PathBuf::from(format!("/dev/shm/omnia-uid-{uid}"))
+        } else {
+            std::env::temp_dir().join(format!("omnia-uid-{uid}"))
+        };
+        match DirBuilder::new().mode(0o700).create(&base) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(format!("create runtime dir {}: {err}", base.display())),
         }
-        let shm = Path::new("/dev/shm");
-        if shm.is_dir() {
-            return shm.to_path_buf();
+        let meta = std::fs::symlink_metadata(&base)
+            .map_err(|e| format!("lstat runtime dir {}: {e}", base.display()))?;
+        if !meta.file_type().is_dir() {
+            return Err(format!(
+                "runtime dir {} is not a real directory",
+                base.display()
+            ));
         }
-        std::env::temp_dir()
+        if meta.uid() != uid {
+            return Err(format!(
+                "runtime dir {} owned by uid {}, expected {uid}",
+                base.display(),
+                meta.uid()
+            ));
+        }
+        if (meta.mode() & 0o777) != 0o700 {
+            std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("chmod 0700 {}: {e}", base.display()))?;
+        }
+        Ok(base)
+    }
+
+    fn verify_peer_uid(stream: &UnixStream) -> Result<(), String> {
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: u32::MAX,
+            gid: u32::MAX,
+        };
+        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: `cred` and `len` are valid writable out-parameters for `SO_PEERCRED`.
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(format!(
+                "getsockopt(SO_PEERCRED) failed: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        // SAFETY: `geteuid` is always safe.
+        let my_uid = unsafe { libc::geteuid() };
+        if cred.uid != my_uid {
+            return Err(format!(
+                "refused peer uid {} (expected host uid {my_uid})",
+                cred.uid
+            ));
+        }
+        Ok(())
     }
 
     pub struct ShmHandle {
@@ -1127,7 +1498,7 @@ mod os {
 
     impl ShmHandle {
         pub fn create(name_hint: &str, total_bytes: usize) -> Result<(Self, String), String> {
-            let path = runtime_dir().join(format!("{name_hint}.shm"));
+            let path = runtime_dir()?.join(format!("{name_hint}.shm"));
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -1233,7 +1604,7 @@ mod os {
 
     impl IpcServer {
         pub fn bind(name_hint: &str) -> Result<Self, String> {
-            let path = runtime_dir().join(format!("{name_hint}.sock"));
+            let path = runtime_dir()?.join(format!("{name_hint}.sock"));
             let _ = std::fs::remove_file(&path);
             let listener = UnixListener::bind(&path)
                 .map_err(|e| format!("bind uds {}: {e}", path.display()))?;
@@ -1251,12 +1622,18 @@ mod os {
             &self.addr
         }
 
-        pub fn accept(self, timeout: Duration) -> Result<(BoxReader, BoxWriter), String> {
+        /// Accepts the sidecar connection, verifies `SO_PEERCRED` UID, and authenticates the
+        /// 256-bit `Hello` bearer token within one bounded `timeout` (`EK10`).
+        pub fn accept_authenticated(
+            self,
+            expected_token: &[u8; TOKEN_LEN],
+            timeout: Duration,
+        ) -> Result<(BoxReader, BoxWriter), String> {
             self.listener
                 .set_nonblocking(true)
                 .map_err(|e| format!("uds nonblocking: {e}"))?;
             let deadline = Instant::now() + timeout;
-            let stream = loop {
+            let mut stream = loop {
                 match self.listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -1268,10 +1645,28 @@ mod os {
                     Err(err) => return Err(format!("uds accept: {err}")),
                 }
             };
+            verify_peer_uid(&stream)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("sidecar handshake timed out after {timeout:?}"));
+            }
             stream
                 .set_nonblocking(false)
                 .map_err(|e| format!("uds blocking: {e}"))?;
-            let writer = stream.try_clone().map_err(|e| format!("uds clone: {e}"))?;
+            stream
+                .set_read_timeout(Some(remaining))
+                .map_err(|e| format!("uds set_read_timeout: {e}"))?;
+            stream
+                .set_write_timeout(Some(remaining))
+                .map_err(|e| format!("uds set_write_timeout: {e}"))?;
+            let mut writer = stream.try_clone().map_err(|e| format!("uds clone: {e}"))?;
+            authenticate_host_handshake(&mut stream, &mut writer, expected_token)?;
+            stream
+                .set_read_timeout(None)
+                .map_err(|e| format!("uds clear read timeout: {e}"))?;
+            stream
+                .set_write_timeout(None)
+                .map_err(|e| format!("uds clear write timeout: {e}"))?;
             Ok((Box::new(stream), Box::new(writer)))
         }
     }
@@ -1327,7 +1722,11 @@ mod os {
             ""
         }
 
-        pub fn accept(self, _timeout: Duration) -> Result<(BoxReader, BoxWriter), String> {
+        pub fn accept_authenticated(
+            self,
+            _expected_token: &[u8; TOKEN_LEN],
+            _timeout: Duration,
+        ) -> Result<(BoxReader, BoxWriter), String> {
             Err("unsupported OS".into())
         }
     }
@@ -1537,6 +1936,7 @@ fn run_sidecar_with_io(
         .map_err(|e| format!("spawn sidecar reader: {e}"))?;
 
     let base = build_base_frame(shm.width, shm.height);
+    let mut frame_buf = vec![0u8; shm.pixel_bytes];
     let started = Instant::now();
     let mut frame_seq = 0u64;
     let mut next_slot_hint = 0usize;
@@ -1600,9 +2000,8 @@ fn run_sidecar_with_io(
         frame_seq += 1;
         let width = shm.width;
         let height = shm.height;
-        let dst = shm.slot_slice_mut(slot)?;
         render_animated_bgra8(
-            dst,
+            &mut frame_buf,
             &base,
             FramePattern {
                 width,
@@ -1613,6 +2012,7 @@ fn run_sidecar_with_io(
                 key_code,
             },
         );
+        shm.write_slot_from(slot, &frame_buf)?;
         let produced_ns = started.elapsed().as_nanos() as u64;
         if write_sidecar_msg(
             &mut writer,
@@ -1827,17 +2227,34 @@ struct SidecarClient {
     next_input_seq: AtomicU64,
 }
 
+struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    fn take(mut self) -> Child {
+        self.0.take().expect("child guard already disarmed")
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl SidecarClient {
     fn spawn(width: u32, height: u32, wake_ui_on_frame: bool) -> Result<Self, String> {
         let pid = std::process::id();
-        let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let hint = format!("omnia-es2-{pid}-{seq}");
+        let suffix = random_suffix_hex()?;
+        let hint = format!("omnia-es2-{pid}-{suffix}");
         let mut shm = ShmRing::create(&hint, width, height)?;
         let server = os::IpcServer::bind(&hint)?;
         let token = random_token()?;
 
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
-        let mut child = Command::new(exe)
+        let child = Command::new(exe)
             .args([
                 "spike",
                 "plugin-surface",
@@ -1856,31 +2273,18 @@ impl SidecarClient {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| format!("spawn sidecar: {e}"))?;
+        // Ensures the child process is terminated and reaped on any early error below.
+        let mut child = ChildGuard(Some(child));
 
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(&token)
-                .map_err(|e| format!("write bearer token to sidecar stdin: {e}"))?;
-        } else {
-            let _ = child.kill();
-            let _ = child.wait();
+        let Some(mut stdin) = child.0.as_mut().and_then(|c| c.stdin.take()) else {
             return Err("sidecar stdin missing".into());
-        }
-
-        let (mut reader, mut writer) = match server.accept(HANDSHAKE_TIMEOUT) {
-            Ok(pair) => pair,
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err);
-            }
         };
+        stdin
+            .write_all(&token)
+            .map_err(|e| format!("write bearer token to sidecar stdin: {e}"))?;
+        drop(stdin);
 
-        if let Err(err) = authenticate_host_handshake(&mut reader, &mut writer, &token) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
-        }
+        let (reader, mut writer) = server.accept_authenticated(&token, HANDSHAKE_TIMEOUT)?;
         // Both host and sidecar now hold active mappings; unlink Linux backing file early.
         shm.unlink_backing_name();
 
@@ -1901,87 +2305,95 @@ impl SidecarClient {
 
         let rx_mailbox = mailbox.clone();
         let rx_tx = tx.clone();
-        let reader_join = thread::Builder::new()
-            .name("es2-host-ipc-rx".into())
-            .spawn(move || {
-                let mut reader = reader;
-                let shm = shm;
-                loop {
-                    match read_sidecar_msg(&mut reader) {
-                        Ok(SidecarMsg::FrameReady {
-                            frame_seq,
-                            slot,
-                            width: fw,
-                            height: fh,
-                            echo_input_seq,
-                            ..
-                        }) => {
-                            if fw != shm.width || fh != shm.height || (slot as usize) >= RING_SLOTS
-                            {
-                                break;
-                            }
-                            let copy_start = Instant::now();
-                            let Ok(slice) = shm.slot_slice(slot as usize) else {
-                                break;
-                            };
-                            let raw = slice.to_vec();
-                            let Some(rgba) = RgbaImage::from_raw(fw, fh, raw) else {
-                                break;
-                            };
-                            let image = Arc::new(RenderImage::new(vec![Frame::new(rgba)]));
-                            let copy_ns = copy_start.elapsed().as_nanos() as u64;
-                            rx_mailbox
-                                .shm_copy_ns_sum
-                                .fetch_add(copy_ns, Ordering::Relaxed);
-                            rx_mailbox.shm_copy_count.fetch_add(1, Ordering::Relaxed);
-                            let now = Instant::now();
-                            rx_mailbox
-                                .input_metrics
-                                .lock()
-                                .unwrap()
-                                .record_ipc_echo(echo_input_seq, now);
+        let reader_join =
+            match thread::Builder::new()
+                .name("es2-host-ipc-rx".into())
+                .spawn(move || {
+                    let mut reader = reader;
+                    let shm = shm;
+                    loop {
+                        match read_sidecar_msg(&mut reader) {
+                            Ok(SidecarMsg::FrameReady {
+                                frame_seq,
+                                slot,
+                                width: fw,
+                                height: fh,
+                                echo_input_seq,
+                                ..
+                            }) => {
+                                if fw != shm.width
+                                    || fh != shm.height
+                                    || (slot as usize) >= RING_SLOTS
+                                {
+                                    break;
+                                }
+                                let copy_start = Instant::now();
+                                let Ok(raw) = shm.read_slot_to_vec(slot as usize) else {
+                                    break;
+                                };
+                                let Some(rgba) = RgbaImage::from_raw(fw, fh, raw) else {
+                                    break;
+                                };
+                                let image = Arc::new(RenderImage::new(vec![Frame::new(rgba)]));
+                                let copy_ns = copy_start.elapsed().as_nanos() as u64;
+                                rx_mailbox
+                                    .shm_copy_ns_sum
+                                    .fetch_add(copy_ns, Ordering::Relaxed);
+                                rx_mailbox.shm_copy_count.fetch_add(1, Ordering::Relaxed);
+                                let now = Instant::now();
+                                rx_mailbox
+                                    .input_metrics
+                                    .lock()
+                                    .unwrap()
+                                    .record_ipc_echo(echo_input_seq, now);
 
-                            let superseded = {
-                                let mut latest = rx_mailbox.latest.lock().unwrap();
-                                let prev = latest.replace(IncomingFrame {
-                                    frame_seq,
-                                    slot,
-                                    echo_input_seq,
-                                    image,
-                                });
-                                rx_mailbox.frames_received.fetch_add(1, Ordering::Relaxed);
-                                rx_mailbox.first_frame.notify_all();
-                                prev
-                            };
-                            // If a previous unread frame was overwritten in the mailbox, release its slot.
-                            if let Some(old) = superseded {
-                                let _ = rx_tx.send(HostMsg::FrameAck {
-                                    slot: old.slot,
-                                    frame_seq: old.frame_seq,
-                                });
+                                let superseded = {
+                                    let mut latest = rx_mailbox.latest.lock().unwrap();
+                                    let prev = latest.replace(IncomingFrame {
+                                        frame_seq,
+                                        slot,
+                                        echo_input_seq,
+                                        image,
+                                    });
+                                    rx_mailbox.frames_received.fetch_add(1, Ordering::Relaxed);
+                                    rx_mailbox.first_frame.notify_all();
+                                    prev
+                                };
+                                // If a previous unread frame was overwritten in the mailbox, release its slot.
+                                if let Some(old) = superseded {
+                                    let _ = rx_tx.send(HostMsg::FrameAck {
+                                        slot: old.slot,
+                                        frame_seq: old.frame_seq,
+                                    });
+                                }
+                                if rx_mailbox.wake_enabled.load(Ordering::Acquire) {
+                                    rx_mailbox.wake.wake();
+                                }
                             }
-                            if rx_mailbox.wake_enabled.load(Ordering::Acquire) {
-                                rx_mailbox.wake.wake();
+                            Ok(SidecarMsg::Heartbeat { .. }) => {
+                                rx_mailbox
+                                    .heartbeats_received
+                                    .fetch_add(1, Ordering::Relaxed);
                             }
-                        }
-                        Ok(SidecarMsg::Heartbeat { .. }) => {
-                            rx_mailbox
-                                .heartbeats_received
-                                .fetch_add(1, Ordering::Relaxed);
-                        }
-                        Ok(SidecarMsg::Hello { .. }) | Err(_) => {
-                            rx_mailbox.wake.close();
-                            break;
+                            Ok(SidecarMsg::Hello { .. }) | Err(_) => {
+                                rx_mailbox.wake.close();
+                                break;
+                            }
                         }
                     }
+                }) {
+                Ok(join) => join,
+                Err(e) => {
+                    drop(tx);
+                    let _ = writer_join.join();
+                    return Err(format!("spawn host ipc reader: {e}"));
                 }
-            })
-            .map_err(|e| format!("spawn host ipc reader: {e}"))?;
+            };
 
         Ok(Self {
             tx,
             mailbox,
-            child: Some(child),
+            child: Some(child.take()),
             reader_join: Some(reader_join),
             writer_join: Some(writer_join),
             next_input_seq: AtomicU64::new(0),
@@ -2139,7 +2551,8 @@ fn make_static_surface_image(width: u32, height: u32) -> Arc<RenderImage> {
 
 struct SurfacePaintState {
     current: Option<Arc<RenderImage>>,
-    previous_to_drop: Option<Arc<RenderImage>>,
+    current_painted: bool,
+    retired_to_drop: Vec<Arc<RenderImage>>,
     keeper: Option<Arc<RenderImage>>,
     keeper_pinned: bool,
     atlas_mode: AtlasMode,
@@ -2206,8 +2619,8 @@ impl Element for SurfaceElement {
         let mut st = self.state.borrow_mut();
         st.paints += 1;
 
-        // Drop previous frame's atlas entry before uploading the new frame so GPU memory stays bounded.
-        if let Some(prev) = st.previous_to_drop.take() {
+        // Drop every previously uploaded atlas entry before uploading the new frame so GPU memory stays bounded.
+        for prev in st.retired_to_drop.drain(..) {
             let _ = not_ours(|| window.drop_image(prev));
         }
 
@@ -2226,6 +2639,7 @@ impl Element for SurfaceElement {
                     }
                 });
             });
+            st.current_painted = true;
             st.last_presented_seq = st.pending_seq;
             st.last_presented_echo = st.pending_echo;
         }
@@ -2256,7 +2670,8 @@ impl ExternalSurfaceView {
             focus_handle: cx.focus_handle(),
             paint_state: Rc::new(RefCell::new(SurfacePaintState {
                 current: initial_image,
-                previous_to_drop: None,
+                current_painted: false,
+                retired_to_drop: Vec::new(),
                 keeper: None,
                 keeper_pinned: false,
                 atlas_mode,
@@ -2276,10 +2691,12 @@ impl ExternalSurfaceView {
 
     fn install_frame(&mut self, incoming: IncomingFrame) {
         let mut st = self.paint_state.borrow_mut();
-        if let Some(prev) = st.current.replace(incoming.image) {
-            // Keep only the most recent previous image if another was not yet dropped.
-            st.previous_to_drop = Some(prev);
+        if let Some(prev) = st.current.replace(incoming.image)
+            && st.current_painted
+        {
+            st.retired_to_drop.push(prev);
         }
+        st.current_painted = false;
         st.pending_seq = incoming.frame_seq;
         st.pending_echo = incoming.echo_input_seq;
     }
@@ -3348,18 +3765,23 @@ mod tests {
         let hint = format!(
             "omnia-es2-test-shm-{}-{}",
             std::process::id(),
-            INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed)
+            random_suffix_hex().unwrap()
         );
         let mut host = ShmRing::create(&hint, 64, 32).unwrap();
+        // Squatter / collision refusal: creating the same SHM name again must fail (EK10).
+        assert!(ShmRing::create(&hint, 64, 32).is_err());
         let mut child = ShmRing::open(host.name(), 64, 32).unwrap();
         host.unlink_backing_name();
 
         for slot in 0..RING_SLOTS {
             let pattern = (slot as u8).wrapping_mul(37).wrapping_add(11);
-            child.slot_slice_mut(slot).unwrap().fill(pattern);
-            assert!(host.slot_slice(slot).unwrap().iter().all(|&b| b == pattern));
+            let src = vec![pattern; 64 * 32 * 4];
+            child.write_slot_from(slot, &src).unwrap();
+            let got = host.read_slot_to_vec(slot).unwrap();
+            assert_eq!(got.len(), src.len());
+            assert!(got.iter().all(|&b| b == pattern));
         }
-        assert!(host.slot_slice(RING_SLOTS).is_err());
+        assert!(host.read_slot_to_vec(RING_SLOTS).is_err());
     }
 
     #[test]
@@ -3374,9 +3796,12 @@ mod tests {
         let hint_bad = format!(
             "omnia-es2-test-bad-{}-{}",
             std::process::id(),
-            INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed)
+            random_suffix_hex().unwrap()
         );
         let server = os::IpcServer::bind(&hint_bad).unwrap();
+        // First-instance / collision refusal on Windows (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
+        #[cfg(windows)]
+        assert!(os::IpcServer::bind(&hint_bad).is_err());
         let addr = server.addr().to_string();
         let rogue = thread::spawn(move || {
             let (mut r, mut w) = os::ipc_connect(&addr).unwrap();
@@ -3384,15 +3809,18 @@ mod tests {
             let ack = read_host_msg(&mut r).unwrap();
             assert_eq!(ack, HostMsg::HelloAck { accepted: false });
         });
-        let (mut sr, mut sw) = server.accept(HANDSHAKE_TIMEOUT).unwrap();
-        assert!(authenticate_host_handshake(&mut sr, &mut sw, &token).is_err());
+        assert!(
+            server
+                .accept_authenticated(&token, HANDSHAKE_TIMEOUT)
+                .is_err()
+        );
         rogue.join().unwrap();
 
         // 2. Authenticated sidecar streams frames across all 3 slots, echoes input, and shuts down.
         let hint_ok = format!(
             "omnia-es2-test-ok-{}-{}",
             std::process::id(),
-            INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed)
+            random_suffix_hex().unwrap()
         );
         let mut host_shm = ShmRing::create(&hint_ok, 64, 64).unwrap();
         let shm_name = host_shm.name().to_string();
@@ -3404,8 +3832,9 @@ mod tests {
             run_sidecar_with_io(token, r, w, shm).unwrap();
         });
 
-        let (mut sr, mut sw) = server.accept(HANDSHAKE_TIMEOUT).unwrap();
-        authenticate_host_handshake(&mut sr, &mut sw, &token).unwrap();
+        let (mut sr, mut sw) = server
+            .accept_authenticated(&token, HANDSHAKE_TIMEOUT)
+            .unwrap();
         host_shm.unlink_backing_name();
 
         let mut slots_seen = [false; RING_SLOTS];
@@ -3436,7 +3865,7 @@ mod tests {
                     assert_eq!((width, height), (64, 64));
                     slots_seen[slot as usize] = true;
                     assert_eq!(
-                        host_shm.slot_slice(slot as usize).unwrap().len(),
+                        host_shm.read_slot_to_vec(slot as usize).unwrap().len(),
                         64 * 64 * 4
                     );
                     if echo_input_seq == 77 {
@@ -3453,6 +3882,38 @@ mod tests {
         write_host_msg(&mut sw, &HostMsg::SetMode { streaming: false }).unwrap();
         write_host_msg(&mut sw, &HostMsg::Shutdown).unwrap();
         sidecar.join().unwrap();
+    }
+
+    #[test]
+    fn ek10_handshake_times_out_when_peer_stalls_without_hello() {
+        let token = random_token().unwrap();
+        let hint = format!(
+            "omnia-es2-test-stall-{}-{}",
+            std::process::id(),
+            random_suffix_hex().unwrap()
+        );
+        let server = os::IpcServer::bind(&hint).unwrap();
+        let addr = server.addr().to_string();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let peer = thread::spawn(move || {
+            let _conn = os::ipc_connect(&addr).unwrap();
+            // Hold the connection open without sending `Hello` until the host times out.
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        });
+
+        let timeout = Duration::from_millis(250);
+        let started = Instant::now();
+        let res = server.accept_authenticated(&token, timeout);
+        let elapsed = started.elapsed();
+
+        let _ = release_tx.send(());
+        peer.join().unwrap();
+
+        assert!(res.is_err(), "stalled peer must fail handshake timeout");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "handshake timeout must return promptly, took {elapsed:?}"
+        );
     }
 
     #[test]
