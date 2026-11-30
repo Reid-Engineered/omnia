@@ -1,0 +1,10 @@
+{"verify_cache_ms":61.6033,"engine_init_ms":0.1371,"linker_ms":0.0369,"deserialize_ms":0.3065,"instantiate_ms":0.0785,"first_call_ms":0.0073,"runtime_total_ms":0.5663,"total_with_verify_ms":62.1696}
+{"verify_cache_ms":58.8122,"engine_init_ms":0.1252,"linker_ms":0.0305,"deserialize_ms":0.2891,"instantiate_ms":0.0734,"first_call_ms":0.0069,"runtime_total_ms":0.5251,"total_with_verify_ms":59.3373}
+{"verify_cache_ms":58.0616,"engine_init_ms":0.1268,"linker_ms":0.0311,"deserialize_ms":0.2985,"instantiate_ms":0.0744,"first_call_ms":0.0073,"runtime_total_ms":0.5381,"total_with_verify_ms":58.5997}
+{"verify_cache_ms":61.5670,"engine_init_ms":0.1296,"linker_ms":0.0320,"deserialize_ms":0.3140,"instantiate_ms":0.0785,"first_call_ms":0.0072,"runtime_total_ms":0.5613,"total_with_verify_ms":62.1283}
+{"verify_cache_ms":61.7444,"engine_init_ms":0.1328,"linker_ms":0.0332,"deserialize_ms":0.3027,"instantiate_ms":0.0788,"first_call_ms":0.0072,"runtime_total_ms":0.5547,"total_with_verify_ms":62.2991}
+{"verify_cache_ms":62.2334,"engine_init_ms":0.1291,"linker_ms":0.0317,"deserialize_ms":0.2956,"instantiate_ms":0.0784,"first_call_ms":0.0074,"runtime_total_ms":0.5422,"total_with_verify_ms":62.7756}
+{"verify_cache_ms":66.0602,"engine_init_ms":0.1437,"linker_ms":0.0359,"deserialize_ms":0.3407,"instantiate_ms":0.0850,"first_call_ms":0.0082,"runtime_total_ms":0.6135,"total_with_verify_ms":66.6737}
+{"verify_cache_ms":78.3850,"engine_init_ms":0.1480,"linker_ms":0.0365,"deserialize_ms":0.3426,"instantiate_ms":0.0986,"first_call_ms":0.0086,"runtime_total_ms":0.6343,"total_with_verify_ms":79.0193}
+{"verify_cache_ms":70.0510,"engine_init_ms":0.1480,"linker_ms":0.0361,"deserialize_ms":0.3945,"instantiate_ms":0.0942,"first_call_ms":0.0091,"runtime_total_ms":0.6819,"total_with_verify_ms":70.7329}
+{"verify_cache_ms":64.9534,"engine_init_ms":0.1433,"linker_ms":0.0335,"deserialize_ms":0.3127,"instantiate_ms":0.0795,"first_call_ms":0.0072,"runtime_total_ms":0.5762,"total_with_verify_ms":65.5296}
