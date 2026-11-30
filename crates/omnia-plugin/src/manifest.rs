@@ -445,6 +445,39 @@ impl ApiRequirement {
     }
 }
 
+impl fmt::Display for ApiRequirement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.caret {
+            f.write_str("^")?;
+        }
+        match self.patch {
+            Some(patch) => write!(f, "{}.{}.{}", self.major, self.minor, patch),
+            None => write!(f, "{}.{}", self.major, self.minor),
+        }
+    }
+}
+
+impl FromStr for ApiRequirement {
+    type Err = PluginError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+impl Serialize for ApiRequirement {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for ApiRequirement {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(de::Error::custom)
+    }
+}
+
 /// Validated `[permissions]` block (`EK4`, `EK5`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionsDecl {
@@ -555,7 +588,7 @@ pub struct PluginManifest {
     pub id: PluginId,
     pub name: String,
     pub version: String,
-    pub api: String,
+    pub api: ApiRequirement,
     pub level: PluginLevel,
     pub description: String,
     pub author: Option<String>,
@@ -587,7 +620,7 @@ impl PluginManifest {
         }
         validate_display_line("name", &raw.name, MAX_NAME_BYTES, true)?;
         validate_semver("version", &raw.version)?;
-        let _api_req = ApiRequirement::parse(&raw.api)?;
+        let api = ApiRequirement::parse(&raw.api)?;
         validate_display_multiline("description", &raw.description, MAX_DESCRIPTION_BYTES)?;
 
         if let Some(author) = &raw.author {
@@ -710,7 +743,7 @@ impl PluginManifest {
             id,
             name: raw.name,
             version: raw.version,
-            api: raw.api,
+            api,
             level: raw.level,
             description: raw.description,
             author: raw.author,
@@ -726,15 +759,15 @@ impl PluginManifest {
         })
     }
 
-    /// Returns the parsed `EK12` API version requirement.
-    pub fn api_requirement(&self) -> ApiRequirement {
-        ApiRequirement::parse(&self.api).expect("validated manifest api must parse")
+    /// Returns the validated `EK12` API version requirement.
+    pub const fn api_requirement(&self) -> ApiRequirement {
+        self.api
     }
 
     /// Returns whether this plugin's `api` requirement matches `HOST_API_VERSION` (`EK12`).
-    pub fn is_api_compatible_with_host(&self) -> bool {
+    pub const fn is_api_compatible_with_host(&self) -> bool {
         let (major, minor, patch) = HOST_API_VERSION;
-        self.api_requirement().matches(major, minor, patch)
+        self.api.matches(major, minor, patch)
     }
 
     /// Returns the relative path to the Wasm component for Level 1 plugins (`ED8`).

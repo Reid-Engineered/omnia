@@ -44,6 +44,10 @@ pub const MAX_ENTRIES: usize = 1_024;
 pub const MAX_RATIO: u64 = 100;
 /// Maximum number of path components in a relative plugin path (`EK3`: 8).
 pub const MAX_PATH_DEPTH: usize = 8;
+/// Maximum byte length of a single relative plugin path (`EINV10`: 4 KiB).
+pub const MAX_PATH_BYTES: usize = 4_096;
+/// Maximum total raw path bytes indexed across all entries in a plugin (`EINV10`: 1 MiB).
+pub const MAX_TOTAL_PATH_BYTES: usize = 1024 * 1024;
 /// Maximum allowed `plugin.toml` manifest size in bytes (256 KiB).
 pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
@@ -916,8 +920,16 @@ pub fn pack_oplugin_bytes(source: &PluginSource) -> Result<(Vec<u8>, PackSummary
 }
 
 /// Validates a relative plugin path against `EK3` rules (UTF-8, `/` only, no `..`, no leading `/`,
-/// no backslashes, no drive/stream `:`, no control chars, depth <= `max_depth`).
+/// no backslashes, no drive/stream `:`, no control chars, length <= `MAX_PATH_BYTES`,
+/// depth <= `max_depth`).
 pub(crate) fn check_relative_path(path: &str, max_depth: usize) -> Result<(), PluginError> {
+    if path.len() > MAX_PATH_BYTES {
+        let preview: String = path.chars().take(64).collect();
+        return Err(PluginError::UnsafePath(format!(
+            "{preview}... (length {} exceeds {MAX_PATH_BYTES} bytes)",
+            path.len()
+        )));
+    }
     if path.is_empty() || path.contains(['\\', ':', '\0']) || path.chars().any(char::is_control) {
         return Err(PluginError::UnsafePath(path.into()));
     }
@@ -1063,62 +1075,86 @@ fn create_private_temp_file() -> io::Result<File> {
     ))
 }
 
-/// Tracks Unicode case-folded file paths, explicit directories, and implicit parent directory
-/// prefixes so neither case-insensitive duplicates nor case-insensitive file/directory conflicts
-/// (such as `assets` vs `Assets/sub` or `Ä` vs `ä/sub`) can pass in any entry order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrieKind {
+    Dir,
+    ExplicitDir,
+    File,
+}
+
+struct TrieNode {
+    exact: String,
+    kind: TrieKind,
+}
+
+/// Component trie tracking Unicode case-folded path components with a hard total-path-byte budget
+/// (`EINV10`). Stores each unique component once rather than duplicating full prefix strings at
+/// every depth, rejecting case-insensitive duplicates and file/directory conflicts (`assets` vs
+/// `Assets/sub`, `Ä` vs `ä/sub`) in any entry order.
 #[derive(Default)]
 struct PathRegistry {
-    folded_files: BTreeSet<String>,
-    folded_dirs: BTreeMap<String, String>,
-    explicit_folded_dirs: BTreeSet<String>,
+    nodes: Vec<TrieNode>,
+    edges: BTreeMap<(u32, String), u32>,
+    total_path_bytes: usize,
 }
 
 impl PathRegistry {
     fn register(&mut self, path: &str, is_dir: bool) -> Result<(), PluginError> {
-        let mut exact_prefix = String::new();
-        let mut folded_prefix = String::new();
+        if path.len() > MAX_PATH_BYTES {
+            let preview: String = path.chars().take(64).collect();
+            return Err(PluginError::UnsafePath(format!(
+                "{preview}... (length {} exceeds {MAX_PATH_BYTES} bytes)",
+                path.len()
+            )));
+        }
+        let next_total = self
+            .total_path_bytes
+            .checked_add(path.len())
+            .filter(|&total| total <= MAX_TOTAL_PATH_BYTES)
+            .ok_or_else(|| PluginError::TotalTooLarge {
+                limit: MAX_TOTAL_PATH_BYTES as u64,
+                actual: self.total_path_bytes.saturating_add(path.len()) as u64,
+            })?;
+        self.total_path_bytes = next_total;
+
+        let mut parent_id = 0u32;
         let mut components = path.split('/').peekable();
         while let Some(comp) = components.next() {
-            let comp_folded = comp.to_lowercase();
-            if !exact_prefix.is_empty() {
-                exact_prefix.push('/');
-                folded_prefix.push('/');
-            }
-            exact_prefix.push_str(comp);
-            folded_prefix.push_str(&comp_folded);
-            if components.peek().is_some() {
-                if self.folded_files.contains(&folded_prefix) {
-                    return Err(PluginError::DuplicatePath(path.into()));
-                }
-                if let Some(prev) = self.folded_dirs.get(&folded_prefix) {
-                    if prev != &exact_prefix {
+            let is_last = components.peek().is_none();
+            let folded = comp.to_lowercase();
+            let key = (parent_id, folded);
+            if let Some(&node_id) = self.edges.get(&key) {
+                let node = &mut self.nodes[node_id as usize - 1];
+                if !is_last {
+                    if node.kind == TrieKind::File || node.exact != comp {
                         return Err(PluginError::DuplicatePath(path.into()));
                     }
+                    parent_id = node_id;
+                } else if is_dir {
+                    if node.kind != TrieKind::Dir || node.exact != comp {
+                        return Err(PluginError::DuplicatePath(path.into()));
+                    }
+                    node.kind = TrieKind::ExplicitDir;
                 } else {
-                    self.folded_dirs
-                        .insert(folded_prefix.clone(), exact_prefix.clone());
-                }
-            }
-        }
-
-        if is_dir {
-            if self.folded_files.contains(&folded_prefix) {
-                return Err(PluginError::DuplicatePath(path.into()));
-            }
-            if let Some(prev) = self.folded_dirs.get(&folded_prefix) {
-                if prev != &exact_prefix {
                     return Err(PluginError::DuplicatePath(path.into()));
                 }
             } else {
-                self.folded_dirs.insert(folded_prefix.clone(), exact_prefix);
+                let kind = if !is_last {
+                    TrieKind::Dir
+                } else if is_dir {
+                    TrieKind::ExplicitDir
+                } else {
+                    TrieKind::File
+                };
+                let node_id = u32::try_from(self.nodes.len() + 1)
+                    .map_err(|_| PluginError::TooManyEntries { limit: MAX_ENTRIES })?;
+                self.nodes.push(TrieNode {
+                    exact: comp.to_owned(),
+                    kind,
+                });
+                self.edges.insert(key, node_id);
+                parent_id = node_id;
             }
-            if !self.explicit_folded_dirs.insert(folded_prefix) {
-                return Err(PluginError::DuplicatePath(path.into()));
-            }
-        } else if self.folded_dirs.contains_key(&folded_prefix)
-            || !self.folded_files.insert(folded_prefix)
-        {
-            return Err(PluginError::DuplicatePath(path.into()));
         }
         Ok(())
     }
@@ -1134,6 +1170,7 @@ struct ScannedZip {
 const SIG_LFH: [u8; 4] = *b"PK\x03\x04";
 const SIG_CDH: [u8; 4] = *b"PK\x01\x02";
 const SIG_EOCD: [u8; 4] = *b"PK\x05\x06";
+const SIG_DATA_DESC: [u8; 4] = *b"PK\x07\x08";
 const SIG_ZIP64_EOCD: [u8; 4] = *b"PK\x06\x06";
 const SIG_ZIP64_LOCATOR: [u8; 4] = *b"PK\x06\x07";
 const MAX_EOCD_SEARCH: u64 = 22 + 65_535;
@@ -1260,6 +1297,18 @@ fn locate_central_directory(snapshot: &ZipSnapshot) -> Result<CentralDirLocation
         let z64_cd_offset = read_u64_le(&z64, 48);
         if z64_disk_num != 0 || z64_cd_disk != 0 || z64_entries_disk != z64_entries_total {
             return Err(invalid_zip("inconsistent ZIP64 disk or entry counts"));
+        }
+        // Any non-sentinel legacy EOCD field must agree with its ZIP64 EOCD counterpart.
+        if (disk_num != U16_SENTINEL && u32::from(disk_num) != z64_disk_num)
+            || (cd_disk != U16_SENTINEL && u32::from(cd_disk) != z64_cd_disk)
+            || (entries_disk != U16_SENTINEL && u64::from(entries_disk) != z64_entries_disk)
+            || (entries_total != U16_SENTINEL && u64::from(entries_total) != z64_entries_total)
+            || (cd_size32 != U32_SENTINEL && u64::from(cd_size32) != z64_cd_size)
+            || (cd_offset32 != U32_SENTINEL && u64::from(cd_offset32) != z64_cd_offset)
+        {
+            return Err(invalid_zip(
+                "legacy EOCD fields disagree with ZIP64 EOCD record",
+            ));
         }
         let cd_end = z64_cd_offset
             .checked_add(z64_cd_size)
@@ -1390,6 +1439,7 @@ fn parse_zip_index(
 
     let mut files = BTreeMap::new();
     let mut directories = Vec::new();
+    let mut local_spans: Vec<(u64, u64)> = Vec::with_capacity(total_entries);
     let mut registry = PathRegistry::default();
     let mut total_uncompressed = 0u64;
 
@@ -1424,6 +1474,11 @@ fn parse_zip_index(
         if cursor.checked_add(var_len).is_none_or(|end| end > cd_end) {
             return Err(invalid_zip("truncated ZIP central directory variable data"));
         }
+        if name_len > MAX_PATH_BYTES + 1 {
+            return Err(PluginError::UnsafePath(format!(
+                "ZIP entry filename length {name_len} exceeds {MAX_PATH_BYTES} bytes"
+            )));
+        }
 
         let mut name_raw = vec![0u8; name_len];
         snapshot.read_exact_at(cursor, &mut name_raw)?;
@@ -1438,24 +1493,25 @@ fn parse_zip_index(
         let need_comp = comp32 == U32_SENTINEL;
         let need_offset = lfh_offset32 == U32_SENTINEL;
         let need_disk = disk_start16 == U16_SENTINEL;
-        let (uncompressed_size, compressed_size, local_header_offset, disk_start) =
-            if need_uncomp || need_comp || need_offset || need_disk {
-                let z64 =
-                    parse_zip64_extra(&extra_raw, need_uncomp, need_comp, need_offset, need_disk)?;
-                (
-                    z64.uncompressed.unwrap_or(u64::from(uncomp32)),
-                    z64.compressed.unwrap_or(u64::from(comp32)),
-                    z64.local_header_offset.unwrap_or(u64::from(lfh_offset32)),
-                    z64.disk_start.unwrap_or(u32::from(disk_start16)),
-                )
-            } else {
-                (
-                    u64::from(uncomp32),
-                    u64::from(comp32),
-                    u64::from(lfh_offset32),
-                    u32::from(disk_start16),
-                )
-            };
+        let cd_uses_zip64 = need_uncomp || need_comp || need_offset || need_disk;
+        let (uncompressed_size, compressed_size, local_header_offset, disk_start) = if cd_uses_zip64
+        {
+            let z64 =
+                parse_zip64_extra(&extra_raw, need_uncomp, need_comp, need_offset, need_disk)?;
+            (
+                z64.uncompressed.unwrap_or(u64::from(uncomp32)),
+                z64.compressed.unwrap_or(u64::from(comp32)),
+                z64.local_header_offset.unwrap_or(u64::from(lfh_offset32)),
+                z64.disk_start.unwrap_or(u32::from(disk_start16)),
+            )
+        } else {
+            (
+                u64::from(uncomp32),
+                u64::from(comp32),
+                u64::from(lfh_offset32),
+                u32::from(disk_start16),
+            )
+        };
         if disk_start != 0 {
             return Err(invalid_zip("multi-disk ZIP entry is not supported"));
         }
@@ -1510,19 +1566,24 @@ fn parse_zip_index(
             });
         }
 
-        // Validate matching Local File Header and locate the exact compressed payload bounds.
-        let data_offset = validate_local_header(
+        // Validate matching Local File Header, optional data descriptor, and record span.
+        let (data_offset, record_end) = validate_local_header(
             snapshot,
             cd.cd_offset,
             &CdEntryMeta {
                 lfh_offset: local_header_offset,
                 name: &name_raw,
+                flags,
                 method: method_raw,
                 crc32,
                 compressed: compressed_size,
                 uncompressed: uncompressed_size,
+                uses_zip64: cd_uses_zip64
+                    || compressed_size > u64::from(u32::MAX)
+                    || uncompressed_size > u64::from(u32::MAX),
             },
         )?;
+        local_spans.push((local_header_offset, record_end));
 
         let zip_entry = ZipEntry {
             data_offset,
@@ -1552,6 +1613,19 @@ fn parse_zip_index(
         ));
     }
 
+    // Refuse overlapping local records or any record extending past the Central Directory start.
+    local_spans.sort_unstable_by_key(|&(start, _)| start);
+    for &(start, end) in &local_spans {
+        if start >= end || end > cd.cd_offset {
+            return Err(invalid_zip("invalid ZIP local record span"));
+        }
+    }
+    for pair in local_spans.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(invalid_zip("overlapping ZIP local file records"));
+        }
+    }
+
     Ok(ScannedZip {
         files,
         directories,
@@ -1563,17 +1637,19 @@ fn parse_zip_index(
 struct CdEntryMeta<'a> {
     lfh_offset: u64,
     name: &'a [u8],
+    flags: u16,
     method: u16,
     crc32: u32,
     compressed: u64,
     uncompressed: u64,
+    uses_zip64: bool,
 }
 
 fn validate_local_header(
     snapshot: &ZipSnapshot,
     cd_offset: u64,
     cd: &CdEntryMeta<'_>,
-) -> Result<u64, PluginError> {
+) -> Result<(u64, u64), PluginError> {
     if cd
         .lfh_offset
         .checked_add(30)
@@ -1599,6 +1675,11 @@ fn validate_local_header(
     if lfh_flags & 0x0001 != 0 {
         return Err(PluginError::InvalidContainer(
             "encrypted ZIP entries are not supported",
+        ));
+    }
+    if lfh_flags != cd.flags {
+        return Err(invalid_zip(
+            "ZIP local header flags disagree with central directory",
         ));
     }
     if lfh_method != cd.method {
@@ -1635,7 +1716,27 @@ fn validate_local_header(
     }
 
     let has_data_descriptor = lfh_flags & 0x0008 != 0;
-    if !has_data_descriptor {
+    let record_end = if has_data_descriptor {
+        if lfh_crc32 != 0 || lfh_comp32 != 0 || lfh_uncomp32 != 0 {
+            return Err(invalid_zip(
+                "ZIP local header with data descriptor must zero crc and sizes",
+            ));
+        }
+        let lfh_has_zip64 = if lfh_extra_len > 0 {
+            let mut lfh_extra = vec![0u8; lfh_extra_len];
+            snapshot.read_exact_at(extra_offset, &mut lfh_extra)?;
+            extra_contains_zip64(&lfh_extra)?
+        } else {
+            false
+        };
+        validate_data_descriptor(
+            snapshot,
+            data_end,
+            cd_offset,
+            cd,
+            cd.uses_zip64 || lfh_has_zip64,
+        )?
+    } else {
         let (lfh_uncomp, lfh_comp) = if lfh_uncomp32 == U32_SENTINEL || lfh_comp32 == U32_SENTINEL {
             let mut lfh_extra = vec![0u8; lfh_extra_len];
             snapshot.read_exact_at(extra_offset, &mut lfh_extra)?;
@@ -1658,9 +1759,82 @@ fn validate_local_header(
                 "ZIP local header metadata disagrees with central directory",
             ));
         }
+        data_end
+    };
+
+    Ok((data_offset, record_end))
+}
+
+fn extra_contains_zip64(extra: &[u8]) -> Result<bool, PluginError> {
+    let mut pos = 0usize;
+    while pos + 4 <= extra.len() {
+        let id = read_u16_le(extra, pos);
+        let size = usize::from(read_u16_le(extra, pos + 2));
+        pos += 4;
+        let end = pos
+            .checked_add(size)
+            .ok_or_else(|| invalid_zip("ZIP extra field overflow"))?;
+        if end > extra.len() {
+            return Err(invalid_zip("truncated ZIP extra field"));
+        }
+        if id == 0x0001 {
+            return Ok(true);
+        }
+        pos = end;
+    }
+    Ok(false)
+}
+
+fn validate_data_descriptor(
+    snapshot: &ZipSnapshot,
+    data_end: u64,
+    cd_offset: u64,
+    cd: &CdEntryMeta<'_>,
+    uses_zip64: bool,
+) -> Result<u64, PluginError> {
+    let body_len: u64 = if uses_zip64 { 20 } else { 12 };
+    let parse_fields = |buf: &[u8]| -> (u32, u64, u64) {
+        let crc = read_u32_le(buf, 0);
+        if uses_zip64 {
+            (crc, read_u64_le(buf, 4), read_u64_le(buf, 12))
+        } else {
+            (
+                crc,
+                u64::from(read_u32_le(buf, 4)),
+                u64::from(read_u32_le(buf, 8)),
+            )
+        }
+    };
+
+    // Prefer the signed form (`PK\x07\x08` + crc32 + sizes) if present and matching.
+    if let Some(signed_end) = data_end.checked_add(4 + body_len)
+        && signed_end <= cd_offset
+    {
+        let mut buf = [0u8; 24];
+        let slice = &mut buf[..(4 + body_len as usize)];
+        snapshot.read_exact_at(data_end, slice)?;
+        if slice[0..4] == SIG_DATA_DESC {
+            let (crc, comp, uncomp) = parse_fields(&slice[4..]);
+            if crc == cd.crc32 && comp == cd.compressed && uncomp == cd.uncompressed {
+                return Ok(signed_end);
+            }
+        }
     }
 
-    Ok(data_offset)
+    // Fallback to the signatureless data descriptor form (`crc32` + sizes).
+    if let Some(unsigned_end) = data_end.checked_add(body_len)
+        && unsigned_end <= cd_offset
+    {
+        let mut buf = [0u8; 20];
+        let slice = &mut buf[..(body_len as usize)];
+        snapshot.read_exact_at(data_end, slice)?;
+        let (crc, comp, uncomp) = parse_fields(slice);
+        if crc == cd.crc32 && comp == cd.compressed && uncomp == cd.uncompressed {
+            return Ok(unsigned_end);
+        }
+    }
+
+    Err(invalid_zip("missing or mismatched ZIP data descriptor"))
 }
 
 fn enforce_level_limits(
@@ -2815,14 +2989,9 @@ mod os_dir {
             if wide.contains(&0) {
                 return Err(PluginError::UnsafePath(path.display().to_string()));
             }
-            // Strip trailing slashes (preserving drive roots like `C:\`) so `junction\` opens
-            // the reparse point itself rather than resolving through it.
-            while wide.len() > 1 && matches!(wide.last(), Some(&0x5C | &0x2F)) {
-                if wide.len() == 3 && wide[1] == b':' as u16 {
-                    break;
-                }
-                wide.pop();
-            }
+            // Strip trailing slashes (preserving drive roots like `C:\`, `\\?\C:\`, `\\.\C:\`) so
+            // `junction\` opens the reparse point itself rather than resolving through it.
+            super::trim_trailing_windows_separators(&mut wide);
             wide.push(0);
             // SAFETY: `wide` is NUL-terminated UTF-16.
             let raw = unsafe {
@@ -2907,5 +3076,57 @@ mod os_dir {
         }
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn trim_trailing_windows_separators(wide: &mut Vec<u16>) {
+        let is_sep = |u: u16| u == b'\\' as u16 || u == b'/' as u16;
+        let is_ascii_alpha = |u: u16| {
+            (b'A' as u16..=b'Z' as u16).contains(&u) || (b'a' as u16..=b'z' as u16).contains(&u)
+        };
+        let is_drive_root = |buf: &[u16]| -> bool {
+            // `X:\`
+            if buf.len() == 3 && is_ascii_alpha(buf[0]) && buf[1] == b':' as u16 && is_sep(buf[2]) {
+                return true;
+            }
+            // `\\?\X:\` or `\\.\X:\`
+            if buf.len() == 7
+                && buf[0] == b'\\' as u16
+                && buf[1] == b'\\' as u16
+                && (buf[2] == b'?' as u16 || buf[2] == b'.' as u16)
+                && buf[3] == b'\\' as u16
+                && is_ascii_alpha(buf[4])
+                && buf[5] == b':' as u16
+                && is_sep(buf[6])
+            {
+                return true;
+            }
+            false
+        };
+        while wide.len() > 1 && wide.last().copied().is_some_and(is_sep) && !is_drive_root(wide) {
+            wide.pop();
+        }
+    }
+
     pub(crate) use imp::{AnchoredDir, DirWalkHandle, open_regular_file_path, open_root_entry};
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn review3_windows_trim_trailing_separators_preserves_drive_and_verbatim_roots() {
+        let trim = |s: &str| -> String {
+            let mut wide: Vec<u16> = s.encode_utf16().collect();
+            os_dir::trim_trailing_windows_separators(&mut wide);
+            String::from_utf16(&wide).unwrap()
+        };
+        assert_eq!(trim(r"C:\"), r"C:\");
+        assert_eq!(trim(r"C:\\\"), r"C:\");
+        assert_eq!(trim(r"\\?\C:\"), r"\\?\C:\");
+        assert_eq!(trim(r"\\?\c:\\\"), r"\\?\c:\");
+        assert_eq!(trim(r"\\.\C:\"), r"\\.\C:\");
+        assert_eq!(trim(r"\\.\D:///"), r"\\.\D:/");
+        assert_eq!(trim(r"\\?\C:\foo\bar\\"), r"\\?\C:\foo\bar");
+        assert_eq!(trim(r"C:\foo\junction\"), r"C:\foo\junction");
+    }
 }

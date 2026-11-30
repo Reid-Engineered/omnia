@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use omnia_plugin::{
     ApiRequirement, ArchiveLimits, Capability, HOST_API_VERSION, LoadOptions, LocalId,
-    MAX_ARCHIVE_STANDARD, MAX_ENTRIES, MAX_PATH_DEPTH, ManifestOptions, PluginError, PluginId,
-    PluginLevel, PluginManifest, PluginSource, PluginSourceKind, SCHEMA_VERSION, Sha256Digest,
-    hash_directory_tree, pack_oplugin, pack_oplugin_bytes, pack_oplugin_with_options, sha256_bytes,
+    MAX_ARCHIVE_STANDARD, MAX_ENTRIES, MAX_PATH_BYTES, MAX_PATH_DEPTH, MAX_TOTAL_PATH_BYTES,
+    ManifestOptions, PluginError, PluginId, PluginLevel, PluginManifest, PluginSource,
+    PluginSourceKind, SCHEMA_VERSION, Sha256Digest, hash_directory_tree, pack_oplugin,
+    pack_oplugin_bytes, pack_oplugin_with_options, sha256_bytes,
 };
 use proptest::prelude::*;
 use zip::write::SimpleFileOptions;
@@ -1589,4 +1590,241 @@ fn review2_p1_unix_fifo_does_not_block_root_or_leaf_open() {
         PluginSource::open(&root),
         Err(PluginError::UnsafePath(_))
     ));
+}
+
+#[test]
+fn review3_p1_path_registry_bounds_long_paths_and_total_path_bytes() {
+    // 1. Single entry name exceeding MAX_PATH_BYTES (4 KiB) is rejected before folding.
+    let long_name = format!("{}.txt", "a".repeat(MAX_PATH_BYTES));
+    let too_long_zip = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        (long_name.as_str(), b"x"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(too_long_zip.as_slice()),
+        Err(PluginError::UnsafePath(_))
+    ));
+
+    // 2. Cumulative path bytes exceeding MAX_TOTAL_PATH_BYTES (1 MiB) while staying under
+    // MAX_ENTRIES (1,024) is rejected cleanly.
+    let seg = "x".repeat(500);
+    let paths: Vec<String> = (0..450)
+        .map(|i| format!("{seg}/{seg}/{seg}/{seg}/{seg}/f{i:04}.txt"))
+        .collect();
+    assert!(paths.iter().map(String::len).sum::<usize>() > MAX_TOTAL_PATH_BYTES);
+    let mut entries: Vec<(&str, &[u8])> = vec![("plugin.toml", BUNDLE_MANIFEST.as_bytes())];
+    for p in &paths {
+        entries.push((p.as_str(), b""));
+    }
+    let big_paths_zip = stored(entries);
+    assert!(matches!(
+        PluginSource::from_zip(big_paths_zip.as_slice()),
+        Err(PluginError::TotalTooLarge { limit, .. }) if limit == MAX_TOTAL_PATH_BYTES as u64
+    ));
+}
+
+#[test]
+fn review3_p2_zip_lfh_flags_data_descriptor_and_overlapping_spans() {
+    // (a) LFH/CD general-purpose bit flag mismatch (flip UTF-8 bit 0x0800 on LFH only).
+    let mut flag_mismatch = stored([("plugin.toml", BUNDLE_MANIFEST.as_bytes())]);
+    let orig_flags = u16::from_le_bytes(flag_mismatch[6..8].try_into().unwrap());
+    flag_mismatch[6..8].copy_from_slice(&(orig_flags ^ 0x0800).to_le_bytes());
+    assert!(matches!(
+        PluginSource::from_zip(flag_mismatch.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+
+    // (b) Construct a valid single-entry ZIP using bit 3 (data descriptor) with PK\x07\x08.
+    let base = stored([("plugin.toml", BUNDLE_MANIFEST.as_bytes())]);
+    let cd_start = base.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    let eocd_start = base.windows(4).position(|w| w == b"PK\x05\x06").unwrap();
+    let crc = u32::from_le_bytes(base[14..18].try_into().unwrap());
+    let comp = u32::from_le_bytes(base[18..22].try_into().unwrap());
+    let uncomp = u32::from_le_bytes(base[22..26].try_into().unwrap());
+
+    let build_dd_zip = |zero_lfh: bool, dd_bytes: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&base[..cd_start]);
+        let lfh_flags = u16::from_le_bytes(out[6..8].try_into().unwrap()) | 0x0008;
+        out[6..8].copy_from_slice(&lfh_flags.to_le_bytes());
+        if zero_lfh {
+            out[14..26].fill(0);
+        }
+        out.extend_from_slice(dd_bytes);
+        let new_cd_start = out.len();
+        out.extend_from_slice(&base[cd_start..eocd_start]);
+        let cd_flags =
+            u16::from_le_bytes(out[new_cd_start + 8..new_cd_start + 10].try_into().unwrap())
+                | 0x0008;
+        out[new_cd_start + 8..new_cd_start + 10].copy_from_slice(&cd_flags.to_le_bytes());
+        let new_eocd_start = out.len();
+        out.extend_from_slice(&base[eocd_start..]);
+        out[new_eocd_start + 16..new_eocd_start + 20]
+            .copy_from_slice(&(new_cd_start as u32).to_le_bytes());
+        out
+    };
+
+    let mut good_dd = Vec::new();
+    good_dd.extend_from_slice(b"PK\x07\x08");
+    good_dd.extend_from_slice(&crc.to_le_bytes());
+    good_dd.extend_from_slice(&comp.to_le_bytes());
+    good_dd.extend_from_slice(&uncomp.to_le_bytes());
+    let valid_dd_zip = build_dd_zip(true, &good_dd);
+    assert!(PluginSource::from_zip(valid_dd_zip.as_slice()).is_ok());
+
+    // Non-zero LFH fields when bit 3 is set must be rejected.
+    let nonzero_lfh = build_dd_zip(false, &good_dd);
+    assert!(matches!(
+        PluginSource::from_zip(nonzero_lfh.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+
+    // Mismatched data descriptor CRC must be rejected.
+    let mut bad_dd = good_dd.clone();
+    bad_dd[4] ^= 0xFF;
+    let bad_dd_zip = build_dd_zip(true, &bad_dd);
+    assert!(matches!(
+        PluginSource::from_zip(bad_dd_zip.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+
+    // Missing data descriptor must be rejected.
+    let missing_dd_zip = build_dd_zip(true, &[]);
+    assert!(matches!(
+        PluginSource::from_zip(missing_dd_zip.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+
+    // (c) Overlapping local records: two distinct CD entries pointing to overlapping local spans.
+    // Craft a ZIP with entry 1 ("plugin.toml") and entry 2 ("b.txt"), then construct a second CD
+    // whose second entry's LFH sits inside entry 1's payload.
+    let mut inner_lfh = Vec::new();
+    inner_lfh.extend_from_slice(b"PK\x03\x04");
+    inner_lfh.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    inner_lfh.extend_from_slice(&0u16.to_le_bytes()); // flags
+    inner_lfh.extend_from_slice(&0u16.to_le_bytes()); // stored
+    inner_lfh.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    inner_lfh.extend_from_slice(&0u16.to_le_bytes()); // mod date
+    inner_lfh.extend_from_slice(&0u32.to_le_bytes()); // crc of empty
+    inner_lfh.extend_from_slice(&0u32.to_le_bytes()); // comp
+    inner_lfh.extend_from_slice(&0u32.to_le_bytes()); // uncomp
+    inner_lfh.extend_from_slice(&5u16.to_le_bytes()); // name len ("b.txt")
+    inner_lfh.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    inner_lfh.extend_from_slice(b"b.txt");
+
+    let mut payload_with_lfh = Vec::new();
+    payload_with_lfh.extend_from_slice(b"# ");
+    let embedded_rel_offset = payload_with_lfh.len();
+    payload_with_lfh.extend_from_slice(&inner_lfh);
+    // Build outer ZIP with entry 1 ("a.bin" containing the embedded LFH) and "plugin.toml".
+    let two = stored([
+        ("a.bin", payload_with_lfh.as_slice()),
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+    ]);
+    let cd_pos = two.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    let eocd_pos = two.windows(4).position(|w| w == b"PK\x05\x06").unwrap();
+    // LFH of "a.bin" is at offset 0: 30 bytes + 5 bytes ("a.bin") + extra_len.
+    let extra1 = u16::from_le_bytes(two[28..30].try_into().unwrap()) as usize;
+    let embedded_lfh_abs = (30 + 5 + extra1 + embedded_rel_offset) as u32;
+
+    let mut overlap = Vec::new();
+    overlap.extend_from_slice(&two[..eocd_pos]);
+    // Append a 3rd CD header for "b.txt" pointing to `embedded_lfh_abs` inside "a.bin"'s payload!
+    overlap.extend_from_slice(b"PK\x01\x02");
+    overlap.extend_from_slice(&20u16.to_le_bytes()); // version made by
+    overlap.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // flags
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // method Stored
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // mod date
+    overlap.extend_from_slice(&0u32.to_le_bytes()); // crc
+    overlap.extend_from_slice(&0u32.to_le_bytes()); // comp
+    overlap.extend_from_slice(&0u32.to_le_bytes()); // uncomp
+    overlap.extend_from_slice(&5u16.to_le_bytes()); // name len
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // disk start
+    overlap.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+    overlap.extend_from_slice(&0u32.to_le_bytes()); // external attr
+    overlap.extend_from_slice(&embedded_lfh_abs.to_le_bytes());
+    overlap.extend_from_slice(b"b.txt");
+    let new_cd_size = (overlap.len() - cd_pos) as u32;
+    let new_eocd_pos = overlap.len();
+    overlap.extend_from_slice(&two[eocd_pos..]);
+    overlap[new_eocd_pos + 8..new_eocd_pos + 10].copy_from_slice(&3u16.to_le_bytes());
+    overlap[new_eocd_pos + 10..new_eocd_pos + 12].copy_from_slice(&3u16.to_le_bytes());
+    overlap[new_eocd_pos + 12..new_eocd_pos + 16].copy_from_slice(&new_cd_size.to_le_bytes());
+    assert!(matches!(
+        PluginSource::from_zip(overlap.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+}
+
+#[test]
+fn review3_p2_zip64_contradictory_legacy_eocd_is_refused() {
+    let base = stored([("plugin.toml", BUNDLE_MANIFEST.as_bytes())]);
+    let cd_pos = base.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    let eocd_pos = base.windows(4).position(|w| w == b"PK\x05\x06").unwrap();
+    let cd_size = (eocd_pos - cd_pos) as u64;
+
+    let build_zip64 = |legacy_entries: u16, legacy_cd_size: u32| -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&base[..eocd_pos]);
+        let z64_offset = out.len() as u64;
+        // 56-byte ZIP64 EOCD record
+        out.extend_from_slice(b"PK\x06\x06");
+        out.extend_from_slice(&44u64.to_le_bytes()); // record size
+        out.extend_from_slice(&45u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&45u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u32.to_le_bytes()); // disk num
+        out.extend_from_slice(&0u32.to_le_bytes()); // cd disk
+        out.extend_from_slice(&1u64.to_le_bytes()); // entries on disk
+        out.extend_from_slice(&1u64.to_le_bytes()); // entries total
+        out.extend_from_slice(&cd_size.to_le_bytes()); // cd size
+        out.extend_from_slice(&(cd_pos as u64).to_le_bytes()); // cd offset
+        // 20-byte ZIP64 EOCD Locator
+        out.extend_from_slice(b"PK\x06\x07");
+        out.extend_from_slice(&0u32.to_le_bytes()); // z64 disk
+        out.extend_from_slice(&z64_offset.to_le_bytes()); // z64 offset
+        out.extend_from_slice(&1u32.to_le_bytes()); // total disks
+        // 22-byte legacy EOCD
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk num
+        out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+        out.extend_from_slice(&legacy_entries.to_le_bytes());
+        out.extend_from_slice(&legacy_entries.to_le_bytes());
+        out.extend_from_slice(&legacy_cd_size.to_le_bytes());
+        out.extend_from_slice(&(cd_pos as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out
+    };
+
+    // Consistent ZIP64 EOCD (using sentinels) succeeds.
+    assert!(PluginSource::from_zip(build_zip64(0xFFFF, 0xFFFF_FFFF).as_slice()).is_ok());
+    // Consistent ZIP64 EOCD (matching exact legacy counts/sizes) succeeds.
+    assert!(PluginSource::from_zip(build_zip64(1, cd_size as u32).as_slice()).is_ok());
+    // Contradictory non-sentinel legacy entry count (2 != 1) is refused.
+    assert!(matches!(
+        PluginSource::from_zip(build_zip64(2, 0xFFFF_FFFF).as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+    // Contradictory non-sentinel legacy CD size is refused.
+    assert!(matches!(
+        PluginSource::from_zip(build_zip64(0xFFFF, (cd_size as u32) + 7).as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+}
+
+#[test]
+fn review3_p2_manifest_api_serde_rejects_invalid_and_never_panics() {
+    let manifest = PluginManifest::parse(WASM_MANIFEST).unwrap();
+    let encoded = toml::to_string(&manifest).unwrap();
+    let round_tripped: PluginManifest = toml::from_str(&encoded).unwrap();
+    assert_eq!(round_tripped.api_requirement(), manifest.api_requirement());
+    assert!(round_tripped.is_api_compatible_with_host());
+
+    // Deserializing a manifest with an invalid `api` value must return Err, never panic later.
+    let corrupted = encoded.replace("api = \"^0.1\"", "api = \"not-a-version\"");
+    assert_ne!(corrupted, encoded);
+    assert!(toml::from_str::<PluginManifest>(&corrupted).is_err());
 }
