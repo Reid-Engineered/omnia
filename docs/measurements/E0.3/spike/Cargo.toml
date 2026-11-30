@@ -1,0 +1,19 @@
+# E0.3 spike ES1: throwaway out-of-workspace prototype, not an Omnia workspace member.
+#
+# The empty [workspace] table keeps this crate outside the root Omnia workspace so root
+# `Cargo.toml`, `Cargo.lock` and `deny.toml` remain completely untouched prior to HE1 (E0.5).
+# Minimal Cranelift-only Component Model features are enabled to audit the exact runtime
+# footprint and transitive licence surface of `wasmtime`.
+[package]
+name = "omnia-e03-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+
+[profile.release]
+debug = false

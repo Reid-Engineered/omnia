@@ -1,0 +1,9 @@
+E0.3 timing campaign (10 rotating reps, 1620 raw samples, wasm=1373 B, cwasm=24056 B):
+case                        med run p99            run p99 range    all p50    all max
+cold_engine_init               0.003 ms     0.003..0.007     ms   0.002 ms   0.007 ms
+compile_and_serialize          3.347 ms     2.856..5.051     ms   2.842 ms   5.051 ms
+cached_load_mem                0.047 ms     0.043..0.108     ms   0.037 ms   0.108 ms
+cached_load_file               0.284 ms     0.172..0.540     ms   0.147 ms   0.540 ms
+calls_1000                     0.553 ms     0.476..1.174     ms   0.516 ms   1.174 ms
+epoch_abort_10ms_1tick        10.169 ms    10.053..10.280    ms   9.961 ms  10.280 ms
+epoch_abort_250ms_hook       250.510 ms   250.245..250.635   ms 250.152 ms 250.635 ms
