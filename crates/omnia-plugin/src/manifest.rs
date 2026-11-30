@@ -540,6 +540,14 @@ pub struct ContributionDecl {
     pub workbenches: Vec<WorkbenchDecl>,
 }
 
+/// Policy options controlling manifest validation (`EK2`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ManifestOptions {
+    /// Allows reserved `omnia.*` and `org.omnia.*` plugin IDs (for bundled plugins or explicit
+    /// dev-mode overrides only, `EK2`). Defaults to `false`.
+    pub allow_reserved_ids: bool,
+}
+
 /// Validated, canonically ordered `plugin.toml` manifest (`schema = 1`, `EK1`–`EK4`, `EINV9`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -563,11 +571,20 @@ pub struct PluginManifest {
 }
 
 impl PluginManifest {
-    /// Parses and validates `plugin.toml` text into a canonical `PluginManifest`.
+    /// Parses and validates `plugin.toml` text into a canonical `PluginManifest`, rejecting
+    /// reserved `omnia.*` and `org.omnia.*` plugin IDs (`EK2`).
     pub fn parse(text: &str) -> Result<Self, PluginError> {
+        Self::parse_with_options(text, ManifestOptions::default())
+    }
+
+    /// Parses and validates `plugin.toml` text under explicit [`ManifestOptions`].
+    pub fn parse_with_options(text: &str, options: ManifestOptions) -> Result<Self, PluginError> {
         let raw = parse_raw_manifest(text)?;
 
         let id = PluginId::parse(&raw.id)?;
+        if !options.allow_reserved_ids {
+            id.check_not_reserved()?;
+        }
         validate_display_line("name", &raw.name, MAX_NAME_BYTES, true)?;
         validate_semver("version", &raw.version)?;
         let _api_req = ApiRequirement::parse(&raw.api)?;

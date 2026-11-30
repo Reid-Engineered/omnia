@@ -9,10 +9,10 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use omnia_plugin::{
-    ApiRequirement, ArchiveLimits, Capability, HOST_API_VERSION, LocalId, MAX_ARCHIVE_STANDARD,
-    MAX_ENTRIES, MAX_PATH_DEPTH, PluginError, PluginId, PluginLevel, PluginManifest, PluginSource,
-    PluginSourceKind, SCHEMA_VERSION, Sha256Digest, hash_directory_tree, pack_oplugin,
-    pack_oplugin_bytes, sha256_bytes,
+    ApiRequirement, ArchiveLimits, Capability, HOST_API_VERSION, LoadOptions, LocalId,
+    MAX_ARCHIVE_STANDARD, MAX_ENTRIES, MAX_PATH_DEPTH, ManifestOptions, PluginError, PluginId,
+    PluginLevel, PluginManifest, PluginSource, PluginSourceKind, SCHEMA_VERSION, Sha256Digest,
+    hash_directory_tree, pack_oplugin, pack_oplugin_bytes, pack_oplugin_with_options, sha256_bytes,
 };
 use proptest::prelude::*;
 use zip::write::SimpleFileOptions;
@@ -463,7 +463,7 @@ fn einv10_rejects_entry_count_size_forged_header_and_utf8() {
     let opened = PluginSource::from_zip(forged_small.as_slice()).unwrap();
     assert!(matches!(
         opened.read("wasm/plugin.wasm"),
-        Err(PluginError::CorruptEntry { error, .. }) if error.kind() == io::ErrorKind::InvalidData
+        Err(PluginError::SizeMismatch(_))
     ));
 
     // Total uncompressed overflow via custom tight limit (no huge allocation).
@@ -967,5 +967,399 @@ proptest! {
         let baseline = PluginManifest::parse(&render(&[0, 1, 2, 3, 4], &[0, 1, 2], &[0, 1, 2], &[0, 1, 2], false)).unwrap();
         let shuffled = PluginManifest::parse(&render(&cap_order, &cat_order, &host_order, &cmd_order, use_crlf)).unwrap();
         prop_assert_eq!(baseline, shuffled);
+    }
+}
+
+/// Crafts a valid ZIP containing `plugin.toml` (Stored) plus one Deflate entry whose compressed
+/// region has `padding_len` extra trailing bytes appended after the real Deflate stream.
+fn craft_padded_deflate_zip(entry_name: &str, payload: &[u8], padding_len: usize) -> Vec<u8> {
+    let base = zip_bytes(
+        [
+            ("plugin.toml", WASM_MANIFEST.as_bytes()),
+            (entry_name, payload),
+        ],
+        CompressionMethod::Deflated,
+        DateTime::default(),
+    );
+    // Locate the second local file header, the central directory, and the EOCD.
+    let lfh2 = base
+        .windows(4)
+        .rposition(|w| w == b"PK\x03\x04")
+        .expect("second local file header");
+    let cd_start = base
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .expect("central directory start");
+    let cd2 = base
+        .windows(4)
+        .rposition(|w| w == b"PK\x01\x02")
+        .expect("second central directory header");
+    let eocd = base
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .expect("end of central directory");
+
+    let old_comp = u32::from_le_bytes(base[lfh2 + 18..lfh2 + 22].try_into().unwrap());
+    let new_comp = old_comp + u32::try_from(padding_len).unwrap();
+
+    // Insert trailing zero bytes right at the end of entry 2's compressed stream (= cd_start).
+    let mut out = Vec::with_capacity(base.len() + padding_len);
+    out.extend_from_slice(&base[..cd_start]);
+    out.resize(out.len() + padding_len, 0xAA);
+    out.extend_from_slice(&base[cd_start..]);
+
+    let new_cd_start = cd_start + padding_len;
+    let new_cd2 = cd2 + padding_len;
+    let new_eocd = eocd + padding_len;
+
+    // Update compressed_size in both LFH2 and CDH2, and CD offset in EOCD.
+    out[lfh2 + 18..lfh2 + 22].copy_from_slice(&new_comp.to_le_bytes());
+    out[new_cd2 + 20..new_cd2 + 24].copy_from_slice(&new_comp.to_le_bytes());
+    out[new_eocd + 16..new_eocd + 20]
+        .copy_from_slice(&(u32::try_from(new_cd_start).unwrap()).to_le_bytes());
+    out
+}
+
+#[test]
+fn review_f1_anchored_directory_survives_root_rename_and_rejects_nested_link_swap() {
+    let scratch = Scratch::new();
+    let root = scratch.populate(
+        "plugin",
+        [
+            ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+            ("a/b/c.txt", b"original-payload"),
+        ],
+    );
+    let source = PluginSource::open(&root).unwrap();
+
+    // Rename the root directory away and put a link at the old root path: because `source` is
+    // anchored to the open root handle, reading still reads the original anchored directory rather
+    // than following the new link at the old pathname.
+    let relocated = scratch.0.join("plugin-relocated");
+    fs::rename(&root, &relocated).unwrap();
+    let outside = scratch.populate("outside", [("a/b/c.txt", &b"attacker-payload"[..])]);
+    let _root_link = DirectoryLink::new(root.clone(), &outside);
+    assert_eq!(source.read("a/b/c.txt").unwrap(), b"original-payload");
+
+    // Now swap an intermediate directory (`a/b`) inside the anchored tree with a link: handle-anchored
+    // step-by-step traversal must refuse it with `PluginError::Link`.
+    let nested_b = relocated.join("a").join("b");
+    fs::rename(&nested_b, scratch.0.join("moved-b")).unwrap();
+    let _nested_link = DirectoryLink::new(nested_b, &outside);
+    assert!(matches!(
+        source.read("a/b/c.txt"),
+        Err(PluginError::Link(_))
+    ));
+}
+
+#[test]
+fn review_f2_staged_snapshot_is_immutable_after_open_for_both_small_and_large_archives() {
+    let scratch = Scratch::new();
+
+    // 1. Small (<= 16 MiB) on-disk archive mutated after open.
+    let small_dir = scratch.populate(
+        "small-src",
+        [
+            ("plugin.toml", WASM_MANIFEST.as_bytes()),
+            ("wasm/plugin.wasm", b"\0asm\x01\0\0\0-small"),
+        ],
+    );
+    let small_path = scratch.0.join("small.oplugin");
+    let small_summary = pack_oplugin(&small_dir, &small_path).unwrap();
+    let small_src = PluginSource::open(&small_path).unwrap();
+    fs::write(&small_path, b"corrupted-after-open").unwrap();
+    assert_eq!(
+        small_src.archive_digest().unwrap(),
+        Some(small_summary.archive_digest)
+    );
+    assert_eq!(small_src.tree_digest().unwrap(), small_summary.tree_digest);
+    assert_eq!(
+        small_src.read("wasm/plugin.wasm").unwrap(),
+        b"\0asm\x01\0\0\0-small"
+    );
+
+    // 2. Large (> 16 MiB) Level 2 archive spilled to private temp snapshot, mutated & deleted on
+    // disk after open.
+    let mut payload = vec![0u8; 17 * 1024 * 1024];
+    let mut state = 0xCAFE_BABEu32;
+    for byte in &mut payload {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        *byte = state as u8;
+    }
+    let large_path = scratch.0.join("large-sidecar.oplugin");
+    {
+        let mut zip = ZipWriter::new(fs::File::create(&large_path).unwrap());
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("plugin.toml", opts).unwrap();
+        zip.write_all(SIDECAR_MANIFEST.as_bytes()).unwrap();
+        zip.start_file("bin/linux-x86_64/spectare-sidecar", opts)
+            .unwrap();
+        zip.write_all(&payload).unwrap();
+        zip.start_file("bin/windows-x86_64/spectare-sidecar.exe", opts)
+            .unwrap();
+        zip.write_all(b"MZ").unwrap();
+        zip.finish().unwrap();
+    }
+    let expected_archive_digest = sha256_bytes(&fs::read(&large_path).unwrap());
+    let large_src = PluginSource::open(&large_path).unwrap();
+    let expected_tree_digest = large_src.tree_digest().unwrap();
+
+    // Mutate and remove the original on-disk archive: staged snapshot must remain intact.
+    fs::write(&large_path, b"mutated").unwrap();
+    fs::remove_file(&large_path).unwrap();
+
+    assert_eq!(
+        large_src.archive_digest().unwrap(),
+        Some(expected_archive_digest)
+    );
+    assert_eq!(large_src.tree_digest().unwrap(), expected_tree_digest);
+    assert_eq!(
+        large_src
+            .read("bin/windows-x86_64/spectare-sidecar.exe")
+            .unwrap(),
+        b"MZ"
+    );
+}
+
+#[test]
+fn review_f3_custom_limits_cannot_loosen_ek3_and_level_limits_apply_to_streams() {
+    let loose = ArchiveLimits {
+        max_compressed: u64::MAX,
+        max_uncompressed_total: u64::MAX,
+        max_entry_uncompressed: u64::MAX,
+        max_entries: 100_000,
+        max_ratio: 10_000,
+        max_path_depth: 100,
+    };
+
+    // 1. 150:1 ZIP bomb is still rejected under loose custom limits.
+    let zeroes = vec![0u8; 150_000];
+    let bomb = zip_bytes(
+        [
+            ("plugin.toml", WASM_MANIFEST.as_bytes()),
+            ("wasm/plugin.wasm", zeroes.as_slice()),
+        ],
+        CompressionMethod::Deflated,
+        DateTime::default(),
+    );
+    assert!(matches!(
+        PluginSource::from_zip_with_limits(bomb.as_slice(), loose),
+        Err(PluginError::ExpansionRatio { max_ratio: 100, .. })
+    ));
+
+    // 2. Depth 9 is still rejected under loose custom limits.
+    let too_deep = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("a/b/c/d/e/f/g/h/i", b"deep"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip_with_limits(too_deep.as_slice(), loose),
+        Err(PluginError::PathTooDeep {
+            depth: 9,
+            max: 8,
+            ..
+        })
+    ));
+
+    // 3. 1,025 entries is still rejected under loose custom limits.
+    let names: Vec<_> = (0..=MAX_ENTRIES).map(|i| format!("f{i}")).collect();
+    let many = stored(names.iter().map(|p| (p.as_str(), &b""[..])));
+    assert!(matches!(
+        PluginSource::from_zip_with_limits(many.as_slice(), loose),
+        Err(PluginError::TooManyEntries { limit: 1024 })
+    ));
+
+    // 4. Stream > 16 MiB with Level 1 manifest spills safely and is refused after manifest parse.
+    let mut payload = vec![0u8; 17 * 1024 * 1024];
+    let mut state = 0x55AA_1234u32;
+    for byte in &mut payload {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        *byte = state as u8;
+    }
+    let big_wasm_zip = stored([
+        ("plugin.toml", WASM_MANIFEST.as_bytes()),
+        ("wasm/plugin.wasm", payload.as_slice()),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip_with_limits(big_wasm_zip.as_slice(), ArchiveLimits::SIDECAR),
+        Err(PluginError::ArchiveTooLarge { limit, .. }) if limit == MAX_ARCHIVE_STANDARD
+    ));
+}
+
+#[test]
+fn review_f4_directory_enumeration_enforces_entry_count_limit() {
+    let scratch = Scratch::new();
+    let root = scratch.0.join("many-files");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("plugin.toml"), BUNDLE_MANIFEST.as_bytes()).unwrap();
+    for i in 0..20 {
+        fs::write(root.join(format!("f{i}.txt")), b"x").unwrap();
+    }
+
+    let tight = LoadOptions::default().with_limits(ArchiveLimits {
+        max_entries: 5,
+        ..ArchiveLimits::STANDARD
+    });
+    assert!(matches!(
+        PluginSource::open_dir_with_options(&root, tight),
+        Err(PluginError::TooManyEntries { limit: 5 })
+    ));
+}
+
+#[test]
+fn review_f5_padded_deflate_bomb_and_trailing_deflate_bytes_are_refused() {
+    // 1. 200 KiB of zeroes deflates to ~200 bytes (~1000:1 real ratio), then padded with 2,500
+    // trailing bytes so declared header ratio is ~74:1 (under 100:1). Actual consumed deflate
+    // ratio check MUST still catch it as ExpansionRatio!
+    let zeroes = vec![0u8; 200_000];
+    let padded_bomb = craft_padded_deflate_zip("wasm/plugin.wasm", &zeroes, 2_500);
+    let opened = PluginSource::from_zip(padded_bomb.as_slice()).unwrap();
+    assert!(matches!(
+        opened.read("wasm/plugin.wasm"),
+        Err(PluginError::ExpansionRatio { path, max_ratio: 100 }) if path == "wasm/plugin.wasm"
+    ));
+    assert!(matches!(
+        opened.verify_all(),
+        Err(PluginError::ExpansionRatio { path, max_ratio: 100 }) if path == "wasm/plugin.wasm"
+    ));
+
+    // 2. Small valid payload with 4 trailing garbage bytes after deflate end-of-stream: rejected
+    // as CorruptEntry.
+    let small_padded = craft_padded_deflate_zip("wasm/plugin.wasm", b"hello-wasm-payload-1234", 4);
+    let opened_small = PluginSource::from_zip(small_padded.as_slice()).unwrap();
+    assert!(matches!(
+        opened_small.read("wasm/plugin.wasm"),
+        Err(PluginError::CorruptEntry { path, .. }) if path == "wasm/plugin.wasm"
+    ));
+}
+
+#[test]
+fn review_f6_case_insensitive_file_and_directory_prefix_collisions_are_refused() {
+    // File `assets` followed by `Assets/sub`.
+    let forward = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("assets", b"file"),
+        ("Assets/sub", b"nested"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(forward.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+
+    // Reversed order: `Assets/sub` followed by `assets`.
+    let reversed = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("Assets/sub", b"nested"),
+        ("assets", b"file"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(reversed.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+
+    // Explicit directory `Assets/` + file `assets`.
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    zip.start_file("plugin.toml", opts).unwrap();
+    zip.write_all(BUNDLE_MANIFEST.as_bytes()).unwrap();
+    zip.add_directory("Assets/", opts).unwrap();
+    zip.start_file("assets", opts).unwrap();
+    zip.write_all(b"file").unwrap();
+    let dir_and_file = zip.finish().unwrap().into_inner();
+    assert!(matches!(
+        PluginSource::from_zip(dir_and_file.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+
+    // Divergent casing on shared parent directory (`Assets/a` vs `assets/b`).
+    let mixed_parent = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("Assets/a", b"1"),
+        ("assets/b", b"2"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(mixed_parent.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+}
+
+#[test]
+fn review_f7_reserved_plugin_ids_rejected_by_default_and_accepted_on_explicit_opt_in() {
+    for reserved_id in ["omnia.core", "org.omnia.builtin"] {
+        let manifest_text = BUNDLE_MANIFEST.replace("example.omnia.starter-bundle", reserved_id);
+
+        // 1. Direct manifest parse rejects by default, accepts with explicit opt-in.
+        assert!(matches!(
+            PluginManifest::parse(&manifest_text),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+        let parsed = PluginManifest::parse_with_options(
+            &manifest_text,
+            ManifestOptions {
+                allow_reserved_ids: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(parsed.id.as_str(), reserved_id);
+
+        // 2. Directory open & pack reject by default, accept with explicit opt-in.
+        let scratch = Scratch::new();
+        let dir = scratch.populate(
+            "reserved-dir",
+            [
+                ("plugin.toml", manifest_text.as_bytes()),
+                ("assets/parts/starter.olib", b"olib"),
+                ("assets/themes/slate.toml", b"theme"),
+                ("assets/templates/amp.omnia", b"template"),
+                ("assets/keymaps/cad.toml", b"keymap"),
+            ],
+        );
+        assert!(matches!(
+            PluginSource::open(&dir),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+        assert!(matches!(
+            PluginSource::open_dir(&dir),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+        let out = scratch.0.join("reserved.oplugin");
+        assert!(matches!(
+            pack_oplugin(&dir, &out),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+
+        let allow = LoadOptions::default().with_allow_reserved_ids(true);
+        let dir_ok = PluginSource::open_dir_with_options(&dir, allow).unwrap();
+        assert_eq!(dir_ok.manifest().id.as_str(), reserved_id);
+        let summary = pack_oplugin_with_options(&dir, &out, allow).unwrap();
+        assert_eq!(summary.manifest.id.as_str(), reserved_id);
+
+        // 3. ZIP open & stream open reject by default, accept with explicit opt-in.
+        assert!(matches!(
+            PluginSource::open(&out),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+        assert!(matches!(
+            PluginSource::open_oplugin(&out),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+        let zip_raw = fs::read(&out).unwrap();
+        assert!(matches!(
+            PluginSource::from_zip(zip_raw.as_slice()),
+            Err(PluginError::ReservedPluginId(ref id)) if id == reserved_id
+        ));
+
+        let zip_ok = PluginSource::open_with_options(&out, allow).unwrap();
+        assert_eq!(zip_ok.manifest().id.as_str(), reserved_id);
+        let stream_ok = PluginSource::from_zip_with_options(
+            zip_raw.as_slice(),
+            LoadOptions::standard().with_allow_reserved_ids(true),
+        )
+        .unwrap();
+        assert_eq!(stream_ok.manifest().id.as_str(), reserved_id);
     }
 }
