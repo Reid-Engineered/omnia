@@ -2122,6 +2122,79 @@ fn embedded_deck_disallowed_cards_and_global_directives_refused() {
         ".subckt SUB_TEST d g s\n.global VCC\nR1 d s 100\n.ends SUB_TEST\n",
         ".global",
     );
+    // Pass-3 review fix (`B1-a`): vertical-tab whitespace, prefix-matched directive variants,
+    // `.pss`, and output cards inside `.subckt` are all refused by the subckt dot-card allow-list.
+    assert_subckt_deck_refused(
+        "sub_temp_vtab",
+        ".subckt SUB_TEST d g s\n.temp\x0b150\nR1 d s 100\n.ends SUB_TEST\n",
+        ".temp",
+    );
+    assert_subckt_deck_refused(
+        "sub_temp_prefix",
+        ".subckt SUB_TEST d g s\n.tempX 150\nR1 d s 100\n.ends SUB_TEST\n",
+        ".tempX",
+    );
+    assert_subckt_deck_refused(
+        "sub_meas_prefix",
+        ".subckt SUB_TEST d g s\n.measX tran vavg AVG v(d)\nR1 d s 100\n.ends SUB_TEST\n",
+        ".measX",
+    );
+    assert_subckt_deck_refused(
+        "sub_save",
+        ".subckt SUB_TEST d g s\n.save v(d)\nR1 d s 100\n.ends SUB_TEST\n",
+        ".save",
+    );
+    assert_subckt_deck_refused(
+        "sub_print",
+        ".subckt SUB_TEST d g s\n.print dc v(d)\nR1 d s 100\n.ends SUB_TEST\n",
+        ".print",
+    );
+    assert_subckt_deck_refused(
+        "sub_pss",
+        ".subckt SUB_TEST d g s\n.pss 1k 1n 100 10\nR1 d s 100\n.ends SUB_TEST\n",
+        ".pss",
+    );
+    assert_subckt_deck_refused(
+        "sub_temp_comma",
+        ".subckt SUB_TEST d g s\n.temp,150\nR1 d s 100\n.ends SUB_TEST\n",
+        ".temp",
+    );
+
+    // Positive check: `.param` and `.func` inside `.subckt ... .ends` remain permitted.
+    {
+        let mut def = (*base_mos.embedded).clone();
+        def.source_id = "custom:ok-subckt-param-func".into();
+        def.content_hash = None;
+        def.sim = EmbeddedSimBinding::Subckt {
+            entry: "SUB_OK".into(),
+            terminals: vec![0, 1, 2],
+            spice: ".subckt SUB_OK d g s\n.param rval=100\n.func dbl(x)={2*x}\nR1 d s {dbl(rval)}\n.ends SUB_OK\n".into(),
+            supply: None,
+        };
+        omnia_doc::part_def::validate(&def).unwrap();
+        let mut doc = Doc::new();
+        let sym = def.symbol;
+        let lp = def.local_pins.clone();
+        let lb = def.local_bounds;
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: sym,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: "M1".into(),
+                value: "".into(),
+            },
+            local_pins: lp,
+            local_bounds: lb,
+            def: PlaceDef::Embed(Arc::new(def)),
+            params: Params::new(),
+        })
+        .unwrap();
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
+            .expect("subckt with local .param and .func must lower");
+    }
 }
 
 /// Confirms every single built-in library model and subcircuit part under `library/` passes
