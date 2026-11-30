@@ -843,7 +843,7 @@ shared cases map; each side keeps its own extra cases.
 | --- | --- | --- |
 | ERC001 | `ground.missing`, `ground.name_only` (the hint for a `GND` label alone) | Declared ground evidence, CK4, read from C1.9, with `ground.missing`'s condition: at least one part whose symbol class is not `Ground` |
 | ERC002 | `designator.duplicate` | Case folding and blank designators, as defined above |
-| ERC003 | none for modelled parts (`apply` validates typed parameters under PD6 and PD10); `value.unparsed` for legacy unmodelled parts | Both surfaces flag legacy unmodelled value text that fails the shared PK4 parser (XD2). ERC003 also guards typed parameters required by the model binding (PD6, PD10). ERC009 covers a `Component` with a connected pin and no model binding, including when its legacy value parses. |
+| ERC003 | none for modelled parts (`apply` validates typed parameters under PD6 and PD10); `value.unparsed` for legacy unmodelled parts | Both surfaces flag legacy unmodelled value text that fails the shared PK4 parser (XD2). ERC003 also guards typed parameters required by the model binding (PD6, PD10). ERC009 covers a `Component` with a connected pin, or any `PowerRail`, that has no model binding, including when its legacy value parses (sim plan SD8). |
 | ERC004 | `source_loop`, where the predicates coincide | A loop of ideal voltage sources, read from C1.9's bindings |
 | ERC005 | none: simulation only (instrument ports and probes) | — |
 | ERC006 | `pin.unconnected`, `net.single_pin` | A pin alone on its net (with roles, not for `no_connect`) |
