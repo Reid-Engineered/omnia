@@ -13,7 +13,9 @@ mod undo;
 
 pub use clip::{Clip, ClipPart};
 pub use command::{Change, Command, CommandError, PlaceDef, TextField};
-pub use connectivity::{Connectivity, NetId};
+pub use connectivity::{
+    Connectivity, MovedMember, NetDelta, NetId, NetMapping, NetMember, NetRenumber,
+};
 pub use doc::{
     Doc, DocLineage, ItemId, Label, LabelId, Part, PartId, StoreError, SymbolId,
     UnsupportedVersionError, Wire, WireId,
