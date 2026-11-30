@@ -460,9 +460,8 @@ fn einv10_rejects_entry_count_size_forged_header_and_utf8() {
         .unwrap();
     forged_small[lfh_pos + 22..lfh_pos + 26].copy_from_slice(&1u32.to_le_bytes());
     forged_small[cdh_pos + 24..cdh_pos + 28].copy_from_slice(&1u32.to_le_bytes());
-    let opened = PluginSource::from_zip(forged_small.as_slice()).unwrap();
     assert!(matches!(
-        opened.read("wasm/plugin.wasm"),
+        PluginSource::from_zip(forged_small.as_slice()),
         Err(PluginError::SizeMismatch(_))
     ));
 
@@ -1213,26 +1212,20 @@ fn review_f4_directory_enumeration_enforces_entry_count_limit() {
 #[test]
 fn review_f5_padded_deflate_bomb_and_trailing_deflate_bytes_are_refused() {
     // 1. 200 KiB of zeroes deflates to ~200 bytes (~1000:1 real ratio), then padded with 2,500
-    // trailing bytes so declared header ratio is ~74:1 (under 100:1). Actual consumed deflate
-    // ratio check MUST still catch it as ExpansionRatio!
+    // trailing bytes so declared header ratio is ~74:1 (under 100:1). Bounded-scratch Deflate
+    // verification MUST reject it right at `from_zip` without buffering the payload!
     let zeroes = vec![0u8; 200_000];
     let padded_bomb = craft_padded_deflate_zip("wasm/plugin.wasm", &zeroes, 2_500);
-    let opened = PluginSource::from_zip(padded_bomb.as_slice()).unwrap();
     assert!(matches!(
-        opened.read("wasm/plugin.wasm"),
-        Err(PluginError::ExpansionRatio { path, max_ratio: 100 }) if path == "wasm/plugin.wasm"
-    ));
-    assert!(matches!(
-        opened.verify_all(),
+        PluginSource::from_zip(padded_bomb.as_slice()),
         Err(PluginError::ExpansionRatio { path, max_ratio: 100 }) if path == "wasm/plugin.wasm"
     ));
 
     // 2. Small valid payload with 4 trailing garbage bytes after deflate end-of-stream: rejected
-    // as CorruptEntry.
+    // right at `from_zip` as CorruptEntry.
     let small_padded = craft_padded_deflate_zip("wasm/plugin.wasm", b"hello-wasm-payload-1234", 4);
-    let opened_small = PluginSource::from_zip(small_padded.as_slice()).unwrap();
     assert!(matches!(
-        opened_small.read("wasm/plugin.wasm"),
+        PluginSource::from_zip(small_padded.as_slice()),
         Err(PluginError::CorruptEntry { path, .. }) if path == "wasm/plugin.wasm"
     ));
 }
@@ -1362,4 +1355,238 @@ fn review_f7_reserved_plugin_ids_rejected_by_default_and_accepted_on_explicit_op
         .unwrap();
         assert_eq!(stream_ok.manifest().id.as_str(), reserved_id);
     }
+}
+
+#[test]
+fn review2_p1_single_pass_zip_rejects_ambiguous_eocd_and_header_mismatch() {
+    // 1. Valid inner ZIP followed by a second EOCD claiming 2,000 entries: the single-pass parser
+    // reads the trailing EOCD and immediately rejects with `TooManyEntries` instead of falling
+    // back to an earlier EOCD.
+    let mut dual = stored([("plugin.toml", BUNDLE_MANIFEST.as_bytes())]);
+    let mut fake_eocd = [0u8; 22];
+    fake_eocd[0..4].copy_from_slice(b"PK\x05\x06");
+    fake_eocd[8..10].copy_from_slice(&2000u16.to_le_bytes());
+    fake_eocd[10..12].copy_from_slice(&2000u16.to_le_bytes());
+    fake_eocd[12..16].copy_from_slice(&0u32.to_le_bytes());
+    fake_eocd[16..20].copy_from_slice(&0u32.to_le_bytes());
+    dual.extend_from_slice(&fake_eocd);
+    assert!(matches!(
+        PluginSource::from_zip(dual.as_slice()),
+        Err(PluginError::TooManyEntries { limit: 1024 })
+    ));
+
+    // 2. Local file header filename mismatch vs Central Directory is refused.
+    let mut mismatch = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("assets/a.txt", b"hello"),
+    ]);
+    let lfh2 = mismatch
+        .windows(4)
+        .rposition(|w| w == b"PK\x03\x04")
+        .unwrap();
+    mismatch[lfh2 + 30] = b'z';
+    assert!(matches!(
+        PluginSource::from_zip(mismatch.as_slice()),
+        Err(PluginError::Zip(_))
+    ));
+}
+
+#[test]
+fn review2_p2_trailing_separator_on_root_link_is_refused() {
+    let scratch = Scratch::new();
+    let target = scratch.populate("real-plugin", [("plugin.toml", BUNDLE_MANIFEST.as_bytes())]);
+    let link = DirectoryLink::new(scratch.0.join("link-plugin"), &target);
+    let with_slash = PathBuf::from(format!("{}/", link.0.display()));
+    assert!(matches!(
+        PluginSource::open(&with_slash),
+        Err(PluginError::Link(_))
+    ));
+    assert!(matches!(
+        PluginSource::open_dir(&with_slash),
+        Err(PluginError::Link(_))
+    ));
+    #[cfg(windows)]
+    {
+        let with_backslash = PathBuf::from(format!("{}\\", link.0.display()));
+        assert!(matches!(
+            PluginSource::open(&with_backslash),
+            Err(PluginError::Link(_))
+        ));
+        assert!(matches!(
+            PluginSource::open_dir(&with_backslash),
+            Err(PluginError::Link(_))
+        ));
+    }
+}
+
+#[test]
+fn review2_p2_unicode_case_folding_rejects_non_ascii_collisions() {
+    // Non-ASCII file vs directory prefix collision (`Ä` vs `ä/sub`) in both orders.
+    let forward = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("Ä", b"file"),
+        ("ä/sub", b"nested"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(forward.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+    let reversed = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("ä/sub", b"nested"),
+        ("Ä", b"file"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(reversed.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+
+    // Divergent Unicode casing on shared parent directory (`Ä/a` vs `ä/b`).
+    let shared = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("Ä/a", b"1"),
+        ("ä/b", b"2"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(shared.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+
+    // Multi-byte case-length expansion (`İ` -> `i\u{0307}`) must fold safely without panicking.
+    let dotted_i = stored([
+        ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+        ("İ/a", b"1"),
+        ("i\u{0307}/b", b"2"),
+    ]);
+    assert!(matches!(
+        PluginSource::from_zip(dotted_i.as_slice()),
+        Err(PluginError::DuplicatePath(_))
+    ));
+}
+
+#[test]
+fn review2_p2_wide_directory_does_not_exhaust_fds_and_handles_long_unicode_names() {
+    let scratch = Scratch::new();
+    let root = scratch.0.join("wide-plugin");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("plugin.toml"), BUNDLE_MANIFEST.as_bytes()).unwrap();
+    fs::create_dir_all(root.join("assets/parts")).unwrap();
+    fs::create_dir_all(root.join("assets/themes")).unwrap();
+    fs::create_dir_all(root.join("assets/templates")).unwrap();
+    fs::create_dir_all(root.join("assets/keymaps")).unwrap();
+    fs::write(root.join("assets/parts/starter.olib"), b"olib").unwrap();
+    fs::write(root.join("assets/themes/slate.toml"), b"theme").unwrap();
+    fs::write(root.join("assets/templates/amp.omnia"), b"tpl").unwrap();
+    fs::write(root.join("assets/keymaps/cad.toml"), b"keys").unwrap();
+    // 260 sibling subdirectories with multi-char + Unicode filenames (well under 1,024 entries).
+    for i in 0..260 {
+        let sub = root.join(format!("dir_{i:03}_übér_long_name"));
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join(format!("entry_{i:03}_data.txt")), b"ok").unwrap();
+    }
+    let src = PluginSource::open(&root).unwrap();
+    assert_eq!(src.file_count(), 265);
+    assert!(src.tree_digest().is_ok());
+}
+
+#[test]
+fn review2_p2_pack_oplugin_with_options_enforces_caller_limits() {
+    let scratch = Scratch::new();
+    let dir = scratch.populate(
+        "caller-limit",
+        [
+            ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+            (
+                "assets/parts/starter.olib",
+                b"0123456789abcdef0123456789abcdef",
+            ),
+            ("assets/themes/slate.toml", b"theme-data"),
+            ("assets/templates/amp.omnia", b"template-data"),
+            ("assets/keymaps/cad.toml", b"keymap-data"),
+        ],
+    );
+    let out = scratch.0.join("tight.oplugin");
+    let tight = LoadOptions::default().with_limits(ArchiveLimits {
+        max_compressed: 128,
+        ..ArchiveLimits::STANDARD
+    });
+    assert!(matches!(
+        pack_oplugin_with_options(&dir, &out, tight),
+        Err(PluginError::ArchiveTooLarge { limit: 128, .. })
+    ));
+    assert!(!out.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn review2_p2_windows_open_succeeds_on_no_execute_acl_oplugin() {
+    let scratch = Scratch::new();
+    let dir = scratch.populate(
+        "acl-src",
+        [
+            ("plugin.toml", WASM_MANIFEST.as_bytes()),
+            ("wasm/plugin.wasm", b"\0asm\x01\0\0\0"),
+        ],
+    );
+    let archive_path = scratch.0.join("noexec.oplugin");
+    pack_oplugin(&dir, &archive_path).unwrap();
+
+    // Deny execute permission for the current user while keeping read access; `PluginSource::open`
+    // must still succeed because it probes attributes before opening with `FILE_READ_DATA` only.
+    if let Ok(user) = std::env::var("USERNAME") {
+        let deny = Command::new("icacls")
+            .arg(&archive_path)
+            .args(["/deny", &format!("{user}:(X)")])
+            .output()
+            .unwrap();
+        assert!(
+            deny.status.success(),
+            "icacls deny failed: {}",
+            String::from_utf8_lossy(&deny.stderr)
+        );
+        let opened = PluginSource::open(&archive_path);
+        // Always restore ACL before asserting so Scratch cleanup succeeds.
+        let _ = Command::new("icacls")
+            .arg(&archive_path)
+            .args(["/remove:d", &user])
+            .output();
+        let src = opened.expect("open must not require FILE_EXECUTE on .oplugin files");
+        assert_eq!(src.read("wasm/plugin.wasm").unwrap(), b"\0asm\x01\0\0\0");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn review2_p1_unix_fifo_does_not_block_root_or_leaf_open() {
+    let scratch = Scratch::new();
+    let root = scratch.populate(
+        "fifo-root",
+        [
+            ("plugin.toml", BUNDLE_MANIFEST.as_bytes()),
+            ("leaf.txt", b"regular"),
+        ],
+    );
+    let source = PluginSource::open(&root).unwrap();
+
+    // Swap regular leaf file for a FIFO after open: leaf read must return immediately with
+    // `UnsafePath` without blocking.
+    let leaf_path = root.join("leaf.txt");
+    fs::remove_file(&leaf_path).unwrap();
+    let status = Command::new("mkfifo").arg(&leaf_path).status().unwrap();
+    assert!(status.success());
+    assert!(matches!(
+        source.read("leaf.txt"),
+        Err(PluginError::UnsafePath(_))
+    ));
+
+    // Opening a FIFO directly as root must return immediately with UnsafePath (never block).
+    assert!(matches!(
+        PluginSource::open(&leaf_path),
+        Err(PluginError::UnsafePath(_))
+    ));
+    // Opening a directory containing a FIFO must also refuse it immediately.
+    assert!(matches!(
+        PluginSource::open(&root),
+        Err(PluginError::UnsafePath(_))
+    ));
 }

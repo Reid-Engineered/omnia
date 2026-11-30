@@ -1,6 +1,7 @@
 //! Hardened `.oplugin` ZIP archive and directory loader, canonical SHA-256 digests, and
 //! deterministic `.oplugin` packer (`EK3`, `ED8`, `EINV9`, `EINV10`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
@@ -13,11 +14,9 @@ use crc32fast::Hasher as Crc32Hasher;
 use flate2::read::DeflateDecoder;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest, Sha256};
-use zip::read::Config;
 use zip::result::ZipError;
-use zip::unstable::read::ZipIterable;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, PreparedZipFile, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, DateTime, PreparedZipFile, ZipWriter};
 
 use crate::error::PluginError;
 use crate::manifest::{ManifestOptions, PluginLevel, PluginManifest};
@@ -227,6 +226,20 @@ pub enum PluginSourceKind {
     ZipArchive,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ZipMethod {
+    Stored,
+    Deflated,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ZipEntry {
+    data_offset: u64,
+    compressed: u64,
+    crc32: u32,
+    method: ZipMethod,
+}
+
 #[derive(Debug)]
 struct Entry {
     size: u64,
@@ -234,40 +247,104 @@ struct Entry {
 }
 
 #[derive(Debug)]
-struct ZipEntry {
-    index: usize,
-    compressed: u64,
+enum ZipSnapshot {
+    Bytes {
+        raw: Arc<[u8]>,
+        archive_digest: Sha256Digest,
+    },
+    TempFile {
+        file: Mutex<File>,
+        len: u64,
+        archive_digest: Sha256Digest,
+    },
 }
 
-struct LockedTempArchive {
-    archive: ZipArchive<File>,
-    archive_digest: Sha256Digest,
+impl ZipSnapshot {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Bytes { raw, .. } => raw.len() as u64,
+            Self::TempFile { len, .. } => *len,
+        }
+    }
+
+    fn archive_digest(&self) -> Sha256Digest {
+        match self {
+            Self::Bytes { archive_digest, .. } | Self::TempFile { archive_digest, .. } => {
+                *archive_digest
+            }
+        }
+    }
+
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), PluginError> {
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .ok_or_else(|| invalid_zip("ZIP offset overflow"))?;
+        if end > self.len() {
+            return Err(invalid_zip("unexpected EOF in ZIP archive"));
+        }
+        match self {
+            Self::Bytes { raw, .. } => {
+                let start =
+                    usize::try_from(offset).map_err(|_| invalid_zip("ZIP offset overflow"))?;
+                let end = usize::try_from(end).map_err(|_| invalid_zip("ZIP offset overflow"))?;
+                buf.copy_from_slice(&raw[start..end]);
+                Ok(())
+            }
+            Self::TempFile { file, .. } => {
+                let mut guard = file.lock().expect("staged archive mutex poisoned");
+                guard.seek(SeekFrom::Start(offset))?;
+                guard.read_exact(buf)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn slice_reader(&self, offset: u64, len: u64) -> SnapshotSliceReader<'_> {
+        SnapshotSliceReader {
+            snapshot: self,
+            offset,
+            remaining: len,
+        }
+    }
 }
 
-impl fmt::Debug for LockedTempArchive {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LockedTempArchive")
-            .field("archive_digest", &self.archive_digest)
-            .finish()
+struct SnapshotSliceReader<'a> {
+    snapshot: &'a ZipSnapshot,
+    offset: u64,
+    remaining: u64,
+}
+
+impl Read for SnapshotSliceReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        let to_read = (buf.len() as u64).min(self.remaining) as usize;
+        self.snapshot
+            .read_exact_at(self.offset, &mut buf[..to_read])
+            .map_err(|error| match error {
+                PluginError::Io(io_err) => io_err,
+                other => io::Error::new(io::ErrorKind::InvalidData, other.to_string()),
+            })?;
+        self.offset = self.offset.saturating_add(to_read as u64);
+        self.remaining -= to_read as u64;
+        Ok(to_read)
     }
 }
 
 #[derive(Debug)]
 enum SourceBacking {
     Directory(os_dir::AnchoredDir),
-    ArchiveBytes {
-        archive: ZipArchive<Cursor<Arc<[u8]>>>,
-        archive_digest: Sha256Digest,
-    },
-    ArchiveTempFile(Mutex<LockedTempArchive>),
+    Archive(ZipSnapshot),
 }
 
 /// Indexed, read-only plugin source backed by either an anchored directory handle or an immutable
 /// staged `.oplugin` ZIP snapshot (`ED8`, `EK3`, `EINV9`, `EINV10`).
 ///
-/// Opening a source validates all `EK3` limits before allocating entry payloads and parses
-/// `plugin.toml` into a canonical [`PluginManifest`]. Individual files are read on demand within
-/// their indexed size and expansion-ratio reservations.
+/// Opening a source validates all `EK3` limits before allocating entry payloads (including single-
+/// pass ZIP central-directory parsing and bounded-scratch verification of every Deflate stream)
+/// and parses `plugin.toml` into a canonical [`PluginManifest`]. Individual files are read on
+/// demand within their indexed size and expansion-ratio reservations.
 #[derive(Debug)]
 pub struct PluginSource {
     backing: SourceBacking,
@@ -394,73 +471,87 @@ impl PluginSource {
     }
 
     fn index_staged_snapshot(
-        snapshot: StagedSnapshot,
+        snapshot: ZipSnapshot,
         ceiling: ArchiveLimits,
         manifest_options: ManifestOptions,
     ) -> Result<Self, PluginError> {
-        match snapshot {
-            StagedSnapshot::Bytes {
-                raw,
-                archive_digest,
-            } => {
-                let compressed_len = raw.len() as u64;
-                let cursor = Cursor::new(raw);
-                let scanned = scan_zip_headers(cursor.clone(), ceiling)?;
-                let mut archive = ZipArchive::new(cursor)?;
-                validate_zip_archive(&mut archive, &scanned, ceiling)?;
-                let manifest =
-                    read_zip_manifest(&mut archive, &scanned.files, ceiling, manifest_options)?;
-                let effective = enforce_level_limits(
-                    &manifest,
-                    ceiling,
-                    Some(compressed_len),
-                    scanned.total_uncompressed,
-                    scanned.total_entries,
-                    &scanned.files,
-                    &scanned.directories,
-                )?;
-                Ok(Self {
-                    backing: SourceBacking::ArchiveBytes {
-                        archive,
-                        archive_digest,
-                    },
-                    manifest,
-                    files: scanned.files,
-                    limits: effective,
-                })
+        let scanned = parse_zip_index(&snapshot, ceiling)?;
+        let manifest_entry = scanned
+            .files
+            .get(MANIFEST_PATH)
+            .ok_or_else(|| PluginError::MissingEntry(MANIFEST_PATH.into()))?;
+        if manifest_entry.size > MAX_MANIFEST_BYTES {
+            return Err(PluginError::EntryTooLarge {
+                path: MANIFEST_PATH.into(),
+                limit: MAX_MANIFEST_BYTES,
+                actual: manifest_entry.size,
+            });
+        }
+        let manifest_zip = manifest_entry
+            .zip
+            .expect("ZIP manifest entry must carry zip metadata");
+        let manifest_limits = ArchiveLimits {
+            max_entry_uncompressed: min_u64(ceiling.max_entry_uncompressed, MAX_MANIFEST_BYTES),
+            ..ceiling
+        };
+        let manifest_bytes = read_zip_entry_verified(
+            &snapshot,
+            manifest_zip,
+            MANIFEST_PATH,
+            manifest_entry.size,
+            manifest_limits,
+        )?;
+        let manifest = PluginManifest::parse_with_options(
+            utf8(MANIFEST_PATH, &manifest_bytes)?,
+            manifest_options,
+        )?;
+
+        let dir_paths: Vec<&str> = scanned
+            .directories
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect();
+        let effective = enforce_level_limits(
+            &manifest,
+            ceiling,
+            Some(snapshot.len()),
+            scanned.total_uncompressed,
+            scanned.total_entries,
+            &scanned.files,
+            &dir_paths,
+        )?;
+
+        // Verify every directory entry (0 bytes + CRC + no trailing deflate bytes) and every
+        // Deflated file entry using only an 8 KiB stack scratch buffer (zero payload buffering) so
+        // padded bombs or corrupt deflate streams fail `open*` before any large allocation.
+        for (dir_path, dir_zip) in &scanned.directories {
+            let mut discard = |_chunk: &[u8]| {};
+            stream_zip_entry_verified(&snapshot, *dir_zip, dir_path, 0, effective, &mut discard)?;
+        }
+        for (path, entry) in &scanned.files {
+            if path == MANIFEST_PATH {
+                continue;
             }
-            StagedSnapshot::TempFile {
-                mut file,
-                compressed_len,
-                archive_digest,
-            } => {
-                file.seek(SeekFrom::Start(0))?;
-                let scanned = scan_zip_headers(file.try_clone()?, ceiling)?;
-                file.seek(SeekFrom::Start(0))?;
-                let mut archive = ZipArchive::new(file)?;
-                validate_zip_archive(&mut archive, &scanned, ceiling)?;
-                let manifest =
-                    read_zip_manifest(&mut archive, &scanned.files, ceiling, manifest_options)?;
-                let effective = enforce_level_limits(
-                    &manifest,
-                    ceiling,
-                    Some(compressed_len),
-                    scanned.total_uncompressed,
-                    scanned.total_entries,
-                    &scanned.files,
-                    &scanned.directories,
+            let zip = entry.zip.expect("ZIP entry must carry zip metadata");
+            if matches!(zip.method, ZipMethod::Deflated) {
+                let mut discard = |_chunk: &[u8]| {};
+                stream_zip_entry_verified(
+                    &snapshot,
+                    zip,
+                    path,
+                    entry.size,
+                    effective,
+                    &mut discard,
                 )?;
-                Ok(Self {
-                    backing: SourceBacking::ArchiveTempFile(Mutex::new(LockedTempArchive {
-                        archive,
-                        archive_digest,
-                    })),
-                    manifest,
-                    files: scanned.files,
-                    limits: effective,
-                })
             }
         }
+
+        Ok(Self {
+            backing: SourceBacking::Archive(snapshot),
+            manifest,
+            files: scanned.files,
+            limits: effective,
+        })
     }
 
     fn index_directory(
@@ -491,6 +582,7 @@ impl PluginSource {
             utf8(MANIFEST_PATH, &manifest_bytes)?,
             options.manifest,
         )?;
+        let dir_paths: Vec<&str> = scanned.directories.iter().map(String::as_str).collect();
         let effective = enforce_level_limits(
             &manifest,
             ceiling,
@@ -498,7 +590,7 @@ impl PluginSource {
             scanned.total_uncompressed,
             scanned.total_entries,
             &scanned.files,
-            &scanned.directories,
+            &dir_paths,
         )?;
         Ok(Self {
             backing: SourceBacking::Directory(root),
@@ -512,9 +604,7 @@ impl PluginSource {
     pub fn kind(&self) -> PluginSourceKind {
         match &self.backing {
             SourceBacking::Directory(_) => PluginSourceKind::Directory,
-            SourceBacking::ArchiveBytes { .. } | SourceBacking::ArchiveTempFile(_) => {
-                PluginSourceKind::ZipArchive
-            }
+            SourceBacking::Archive(_) => PluginSourceKind::ZipArchive,
         }
     }
 
@@ -556,18 +646,13 @@ impl PluginSource {
             .files
             .get(path)
             .ok_or_else(|| PluginError::MissingEntry(path.into()))?;
-        match (&self.backing, &entry.zip) {
+        match (&self.backing, entry.zip) {
             (SourceBacking::Directory(root), None) => {
                 let file = root.open_file(path)?;
                 read_file_entry(file, path, entry.size, self.limits.max_entry_uncompressed)
             }
-            (SourceBacking::ArchiveBytes { archive, .. }, Some(zip)) => {
-                let mut archive = archive.clone();
-                read_zip_entry_verified(&mut archive, zip, path, entry.size, self.limits)
-            }
-            (SourceBacking::ArchiveTempFile(locked), Some(zip)) => {
-                let mut guard = locked.lock().expect("archive mutex poisoned");
-                read_zip_entry_verified(&mut guard.archive, zip, path, entry.size, self.limits)
+            (SourceBacking::Archive(snapshot), Some(zip)) => {
+                read_zip_entry_verified(snapshot, zip, path, entry.size, self.limits)
             }
             _ => unreachable!("entries are indexed with their source backing"),
         }
@@ -580,7 +665,7 @@ impl PluginSource {
             .files
             .get(path)
             .ok_or_else(|| PluginError::MissingEntry(path.into()))?;
-        match (&self.backing, &entry.zip) {
+        match (&self.backing, entry.zip) {
             (SourceBacking::Directory(root), None) => {
                 let file = root.open_file(path)?;
                 stream_file_bounded(
@@ -591,20 +676,8 @@ impl PluginSource {
                     sink,
                 )
             }
-            (SourceBacking::ArchiveBytes { archive, .. }, Some(zip)) => {
-                let mut archive = archive.clone();
-                stream_zip_entry_verified(&mut archive, zip, path, entry.size, self.limits, sink)
-            }
-            (SourceBacking::ArchiveTempFile(locked), Some(zip)) => {
-                let mut guard = locked.lock().expect("archive mutex poisoned");
-                stream_zip_entry_verified(
-                    &mut guard.archive,
-                    zip,
-                    path,
-                    entry.size,
-                    self.limits,
-                    sink,
-                )
+            (SourceBacking::Archive(snapshot), Some(zip)) => {
+                stream_zip_entry_verified(snapshot, zip, path, entry.size, self.limits, sink)
             }
             _ => unreachable!("entries are indexed with their source backing"),
         }
@@ -656,11 +729,7 @@ impl PluginSource {
     pub fn archive_digest(&self) -> Result<Option<Sha256Digest>, PluginError> {
         match &self.backing {
             SourceBacking::Directory(_) => Ok(None),
-            SourceBacking::ArchiveBytes { archive_digest, .. } => Ok(Some(*archive_digest)),
-            SourceBacking::ArchiveTempFile(locked) => {
-                let guard = locked.lock().expect("archive mutex poisoned");
-                Ok(Some(guard.archive_digest))
-            }
+            SourceBacking::Archive(snapshot) => Ok(Some(snapshot.archive_digest())),
         }
     }
 
@@ -758,7 +827,8 @@ pub fn pack_oplugin(dir: &Path, out_path: &Path) -> Result<PackSummary, PluginEr
 }
 
 /// Packs a validated plugin directory into a deterministic `.oplugin` ZIP archive under explicit
-/// [`LoadOptions`] (for example opting in to reserved IDs for bundled plugins).
+/// [`LoadOptions`] (enforcing caller-supplied clamped limits and reserved-ID policy through both
+/// packing and post-pack verification).
 pub fn pack_oplugin_with_options(
     dir: &Path,
     out_path: &Path,
@@ -775,10 +845,14 @@ pub fn pack_oplugin_with_options(
     Ok(summary)
 }
 
-/// Deterministically packs an open [`PluginSource`] into `.oplugin` ZIP bytes (`EINV9`).
+/// Deterministically packs an open [`PluginSource`] into `.oplugin` ZIP bytes (`EINV9`), honoring
+/// the source's effective (clamped) `ArchiveLimits`.
 pub fn pack_oplugin_bytes(source: &PluginSource) -> Result<(Vec<u8>, PackSummary), PluginError> {
     source.verify_layout()?;
-    let limits = source.manifest.level.archive_limits();
+    let limits = source
+        .limits
+        .clamp_to_ek3()
+        .tighten(source.manifest.level.archive_limits());
     let executables: BTreeSet<String> = source
         .manifest
         .sidecar
@@ -864,18 +938,6 @@ pub(crate) fn check_relative_path(path: &str, max_depth: usize) -> Result<(), Pl
     Ok(())
 }
 
-enum StagedSnapshot {
-    Bytes {
-        raw: Arc<[u8]>,
-        archive_digest: Sha256Digest,
-    },
-    TempFile {
-        file: File,
-        compressed_len: u64,
-        archive_digest: Sha256Digest,
-    },
-}
-
 /// Stages an untrusted ZIP stream into an immutable private snapshot while computing its SHA-256
 /// digest in a single streaming pass.
 ///
@@ -885,7 +947,7 @@ enum StagedSnapshot {
 fn stage_zip_snapshot(
     mut reader: impl Read,
     max_compressed: u64,
-) -> Result<StagedSnapshot, PluginError> {
+) -> Result<ZipSnapshot, PluginError> {
     let mem_cap = min_u64(max_compressed, MAX_ARCHIVE_STANDARD);
     let mut hasher = Sha256::new();
     let mut in_mem = Vec::<u8>::new();
@@ -939,13 +1001,13 @@ fn stage_zip_snapshot(
         Some(mut file) => {
             file.flush()?;
             file.seek(SeekFrom::Start(0))?;
-            Ok(StagedSnapshot::TempFile {
-                file,
-                compressed_len: total,
+            Ok(ZipSnapshot::TempFile {
+                file: Mutex::new(file),
+                len: total,
                 archive_digest,
             })
         }
-        None => Ok(StagedSnapshot::Bytes {
+        None => Ok(ZipSnapshot::Bytes {
             raw: in_mem.into(),
             archive_digest,
         }),
@@ -953,8 +1015,8 @@ fn stage_zip_snapshot(
 }
 
 /// Creates a private, owner-only/exclusive temporary file that the OS automatically removes on
-/// handle close (unlinked immediately on Unix; `FILE_FLAG_DELETE_ON_CLOSE` + `share_mode(0)` on
-/// Windows).
+/// handle close (unlinked immediately on Unix, propagating unlink errors; `FILE_FLAG_DELETE_ON_CLOSE`
+/// + `share_mode(0)` on Windows).
 fn create_private_temp_file() -> io::Result<File> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let temp_dir = std::env::temp_dir();
@@ -983,7 +1045,11 @@ fn create_private_temp_file() -> io::Result<File> {
             Ok(file) => {
                 #[cfg(unix)]
                 {
-                    let _ = fs::remove_file(&path);
+                    if let Err(error) = fs::remove_file(&path) {
+                        drop(file);
+                        let _ = fs::remove_file(&path);
+                        return Err(error);
+                    }
                 }
                 return Ok(file);
             }
@@ -997,53 +1063,62 @@ fn create_private_temp_file() -> io::Result<File> {
     ))
 }
 
-/// Tracks case-folded file paths, explicit directories, and implicit parent directory prefixes
-/// so neither case-insensitive duplicates nor case-insensitive file/directory conflicts (such as
-/// `assets` alongside `Assets/sub`) can pass in any entry order.
+/// Tracks Unicode case-folded file paths, explicit directories, and implicit parent directory
+/// prefixes so neither case-insensitive duplicates nor case-insensitive file/directory conflicts
+/// (such as `assets` vs `Assets/sub` or `Ä` vs `ä/sub`) can pass in any entry order.
 #[derive(Default)]
 struct PathRegistry {
-    lower_files: BTreeSet<String>,
-    lower_dirs: BTreeMap<String, String>,
-    explicit_lower_dirs: BTreeSet<String>,
+    folded_files: BTreeSet<String>,
+    folded_dirs: BTreeMap<String, String>,
+    explicit_folded_dirs: BTreeSet<String>,
 }
 
 impl PathRegistry {
     fn register(&mut self, path: &str, is_dir: bool) -> Result<(), PluginError> {
-        let lower = path.to_ascii_lowercase();
-        for (offset, _) in lower.match_indices('/') {
-            let parent_lower = &lower[..offset];
-            let parent_exact = &path[..offset];
-            if self.lower_files.contains(parent_lower) {
-                return Err(PluginError::DuplicatePath(path.into()));
+        let mut exact_prefix = String::new();
+        let mut folded_prefix = String::new();
+        let mut components = path.split('/').peekable();
+        while let Some(comp) = components.next() {
+            let comp_folded = comp.to_lowercase();
+            if !exact_prefix.is_empty() {
+                exact_prefix.push('/');
+                folded_prefix.push('/');
             }
-            if let Some(prev) = self.lower_dirs.get(parent_lower) {
-                if prev != parent_exact {
+            exact_prefix.push_str(comp);
+            folded_prefix.push_str(&comp_folded);
+            if components.peek().is_some() {
+                if self.folded_files.contains(&folded_prefix) {
                     return Err(PluginError::DuplicatePath(path.into()));
                 }
-            } else {
-                self.lower_dirs
-                    .insert(parent_lower.to_owned(), parent_exact.to_owned());
+                if let Some(prev) = self.folded_dirs.get(&folded_prefix) {
+                    if prev != &exact_prefix {
+                        return Err(PluginError::DuplicatePath(path.into()));
+                    }
+                } else {
+                    self.folded_dirs
+                        .insert(folded_prefix.clone(), exact_prefix.clone());
+                }
             }
         }
 
         if is_dir {
-            if self.lower_files.contains(&lower) {
+            if self.folded_files.contains(&folded_prefix) {
                 return Err(PluginError::DuplicatePath(path.into()));
             }
-            if let Some(prev) = self.lower_dirs.get(&lower) {
-                if prev != path {
+            if let Some(prev) = self.folded_dirs.get(&folded_prefix) {
+                if prev != &exact_prefix {
                     return Err(PluginError::DuplicatePath(path.into()));
                 }
             } else {
-                self.lower_dirs.insert(lower.clone(), path.to_owned());
+                self.folded_dirs.insert(folded_prefix.clone(), exact_prefix);
             }
-            if !self.explicit_lower_dirs.insert(lower) {
+            if !self.explicit_folded_dirs.insert(folded_prefix) {
                 return Err(PluginError::DuplicatePath(path.into()));
             }
-        } else {
-            if self.lower_dirs.contains_key(&lower) || !self.lower_files.insert(lower) {
-                return Err(PluginError::DuplicatePath(path.into()));
-            }
+        } else if self.folded_dirs.contains_key(&folded_prefix)
+            || !self.folded_files.insert(folded_prefix)
+        {
+            return Err(PluginError::DuplicatePath(path.into()));
         }
         Ok(())
     }
@@ -1051,146 +1126,541 @@ impl PathRegistry {
 
 struct ScannedZip {
     files: BTreeMap<String, Entry>,
-    directories: Vec<(usize, String, ZipEntry)>,
+    directories: Vec<(String, ZipEntry)>,
     total_uncompressed: u64,
     total_entries: usize,
 }
 
-fn scan_zip_headers<R: Read + Seek>(
-    reader: R,
+const SIG_LFH: [u8; 4] = *b"PK\x03\x04";
+const SIG_CDH: [u8; 4] = *b"PK\x01\x02";
+const SIG_EOCD: [u8; 4] = *b"PK\x05\x06";
+const SIG_ZIP64_EOCD: [u8; 4] = *b"PK\x06\x06";
+const SIG_ZIP64_LOCATOR: [u8; 4] = *b"PK\x06\x07";
+const MAX_EOCD_SEARCH: u64 = 22 + 65_535;
+const U16_SENTINEL: u16 = 0xFFFF;
+const U32_SENTINEL: u32 = 0xFFFF_FFFF;
+
+fn invalid_zip(msg: &'static str) -> PluginError {
+    PluginError::Zip(ZipError::InvalidArchive(Cow::Borrowed(msg)))
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+fn read_u64_le(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+        bytes[offset + 4],
+        bytes[offset + 5],
+        bytes[offset + 6],
+        bytes[offset + 7],
+    ])
+}
+
+struct CentralDirLocation {
+    total_entries: u64,
+    cd_offset: u64,
+    cd_size: u64,
+}
+
+fn locate_central_directory(snapshot: &ZipSnapshot) -> Result<CentralDirLocation, PluginError> {
+    let file_len = snapshot.len();
+    if file_len < 22 {
+        return Err(invalid_zip("archive too short to contain ZIP EOCD"));
+    }
+    let tail_len = file_len.min(MAX_EOCD_SEARCH) as usize;
+    let tail_start = file_len - tail_len as u64;
+    let mut tail = vec![0u8; tail_len];
+    snapshot.read_exact_at(tail_start, &mut tail)?;
+
+    let mut found = None;
+    for pos in (0..=tail_len - 22).rev() {
+        if tail[pos..pos + 4] == SIG_EOCD {
+            let comment_len = usize::from(read_u16_le(&tail, pos + 20));
+            if pos + 22 + comment_len == tail_len {
+                found = Some(pos);
+                break;
+            }
+        }
+    }
+    let eocd_pos = found.ok_or_else(|| invalid_zip("missing ZIP end of central directory"))?;
+    let eocd = &tail[eocd_pos..eocd_pos + 22];
+    let eocd_offset = tail_start + eocd_pos as u64;
+
+    let disk_num = read_u16_le(eocd, 4);
+    let cd_disk = read_u16_le(eocd, 6);
+    let entries_disk = read_u16_le(eocd, 8);
+    let entries_total = read_u16_le(eocd, 10);
+    let cd_size32 = read_u32_le(eocd, 12);
+    let cd_offset32 = read_u32_le(eocd, 16);
+
+    let needs_zip64 = disk_num == U16_SENTINEL
+        || cd_disk == U16_SENTINEL
+        || entries_disk == U16_SENTINEL
+        || entries_total == U16_SENTINEL
+        || cd_size32 == U32_SENTINEL
+        || cd_offset32 == U32_SENTINEL;
+
+    let has_zip64_locator = if eocd_offset >= 20 {
+        let mut sig = [0u8; 4];
+        snapshot.read_exact_at(eocd_offset - 20, &mut sig)?;
+        sig == SIG_ZIP64_LOCATOR
+    } else {
+        false
+    };
+
+    if has_zip64_locator {
+        let mut locator = [0u8; 20];
+        snapshot.read_exact_at(eocd_offset - 20, &mut locator)?;
+        let z64_disk = read_u32_le(&locator, 4);
+        let z64_offset = read_u64_le(&locator, 8);
+        let total_disks = read_u32_le(&locator, 16);
+        if z64_disk != 0 || total_disks != 1 {
+            return Err(invalid_zip("multi-disk ZIP64 archives are not supported"));
+        }
+        let locator_offset = eocd_offset - 20;
+        let z64_end_min = z64_offset
+            .checked_add(56)
+            .ok_or_else(|| invalid_zip("ZIP64 EOCD offset overflow"))?;
+        if z64_end_min > locator_offset {
+            return Err(invalid_zip("ZIP64 EOCD lies past locator"));
+        }
+        let mut z64 = [0u8; 56];
+        snapshot.read_exact_at(z64_offset, &mut z64)?;
+        if z64[0..4] != SIG_ZIP64_EOCD {
+            return Err(invalid_zip("invalid ZIP64 EOCD signature"));
+        }
+        let record_size = read_u64_le(&z64, 4);
+        if record_size < 44
+            || z64_offset
+                .checked_add(12)
+                .and_then(|v| v.checked_add(record_size))
+                .is_none_or(|end| end > locator_offset)
+        {
+            return Err(invalid_zip("invalid ZIP64 EOCD size"));
+        }
+        let z64_disk_num = read_u32_le(&z64, 16);
+        let z64_cd_disk = read_u32_le(&z64, 20);
+        let z64_entries_disk = read_u64_le(&z64, 24);
+        let z64_entries_total = read_u64_le(&z64, 32);
+        let z64_cd_size = read_u64_le(&z64, 40);
+        let z64_cd_offset = read_u64_le(&z64, 48);
+        if z64_disk_num != 0 || z64_cd_disk != 0 || z64_entries_disk != z64_entries_total {
+            return Err(invalid_zip("inconsistent ZIP64 disk or entry counts"));
+        }
+        let cd_end = z64_cd_offset
+            .checked_add(z64_cd_size)
+            .ok_or_else(|| invalid_zip("ZIP64 central directory overflow"))?;
+        if cd_end > z64_offset {
+            return Err(invalid_zip("ZIP64 central directory overlaps EOCD"));
+        }
+        Ok(CentralDirLocation {
+            total_entries: z64_entries_total,
+            cd_offset: z64_cd_offset,
+            cd_size: z64_cd_size,
+        })
+    } else if needs_zip64 {
+        Err(invalid_zip("missing ZIP64 EOCD locator"))
+    } else {
+        if disk_num != 0 || cd_disk != 0 || entries_disk != entries_total {
+            return Err(invalid_zip("multi-disk or inconsistent ZIP EOCD"));
+        }
+        let cd_offset = u64::from(cd_offset32);
+        let cd_size = u64::from(cd_size32);
+        let cd_end = cd_offset
+            .checked_add(cd_size)
+            .ok_or_else(|| invalid_zip("ZIP central directory overflow"))?;
+        if cd_end > eocd_offset {
+            return Err(invalid_zip("ZIP central directory overlaps EOCD"));
+        }
+        Ok(CentralDirLocation {
+            total_entries: u64::from(entries_total),
+            cd_offset,
+            cd_size,
+        })
+    }
+}
+
+struct Zip64Extra {
+    uncompressed: Option<u64>,
+    compressed: Option<u64>,
+    local_header_offset: Option<u64>,
+    disk_start: Option<u32>,
+}
+
+fn parse_zip64_extra(
+    extra: &[u8],
+    need_uncomp: bool,
+    need_comp: bool,
+    need_offset: bool,
+    need_disk: bool,
+) -> Result<Zip64Extra, PluginError> {
+    let mut pos = 0usize;
+    while pos + 4 <= extra.len() {
+        let id = read_u16_le(extra, pos);
+        let size = usize::from(read_u16_le(extra, pos + 2));
+        pos += 4;
+        let end = pos
+            .checked_add(size)
+            .ok_or_else(|| invalid_zip("ZIP extra field overflow"))?;
+        if end > extra.len() {
+            return Err(invalid_zip("truncated ZIP extra field"));
+        }
+        if id == 0x0001 {
+            let block = &extra[pos..end];
+            let mut cur = 0usize;
+            let uncompressed = if need_uncomp {
+                if cur + 8 > block.len() {
+                    return Err(invalid_zip("truncated ZIP64 uncompressed size"));
+                }
+                let v = read_u64_le(block, cur);
+                cur += 8;
+                Some(v)
+            } else {
+                None
+            };
+            let compressed = if need_comp {
+                if cur + 8 > block.len() {
+                    return Err(invalid_zip("truncated ZIP64 compressed size"));
+                }
+                let v = read_u64_le(block, cur);
+                cur += 8;
+                Some(v)
+            } else {
+                None
+            };
+            let local_header_offset = if need_offset {
+                if cur + 8 > block.len() {
+                    return Err(invalid_zip("truncated ZIP64 local header offset"));
+                }
+                let v = read_u64_le(block, cur);
+                cur += 8;
+                Some(v)
+            } else {
+                None
+            };
+            let disk_start = if need_disk {
+                if cur + 4 > block.len() {
+                    return Err(invalid_zip("truncated ZIP64 disk start"));
+                }
+                Some(read_u32_le(block, cur))
+            } else {
+                None
+            };
+            return Ok(Zip64Extra {
+                uncompressed,
+                compressed,
+                local_header_offset,
+                disk_start,
+            });
+        }
+        pos = end;
+    }
+    Err(invalid_zip("missing required ZIP64 extra field"))
+}
+
+/// Parses EOCD, Central Directory, and every Local File Header in ONE bounded pass over the
+/// immutable snapshot, enforcing `max_entries` before allocating any entry index.
+fn parse_zip_index(
+    snapshot: &ZipSnapshot,
     limits: ArchiveLimits,
 ) -> Result<ScannedZip, PluginError> {
-    let mut headers = ZipIterable::try_new(reader, Config::default())?;
-    if headers.len() > limits.max_entries {
+    let cd = locate_central_directory(snapshot)?;
+    if cd.total_entries > limits.max_entries as u64 {
         return Err(PluginError::TooManyEntries {
             limit: limits.max_entries,
         });
     }
-    let mut files = BTreeMap::new();
-    let mut registry = PathRegistry::default();
-    let mut directories = Vec::new();
-    let mut total = 0u64;
-    let mut total_entries = 0usize;
+    let total_entries = cd.total_entries as usize;
+    let cd_end = cd.cd_offset + cd.cd_size;
+    let mut cursor = cd.cd_offset;
 
-    for (index, member) in headers.files()?.enumerate() {
-        total_entries += 1;
-        if total_entries > limits.max_entries {
-            return Err(PluginError::TooManyEntries {
-                limit: limits.max_entries,
-            });
+    let mut files = BTreeMap::new();
+    let mut directories = Vec::new();
+    let mut registry = PathRegistry::default();
+    let mut total_uncompressed = 0u64;
+
+    for _ in 0..total_entries {
+        if cursor.checked_add(46).is_none_or(|end| end > cd_end) {
+            return Err(invalid_zip("truncated ZIP central directory header"));
         }
-        let member = member?;
-        let raw = utf8("ZIP entry name", member.name_raw())?;
-        let path = if member.is_dir() {
-            raw.strip_suffix('/').unwrap_or(raw)
+        let mut hdr = [0u8; 46];
+        snapshot.read_exact_at(cursor, &mut hdr)?;
+        if hdr[0..4] != SIG_CDH {
+            return Err(invalid_zip(
+                "invalid ZIP central directory header signature",
+            ));
+        }
+        cursor += 46;
+
+        let version_made_by = read_u16_le(&hdr, 4);
+        let host_os = (version_made_by >> 8) as u8;
+        let flags = read_u16_le(&hdr, 8);
+        let method_raw = read_u16_le(&hdr, 10);
+        let crc32 = read_u32_le(&hdr, 16);
+        let comp32 = read_u32_le(&hdr, 20);
+        let uncomp32 = read_u32_le(&hdr, 24);
+        let name_len = usize::from(read_u16_le(&hdr, 28));
+        let extra_len = usize::from(read_u16_le(&hdr, 30));
+        let comment_len = usize::from(read_u16_le(&hdr, 32));
+        let disk_start16 = read_u16_le(&hdr, 34);
+        let external_attr = read_u32_le(&hdr, 38);
+        let lfh_offset32 = read_u32_le(&hdr, 42);
+
+        let var_len = (name_len as u64) + (extra_len as u64) + (comment_len as u64);
+        if cursor.checked_add(var_len).is_none_or(|end| end > cd_end) {
+            return Err(invalid_zip("truncated ZIP central directory variable data"));
+        }
+
+        let mut name_raw = vec![0u8; name_len];
+        snapshot.read_exact_at(cursor, &mut name_raw)?;
+        cursor += name_len as u64;
+
+        let mut extra_raw = vec![0u8; extra_len];
+        snapshot.read_exact_at(cursor, &mut extra_raw)?;
+        cursor += extra_len as u64;
+        cursor += comment_len as u64;
+
+        let need_uncomp = uncomp32 == U32_SENTINEL;
+        let need_comp = comp32 == U32_SENTINEL;
+        let need_offset = lfh_offset32 == U32_SENTINEL;
+        let need_disk = disk_start16 == U16_SENTINEL;
+        let (uncompressed_size, compressed_size, local_header_offset, disk_start) =
+            if need_uncomp || need_comp || need_offset || need_disk {
+                let z64 =
+                    parse_zip64_extra(&extra_raw, need_uncomp, need_comp, need_offset, need_disk)?;
+                (
+                    z64.uncompressed.unwrap_or(u64::from(uncomp32)),
+                    z64.compressed.unwrap_or(u64::from(comp32)),
+                    z64.local_header_offset.unwrap_or(u64::from(lfh_offset32)),
+                    z64.disk_start.unwrap_or(u32::from(disk_start16)),
+                )
+            } else {
+                (
+                    u64::from(uncomp32),
+                    u64::from(comp32),
+                    u64::from(lfh_offset32),
+                    u32::from(disk_start16),
+                )
+            };
+        if disk_start != 0 {
+            return Err(invalid_zip("multi-disk ZIP entry is not supported"));
+        }
+
+        let raw_name = utf8("ZIP entry name", &name_raw)?;
+        let is_dir = raw_name.ends_with('/');
+        let path = if is_dir {
+            raw_name.strip_suffix('/').unwrap_or(raw_name)
         } else {
-            raw
+            raw_name
         };
         check_relative_path(path, limits.max_path_depth)?;
-        if member.is_symlink() {
+
+        let unix_mode = if host_os == 3 {
+            Some(external_attr >> 16)
+        } else {
+            None
+        };
+        if unix_mode.is_some_and(|mode| (mode & 0o170000) == 0o120000) {
             return Err(PluginError::Link(path.into()));
         }
-        registry.register(path, member.is_dir())?;
-        if member.encrypted() {
+        registry.register(path, is_dir)?;
+        if flags & 0x0001 != 0 {
             return Err(PluginError::InvalidContainer(
                 "encrypted ZIP entries are not supported",
             ));
         }
-        if !matches!(
-            member.compression(),
-            CompressionMethod::Stored | CompressionMethod::Deflated
-        ) {
-            return Err(PluginError::InvalidContainer(
-                "unsupported ZIP compression method",
-            ));
-        }
-        if member.unix_mode().is_some_and(|mode| {
+        let method = match method_raw {
+            0 => ZipMethod::Stored,
+            8 => ZipMethod::Deflated,
+            _ => {
+                return Err(PluginError::InvalidContainer(
+                    "unsupported ZIP compression method",
+                ));
+            }
+        };
+        if unix_mode.is_some_and(|mode| {
             let class = mode & 0o170000;
-            class != 0 && class != if member.is_dir() { 0o040000 } else { 0o100000 }
+            class != 0 && class != if is_dir { 0o040000 } else { 0o100000 }
         }) {
             return Err(PluginError::InvalidContainer("unsupported ZIP entry type"));
         }
-        let size = member.size();
-        let compressed = member.compressed_size();
-        check_size(path, size, &mut total, limits)?;
-        if member.compression() == CompressionMethod::Stored && size != compressed {
+
+        check_size(path, uncompressed_size, &mut total_uncompressed, limits)?;
+        if matches!(method, ZipMethod::Stored) && uncompressed_size != compressed_size {
             return Err(PluginError::SizeMismatch(path.into()));
         }
-        if size > compressed.saturating_mul(limits.max_ratio) {
+        if uncompressed_size > compressed_size.saturating_mul(limits.max_ratio) {
             return Err(PluginError::ExpansionRatio {
                 path: path.into(),
                 max_ratio: limits.max_ratio,
             });
         }
-        let zip_entry = ZipEntry { index, compressed };
-        if member.is_dir() {
-            if size != 0 {
+
+        // Validate matching Local File Header and locate the exact compressed payload bounds.
+        let data_offset = validate_local_header(
+            snapshot,
+            cd.cd_offset,
+            &CdEntryMeta {
+                lfh_offset: local_header_offset,
+                name: &name_raw,
+                method: method_raw,
+                crc32,
+                compressed: compressed_size,
+                uncompressed: uncompressed_size,
+            },
+        )?;
+
+        let zip_entry = ZipEntry {
+            data_offset,
+            compressed: compressed_size,
+            crc32,
+            method,
+        };
+        if is_dir {
+            if uncompressed_size != 0 {
                 return Err(PluginError::SizeMismatch(path.into()));
             }
-            directories.push((index, path.to_owned(), zip_entry));
-            continue;
+            directories.push((path.to_owned(), zip_entry));
+        } else {
+            files.insert(
+                path.to_owned(),
+                Entry {
+                    size: uncompressed_size,
+                    zip: Some(zip_entry),
+                },
+            );
         }
-        files.insert(
-            path.to_owned(),
-            Entry {
-                size,
-                zip: Some(zip_entry),
-            },
-        );
+    }
+
+    if cursor != cd_end {
+        return Err(invalid_zip(
+            "trailing bytes in ZIP central directory after declared entries",
+        ));
     }
 
     Ok(ScannedZip {
         files,
         directories,
-        total_uncompressed: total,
+        total_uncompressed,
         total_entries,
     })
 }
 
-fn validate_zip_archive<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    scanned: &ScannedZip,
-    limits: ArchiveLimits,
-) -> Result<(), PluginError> {
-    if archive.len() != scanned.total_entries {
-        return Err(PluginError::InvalidContainer(
-            "inconsistent ZIP entry count",
-        ));
-    }
-    archive.validate_header_consistency()?;
-    for (_, path, zip_entry) in &scanned.directories {
-        let mut sink = |_chunk: &[u8]| {};
-        stream_zip_entry_verified(archive, zip_entry, path, 0, limits, &mut sink)?;
-    }
-    Ok(())
+struct CdEntryMeta<'a> {
+    lfh_offset: u64,
+    name: &'a [u8],
+    method: u16,
+    crc32: u32,
+    compressed: u64,
+    uncompressed: u64,
 }
 
-fn read_zip_manifest<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    files: &BTreeMap<String, Entry>,
-    limits: ArchiveLimits,
-    manifest_options: ManifestOptions,
-) -> Result<PluginManifest, PluginError> {
-    let entry = files
-        .get(MANIFEST_PATH)
-        .ok_or_else(|| PluginError::MissingEntry(MANIFEST_PATH.into()))?;
-    if entry.size > MAX_MANIFEST_BYTES {
-        return Err(PluginError::EntryTooLarge {
-            path: MANIFEST_PATH.into(),
-            limit: MAX_MANIFEST_BYTES,
-            actual: entry.size,
-        });
+fn validate_local_header(
+    snapshot: &ZipSnapshot,
+    cd_offset: u64,
+    cd: &CdEntryMeta<'_>,
+) -> Result<u64, PluginError> {
+    if cd
+        .lfh_offset
+        .checked_add(30)
+        .is_none_or(|end| end > cd_offset)
+    {
+        return Err(invalid_zip(
+            "ZIP local file header overlaps central directory",
+        ));
     }
-    let zip = entry
-        .zip
-        .as_ref()
-        .expect("ZIP manifest entry must have zip metadata");
-    let manifest_limits = ArchiveLimits {
-        max_entry_uncompressed: min_u64(limits.max_entry_uncompressed, MAX_MANIFEST_BYTES),
-        ..limits
-    };
-    let bytes = read_zip_entry_verified(archive, zip, MANIFEST_PATH, entry.size, manifest_limits)?;
-    PluginManifest::parse_with_options(utf8(MANIFEST_PATH, &bytes)?, manifest_options)
+    let mut lfh = [0u8; 30];
+    snapshot.read_exact_at(cd.lfh_offset, &mut lfh)?;
+    if lfh[0..4] != SIG_LFH {
+        return Err(invalid_zip("invalid ZIP local file header signature"));
+    }
+    let lfh_flags = read_u16_le(&lfh, 6);
+    let lfh_method = read_u16_le(&lfh, 8);
+    let lfh_crc32 = read_u32_le(&lfh, 14);
+    let lfh_comp32 = read_u32_le(&lfh, 18);
+    let lfh_uncomp32 = read_u32_le(&lfh, 22);
+    let lfh_name_len = usize::from(read_u16_le(&lfh, 26));
+    let lfh_extra_len = usize::from(read_u16_le(&lfh, 28));
+
+    if lfh_flags & 0x0001 != 0 {
+        return Err(PluginError::InvalidContainer(
+            "encrypted ZIP entries are not supported",
+        ));
+    }
+    if lfh_method != cd.method {
+        return Err(invalid_zip(
+            "ZIP local header compression method disagrees with central directory",
+        ));
+    }
+    if lfh_name_len != cd.name.len() {
+        return Err(invalid_zip(
+            "ZIP local header filename length disagrees with central directory",
+        ));
+    }
+
+    let name_offset = cd.lfh_offset + 30;
+    let extra_offset = name_offset
+        .checked_add(lfh_name_len as u64)
+        .ok_or_else(|| invalid_zip("ZIP local header overflow"))?;
+    let data_offset = extra_offset
+        .checked_add(lfh_extra_len as u64)
+        .ok_or_else(|| invalid_zip("ZIP local header overflow"))?;
+    let data_end = data_offset
+        .checked_add(cd.compressed)
+        .ok_or_else(|| invalid_zip("ZIP entry payload overflow"))?;
+    if data_end > cd_offset {
+        return Err(invalid_zip("ZIP entry payload overlaps central directory"));
+    }
+
+    let mut lfh_name = vec![0u8; lfh_name_len];
+    snapshot.read_exact_at(name_offset, &mut lfh_name)?;
+    if lfh_name != cd.name {
+        return Err(invalid_zip(
+            "ZIP local header filename disagrees with central directory",
+        ));
+    }
+
+    let has_data_descriptor = lfh_flags & 0x0008 != 0;
+    if !has_data_descriptor {
+        let (lfh_uncomp, lfh_comp) = if lfh_uncomp32 == U32_SENTINEL || lfh_comp32 == U32_SENTINEL {
+            let mut lfh_extra = vec![0u8; lfh_extra_len];
+            snapshot.read_exact_at(extra_offset, &mut lfh_extra)?;
+            let z64 = parse_zip64_extra(
+                &lfh_extra,
+                lfh_uncomp32 == U32_SENTINEL,
+                lfh_comp32 == U32_SENTINEL,
+                false,
+                false,
+            )?;
+            (
+                z64.uncompressed.unwrap_or(u64::from(lfh_uncomp32)),
+                z64.compressed.unwrap_or(u64::from(lfh_comp32)),
+            )
+        } else {
+            (u64::from(lfh_uncomp32), u64::from(lfh_comp32))
+        };
+        if lfh_crc32 != cd.crc32 || lfh_comp != cd.compressed || lfh_uncomp != cd.uncompressed {
+            return Err(invalid_zip(
+                "ZIP local header metadata disagrees with central directory",
+            ));
+        }
+    }
+
+    Ok(data_offset)
 }
 
 fn enforce_level_limits(
@@ -1200,7 +1670,7 @@ fn enforce_level_limits(
     total_uncompressed: u64,
     total_entries: usize,
     files: &BTreeMap<String, Entry>,
-    directories: &[(usize, String, ZipEntry)],
+    directories: &[&str],
 ) -> Result<ArchiveLimits, PluginError> {
     let effective = ceiling
         .clamp_to_ek3()
@@ -1224,7 +1694,7 @@ fn enforce_level_limits(
             actual: total_uncompressed,
         });
     }
-    for (_, dir_path, _) in directories {
+    for dir_path in directories {
         check_relative_path(dir_path, effective.max_path_depth)?;
     }
     for (path, entry) in files {
@@ -1236,7 +1706,7 @@ fn enforce_level_limits(
                 actual: entry.size,
             });
         }
-        if let Some(zip) = &entry.zip
+        if let Some(zip) = entry.zip
             && entry.size > zip.compressed.saturating_mul(effective.max_ratio)
         {
             return Err(PluginError::ExpansionRatio {
@@ -1253,9 +1723,18 @@ fn enforce_level_limits(
 
 struct ScannedDirectory {
     files: BTreeMap<String, Entry>,
-    directories: Vec<(usize, String, ZipEntry)>,
+    directories: Vec<String>,
     total_uncompressed: u64,
     total_entries: usize,
+}
+
+struct ScanDirState {
+    files: BTreeMap<String, Entry>,
+    directories: Vec<String>,
+    registry: PathRegistry,
+    remaining_entries: usize,
+    total_entries: usize,
+    total_uncompressed: u64,
 }
 
 fn scan_directory(
@@ -1263,59 +1742,61 @@ fn scan_directory(
     limits: ArchiveLimits,
 ) -> Result<ScannedDirectory, PluginError> {
     let limits = limits.clamp_to_ek3();
-    let mut files = BTreeMap::new();
-    let mut directories = Vec::new();
-    let mut registry = PathRegistry::default();
-    let mut remaining_entries = limits.max_entries;
-    let mut total_entries = 0usize;
-    let mut total = 0u64;
+    let mut state = ScanDirState {
+        files: BTreeMap::new(),
+        directories: Vec::new(),
+        registry: PathRegistry::default(),
+        remaining_entries: limits.max_entries,
+        total_entries: 0,
+        total_uncompressed: 0,
+    };
+    let root_walk = root.walk_handle()?;
+    scan_dir_recursive(&root_walk, "", limits, &mut state)?;
+    Ok(ScannedDirectory {
+        files: state.files,
+        directories: state.directories,
+        total_uncompressed: state.total_uncompressed,
+        total_entries: state.total_entries,
+    })
+}
 
-    let mut pending: Vec<(String, os_dir::DirWalkHandle)> =
-        vec![(String::new(), root.walk_handle()?)];
-
-    while let Some((prefix, dir_handle)) = pending.pop() {
-        let mut children =
-            dir_handle.read_entries_bounded(&mut remaining_entries, limits.max_entries)?;
-        children.sort_by(|a, b| a.name.cmp(&b.name));
-        for child in children {
-            total_entries += 1;
-            let rel_path = format!("{prefix}{}", child.name);
-            check_relative_path(&rel_path, limits.max_path_depth)?;
-            if child.is_link {
-                return Err(PluginError::Link(rel_path));
-            }
-            registry.register(&rel_path, child.is_dir)?;
-            if child.is_dir {
-                let sub = dir_handle.open_subdir(&child.name, &rel_path)?;
-                directories.push((
-                    0,
-                    rel_path.clone(),
-                    ZipEntry {
-                        index: 0,
-                        compressed: 0,
-                    },
-                ));
-                pending.push((format!("{rel_path}/"), sub));
-            } else if child.is_file {
-                check_size(&rel_path, child.size, &mut total, limits)?;
-                files.insert(
-                    rel_path,
-                    Entry {
-                        size: child.size,
-                        zip: None,
-                    },
-                );
-            } else {
-                return Err(PluginError::UnsafePath(rel_path));
-            }
+/// Depth-first directory traversal that opens at most one child handle per depth level so live OS
+/// handles scale with `EK3` max path depth (`<= 8`) rather than total entry count (`1,024`).
+fn scan_dir_recursive(
+    dir_handle: &os_dir::DirWalkHandle,
+    prefix: &str,
+    limits: ArchiveLimits,
+    state: &mut ScanDirState,
+) -> Result<(), PluginError> {
+    let mut children =
+        dir_handle.read_entries_bounded(&mut state.remaining_entries, limits.max_entries)?;
+    children.sort_by(|a, b| a.name.cmp(&b.name));
+    for child in children {
+        state.total_entries += 1;
+        let rel_path = format!("{prefix}{}", child.name);
+        check_relative_path(&rel_path, limits.max_path_depth)?;
+        if child.is_link {
+            return Err(PluginError::Link(rel_path));
+        }
+        state.registry.register(&rel_path, child.is_dir)?;
+        if child.is_dir {
+            state.directories.push(rel_path.clone());
+            let sub = dir_handle.open_subdir(&child.name, &rel_path)?;
+            scan_dir_recursive(&sub, &format!("{rel_path}/"), limits, state)?;
+        } else if child.is_file {
+            check_size(&rel_path, child.size, &mut state.total_uncompressed, limits)?;
+            state.files.insert(
+                rel_path,
+                Entry {
+                    size: child.size,
+                    zip: None,
+                },
+            );
+        } else {
+            return Err(PluginError::UnsafePath(rel_path));
         }
     }
-    Ok(ScannedDirectory {
-        files,
-        directories,
-        total_uncompressed: total,
-        total_entries,
-    })
+    Ok(())
 }
 
 fn check_size(
@@ -1348,19 +1829,19 @@ fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, PluginError> {
     })
 }
 
-/// Reads and verifies one ZIP entry from its raw compressed bytes, enforcing CRC-32, exact
-/// uncompressed length, actual Deflate consumed compressed bytes (catching trailing padding that
-/// tries to hide a > 100:1 expansion ratio), and no over-allocation past `size`.
-fn read_zip_entry_verified<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    zip: &ZipEntry,
+/// Reads and verifies one ZIP entry directly from the immutable staged snapshot, enforcing
+/// CRC-32, exact uncompressed length, actual Deflate consumed compressed bytes (catching trailing
+/// padding that tries to hide a > 100:1 expansion ratio), and bounded growth.
+fn read_zip_entry_verified(
+    snapshot: &ZipSnapshot,
+    zip: ZipEntry,
     path: &str,
     size: u64,
     limits: ArchiveLimits,
 ) -> Result<Vec<u8>, PluginError> {
     let cap_limit = usize::try_from(size).unwrap_or(usize::MAX);
     let mut out = Vec::new();
-    stream_zip_entry_verified(archive, zip, path, size, limits, &mut |chunk| {
+    stream_zip_entry_verified(snapshot, zip, path, size, limits, &mut |chunk| {
         let end = out.len() + chunk.len();
         if end > out.capacity() {
             let capacity = (out.capacity().saturating_mul(2)).max(end).min(cap_limit);
@@ -1371,25 +1852,19 @@ fn read_zip_entry_verified<R: Read + Seek>(
     Ok(out)
 }
 
-fn stream_zip_entry_verified<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    zip: &ZipEntry,
+fn stream_zip_entry_verified(
+    snapshot: &ZipSnapshot,
+    zip: ZipEntry,
     path: &str,
     size: u64,
     limits: ArchiveLimits,
     sink: &mut impl FnMut(&[u8]),
 ) -> Result<u64, PluginError> {
-    let raw = archive.by_index_raw(zip.index)?;
-    let expected_crc = raw.crc32();
-    let method = raw.compression();
-    let declared_compressed = raw.compressed_size();
-    if declared_compressed != zip.compressed {
-        return Err(PluginError::SizeMismatch(path.into()));
-    }
+    let raw = snapshot.slice_reader(zip.data_offset, zip.compressed);
     let ratio_limit = zip.compressed.saturating_mul(limits.max_ratio);
 
-    match method {
-        CompressionMethod::Stored => {
+    match zip.method {
+        ZipMethod::Stored => {
             if zip.compressed != size {
                 return Err(PluginError::SizeMismatch(path.into()));
             }
@@ -1409,7 +1884,7 @@ fn stream_zip_entry_verified<R: Read + Seek>(
                     sink(chunk);
                 },
             )?;
-            if crc.finalize() != expected_crc {
+            if crc.finalize() != zip.crc32 {
                 return Err(PluginError::CorruptEntry {
                     path: path.into(),
                     error: io::Error::new(io::ErrorKind::InvalidData, "CRC-32 mismatch"),
@@ -1417,7 +1892,7 @@ fn stream_zip_entry_verified<R: Read + Seek>(
             }
             Ok(written)
         }
-        CompressionMethod::Deflated => {
+        ZipMethod::Deflated => {
             let mut decoder = DeflateDecoder::new(raw);
             let mut crc = Crc32Hasher::new();
             let written = stream_bounded_reader(
@@ -1451,7 +1926,7 @@ fn stream_zip_entry_verified<R: Read + Seek>(
                     ),
                 });
             }
-            if crc.finalize() != expected_crc {
+            if crc.finalize() != zip.crc32 {
                 return Err(PluginError::CorruptEntry {
                     path: path.into(),
                     error: io::Error::new(io::ErrorKind::InvalidData, "CRC-32 mismatch"),
@@ -1459,9 +1934,6 @@ fn stream_zip_entry_verified<R: Read + Seek>(
             }
             Ok(written)
         }
-        _ => Err(PluginError::InvalidContainer(
-            "unsupported ZIP compression method",
-        )),
     }
 }
 
@@ -1678,7 +2150,7 @@ mod os_dir {
 
         impl AnchoredDir {
             pub(crate) fn open(path: &Path) -> Result<Self, PluginError> {
-                let cpath = path_to_cstring(path)?;
+                let cpath = root_path_to_cstring(path)?;
                 let fd = open_path_nofollow(&cpath, libc::O_RDONLY | libc::O_DIRECTORY, path)?;
                 let stat = fstat_fd(fd.as_raw_fd())?;
                 if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
@@ -1720,6 +2192,7 @@ mod os_dir {
                         if (stat.st_mode & libc::S_IFMT) != libc::S_IFREG {
                             return Err(PluginError::UnsafePath(rel_path.into()));
                         }
+                        clear_nonblock(file_fd.as_raw_fd())?;
                         return Ok(File::from(file_fd));
                     }
                 }
@@ -1815,33 +2288,42 @@ mod os_dir {
         }
 
         pub(crate) fn open_root_entry(path: &Path) -> Result<OpenedRoot, PluginError> {
-            let cpath = path_to_cstring(path)?;
+            let cpath = root_path_to_cstring(path)?;
             let fd = open_path_nofollow(&cpath, libc::O_RDONLY, path)?;
             let stat = fstat_fd(fd.as_raw_fd())?;
             match stat.st_mode & libc::S_IFMT {
                 libc::S_IFDIR => Ok(OpenedRoot::Directory(AnchoredDir { fd })),
-                libc::S_IFREG => Ok(OpenedRoot::RegularFile {
-                    file: File::from(fd),
-                    len: u64::try_from(stat.st_size).unwrap_or(0),
-                }),
+                libc::S_IFREG => {
+                    clear_nonblock(fd.as_raw_fd())?;
+                    Ok(OpenedRoot::RegularFile {
+                        file: File::from(fd),
+                        len: u64::try_from(stat.st_size).unwrap_or(0),
+                    })
+                }
                 _ => Err(PluginError::UnsafePath(path.display().to_string())),
             }
         }
 
         pub(crate) fn open_regular_file_path(path: &Path) -> Result<(File, u64), PluginError> {
-            let cpath = path_to_cstring(path)?;
+            let cpath = root_path_to_cstring(path)?;
             let fd = open_path_nofollow(&cpath, libc::O_RDONLY, path)?;
             let stat = fstat_fd(fd.as_raw_fd())?;
             if (stat.st_mode & libc::S_IFMT) != libc::S_IFREG {
                 return Err(PluginError::InvalidContainer("expected .oplugin archive"));
             }
+            clear_nonblock(fd.as_raw_fd())?;
             Ok((File::from(fd), u64::try_from(stat.st_size).unwrap_or(0)))
         }
 
-        fn path_to_cstring(path: &Path) -> Result<CString, PluginError> {
+        /// Strips trailing `/` bytes (preserving bare `"/"`) so `O_NOFOLLOW` refuses `symlink/`
+        /// on Linux just like `symlink`.
+        fn root_path_to_cstring(path: &Path) -> Result<CString, PluginError> {
             let os: &OsStr = path.as_os_str();
-            CString::new(os.as_bytes())
-                .map_err(|_| PluginError::UnsafePath(path.display().to_string()))
+            let mut bytes = os.as_bytes();
+            while bytes.len() > 1 && bytes.last() == Some(&b'/') {
+                bytes = &bytes[..bytes.len() - 1];
+            }
+            CString::new(bytes).map_err(|_| PluginError::UnsafePath(path.display().to_string()))
         }
 
         fn open_path_nofollow(
@@ -1849,11 +2331,12 @@ mod os_dir {
             flags: libc::c_int,
             display: &Path,
         ) -> Result<OwnedFd, PluginError> {
+            // Pass `O_NONBLOCK` so opening a FIFO never blocks before `fstat` rejects it.
             // SAFETY: `cpath` is a valid NUL-terminated path.
             let raw = unsafe {
                 libc::open(
                     cpath.as_ptr(),
-                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
                     0,
                 )
             };
@@ -1861,6 +2344,18 @@ mod os_dir {
                 let err = io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::ELOOP) {
                     return Err(PluginError::Link(display.display().to_string()));
+                }
+                if err.raw_os_error() == Some(libc::ENOTDIR) {
+                    let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+                    // SAFETY: `cpath` is NUL-terminated and `stat` is writable.
+                    if unsafe { libc::lstat(cpath.as_ptr(), stat.as_mut_ptr()) } == 0 {
+                        // SAFETY: `lstat` succeeded.
+                        let st = unsafe { stat.assume_init() };
+                        if (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+                            return Err(PluginError::Link(display.display().to_string()));
+                        }
+                    }
+                    return Err(PluginError::InvalidContainer("expected plugin directory"));
                 }
                 return Err(PluginError::Io(err));
             }
@@ -1874,12 +2369,13 @@ mod os_dir {
             flags: libc::c_int,
             rel_path: &str,
         ) -> Result<OwnedFd, PluginError> {
+            // Pass `O_NONBLOCK` so opening a FIFO never blocks before `fstat` rejects it.
             // SAFETY: `dir_fd` is a live directory fd and `cname` is NUL-terminated.
             let raw = unsafe {
                 libc::openat(
                     dir_fd,
                     cname.as_ptr(),
-                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
                     0,
                 )
             };
@@ -1889,7 +2385,6 @@ mod os_dir {
                     return Err(PluginError::Link(rel_path.into()));
                 }
                 if err.raw_os_error() == Some(libc::ENOTDIR) {
-                    // Distinguish a symlink replacing an intermediate directory from a regular file.
                     if let Ok(stat) = fstatat_nofollow(dir_fd, cname)
                         && (stat.st_mode & libc::S_IFMT) == libc::S_IFLNK
                     {
@@ -1901,6 +2396,19 @@ mod os_dir {
             }
             // SAFETY: `raw` is a newly opened owned file descriptor.
             Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+        }
+
+        fn clear_nonblock(fd: RawFd) -> Result<(), PluginError> {
+            // SAFETY: `fd` is a verified regular-file descriptor.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            if flags < 0 {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            // SAFETY: clearing `O_NONBLOCK` on a verified regular-file descriptor.
+            if unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+                return Err(PluginError::Io(io::Error::last_os_error()));
+            }
+            Ok(())
         }
 
         fn dup_cloexec(fd: RawFd) -> Result<OwnedFd, PluginError> {
@@ -1959,11 +2467,11 @@ mod os_dir {
     mod imp {
         use std::fs::File;
         use std::io;
-        use std::mem::{size_of, zeroed};
+        use std::mem::{align_of, offset_of, size_of, zeroed};
         use std::os::windows::ffi::OsStrExt;
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use std::path::Path;
-        use std::ptr::{null, null_mut};
+        use std::ptr::{addr_of, null, null_mut, read_unaligned};
 
         use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
         use windows_sys::Wdk::Storage::FileSystem::{
@@ -1988,6 +2496,7 @@ mod os_dir {
         use super::{DirChild, OpenedRoot};
 
         const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        const PROBE_ACCESS: u32 = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         const DIR_ACCESS: u32 =
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         const FILE_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -2003,7 +2512,20 @@ mod os_dir {
 
         impl AnchoredDir {
             pub(crate) fn open(path: &Path) -> Result<Self, PluginError> {
-                let handle = create_root_handle(path, DIR_ACCESS)?;
+                let probe = create_root_handle(path, PROBE_ACCESS)?;
+                let info = handle_info(&probe)?;
+                if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(PluginError::Link(path.display().to_string()));
+                }
+                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(PluginError::InvalidContainer("expected plugin directory"));
+                }
+                let handle = open_relative_handle(
+                    probe.as_raw_handle(),
+                    "",
+                    DIR_ACCESS,
+                    &path.display().to_string(),
+                )?;
                 let info = handle_info(&handle)?;
                 if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                     return Err(PluginError::Link(path.display().to_string()));
@@ -2015,8 +2537,8 @@ mod os_dir {
             }
 
             pub(crate) fn walk_handle(&self) -> Result<DirWalkHandle, PluginError> {
-                // Re-open "." relative to the anchored handle so each walk gets an independent
-                // directory enumeration cursor without using any pathname.
+                // Re-open the anchored directory handle directly so each walk gets an independent
+                // enumeration cursor without ever touching a pathname.
                 let handle =
                     open_relative_handle(self.handle.as_raw_handle(), "", DIR_ACCESS, ".")?;
                 let info = handle_info(&handle)?;
@@ -2072,9 +2594,13 @@ mod os_dir {
                 remaining_entries: &mut usize,
                 max_entries: usize,
             ) -> Result<Vec<DirChild>, PluginError> {
+                const NAME_OFFSET: usize = offset_of!(FILE_FULL_DIR_INFO, FileName);
+                const INFO_ALIGN: usize = align_of::<FILE_FULL_DIR_INFO>();
+
                 let mut out = Vec::new();
                 // 8-byte aligned buffer for FILE_FULL_DIR_INFO records.
                 let mut buf = vec![0u64; 8192];
+                let buf_bytes = buf.len() * size_of::<u64>();
                 let mut first = true;
                 loop {
                     let class = if first {
@@ -2083,14 +2609,14 @@ mod os_dir {
                         FileFullDirectoryInfo
                     };
                     first = false;
-                    // SAFETY: `self.handle` is a live directory handle and `buf` is properly
-                    // aligned and sized for `FILE_FULL_DIR_INFO`.
+                    // SAFETY: `self.handle` is a live directory handle and `buf` is aligned and
+                    // sized for `FILE_FULL_DIR_INFO`.
                     let ok = unsafe {
                         GetFileInformationByHandleEx(
                             self.handle.as_raw_handle(),
                             class,
                             buf.as_mut_ptr().cast(),
-                            (buf.len() * size_of::<u64>()) as u32,
+                            buf_bytes as u32,
                         )
                     };
                     if ok == 0 {
@@ -2102,17 +2628,66 @@ mod os_dir {
                         return Err(PluginError::Io(io::Error::from_raw_os_error(code as i32)));
                     }
 
+                    // Derive every field and filename pointer directly from `base` (provenance of
+                    // the whole buffer) without forming a reference to `FILE_FULL_DIR_INFO` or its
+                    // trailing `[u16; 1]` array.
                     let base = buf.as_ptr().cast::<u8>();
                     let mut offset = 0usize;
                     loop {
-                        // SAFETY: `offset` advances strictly by `NextEntryOffset` within `buf`.
-                        let entry = unsafe { &*(base.add(offset).cast::<FILE_FULL_DIR_INFO>()) };
-                        let name_u16_len = (entry.FileNameLength as usize) / size_of::<u16>();
-                        // SAFETY: `FileName` holds `name_u16_len` UTF-16 code units.
-                        let name_slice = unsafe {
-                            std::slice::from_raw_parts(entry.FileName.as_ptr(), name_u16_len)
+                        if !offset.is_multiple_of(INFO_ALIGN) {
+                            return Err(PluginError::Io(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "misaligned directory entry record",
+                            )));
+                        }
+                        let name_start = offset
+                            .checked_add(NAME_OFFSET)
+                            .filter(|&end| end <= buf_bytes)
+                            .ok_or_else(|| {
+                                PluginError::Io(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "directory entry header exceeds buffer",
+                                ))
+                            })?;
+                        // SAFETY: `offset + NAME_OFFSET <= buf_bytes`; we read only fixed header
+                        // fields prior to `FileName` via raw pointers derived from `base`.
+                        let (next_entry_offset, file_name_length, attrs, end_of_file) = unsafe {
+                            let entry_ptr = base.add(offset).cast::<FILE_FULL_DIR_INFO>();
+                            (
+                                read_unaligned(addr_of!((*entry_ptr).NextEntryOffset)) as usize,
+                                read_unaligned(addr_of!((*entry_ptr).FileNameLength)) as usize,
+                                read_unaligned(addr_of!((*entry_ptr).FileAttributes)),
+                                read_unaligned(addr_of!((*entry_ptr).EndOfFile)),
+                            )
                         };
-                        let name = String::from_utf16(name_slice)
+                        if !file_name_length.is_multiple_of(size_of::<u16>()) {
+                            return Err(PluginError::Io(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "odd UTF-16 directory filename byte length",
+                            )));
+                        }
+                        let _name_end = name_start
+                            .checked_add(file_name_length)
+                            .filter(|&end| end <= buf_bytes)
+                            .ok_or_else(|| {
+                                PluginError::Io(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "directory filename exceeds buffer",
+                                ))
+                            })?;
+                        let name_u16_len = file_name_length / size_of::<u16>();
+                        let mut utf16 = Vec::with_capacity(name_u16_len);
+                        for i in 0..name_u16_len {
+                            // SAFETY: `name_start + (i + 1) * 2 <= _name_end <= buf_bytes` and
+                            // pointer provenance comes directly from `base`.
+                            let unit = unsafe {
+                                read_unaligned(
+                                    base.add(name_start + i * size_of::<u16>()).cast::<u16>(),
+                                )
+                            };
+                            utf16.push(unit);
+                        }
+                        let name = String::from_utf16(&utf16)
                             .map_err(|_| PluginError::UnsafePath("<invalid UTF-16>".into()))?;
                         if name != "." && name != ".." {
                             if *remaining_entries == 0 {
@@ -2120,11 +2695,10 @@ mod os_dir {
                             }
                             *remaining_entries -= 1;
 
-                            let attrs = entry.FileAttributes;
                             let is_link = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
                             let is_dir = !is_link && (attrs & FILE_ATTRIBUTE_DIRECTORY != 0);
                             let is_file = !is_link && !is_dir;
-                            let size = u64::try_from(entry.EndOfFile).unwrap_or(0);
+                            let size = u64::try_from(end_of_file).unwrap_or(0);
                             out.push(DirChild {
                                 name,
                                 is_dir,
@@ -2133,10 +2707,18 @@ mod os_dir {
                                 size,
                             });
                         }
-                        if entry.NextEntryOffset == 0 {
+                        if next_entry_offset == 0 {
                             break;
                         }
-                        offset = offset.saturating_add(entry.NextEntryOffset as usize);
+                        offset = offset
+                            .checked_add(next_entry_offset)
+                            .filter(|&next| next < buf_bytes)
+                            .ok_or_else(|| {
+                                PluginError::Io(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "directory NextEntryOffset exceeds buffer",
+                                ))
+                            })?;
                     }
                 }
                 Ok(out)
@@ -2161,13 +2743,41 @@ mod os_dir {
         }
 
         pub(crate) fn open_root_entry(path: &Path) -> Result<OpenedRoot, PluginError> {
-            let handle = create_root_handle(path, DIR_ACCESS | FILE_READ_DATA)?;
+            // Probe attributes first without requesting `FILE_TRAVERSE`/`FILE_EXECUTE` so
+            // read-only `.oplugin` files whose ACLs deny execute succeed cleanly.
+            let probe = create_root_handle(path, PROBE_ACCESS)?;
+            let info = handle_info(&probe)?;
+            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(PluginError::Link(path.display().to_string()));
+            }
+            if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                let handle = open_relative_handle(
+                    probe.as_raw_handle(),
+                    "",
+                    DIR_ACCESS,
+                    &path.display().to_string(),
+                )?;
+                let info = handle_info(&handle)?;
+                if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(PluginError::Link(path.display().to_string()));
+                }
+                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(PluginError::UnsafePath(path.display().to_string()));
+                }
+                return Ok(OpenedRoot::Directory(AnchoredDir { handle }));
+            }
+            let handle = open_relative_handle(
+                probe.as_raw_handle(),
+                "",
+                FILE_ACCESS,
+                &path.display().to_string(),
+            )?;
             let info = handle_info(&handle)?;
             if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 return Err(PluginError::Link(path.display().to_string()));
             }
             if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                return Ok(OpenedRoot::Directory(AnchoredDir { handle }));
+                return Err(PluginError::UnsafePath(path.display().to_string()));
             }
             // SAFETY: `handle` is live.
             if unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_DISK {
@@ -2204,6 +2814,14 @@ mod os_dir {
             let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
             if wide.contains(&0) {
                 return Err(PluginError::UnsafePath(path.display().to_string()));
+            }
+            // Strip trailing slashes (preserving drive roots like `C:\`) so `junction\` opens
+            // the reparse point itself rather than resolving through it.
+            while wide.len() > 1 && matches!(wide.last(), Some(&0x5C | &0x2F)) {
+                if wide.len() == 3 && wide[1] == b':' as u16 {
+                    break;
+                }
+                wide.pop();
             }
             wide.push(0);
             // SAFETY: `wide` is NUL-terminated UTF-16.
@@ -2253,7 +2871,7 @@ mod os_dir {
             let mut handle: HANDLE = null_mut();
             // SAFETY: zero-initializing POD `IO_STATUS_BLOCK`.
             let mut iosb: IO_STATUS_BLOCK = unsafe { zeroed() };
-            // SAFETY: `parent` is a live directory handle, `attrs` and `unicode` live for the call.
+            // SAFETY: `parent` is a live handle, `attrs` and `unicode` live for the call.
             let status: NTSTATUS = unsafe {
                 NtCreateFile(
                     &mut handle,
