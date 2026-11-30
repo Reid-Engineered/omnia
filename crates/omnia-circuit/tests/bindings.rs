@@ -1186,6 +1186,7 @@ fn cinv14_unmodelled_coincident_pin_full_geometry_from_items_regression() {
 ///   displayed primary value (`1k`) and different non-primary `tc1` parameter overrides.
 /// - Case B: two otherwise identical modelled `R3` resistors at the same origin with empty
 ///   parameter overrides and different embedded definitions (`source_id`).
+///
 /// Reversing insertion must keep the same physical CK1 anchor and member order after CINV3
 /// canonical remapping (where parts with distinct stored `Params` or `EmbeddedPartDef` are NOT
 /// treated as interchangeable).
