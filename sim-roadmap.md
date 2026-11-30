@@ -602,4 +602,15 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `cargo fmt --all --check`, workspace and `omnia-bench` clippy,
                        `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
                        unittests, and `git diff --check` locally on Windows.
+2026-11-29 S1.2 done (pass-3 review fixes) — Addressed pass-3 independent review finding `B1-a`
+                       on `9442c13`: replaced the exact-word directive deny-list in
+                       `crates/omnia-sim/src/ir.rs` with an explicit subcircuit dot-directive
+                       allow-list (`.model`, `.subckt`, `.ends`, `.param`, `.func`) and SPICE
+                       head-token splitting on ASCII whitespace, vertical tab (`\x0b`), `(`, `,`,
+                       and `=`, closing vertical-tab and engine prefix-match bypasses (`.temp\v150`,
+                       `.tempX`, `.measX`, `.save`, `.print`, `.pss`, etc.) while keeping local
+                       `.param`/`.func` inside `.subckt ... .ends` permitted; added regression
+                       tests in `crates/omnia-sim/tests/lowering.rs` and re-ran fmt, clippy,
+                       `omnia-sim` + `xtask` tests, `cargo deny check`, wiki tests, and
+                       `git diff --check`.
 ```

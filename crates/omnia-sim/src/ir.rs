@@ -1918,42 +1918,26 @@ fn deck_code_part(line: &str) -> &str {
     line
 }
 
-/// Returns `true` for SPICE directives with global netlist effect that are disallowed inside
-/// embedded model/subcircuit decks at any nesting depth.
-fn is_disallowed_global_directive(head_lower: &str) -> bool {
-    let directive = head_lower.split('(').next().unwrap_or(head_lower);
+/// Returns `true` for ASCII whitespace characters that SPICE engines treat as token separators,
+/// including vertical tab (`\x0b`, which Rust's `char::is_ascii_whitespace` omits).
+fn is_spice_whitespace(c: char) -> bool {
+    c.is_ascii_whitespace() || c == '\x0b'
+}
+
+/// Returns `true` for delimiter characters that terminate a leading SPICE directive token.
+fn is_spice_head_delim(c: char) -> bool {
+    is_spice_whitespace(c) || matches!(c, '(' | ',' | '=')
+}
+
+/// Returns `true` for SPICE dot directives permitted inside `.subckt ... .ends` bodies.
+///
+/// Using an explicit allow-list (instead of an exact-word deny-list) blocks every global-effect
+/// directive and engine prefix-match form (such as `.temp\v150`, `.measX`, `.fourX`, `.saveX`,
+/// `.optX`, `.pss`, `.end`, `.options`, `.ic`, `.nodeset`, `.global`, etc.).
+fn is_allowed_subckt_directive(head_lower: &str) -> bool {
     matches!(
-        directive,
-        ".end"
-            | ".opt"
-            | ".option"
-            | ".options"
-            | ".temp"
-            | ".op"
-            | ".dc"
-            | ".ac"
-            | ".tran"
-            | ".tf"
-            | ".pz"
-            | ".sens"
-            | ".noise"
-            | ".disto"
-            | ".four"
-            | ".sp"
-            | ".print"
-            | ".plot"
-            | ".probe"
-            | ".save"
-            | ".meas"
-            | ".measure"
-            | ".control"
-            | ".endc"
-            | ".ic"
-            | ".nodeset"
-            | ".global"
-            | ".include"
-            | ".inc"
-            | ".lib"
+        head_lower,
+        ".model" | ".subckt" | ".ends" | ".param" | ".func"
     )
 }
 
@@ -1961,22 +1945,22 @@ fn is_disallowed_global_directive(head_lower: &str) -> bool {
 /// definitions:
 /// - At top level (`depth == 0`), ONLY `.model` and `.subckt ... .ends` blocks are permitted
 ///   (refusing top-level devices, `.param`, `.end`, `.options`, `.temp`, analysis cards, etc.).
-/// - At ANY depth (including inside `.subckt ... .ends`), global-effect directives (`.end`,
-///   `.options`, `.temp`, analysis/output/control cards, `.ic`, `.nodeset`, `.global`, etc.)
-///   are refused.
+/// - Inside `.subckt ... .ends` (`depth > 0`), dot directives are restricted to an explicit
+///   allow-list (`.model`, `.subckt`, `.ends`, `.param`, `.func`), refusing every other dot card
+///   including global-effect directives and engine prefix-match variants.
 fn extract_and_screen_deck_symbols(
     spice: &str,
     parts: &[PartId],
 ) -> Result<Vec<(DeckSymbolKind, String)>, LowerError> {
     let mut logical: Vec<String> = Vec::new();
     for raw in spice.split('\n') {
-        let trimmed = raw.trim_start();
+        let trimmed = raw.trim_start_matches(is_spice_whitespace);
         if trimmed.starts_with('*') {
             continue;
         }
         if let Some(body) = trimmed.strip_prefix('+') {
             if let Some(cur) = logical.last_mut() {
-                let code = deck_code_part(body).trim();
+                let code = deck_code_part(body).trim_matches(is_spice_whitespace);
                 if !code.is_empty() {
                     cur.push(' ');
                     cur.push_str(code);
@@ -1984,7 +1968,7 @@ fn extract_and_screen_deck_symbols(
             }
             continue;
         }
-        let code = deck_code_part(trimmed).trim();
+        let code = deck_code_part(trimmed).trim_matches(is_spice_whitespace);
         if !code.is_empty() {
             logical.push(code.to_owned());
         }
@@ -1993,23 +1977,16 @@ fn extract_and_screen_deck_symbols(
     let mut depth: usize = 0;
     let mut symbols: Vec<(DeckSymbolKind, String)> = Vec::new();
     for line in &logical {
-        let mut toks = line.split_ascii_whitespace();
-        let Some(head) = toks.next() else {
+        let head = line.split(is_spice_head_delim).next().unwrap_or_default();
+        if head.is_empty() {
             continue;
-        };
-        let head_lower = head.to_ascii_lowercase();
-
-        // Block global-effect directives at any depth (never matching `.ends` as `.end`).
-        if is_disallowed_global_directive(&head_lower) {
-            return Err(LowerError::DisallowedDeckCard {
-                card: head.to_owned(),
-                parts: parts.to_vec(),
-            });
         }
+        let head_lower = head.to_ascii_lowercase();
+        let rest = line[head.len()..].trim_start_matches(is_spice_whitespace);
 
         if head_lower == ".subckt" {
             if depth == 0
-                && let Some(name) = toks.next()
+                && let Some(name) = rest.split(is_spice_whitespace).next()
                 && !name.is_empty()
             {
                 symbols.push((DeckSymbolKind::Subckt, name.to_owned()));
@@ -2025,16 +2002,17 @@ fn extract_and_screen_deck_symbols(
             depth -= 1;
         } else if head_lower == ".model" {
             if depth == 0
-                && let Some(raw_name) = toks.next()
+                && let Some(raw_name) = rest.split(is_spice_whitespace).next()
             {
                 let name = raw_name.split('(').next().unwrap_or_default();
                 if !name.is_empty() {
                     symbols.push((DeckSymbolKind::Model, name.to_owned()));
                 }
             }
-        } else if depth == 0 {
-            // Outside `.subckt ... .ends`, only `.model` and `.subckt` definitions are permitted:
-            // reject stray top-level devices (`R1 0 1 1`), top-level `.param`, etc.
+        } else if depth == 0 || (head.starts_with('.') && !is_allowed_subckt_directive(&head_lower))
+        {
+            // Outside `.subckt ... .ends`, only `.model` and `.subckt` definitions are permitted.
+            // Inside `.subckt ... .ends`, only allow-listed dot directives are permitted.
             return Err(LowerError::DisallowedDeckCard {
                 card: head.to_owned(),
                 parts: parts.to_vec(),
