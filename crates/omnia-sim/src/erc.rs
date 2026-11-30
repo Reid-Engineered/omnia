@@ -3447,4 +3447,102 @@ mod tests {
             erc008.message
         );
     }
+
+    /// Defensive typed `ERC003` (`SD8`, internal fixtures): VCCS and CCVS follow lowering's
+    /// fallback order (`gm` then `gain`; `rm` then `transresistance` then `gain`), and a
+    /// required parameter that resolves to a non-real kind is reported.
+    #[test]
+    fn erc003_controlled_source_fallback_chains_internal_fixture() {
+        let catalog = Catalog::builtin();
+        let mut lib_doc = Doc::new();
+        let g1 = place(&mut lib_doc, &catalog, "omnia:vccs", pt(0, 0), "G1", None);
+        let symbol = lib_doc.part(g1).unwrap().symbol;
+        let base = lib_doc
+            .part_def(lib_doc.part_def_id(g1).unwrap())
+            .unwrap()
+            .clone();
+        let gm_spec = base.param("gm").unwrap().clone();
+        let real_named = |name: &str| EmbeddedParamSpec {
+            name: name.into(),
+            ..gm_spec.clone()
+        };
+        let text_named = |name: &str| EmbeddedParamSpec {
+            name: name.into(),
+            label: "Text".into(),
+            kind: ParamKind::Text,
+            default: ParamValue::Text("x".into()),
+            optional: false,
+        };
+
+        // Returns the ERC003 messages for `base` re-bound as `kind` with `params`.
+        let erc003_for = |tag: &str, kind: PrimitiveKind, params: Vec<EmbeddedParamSpec>| {
+            let mut def = base.clone();
+            def.source_id = format!("test:{tag}").into();
+            def.content_hash = None;
+            def.primary_param = None;
+            def.params = params;
+            // `PD6` keeps parameter specs in name order.
+            def.params.sort_by(|a, b| a.name.cmp(&b.name));
+            if let EmbeddedSimBinding::Primitive { kind: k, .. } = &mut def.sim {
+                *k = kind;
+            }
+            let mut doc = Doc::new();
+            let pid = embed(&mut doc, def, symbol, pt(0, 0), "X1");
+            erc_on(&doc)
+                .into_iter()
+                .filter(|d| d.code == ErcCode::Erc003 && d.parts == vec![pid])
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+        };
+
+        // Library VCCS (`gm`) passes.
+        assert!(!erc_on(&lib_doc).iter().any(|d| d.code == ErcCode::Erc003));
+
+        // VCCS: `gain` alone is accepted; neither `gm` nor `gain` is refused.
+        assert!(erc003_for("vccs-gain", PrimitiveKind::Vccs, vec![real_named("gain")]).is_empty());
+        let none = erc003_for("vccs-none", PrimitiveKind::Vccs, Vec::new());
+        assert_eq!(none.len(), 1, "{none:?}");
+        assert!(none[0].contains("`gm` or `gain`"), "{none:?}");
+
+        // VCCS: `gm` present but text is refused even though `gain` is real (lowering reads
+        // `gm` first).
+        let text_gm = erc003_for(
+            "vccs-text-gm",
+            PrimitiveKind::Vccs,
+            vec![text_named("gm"), real_named("gain")],
+        );
+        assert_eq!(text_gm.len(), 1, "{text_gm:?}");
+        assert!(text_gm[0].contains("`gm` expected real"), "{text_gm:?}");
+
+        // CCVS: each name in the chain is accepted alone; none is refused.
+        for name in ["rm", "transresistance", "gain"] {
+            assert!(
+                erc003_for(
+                    &format!("ccvs-{name}"),
+                    PrimitiveKind::Ccvs,
+                    vec![real_named(name)]
+                )
+                .is_empty(),
+                "CCVS with only `{name}` must pass"
+            );
+        }
+        let none = erc003_for("ccvs-none", PrimitiveKind::Ccvs, Vec::new());
+        assert_eq!(none.len(), 1, "{none:?}");
+        assert!(
+            none[0].contains("`rm` or `transresistance` or `gain`"),
+            "{none:?}"
+        );
+
+        // CCCS: `gain` present but text is refused.
+        let text_gain = erc003_for(
+            "cccs-text-gain",
+            PrimitiveKind::Cccs,
+            vec![text_named("gain")],
+        );
+        assert_eq!(text_gain.len(), 1, "{text_gain:?}");
+        assert!(
+            text_gain[0].contains("`gain` expected real"),
+            "{text_gain:?}"
+        );
+    }
 }
