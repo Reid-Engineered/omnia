@@ -1,0 +1,12 @@
+# E0.3 licence-audit-only manifest: `wit-bindgen` as planned for E2.4
+# (`crates/omnia-plugin-sdk/`). Kept out of the root Omnia workspace before HE1 (E0.5).
+[package]
+name = "omnia-e03-audit-sdk"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "realloc", "std", "bitflags"] }
