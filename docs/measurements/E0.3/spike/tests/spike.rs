@@ -1,12 +1,69 @@
-use std::time::{Duration, Instant};
+use std::fs;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use omnia_e03_spike::{
     EpochTicker, SpikePlugin, build_engine, build_linker, compile_component, is_epoch_interrupt,
-    new_store, process_memory, variant_component_bytes,
+    new_store, parse_proc_status, process_memory, sha256_hex, variant_component_bytes,
+    verify_and_lock_cwasm, write_verified_cache,
 };
-use wasmtime::component::Component;
 
 const GUEST_WASM: &[u8] = include_bytes!("../guest/spike-plugin.wasm");
+
+fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!("omnia-e03-{label}-{}-{nanos}", std::process::id()))
+}
+
+fn make_writable(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetFileAttributesW(lp_file_name: *const u16, dw_file_attributes: u32) -> i32;
+        }
+        const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        // SAFETY: `wide` is NUL-terminated UTF-16 valid for the duration of the call.
+        unsafe {
+            SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NORMAL);
+        }
+    }
+}
+
+fn force_remove_dir(path: &std::path::Path) {
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            make_writable(&entry.path());
+        }
+    }
+    let _ = fs::remove_dir_all(path);
+}
+
+#[test]
+fn sha256_matches_standard_vectors() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
 
 #[test]
 fn wit_component_roundtrip_and_determinism() {
@@ -36,31 +93,55 @@ fn wit_component_roundtrip_and_determinism() {
 }
 
 #[test]
-fn precompiled_cache_roundtrip() {
+fn verified_precompiled_cache_roundtrip_and_tamper_refusal() {
     let engine = build_engine().expect("build engine");
     let linker = build_linker(&engine).expect("build linker");
-    let component = compile_component(&engine, GUEST_WASM).expect("compile component");
-    let serialized = component.serialize().expect("serialize .cwasm");
-    assert!(!serialized.is_empty());
+    let token = "test-campaign-token-0123456789abcdef";
+    let dir = unique_temp_dir("cache");
 
-    let dir = std::env::temp_dir().join(format!("omnia-e03-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    let path = dir.join("spike-plugin.cwasm");
-    std::fs::write(&path, &serialized).expect("write .cwasm");
+    let sizes = write_verified_cache(&dir, &engine, GUEST_WASM, 1, token).expect("write cache");
+    assert_eq!(sizes.len(), 1);
+    assert!(sizes[0] > 0);
 
-    // SAFETY: `path` was just produced by `Component::serialize` using the same engine config.
-    let loaded = unsafe { Component::deserialize_file(&engine, &path) }.expect("deserialize file");
+    // Refuses overwriting an already-existing cache directory.
+    assert!(write_verified_cache(&dir, &engine, GUEST_WASM, 1, token).is_err());
+
+    // Refuses path traversal or wrong campaign token.
+    assert!(verify_and_lock_cwasm(&dir, "../plugin-0.cwasm", token).is_err());
+    assert!(
+        verify_and_lock_cwasm(&dir, "plugin-0.cwasm", "wrong-campaign-token-0123456789").is_err()
+    );
+
+    // Happy path: verify, lock, deserialize_file, and execute.
+    let locked = verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).expect("verify & lock");
+    let verified = locked.deserialize(&engine).expect("deserialize verified");
     let mut store = new_store(&engine, 42, 7);
     store.set_epoch_deadline(1_000);
-    let instance = SpikePlugin::instantiate(&mut store, &loaded, &linker).expect("instantiate");
+    let instance =
+        SpikePlugin::instantiate(&mut store, &verified.component, &linker).expect("instantiate");
     let out = instance
         .call_run_command(&mut store, "cmd", "{}")
         .expect("call")
         .expect("ok");
     assert!(out.contains("\"rev\":000000000000002a"));
     assert!(out.contains("\"n\":00000007"));
+    drop(store);
+    drop(verified);
 
-    let _ = std::fs::remove_dir_all(&dir);
+    // Tamper with a single byte and re-mark read-only: verification MUST fail.
+    let cwasm_path = dir.join("plugin-0.cwasm");
+    make_writable(&cwasm_path);
+    let mut tampered = fs::read(&cwasm_path).unwrap();
+    tampered[0] ^= 0xff;
+    fs::write(&cwasm_path, &tampered).unwrap();
+    // Writable file is also refused before MAC check.
+    assert!(verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).is_err());
+    let mut ro = fs::metadata(&cwasm_path).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&cwasm_path, ro).unwrap();
+    assert!(verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).is_err());
+
+    force_remove_dir(&dir);
 }
 
 #[test]
@@ -73,7 +154,6 @@ fn epoch_interruption_aborts_infinite_loop_and_recovers() {
     let _ticker = EpochTicker::start(engine.clone(), 10);
 
     let mut store = new_store(&engine, 1, 1);
-    // 2 ticks * 10 ms <= 250 ms interactive hook deadline (EK5 / EB9).
     store.set_epoch_deadline(2);
     let instance = SpikePlugin::instantiate(&mut store, &component, &linker).expect("instantiate");
 
@@ -126,8 +206,18 @@ fn five_distinct_components_load_and_report_memory() {
         stores.push((component, store));
     }
 
-    let mem = process_memory();
+    let mem = process_memory().expect("process_memory must succeed");
     assert!(mem.rss_bytes > 0, "process RSS must be non-zero");
+    #[cfg(windows)]
+    {
+        assert!(mem.private_bytes.is_some());
+        assert!(mem.rss_anon_bytes.is_none());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert!(mem.private_bytes.is_none());
+        assert!(mem.rss_anon_bytes.is_some());
+    }
     drop(stores);
 }
 
@@ -160,4 +250,28 @@ fn store_limits_enforce_memory_cap() {
         msg.to_lowercase().contains("memory") || msg.to_lowercase().contains("limit"),
         "unexpected error: {msg}"
     );
+}
+
+#[test]
+fn linux_proc_status_parser_extracts_rss_anon_and_refuses_missing_counters() {
+    let sample = "\
+Name:\tspike_bench
+VmPeak:\t   123456 kB
+VmHWM:\t     6400 kB
+VmRSS:\t     5120 kB
+RssAnon:\t     1024 kB
+RssFile:\t     4096 kB
+";
+    let parsed = parse_proc_status(sample).expect("valid /proc/self/status");
+    assert_eq!(parsed.rss_bytes, 5120 * 1024);
+    assert_eq!(parsed.peak_rss_bytes, 6400 * 1024);
+    assert_eq!(parsed.private_bytes, None);
+    assert_eq!(parsed.rss_anon_bytes, Some(1024 * 1024));
+
+    // Missing RssAnon -> error (never silent zero).
+    assert!(parse_proc_status("VmHWM: 100 kB\nVmRSS: 100 kB\n").is_err());
+    // Empty content -> error.
+    assert!(parse_proc_status("").is_err());
+    // Zero VmRSS -> error.
+    assert!(parse_proc_status("VmHWM: 100 kB\nVmRSS: 0 kB\nRssAnon: 0 kB\n").is_err());
 }

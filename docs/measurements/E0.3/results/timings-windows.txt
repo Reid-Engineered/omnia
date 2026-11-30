@@ -1,9 +1,9 @@
 E0.3 timing campaign (10 rotating reps, 1620 raw samples, wasm=1373 B, cwasm=24056 B):
 case                        med run p99            run p99 range    all p50    all max
-cold_engine_init               0.005 ms     0.003..0.027     ms   0.003 ms   0.027 ms
-compile_and_serialize          5.464 ms     3.822..6.993     ms   3.549 ms   6.993 ms
-cached_load_mem                0.168 ms     0.084..0.269     ms   0.049 ms   0.269 ms
-cached_load_file               0.333 ms     0.162..1.232     ms   0.147 ms   1.232 ms
-calls_1000                     0.817 ms     0.553..1.174     ms   0.545 ms   1.174 ms
-epoch_abort_10ms_1tick        10.131 ms    10.011..10.553    ms   9.940 ms  10.553 ms
-epoch_abort_250ms_hook       250.432 ms   250.284..250.835   ms 250.265 ms 250.835 ms
+cold_engine_init               0.004 ms     0.003..0.041     ms   0.003 ms   0.041 ms
+compile_and_serialize          5.149 ms     2.657..10.991    ms   3.244 ms  10.991 ms
+cached_load_mem                0.142 ms     0.035..0.306     ms   0.041 ms   0.306 ms
+cached_load_file               0.305 ms     0.195..1.103     ms   0.141 ms   1.103 ms
+calls_1000                     0.556 ms     0.399..1.504     ms   0.454 ms   1.504 ms
+epoch_abort_10ms_1tick        10.238 ms     9.968..10.490    ms   9.922 ms  10.490 ms
+epoch_abort_250ms_hook       250.424 ms   250.259..250.706   ms 249.977 ms 250.706 ms
