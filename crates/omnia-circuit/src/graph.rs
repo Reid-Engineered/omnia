@@ -378,6 +378,7 @@ impl Circuit {
             let pr = part_row.index();
             let part_id = part_ids[pr];
             let part = doc.part(part_id).expect("live part exists");
+            let part_def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
             PinSortKey {
                 designator: interner.resolve(part_designators[pr]),
                 pin_number: pin_numbers[p_idx].map(|s| interner.resolve(s)),
@@ -388,6 +389,8 @@ impl Circuit {
                 bounds: part_bodies[pr],
                 part_pins: &pin_positions[part_pin_ranges[pr].as_usize_range()],
                 part_at: part.at,
+                part_params: doc.part_params(part_id),
+                part_def,
                 part: part_id,
                 pin_index: pin_indices[p_idx],
             }
