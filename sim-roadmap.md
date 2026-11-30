@@ -613,4 +613,12 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        tests in `crates/omnia-sim/tests/lowering.rs` and re-ran fmt, clippy,
                        `omnia-sim` + `xtask` tests, `cargo deny check`, wiki tests, and
                        `git diff --check`.
+2026-11-29 S1.2 done (pass-4 review fixes) — Addressed pass-4 independent review finding `B1-b`
+                       and nit `N1` on `5ca4ebb`: trimmed and split `.model`/`.subckt` names with
+                       `is_spice_head_delim`, refused empty `.model`/`.subckt` names and
+                       delimiter-leading lines (e.g. `(stray)`) fail-closed as
+                       `DisallowedDeckCard`, added `.model(X`, `.model,X`, `.subckt,X` clash
+                       regressions in `crates/omnia-sim/tests/lowering.rs`, and re-verified fmt,
+                       clippy, `omnia-sim` + `xtask` tests, `cargo deny check`, wiki tests, and
+                       `git diff --check`.
 ```

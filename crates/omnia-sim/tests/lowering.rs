@@ -2159,6 +2159,134 @@ fn embedded_deck_disallowed_cards_and_global_directives_refused() {
         ".subckt SUB_TEST d g s\n.temp,150\nR1 d s 100\n.ends SUB_TEST\n",
         ".temp",
     );
+    // Pass-4 review fixes (`B1-b`, `N1`): delimiter-leading lines and empty-name `.model`/`.subckt`
+    // cards fail closed, and `.model(X` / `.model,X` / `.subckt,X` still extract `X` for clash detection.
+    assert_model_deck_refused(
+        "leading_paren_line",
+        ".model D_TEST D(IS=1e-12)\n(stray)\n",
+        "(stray)",
+    );
+    assert_model_deck_refused(
+        "empty_model_name",
+        ".model D_TEST D(IS=1e-12)\n.model ()\n",
+        ".model ()",
+    );
+    assert_subckt_deck_refused(
+        "empty_subckt_name",
+        ".subckt SUB_TEST d g s\n.subckt ()\n.ends\n.ends SUB_TEST\n",
+        ".subckt ()",
+    );
+
+    // Clash regression for `.model(X`, `.model,X`, and `.subckt,X` across two distinct decks:
+    for (label, spice_a, spice_b, expected_kind, expected_name) in [
+        (
+            "model_paren",
+            ".model D_CLASH D(IS=1e-12)\n",
+            ".model D_TEST D(IS=1e-12)\n.model(D_CLASH D(IS=2e-12))\n",
+            DeckSymbolKind::Model,
+            "D_CLASH",
+        ),
+        (
+            "model_comma",
+            ".model D_CLASH D(IS=1e-12)\n",
+            ".model D_TEST D(IS=1e-12)\n.model,D_CLASH D(IS=2e-12)\n",
+            DeckSymbolKind::Model,
+            "D_CLASH",
+        ),
+        (
+            "subckt_comma",
+            ".subckt SUB_CLASH a b\nR1 a b 10\n.ends SUB_CLASH\n",
+            ".model D_TEST D(IS=1e-12)\n.subckt,SUB_CLASH a b\nR1 a b 20\n.ends SUB_CLASH\n",
+            DeckSymbolKind::Subckt,
+            "SUB_CLASH",
+        ),
+    ] {
+        let mut def_a = (*base_diode.embedded).clone();
+        def_a.source_id = format!("custom:clash-a-{label}").into();
+        def_a.content_hash = None;
+        def_a.sim = if expected_kind == DeckSymbolKind::Subckt {
+            EmbeddedSimBinding::Subckt {
+                entry: "SUB_CLASH".into(),
+                terminals: vec![0, 1],
+                spice: spice_a.into(),
+                supply: None,
+            }
+        } else {
+            EmbeddedSimBinding::Model {
+                spice_prefix: 'D',
+                entry: "D_CLASH".into(),
+                terminals: vec![0, 1],
+                spice: spice_a.into(),
+                supply: None,
+            }
+        };
+        omnia_doc::part_def::validate(&def_a).unwrap();
+
+        let mut def_b = (*base_diode.embedded).clone();
+        def_b.source_id = format!("custom:clash-b-{label}").into();
+        def_b.content_hash = None;
+        def_b.sim = EmbeddedSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "D_TEST".into(),
+            terminals: vec![0, 1],
+            spice: spice_b.into(),
+            supply: None,
+        };
+        omnia_doc::part_def::validate(&def_b).unwrap();
+
+        let mut doc = Doc::new();
+        let sym = def_a.symbol;
+        let lp = def_a.local_pins.clone();
+        let lb = def_a.local_bounds;
+        let ch1 = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: pt(0, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "D1".into(),
+                    value: "".into(),
+                },
+                local_pins: lp.clone(),
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(def_a)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let ch2 = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: pt(4, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "D2".into(),
+                    value: "".into(),
+                },
+                local_pins: lp,
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(def_b)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(p1)] = ch1.added.as_slice() else {
+            panic!()
+        };
+        let [ItemId::Part(p2)] = ch2.added.as_slice() else {
+            panic!()
+        };
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::ConflictingSpiceDefinition {
+                kind: expected_kind,
+                name: expected_name.to_owned(),
+                parts: vec![*p1, *p2],
+            },
+            "clash case `{label}`"
+        );
+    }
 
     // Positive check: `.param` and `.func` inside `.subckt ... .ends` remain permitted.
     {
