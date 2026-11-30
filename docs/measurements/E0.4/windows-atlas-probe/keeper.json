@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "kind": "spike-plugin-surface",
+  "config": {
+    "mode": "stream",
+    "atlas_mode": "keeper",
+    "frames": 60,
+    "warmup": 20,
+    "hz": 0,
+    "seconds": 0.0,
+    "surface_px": [
+      1280,
+      800
+    ],
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "sheet": "1k",
+    "seed": 42,
+    "scene_counts": true
+  },
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 165.0
+  },
+  "frames": {
+    "drawn": 60,
+    "presents": 60,
+    "work_samples": 59,
+    "measured_ticks": 60,
+    "startup_draws": 0,
+    "wall_s": 0.3812
+  },
+  "atlas": {
+    "atlas_mode": "keeper",
+    "distinct_polychrome_texture_ids": 1,
+    "polychrome_texture_ids": [
+      "1:0"
+    ]
+  },
+  "sidecar": {
+    "frames_received_measured": 60,
+    "measured_stream_hz": 157.4056,
+    "empty_mailbox_ticks": 0,
+    "mean_shm_to_image_copy_ms": 0.5374,
+    "shm_ring_slots": 3,
+    "shm_slot_bytes": 4096000
+  },
+  "input": {
+    "pointer_sent": 3,
+    "key_sent": 1,
+    "pointer_handled": 3,
+    "key_handled": 1,
+    "pointer_ipc_rtt_ms": {
+      "mean": 1.374,
+      "p50": 1.201,
+      "p95": 1.8158,
+      "p99": 1.8158,
+      "max": 1.8158
+    },
+    "key_ipc_rtt_ms": {
+      "mean": 0.8746,
+      "p50": 0.8746,
+      "p95": 0.8746,
+      "p99": 0.8746,
+      "max": 0.8746
+    },
+    "pointer_to_present_ms": {
+      "mean": 11.375,
+      "p50": 12.3381,
+      "p95": 12.8485,
+      "p99": 12.8485,
+      "max": 12.8485
+    },
+    "key_to_present_ms": {
+      "mean": 13.6561,
+      "p50": 13.6561,
+      "p95": 13.6561,
+      "p99": 13.6561,
+      "max": 13.6561
+    },
+    "pointer_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "key_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "combined_to_present_ms": {
+      "mean": 11.9452,
+      "p50": 12.3381,
+      "p95": 13.6561,
+      "p99": 13.6561,
+      "max": 13.6561
+    },
+    "combined_to_present_frames": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0
+    },
+    "max_to_present_frames": 1
+  },
+  "metrics": {
+    "memory_mb": 421.3789,
+    "working_set_mb": 435.4805,
+    "heap_peak_mb": 32.5933,
+    "frame_ms": {
+      "mean": 1.3057,
+      "p50": 1.2954,
+      "p95": 1.5258,
+      "p99": 1.6906,
+      "max": 1.6906
+    },
+    "draw_ms": {
+      "mean": 1.2944,
+      "p50": 1.278,
+      "p95": 1.5094,
+      "p99": 1.665,
+      "max": 1.665
+    },
+    "dirty_to_present_ms": {
+      "mean": 1.762,
+      "p50": 1.7183,
+      "p95": 2.1217,
+      "p99": 2.2036,
+      "max": 2.2036
+    },
+    "present_interval_ms": {
+      "mean": 6.3241,
+      "p50": 6.7461,
+      "p95": 9.7649,
+      "p99": 10.0434,
+      "max": 10.0434
+    },
+    "surface_paint_ms": {
+      "mean": 0.7916,
+      "p50": 0.7807,
+      "p95": 0.9555,
+      "p99": 1.0567,
+      "max": 1.0567
+    },
+    "missed_refreshes": 10,
+    "present_intervals_over_2_5_refreshes": 0,
+    "work_missed_refreshes": 0,
+    "sheet_paints": 1,
+    "sheet_paints_pointer_phase": 0,
+    "sheet_paints_key_phase": 1,
+    "surface_paints": 60,
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 0.0167,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 1.0,
+        "max": 1.0
+      },
+      "total": {
+        "mean": 35.3,
+        "p50": 35.0,
+        "p95": 36.0,
+        "p99": 46.0,
+        "max": 46.0
+      }
+    }
+  },
+  "diagnostic_trace": null
+}
