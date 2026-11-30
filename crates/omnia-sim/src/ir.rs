@@ -364,13 +364,31 @@ impl fmt::Display for DeckSymbolKind {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredAnalysis {
+    lineage: DocLineage,
+    revision: u64,
     kind: LoweredAnalysisKind,
 }
 
 impl LoweredAnalysis {
     #[inline]
-    pub(crate) const fn new(kind: LoweredAnalysisKind) -> Self {
-        Self { kind }
+    pub(crate) const fn new(lineage: DocLineage, revision: u64, kind: LoweredAnalysisKind) -> Self {
+        Self {
+            lineage,
+            revision,
+            kind,
+        }
+    }
+
+    /// Document lineage this analysis was lowered against (`CD18`).
+    #[inline]
+    pub const fn lineage(&self) -> DocLineage {
+        self.lineage
+    }
+
+    /// Document revision this analysis was lowered against (`CD18`).
+    #[inline]
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Read-only view of the validated analysis variant and its parameters.
@@ -555,6 +573,10 @@ pub enum LowerError {
         name: String,
         parts: Vec<PartId>,
     },
+    /// An embedded SPICE deck contains a disallowed top-level card (anything other than `.model`
+    /// or `.subckt ... .ends`) or a global-effect directive at any depth (`.end`, `.options`,
+    /// `.temp`, analysis/output/control cards, `.ic`, `.nodeset`, `.global`).
+    DisallowedDeckCard { card: String, parts: Vec<PartId> },
     /// Exactly one of a part's two `SupplyDecl` pins is connected (`SD3`, `ERC008` Error).
     PartialSupply {
         part: PartId,
@@ -647,6 +669,11 @@ impl fmt::Display for LowerError {
             Self::ConflictingSpiceDefinition { kind, name, parts } => write!(
                 f,
                 "conflicting top-level SPICE {kind} definition `{name}` across {} part(s)",
+                parts.len()
+            ),
+            Self::DisallowedDeckCard { card, parts } => write!(
+                f,
+                "embedded SPICE deck contains disallowed card or directive `{card}` across {} part(s)",
                 parts.len()
             ),
             Self::PartialSupply {
@@ -1360,7 +1387,13 @@ impl CircuitIr {
         };
 
         // Validate and lower the requested Analysis (SD2).
-        let lowered_analysis = lower_analysis(analysis, &devices, &primary_source_device_by_part)?;
+        let lowered_analysis = lower_analysis(
+            doc.lineage(),
+            doc.revision(),
+            analysis,
+            &devices,
+            &primary_source_device_by_part,
+        )?;
 
         // Build name lookup tables for probe resolution (labels and rails).
         let probe_index = ProbeLookupIndex::build(doc, &bound_nets, &validated_rails, &source_map);
@@ -1490,7 +1523,13 @@ impl CircuitIr {
                 }
             }
         }
-        lower_analysis(analysis, &self.devices, &primary)
+        lower_analysis(
+            self.lineage,
+            self.revision,
+            analysis,
+            &self.devices,
+            &primary,
+        )
     }
 }
 
@@ -1879,10 +1918,56 @@ fn deck_code_part(line: &str) -> &str {
     line
 }
 
-/// Extracts all top-level `.model <name>` and `.subckt <name>` symbol definitions from an
-/// embedded SPICE deck, ignoring comment lines (`*`) and nested definitions inside `.subckt`
-/// blocks.
-fn extract_top_level_deck_symbols(spice: &str) -> Vec<(DeckSymbolKind, String)> {
+/// Returns `true` for SPICE directives with global netlist effect that are disallowed inside
+/// embedded model/subcircuit decks at any nesting depth.
+fn is_disallowed_global_directive(head_lower: &str) -> bool {
+    let directive = head_lower.split('(').next().unwrap_or(head_lower);
+    matches!(
+        directive,
+        ".end"
+            | ".opt"
+            | ".option"
+            | ".options"
+            | ".temp"
+            | ".op"
+            | ".dc"
+            | ".ac"
+            | ".tran"
+            | ".tf"
+            | ".pz"
+            | ".sens"
+            | ".noise"
+            | ".disto"
+            | ".four"
+            | ".sp"
+            | ".print"
+            | ".plot"
+            | ".probe"
+            | ".save"
+            | ".meas"
+            | ".measure"
+            | ".control"
+            | ".endc"
+            | ".ic"
+            | ".nodeset"
+            | ".global"
+            | ".include"
+            | ".inc"
+            | ".lib"
+    )
+}
+
+/// Screens an embedded SPICE deck and extracts all top-level `.model <name>` and `.subckt <name>`
+/// definitions:
+/// - At top level (`depth == 0`), ONLY `.model` and `.subckt ... .ends` blocks are permitted
+///   (refusing top-level devices, `.param`, `.end`, `.options`, `.temp`, analysis cards, etc.).
+/// - At ANY depth (including inside `.subckt ... .ends`), global-effect directives (`.end`,
+///   `.options`, `.temp`, analysis/output/control cards, `.ic`, `.nodeset`, `.global`, etc.)
+///   are refused.
+fn extract_and_screen_deck_symbols(
+    spice: &str,
+    parts: &[PartId],
+) -> Result<Vec<(DeckSymbolKind, String)>, LowerError> {
     let mut logical: Vec<String> = Vec::new();
     for raw in spice.split('\n') {
         let trimmed = raw.trim_start();
@@ -1912,7 +1997,17 @@ fn extract_top_level_deck_symbols(spice: &str) -> Vec<(DeckSymbolKind, String)> 
         let Some(head) = toks.next() else {
             continue;
         };
-        if head.eq_ignore_ascii_case(".subckt") {
+        let head_lower = head.to_ascii_lowercase();
+
+        // Block global-effect directives at any depth (never matching `.ends` as `.end`).
+        if is_disallowed_global_directive(&head_lower) {
+            return Err(LowerError::DisallowedDeckCard {
+                card: head.to_owned(),
+                parts: parts.to_vec(),
+            });
+        }
+
+        if head_lower == ".subckt" {
             if depth == 0
                 && let Some(name) = toks.next()
                 && !name.is_empty()
@@ -1920,23 +2015,46 @@ fn extract_top_level_deck_symbols(spice: &str) -> Vec<(DeckSymbolKind, String)> 
                 symbols.push((DeckSymbolKind::Subckt, name.to_owned()));
             }
             depth = depth.saturating_add(1);
-        } else if head.eq_ignore_ascii_case(".ends") {
-            depth = depth.saturating_sub(1);
-        } else if head.eq_ignore_ascii_case(".model")
-            && depth == 0
-            && let Some(raw_name) = toks.next()
-        {
-            let name = raw_name.split('(').next().unwrap_or_default();
-            if !name.is_empty() {
-                symbols.push((DeckSymbolKind::Model, name.to_owned()));
+        } else if head_lower == ".ends" {
+            if depth == 0 {
+                return Err(LowerError::DisallowedDeckCard {
+                    card: head.to_owned(),
+                    parts: parts.to_vec(),
+                });
             }
+            depth -= 1;
+        } else if head_lower == ".model" {
+            if depth == 0
+                && let Some(raw_name) = toks.next()
+            {
+                let name = raw_name.split('(').next().unwrap_or_default();
+                if !name.is_empty() {
+                    symbols.push((DeckSymbolKind::Model, name.to_owned()));
+                }
+            }
+        } else if depth == 0 {
+            // Outside `.subckt ... .ends`, only `.model` and `.subckt` definitions are permitted:
+            // reject stray top-level devices (`R1 0 1 1`), top-level `.param`, etc.
+            return Err(LowerError::DisallowedDeckCard {
+                card: head.to_owned(),
+                parts: parts.to_vec(),
+            });
         }
     }
-    symbols
+
+    if depth != 0 {
+        return Err(LowerError::DisallowedDeckCard {
+            card: ".subckt".to_owned(),
+            parts: parts.to_vec(),
+        });
+    }
+
+    Ok(symbols)
 }
 
-/// Refuses top-level `.model` / `.subckt` symbol clashes across distinct embedded decks or
-/// between an embedded deck and a synthesized switch model (ASCII case-insensitively per SPICE).
+/// Screens embedded SPICE decks for disallowed cards/directives and refuses top-level `.model` /
+/// `.subckt` symbol clashes across distinct embedded decks or against synthesized switch models
+/// (ASCII case-insensitively per SPICE).
 fn check_spice_deck_symbol_clashes(
     decks: &[EmbeddedDeck],
     deck_parts: &[Vec<PartId>],
@@ -1946,7 +2064,8 @@ fn check_spice_deck_symbol_clashes(
     let mut defined: BTreeMap<(DeckSymbolKind, String), (usize, String)> = BTreeMap::new();
 
     for (deck_idx, deck) in decks.iter().enumerate() {
-        for (kind, name) in extract_top_level_deck_symbols(&deck.spice) {
+        let symbols = extract_and_screen_deck_symbols(&deck.spice, &deck_parts[deck_idx])?;
+        for (kind, name) in symbols {
             let folded = name.to_ascii_lowercase();
             if let Some(&(first_deck_idx, _)) = defined.get(&(kind, folded.clone())) {
                 if first_deck_idx != deck_idx {
@@ -1983,12 +2102,18 @@ fn check_spice_deck_symbol_clashes(
 }
 
 fn lower_analysis(
+    lineage: DocLineage,
+    revision: u64,
     analysis: &Analysis,
     devices: &[Device],
     primary_source_by_part: &BTreeMap<u32, (DeviceIdx, bool)>,
 ) -> Result<LoweredAnalysis, LowerError> {
     match *analysis {
-        Analysis::Op => Ok(LoweredAnalysis::new(LoweredAnalysisKind::Op)),
+        Analysis::Op => Ok(LoweredAnalysis::new(
+            lineage,
+            revision,
+            LoweredAnalysisKind::Op,
+        )),
         Analysis::Tran {
             step_s,
             stop_s,
@@ -2028,13 +2153,17 @@ fn lower_analysis(
                 ),
                 None => None,
             };
-            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Tran {
-                step_s,
-                stop_s,
-                start_s,
-                max_step_s,
-                uic,
-            }))
+            Ok(LoweredAnalysis::new(
+                lineage,
+                revision,
+                LoweredAnalysisKind::Tran {
+                    step_s,
+                    stop_s,
+                    start_s,
+                    max_step_s,
+                    uic,
+                },
+            ))
         }
         Analysis::Ac {
             sweep,
@@ -2062,12 +2191,16 @@ fn lower_analysis(
                         f_start_hz.get()
                     ),
                 })?;
-            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Ac {
-                sweep,
-                points,
-                f_start_hz,
-                f_stop_hz,
-            }))
+            Ok(LoweredAnalysis::new(
+                lineage,
+                revision,
+                LoweredAnalysisKind::Ac {
+                    sweep,
+                    points,
+                    f_start_hz,
+                    f_stop_hz,
+                },
+            ))
         }
         Analysis::Dc {
             source,
@@ -2107,14 +2240,18 @@ fn lower_analysis(
                 }
             })?;
             let source_name = devices[source_device.index()].spice_name.clone();
-            Ok(LoweredAnalysis::new(LoweredAnalysisKind::Dc {
-                source_part: source,
-                source_device,
-                source_name,
-                start,
-                stop,
-                step,
-            }))
+            Ok(LoweredAnalysis::new(
+                lineage,
+                revision,
+                LoweredAnalysisKind::Dc {
+                    source_part: source,
+                    source_device,
+                    source_name,
+                    start,
+                    stop,
+                    step,
+                },
+            ))
         }
     }
 }

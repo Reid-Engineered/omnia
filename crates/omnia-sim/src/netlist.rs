@@ -11,7 +11,9 @@ use omnia_doc::FiniteF64;
 use crate::{
     SolverOptions,
     binding::{SourceSpec, SourceWaveform},
-    ir::{CircuitIr, Device, DeviceKind, LoweredAnalysis, LoweredAnalysisKind, NodeId},
+    ir::{
+        CircuitIr, Device, DeviceKind, DeviceOrigin, LoweredAnalysis, LoweredAnalysisKind, NodeId,
+    },
 };
 
 /// Error returned by [`emit_netlist`] / [`emit_netlist_with`] when [`SolverOptions`] are invalid
@@ -91,9 +93,16 @@ pub fn emit_netlist_with(
         source_name,
         ..
     } = analysis.kind()
-        && !ir
-            .device(*source_device)
-            .is_some_and(|dev| dev.spice_name == *source_name)
+        && (analysis.lineage() != ir.lineage()
+            || analysis.revision() != ir.revision()
+            || !ir.device(*source_device).is_some_and(|dev| {
+                dev.spice_name == *source_name
+                    && matches!(
+                        dev.kind,
+                        DeviceKind::VSource { .. } | DeviceKind::ISource { .. }
+                    )
+                    && matches!(dev.origin, DeviceOrigin::Component | DeviceOrigin::Rail)
+            }))
     {
         return Err(EmitError::AnalysisSourceMismatch {
             source_name: source_name.clone(),

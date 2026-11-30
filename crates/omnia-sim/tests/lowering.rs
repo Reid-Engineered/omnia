@@ -1939,4 +1939,261 @@ fn emit_netlist_validates_solver_options_and_analysis_source() {
             source_name: "V1".to_owned(),
         })
     );
+
+    // N1: even a different circuit that ALSO has `V1` at `DeviceIdx(0)` is refused because the
+    // lowered DC analysis is bound to `ir_dc`'s `(lineage, revision)` and `source_part`.
+    let mut doc_other = Doc::new();
+    let _v1_other = place_builtin(
+        &mut doc_other,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("12"),
+    );
+    let c_other = Circuit::build(&doc_other, &symbols);
+    let b_other = c_other.bindings(&doc_other).unwrap();
+    let (ir_other, _) = CircuitIr::lower(&doc_other, &b_other, &Analysis::Op, &[]).unwrap();
+    assert_eq!(
+        emit_netlist_with(&ir_other, ir_dc.analysis(), &SolverOptions::INTERACTIVE),
+        Err(EmitError::AnalysisSourceMismatch {
+            source_name: "V1".to_owned(),
+        })
+    );
+}
+
+/// Pass-2 review fix (`B1`): embedded decks cannot inject top-level devices, top-level `.param`,
+/// or global-effect SPICE directives at any depth (`.end`, `.options`, `.temp`, analysis cards,
+/// `.ic`, `.nodeset`, `.global`).
+#[test]
+fn embedded_deck_disallowed_cards_and_global_directives_refused() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+    let base_diode = catalog.resolve("omnia:diode-signal").unwrap();
+    let base_mos = catalog.resolve("omnia:mosfet-nmos-enh").unwrap();
+
+    let assert_model_deck_refused = |label: &str, spice: &str, expected_card: &str| {
+        let mut def = (*base_diode.embedded).clone();
+        def.source_id = format!("custom:bad-model-{label}").into();
+        def.content_hash = None;
+        def.sim = EmbeddedSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "D_TEST".into(),
+            terminals: vec![0, 1],
+            spice: spice.into(),
+            supply: None,
+        };
+        omnia_doc::part_def::validate(&def).unwrap();
+        let mut doc = Doc::new();
+        let sym = def.symbol;
+        let lp = def.local_pins.clone();
+        let lb = def.local_bounds;
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: pt(0, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "D1".into(),
+                    value: "".into(),
+                },
+                local_pins: lp,
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(d1)] = ch.added.as_slice() else {
+            panic!("expected one part");
+        };
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::DisallowedDeckCard {
+                card: expected_card.to_owned(),
+                parts: vec![*d1],
+            },
+            "model case `{label}`"
+        );
+    };
+
+    let assert_subckt_deck_refused = |label: &str, spice: &str, expected_card: &str| {
+        let mut def = (*base_mos.embedded).clone();
+        def.source_id = format!("custom:bad-subckt-{label}").into();
+        def.content_hash = None;
+        def.sim = EmbeddedSimBinding::Subckt {
+            entry: "SUB_TEST".into(),
+            terminals: vec![0, 1, 2],
+            spice: spice.into(),
+            supply: None,
+        };
+        omnia_doc::part_def::validate(&def).unwrap();
+        let mut doc = Doc::new();
+        let sym = def.symbol;
+        let lp = def.local_pins.clone();
+        let lb = def.local_bounds;
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: pt(0, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "M1".into(),
+                    value: "".into(),
+                },
+                local_pins: lp,
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(m1)] = ch.added.as_slice() else {
+            panic!("expected one part");
+        };
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::DisallowedDeckCard {
+                card: expected_card.to_owned(),
+                parts: vec![*m1],
+            },
+            "subckt case `{label}`"
+        );
+    };
+
+    // Top-level injections on a `.model` deck:
+    assert_model_deck_refused("end", ".model D_TEST D(IS=1e-12)\n.end\n", ".end");
+    assert_model_deck_refused(
+        "options",
+        ".model D_TEST D(IS=1e-12)\n.options reltol=0.5\n",
+        ".options",
+    );
+    assert_model_deck_refused("temp", ".model D_TEST D(IS=1e-12)\n.temp 150\n", ".temp");
+    assert_model_deck_refused(
+        "stray_device",
+        ".model D_TEST D(IS=1e-12)\nR1 0 1 1\n",
+        "R1",
+    );
+    assert_model_deck_refused("tran", ".model D_TEST D(IS=1e-12)\n.tran 1 2\n", ".tran");
+    assert_model_deck_refused(
+        "top_param",
+        ".param G=1\n.model D_TEST D(IS=1e-12)\n",
+        ".param",
+    );
+
+    // Global-effect directive injections INSIDE `.subckt ... .ends`:
+    assert_subckt_deck_refused(
+        "sub_end",
+        ".subckt SUB_TEST d g s\nR1 d s 100\n.end\n.ends SUB_TEST\n",
+        ".end",
+    );
+    assert_subckt_deck_refused(
+        "sub_options",
+        ".subckt SUB_TEST d g s\n.options reltol=0.5\nR1 d s 100\n.ends SUB_TEST\n",
+        ".options",
+    );
+    assert_subckt_deck_refused(
+        "sub_temp",
+        ".subckt SUB_TEST d g s\n.temp 150\nR1 d s 100\n.ends SUB_TEST\n",
+        ".temp",
+    );
+    assert_subckt_deck_refused(
+        "sub_tran",
+        ".subckt SUB_TEST d g s\n.tran 1 2\nR1 d s 100\n.ends SUB_TEST\n",
+        ".tran",
+    );
+    assert_subckt_deck_refused(
+        "sub_ic",
+        ".subckt SUB_TEST d g s\n.ic V(d)=5\nR1 d s 100\n.ends SUB_TEST\n",
+        ".ic",
+    );
+    assert_subckt_deck_refused(
+        "sub_nodeset",
+        ".subckt SUB_TEST d g s\n.nodeset V(d)=1\nR1 d s 100\n.ends SUB_TEST\n",
+        ".nodeset",
+    );
+    assert_subckt_deck_refused(
+        "sub_global",
+        ".subckt SUB_TEST d g s\n.global VCC\nR1 d s 100\n.ends SUB_TEST\n",
+        ".global",
+    );
+}
+
+/// Confirms every single built-in library model and subcircuit part under `library/` passes
+/// embedded-deck screening and lowers cleanly into a valid SPICE netlist.
+#[test]
+fn all_builtin_library_models_pass_deck_screening_and_lower() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    for source_id in [
+        "omnia:diode-signal",
+        "omnia:bjt-npn-gp",
+        "omnia:bjt-pnp-gp",
+        "omnia:mosfet-nmos-enh",
+        "omnia:mosfet-pmos-enh",
+        "omnia:opamp-generic",
+        "omnia:opamp-gp",
+        "omnia:opamp-jfet",
+    ] {
+        let mut doc = Doc::new();
+        let part = place_builtin(
+            &mut doc,
+            &catalog,
+            source_id,
+            pt(0, 0),
+            Orient::IDENTITY,
+            "U1",
+            None,
+        );
+        let def = doc
+            .part_def(doc.part_def_id(part).unwrap())
+            .unwrap()
+            .clone();
+        if let Some(supply) = def.sim.supply() {
+            let pins = doc.pins(part).unwrap().to_vec();
+            let pos_pt = pins[usize::from(supply.pos)];
+            let neg_pt = pins[usize::from(supply.neg)];
+            let r_pos = place_builtin(
+                &mut doc,
+                &catalog,
+                "omnia:rail-pos-12v",
+                pt(0, -12),
+                Orient::IDENTITY,
+                "",
+                None,
+            );
+            let r_neg = place_builtin(
+                &mut doc,
+                &catalog,
+                "omnia:rail-neg-12v",
+                pt(0, 12),
+                Orient::IDENTITY,
+                "",
+                None,
+            );
+            let rp = doc.pins(r_pos).unwrap()[0];
+            let rn = doc.pins(r_neg).unwrap()[0];
+            wire_manhattan(&mut doc, pos_pt, rp);
+            wire_manhattan(&mut doc, neg_pt, rn);
+        }
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
+            .unwrap_or_else(|e| panic!("built-in part {source_id} failed lowering: {e}"));
+        assert!(
+            !ir.decks().is_empty(),
+            "built-in model/subckt {source_id} must emit its embedded deck"
+        );
+        let netlist = ir.emit_netlist();
+        assert!(
+            netlist.ends_with("\n.op\n.end\n"),
+            "{source_id}:\n{netlist}"
+        );
+    }
 }
