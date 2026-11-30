@@ -1,0 +1,74 @@
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,900.0],"moved":false,"resized":false,"maximized":false}
+{"event":"environment","details":{"gpu":{"is_software_emulated":false,"device_name":"Intel(R) HD Graphics 620 (KBL GT2)","driver_name":"Intel open-source Mesa driver","driver_info":"Mesa 26.2.3-arch1.1"},"fullscreen":false,"os":"linux","arch":"x86_64","logical_cpus":4,"scale_factor":1.0,"viewport_logical":[1440.0,900.0],"viewport_device":[1440.0,900.0],"refresh_hz":60.008}}
+{"event":"resize_requested","edge":"Top"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,898.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,896.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,894.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,889.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,888.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,885.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,882.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,881.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,878.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,876.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,875.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,873.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,872.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,871.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,869.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,867.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,865.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,864.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,863.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,860.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,859.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,858.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,856.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,857.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,858.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,860.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,861.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,863.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,867.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,869.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,870.0],"moved":false,"resized":true,"maximized":false}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,871.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"move_requested"}
+{"event":"control","control":"minimize","source":"client request"}
+{"event":"visibility","state":"Hidden"}
+{"event":"visibility","state":"Visible"}
+{"event":"control","control":"maximize","source":"client request"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: true, right: true, bottom: true } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1920.0,1036.0],"moved":false,"resized":true,"maximized":true}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,871.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: false, right: true, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[966.0,524.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1452.0,883.0],"moved":false,"resized":true,"maximized":false}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: false, right: true, bottom: true } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[966.0,1036.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1452.0,883.0],"moved":false,"resized":true,"maximized":false}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: true, right: false, bottom: true } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[966.0,1036.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1452.0,883.0],"moved":false,"resized":true,"maximized":false}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: true, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[966.0,524.0],"moved":false,"resized":true,"maximized":false}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1452.0,883.0],"moved":false,"resized":true,"maximized":false}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: true, left: true, right: true, bottom: true } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1920.0,1036.0],"moved":false,"resized":true,"maximized":true}
+{"event":"move_requested"}
+{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1452.0,883.0],"moved":false,"resized":true,"maximized":false}
+{"event":"end","reason":"timeout"}
