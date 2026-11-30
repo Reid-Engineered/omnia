@@ -16,8 +16,12 @@ use crate::trust::{
     current_host_target, is_symlink_or_reparse, normalize_workspace_key, validate_target_triple,
 };
 
-/// Maximum number of top-level entries read from a single discovery container directory.
+/// Maximum number of plugin candidates allowed in a single discovery container directory (`EINV9`).
 pub const MAX_DISCOVERY_ENTRIES: usize = 1_024;
+
+/// Hard upper bound on total raw directory entries scanned in a single discovery container
+/// directory before refusing it deterministically.
+const MAX_RAW_DISCOVERY_SCAN: usize = 65_536;
 
 /// Discovery scope of a plugin (`EK11`, `ED8`, `ED12`).
 ///
@@ -248,6 +252,21 @@ struct LoadedCandidate {
     incompatible: Option<String>,
 }
 
+/// Lifecycle state carried across [`PluginHost::rediscover`] when a plugin's scope, path, and
+/// canonical digests are unchanged (`ED13`).
+enum PriorState {
+    Active,
+    Faulted(String),
+}
+
+struct PriorLifecycle {
+    scope: PluginScope,
+    path: PathBuf,
+    tree_digest: Sha256Digest,
+    archive_digest: Option<Sha256Digest>,
+    state: PriorState,
+}
+
 /// Core GPUI-free plugin discovery and lifecycle registry (`EK11`, `EK12`, `ED7`, `ED8`, `ED12`,
 /// `ED13`, `EINV8`, `EINV9`).
 #[derive(Clone, Debug)]
@@ -282,23 +301,34 @@ impl PluginHost {
 
     /// Re-scans all configured discovery directories against the current [`TrustStore`].
     ///
-    /// Preserves `Active` state only when a plugin remains at the exact same scope, path,
-    /// canonical `tree_digest`, and `Ready` eligibility; any manifest upgrade, permission change,
-    /// or sidecar binary modification immediately drops it out of `Active` into `PendingConsent`,
-    /// `Incompatible`, `Disabled`, or `Failed` (`EINV8`, `ETC-consent-gate`).
+    /// Preserves `Active` and `Faulted` quarantine states (`ED13`) when a plugin remains at the
+    /// exact same scope, path, and canonical `tree_digest` / `archive_digest` (and `Ready`
+    /// eligibility). Any manifest upgrade, permission change, or binary modification immediately
+    /// re-evaluates the plugin from scratch (dropping `Active` into `PendingConsent`,
+    /// `Incompatible`, `Disabled`, or `Failed` as required, `EINV8`, `ETC-consent-gate`).
     pub fn rediscover(&mut self) -> Result<(), PluginError> {
-        let prior_active: BTreeMap<PluginId, (PluginScope, PathBuf, Sha256Digest)> = self
+        let prior: BTreeMap<PluginId, PriorLifecycle> = self
             .plugins
             .iter()
-            .filter(|(_, record)| record.state.is_active())
-            .map(|(id, record)| {
-                (
+            .filter_map(|(id, record)| {
+                let state = match &record.state {
+                    PluginState::Active => PriorState::Active,
+                    PluginState::Faulted { reason } => PriorState::Faulted(reason.clone()),
+                    _ => return None,
+                };
+                Some((
                     id.clone(),
-                    (record.scope, record.path.clone(), record.tree_digest),
-                )
+                    PriorLifecycle {
+                        scope: record.scope,
+                        path: record.path.clone(),
+                        tree_digest: record.tree_digest,
+                        archive_digest: record.archive_digest,
+                        state,
+                    },
+                ))
             })
             .collect();
-        self.run_discovery(Some(&prior_active))
+        self.run_discovery(Some(&prior))
     }
 
     /// Returns all discovered plugins in strict lexicographical `PluginId` order (`ED12`, `EINV9`).
@@ -781,7 +811,7 @@ impl PluginHost {
 
     fn run_discovery(
         &mut self,
-        prior_active: Option<&BTreeMap<PluginId, (PluginScope, PathBuf, Sha256Digest)>>,
+        prior: Option<&BTreeMap<PluginId, PriorLifecycle>>,
     ) -> Result<(), PluginError> {
         let mut diagnostics = Vec::new();
         let mut per_scope: BTreeMap<PluginScope, BTreeMap<PluginId, Vec<LoadedCandidate>>> =
@@ -910,12 +940,18 @@ impl PluginHost {
             };
 
             if state == PluginState::Ready
-                && let Some(prev) = prior_active.and_then(|map| map.get(&id))
-                && prev.0 == winner.scope
-                && prev.1 == winner.path
-                && prev.2 == winner.tree_digest
+                && let Some(prev) = prior.and_then(|map| map.get(&id))
+                && prev.scope == winner.scope
+                && prev.path == winner.path
+                && prev.tree_digest == winner.tree_digest
+                && prev.archive_digest == winner.archive_digest
             {
-                state = PluginState::Active;
+                state = match &prev.state {
+                    PriorState::Active => PluginState::Active,
+                    PriorState::Faulted(reason) => PluginState::Faulted {
+                        reason: reason.clone(),
+                    },
+                };
             }
 
             plugins.insert(
@@ -1158,11 +1194,11 @@ fn collect_dev_candidates(
     dev_dirs: &[PathBuf],
     diagnostics: &mut Vec<DiscoveryDiagnostic>,
 ) -> Vec<PathBuf> {
-    // Normalize, sort, and deduplicate input paths so shuffled `dev_dirs` yield identical output
-    // (`EINV9`).
+    // Lexically normalize `.` / `..`, sort, and deduplicate input paths (without following leaf
+    // symlinks) so shuffled or aliased `dev_dirs` yield identical output (`EINV9`).
     let mut normalized: Vec<PathBuf> = dev_dirs
         .iter()
-        .map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()))
+        .map(|p| lexically_normalize_path(p))
         .collect();
     normalized.sort_by_key(|a| path_sort_key(a));
     normalized.dedup_by(|a, b| path_sort_key(a) == path_sort_key(b));
@@ -1229,18 +1265,7 @@ fn collect_container_candidates(
     dir: &Path,
     diagnostics: &mut Vec<DiscoveryDiagnostic>,
 ) -> Vec<PathBuf> {
-    let dir = match std::path::absolute(dir) {
-        Ok(abs) => abs,
-        Err(err) => {
-            diagnostics.push(DiscoveryDiagnostic {
-                scope,
-                path: dir.to_path_buf(),
-                plugin_id: None,
-                message: err.to_string(),
-            });
-            return Vec::new();
-        }
-    };
+    let dir = lexically_normalize_path(dir);
     match fs::symlink_metadata(&dir) {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) {
@@ -1287,24 +1312,28 @@ fn collect_container_candidates(
         }
     };
 
+    // Buffer per-entry diagnostics so that if the directory exceeds `MAX_DISCOVERY_ENTRIES` or
+    // `MAX_RAW_DISCOVERY_SCAN`, the entire directory is refused deterministically without leaking
+    // filesystem-enumeration-order-dependent partial results or diagnostics (`EINV9`).
     let mut entries = Vec::new();
-    for (seen_entries, entry_res) in read_dir.enumerate() {
-        if seen_entries >= MAX_DISCOVERY_ENTRIES {
+    let mut dir_diagnostics = Vec::new();
+    for (raw_seen, entry_res) in read_dir.enumerate() {
+        if raw_seen >= MAX_RAW_DISCOVERY_SCAN {
             diagnostics.push(DiscoveryDiagnostic {
                 scope,
                 path: dir,
                 plugin_id: None,
                 message: PluginError::TooManyEntries {
-                    limit: MAX_DISCOVERY_ENTRIES,
+                    limit: MAX_RAW_DISCOVERY_SCAN,
                 }
                 .to_string(),
             });
-            break;
+            return Vec::new();
         }
         let entry = match entry_res {
             Ok(entry) => entry,
             Err(err) => {
-                diagnostics.push(DiscoveryDiagnostic {
+                dir_diagnostics.push(DiscoveryDiagnostic {
                     scope,
                     path: dir.clone(),
                     plugin_id: None,
@@ -1317,7 +1346,7 @@ fn collect_container_candidates(
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(err) => {
-                diagnostics.push(DiscoveryDiagnostic {
+                dir_diagnostics.push(DiscoveryDiagnostic {
                     scope,
                     path,
                     plugin_id: None,
@@ -1326,17 +1355,50 @@ fn collect_container_candidates(
                 continue;
             }
         };
-        // Pass symlinks through as candidates so `PluginSource::open` rejects them cleanly with
-        // `PluginError::Link`.
+        // Count only actual plugin candidates (directories, `.oplugin` archives, and symlinks so
+        // `PluginSource::open` rejects links cleanly); ignore unrelated regular files.
         let is_oplugin_file =
             meta.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("oplugin");
         if is_symlink_or_reparse(&meta) || meta.is_dir() || is_oplugin_file {
+            if entries.len() >= MAX_DISCOVERY_ENTRIES {
+                diagnostics.push(DiscoveryDiagnostic {
+                    scope,
+                    path: dir,
+                    plugin_id: None,
+                    message: PluginError::TooManyEntries {
+                        limit: MAX_DISCOVERY_ENTRIES,
+                    }
+                    .to_string(),
+                });
+                return Vec::new();
+            }
             entries.push(path);
         }
     }
 
+    diagnostics.extend(dir_diagnostics);
     entries.sort_by_key(|a| path_sort_key(a));
     entries
+}
+
+fn lexically_normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    out
 }
 
 fn path_sort_key(path: &Path) -> String {

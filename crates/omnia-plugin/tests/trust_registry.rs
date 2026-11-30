@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use omnia_plugin::{
     Capability, ConsentApproval, ConsentReason, DiscoveryConfig, HOST_API_VERSION,
-    MAX_TRUST_STORE_BYTES, NATIVE_EXEC_WARNING, PluginDirs, PluginError, PluginHost, PluginId,
-    PluginScope, PluginSource, PluginSourceKind, PluginState, Sha256Digest, TRUST_STORE_FILENAME,
-    TRUST_STORE_SCHEMA_VERSION, TrustScope, TrustStore, TrustedSignature, current_host_target,
-    hash_directory_tree, pack_oplugin,
+    MAX_DISCOVERY_ENTRIES, MAX_TRUST_STORE_BYTES, NATIVE_EXEC_WARNING, PluginDirs, PluginError,
+    PluginHost, PluginId, PluginScope, PluginSource, PluginSourceKind, PluginState, Sha256Digest,
+    TRUST_STORE_FILENAME, TRUST_STORE_SCHEMA_VERSION, TrustScope, TrustStore, TrustedSignature,
+    current_host_target, hash_directory_tree, pack_oplugin,
 };
 use proptest::prelude::*;
 
@@ -1584,4 +1584,262 @@ fn discovery_and_cache_refuse_windows_junction() {
         ),
         Err(PluginError::Link(_))
     ));
+}
+
+// ============================================================================
+// Pass-1 review regression tests (ED13, EINV9, EQ4)
+// ============================================================================
+
+#[test]
+fn review_f1_faulted_quarantine_persists_across_rediscover_until_reload_or_rebuild() {
+    let scratch = Scratch::new();
+    let user_dir = scratch.path().join("plugins");
+    let plugin_dir = user_dir.join("quarantine-worker");
+    let id = PluginId::parse("example.omnia.quarantine-worker").unwrap();
+
+    create_wasm_dir(
+        &plugin_dir,
+        id.as_str(),
+        "0.1.0",
+        "^0.1",
+        &["doc.read"],
+        &[],
+        None,
+    );
+
+    let mut host = PluginHost::discover(
+        DiscoveryConfig::default().with_user_plugins_dir(&user_dir),
+        TrustStore::new(),
+    )
+    .unwrap();
+    let req = match &host.get(&id).unwrap().state {
+        PluginState::PendingConsent(req) => (**req).clone(),
+        other => panic!("expected PendingConsent, got {other:?}"),
+    };
+    host.grant_consent(&id, ConsentApproval::from_request(&req))
+        .unwrap();
+    host.activate(&id).unwrap();
+    assert_eq!(host.get(&id).unwrap().state, PluginState::Active);
+
+    // Quarantine the plugin after a runtime fault (`ED13`).
+    host.mark_faulted(&id, "wasm trap: oom").unwrap();
+    assert_eq!(
+        host.get(&id).unwrap().state,
+        PluginState::Faulted {
+            reason: "wasm trap: oom".into()
+        }
+    );
+
+    // Unchanged plugin MUST remain quarantined across `rediscover()`.
+    host.rediscover().unwrap();
+    assert_eq!(
+        host.get(&id).unwrap().state,
+        PluginState::Faulted {
+            reason: "wasm trap: oom".into()
+        }
+    );
+    assert!(!host.get(&id).unwrap().state.is_runnable());
+    assert!(matches!(
+        host.activate(&id),
+        Err(PluginError::InvalidLifecycleTransition { .. })
+    ));
+    assert!(matches!(
+        host.enable(&id),
+        Err(PluginError::InvalidLifecycleTransition { .. })
+    ));
+
+    // Explicit user reload clears quarantine.
+    host.reload_faulted(&id).unwrap();
+    assert_eq!(host.get(&id).unwrap().state, PluginState::Ready);
+    host.activate(&id).unwrap();
+    assert_eq!(host.get(&id).unwrap().state, PluginState::Active);
+
+    // If the plugin is faulted and then rebuilt on disk (digest changes, same permissions),
+    // `rediscover()` re-evaluates cleanly into `Ready`.
+    host.mark_faulted(&id, "wasm trap: second").unwrap();
+    write_file(
+        &plugin_dir,
+        "wasm/plugin.wasm",
+        b"\0asm\x01\0\0\0rebuilt-v2",
+    );
+    host.rediscover().unwrap();
+    assert_eq!(host.get(&id).unwrap().state, PluginState::Ready);
+}
+
+#[test]
+fn review_f2_discovery_ignores_unrelated_files_and_refuses_overflow_deterministically() {
+    // Part (a): > MAX_DISCOVERY_ENTRIES unrelated regular files do not block discovering valid
+    // plugins (`EINV9`).
+    let scratch_a = Scratch::new();
+    let dir_a = scratch_a.path().join("plugins");
+    fs::create_dir_all(&dir_a).unwrap();
+    for i in 0..(MAX_DISCOVERY_ENTRIES + 50) {
+        fs::write(dir_a.join(format!("notes-{i:04}.txt")), b"ignore").unwrap();
+    }
+    let id_1 = PluginId::parse("example.omnia.keep-one").unwrap();
+    let id_2 = PluginId::parse("example.omnia.keep-two").unwrap();
+    create_bundle_dir(&dir_a.join("keep-one"), id_1.as_str(), "0.1.0", "^0.1");
+    create_bundle_dir(&dir_a.join("keep-two"), id_2.as_str(), "0.1.0", "^0.1");
+
+    let host_a = PluginHost::discover(
+        DiscoveryConfig::default().with_user_plugins_dir(&dir_a),
+        TrustStore::new(),
+    )
+    .unwrap();
+    assert_eq!(host_a.plugin_ids(), vec![id_1, id_2]);
+    assert!(host_a.diagnostics().is_empty());
+
+    // Part (b): > MAX_DISCOVERY_ENTRIES actual plugin candidates refuse the whole directory
+    // deterministically rather than loading an arbitrary unsorted subset (`EINV9`).
+    let scratch_b = Scratch::new();
+    let dir_b = scratch_b.path().join("plugins");
+    fs::create_dir_all(&dir_b).unwrap();
+    create_bundle_dir(
+        &dir_b.join("valid-bundle"),
+        "example.omnia.overflow-victim",
+        "0.1.0",
+        "^0.1",
+    );
+    for i in 0..MAX_DISCOVERY_ENTRIES {
+        fs::write(dir_b.join(format!("cand-{i:04}.oplugin")), b"stub").unwrap();
+    }
+
+    let host_b = PluginHost::discover(
+        DiscoveryConfig::default().with_user_plugins_dir(&dir_b),
+        TrustStore::new(),
+    )
+    .unwrap();
+    assert!(host_b.plugin_ids().is_empty());
+    assert_eq!(host_b.diagnostics().len(), 1);
+    assert_eq!(host_b.diagnostics()[0].scope, PluginScope::UserGlobal);
+    assert!(
+        host_b.diagnostics()[0]
+            .message
+            .contains(&MAX_DISCOVERY_ENTRIES.to_string())
+    );
+}
+
+#[test]
+fn review_f3_trusted_signature_verified_true_is_refused() {
+    let scratch = Scratch::new();
+    let user_dir = scratch.path().join("plugins");
+    let sidecar_dir = user_dir.join("sig-sidecar");
+    let target = current_host_target();
+    let exe_name = if cfg!(windows) {
+        "sig-tool.exe"
+    } else {
+        "sig-tool"
+    };
+    let id = PluginId::parse("example.omnia.sig-check").unwrap();
+    create_sidecar_dir(
+        &sidecar_dir,
+        id.as_str(),
+        "0.1.0",
+        &target,
+        exe_name,
+        (b"BIN", b"LIB"),
+    );
+
+    let mut host = PluginHost::discover(
+        DiscoveryConfig::default().with_user_plugins_dir(&user_dir),
+        TrustStore::new(),
+    )
+    .unwrap();
+    let req = match &host.get(&id).unwrap().state {
+        PluginState::PendingConsent(req) => (**req).clone(),
+        other => panic!("expected PendingConsent, got {other:?}"),
+    };
+
+    // Part (a): Forging `verified: true` in `ConsentApproval` is refused (`EQ4`).
+    let mut forged_approval = ConsentApproval::from_request(&req);
+    forged_approval.signature = Some(TrustedSignature {
+        algorithm: "ed25519".into(),
+        key_id: "publisher-key-2026".into(),
+        value: "not-a-signature".into(),
+        verified: true,
+    });
+    assert!(matches!(
+        host.grant_consent(&id, forged_approval.clone()),
+        Err(PluginError::InvalidField { ref field, .. }) if field == "signature.verified"
+    ));
+
+    let sidecar_src = PluginSource::open_dir(&sidecar_dir).unwrap();
+    let digest = sidecar_src
+        .subtree_digest(&format!("bin/{target}"))
+        .unwrap();
+    let mut direct_store = TrustStore::new();
+    assert!(matches!(
+        direct_store.record_consent(
+            &TrustScope::UserGlobal,
+            sidecar_src.manifest(),
+            forged_approval,
+            Some((target.as_str(), digest)),
+        ),
+        Err(PluginError::InvalidField { ref field, .. }) if field == "signature.verified"
+    ));
+
+    // Part (b): Hand-edited `plugin-trust.ron` with `verified: true` is refused on load (`EQ4`).
+    host.grant_consent(&id, ConsentApproval::from_request(&req))
+        .unwrap();
+    let trust_path = scratch.path().join(TRUST_STORE_FILENAME);
+    host.trust_store().save(&trust_path).unwrap();
+    let valid_ron = fs::read_to_string(&trust_path).unwrap();
+    assert!(valid_ron.contains("verified: false"));
+    let forged_ron = valid_ron.replace("verified: false", "verified: true");
+    assert!(matches!(
+        TrustStore::from_ron_str(&forged_ron),
+        Err(PluginError::TrustStoreCorrupt(_))
+    ));
+    fs::write(&trust_path, &forged_ron).unwrap();
+    assert!(matches!(
+        TrustStore::load(&trust_path),
+        Err(PluginError::TrustStoreCorrupt(_))
+    ));
+
+    // Part (c): Mutating in-memory `verified = true` is also refused on `save()`.
+    let mut tampered_store = host.trust_store().clone();
+    tampered_store
+        .global_plugins
+        .get_mut(&id)
+        .unwrap()
+        .signature
+        .as_mut()
+        .unwrap()
+        .verified = true;
+    assert!(matches!(
+        tampered_store.save(&trust_path),
+        Err(PluginError::TrustStoreCorrupt(_))
+    ));
+}
+
+#[test]
+fn review_p5_dev_dirs_lexical_dotdot_normalization_deduplicates() {
+    let scratch = Scratch::new();
+    let dev_root = scratch.path().join("dev");
+    let plugin_dir = dev_root.join("my-plugin");
+    let sibling_dir = scratch.path().join("sibling");
+    fs::create_dir_all(&sibling_dir).unwrap();
+
+    let id = PluginId::parse("example.omnia.dev-dedup").unwrap();
+    create_bundle_dir(&plugin_dir, id.as_str(), "0.1.0", "^0.1");
+
+    let alias_cur = dev_root.join(".").join("my-plugin");
+    let alias_dotdot = sibling_dir.join("..").join("dev").join("my-plugin");
+
+    // Listing the same plugin via direct path, `./`, `../`, AND its parent container dir must
+    // deduplicate cleanly without triggering a false `DuplicatePluginInScope`.
+    let host = PluginHost::discover(
+        DiscoveryConfig::default().with_dev_dirs(vec![
+            alias_dotdot,
+            plugin_dir,
+            alias_cur,
+            dev_root.clone(),
+        ]),
+        TrustStore::new(),
+    )
+    .unwrap();
+
+    assert_eq!(host.plugin_ids(), vec![id.clone()]);
+    assert_eq!(host.get(&id).unwrap().state, PluginState::Ready);
+    assert!(host.diagnostics().is_empty());
 }

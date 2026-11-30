@@ -618,6 +618,11 @@ impl TrustStore {
             let _ = fs::remove_file(&temp_path);
             return Err(PluginError::Io(err));
         }
+        #[cfg(unix)]
+        {
+            let parent_dir = File::open(parent)?;
+            parent_dir.sync_all()?;
+        }
         Ok(())
     }
 
@@ -1956,6 +1961,12 @@ fn validate_trusted_signature(sig: &TrustedSignature) -> Result<(), PluginError>
         return Err(PluginError::InvalidField {
             field: "signature.value".into(),
             reason: "invalid signature value".into(),
+        });
+    }
+    if sig.verified {
+        return Err(PluginError::InvalidField {
+            field: "signature.verified".into(),
+            reason: "signature.verified cannot be true before cryptographic Ed25519 verification is implemented (EQ4)".into(),
         });
     }
     Ok(())
