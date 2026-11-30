@@ -487,8 +487,10 @@ Read results as built at A1.4 (`src/read.rs`, 2026-11-22):
 Planner query results as built at A2.1 (`src/plan_tools.rs`, 2026-11-30):
 
 - `route {doc_id, from, to, first_leg?}` calls `omnia_doc::route::route` (`WD4`, `WINV10`;
-  `first_leg` is `"horizontal"` or `"vertical"`, defaulting to `"horizontal"`). It returns
-  `{"status": "routed", "wires": [{"a": [..], "b": [..]}, ...]}` (empty when `from == to`) or
+  `first_leg` is `"horizontal"` or `"vertical"`, defaulting to `"horizontal"`). `from` and `to`
+  accept any `Point` (out-of-sheet or off-lattice endpoints return `{"status": "blocked",
+  "blocker": {"kind": "sheet"}}`, matching direct calls; `from == to` returns `wires: []`).
+  Otherwise it returns `{"status": "routed", "wires": [{"a": [..], "b": [..]}, ...]}` or
   `{"status": "blocked", "blocker": <Blocker>}`.
 - `snap {doc_id, at, radius, grid?}` calls `omnia_doc::snap` (`WD5`; `at` inside K1, `radius >= 0`,
   `grid >= 1` defaulting to `GRID_NM`). It returns a `kind`-tagged target: `pin {part, pin, at}`,
