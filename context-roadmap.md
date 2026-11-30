@@ -130,13 +130,16 @@ HC2 + (A3.1 or A4.1) -> C5.1          HC2 + measured split tails (CQ7) -> C5.2
 
 ## Milestone C1: the engine
 
-### C1.1 Net delta in `Change` · todo
+### C1.1 Net delta in `Change` · done
 - Lane: doc · Depends: C0.2; parts P2.1, P2.2 and P2.3; C1.9 (which edits `doc.rs` first);
   CQ10 (XD7) · Read: D2, INV10,
   CD2, CINV12, section 6.1 (XD7); parts-plan.md PD8 (change visibility); T2.8 measurements
 - Owns: `Change` and `ChangeAcc` in `crates/omnia-doc/src/command.rs`; the `Change` that
   `undo` and `redo` build in `crates/omnia-doc/src/undo.rs`; delta recording in
-  `crates/omnia-doc/src/connectivity.rs`; `crates/omnia-doc/tests/net_delta.rs`.
+  `crates/omnia-doc/src/connectivity.rs` and its public re-exports in
+  `crates/omnia-doc/src/lib.rs`; `crates/omnia-doc/tests/net_delta.rs`;
+  `context-plan.md` section 12 and 15, `canvas-plan.md` section 9, `docs/measurements/C1.1.md`
+  and `docs/measurements/C1.1/`.
   Mechanical update only: the `Change` literal in
   `crates/omnia-agent/src/schema/tests.rs` (`section_9_3_example_shapes`).
 - Do: add the transaction-level `net_delta` (`retired`, `created`, `mapping`, `moved` for pins,
@@ -590,3 +593,34 @@ reversed-insertion regressions (`Doc::from_items` unmodelled pin/origin cases pl
 and `EmbeddedPartDef` cases) in `crates/omnia-circuit/tests/bindings.rs`; expanded `C1.9`'s
 **Owns** line to list the `omnia-circuit/src/lib.rs` re-export, `graph.rs`, `keys.rs`,
 `omnia-doc/src/lib.rs`, and `context-plan.md` hunks explicitly. Nothing measured; rule-1 scan clean.
+
+2026-11-29 C1.1 done — added transaction-level `NetDelta` (`retired`, `created`, `mapping`,
+`moved`, `labels`, `renumbered`, with `NetMember`, `MovedMember`, `NetMapping`, `NetRenumber`,
+and `NetDelta::is_empty`, re-exported from `omnia-doc`) and surviving-item edit lists
+(`edited_parts`, `modified_wires`, `modified_labels` beside P2.2's `modified`, keeping PD8's
+meaning unchanged) to `Change` and `ChangeAcc` in `crates/omnia-doc/src/command.rs`, `undo.rs`,
+and `connectivity.rs` (CD2, CINV12, XD7). `Connectivity` maintains `Comp::pin_count`,
+`Comp::label_total`, and `Net::member_count` (verified in `assert_invariants`), plus a
+generation-stamped `DeltaRecorder` (whose `Clone` returns empty so `Doc::fork` copies zero
+scratch state) using O(1) member-count conservation to classify unchanged, renumbered, staying,
+retired, and created nets without scanning untouched members. `ChangeAcc` snapshots touched
+pre-existing items lazily (cloning `Params` only when mutated/removed, spilling to hash indexes
+at >= 16 items) so batches, `Transform` undo/redo, `ReplaceWires`, `SetParam`, `UpdatePartDef`,
+and self-cancelling edits report exact surviving changes. Updated `crates/omnia-agent/src/schema/tests.rs`
+(`section_9_3_example_shapes`, JSON assertion unchanged), fixed the types in `context-plan.md`
+§12 (and §15 status) and `canvas-plan.md` §9 (`nets_changed` keeps D2 meaning with
+`!net_delta.is_empty() => nets_changed`), and added `crates/omnia-doc/tests/net_delta.rs`
+proving CINV12 over a T5.1-style random generator (apply, undo, redo, batches, `SetParam`,
+`UpdatePartDef`, `Transform`, `DragSegment`, `Paste`, `Delete { with_wires }`) plus targeted
+unit tests. Note for C1.3: a refused `Batch` that rolls back mid-transaction can renumber a
+`NetId` via `free_nets` while keeping `revision` unchanged (partition stays isomorphic under
+INV10). Paired (delta off `cb27408` vs delta on) command-boundary run on Windows development
+machine (`x86_64`, 16C/24T, Windows 11 Home 26200, AC, Silent scheme; non-certifying, 10
+interleaved rotating reps × 1,000 obs/case, recorded in `docs/measurements/C1.1.md`):
+`doc_10k_wire_add` p50 +0.0003 ms (p99 0.0035 -> 0.0039 ms), `doc_10k_wire_delete` p50
++0.0004 ms (p99 0.0009 -> 0.0016 ms), `doc_10k_move_100` p50 +0.0483 ms (p99 5.5534 ->
+4.6178 ms), `doc_10k_move_100_connected` p50 +0.1119 ms (p99 8.7328 -> 7.6790 ms),
+`doc_chain_20k_add` p50 +0.1144 ms (p99 0.1630 -> 0.3695 ms), `doc_chain_20k_delete` p50
++0.0432 ms (p99 0.5338 -> 0.5124 ms), `doc_label_bridge_add` p50 +0.1946 ms (p99 0.0561 ->
+0.3488 ms), `doc_label_bridge_delete` p50 +0.1947 ms (p99 0.2343 -> 0.5454 ms). Orion reference
+re-run requested at HC2. Rule-1 scan clean.
