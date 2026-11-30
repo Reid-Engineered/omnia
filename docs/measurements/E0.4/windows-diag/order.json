@@ -1,0 +1,399 @@
+[
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 1,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 1,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 2,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 2,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 3,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 3,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 4,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 4,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 5,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 5,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 6,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 6,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 7,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 7,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 8,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 8,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 9,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 9,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 10,
+    "mode": "stream",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "framed",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 10,
+    "mode": "baseline",
+    "atlas_mode": "recreate",
+    "frames": 600,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "soak",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 1,
+    "mode": "soak",
+    "atlas_mode": "recreate",
+    "hz": 60,
+    "seconds": 60.0,
+    "warmup": 60,
+    "surface": [
+      1280,
+      800
+    ]
+  },
+  {
+    "kind": "idle",
+    "scale_tag": "windows",
+    "scale": null,
+    "size": [
+      1536,
+      864
+    ],
+    "repetition": 1,
+    "mode": "idle",
+    "atlas_mode": "recreate",
+    "seconds": 10.0,
+    "settle_ms": 1000,
+    "surface": [
+      1280,
+      800
+    ]
+  }
+]

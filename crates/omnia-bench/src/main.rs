@@ -28,6 +28,8 @@ usage: bench <command> [options]
   spike   chrome [--seconds 60] [--png FILE]
   spike   shell-cache [--hover-frames 300] [--pan-frames 600] [--warmup 60] [--size 1440x900] [--json FILE]
   spike   sim-scope [--hz 30|60] [--frames 600] [--warmup 600] [--size 1536x864] [--json FILE]
+  spike   plugin-surface [--mode stream|soak|idle|baseline] [--atlas-mode keeper|recreate]
+          [--frames 600] [--warmup 60] [--seconds 60|10] [--surface 1280x800] [--size 1536x864] [--json FILE]
 
 Sheets: empty, t01, placeholder, 100, 1k, 10k, embedded-10k, dense, text.
 Headless runs report deterministic costs for real sheets (requires --features headless).
@@ -391,10 +393,12 @@ fn write_json(path: &str, value: &Value) -> Result<(), Failure> {
 
 fn cmd_spike(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let args: Vec<String> = args.collect();
-    if args
-        .first()
-        .is_some_and(|scene| matches!(scene.as_str(), "s7" | "chrome" | "shell-cache"))
-    {
+    if args.first().is_some_and(|scene| {
+        matches!(
+            scene.as_str(),
+            "s7" | "chrome" | "shell-cache" | "plugin-surface"
+        )
+    }) {
         return omnia_bench::spike::run(args).map_err(|e| match e {
             SpikeError::Usage(message) => Failure::Usage(message),
             SpikeError::Run(message) => Failure::Run(message),
