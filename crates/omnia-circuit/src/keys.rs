@@ -147,7 +147,9 @@ fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
 ///
 /// Order: designator (natural), pin number (natural), pin world position `(x, y)`, part symbol
 /// (numeric id), part value (byte order), part orientation (encoded `Orient` raw order), part
-/// world body bounds (`min.x, min.y, max.x, max.y`), part id, stored pin index.
+/// world body bounds (`min.x, min.y, max.x, max.y`), part full stored world pin positions in
+/// stored pin index order (lexicographical by `(x, y)`), part world origin `(x, y)`, part id,
+/// stored pin index.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PinSortKey<'a> {
     pub(crate) designator: &'a str,
@@ -157,6 +159,8 @@ pub(crate) struct PinSortKey<'a> {
     pub(crate) value: &'a str,
     pub(crate) orient: Orient,
     pub(crate) bounds: Rect,
+    pub(crate) part_pins: &'a [Pt],
+    pub(crate) part_at: Pt,
     pub(crate) part: PartId,
     pub(crate) pin_index: u32,
 }
@@ -183,6 +187,13 @@ impl PinSortKey<'_> {
                         other.bounds.max.y,
                     ))
             })
+            .then_with(|| {
+                self.part_pins
+                    .iter()
+                    .map(|p| (p.x, p.y))
+                    .cmp(other.part_pins.iter().map(|p| (p.x, p.y)))
+            })
+            .then_with(|| (self.part_at.x, self.part_at.y).cmp(&(other.part_at.x, other.part_at.y)))
             .then_with(|| self.part.0.cmp(&other.part.0))
             .then_with(|| self.pin_index.cmp(&other.pin_index))
     }

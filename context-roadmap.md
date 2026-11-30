@@ -170,8 +170,12 @@ journal and the views, so that sim S1.2 can start.
   XD7) · Read: section 6.1 (XD4, XD5), CK1, CK3, CK4, CD13, CD18, CINV5, CINV14, section 12
   (`Bindings`, `DocLineage`); sim-plan.md SD7, SK10, SQ3
 - Owns: `crates/omnia-circuit/src/bindings.rs`; `crates/omnia-circuit/tests/bindings.rs`; the
-  `DocLineage` type, its field and `Doc::lineage()` in `crates/omnia-doc/src/doc.rs`, with its
-  unit test there
+  `DocLineage` type, its field, `Doc::lineage()` and re-export in `crates/omnia-doc/src/doc.rs`
+  and `crates/omnia-doc/src/lib.rs`, with its unit test there; the `Circuit::lineage` field/getter,
+  `omnia_symbols::SymbolClass` wiring and `PinSortKey` pin-geometry/origin population in
+  `crates/omnia-circuit/src/graph.rs`; the `PinSortKey::cmp_cd18` full pin-geometry and part-origin
+  tie-breakers in `crates/omnia-circuit/src/keys.rs`; CD18 and section 12 signature updates in
+  `context-plan.md`
 - Do: add the lineage token (CD18). Add the read-only `Circuit::bindings(&doc)`: refuse when
   the circuit's (lineage, revision) differs from the document's; per net its CK1 key, its
   current `NetId`, member pins as (part, stored pin index), labels and declared ground evidence
@@ -572,3 +576,14 @@ with negative control, `doc.rs` lineage unit test, four `compile_fail,E0277` doc
 `CircuitKey` has no conversion to or from `NetId`, and CINV1 dependency check. Sim S1.2 can now
 consume `Circuit::bindings` and `Doc::lineage`; C1.1 is unblocked on `doc.rs` (XD7). Nothing
 measured; rule-1 scan clean.
+
+2026-11-29 C1.9 review fixes — addressed both pass-1 independent review findings on `f3de32c7`:
+extended CD18 (`context-plan.md`) and `PinSortKey::cmp_cd18` (`crates/omnia-circuit/src/keys.rs`,
+populated in `crates/omnia-circuit/src/graph.rs`) to compare each part's full stored world pin
+geometry (in stored pin index order, lexicographical by `(x, y)`) and part world origin `(x, y)`
+after body bounds and before `PartId`, preventing reversed insertion of unmodelled parts with
+coincident pin 0 and distinct secondary pins from flipping CK1 anchors or member order; updated
+the independent CD18 oracle and added reversed-insertion `Doc::from_items` regression tests in
+`crates/omnia-circuit/tests/bindings.rs`; expanded `C1.9`'s **Owns** line to list the `graph.rs`,
+`keys.rs`, `omnia-doc/src/lib.rs`, and `context-plan.md` hunks explicitly. Nothing measured;
+rule-1 scan clean.
