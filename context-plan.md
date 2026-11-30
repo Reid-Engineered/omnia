@@ -986,12 +986,24 @@ impl Doc { pub fn lineage(&self) -> DocLineage; }
 
 // ---- omnia-doc (C1.1) ----
 pub struct Change { /* existing fields */
-    pub modified: Vec<PartId>,          // parts P2.2: parts whose def or params changed (PD8)
-    pub edited_parts: Vec<PartId>,      // C1.1: designator, value, position, orientation
-    pub modified_wires: Vec<WireId>,    // C1.1
-    pub modified_labels: Vec<LabelId>,  // C1.1
-    pub net_delta: NetDelta }           // C1.1
-pub struct NetDelta { /* retired, created, mapping, moved, labels: types fixed by C1.1 (CD2) */ }
+    pub modified: Vec<PartId>,          // parts P2.2: surviving parts whose def or params changed (PD8)
+    pub edited_parts: Vec<PartId>,      // C1.1: surviving parts whose designator, value, position or orientation changed
+    pub modified_wires: Vec<WireId>,    // C1.1: surviving wires whose endpoints changed
+    pub modified_labels: Vec<LabelId>,  // C1.1: surviving labels whose position or text changed
+    pub nets_changed: bool,             // D2/CD2: `!net_delta.is_empty() => nets_changed`
+    pub net_delta: NetDelta }           // C1.1 (CD2, CINV12)
+pub enum NetMember { Pin { part: PartId, pin: u32 }, Wire(WireId), Label(LabelId) }
+pub struct MovedMember { pub member: NetMember, pub from: NetId, pub to: NetId }
+pub struct NetMapping { pub net: NetId, pub from: SmallVec<[NetId; 2]> }
+pub struct NetRenumber { pub from: NetId, pub to: NetId }
+pub struct NetDelta {
+    pub retired: Vec<NetId>,            // pre-command logical NetIds that no longer exist
+    pub created: Vec<NetId>,            // post-command logical NetIds that did not exist before
+    pub mapping: Vec<NetMapping>,       // changed post-command nets with >= 1 surviving pre-command source
+    pub moved: Vec<MovedMember>,        // surviving members whose logical net changed (excludes renumbered)
+    pub labels: Vec<LabelId>,           // surviving labels whose text changed
+    pub renumbered: Vec<NetRenumber> }  // unchanged-membership nets whose NetId changed
+impl NetDelta { pub fn is_empty(&self) -> bool; }
 ```
 
 ## 13. Dependencies and risks
@@ -1050,7 +1062,7 @@ Applied by C0.2 after HC1 (2026-11-23), for the decisions HC1 keeps; the Status 
 | mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2 |
 | mcp-plan.md 13 | The safe loop orients with `omnia_context` and verifies with the `circuit` delta | Applied by C0.2 |
 | canvas-plan.md section 10 | Use column: `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram` in `omnia-circuit` | Applied by C0.2 |
-| canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Moved to C1.1, which fixes the shape |
+| canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Applied by C1.1 (`nets_changed` keeps its D2 meaning with `!net_delta.is_empty() ⇒ nets_changed`) |
 | parts-plan.md | Section 13: CQ2 raised as a parts question if the owner wants it. Its XD7 order line `P2.3 -> context C1.1` gains C1.9's lineage token before C1.1 (CD18) | XD7 line already in parts-roadmap.md (PR #85); CQ2 not raised (default kept) |
 
 Recorded for the other plans' own tasks (XD1–XD9 say each plan records its own amendments;
