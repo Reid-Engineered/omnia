@@ -1,0 +1,13 @@
+# Helper tool to assemble `spike/guest/spike-plugin.wat` into `spike/guest/spike-plugin.wasm`.
+# Kept separate from `spike/Cargo.toml` so the `spike` package's `Cargo.lock` and `cargo deny`
+# audit reflect strictly minimal `wasmtime` with zero extra runtime/dev dependencies.
+[package]
+name = "omnia-e03-encode-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wat = "1"

@@ -1,0 +1,1758 @@
+{
+  "generated_at": "2026-11-30T01:06:27.981680+00:00",
+  "cargo_deny_version": "cargo-deny 0.20.2",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "advisory_db": {
+    "repo_dir_name": "advisory-db-3157b0e258782691",
+    "commit": "05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc",
+    "commit_date": "2026-11-29T23:07:58+01:00"
+  },
+  "advisory_db_verified_unchanged": true,
+  "profiles": {
+    "spike": {
+      "manifest": "docs/measurements/E0.3/spike/Cargo.toml",
+      "external_crate_count": 119,
+      "license_expression_counts": {
+        "(Apache-2.0 OR MIT) AND BSD-3-Clause": 1,
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 1,
+        "Apache-2.0 / MIT": 1,
+        "Apache-2.0 OR MIT": 7,
+        "Apache-2.0 WITH LLVM-exception": 29,
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": 8,
+        "BSD-2-Clause OR MIT OR Apache-2.0": 1,
+        "MIT": 4,
+        "MIT OR Apache-2.0": 59,
+        "MIT/Apache-2.0": 4,
+        "Unlicense OR MIT": 3,
+        "Zlib": 1
+      },
+      "license_expression_crates": {
+        "(Apache-2.0 OR MIT) AND BSD-3-Clause": [
+          "encoding_rs 0.8.44"
+        ],
+        "(MIT OR Apache-2.0) AND Unicode-3.0": [
+          "unicode-ident 1.0.27"
+        ],
+        "Apache-2.0 / MIT": [
+          "fnv 1.0.7"
+        ],
+        "Apache-2.0 OR MIT": [
+          "addr2line 0.26.1",
+          "equivalent 1.0.3",
+          "indexmap 2.14.2",
+          "multiversion_no_op 1.0.0",
+          "object 0.40.0",
+          "pin-project-lite 0.2.18",
+          "rustc-hash 2.1.3"
+        ],
+        "Apache-2.0 WITH LLVM-exception": [
+          "cranelift-assembler-x64 0.138.0",
+          "cranelift-assembler-x64-meta 0.138.0",
+          "cranelift-bforest 0.138.0",
+          "cranelift-bitset 0.138.0",
+          "cranelift-codegen 0.138.0",
+          "cranelift-codegen-meta 0.138.0",
+          "cranelift-codegen-shared 0.138.0",
+          "cranelift-control 0.138.0",
+          "cranelift-entity 0.138.0",
+          "cranelift-frontend 0.138.0",
+          "cranelift-isle 0.138.0",
+          "cranelift-native 0.138.0",
+          "cranelift-srcgen 0.138.0",
+          "pulley-interpreter 51.0.0",
+          "pulley-macros 51.0.0",
+          "regalloc2 0.15.3",
+          "target-lexicon 0.13.6",
+          "wasmtime 51.0.0",
+          "wasmtime-environ 51.0.0",
+          "wasmtime-internal-component-macro 51.0.0",
+          "wasmtime-internal-component-util 51.0.0",
+          "wasmtime-internal-core 51.0.0",
+          "wasmtime-internal-cranelift 51.0.0",
+          "wasmtime-internal-fiber 51.0.0",
+          "wasmtime-internal-jit-debug 51.0.0",
+          "wasmtime-internal-jit-icache-coherence 51.0.0",
+          "wasmtime-internal-unwinder 51.0.0",
+          "wasmtime-internal-versioned-export-macros 51.0.0",
+          "wasmtime-internal-wit-bindgen 51.0.0"
+        ],
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": [
+          "linux-raw-sys 0.12.1",
+          "rustix 1.1.6",
+          "wasm-encoder 0.263.0",
+          "wasm-metadata 0.263.0",
+          "wasmparser 0.263.0",
+          "wasmprinter 0.263.0",
+          "wit-component 0.263.0",
+          "wit-parser 0.263.0"
+        ],
+        "BSD-2-Clause OR MIT OR Apache-2.0": [
+          "mach2 0.6.0"
+        ],
+        "MIT": [
+          "generic-array 0.14.7",
+          "libm 0.2.16",
+          "slab 0.4.12",
+          "zmij 1.0.23"
+        ],
+        "MIT OR Apache-2.0": [
+          "allocator-api2 0.2.22",
+          "anyhow 1.0.105",
+          "arbitrary 1.5.0",
+          "async-trait 0.1.92",
+          "bitflags 2.13.2",
+          "block-buffer 0.10.4",
+          "bumpalo 3.20.4",
+          "cc 1.12.0",
+          "cfg-if 1.0.5",
+          "cobs 0.3.0",
+          "cpp_demangle 0.5.1",
+          "cpufeatures 0.2.17",
+          "crc32fast 1.5.6",
+          "crypto-common 0.1.7",
+          "digest 0.10.7",
+          "either 1.19.0",
+          "embedded-io 0.4.0",
+          "embedded-io 0.6.1",
+          "errno 0.3.15",
+          "find-msvc-tools 0.1.16",
+          "futures 0.3.34",
+          "futures-channel 0.3.34",
+          "futures-core 0.3.34",
+          "futures-io 0.3.34",
+          "futures-sink 0.3.34",
+          "futures-task 0.3.34",
+          "futures-util 0.3.34",
+          "gimli 0.33.0",
+          "hashbrown 0.16.1",
+          "hashbrown 0.17.2",
+          "heck 0.5.0",
+          "itertools 0.14.0",
+          "itoa 1.0.19",
+          "leb128fmt 0.1.0",
+          "libc 0.2.191",
+          "log 0.4.35",
+          "memfd 0.6.6",
+          "once_cell 1.21.4",
+          "postcard 1.2.0",
+          "proc-macro2 1.0.107",
+          "quote 1.0.47",
+          "rustversion 1.0.23",
+          "scopeguard 1.2.0",
+          "semver 1.0.28",
+          "serde 1.0.229",
+          "serde_core 1.0.229",
+          "serde_derive 1.0.229",
+          "serde_json 1.0.154",
+          "sha2 0.10.9",
+          "shlex 2.0.1",
+          "simdutf8 0.1.5",
+          "smallvec 1.16.6",
+          "stable_deref_trait 1.2.1",
+          "syn 3.0.10",
+          "thiserror 2.0.21",
+          "thiserror-impl 2.0.21",
+          "typenum 1.20.1",
+          "windows-link 0.2.1",
+          "windows-sys 0.61.2"
+        ],
+        "MIT/Apache-2.0": [
+          "core_detect 1.0.0",
+          "id-arena 2.3.0",
+          "rustc-demangle 0.1.28",
+          "version_check 0.9.5"
+        ],
+        "Unlicense OR MIT": [
+          "memchr 2.8.3",
+          "termcolor 1.4.1",
+          "winapi-util 0.1.11"
+        ],
+        "Zlib": [
+          "foldhash 0.2.0"
+        ]
+      },
+      "targets": {
+        "x86_64-pc-windows-msvc": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/spike/Cargo.toml --config deny.toml --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 4,
+            "raw_ndjson": "raw/spike__x86_64-pc-windows-msvc__current.ndjson",
+            "error_count": 27,
+            "errors_by_code": {
+              "rejected": 27
+            },
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 1,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 1
+              },
+              "licenses": {
+                "errors": 27,
+                "helps": 70,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": [
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bforest",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bitset",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-shared",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-control",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-entity",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-frontend",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-isle",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-native",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-srcgen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-interpreter",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "regalloc2",
+                "version": "0.15.3"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "target-lexicon",
+                "version": "0.13.6"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-environ",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-macro",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-util",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-core",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-cranelift",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-jit-icache-coherence",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-unwinder",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-versioned-export-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-wit-bindgen",
+                "version": "51.0.0"
+              }
+            ]
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/spike/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/spike__x86_64-pc-windows-msvc__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 1,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 1
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 97,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        },
+        "x86_64-unknown-linux-gnu": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/spike/Cargo.toml --config deny.toml --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 4,
+            "raw_ndjson": "raw/spike__x86_64-unknown-linux-gnu__current.ndjson",
+            "error_count": 27,
+            "errors_by_code": {
+              "rejected": 27
+            },
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 1,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 1
+              },
+              "licenses": {
+                "errors": 27,
+                "helps": 70,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": [
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bforest",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bitset",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-shared",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-control",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-entity",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-frontend",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-isle",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-native",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-srcgen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-interpreter",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "regalloc2",
+                "version": "0.15.3"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "target-lexicon",
+                "version": "0.13.6"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-environ",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-macro",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-util",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-core",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-cranelift",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-jit-icache-coherence",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-unwinder",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-versioned-export-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-wit-bindgen",
+                "version": "51.0.0"
+              }
+            ]
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/spike/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/spike__x86_64-unknown-linux-gnu__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 1,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 1
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 97,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        }
+      }
+    },
+    "audit-wasi": {
+      "manifest": "docs/measurements/E0.3/audit-wasi/Cargo.toml",
+      "external_crate_count": 164,
+      "license_expression_counts": {
+        "(Apache-2.0 OR MIT) AND BSD-3-Clause": 1,
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 1,
+        "Apache-2.0 / MIT": 1,
+        "Apache-2.0 OR MIT": 10,
+        "Apache-2.0 WITH LLVM-exception": 31,
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": 10,
+        "BSD-2-Clause OR MIT OR Apache-2.0": 1,
+        "MIT": 11,
+        "MIT OR Apache-2.0": 71,
+        "MIT OR Apache-2.0 OR LGPL-2.1-or-later": 1,
+        "MIT/Apache-2.0": 4,
+        "Unicode-3.0": 18,
+        "Unlicense OR MIT": 3,
+        "Zlib": 1
+      },
+      "license_expression_crates": {
+        "(Apache-2.0 OR MIT) AND BSD-3-Clause": [
+          "encoding_rs 0.8.44"
+        ],
+        "(MIT OR Apache-2.0) AND Unicode-3.0": [
+          "unicode-ident 1.0.27"
+        ],
+        "Apache-2.0 / MIT": [
+          "fnv 1.0.7"
+        ],
+        "Apache-2.0 OR MIT": [
+          "addr2line 0.26.1",
+          "equivalent 1.0.3",
+          "idna_adapter 1.2.2",
+          "indexmap 2.14.2",
+          "multiversion_no_op 1.0.0",
+          "object 0.40.0",
+          "pin-project-lite 0.2.18",
+          "rustc-hash 2.1.3",
+          "utf8_iter 1.1.0",
+          "utf_types 1.0.0"
+        ],
+        "Apache-2.0 WITH LLVM-exception": [
+          "cranelift-assembler-x64 0.138.0",
+          "cranelift-assembler-x64-meta 0.138.0",
+          "cranelift-bforest 0.138.0",
+          "cranelift-bitset 0.138.0",
+          "cranelift-codegen 0.138.0",
+          "cranelift-codegen-meta 0.138.0",
+          "cranelift-codegen-shared 0.138.0",
+          "cranelift-control 0.138.0",
+          "cranelift-entity 0.138.0",
+          "cranelift-frontend 0.138.0",
+          "cranelift-isle 0.138.0",
+          "cranelift-native 0.138.0",
+          "cranelift-srcgen 0.138.0",
+          "pulley-interpreter 51.0.0",
+          "pulley-macros 51.0.0",
+          "regalloc2 0.15.3",
+          "target-lexicon 0.13.6",
+          "wasmtime 51.0.0",
+          "wasmtime-environ 51.0.0",
+          "wasmtime-internal-component-macro 51.0.0",
+          "wasmtime-internal-component-util 51.0.0",
+          "wasmtime-internal-core 51.0.0",
+          "wasmtime-internal-cranelift 51.0.0",
+          "wasmtime-internal-fiber 51.0.0",
+          "wasmtime-internal-jit-debug 51.0.0",
+          "wasmtime-internal-jit-icache-coherence 51.0.0",
+          "wasmtime-internal-unwinder 51.0.0",
+          "wasmtime-internal-versioned-export-macros 51.0.0",
+          "wasmtime-internal-wit-bindgen 51.0.0",
+          "wasmtime-wasi 51.0.0",
+          "wasmtime-wasi-io 51.0.0"
+        ],
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": [
+          "linux-raw-sys 0.12.1",
+          "rustix 1.1.6",
+          "rustix-linux-procfs 0.1.1",
+          "wasi 0.11.1+wasi-snapshot-preview1",
+          "wasm-encoder 0.263.0",
+          "wasm-metadata 0.263.0",
+          "wasmparser 0.263.0",
+          "wasmprinter 0.263.0",
+          "wit-component 0.263.0",
+          "wit-parser 0.263.0"
+        ],
+        "BSD-2-Clause OR MIT OR Apache-2.0": [
+          "mach2 0.6.0"
+        ],
+        "MIT": [
+          "bytes 1.12.2",
+          "generic-array 0.14.7",
+          "libm 0.2.16",
+          "mio 1.2.5",
+          "slab 0.4.12",
+          "synstructure 0.14.0",
+          "tokio 1.54.1",
+          "tracing 0.1.44",
+          "tracing-attributes 0.1.31",
+          "tracing-core 0.1.36",
+          "zmij 1.0.23"
+        ],
+        "MIT OR Apache-2.0": [
+          "allocator-api2 0.2.22",
+          "anyhow 1.0.105",
+          "arbitrary 1.5.0",
+          "async-trait 0.1.92",
+          "bitflags 2.13.2",
+          "block-buffer 0.10.4",
+          "bumpalo 3.20.4",
+          "cc 1.12.0",
+          "cfg-if 1.0.5",
+          "chacha20 0.10.2",
+          "cobs 0.3.0",
+          "cpp_demangle 0.5.1",
+          "cpufeatures 0.2.17",
+          "cpufeatures 0.3.1",
+          "crc32fast 1.5.6",
+          "crypto-common 0.1.7",
+          "digest 0.10.7",
+          "displaydoc 0.2.7",
+          "either 1.19.0",
+          "embedded-io 0.4.0",
+          "embedded-io 0.6.1",
+          "errno 0.3.15",
+          "find-msvc-tools 0.1.16",
+          "form_urlencoded 1.2.3",
+          "futures 0.3.34",
+          "futures-channel 0.3.34",
+          "futures-core 0.3.34",
+          "futures-io 0.3.34",
+          "futures-sink 0.3.34",
+          "futures-task 0.3.34",
+          "futures-util 0.3.34",
+          "getrandom 0.4.3",
+          "gimli 0.33.0",
+          "hashbrown 0.16.1",
+          "hashbrown 0.17.2",
+          "heck 0.5.0",
+          "idna 1.1.0",
+          "itertools 0.14.0",
+          "itoa 1.0.19",
+          "leb128fmt 0.1.0",
+          "libc 0.2.191",
+          "log 0.4.35",
+          "memfd 0.6.6",
+          "once_cell 1.21.4",
+          "percent-encoding 2.3.2",
+          "postcard 1.2.0",
+          "proc-macro2 1.0.107",
+          "quote 1.0.47",
+          "rand 0.10.4",
+          "rand_core 0.10.1",
+          "rustversion 1.0.23",
+          "scopeguard 1.2.0",
+          "semver 1.0.28",
+          "serde 1.0.229",
+          "serde_core 1.0.229",
+          "serde_derive 1.0.229",
+          "serde_json 1.0.154",
+          "sha2 0.10.9",
+          "shlex 2.0.1",
+          "simdutf8 0.1.5",
+          "smallvec 1.16.6",
+          "socket2 0.6.5",
+          "stable_deref_trait 1.2.1",
+          "syn 2.0.119",
+          "syn 3.0.10",
+          "thiserror 2.0.21",
+          "thiserror-impl 2.0.21",
+          "typenum 1.20.1",
+          "url 2.5.9",
+          "windows-link 0.2.1",
+          "windows-sys 0.61.2"
+        ],
+        "MIT OR Apache-2.0 OR LGPL-2.1-or-later": [
+          "r-efi 6.0.0"
+        ],
+        "MIT/Apache-2.0": [
+          "core_detect 1.0.0",
+          "id-arena 2.3.0",
+          "rustc-demangle 0.1.28",
+          "version_check 0.9.5"
+        ],
+        "Unicode-3.0": [
+          "icu_collections 2.4.0",
+          "icu_locale_core 2.4.0",
+          "icu_normalizer 2.4.0",
+          "icu_normalizer_data 2.4.0",
+          "icu_properties 2.4.0",
+          "icu_properties_data 2.4.0",
+          "icu_provider 2.4.0",
+          "litemap 0.8.3",
+          "potential_utf 0.1.6",
+          "tinystr 0.8.5",
+          "writeable 0.6.4",
+          "yoke 0.8.4",
+          "yoke-derive 0.8.4",
+          "zerofrom 0.1.8",
+          "zerofrom-derive 0.1.8",
+          "zerotrie 0.2.5",
+          "zerovec 0.11.9",
+          "zerovec-derive 0.11.7"
+        ],
+        "Unlicense OR MIT": [
+          "memchr 2.8.3",
+          "termcolor 1.4.1",
+          "winapi-util 0.1.11"
+        ],
+        "Zlib": [
+          "foldhash 0.2.0"
+        ]
+      },
+      "targets": {
+        "x86_64-pc-windows-msvc": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-wasi/Cargo.toml --config deny.toml --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 4,
+            "raw_ndjson": "raw/audit-wasi__x86_64-pc-windows-msvc__current.ndjson",
+            "error_count": 30,
+            "errors_by_code": {
+              "rejected": 30
+            },
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 3,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 3
+              },
+              "licenses": {
+                "errors": 30,
+                "helps": 121,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": [
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bforest",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bitset",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-shared",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-control",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-entity",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-frontend",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-isle",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-native",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-srcgen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-interpreter",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "regalloc2",
+                "version": "0.15.3"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "target-lexicon",
+                "version": "0.13.6"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-environ",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-macro",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-util",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-core",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-cranelift",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-fiber",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-jit-icache-coherence",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-unwinder",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-versioned-export-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-wit-bindgen",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-wasi",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-wasi-io",
+                "version": "51.0.0"
+              }
+            ]
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-wasi/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-wasi__x86_64-pc-windows-msvc__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 3,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 3
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 151,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        },
+        "x86_64-unknown-linux-gnu": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-wasi/Cargo.toml --config deny.toml --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 4,
+            "raw_ndjson": "raw/audit-wasi__x86_64-unknown-linux-gnu__current.ndjson",
+            "error_count": 30,
+            "errors_by_code": {
+              "rejected": 30
+            },
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 3,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 3
+              },
+              "licenses": {
+                "errors": 30,
+                "helps": 120,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": [
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-assembler-x64-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bforest",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-bitset",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-meta",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-codegen-shared",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-control",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-entity",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-frontend",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-isle",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-native",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "cranelift-srcgen",
+                "version": "0.138.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-interpreter",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "pulley-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "regalloc2",
+                "version": "0.15.3"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "target-lexicon",
+                "version": "0.13.6"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-environ",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-macro",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-component-util",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-core",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-cranelift",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-fiber",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-jit-icache-coherence",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-unwinder",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-versioned-export-macros",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-internal-wit-bindgen",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-wasi",
+                "version": "51.0.0"
+              },
+              {
+                "code": "rejected",
+                "message": "failed to satisfy license requirements",
+                "advisory": null,
+                "crate": "wasmtime-wasi-io",
+                "version": "51.0.0"
+              }
+            ]
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-wasi/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-wasi__x86_64-unknown-linux-gnu__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "duplicate": 3,
+              "license-not-encountered": 3,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 3
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 150,
+                "notes": 1,
+                "warnings": 3
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        }
+      }
+    },
+    "audit-sdk": {
+      "manifest": "docs/measurements/E0.3/audit-sdk/Cargo.toml",
+      "external_crate_count": 32,
+      "license_expression_counts": {
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 1,
+        "Apache-2.0 OR MIT": 2,
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": 9,
+        "MIT": 1,
+        "MIT OR Apache-2.0": 16,
+        "MIT/Apache-2.0": 1,
+        "Unlicense OR MIT": 1,
+        "Zlib": 1
+      },
+      "license_expression_crates": {
+        "(MIT OR Apache-2.0) AND Unicode-3.0": [
+          "unicode-ident 1.0.27"
+        ],
+        "Apache-2.0 OR MIT": [
+          "equivalent 1.0.3",
+          "indexmap 2.14.2"
+        ],
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": [
+          "wasm-encoder 0.262.0",
+          "wasm-metadata 0.262.0",
+          "wasmparser 0.262.0",
+          "wit-bindgen 0.63.0",
+          "wit-bindgen-core 0.63.0",
+          "wit-bindgen-rust 0.63.0",
+          "wit-bindgen-rust-macro 0.63.0",
+          "wit-component 0.262.0",
+          "wit-parser 0.262.0"
+        ],
+        "MIT": [
+          "zmij 1.0.23"
+        ],
+        "MIT OR Apache-2.0": [
+          "anyhow 1.0.105",
+          "bitflags 2.13.2",
+          "hashbrown 0.17.2",
+          "heck 0.5.0",
+          "itoa 1.0.19",
+          "leb128fmt 0.1.0",
+          "log 0.4.35",
+          "prettyplease 0.3.0",
+          "proc-macro2 1.0.107",
+          "quote 1.0.47",
+          "semver 1.0.28",
+          "serde 1.0.229",
+          "serde_core 1.0.229",
+          "serde_derive 1.0.229",
+          "serde_json 1.0.154",
+          "syn 3.0.10"
+        ],
+        "MIT/Apache-2.0": [
+          "id-arena 2.3.0"
+        ],
+        "Unlicense OR MIT": [
+          "memchr 2.8.3"
+        ],
+        "Zlib": [
+          "foldhash 0.2.0"
+        ]
+      },
+      "targets": {
+        "x86_64-pc-windows-msvc": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-sdk/Cargo.toml --config deny.toml --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-sdk__x86_64-pc-windows-msvc__current.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "license-not-encountered": 4,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 0
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 32,
+                "notes": 1,
+                "warnings": 4
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-sdk/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-pc-windows-msvc --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-sdk__x86_64-pc-windows-msvc__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "license-not-encountered": 4,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 0
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 32,
+                "notes": 1,
+                "warnings": 4
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        },
+        "x86_64-unknown-linux-gnu": {
+          "current_deny_toml": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-sdk/Cargo.toml --config deny.toml --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-sdk__x86_64-unknown-linux-gnu__current.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "license-not-encountered": 4,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 0
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 32,
+                "notes": 1,
+                "warnings": 4
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          },
+          "with_llvm_exception": {
+            "command": "cargo deny --frozen --manifest-path docs/measurements/E0.3/audit-sdk/Cargo.toml --config <temp-deny-with-llvm-exception.toml> --target x86_64-unknown-linux-gnu --format json check --show-stats",
+            "exit_code": 0,
+            "raw_ndjson": "raw/audit-sdk__x86_64-unknown-linux-gnu__with-llvm-exception.ndjson",
+            "error_count": 0,
+            "errors_by_code": {},
+            "warnings_by_code": {
+              "advisory-not-detected": 6,
+              "license-not-encountered": 4,
+              "unmatched-source": 6
+            },
+            "summary": {
+              "advisories": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              },
+              "bans": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 0
+              },
+              "licenses": {
+                "errors": 0,
+                "helps": 32,
+                "notes": 1,
+                "warnings": 4
+              },
+              "sources": {
+                "errors": 0,
+                "helps": 0,
+                "notes": 0,
+                "warnings": 6
+              }
+            },
+            "errors": []
+          }
+        }
+      }
+    }
+  }
+}

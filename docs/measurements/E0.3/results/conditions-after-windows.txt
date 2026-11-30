@@ -1,0 +1,27 @@
+timestamp: 2026-11-29T20:05:39.1153295-05:00
+os: Windows 11 Home 10.0.26200 (build 26200), 64-bit
+memory_total_gib: 31.6
+memory_free_gib: 14.4
+cpu: x86_64, 16 cores / 24 logical threads, max 2200 MHz, current 2200 MHz
+gpu_controllers: 2 (unused; headless CPU-only benchmark)
+gpu_1_id: PCI\VEN_10DE&DEV_2D59 (unexercised; headless CPU-only benchmark)
+display_1: 1920x1080 @ 60 Hz
+gpu_2_id: PCI\VEN_8086&DEV_A78B (unexercised; headless CPU-only benchmark)
+display_2: 1920x1200 @ 165 Hz
+scale_factor: 125% (120 DPI)
+power_source: AC (BatteryStatus=2, charge=100%)
+power_scheme: Power Scheme GUID: 64a64f24-65b9-4b56-befd-5ec1eaced9b3  (Silent)
+governor: n/a on Windows (power scheme above)
+process_count: 466
+top_cpu_processes (name = first 8 hex digits of SHA-256(name)):
+  proc-16e5f60f cpu_s=1,546.8 ws_mb=510
+  proc-11a4a60b cpu_s=1,468.2 ws_mb=117
+  proc-16e5f60f cpu_s=1,363.8 ws_mb=736
+  proc-9a213344 cpu_s=1,093.6 ws_mb=124
+  proc-16e5f60f cpu_s=1,091.1 ws_mb=550
+  proc-28741e13 cpu_s=972.2 ws_mb=364
+  proc-28741e13 cpu_s=582.9 ws_mb=396
+  proc-28741e13 cpu_s=474.0 ws_mb=195
+disk_c_free_gib: 36.6
+rustc: rustc 1.98.1 (48a229cea 2026-09-01)
+cargo-deny: cargo-deny 0.20.2
