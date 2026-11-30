@@ -12,6 +12,8 @@ use std::{
     },
 };
 
+use smallvec::SmallVec;
+
 use crate::{
     Change, Command, CommandError, Connectivity, GeomError, NetId, Orient, Pt, Rect, SpatialIndex,
     TextField,
@@ -100,7 +102,9 @@ impl std::error::Error for StoreError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredPart {
     pub(crate) part: Part,
-    pub(crate) pins: Vec<Pt>,
+    /// World pin positions, stored inline for up to 4 pins so `Doc::fork` and `drop` avoid
+    /// per-part heap allocations for common 2- to 4-pin parts.
+    pub(crate) pins: SmallVec<[Pt; 4]>,
     pub(crate) local_bounds: Rect,
     /// The part's definition in [`Doc::part_defs`] (`PD8`; `XD1` calls it `Part::def`).
     pub(crate) def: PartDefId,
@@ -461,7 +465,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()?;
         let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
             .map_err(|_| StoreError::OutOfBounds)?;
         // Every fallible check precedes interning, so a refused insert allocates nothing.
@@ -524,7 +528,7 @@ impl Doc {
             .index
             .remove(ItemId::Part(id))
             .expect("live part must exist in index");
-        self.connectivity.remove_part(id);
+        self.connectivity.remove_part_raw(id);
         for (pin, &at) in stored.pins.iter().enumerate() {
             self.points.remove(at, End::Pin { part: id, pin });
         }
@@ -715,7 +719,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()
             .map_err(|e| e.to_string())?;
         let local_bounds = def.local_bounds;
         let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
@@ -757,7 +761,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()?;
         let defs_len = self.part_defs.len();
         let def = self
             .part_defs
