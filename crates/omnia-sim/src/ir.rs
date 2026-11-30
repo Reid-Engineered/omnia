@@ -1924,9 +1924,9 @@ fn is_spice_whitespace(c: char) -> bool {
     c.is_ascii_whitespace() || c == '\x0b'
 }
 
-/// Returns `true` for delimiter characters that terminate a leading SPICE directive token.
+/// Returns `true` for delimiter characters that terminate a leading SPICE directive or name token.
 fn is_spice_head_delim(c: char) -> bool {
-    is_spice_whitespace(c) || matches!(c, '(' | ',' | '=')
+    is_spice_whitespace(c) || matches!(c, '(' | ')' | ',' | '=')
 }
 
 /// Returns `true` for SPICE dot directives permitted inside `.subckt ... .ends` bodies.

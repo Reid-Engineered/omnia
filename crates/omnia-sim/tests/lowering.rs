@@ -2168,13 +2168,13 @@ fn embedded_deck_disallowed_cards_and_global_directives_refused() {
     );
     assert_model_deck_refused(
         "empty_model_name",
-        ".model D_TEST D(IS=1e-12)\n.model ()\n",
-        ".model ()",
+        ".model D_TEST D(IS=1e-12)\n.model()\n",
+        ".model()",
     );
     assert_subckt_deck_refused(
         "empty_subckt_name",
-        ".subckt SUB_TEST d g s\n.subckt ()\n.ends\n.ends SUB_TEST\n",
-        ".subckt ()",
+        ".subckt SUB_TEST d g s\n.subckt()\n.ends SUB_TEST\n",
+        ".subckt()",
     );
 
     // Clash regression for `.model(X`, `.model,X`, and `.subckt,X` across two distinct decks:
@@ -2196,7 +2196,7 @@ fn embedded_deck_disallowed_cards_and_global_directives_refused() {
         (
             "subckt_comma",
             ".subckt SUB_CLASH a b\nR1 a b 10\n.ends SUB_CLASH\n",
-            ".model D_TEST D(IS=1e-12)\n.subckt,SUB_CLASH a b\nR1 a b 20\n.ends SUB_CLASH\n",
+            ".model D_TEST D(IS=1e-12)\n.subckt,SUB_CLASH a b\nR1 a b 20\n.ends,SUB_CLASH\n",
             DeckSymbolKind::Subckt,
             "SUB_CLASH",
         ),
@@ -2277,12 +2277,18 @@ fn embedded_deck_disallowed_cards_and_global_directives_refused() {
         let circuit = Circuit::build(&doc, &symbols);
         let bindings = circuit.bindings(&doc).unwrap();
         let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        let expected_parts = if expected_kind == DeckSymbolKind::Subckt {
+            // Deck `.model D_TEST...` sorts lexicographically before `.subckt SUB_CLASH...`.
+            vec![*p2, *p1]
+        } else {
+            vec![*p1, *p2]
+        };
         assert_eq!(
             err,
             LowerError::ConflictingSpiceDefinition {
                 kind: expected_kind,
                 name: expected_name.to_owned(),
-                parts: vec![*p1, *p2],
+                parts: expected_parts,
             },
             "clash case `{label}`"
         );
