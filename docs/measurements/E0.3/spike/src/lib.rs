@@ -17,7 +17,7 @@ bindgen!({
 });
 
 /// Identifies the exact engine configuration and `wasmtime` version used to serialize `.cwasm`
-/// cache entries so `Component::deserialize_file` never loads a mismatched artifact.
+/// cache entries so deserialization never loads a mismatched artifact.
 pub const ENGINE_CONFIG_TAG: &str = "omnia-e03-wasmtime-51.0.0-cranelift-cm-nan-epoch-1m";
 
 /// Host state attached to each plugin `Store`.
@@ -176,36 +176,69 @@ impl Drop for EpochTicker {
 }
 
 // ---------------------------------------------------------------------------
-// Verified `.cwasm` cache (enforcing `Component::deserialize_file` safety)
+// Verified `.cwasm` cache (RFC 2104 HMAC-SHA-256 + zero-TOCTOU deserialization)
 // ---------------------------------------------------------------------------
 
-/// A `.cwasm` file on disk that has been authenticated against the per-campaign token, the
-/// current executable's SHA-256, and [`ENGINE_CONFIG_TAG`], and is held open with read-only /
-/// no-write-share semantics so its bytes stay immutable for the lifetime of the mmap.
+/// Authenticated in-memory `.cwasm` bytes verified via RFC 2104 HMAC-SHA-256 against the
+/// per-campaign CSPRNG token, `current_exe` SHA-256, and [`ENGINE_CONFIG_TAG`].
+pub struct VerifiedCwasmBytes {
+    bytes: Vec<u8>,
+}
+
+impl VerifiedCwasmBytes {
+    /// Returns the authenticated `.cwasm` bytes length.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// Deserializes the exact authenticated in-memory bytes directly via `Component::deserialize`
+    /// without ever reopening a filesystem path (zero TOCTOU on both Windows and Linux).
+    pub fn deserialize(&self, engine: &Engine) -> Result<Component> {
+        // SAFETY: `self.bytes` was read once into private memory and authenticated via RFC 2104
+        // HMAC-SHA-256 keyed by the per-campaign CSPRNG token over `(current_exe_sha256,
+        // ENGINE_CONFIG_TAG, filename, bytes)`. `Component::deserialize` copies these verified
+        // bytes into `wasmtime`'s private executable mapping with no external backing file.
+        unsafe { Component::deserialize(engine, &self.bytes) }
+    }
+}
+
+/// An authenticated `.cwasm` file backed by an OS-enforced immutable descriptor for
+/// `Component::deserialize_file`:
+/// - On Windows: a read-only regular file held open with `FILE_SHARE_READ` only (blocking all
+///   concurrent writes, deletes, and renames at the OS kernel level for the mapping's lifetime).
+/// - On Linux: an anonymous `memfd` populated from the exact verified in-memory bytes and sealed
+///   with `F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL`, opened via `/proc/self/fd/N`
+///   so `Component::deserialize_file` never reopens a mutable filesystem path.
 pub struct LockedVerifiedCwasm {
     path: PathBuf,
     lock_file: File,
 }
 
-/// A deserialized [`Component`] paired with the read-only handle that pins the underlying
-/// `.cwasm` file immutable for the full lifetime of `wasmtime`'s memory mapping.
+/// A file-deserialized [`Component`] paired with the OS handle that keeps its backing file
+/// immutable for the full lifetime of `wasmtime`'s memory mapping.
 pub struct VerifiedComponent {
     pub component: Component,
     _lock_file: File,
 }
 
 impl LockedVerifiedCwasm {
-    /// Deserializes the verified, write-locked `.cwasm` file into `engine`.
+    /// Deserializes the verified, OS-immutable `.cwasm` backing file into `engine`.
     pub fn deserialize(self, engine: &Engine) -> Result<VerifiedComponent> {
         // SAFETY:
-        // 1. Provenance: `verify_and_lock_cwasm` verified that `self.path` was serialized by this
-        //    exact executable (`current_exe` SHA-256 matches `manifest.v1`) with the exact
-        //    `ENGINE_CONFIG_TAG` and authenticated by the per-campaign token MAC over the bytes
-        //    read through `self.lock_file`.
-        // 2. Immutability: `self.path` is marked read-only inside a newly created private
-        //    per-campaign directory (`0700` on Unix), and `self.lock_file` is held open for the
-        //    entire lifetime of `VerifiedComponent` (with `FILE_SHARE_READ` only on Windows so
-        //    the OS refuses any concurrent write or delete while mapped).
+        // 1. Provenance: the exact bytes in this handle were authenticated via RFC 2104
+        //    HMAC-SHA-256 keyed by the per-campaign CSPRNG token over `(current_exe_sha256,
+        //    ENGINE_CONFIG_TAG, filename, bytes)`.
+        // 2. Immutability & zero path-reopen TOCTOU:
+        //    - On Windows, `self.lock_file` holds `FILE_SHARE_READ` only (no write/delete share)
+        //      from before reading/verifying the bytes through the full lifetime of
+        //      `VerifiedComponent`, preventing any modification, deletion, or rename of the file.
+        //    - On Linux, `self.lock_file` is an anonymous `memfd` populated from the exact
+        //      verified in-memory bytes and permanently sealed (`F_SEAL_SHRINK | F_SEAL_GROW |
+        //      F_SEAL_WRITE | F_SEAL_SEAL`), and `self.path` is `/proc/self/fd/<fd>`.
         let component = unsafe { Component::deserialize_file(engine, &self.path) }?;
         Ok(VerifiedComponent {
             component,
@@ -216,8 +249,7 @@ impl LockedVerifiedCwasm {
 
 /// Creates a brand-new private cache directory `dir` (failing if it already exists), compiles
 /// `count` distinct component variants, writes read-only `plugin-{idx}.cwasm` files, and writes a
-/// read-only `manifest.v1` authenticating each entry with `(token, current_exe_sha256,
-/// ENGINE_CONFIG_TAG, filename, bytes)`.
+/// read-only `manifest.v1` authenticating each entry with RFC 2104 HMAC-SHA-256 keyed by `token`.
 pub fn write_verified_cache(
     dir: &Path,
     engine: &Engine,
@@ -247,7 +279,7 @@ pub fn write_verified_cache(
         let path = dir.join(&filename);
         fs::write(&path, &bytes).map_err(|e| format!("write {} failed: {e}", path.display()))?;
         set_readonly_file_permissions(&path)?;
-        let mac = cache_entry_mac(token, &exe_hash, &filename, &bytes);
+        let mac = cache_entry_hmac(token, &exe_hash, &filename, &bytes);
         manifest.push_str(&format!("{filename} {} {mac}\n", bytes.len()));
         sizes.push(bytes.len());
     }
@@ -259,14 +291,17 @@ pub fn write_verified_cache(
     Ok(sizes)
 }
 
-/// Verifies `manifest.v1` and `<dir>/<filename>` against `token`, `current_exe` SHA-256,
-/// `ENGINE_CONFIG_TAG`, read-only metadata, and byte-for-byte MAC while holding a read-only
-/// no-write-share file handle open for subsequent `Component::deserialize_file`.
-pub fn verify_and_lock_cwasm(
+struct VerifiedEntry {
+    path: PathBuf,
+    lock_file: File,
+    bytes: Vec<u8>,
+}
+
+fn read_and_authenticate_entry(
     dir: &Path,
     filename: &str,
     token: &str,
-) -> std::result::Result<LockedVerifiedCwasm, String> {
+) -> std::result::Result<VerifiedEntry, String> {
     if token.len() < 16 {
         return Err("cache token must be at least 16 characters".to_string());
     }
@@ -346,8 +381,6 @@ pub fn verify_and_lock_cwasm(
         return Err(format!("{} is not a regular file", path.display()));
     }
 
-    // Open read-only with no-write/no-delete sharing on Windows BEFORE reading and hashing so the
-    // bytes hashed are guaranteed identical to the bytes subsequently mapped by `deserialize_file`.
     let mut lock_file = open_immutable_read(&path)?;
     let meta = lock_file
         .metadata()
@@ -377,15 +410,117 @@ pub fn verify_and_lock_cwasm(
         ));
     }
 
-    let actual_mac = cache_entry_mac(token, &actual_exe, filename, &bytes);
-    if actual_mac != expected_mac {
+    let actual_mac = cache_entry_hmac(token, &actual_exe, filename, &bytes);
+    if !constant_time_eq(actual_mac.as_bytes(), expected_mac.as_bytes()) {
         return Err(format!(
-            "cache MAC verification failed for {} (tampered or wrong campaign token)",
+            "cache HMAC-SHA-256 verification failed for {} (tampered or wrong campaign token)",
             path.display()
         ));
     }
 
-    Ok(LockedVerifiedCwasm { path, lock_file })
+    Ok(VerifiedEntry {
+        path,
+        lock_file,
+        bytes,
+    })
+}
+
+/// Reads `<dir>/<filename>` once, authenticates it with RFC 2104 HMAC-SHA-256, and returns the
+/// exact verified in-memory bytes for `Component::deserialize` (zero TOCTOU on Windows and Linux).
+pub fn read_verified_cwasm_bytes(
+    dir: &Path,
+    filename: &str,
+    token: &str,
+) -> std::result::Result<VerifiedCwasmBytes, String> {
+    let entry = read_and_authenticate_entry(dir, filename, token)?;
+    Ok(VerifiedCwasmBytes { bytes: entry.bytes })
+}
+
+/// Authenticates `<dir>/<filename>` with RFC 2104 HMAC-SHA-256 and returns an OS-enforced
+/// immutable backing handle for `Component::deserialize_file`:
+/// - Windows: keeps the `FILE_SHARE_READ`-only handle open across `deserialize_file`.
+/// - Linux: copies the exact verified bytes into a sealed anonymous `memfd` (`F_SEAL_SHRINK |
+///   F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL`) and exposes `/proc/self/fd/<fd>`.
+pub fn verify_and_lock_cwasm(
+    dir: &Path,
+    filename: &str,
+    token: &str,
+) -> std::result::Result<LockedVerifiedCwasm, String> {
+    let entry = read_and_authenticate_entry(dir, filename, token)?;
+
+    #[cfg(windows)]
+    {
+        Ok(LockedVerifiedCwasm {
+            path: entry.path,
+            lock_file: entry.lock_file,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        drop(entry.lock_file);
+        create_sealed_memfd(&entry.bytes)
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = entry;
+        Err(
+            "verified deserialize_file locking is only implemented on Windows and Linux"
+                .to_string(),
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn create_sealed_memfd(bytes: &[u8]) -> std::result::Result<LockedVerifiedCwasm, String> {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    const MFD_CLOEXEC: u32 = 0x0001;
+    const MFD_ALLOW_SEALING: u32 = 0x0002;
+    const F_ADD_SEALS: i32 = 1033;
+    const F_SEAL_SEAL: i32 = 0x0001;
+    const F_SEAL_SHRINK: i32 = 0x0002;
+    const F_SEAL_GROW: i32 = 0x0004;
+    const F_SEAL_WRITE: i32 = 0x0008;
+
+    unsafe extern "C" {
+        fn memfd_create(name: *const i8, flags: u32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+
+    let name = c"omnia-e03-cwasm";
+    // SAFETY: `name` is a valid NUL-terminated C string.
+    let fd = unsafe { memfd_create(name.as_ptr(), MFD_CLOEXEC | MFD_ALLOW_SEALING) };
+    if fd < 0 {
+        return Err(format!(
+            "memfd_create failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is a newly created, owned file descriptor.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(bytes)
+        .map_err(|e| format!("write sealed memfd failed: {e}"))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("seek sealed memfd failed: {e}"))?;
+
+    let seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL;
+    // SAFETY: `file` owns a valid `memfd` created with `MFD_ALLOW_SEALING`.
+    let rc = unsafe { fcntl(file.as_raw_fd(), F_ADD_SEALS, seals) };
+    if rc < 0 {
+        return Err(format!(
+            "fcntl(F_ADD_SEALS) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    Ok(LockedVerifiedCwasm {
+        path,
+        lock_file: file,
+    })
 }
 
 fn open_immutable_read(path: &Path) -> std::result::Result<File, String> {
@@ -395,7 +530,7 @@ fn open_immutable_read(path: &Path) -> std::result::Result<File, String> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         // FILE_SHARE_READ (0x1) only: permits `Component::deserialize_file` to map read-only while
-        // preventing any process from opening the file for writing or deletion while locked.
+        // preventing any process from opening the file for writing, renaming, or deletion.
         opts.share_mode(1);
     }
     opts.open(path)
@@ -467,29 +602,63 @@ fn current_exe_sha256() -> std::result::Result<String, String> {
     Ok(h)
 }
 
-fn cache_entry_mac(token: &str, exe_hash: &str, filename: &str, cwasm_bytes: &[u8]) -> String {
-    let mut buf = Vec::with_capacity(
-        token.len()
-            + exe_hash.len()
-            + ENGINE_CONFIG_TAG.len()
-            + filename.len()
-            + cwasm_bytes.len()
-            + 4,
+fn cache_entry_hmac(token: &str, exe_hash: &str, filename: &str, cwasm_bytes: &[u8]) -> String {
+    let mut msg = Vec::with_capacity(
+        exe_hash.len() + ENGINE_CONFIG_TAG.len() + filename.len() + cwasm_bytes.len() + 3,
     );
-    buf.extend_from_slice(token.as_bytes());
-    buf.push(0);
-    buf.extend_from_slice(exe_hash.as_bytes());
-    buf.push(0);
-    buf.extend_from_slice(ENGINE_CONFIG_TAG.as_bytes());
-    buf.push(0);
-    buf.extend_from_slice(filename.as_bytes());
-    buf.push(0);
-    buf.extend_from_slice(cwasm_bytes);
-    sha256_hex(&buf)
+    msg.extend_from_slice(exe_hash.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(ENGINE_CONFIG_TAG.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(filename.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(cwasm_bytes);
+    hmac_sha256_hex(token.as_bytes(), &msg)
 }
 
-/// Self-contained FIPS 180-4 SHA-256 (keeps `spike/Cargo.toml` free of extra dependencies).
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Self-contained RFC 2104 HMAC-SHA-256 (keeps `spike/Cargo.toml` free of extra dependencies).
+pub fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let hashed = sha256_raw(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut inner = Vec::with_capacity(BLOCK_SIZE + msg.len());
+    for b in key_block {
+        inner.push(b ^ 0x36);
+    }
+    inner.extend_from_slice(msg);
+    let inner_digest = sha256_raw(&inner);
+
+    let mut outer = [0u8; BLOCK_SIZE + 32];
+    for (dst, b) in outer[..BLOCK_SIZE].iter_mut().zip(key_block) {
+        *dst = b ^ 0x5c;
+    }
+    outer[BLOCK_SIZE..].copy_from_slice(&inner_digest);
+    bytes_to_hex(&sha256_raw(&outer))
+}
+
+/// Self-contained FIPS 180-4 SHA-256 returning lowercase hex.
 pub fn sha256_hex(data: &[u8]) -> String {
+    bytes_to_hex(&sha256_raw(data))
+}
+
+fn sha256_raw(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -565,13 +734,19 @@ pub fn sha256_hex(data: &[u8]) -> String {
         h[7] = h[7].wrapping_add(hh);
     }
 
-    let mut hex = String::with_capacity(64);
-    for word in h {
-        for byte in word.to_be_bytes() {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            hex.push(HEX[(byte >> 4) as usize] as char);
-            hex.push(HEX[(byte & 0xf) as usize] as char);
-        }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0xf) as usize] as char);
     }
     hex
 }
@@ -597,7 +772,7 @@ pub struct ProcessMemory {
 }
 
 /// Parses Linux `/proc/self/status` memory counters (`VmRSS`, `VmHWM`, `RssAnon`).
-/// Returns `Err` if any required counter is missing or unparseable (never silently returns 0).
+/// Fails closed (returns `Err`) if any required counter is missing, unparseable, or zero.
 pub fn parse_proc_status(status: &str) -> std::result::Result<ProcessMemory, String> {
     let parse_kb = |key: &str| -> std::result::Result<u64, String> {
         for line in status.lines() {
@@ -622,8 +797,8 @@ pub fn parse_proc_status(status: &str) -> std::result::Result<ProcessMemory, Str
     let rss_bytes = parse_kb("VmRSS:")?;
     let peak_rss_bytes = parse_kb("VmHWM:")?;
     let rss_anon_bytes = parse_kb("RssAnon:")?;
-    if rss_bytes == 0 || peak_rss_bytes == 0 {
-        return Err("non-positive VmRSS/VmHWM reported by /proc/self/status".to_string());
+    if rss_bytes == 0 || peak_rss_bytes == 0 || rss_anon_bytes == 0 {
+        return Err("non-positive VmRSS/VmHWM/RssAnon reported by /proc/self/status".to_string());
     }
     Ok(ProcessMemory {
         rss_bytes,
@@ -639,19 +814,18 @@ pub fn process_memory() -> std::result::Result<ProcessMemory, String> {
     use std::mem::size_of;
 
     #[repr(C)]
-    #[allow(non_snake_case)]
     struct ProcessMemoryCountersEx {
         cb: u32,
-        PageFaultCount: u32,
-        PeakWorkingSetSize: usize,
-        WorkingSetSize: usize,
-        QuotaPeakPagedPoolUsage: usize,
-        QuotaPagedPoolUsage: usize,
-        QuotaPeakNonPagedPoolUsage: usize,
-        QuotaNonPagedPoolUsage: usize,
-        PagefileUsage: usize,
-        PeakPagefileUsage: usize,
-        PrivateUsage: usize,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
     }
 
     #[link(name = "kernel32")]
@@ -666,16 +840,16 @@ pub fn process_memory() -> std::result::Result<ProcessMemory, String> {
 
     let mut counters = ProcessMemoryCountersEx {
         cb: size_of::<ProcessMemoryCountersEx>() as u32,
-        PageFaultCount: 0,
-        PeakWorkingSetSize: 0,
-        WorkingSetSize: 0,
-        QuotaPeakPagedPoolUsage: 0,
-        QuotaPagedPoolUsage: 0,
-        QuotaPeakNonPagedPoolUsage: 0,
-        QuotaNonPagedPoolUsage: 0,
-        PagefileUsage: 0,
-        PeakPagefileUsage: 0,
-        PrivateUsage: 0,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+        private_usage: 0,
     };
 
     // SAFETY: `counters` is validly initialized with its exact struct size and `GetCurrentProcess`
@@ -690,14 +864,19 @@ pub fn process_memory() -> std::result::Result<ProcessMemory, String> {
     if ok == 0 {
         return Err("K32GetProcessMemoryInfo returned failure".to_string());
     }
-    if counters.WorkingSetSize == 0 || counters.PeakWorkingSetSize == 0 {
-        return Err("K32GetProcessMemoryInfo reported zero working set".to_string());
+    if counters.working_set_size == 0
+        || counters.peak_working_set_size == 0
+        || counters.private_usage == 0
+    {
+        return Err(
+            "K32GetProcessMemoryInfo reported zero working set or private usage".to_string(),
+        );
     }
 
     Ok(ProcessMemory {
-        rss_bytes: counters.WorkingSetSize as u64,
-        peak_rss_bytes: counters.PeakWorkingSetSize as u64,
-        private_bytes: Some(counters.PrivateUsage as u64),
+        rss_bytes: counters.working_set_size as u64,
+        peak_rss_bytes: counters.peak_working_set_size as u64,
+        private_bytes: Some(counters.private_usage as u64),
         rss_anon_bytes: None,
     })
 }

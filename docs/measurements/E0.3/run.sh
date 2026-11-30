@@ -4,9 +4,14 @@
 #
 #   bash docs/measurements/E0.3/run.sh [label] [out_dir]
 #
-# Always requires a brand-new, non-existent output directory (atomic `mkdir` without `-p`).
-# Uses a private 0700 temp work directory and per-campaign 256-bit CSPRNG cache token, captures
-# conditions-after and status-<label>.json even on failure/abort, and preserves failing exit codes.
+# Guarantees:
+#   - Atomically creates a brand-new output directory (`mkdir` without `-p`).
+#   - Installs EXIT trap immediately after output-dir creation so any subsequent failure still
+#     records status-<label>.json (`incomplete` + failing exit code) and conditions-after.
+#   - Copies the compiled `spike_bench` binary into a private 0700 temp directory (`chmod 0500`),
+#     hashes that private copy, and executes only that private copy.
+#   - Avoids SIGPIPE under `pipefail` by using `awk 'NR <= 8'` instead of `head -8`.
+#   - Never silently marks a run `complete` if `conditions-after` fails.
 set -euo pipefail
 
 REPS=10
@@ -24,14 +29,9 @@ fi
 mkdir -p "$(dirname "$results")"
 mkdir "$results" || { echo "$results already exists; refusing to overwrite" >&2; exit 1; }
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/omnia-e03-work-XXXXXX")"
-chmod 700 "$work"
-cwasm="$work/cwasm"
-
-OMNIA_E03_CACHE_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
-export OMNIA_E03_CACHE_TOKEN
-
+work=""
 started_measurements=0
+after_snapshot_ok=0
 completed=0
 failure_reason=""
 
@@ -49,7 +49,8 @@ snapshot() {
   echo "memory: $(free -m | awk '/^Mem:/ {print "total_mb="$2" free_mb="$4}')"
   echo "load: $(cat /proc/loadavg)"
   echo "top_cpu_processes (name = first 8 hex digits of SHA-256(name)):"
-  ps -eo comm=,pcpu=,rss= --sort=-pcpu | head -8 | while read -r c p r; do
+  # Use `awk 'NR <= 8'` rather than `head -8` so `ps` is never killed by SIGPIPE under pipefail.
+  ps -eo comm=,pcpu=,rss= --sort=-pcpu | awk 'NR <= 8' | while read -r c p r; do
     echo "  proc-$(printf '%s' "$c" | sha256sum | cut -c1-8) pcpu=$p rss_kb=$r"
   done
   echo "rustc: $(rustc --version)"
@@ -59,12 +60,12 @@ snapshot() {
 on_exit() {
   local rc=$?
   set +e
-  if [ "$started_measurements" -eq 1 ]; then
+  if [ "$started_measurements" -eq 1 ] && [ "$after_snapshot_ok" -eq 0 ]; then
     snapshot > "$results/conditions-after-$label.txt" 2>/dev/null || true
   fi
   local st="incomplete"
   local reason="$failure_reason"
-  if [ "$rc" -eq 0 ] && [ "$completed" -eq 1 ]; then
+  if [ "$rc" -eq 0 ] && [ "$completed" -eq 1 ] && [ "$after_snapshot_ok" -eq 1 ]; then
     st="complete"
     reason=""
   elif [ -z "$reason" ]; then
@@ -72,11 +73,22 @@ on_exit() {
   fi
   printf '{"status":"%s","exit_code":%d,"reason":"%s","timestamp":"%s"}\n' \
     "$st" "$rc" "${reason//\"/\\\"}" "$(date -Is)" > "$results/status-$label.json"
-  chmod -R u+w "$work" 2>/dev/null || true
-  rm -rf "$work" 2>/dev/null || true
+  if [ -n "$work" ]; then
+    chmod -R u+w "$work" 2>/dev/null || true
+    rm -rf "$work" 2>/dev/null || true
+  fi
   exit "$rc"
 }
 trap on_exit EXIT
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/omnia-e03-work-XXXXXX")"
+chmod 700 "$work"
+mkdir "$work/bin"
+chmod 700 "$work/bin"
+cwasm="$work/cwasm"
+
+OMNIA_E03_CACHE_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+export OMNIA_E03_CACHE_TOKEN
 
 target_dir="${CARGO_TARGET_DIR:-$here/spike/target}"
 export CARGO_TARGET_DIR="$target_dir"
@@ -86,7 +98,10 @@ start_ns="$(date +%s%N)"
 end_ns="$(date +%s%N)"
 build_s="$(awk -v a="$start_ns" -v b="$end_ns" 'BEGIN { printf "%.3f", (b-a)/1e9 }')"
 
-bin="$(readlink -f "$target_dir/release/spike_bench")"
+# Copy compiled binary into the private per-campaign temp dir, lock permissions, hash, and pin.
+bin="$work/bin/spike_bench"
+cp "$target_dir/release/spike_bench" "$bin"
+chmod 0500 "$bin"
 bin_hash="$(sha256sum "$bin" | awk '{print $1}')"
 printf '%s  spike_bench\n' "$bin_hash" > "$results/binary-$label.sha256"
 bin_bytes="$(stat -c %s "$bin")"
@@ -97,7 +112,7 @@ snapshot > "$results/conditions-before-$label.txt"
 started_measurements=1
 
 "$bin" prepare-cache --cwasm-dir "$cwasm" --count 5 > "$results/prepare-cache-$label.json"
-"$bin" bench --out "$results" --work "$work" --reps "$REPS" | tee "$results/timings-$label.txt"
+"$bin" bench --out "$results" --cwasm-dir "$cwasm" --reps "$REPS" | tee "$results/timings-$label.txt"
 
 for ((i=0; i<COLD_START_RUNS; i++)); do
   "$bin" cold-start --cwasm-dir "$cwasm" --filename "plugin-0.cwasm" >> "$results/cold-start-$label.jsonl"
@@ -115,5 +130,11 @@ if [ "$after_hash" != "$bin_hash" ]; then
   exit 1
 fi
 
+# Capture conditions-after before marking complete so a failed post-snapshot fails the campaign.
+if ! snapshot > "$results/conditions-after-$label.txt"; then
+  failure_reason="conditions-after snapshot failed"
+  exit 1
+fi
+after_snapshot_ok=1
 completed=1
 echo "E0.3 campaign complete: $results"

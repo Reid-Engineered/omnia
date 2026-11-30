@@ -2,9 +2,9 @@ use std::fs;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use omnia_e03_spike::{
-    EpochTicker, SpikePlugin, build_engine, build_linker, compile_component, is_epoch_interrupt,
-    new_store, parse_proc_status, process_memory, sha256_hex, variant_component_bytes,
-    verify_and_lock_cwasm, write_verified_cache,
+    EpochTicker, SpikePlugin, build_engine, build_linker, compile_component, hmac_sha256_hex,
+    is_epoch_interrupt, new_store, parse_proc_status, process_memory, read_verified_cwasm_bytes,
+    sha256_hex, variant_component_bytes, verify_and_lock_cwasm, write_verified_cache,
 };
 
 const GUEST_WASM: &[u8] = include_bytes!("../guest/spike-plugin.wasm");
@@ -54,7 +54,7 @@ fn force_remove_dir(path: &std::path::Path) {
 }
 
 #[test]
-fn sha256_matches_standard_vectors() {
+fn sha256_and_hmac_sha256_match_standard_vectors() {
     assert_eq!(
         sha256_hex(b""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -62,6 +62,24 @@ fn sha256_matches_standard_vectors() {
     assert_eq!(
         sha256_hex(b"abc"),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    // RFC 4231 Test Case 1 (20-byte key of 0x0b, message "Hi There")
+    assert_eq!(
+        hmac_sha256_hex(&[0x0b; 20], b"Hi There"),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+    // RFC 4231 Test Case 2 (key "Jefe", message "what do ya want for nothing?")
+    assert_eq!(
+        hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+    // RFC 4231 Test Case 6 (131-byte key > 64-byte SHA-256 block size)
+    assert_eq!(
+        hmac_sha256_hex(
+            &[0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First"
+        ),
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
     );
 }
 
@@ -107,12 +125,33 @@ fn verified_precompiled_cache_roundtrip_and_tamper_refusal() {
     assert!(write_verified_cache(&dir, &engine, GUEST_WASM, 1, token).is_err());
 
     // Refuses path traversal or wrong campaign token.
+    assert!(read_verified_cwasm_bytes(&dir, "../plugin-0.cwasm", token).is_err());
+    assert!(
+        read_verified_cwasm_bytes(&dir, "plugin-0.cwasm", "wrong-campaign-token-0123456789")
+            .is_err()
+    );
     assert!(verify_and_lock_cwasm(&dir, "../plugin-0.cwasm", token).is_err());
     assert!(
         verify_and_lock_cwasm(&dir, "plugin-0.cwasm", "wrong-campaign-token-0123456789").is_err()
     );
 
-    // Happy path: verify, lock, deserialize_file, and execute.
+    // Happy path 1: in-memory verified bytes (`Component::deserialize`).
+    let verified_bytes =
+        read_verified_cwasm_bytes(&dir, "plugin-0.cwasm", token).expect("read verified bytes");
+    let mem_comp = verified_bytes
+        .deserialize(&engine)
+        .expect("deserialize verified bytes");
+    let mut mem_store = new_store(&engine, 42, 7);
+    mem_store.set_epoch_deadline(1_000);
+    let mem_inst =
+        SpikePlugin::instantiate(&mut mem_store, &mem_comp, &linker).expect("instantiate mem");
+    let mem_out = mem_inst
+        .call_run_command(&mut mem_store, "cmd", "{}")
+        .expect("call mem")
+        .expect("ok mem");
+    assert!(mem_out.contains("\"rev\":000000000000002a"));
+
+    // Happy path 2: OS-locked / sealed-memfd file (`Component::deserialize_file`).
     let locked = verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).expect("verify & lock");
     let verified = locked.deserialize(&engine).expect("deserialize verified");
     let mut store = new_store(&engine, 42, 7);
@@ -123,7 +162,7 @@ fn verified_precompiled_cache_roundtrip_and_tamper_refusal() {
         .call_run_command(&mut store, "cmd", "{}")
         .expect("call")
         .expect("ok");
-    assert!(out.contains("\"rev\":000000000000002a"));
+    assert_eq!(out, mem_out);
     assert!(out.contains("\"n\":00000007"));
     drop(store);
     drop(verified);
@@ -134,11 +173,13 @@ fn verified_precompiled_cache_roundtrip_and_tamper_refusal() {
     let mut tampered = fs::read(&cwasm_path).unwrap();
     tampered[0] ^= 0xff;
     fs::write(&cwasm_path, &tampered).unwrap();
-    // Writable file is also refused before MAC check.
+    // Writable file is also refused before HMAC check.
+    assert!(read_verified_cwasm_bytes(&dir, "plugin-0.cwasm", token).is_err());
     assert!(verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).is_err());
     let mut ro = fs::metadata(&cwasm_path).unwrap().permissions();
     ro.set_readonly(true);
     fs::set_permissions(&cwasm_path, ro).unwrap();
+    assert!(read_verified_cwasm_bytes(&dir, "plugin-0.cwasm", token).is_err());
     assert!(verify_and_lock_cwasm(&dir, "plugin-0.cwasm", token).is_err());
 
     force_remove_dir(&dir);
@@ -253,7 +294,7 @@ fn store_limits_enforce_memory_cap() {
 }
 
 #[test]
-fn linux_proc_status_parser_extracts_rss_anon_and_refuses_missing_counters() {
+fn linux_proc_status_parser_extracts_rss_anon_and_refuses_missing_or_zero_counters() {
     let sample = "\
 Name:\tspike_bench
 VmPeak:\t   123456 kB
@@ -273,5 +314,7 @@ RssFile:\t     4096 kB
     // Empty content -> error.
     assert!(parse_proc_status("").is_err());
     // Zero VmRSS -> error.
-    assert!(parse_proc_status("VmHWM: 100 kB\nVmRSS: 0 kB\nRssAnon: 0 kB\n").is_err());
+    assert!(parse_proc_status("VmHWM: 100 kB\nVmRSS: 0 kB\nRssAnon: 50 kB\n").is_err());
+    // Zero RssAnon with positive VmRSS/VmHWM -> error (fail closed).
+    assert!(parse_proc_status("VmHWM: 100 kB\nVmRSS: 100 kB\nRssAnon: 0 kB\n").is_err());
 }
