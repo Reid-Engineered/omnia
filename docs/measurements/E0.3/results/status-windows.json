@@ -1,6 +1,6 @@
 {
-  "status": "complete",
+  "reason": "",
+  "timestamp": "2026-11-29T20:05:41.0905717-05:00",
   "exit_code": 0,
-  "timestamp": "2026-11-29T19:44:14.7311060-05:00",
-  "reason": ""
+  "status": "complete"
 }

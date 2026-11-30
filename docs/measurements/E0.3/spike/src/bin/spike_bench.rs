@@ -1,40 +1,44 @@
 //! E0.3 Spike ES1 benchmark & RSS probe binary.
 //!
+//! All subcommands require `OMNIA_E03_CACHE_TOKEN` (a per-campaign CSPRNG secret >= 16 chars)
+//! so every `.cwasm` load authenticates provenance via RFC 2104 HMAC-SHA-256 against the exact
+//! compiled binary (`current_exe` SHA-256), `ENGINE_CONFIG_TAG`, and campaign token.
+//!
 //! Subcommands:
 //!   prepare-cache --cwasm-dir <new-private-dir> [--count 5]
-//!     Requires `OMNIA_E03_CACHE_TOKEN` (per-campaign secret >= 16 chars). Atomically creates
-//!     `<new-private-dir>`, compiles and serializes `count` distinct `.cwasm` artifacts, marks
-//!     them read-only, and writes a read-only `manifest.v1` authenticating each file with
-//!     `(token, current_exe_sha256, ENGINE_CONFIG_TAG, filename, bytes)`.
+//!     Atomically creates `<new-private-dir>`, compiles and serializes `count` distinct `.cwasm`
+//!     artifacts, marks them read-only, and writes a read-only `manifest.v1` authenticating each
+//!     file with RFC 2104 HMAC-SHA-256.
 //!
-//!   bench --out <dir> --work <private-dir> [--reps 10]
-//!     Writes `order.txt` BEFORE rep 0, opens `timings.csv` and flushes every completed case's
-//!     rows immediately so mid-run failures never lose prior samples, and creates its own private
-//!     verified `.cwasm` cache directory inside `--work`.
+//!   bench --out <dir> --cwasm-dir <verified-dir> [--reps 10]
+//!     Writes `order.txt` BEFORE rep 0 and streams/flushes `timings.csv` after every completed
+//!     case so mid-run failures never lose prior samples. Uses `read_verified_cwasm_bytes` for
+//!     in-memory cases and `verify_and_lock_cwasm` (Windows `FILE_SHARE_READ` lock / Linux sealed
+//!     `memfd`) for `cached_load_file`.
 //!
 //!   cold-start --cwasm-dir <verified-dir> [--filename plugin-0.cwasm]
-//!     Requires `OMNIA_E03_CACHE_TOKEN`. Verifies `manifest.v1`, executable SHA-256, read-only
-//!     metadata, and MAC while holding a read-only lock handle before calling
-//!     `Component::deserialize_file`. Prints one JSON line.
+//!     Reads and authenticates `<filename>` once into memory (`read_verified_cwasm_bytes`), then
+//!     times `Engine::new` -> `Linker::new` -> `Component::deserialize` -> `instantiate` -> 1st
+//!     call (zero path-reopen TOCTOU on Windows and Linux). Reports both `runtime_total_ms`
+//!     (excluding cache verification) and `total_with_verify_ms` (including cache verification).
 //!
 //!   rss-probe --cwasm-dir <verified-dir> --instances <N>
-//!     Requires `OMNIA_E03_CACHE_TOKEN`. Verifies and locks every `.cwasm` before deserializing,
-//!     keeping lock handles alive until `after_drop`. Prints one JSON line with separate
-//!     `private_bytes` (Windows) and `rss_anon_bytes` (Linux) fields; fails non-zero if OS memory
-//!     counters cannot be read.
+//!     Reads and authenticates each `.cwasm` once into memory (`read_verified_cwasm_bytes`) and
+//!     deserializes via `Component::deserialize`. Prints one JSON line with separate Windows
+//!     `private_bytes` and Linux `rss_anon_bytes` fields; fails closed if OS counters are missing
+//!     or zero.
 
 use std::env;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use omnia_e03_spike::{
-    EpochTicker, ProcessMemory, SpikePlugin, build_engine, build_linker, compile_component,
-    is_epoch_interrupt, new_store, process_memory, sha256_hex, verify_and_lock_cwasm,
-    write_verified_cache,
+    EpochTicker, ProcessMemory, SpikePlugin, VerifiedCwasmBytes, build_engine, build_linker,
+    compile_component, is_epoch_interrupt, new_store, process_memory, read_verified_cwasm_bytes,
+    verify_and_lock_cwasm, write_verified_cache,
 };
-use wasmtime::component::Component;
 
 const GUEST_WASM: &[u8] = include_bytes!("../../guest/spike-plugin.wasm");
 const TOKEN_ENV: &str = "OMNIA_E03_CACHE_TOKEN";
@@ -108,10 +112,9 @@ fn cmd_cold_start(args: &[String]) -> Result<(), String> {
     let filename = flag_val(args, "--filename").unwrap_or_else(|| "plugin-0.cwasm".to_string());
     let token = require_token()?;
 
-    // Verify provenance (executable SHA-256, engine tag, campaign token MAC) and acquire a
-    // read-only no-write-share lock handle before any `Component::deserialize_file` call.
+    // Read once and authenticate via RFC 2104 HMAC-SHA-256 (zero path-reopen TOCTOU).
     let tv0 = Instant::now();
-    let locked = verify_and_lock_cwasm(&cwasm_dir, &filename, &token)?;
+    let verified_bytes = read_verified_cwasm_bytes(&cwasm_dir, &filename, &token)?;
     let verify_ms = tv0.elapsed().as_secs_f64() * 1e3;
 
     let t0 = Instant::now();
@@ -121,14 +124,14 @@ fn cmd_cold_start(args: &[String]) -> Result<(), String> {
     let linker = build_linker(&engine).map_err(|e| format!("build linker: {e}"))?;
     let t_linker = t0.elapsed();
 
-    let verified = locked
+    let component = verified_bytes
         .deserialize(&engine)
-        .map_err(|e| format!("deserialize_file: {e}"))?;
+        .map_err(|e| format!("deserialize: {e}"))?;
     let t_deser = t0.elapsed();
 
     let mut store = new_store(&engine, 1, 1000);
     store.set_epoch_deadline(1_000);
-    let instance = SpikePlugin::instantiate(&mut store, &verified.component, &linker)
+    let instance = SpikePlugin::instantiate(&mut store, &component, &linker)
         .map_err(|e| format!("instantiate: {e}"))?;
     let t_inst = t0.elapsed();
 
@@ -141,15 +144,19 @@ fn cmd_cold_start(args: &[String]) -> Result<(), String> {
         return Err(format!("unexpected first call reply: {out}"));
     }
 
+    let runtime_total_ms = t_call.as_secs_f64() * 1e3;
+    let total_with_verify_ms = verify_ms + runtime_total_ms;
+
     println!(
-        "{{\"verify_cache_ms\":{:.4},\"engine_init_ms\":{:.4},\"linker_ms\":{:.4},\"deserialize_file_ms\":{:.4},\"instantiate_ms\":{:.4},\"first_call_ms\":{:.4},\"total_ms\":{:.4}}}",
+        "{{\"verify_cache_ms\":{:.4},\"engine_init_ms\":{:.4},\"linker_ms\":{:.4},\"deserialize_ms\":{:.4},\"instantiate_ms\":{:.4},\"first_call_ms\":{:.4},\"runtime_total_ms\":{:.4},\"total_with_verify_ms\":{:.4}}}",
         verify_ms,
         t_engine.as_secs_f64() * 1e3,
         (t_linker - t_engine).as_secs_f64() * 1e3,
         (t_deser - t_linker).as_secs_f64() * 1e3,
         (t_inst - t_deser).as_secs_f64() * 1e3,
         (t_call - t_inst).as_secs_f64() * 1e3,
-        t_call.as_secs_f64() * 1e3,
+        runtime_total_ms,
+        total_with_verify_ms,
     );
     Ok(())
 }
@@ -172,15 +179,15 @@ fn cmd_rss_probe(args: &[String]) -> Result<(), String> {
     let mut loaded = Vec::with_capacity(instances);
     for idx in 0..instances {
         let filename = format!("plugin-{idx}.cwasm");
-        let locked = verify_and_lock_cwasm(&cwasm_dir, &filename, &token)?;
-        let verified = locked
+        let verified_bytes = read_verified_cwasm_bytes(&cwasm_dir, &filename, &token)?;
+        let component = verified_bytes
             .deserialize(&engine)
-            .map_err(|e| format!("deserialize_file {filename}: {e}"))?;
+            .map_err(|e| format!("deserialize {filename}: {e}"))?;
         let mut store = new_store(&engine, (idx + 1) as u64, 1000);
         store.set_epoch_deadline(1_000);
-        let inst = SpikePlugin::instantiate(&mut store, &verified.component, &linker)
+        let inst = SpikePlugin::instantiate(&mut store, &component, &linker)
             .map_err(|e| format!("instantiate {filename}: {e}"))?;
-        loaded.push((verified, store, inst));
+        loaded.push((component, store, inst));
     }
     let after_load_dormant = process_memory()?;
 
@@ -243,37 +250,19 @@ fn mem_json(m: ProcessMemory) -> String {
 
 fn cmd_bench(args: &[String]) -> Result<(), String> {
     let out_dir = PathBuf::from(flag_val(args, "--out").ok_or("--out required")?);
-    let work_dir = PathBuf::from(flag_val(args, "--work").ok_or("--work required")?);
+    let cwasm_dir = PathBuf::from(flag_val(args, "--cwasm-dir").ok_or("--cwasm-dir required")?);
     let reps: usize = flag_val(args, "--reps")
         .as_deref()
         .unwrap_or("10")
         .parse()
         .map_err(|e| format!("invalid --reps: {e}"))?;
+    let token = require_token()?;
 
     fs::create_dir_all(&out_dir).map_err(|e| format!("mkdir out: {e}"))?;
-    fs::create_dir_all(&work_dir).map_err(|e| format!("mkdir work: {e}"))?;
 
-    // Build an internal per-run verified cache inside `--work` so `cached_load_file` enforces the
-    // exact same provenance + immutability contract as `cold-start` and `rss-probe`.
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("clock: {e}"))?
-        .as_nanos();
-    let internal_token = sha256_hex(format!("bench-{}-{nanos}", std::process::id()).as_bytes());
-    let bench_cache_dir = work_dir.join(format!("bench-cache-{}-{nanos}", std::process::id()));
-
-    let setup_engine = build_engine().map_err(|e| format!("setup engine: {e}"))?;
-    let sizes = write_verified_cache(
-        &bench_cache_dir,
-        &setup_engine,
-        GUEST_WASM,
-        1,
-        &internal_token,
-    )?;
-    let cwasm_bytes = fs::read(bench_cache_dir.join("plugin-0.cwasm"))
-        .map_err(|e| format!("read cached bytes: {e}"))?;
-    debug_assert_eq!(cwasm_bytes.len(), sizes[0]);
-    drop(setup_engine);
+    // Authenticate `plugin-0.cwasm` once via RFC 2104 HMAC-SHA-256 keyed by the campaign CSPRNG
+    // token before running any timed case.
+    let verified_bytes = read_verified_cwasm_bytes(&cwasm_dir, "plugin-0.cwasm", &token)?;
 
     // 1. Pre-compute and flush the fixed rotating schedule BEFORE timing begins (canvas plan 2.1).
     let mut schedule: Vec<Vec<usize>> = Vec::with_capacity(reps);
@@ -319,7 +308,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     for (rep, rep_cases) in schedule.iter().enumerate() {
         for &case_idx in rep_cases {
             let case_name = CASES[case_idx];
-            let samples_ms = run_case(case_name, &cwasm_bytes, &bench_cache_dir, &internal_token)?;
+            let samples_ms = run_case(case_name, &verified_bytes, &cwasm_dir, &token)?;
             for (sample_idx, &ms) in samples_ms.iter().enumerate() {
                 writeln!(csv_writer, "{rep},{case_name},{sample_idx},{ms:.6}")
                     .map_err(|e| format!("write csv row: {e}"))?;
@@ -337,7 +326,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     println!(
         "E0.3 timing campaign ({reps} rotating reps, {total_rows} raw samples, wasm={} B, cwasm={} B):",
         GUEST_WASM.len(),
-        cwasm_bytes.len()
+        verified_bytes.len()
     );
     println!(
         "{:<26} {:>12} {:>24} {:>10} {:>10}",
@@ -387,7 +376,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         "{{\n  \"reps\": {},\n  \"wasm_bytes\": {},\n  \"cwasm_bytes\": {},\n  \"cases\": {{\n{}\n  }}\n}}\n",
         reps,
         GUEST_WASM.len(),
-        cwasm_bytes.len(),
+        verified_bytes.len(),
         json_cases.join(",\n")
     );
     fs::write(out_dir.join("timings.json"), summary_json)
@@ -397,9 +386,9 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
 
 fn run_case(
     case_name: &str,
-    cwasm_bytes: &[u8],
-    bench_cache_dir: &Path,
-    internal_token: &str,
+    verified_bytes: &VerifiedCwasmBytes,
+    cwasm_dir: &Path,
+    token: &str,
 ) -> Result<Vec<f64>, String> {
     match case_name {
         "cold_engine_init" => {
@@ -441,8 +430,8 @@ fn run_case(
             let engine = build_engine().map_err(|e| format!("engine: {e}"))?;
             let linker = build_linker(&engine).map_err(|e| format!("linker: {e}"))?;
             for _ in 0..5 {
-                // SAFETY: `cwasm_bytes` was serialized by this exact process and engine config.
-                let c = unsafe { Component::deserialize(&engine, cwasm_bytes) }
+                let c = verified_bytes
+                    .deserialize(&engine)
                     .map_err(|e| format!("warmup deser: {e}"))?;
                 let mut s = new_store(&engine, 1, 1000);
                 s.set_epoch_deadline(1_000);
@@ -453,8 +442,8 @@ fn run_case(
             let mut out = Vec::with_capacity(50);
             for _ in 0..50 {
                 let t0 = Instant::now();
-                // SAFETY: `cwasm_bytes` was serialized by this exact process and engine config.
-                let c = unsafe { Component::deserialize(&engine, cwasm_bytes) }
+                let c = verified_bytes
+                    .deserialize(&engine)
                     .map_err(|e| format!("deser: {e}"))?;
                 let mut s = new_store(&engine, 1, 1000);
                 s.set_epoch_deadline(1_000);
@@ -469,8 +458,7 @@ fn run_case(
             let engine = build_engine().map_err(|e| format!("engine: {e}"))?;
             let linker = build_linker(&engine).map_err(|e| format!("linker: {e}"))?;
             for _ in 0..5 {
-                let locked =
-                    verify_and_lock_cwasm(bench_cache_dir, "plugin-0.cwasm", internal_token)?;
+                let locked = verify_and_lock_cwasm(cwasm_dir, "plugin-0.cwasm", token)?;
                 let verified = locked
                     .deserialize(&engine)
                     .map_err(|e| format!("warmup deser_file: {e}"))?;
@@ -478,15 +466,14 @@ fn run_case(
                 s.set_epoch_deadline(1_000);
                 let i = SpikePlugin::instantiate(&mut s, &verified.component, &linker)
                     .map_err(|e| format!("warmup inst: {e}"))?;
-                std::hint::black_box(i);
+                std::hint::black_box((verified, i));
             }
             let mut out = Vec::with_capacity(50);
             for _ in 0..50 {
-                // Verify & acquire the read-only lock handle outside the timed `deserialize_file`
-                // + `instantiate` window so we measure pure OS mmap load + instantiation while
-                // upholding the full provenance/immutability contract.
-                let locked =
-                    verify_and_lock_cwasm(bench_cache_dir, "plugin-0.cwasm", internal_token)?;
+                // Authenticate + lock/seal outside the timed window so we measure pure OS mmap
+                // `Component::deserialize_file` + instantiation while enforcing zero-TOCTOU
+                // provenance and OS immutability on both Windows and Linux.
+                let locked = verify_and_lock_cwasm(cwasm_dir, "plugin-0.cwasm", token)?;
                 let t0 = Instant::now();
                 let verified = locked
                     .deserialize(&engine)
@@ -503,8 +490,8 @@ fn run_case(
         "calls_1000" => {
             let engine = build_engine().map_err(|e| format!("engine: {e}"))?;
             let linker = build_linker(&engine).map_err(|e| format!("linker: {e}"))?;
-            // SAFETY: `cwasm_bytes` was serialized by this exact process and engine config.
-            let c = unsafe { Component::deserialize(&engine, cwasm_bytes) }
+            let c = verified_bytes
+                .deserialize(&engine)
                 .map_err(|e| format!("deser: {e}"))?;
             let mut store = new_store(&engine, 42, 1000);
             store.set_epoch_deadline(1_000_000);
@@ -537,8 +524,8 @@ fn run_case(
         "epoch_abort_10ms_1tick" => {
             let engine = build_engine().map_err(|e| format!("engine: {e}"))?;
             let linker = build_linker(&engine).map_err(|e| format!("linker: {e}"))?;
-            // SAFETY: `cwasm_bytes` was serialized by this exact process and engine config.
-            let c = unsafe { Component::deserialize(&engine, cwasm_bytes) }
+            let c = verified_bytes
+                .deserialize(&engine)
                 .map_err(|e| format!("deser: {e}"))?;
             let _ticker = EpochTicker::start(engine.clone(), 10);
 
@@ -566,8 +553,8 @@ fn run_case(
         "epoch_abort_250ms_hook" => {
             let engine = build_engine().map_err(|e| format!("engine: {e}"))?;
             let linker = build_linker(&engine).map_err(|e| format!("linker: {e}"))?;
-            // SAFETY: `cwasm_bytes` was serialized by this exact process and engine config.
-            let c = unsafe { Component::deserialize(&engine, cwasm_bytes) }
+            let c = verified_bytes
+                .deserialize(&engine)
                 .map_err(|e| format!("deser: {e}"))?;
             let _ticker = EpochTicker::start(engine.clone(), 10);
 
