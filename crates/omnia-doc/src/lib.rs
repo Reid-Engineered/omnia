@@ -15,8 +15,8 @@ pub use clip::{Clip, ClipPart};
 pub use command::{Change, Command, CommandError, PlaceDef, TextField};
 pub use connectivity::{Connectivity, NetId};
 pub use doc::{
-    Doc, ItemId, Label, LabelId, Part, PartId, StoreError, SymbolId, UnsupportedVersionError, Wire,
-    WireId,
+    Doc, DocLineage, ItemId, Label, LabelId, Part, PartId, StoreError, SymbolId,
+    UnsupportedVersionError, Wire, WireId,
 };
 
 pub use index::{INDEX_CELL_NM, SpatialIndex};

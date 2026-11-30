@@ -3625,6 +3625,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-plugin"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "libc",
+ "proptest",
+ "serde",
+ "sha2",
+ "toml 1.2.1+spec-1.1.0",
+ "windows-sys",
+ "zip",
+]
+
+[[package]]
 name = "omnia-symbols"
 version = "0.1.0"
 dependencies = [
