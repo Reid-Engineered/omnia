@@ -9,7 +9,7 @@
 //! `Doc::query` does in plan section 9. The index is therefore `Send` but not `Sync`: the UI
 //! thread owns it with the document (D8); background jobs read a snapshot instead.
 
-use std::cell::Cell;
+use std::{cell::Cell, sync::Arc};
 
 use crate::{GRID_NM, GeomError, ItemId, Pt, Rect, SHEET_LIMIT_NM, WireId};
 
@@ -57,8 +57,10 @@ impl Entries {
 /// Uniform-grid spatial index of [`ItemId`]s by bounding rectangle (D3, K12).
 #[derive(Debug, Clone)]
 pub struct SpatialIndex {
-    /// Row-major, `CELLS_PER_AXIS` squared; each cell lists the items whose bounds meet it.
-    cells: Vec<Vec<CellItem>>,
+    /// Row-major, `CELLS_PER_AXIS` squared; each occupied cell holds an `Arc`-shared list of
+    /// items whose bounds meet it so `Doc::fork` clones cells copy-on-write without touching
+    /// unedited cells, while single-owner edits mutate in place with zero allocations.
+    cells: Vec<Option<Arc<Vec<CellItem>>>>,
     parts: Entries,
     wires: Entries,
     labels: Entries,
@@ -76,9 +78,7 @@ impl Default for SpatialIndex {
 impl SpatialIndex {
     pub fn new() -> Self {
         Self {
-            cells: std::iter::repeat_with(Vec::new)
-                .take(CELLS_PER_AXIS * CELLS_PER_AXIS)
-                .collect(),
+            cells: vec![None; CELLS_PER_AXIS * CELLS_PER_AXIS],
             parts: Entries::default(),
             wires: Entries::default(),
             labels: Entries::default(),
@@ -110,7 +110,9 @@ impl SpatialIndex {
         let (x0, y0, x1, y1) = cell_span(bounds);
         for cy in y0..=y1 {
             for cx in x0..=x1 {
-                self.cells[cy * CELLS_PER_AXIS + cx].push(CellItem { item, bounds });
+                let cell = self.cells[cy * CELLS_PER_AXIS + cx]
+                    .get_or_insert_with(|| Arc::new(Vec::new()));
+                Arc::make_mut(cell).push(CellItem { item, bounds });
             }
         }
         let entry = self.entry_mut(item);
@@ -130,7 +132,10 @@ impl SpatialIndex {
         let (x0, y0, x1, y1) = cell_span(bounds);
         for cy in y0..=y1 {
             for cx in x0..=x1 {
-                let cell = &mut self.cells[cy * CELLS_PER_AXIS + cx];
+                let cell_arc = self.cells[cy * CELLS_PER_AXIS + cx]
+                    .as_mut()
+                    .expect("indexed item missing from a cell it spans");
+                let cell = Arc::make_mut(cell_arc);
                 let at = cell
                     .iter()
                     .position(|ci| ci.item == item)
@@ -183,7 +188,10 @@ impl SpatialIndex {
         for cy in y0..=y1 {
             let row = &self.cells[cy * CELLS_PER_AXIS..][..CELLS_PER_AXIS];
             for cell in &row[x0..=x1] {
-                for &ci in cell {
+                let Some(cell) = cell else {
+                    continue;
+                };
+                for &ci in cell.iter() {
                     if ci.bounds.intersects(area) && predicate(ci.item, ci.bounds) {
                         out.push(ci.item);
                     }
@@ -210,7 +218,10 @@ impl SpatialIndex {
         for cy in y0..=y1 {
             let row = &self.cells[cy * CELLS_PER_AXIS..][..CELLS_PER_AXIS];
             for cell in &row[x0..=x1] {
-                for &ci in cell {
+                let Some(cell) = cell else {
+                    continue;
+                };
+                for &ci in cell.iter() {
                     if ci.bounds.intersects(area) && !matches!(ci.item, ItemId::Label(_)) {
                         on_item(ci.item, ci.bounds);
                     }
@@ -227,7 +238,10 @@ impl SpatialIndex {
         for cy in y0..=y1 {
             let row = &self.cells[cy * CELLS_PER_AXIS..][..CELLS_PER_AXIS];
             for cell in &row[x0..=x1] {
-                for &ci in cell {
+                let Some(cell) = cell else {
+                    continue;
+                };
+                for &ci in cell.iter() {
                     if let ItemId::Wire(id) = ci.item
                         && ci.bounds.intersects(area)
                     {
@@ -257,7 +271,10 @@ impl SpatialIndex {
         for cy in y0..=y1 {
             let row = &self.cells[cy * CELLS_PER_AXIS..][..CELLS_PER_AXIS];
             for cell in &row[x0..=x1] {
-                for &ci in cell {
+                let Some(cell) = cell else {
+                    continue;
+                };
+                for &ci in cell.iter() {
                     if !ci.bounds.intersects(area) {
                         continue;
                     }
@@ -414,15 +431,24 @@ mod tests {
         let row = cell_of(0);
         for cx in 0..CELLS_PER_AXIS {
             assert_eq!(
-                index.cells[row * CELLS_PER_AXIS + cx],
-                [CellItem {
-                    item: wire,
-                    bounds: body
-                }],
+                index.cells[row * CELLS_PER_AXIS + cx]
+                    .as_deref()
+                    .map(Vec::as_slice),
+                Some(
+                    [CellItem {
+                        item: wire,
+                        bounds: body
+                    }]
+                    .as_slice()
+                ),
                 "cell {cx}"
             );
         }
-        let total: usize = index.cells.iter().map(Vec::len).sum();
+        let total: usize = index
+            .cells
+            .iter()
+            .map(|c| c.as_ref().map_or(0, |v| v.len()))
+            .sum();
         assert_eq!(total, CELLS_PER_AXIS);
 
         // Seen from many cells, reported once.
@@ -439,7 +465,12 @@ mod tests {
         assert_eq!(out, [wire]);
 
         assert_eq!(index.remove(wire), Some(body));
-        assert!(index.cells.iter().all(Vec::is_empty));
+        assert!(
+            index
+                .cells
+                .iter()
+                .all(|c| c.as_ref().is_none_or(|v| v.is_empty()))
+        );
         assert!(index.is_empty());
         assert_eq!(index.remove(wire), None);
     }
@@ -595,7 +626,11 @@ mod tests {
                 prop_assert_eq!(index.len(), model.len());
             }
             // Every cell lists exactly the live items whose bounds meet it.
-            let total: usize = index.cells.iter().map(Vec::len).sum();
+            let total: usize = index
+                .cells
+                .iter()
+                .map(|c| c.as_ref().map_or(0, |v| v.len()))
+                .sum();
             let expected: usize = model
                 .values()
                 .map(|(_, b)| {

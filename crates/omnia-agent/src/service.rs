@@ -2526,7 +2526,7 @@ mod tests {
 
         /// AINV2: the preview's change and after-state are what `apply` at the same revision
         /// returns and leaves; `validate` reports the same change, and every refusal is the
-        /// same refusal. The dirty-bounded diff equals a comparison of every item.
+        /// same refusal. The change-bounded diff equals a comparison of every item.
         #[test]
         fn ainv2_preview_equals_commit(seeds in vec(seed(), 0..10), raws in vec(raw(), 1..4)) {
             let (mut svc, s, d) = sheet(&seeds);
