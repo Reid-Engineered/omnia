@@ -3545,6 +3545,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hdrhistogram",
+ "image",
  "libc",
  "omnia-agent",
  "omnia-canvas",
@@ -3621,6 +3622,34 @@ dependencies = [
  "sha2",
  "toml 1.2.1+spec-1.1.0",
  "zip",
+]
+
+[[package]]
+name = "omnia-plugin"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "libc",
+ "proptest",
+ "ron",
+ "serde",
+ "sha2",
+ "toml 1.2.1+spec-1.1.0",
+ "windows-sys",
+ "zip",
+]
+
+[[package]]
+name = "omnia-sim"
+version = "0.1.0"
+dependencies = [
+ "omnia-circuit",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-symbols",
+ "proptest",
+ "smallvec",
 ]
 
 [[package]]

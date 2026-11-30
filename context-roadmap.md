@@ -130,13 +130,16 @@ HC2 + (A3.1 or A4.1) -> C5.1          HC2 + measured split tails (CQ7) -> C5.2
 
 ## Milestone C1: the engine
 
-### C1.1 Net delta in `Change` · todo
+### C1.1 Net delta in `Change` · done
 - Lane: doc · Depends: C0.2; parts P2.1, P2.2 and P2.3; C1.9 (which edits `doc.rs` first);
   CQ10 (XD7) · Read: D2, INV10,
   CD2, CINV12, section 6.1 (XD7); parts-plan.md PD8 (change visibility); T2.8 measurements
 - Owns: `Change` and `ChangeAcc` in `crates/omnia-doc/src/command.rs`; the `Change` that
   `undo` and `redo` build in `crates/omnia-doc/src/undo.rs`; delta recording in
-  `crates/omnia-doc/src/connectivity.rs`; `crates/omnia-doc/tests/net_delta.rs`.
+  `crates/omnia-doc/src/connectivity.rs` and its public re-exports in
+  `crates/omnia-doc/src/lib.rs`; `crates/omnia-doc/tests/net_delta.rs`;
+  `context-plan.md` section 12 and 15, `canvas-plan.md` section 9, `docs/measurements/C1.1.md`
+  and `docs/measurements/C1.1/`.
   Mechanical update only: the `Change` literal in
   `crates/omnia-agent/src/schema/tests.rs` (`section_9_3_example_shapes`).
 - Do: add the transaction-level `net_delta` (`retired`, `created`, `mapping`, `moved` for pins,
@@ -163,15 +166,20 @@ HC2 + (A3.1 or A4.1) -> C5.1          HC2 + measured split tails (CQ7) -> C5.2
 - Done when: CINV1 and CINV10 pass; keys and names match CK1 and CK2 on CTC-key-01 and
   CTC-name-01 built from scratch; a unit test per key form.
 
-### C1.9 Bindings and ground evidence for lowering · todo
+### C1.9 Bindings and ground evidence for lowering · done
 Numbered after C1.8 because it was added later (XD4); it lands right after C1.2, before the
 journal and the views, so that sim S1.2 can start.
 - Lane: circuit, doc · Depends: C1.2; sim S1.1 (symbol class); parts P2.3 (releases `doc.rs`,
   XD7) · Read: section 6.1 (XD4, XD5), CK1, CK3, CK4, CD13, CD18, CINV5, CINV14, section 12
   (`Bindings`, `DocLineage`); sim-plan.md SD7, SK10, SQ3
 - Owns: `crates/omnia-circuit/src/bindings.rs`; `crates/omnia-circuit/tests/bindings.rs`; the
-  `DocLineage` type, its field and `Doc::lineage()` in `crates/omnia-doc/src/doc.rs`, with its
-  unit test there
+  `bindings` module declaration and `pub use bindings::{Bindings, BoundNet, Stale};` re-export in
+  `crates/omnia-circuit/src/lib.rs`; the `DocLineage` type, its field, `Doc::lineage()` and
+  re-export in `crates/omnia-doc/src/doc.rs` and `crates/omnia-doc/src/lib.rs`, with its unit test
+  there; the `Circuit::lineage` field/getter, `omnia_symbols::SymbolClass` wiring and `PinSortKey`
+  content/geometry population in `crates/omnia-circuit/src/graph.rs`; the `PinSortKey::cmp_cd18`
+  full geometry, parameter-override and embedded-definition tie-breakers in
+  `crates/omnia-circuit/src/keys.rs`; CD18 and section 12 signature updates in `context-plan.md`
 - Do: add the lineage token (CD18). Add the read-only `Circuit::bindings(&doc)`: refuse when
   the circuit's (lineage, revision) differs from the document's; per net its CK1 key, its
   current `NetId`, member pins as (part, stored pin index), labels and declared ground evidence
@@ -548,3 +556,71 @@ Option<NetRef>`); expanded `tests/invariants.rs` to randomized insertion permuta
 explicit id remapping (including `N(wire:<id>)` display names and equal-pin-number duplicate
 designators at distinct positions, CINV3, CINV10); listed `tests/graph.rs` and
 `tests/invariants.rs` in C1.2's **Owns**. Nothing measured; rule-1 scan clean.
+
+2026-11-29 C1.9 done — added `DocLineage` (`u64` from process-wide atomic counter) and
+`Doc::lineage()` in `crates/omnia-doc/src/doc.rs` (re-exported in `lib.rs`, hand-written `Default`,
+fresh per `new`/`Default`/`from_items`/`load`/`fork`, preserved across `apply`/`undo`/`redo`, never
+saved, excluded from `PartialEq` so `fork() == self` still holds, CD18). Wired `Circuit::lineage()`
+and `omnia_symbols::SymbolClass` (replacing C1.2's pre-S1.1 placeholder enum and name stub in
+`crates/omnia-circuit/src/graph.rs`, XD5) so `SymbolClass::Ground` and `SymbolClass::PowerRail`
+come directly from `SymbolLibrary`. Added `crates/omnia-circuit/src/bindings.rs` (`Circuit::bindings`,
+`Bindings<'a>`, `BoundNet<'a>`, `Stale`): refuses `(lineage, revision)` mismatches including
+equal-revision divergent forks, borrows directly from `Circuit` with zero heap allocations per read,
+exposes `CK1` key, current `NetId`, CD18-ordered pins `(PartId, u32)` and labels, and declared
+`CK4` ground evidence (`Ground`-class parts and `"0"` labels only, no name or topology heuristics,
+CD13, XD4, SK10, SQ3). Updated `context-plan.md` section 12 to match the final `Bindings`
+signatures (`Bindings::net_of_pin -> Option<BoundNet<'a>>`, `Circuit::lineage`, `net_count`,
+`net_by_doc_id`, `net_by_key`, `BoundNet::is_ground_reference`). Added `crates/omnia-circuit/tests/bindings.rs`
+covering CINV14 property tests (including shuffled insertion orders and independent connectivity,
+ground and CD18 oracles), CTC-bind-01 (with non-primary `SetParam`, wire delete, undo and
+same-revision divergent forks), CTC-bind-02 (all CD18 tie-breaks and net groups under reversed
+insertion), CTC-gnd-02 (`Ground`-part and `"0"`-label nets vs non-reference heuristics and power
+rails; `ground`-role pin `NetKind::Ground (Declared)` waits for C3.1), zero-allocation read proof
+with negative control, `doc.rs` lineage unit test, four `compile_fail,E0277` doctests proving
+`CircuitKey` has no conversion to or from `NetId`, and CINV1 dependency check. Sim S1.2 can now
+consume `Circuit::bindings` and `Doc::lineage`; C1.1 is unblocked on `doc.rs` (XD7). Nothing
+measured; rule-1 scan clean.
+
+2026-11-29 C1.9 review fixes — addressed pass-1 (`f3de32c7`) and pass-2 (`383d078f`) independent
+review findings: extended CD18 (`context-plan.md`) and `PinSortKey::cmp_cd18`
+(`crates/omnia-circuit/src/keys.rs`, populated in `crates/omnia-circuit/src/graph.rs`) to compare
+each part's full stored world pin geometry (in stored pin index order, lexicographical by `(x, y)`),
+part world origin `(x, y)`, parameter overrides (`Params`), and embedded part definition
+(`EmbeddedPartDef` in canonical field order) after body bounds and before `PartId`, all without
+allocating, preventing reversed insertion of coincident unmodelled or modelled parts from flipping
+CK1 anchors or member order; updated the independent CD18 oracle and CINV3 canonicalizer and added
+reversed-insertion regressions (`Doc::from_items` unmodelled pin/origin cases plus modelled `tc1`
+and `EmbeddedPartDef` cases) in `crates/omnia-circuit/tests/bindings.rs`; expanded `C1.9`'s
+**Owns** line to list the `omnia-circuit/src/lib.rs` re-export, `graph.rs`, `keys.rs`,
+`omnia-doc/src/lib.rs`, and `context-plan.md` hunks explicitly. Nothing measured; rule-1 scan clean.
+
+2026-11-29 C1.1 done — added transaction-level `NetDelta` (`retired`, `created`, `mapping`,
+`moved`, `labels`, `renumbered`, with `NetMember`, `MovedMember`, `NetMapping`, `NetRenumber`,
+and `NetDelta::is_empty`, re-exported from `omnia-doc`) and surviving-item edit lists
+(`edited_parts`, `modified_wires`, `modified_labels` beside P2.2's `modified`, keeping PD8's
+meaning unchanged) to `Change` and `ChangeAcc` in `crates/omnia-doc/src/command.rs`, `undo.rs`,
+and `connectivity.rs` (CD2, CINV12, XD7). `Connectivity` maintains `Comp::pin_count`,
+`Comp::label_total`, and `Net::member_count` (verified in `assert_invariants`), plus a
+generation-stamped `DeltaRecorder` (whose `Clone` returns empty so `Doc::fork` copies zero
+scratch state) using O(1) member-count conservation to classify unchanged, renumbered, staying,
+retired, and created nets without scanning untouched members. `ChangeAcc` snapshots touched
+pre-existing items lazily (cloning `Params` only when mutated/removed, spilling to hash indexes
+at >= 16 items) so batches, `Transform` undo/redo, `ReplaceWires`, `SetParam`, `UpdatePartDef`,
+and self-cancelling edits report exact surviving changes. Updated `crates/omnia-agent/src/schema/tests.rs`
+(`section_9_3_example_shapes`, JSON assertion unchanged), fixed the types in `context-plan.md`
+§12 (and §15 status) and `canvas-plan.md` §9 (`nets_changed` keeps D2 meaning with
+`!net_delta.is_empty() => nets_changed`), and added `crates/omnia-doc/tests/net_delta.rs`
+proving CINV12 over a T5.1-style random generator (apply, undo, redo, batches, `SetParam`,
+`UpdatePartDef`, `Transform`, `DragSegment`, `Paste`, `Delete { with_wires }`) plus targeted
+unit tests. Note for C1.3: a refused `Batch` that rolls back mid-transaction can renumber a
+`NetId` via `free_nets` while keeping `revision` unchanged (partition stays isomorphic under
+INV10). Paired (delta off `cb27408` vs delta on) command-boundary run on Windows development
+machine (`x86_64`, 16C/24T, Windows 11 Home 26200, AC, Silent scheme; non-certifying, 10
+interleaved rotating reps × 1,000 obs/case, recorded in `docs/measurements/C1.1.md`):
+`doc_10k_wire_add` p50 +0.0003 ms (p99 0.0035 -> 0.0039 ms), `doc_10k_wire_delete` p50
++0.0004 ms (p99 0.0009 -> 0.0016 ms), `doc_10k_move_100` p50 +0.0483 ms (p99 5.5534 ->
+4.6178 ms), `doc_10k_move_100_connected` p50 +0.1119 ms (p99 8.7328 -> 7.6790 ms),
+`doc_chain_20k_add` p50 +0.1144 ms (p99 0.1630 -> 0.3695 ms), `doc_chain_20k_delete` p50
++0.0432 ms (p99 0.5338 -> 0.5124 ms), `doc_label_bridge_add` p50 +0.1946 ms (p99 0.0561 ->
+0.3488 ms), `doc_label_bridge_delete` p50 +0.1947 ms (p99 0.2343 -> 0.5454 ms). Orion reference
+re-run requested at HC2. Rule-1 scan clean.

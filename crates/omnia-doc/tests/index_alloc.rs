@@ -570,3 +570,24 @@ fn doc_query_touching_allocates_nothing_with_capacity() {
         assert_eq!(full.len(), 31);
     }
 }
+
+#[test]
+fn cow_cells_stay_zero_alloc_after_fork_drop() {
+    let mut index = SpatialIndex::new();
+    let id = ItemId::Part(PartId(0));
+    let area = rect(0, 0, GRID_NM, GRID_NM);
+    index.insert(id, area).unwrap();
+
+    // Clone (as Doc::fork does) and drop it: the single remaining owner must mutate in place
+    // with zero allocations when moving an item inside an already-warm cell.
+    let fork = index.clone();
+    drop(fork);
+
+    for _ in 0..3 {
+        let (_, allocs) = count_allocs(|| {
+            index.remove(id).unwrap();
+            index.insert(id, area).unwrap();
+        });
+        assert_eq!(allocs, 0, "warm single-owner cell mutation allocated");
+    }
+}
