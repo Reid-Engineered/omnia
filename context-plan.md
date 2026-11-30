@@ -566,8 +566,11 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 - **Net and pin order.** Bindings and the `net` view's member list compare pins by designator
   and pin number (each in natural order), then by pin world position (x, y). For coincident
   pins, compare the parts' symbol (numeric symbol id), value text (byte order), orientation
-  (encoded `Orient` order) and bounds (world body rectangle, minimum corner then maximum,
-  each by x then y). Compare part id and stored pin index only after those fields.
+  (encoded `Orient` order), bounds (world body rectangle, minimum corner then maximum,
+  each by x then y), full stored world pin positions in stored pin index order (lexicographical
+  by x then y), part world origin (x, y), parameter overrides (`Params` in key byte order,
+  comparing variant kind then stored value), and embedded part definition (`EmbeddedPartDef`
+  in canonical field order). Compare part id and stored pin index only after those fields.
   Order nets with pins by their lowest pin in that order, followed by nets with labels and
   no pins, then by wire-only islands. Order the label group by its lowest label (text in
   byte order, position by x then y, label id) and wire-only islands by their CK1 anchor
@@ -937,6 +940,7 @@ pub struct Circuit { /* rows, CSR, interner, journal, caches */ }
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
     pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change); // CB1
+    pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
     pub fn resolve(&self, handle: &str, allowed: Kinds) -> Resolution<'_>;        // CB3, CK13
@@ -953,10 +957,13 @@ impl Circuit {
 // Read-only interface for simulation lowering (XD4). Borrowed, so a read allocates nothing.
 pub struct Bindings<'a> { /* lineage, revision, nets, pins, ground evidence */ }
 impl<'a> Bindings<'a> {
-    pub fn lineage(&self) -> DocLineage;                 // equals Doc::lineage()
-    pub fn revision(&self) -> u64;                       // equals Doc::revision()
-    pub fn nets(&self) -> impl Iterator<Item = BoundNet<'a>>; // CD18 net order
-    pub fn net_of_pin(&self, part: PartId, pin: u32) -> BoundNet<'a>; // pin = stored pin index (PD5)
+    pub fn lineage(&self) -> DocLineage;                               // equals Doc::lineage()
+    pub fn revision(&self) -> u64;                                     // equals Doc::revision()
+    pub fn net_count(&self) -> usize;
+    pub fn nets(&self) -> impl ExactSizeIterator<Item = BoundNet<'a>>; // CD18 net order
+    pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<BoundNet<'a>>; // pin = stored pin index (PD5)
+    pub fn net_by_doc_id(&self, net: NetId) -> Option<BoundNet<'a>>;
+    pub fn net_by_key(&self, key: &CircuitKey) -> Option<BoundNet<'a>>;
 }
 pub struct BoundNet<'a> {
     pub key: &'a CircuitKey,          // CK1; never a NetKey or a NodeId
@@ -965,6 +972,7 @@ pub struct BoundNet<'a> {
     pub labels: &'a [LabelId],
     pub ground: &'a [GroundEvidence], // empty unless declared (CK4)
 }
+impl BoundNet<'_> { pub const fn is_ground_reference(&self) -> bool; }
 pub enum GroundEvidence { GroundSymbol(PartId), ZeroLabel(LabelId) }
 
 pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
@@ -972,7 +980,7 @@ pub enum Format { Lines, Json }
 pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize }
 
 // ---- omnia-doc (C1.9) ----
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocLineage(u64);           // fresh per Doc value: new, Default, load, fork (CD18)
 impl Doc { pub fn lineage(&self) -> DocLineage; }
 

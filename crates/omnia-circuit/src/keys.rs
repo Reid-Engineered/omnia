@@ -6,7 +6,11 @@
 
 use std::{cmp::Ordering, fmt, sync::Arc};
 
-use omnia_doc::{LabelId, Orient, PartId, Pt, Rect, SymbolId, Wire, WireId};
+use omnia_doc::{
+    EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, LabelId, Orient,
+    ParamKind, ParamValue, Params, PartId, PinRole as DocPinRole, PrimitiveKind, Pt, Rect,
+    SupplyDecl, SymbolId, Wire, WireId,
+};
 
 /// Stable circuit key of a logical net derived from the document at the current revision (CK1).
 ///
@@ -147,7 +151,9 @@ fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
 ///
 /// Order: designator (natural), pin number (natural), pin world position `(x, y)`, part symbol
 /// (numeric id), part value (byte order), part orientation (encoded `Orient` raw order), part
-/// world body bounds (`min.x, min.y, max.x, max.y`), part id, stored pin index.
+/// world body bounds (`min.x, min.y, max.x, max.y`), part full stored world pin positions in
+/// stored pin index order (lexicographical by `(x, y)`), part world origin `(x, y)`, parameter
+/// overrides (`Params`), embedded part definition (`EmbeddedPartDef`), part id, stored pin index.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PinSortKey<'a> {
     pub(crate) designator: &'a str,
@@ -157,6 +163,10 @@ pub(crate) struct PinSortKey<'a> {
     pub(crate) value: &'a str,
     pub(crate) orient: Orient,
     pub(crate) bounds: Rect,
+    pub(crate) part_pins: &'a [Pt],
+    pub(crate) part_at: Pt,
+    pub(crate) part_params: Option<&'a Params>,
+    pub(crate) part_def: Option<&'a EmbeddedPartDef>,
     pub(crate) part: PartId,
     pub(crate) pin_index: u32,
 }
@@ -183,8 +193,349 @@ impl PinSortKey<'_> {
                         other.bounds.max.y,
                     ))
             })
+            .then_with(|| {
+                self.part_pins
+                    .iter()
+                    .map(|p| (p.x, p.y))
+                    .cmp(other.part_pins.iter().map(|p| (p.x, p.y)))
+            })
+            .then_with(|| (self.part_at.x, self.part_at.y).cmp(&(other.part_at.x, other.part_at.y)))
+            .then_with(|| cmp_params(self.part_params, other.part_params))
+            .then_with(|| cmp_embedded_part_def(self.part_def, other.part_def))
             .then_with(|| self.part.0.cmp(&other.part.0))
             .then_with(|| self.pin_index.cmp(&other.pin_index))
+    }
+}
+
+fn cmp_params(a: Option<&Params>, b: Option<&Params>) -> Ordering {
+    let mut ia = a.into_iter().flat_map(|m| m.iter());
+    let mut ib = b.into_iter().flat_map(|m| m.iter());
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some((ka, va)), Some((kb, vb))) => {
+                let ord = ka
+                    .as_bytes()
+                    .cmp(kb.as_bytes())
+                    .then_with(|| cmp_param_value(va, vb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+        }
+    }
+}
+
+fn cmp_param_value(a: &ParamValue, b: &ParamValue) -> Ordering {
+    let rank = |v: &ParamValue| -> u8 {
+        match v {
+            ParamValue::Real { .. } => 0,
+            ParamValue::Int(_) => 1,
+            ParamValue::Bool(_) => 2,
+            ParamValue::Enum(_) => 3,
+            ParamValue::Text(_) => 4,
+        }
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (ParamValue::Real { raw: ra, value: va }, ParamValue::Real { raw: rb, value: vb }) => {
+            ra.as_bytes().cmp(rb.as_bytes()).then_with(|| va.cmp(vb))
+        }
+        (ParamValue::Int(x), ParamValue::Int(y)) => x.cmp(y),
+        (ParamValue::Bool(x), ParamValue::Bool(y)) => x.cmp(y),
+        (ParamValue::Enum(x), ParamValue::Enum(y)) | (ParamValue::Text(x), ParamValue::Text(y)) => {
+            x.as_bytes().cmp(y.as_bytes())
+        }
+        _ => unreachable!("variants matched by rank"),
+    })
+}
+
+fn cmp_opt_str_bytes(a: Option<&Arc<str>>, b: Option<&Arc<str>>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(x), Some(y)) => x.as_bytes().cmp(y.as_bytes()),
+    }
+}
+
+fn cmp_doc_pin_role(a: DocPinRole, b: DocPinRole) -> Ordering {
+    let rank = |r: DocPinRole| -> u8 {
+        match r {
+            DocPinRole::Passive => 0,
+            DocPinRole::Input => 1,
+            DocPinRole::Output => 2,
+            DocPinRole::Bidir => 3,
+            DocPinRole::Power => 4,
+            DocPinRole::Ground => 5,
+            DocPinRole::NoConnect => 6,
+        }
+    };
+    rank(a).cmp(&rank(b))
+}
+
+fn cmp_primitive_kind(a: PrimitiveKind, b: PrimitiveKind) -> Ordering {
+    let rank = |k: PrimitiveKind| -> u8 {
+        match k {
+            PrimitiveKind::Resistor => 0,
+            PrimitiveKind::Capacitor => 1,
+            PrimitiveKind::Inductor => 2,
+            PrimitiveKind::Potentiometer => 3,
+            PrimitiveKind::VSource => 4,
+            PrimitiveKind::ISource => 5,
+            PrimitiveKind::Vcvs => 6,
+            PrimitiveKind::Cccs => 7,
+            PrimitiveKind::Vccs => 8,
+            PrimitiveKind::Ccvs => 9,
+            PrimitiveKind::Ground => 10,
+            PrimitiveKind::Switch => 11,
+            PrimitiveKind::Rail => 12,
+        }
+    };
+    rank(a).cmp(&rank(b))
+}
+
+fn cmp_embedded_pin(a: &EmbeddedPin, b: &EmbeddedPin) -> Ordering {
+    let EmbeddedPin {
+        number: na,
+        name: name_a,
+        role: ra,
+    } = a;
+    let EmbeddedPin {
+        number: nb,
+        name: name_b,
+        role: rb,
+    } = b;
+    na.as_bytes()
+        .cmp(nb.as_bytes())
+        .then_with(|| name_a.as_bytes().cmp(name_b.as_bytes()))
+        .then_with(|| cmp_doc_pin_role(*ra, *rb))
+}
+
+fn cmp_param_kind(a: &ParamKind, b: &ParamKind) -> Ordering {
+    let rank = |k: &ParamKind| -> u8 {
+        match k {
+            ParamKind::Real { .. } => 0,
+            ParamKind::Int { .. } => 1,
+            ParamKind::Bool => 2,
+            ParamKind::Enum(_) => 3,
+            ParamKind::Text => 4,
+        }
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (
+            ParamKind::Real {
+                unit: ua,
+                min: mina,
+                max: maxa,
+            },
+            ParamKind::Real {
+                unit: ub,
+                min: minb,
+                max: maxb,
+            },
+        ) => cmp_opt_str_bytes(ua.as_ref(), ub.as_ref())
+            .then_with(|| mina.cmp(minb))
+            .then_with(|| maxa.cmp(maxb)),
+        (
+            ParamKind::Int {
+                min: mina,
+                max: maxa,
+            },
+            ParamKind::Int {
+                min: minb,
+                max: maxb,
+            },
+        ) => mina.cmp(minb).then_with(|| maxa.cmp(maxb)),
+        (ParamKind::Bool, ParamKind::Bool) | (ParamKind::Text, ParamKind::Text) => Ordering::Equal,
+        (ParamKind::Enum(va), ParamKind::Enum(vb)) => va
+            .iter()
+            .map(|s| s.as_bytes())
+            .cmp(vb.iter().map(|s| s.as_bytes())),
+        _ => unreachable!("variants matched by rank"),
+    })
+}
+
+fn cmp_embedded_param_spec(a: &EmbeddedParamSpec, b: &EmbeddedParamSpec) -> Ordering {
+    let EmbeddedParamSpec {
+        name: na,
+        label: la,
+        kind: ka,
+        default: da,
+        optional: oa,
+    } = a;
+    let EmbeddedParamSpec {
+        name: nb,
+        label: lb,
+        kind: kb,
+        default: db,
+        optional: ob,
+    } = b;
+    na.as_bytes()
+        .cmp(nb.as_bytes())
+        .then_with(|| la.as_bytes().cmp(lb.as_bytes()))
+        .then_with(|| cmp_param_kind(ka, kb))
+        .then_with(|| cmp_param_value(da, db))
+        .then_with(|| oa.cmp(ob))
+}
+
+fn cmp_supply_decl(a: Option<&SupplyDecl>, b: Option<&SupplyDecl>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (
+            Some(SupplyDecl {
+                pos: pa,
+                neg: na,
+                implicit: ia,
+            }),
+            Some(SupplyDecl {
+                pos: pb,
+                neg: nb,
+                implicit: ib,
+            }),
+        ) => pa.cmp(pb).then_with(|| na.cmp(nb)).then_with(|| ia.cmp(ib)),
+    }
+}
+
+fn cmp_sim_binding(a: &EmbeddedSimBinding, b: &EmbeddedSimBinding) -> Ordering {
+    let rank = |s: &EmbeddedSimBinding| -> u8 {
+        match s {
+            EmbeddedSimBinding::None => 0,
+            EmbeddedSimBinding::Primitive { .. } => 1,
+            EmbeddedSimBinding::Model { .. } => 2,
+            EmbeddedSimBinding::Subckt { .. } => 3,
+        }
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (EmbeddedSimBinding::None, EmbeddedSimBinding::None) => Ordering::Equal,
+        (
+            EmbeddedSimBinding::Primitive {
+                kind: ka,
+                terminals: ta,
+            },
+            EmbeddedSimBinding::Primitive {
+                kind: kb,
+                terminals: tb,
+            },
+        ) => cmp_primitive_kind(*ka, *kb).then_with(|| ta.cmp(tb)),
+        (
+            EmbeddedSimBinding::Model {
+                spice_prefix: pa,
+                entry: ea,
+                terminals: ta,
+                spice: sa,
+                supply: sua,
+            },
+            EmbeddedSimBinding::Model {
+                spice_prefix: pb,
+                entry: eb,
+                terminals: tb,
+                spice: sb,
+                supply: sub,
+            },
+        ) => pa
+            .cmp(pb)
+            .then_with(|| ea.as_bytes().cmp(eb.as_bytes()))
+            .then_with(|| ta.cmp(tb))
+            .then_with(|| sa.as_bytes().cmp(sb.as_bytes()))
+            .then_with(|| cmp_supply_decl(sua.as_ref(), sub.as_ref())),
+        (
+            EmbeddedSimBinding::Subckt {
+                entry: ea,
+                terminals: ta,
+                spice: sa,
+                supply: sua,
+            },
+            EmbeddedSimBinding::Subckt {
+                entry: eb,
+                terminals: tb,
+                spice: sb,
+                supply: sub,
+            },
+        ) => ea
+            .as_bytes()
+            .cmp(eb.as_bytes())
+            .then_with(|| ta.cmp(tb))
+            .then_with(|| sa.as_bytes().cmp(sb.as_bytes()))
+            .then_with(|| cmp_supply_decl(sua.as_ref(), sub.as_ref())),
+        _ => unreachable!("variants matched by rank"),
+    })
+}
+
+fn cmp_slice_by<T>(a: &[T], b: &[T], mut cmp: impl FnMut(&T, &T) -> Ordering) -> Ordering {
+    for (x, y) in a.iter().zip(b.iter()) {
+        let ord = cmp(x, y);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn cmp_embedded_part_def(a: Option<&EmbeddedPartDef>, b: Option<&EmbeddedPartDef>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(a), Some(b)) => {
+            if std::ptr::eq(a, b) {
+                return Ordering::Equal;
+            }
+            let EmbeddedPartDef {
+                source_id: sa,
+                content_hash: ha,
+                name: na,
+                category: ca,
+                description: da,
+                designator_prefix: dpa,
+                symbol: syma,
+                local_pins: lpa,
+                local_bounds: lba,
+                pins: pins_a,
+                params: params_a,
+                primary_param: ppa,
+                sim: sim_a,
+            } = a;
+            let EmbeddedPartDef {
+                source_id: sb,
+                content_hash: hb,
+                name: nb,
+                category: cb,
+                description: db,
+                designator_prefix: dpb,
+                symbol: symb,
+                local_pins: lpb,
+                local_bounds: lbb,
+                pins: pins_b,
+                params: params_b,
+                primary_param: ppb,
+                sim: sim_b,
+            } = b;
+            sa.as_bytes()
+                .cmp(sb.as_bytes())
+                .then_with(|| ha.cmp(hb))
+                .then_with(|| na.as_bytes().cmp(nb.as_bytes()))
+                .then_with(|| ca.as_bytes().cmp(cb.as_bytes()))
+                .then_with(|| da.as_bytes().cmp(db.as_bytes()))
+                .then_with(|| dpa.as_bytes().cmp(dpb.as_bytes()))
+                .then_with(|| syma.raw().cmp(&symb.raw()))
+                .then_with(|| {
+                    lpa.iter()
+                        .map(|p| (p.x, p.y))
+                        .cmp(lpb.iter().map(|p| (p.x, p.y)))
+                })
+                .then_with(|| {
+                    (lba.min.x, lba.min.y, lba.max.x, lba.max.y)
+                        .cmp(&(lbb.min.x, lbb.min.y, lbb.max.x, lbb.max.y))
+                })
+                .then_with(|| cmp_slice_by(pins_a, pins_b, cmp_embedded_pin))
+                .then_with(|| cmp_slice_by(params_a, params_b, cmp_embedded_param_spec))
+                .then_with(|| cmp_opt_str_bytes(ppa.as_ref(), ppb.as_ref()))
+                .then_with(|| cmp_sim_binding(sim_a, sim_b))
+        }
     }
 }
 
