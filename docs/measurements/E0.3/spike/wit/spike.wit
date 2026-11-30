@@ -1,0 +1,14 @@
+// Minimal WIT interface mirroring a slice of `omnia:plugin@0.1.0` (plugin-plan.md section 10)
+// for Spike ES1 (E0.3).
+package omnia:spike@0.1.0;
+
+interface doc-read {
+    revision: func() -> u64;
+    part-count: func() -> u32;
+}
+
+world spike-plugin {
+    import doc-read;
+    export run-command: func(command-id: string, args-json: string) -> result<string, string>;
+    export spin-forever: func() -> u32;
+}

@@ -1,0 +1,10 @@
+{"engine_init_ms":0.1376,"linker_ms":0.0372,"deserialize_file_ms":0.4307,"instantiate_ms":0.0961,"first_call_ms":0.0057,"total_ms":0.7073}
+{"engine_init_ms":0.1384,"linker_ms":0.0376,"deserialize_file_ms":0.4446,"instantiate_ms":0.0941,"first_call_ms":0.0056,"total_ms":0.7203}
+{"engine_init_ms":0.1467,"linker_ms":0.0362,"deserialize_file_ms":0.5538,"instantiate_ms":0.1069,"first_call_ms":0.0062,"total_ms":0.8498}
+{"engine_init_ms":0.1504,"linker_ms":0.0385,"deserialize_file_ms":0.4533,"instantiate_ms":0.0997,"first_call_ms":0.0060,"total_ms":0.7479}
+{"engine_init_ms":0.1443,"linker_ms":0.0396,"deserialize_file_ms":0.4936,"instantiate_ms":0.1009,"first_call_ms":0.0060,"total_ms":0.7844}
+{"engine_init_ms":0.1417,"linker_ms":0.0388,"deserialize_file_ms":0.4582,"instantiate_ms":0.1026,"first_call_ms":0.0062,"total_ms":0.7475}
+{"engine_init_ms":0.1481,"linker_ms":0.0404,"deserialize_file_ms":0.4689,"instantiate_ms":0.1009,"first_call_ms":0.0059,"total_ms":0.7642}
+{"engine_init_ms":0.1458,"linker_ms":0.0394,"deserialize_file_ms":0.4677,"instantiate_ms":0.0983,"first_call_ms":0.0060,"total_ms":0.7572}
+{"engine_init_ms":0.1441,"linker_ms":0.0389,"deserialize_file_ms":0.5140,"instantiate_ms":0.0993,"first_call_ms":0.0063,"total_ms":0.8026}
+{"engine_init_ms":0.1411,"linker_ms":0.0368,"deserialize_file_ms":0.4481,"instantiate_ms":0.0999,"first_call_ms":0.0063,"total_ms":0.7322}
