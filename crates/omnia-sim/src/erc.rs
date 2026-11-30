@@ -207,6 +207,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     for (part_id, part) in doc.parts() {
         let sym = symbols.try_get(part.symbol);
         let sym_class = sym.map_or(SymbolClass::Component, |s| s.class);
+        let sym_name = sym.map(|s| s.name);
         if sym_class != SymbolClass::Ground {
             has_non_ground_part = true;
         }
@@ -220,51 +221,60 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
                 .push((part_content_key(part_id, part), part_id));
         }
 
-        let Some(def_id) = doc.part_def_id(part_id) else {
+        // ERC009: definitions that lowering cannot read (SD8, mirroring `CircuitIr::lower`).
+        // A symbol outside the library or a part without its embedded definition is refused
+        // before any class dispatch; these are defensive, as `Doc::apply` and the loader keep
+        // both in place.
+        if sym.is_none() {
+            emit_erc009(
+                &mut entries,
+                part_id,
+                part,
+                None,
+                "uses a symbol that is not in the library",
+            );
+            continue;
+        }
+        let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id)) else {
+            emit_erc009(
+                &mut entries,
+                part_id,
+                part,
+                sym_name,
+                "is missing its embedded part definition",
+            );
             continue;
         };
-        let Some(def) = doc.part_def(def_id) else {
+
+        // `Instrument` and `Probe` parts are lowered by class, not by binding (SD10).
+        let lowered_by_binding = !matches!(sym_class, SymbolClass::Instrument | SymbolClass::Probe);
+        if lowered_by_binding && let Some(reason) = primitive_arity_fault(&def.sim) {
+            emit_erc009(&mut entries, part_id, part, sym_name, &reason);
             continue;
-        };
+        }
 
         // ERC003: typed parameter validation on modelled parts, or legacy PK4 check on
         // unmodelled numeric-value components.
-        check_erc003_for_part(
-            doc,
-            part_id,
-            part,
-            def,
-            sym.map(|s| s.name),
-            sym_class,
-            &mut entries,
-        );
+        check_erc003_for_part(doc, part_id, part, def, sym_name, sym_class, &mut entries);
 
-        // ERC009: connected Component-class part with binding None (SD3, SD8).
-        if sym_class == SymbolClass::Component
-            && def.sim == EmbeddedSimBinding::None
-            && part_has_connected_pin(doc, bindings, part_id, &mut wire_buf)
+        // ERC009: binding None on a connected Component-class part, or on any PowerRail-class
+        // part, which lowering refuses whether or not it is connected (SD3, SD8, SD10).
+        if def.sim == EmbeddedSimBinding::None
+            && (sym_class == SymbolClass::PowerRail
+                || (sym_class == SymbolClass::Component
+                    && part_has_connected_pin(doc, bindings, part_id, &mut wire_buf)))
         {
-            let label = part_display_name(part, sym.map(|s| s.name));
-            push_diag(
+            emit_erc009(
                 &mut entries,
-                Some((part.at.y, part.at.x)),
-                (0, part_id.0),
-                ErcDiagnostic {
-                    severity: ErcSeverity::Error,
-                    code: ErcCode::Erc009,
-                    parts: vec![part_id],
-                    pin: None,
-                    nets: Vec::new(),
-                    probe: None,
-                    requested_net: None,
-                    message: format!("Part {label} has no simulation model"),
-                    hint: Some("Replace this part with a modelled library part.".to_owned()),
-                },
+                part_id,
+                part,
+                sym_name,
+                "has no simulation model",
             );
         }
 
         // ERC008: model-required supply check via shared SD3/SQ8 predicate.
-        check_erc008_for_part(doc, bindings, part_id, part, def, &mut entries);
+        check_erc008_for_part(bindings, part_id, part, sym_name, def, &mut entries);
 
         // Collect supply rails for ERC010 and ERC004.
         if let EmbeddedSimBinding::Primitive {
@@ -451,6 +461,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     // ---- ERC004: Zero-resistance loop of ideal voltage sources or supply rails ----
     check_erc004_voltage_source_loops(
         doc,
+        &symbols,
         bindings,
         &bound_nets,
         &net_id_to_idx,
@@ -698,6 +709,49 @@ fn part_display_name(part: &Part, sym_name: Option<&str>) -> String {
     }
 }
 
+/// Pushes one `ERC009` Error naming `part` with the replacement hint (`SD8`).
+fn emit_erc009(
+    entries: &mut Vec<(DiagnosticSortKey, ErcDiagnostic)>,
+    part_id: PartId,
+    part: &Part,
+    sym_name: Option<&str>,
+    reason: &str,
+) {
+    let label = part_display_name(part, sym_name);
+    push_diag(
+        entries,
+        Some((part.at.y, part.at.x)),
+        (0, part_id.0),
+        ErcDiagnostic {
+            severity: ErcSeverity::Error,
+            code: ErcCode::Erc009,
+            parts: vec![part_id],
+            pin: None,
+            nets: Vec::new(),
+            probe: None,
+            requested_net: None,
+            message: format!("Part {label} {reason}"),
+            hint: Some("Replace this part with a modelled library part.".to_owned()),
+        },
+    );
+}
+
+/// Returns why a primitive binding's terminal list does not match its kind's arity, as
+/// lowering refuses it (`PK6`, `PD5`); `ground` terminals are never read by lowering.
+fn primitive_arity_fault(sim: &EmbeddedSimBinding) -> Option<String> {
+    let EmbeddedSimBinding::Primitive { kind, terminals } = sim else {
+        return None;
+    };
+    if *kind == PrimitiveKind::Ground || terminals.len() == kind.arity() {
+        return None;
+    }
+    Some(format!(
+        "has an invalid simulation binding: primitive {kind:?} requires {} terminal(s), got {}",
+        kind.arity(),
+        terminals.len()
+    ))
+}
+
 fn part_has_connected_pin(
     doc: &Doc,
     bindings: &Bindings<'_>,
@@ -731,6 +785,7 @@ pub(crate) fn validate_param_against_spec(
 ) -> Result<(), String> {
     match (&spec.kind, value) {
         (ParamKind::Real { unit, min, max }, ParamValue::Real { raw, value: v }) => {
+            check_param_text_len(spec, raw)?;
             let parsed = parse_value(raw, unit.as_deref()).map_err(|err| {
                 format!(
                     "parameter `{}` value {:?} failed PK4 parse: {err}",
@@ -786,7 +841,8 @@ pub(crate) fn validate_param_against_spec(
             }
             Ok(())
         }
-        (ParamKind::Bool, ParamValue::Bool(_)) | (ParamKind::Text, ParamValue::Text(_)) => Ok(()),
+        (ParamKind::Bool, ParamValue::Bool(_)) => Ok(()),
+        (ParamKind::Text, ParamValue::Text(text)) => check_param_text_len(spec, text),
         (ParamKind::Enum(variants), ParamValue::Enum(selected)) => {
             if variants.iter().any(|v| v == selected) {
                 Ok(())
@@ -803,6 +859,19 @@ pub(crate) fn validate_param_against_spec(
             value.kind_name()
         )),
     }
+}
+
+/// `PK7` string cap shared with `omnia_doc::part_def` (`PD6`).
+fn check_param_text_len(spec: &EmbeddedParamSpec, text: &str) -> Result<(), String> {
+    let max = omnia_doc::part_def::MAX_PARAM_STRING_BYTES;
+    if text.len() > max {
+        return Err(format!(
+            "parameter `{}` text is {} bytes, longer than {max}",
+            spec.name,
+            text.len()
+        ));
+    }
+    Ok(())
 }
 
 /// Returns the expected `PK4` unit token(s) for a legacy unmodelled numeric-value symbol, or
@@ -1020,10 +1089,40 @@ fn check_erc003_for_part(
                     }
                 }
             }
-            PrimitiveKind::Vcvs
-            | PrimitiveKind::Vccs
-            | PrimitiveKind::Cccs
-            | PrimitiveKind::Ccvs => {}
+            // Required real parameters, tried in lowering's order (`expand_primitive`).
+            PrimitiveKind::Vcvs | PrimitiveKind::Cccs => {
+                check_required_real_chain(
+                    doc,
+                    part_id,
+                    part,
+                    &label,
+                    &failed_params,
+                    &["gain"],
+                    entries,
+                );
+            }
+            PrimitiveKind::Vccs => {
+                check_required_real_chain(
+                    doc,
+                    part_id,
+                    part,
+                    &label,
+                    &failed_params,
+                    &["gm", "gain"],
+                    entries,
+                );
+            }
+            PrimitiveKind::Ccvs => {
+                check_required_real_chain(
+                    doc,
+                    part_id,
+                    part,
+                    &label,
+                    &failed_params,
+                    &["rm", "transresistance", "gain"],
+                    entries,
+                );
+            }
         },
         EmbeddedSimBinding::Model { .. } | EmbeddedSimBinding::Subckt { .. } => {
             if def.param("model").is_some() && !failed_params.contains("model") {
@@ -1047,6 +1146,49 @@ fn check_erc003_for_part(
             }
         }
     }
+}
+
+/// Mirrors lowering's fallback chain of real parameters (`expand_primitive`): the first name
+/// that resolves must be real, and at least one must resolve (`ERC003`).
+fn check_required_real_chain(
+    doc: &Doc,
+    part_id: PartId,
+    part: &Part,
+    label: &str,
+    failed: &BTreeSet<String>,
+    names: &[&str],
+    entries: &mut Vec<(DiagnosticSortKey, ErcDiagnostic)>,
+) {
+    for &name in names {
+        if failed.contains(name) {
+            return;
+        }
+        match doc.resolved_param(part_id, name) {
+            None => {}
+            Some(ParamValue::Real { .. }) => return,
+            Some(other) => {
+                emit_erc003(
+                    entries,
+                    part_id,
+                    part,
+                    label,
+                    format!(
+                        "parameter `{name}` expected real, got {}",
+                        other.kind_name()
+                    ),
+                );
+                return;
+            }
+        }
+    }
+    let listed: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    emit_erc003(
+        entries,
+        part_id,
+        part,
+        label,
+        format!("missing required parameter {}", listed.join(" or ")),
+    );
 }
 
 fn check_source_params_erc003(
@@ -1221,14 +1363,14 @@ fn emit_erc003(
 // ============================================================================
 
 fn check_erc008_for_part(
-    _doc: &Doc,
     bindings: &Bindings<'_>,
     part_id: PartId,
     part: &Part,
+    sym_name: Option<&str>,
     def: &EmbeddedPartDef,
     entries: &mut Vec<(DiagnosticSortKey, ErcDiagnostic)>,
 ) {
-    let label = part_display_name(part, None);
+    let label = part_display_name(part, sym_name);
     match classify_supply_status(def, part_id, bindings) {
         Ok(None) | Ok(Some(SupplyStatus::Connected)) => {}
         Ok(Some(SupplyStatus::ImplicitFallback { pos_v, neg_v })) => {
@@ -1390,6 +1532,7 @@ struct VSourceEdge {
 
 fn check_erc004_voltage_source_loops(
     doc: &Doc,
+    symbols: &SymbolLibrary,
     bindings: &Bindings<'_>,
     bound_nets: &[BoundNet<'_>],
     net_id_to_idx: &BTreeMap<NetId, usize>,
@@ -1468,7 +1611,7 @@ fn check_erc004_voltage_source_loops(
         };
 
         let pkey = part_content_key(part_id, part);
-        let label = part_display_name(part, None);
+        let label = part_display_name(part, symbols.try_get(part.symbol).map(|s| s.name));
 
         for &(t_pos, t_neg, sub_tag) in pin_pairs {
             let Some(net_pos) = bindings.net_of_pin(part_id, u32::from(terminals[t_pos])) else {
@@ -3088,5 +3231,220 @@ mod tests {
         assert!(diags.iter().any(|d| {
             d.probe.as_deref() == Some("diff_bad") && d.requested_net.as_deref() == Some("ABSENT")
         }));
+    }
+
+    /// Embeds `def` as a fresh part at `at` through `Command::PlacePart` (internal fixture).
+    fn embed(
+        doc: &mut Doc,
+        def: EmbeddedPartDef,
+        symbol: omnia_doc::SymbolId,
+        at: Pt,
+        designator: &str,
+    ) -> PartId {
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol,
+                    at,
+                    orient: Orient::IDENTITY,
+                    designator: designator.into(),
+                    value: "".into(),
+                },
+                local_pins: def.local_pins.clone(),
+                local_bounds: def.local_bounds,
+                def: PlaceDef::Embed(Arc::new(def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(pid)] = ch.added.as_slice() else {
+            panic!("expected one part");
+        };
+        *pid
+    }
+
+    /// `ERC009` (`SD8`, `SD10`): a `PowerRail`-class part with binding `None` is refused by
+    /// lowering whether or not it is connected, so ERC must block Run for it too.
+    #[test]
+    fn erc009_unmodelled_power_rail_connected_or_not() {
+        let symbols = SymbolLibrary::builtin();
+        let catalog = Catalog::builtin();
+
+        // Connected: +12V rail (migrated, binding None) feeding a resistor to ground.
+        let mut doc = Doc::new();
+        let rail = place_unmodelled(
+            &mut doc,
+            &symbols,
+            "Power-Omnia-RailPos",
+            pt(0, 0),
+            "",
+            "+12V",
+        );
+        let r1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 6),
+            "R1",
+            Some("1k"),
+        );
+        let g = place(&mut doc, &catalog, "omnia:ground", pt(0, 16), "", None);
+        let railp = doc.pins(rail).unwrap()[0];
+        let rp = doc.pins(r1).unwrap().to_vec();
+        let gp = doc.pins(g).unwrap()[0];
+        wire(&mut doc, railp, rp[0]);
+        wire(&mut doc, rp[1], gp);
+        let diags = erc_on(&doc);
+        assert!(blocks_run(&diags));
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == ErcCode::Erc009 && d.parts == vec![rail]),
+            "expected ERC009 for the unmodelled rail, got {diags:?}"
+        );
+
+        // Unconnected: lowering still refuses it.
+        let mut lone = Doc::new();
+        let lone_rail = place_unmodelled(
+            &mut lone,
+            &symbols,
+            "Power-Omnia-RailNeg",
+            pt(0, 0),
+            "",
+            "-12V",
+        );
+        let diags = erc_on(&lone);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == ErcCode::Erc009 && d.parts == vec![lone_rail]),
+            "expected ERC009 for an unconnected unmodelled rail, got {diags:?}"
+        );
+    }
+
+    /// Defensive `ERC009` (`SD8`): a primitive whose terminal list does not match its arity is
+    /// refused by lowering. `Doc::apply` refuses such a definition, so the predicate is tested
+    /// directly.
+    #[test]
+    fn erc009_primitive_arity_fault_predicate() {
+        let rail_two = EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: vec![0, 1],
+        };
+        assert!(primitive_arity_fault(&rail_two).is_some());
+        let rail_one = EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Rail,
+            terminals: vec![0],
+        };
+        assert!(primitive_arity_fault(&rail_one).is_none());
+        let vcvs_two = EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Vcvs,
+            terminals: vec![0, 1],
+        };
+        assert!(primitive_arity_fault(&vcvs_two).is_some());
+        // Lowering never reads ground terminals.
+        let ground_none = EmbeddedSimBinding::Primitive {
+            kind: PrimitiveKind::Ground,
+            terminals: Vec::new(),
+        };
+        assert!(primitive_arity_fault(&ground_none).is_none());
+        assert!(primitive_arity_fault(&EmbeddedSimBinding::None).is_none());
+    }
+
+    /// Defensive typed `ERC003` (`SD8`, internal fixture): a VCVS definition without `gain`
+    /// is refused by lowering (`MissingParameter`), so ERC reports it.
+    #[test]
+    fn erc003_controlled_source_missing_gain_internal_fixture() {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let e1 = place(&mut doc, &catalog, "omnia:vcvs", pt(0, 0), "E1", None);
+        assert!(
+            !erc_on(&doc).iter().any(|d| d.code == ErcCode::Erc003),
+            "library VCVS must not raise ERC003"
+        );
+
+        let symbol = doc.part(e1).unwrap().symbol;
+        let mut gainless = doc.part_def(doc.part_def_id(e1).unwrap()).unwrap().clone();
+        gainless.source_id = "test:gainless-vcvs".into();
+        gainless.content_hash = None;
+        gainless.primary_param = None;
+        gainless.params.retain(|spec| spec.name.as_ref() != "gain");
+
+        let mut doc2 = Doc::new();
+        let pid = embed(&mut doc2, gainless, symbol, pt(0, 0), "E1");
+        let diags = erc_on(&doc2);
+        assert!(
+            diags.iter().any(|d| d.code == ErcCode::Erc003
+                && d.parts == vec![pid]
+                && d.message.contains("`gain`")),
+            "expected ERC003 for missing VCVS gain, got {diags:?}"
+        );
+    }
+
+    /// `PD6`/`PK7`: `ERC003`'s defensive predicate keeps the shared string cap on real `raw`
+    /// text and on text values.
+    #[test]
+    fn erc003_param_predicate_keeps_pk7_string_cap() {
+        let max = omnia_doc::part_def::MAX_PARAM_STRING_BYTES;
+        let text_spec = EmbeddedParamSpec {
+            name: "note".into(),
+            label: "Note".into(),
+            kind: ParamKind::Text,
+            default: ParamValue::Text("".into()),
+            optional: false,
+        };
+        assert!(
+            validate_param_against_spec(&text_spec, &ParamValue::Text("x".repeat(max).into()))
+                .is_ok()
+        );
+        assert!(
+            validate_param_against_spec(&text_spec, &ParamValue::Text("x".repeat(max + 1).into()))
+                .is_err()
+        );
+
+        let real_spec = EmbeddedParamSpec {
+            name: "gain".into(),
+            label: "Gain".into(),
+            kind: ParamKind::Real {
+                unit: None,
+                min: None,
+                max: None,
+            },
+            default: ParamValue::Real {
+                raw: "1".into(),
+                value: FiniteF64::new(1.0).unwrap(),
+            },
+            optional: false,
+        };
+        let padded = format!("1{}", "0".repeat(max));
+        let long_real = ParamValue::Real {
+            value: parse_value(&padded, None).unwrap(),
+            raw: padded.into(),
+        };
+        assert!(validate_param_against_spec(&real_spec, &long_real).is_err());
+    }
+
+    /// `ERC008` names the part by its symbol when designator and value are blank.
+    #[test]
+    fn erc008_message_names_symbol_for_blank_part() {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let u1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:opamp-generic",
+            pt(0, 0),
+            "",
+            Some(""),
+        );
+        let diags = erc_on(&doc);
+        let erc008 = diags
+            .iter()
+            .find(|d| d.code == ErcCode::Erc008 && d.parts == vec![u1])
+            .expect("implicit-supply ERC008");
+        assert!(
+            erc008.message.contains("<IC-COM-OpAmp>"),
+            "got {:?}",
+            erc008.message
+        );
     }
 }
