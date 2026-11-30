@@ -948,6 +948,237 @@ fn ctc_bind_02_tie_breakers_and_net_groups_under_reversed_insertion() {
         );
         assert_eq!(net.pins, &[(pids[1], 0), (pids[0], 0)]);
     }
+
+    // 6. Coincident-pin full stored pin geometry tie-break (CD18, CINV3, CINV14):
+    //    Two unmodelled parts share symbol, designator, value, orientation, body bounds, origin,
+    //    and first pin location while having different second pin locations. Reversing insertion
+    //    via `Doc::from_items` must preserve the CK1 anchor and member order after id remapping.
+    {
+        let shared_bounds = Rect::new(
+            Pt { x: 0, y: 0 },
+            Pt {
+                x: 2 * STEP,
+                y: STEP,
+            },
+        )
+        .unwrap();
+        let parts = [
+            (
+                Part {
+                    symbol: res_id,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R3"),
+                    value: Arc::from("1k"),
+                },
+                vec![Pt::ZERO, Pt { x: 2 * STEP, y: 0 }],
+                shared_bounds,
+            ),
+            (
+                Part {
+                    symbol: res_id,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R3"),
+                    value: Arc::from("1k"),
+                },
+                vec![Pt::ZERO, Pt { x: STEP, y: 0 }],
+                shared_bounds,
+            ),
+        ];
+        let (doc, circuit, pids, _, _, _) =
+            assert_forward_vs_reversed_bindings(&symbols, &parts, &[], &[]);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let net = bindings.net_of_pin(pids[0], 0).unwrap();
+        assert_eq!(
+            net.key,
+            &CircuitKey::Pin {
+                part: pids[1],
+                pin: 0
+            }
+        );
+        assert_eq!(net.pins, &[(pids[1], 0), (pids[0], 0)]);
+    }
+
+    // 7. Coincident-pin part origin tie-break (CD18, CINV3, CINV14):
+    //    Two unmodelled parts share symbol, designator, value, orientation, world body bounds,
+    //    and every world pin position while having different origins `part.at`.
+    {
+        let bounds_at_step = Rect::new(Pt { x: -STEP, y: 0 }, Pt { x: STEP, y: STEP }).unwrap();
+        let bounds_at_zero = Rect::new(
+            Pt { x: 0, y: 0 },
+            Pt {
+                x: 2 * STEP,
+                y: STEP,
+            },
+        )
+        .unwrap();
+        let parts = [
+            (
+                Part {
+                    symbol: res_id,
+                    at: Pt { x: STEP, y: 0 },
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R3"),
+                    value: Arc::from("1k"),
+                },
+                vec![Pt { x: -STEP, y: 0 }],
+                bounds_at_step,
+            ),
+            (
+                Part {
+                    symbol: res_id,
+                    at: Pt::ZERO,
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R3"),
+                    value: Arc::from("1k"),
+                },
+                vec![Pt::ZERO],
+                bounds_at_zero,
+            ),
+        ];
+        let (doc, circuit, pids, _, _, _) =
+            assert_forward_vs_reversed_bindings(&symbols, &parts, &[], &[]);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let net = bindings.net_of_pin(pids[0], 0).unwrap();
+        assert_eq!(
+            net.key,
+            &CircuitKey::Pin {
+                part: pids[1],
+                pin: 0
+            }
+        );
+        assert_eq!(net.pins, &[(pids[1], 0), (pids[0], 0)]);
+    }
+}
+
+/// Reversed-insertion regression via `Doc::from_items` (CD18, CINV3, CINV14):
+/// Two unmodelled parts share symbol, designator, value, orientation, world body bounds, and
+/// first pin position while differing in their second pin position (and a second pair shares
+/// every world pin position and world bounds while differing in `part.at`). Reversing insertion
+/// order must keep the same physical CK1 anchor and member order after CINV3 canonical remapping.
+#[test]
+fn cinv14_unmodelled_coincident_pin_full_geometry_from_items_regression() {
+    let symbols = SymbolLibrary::builtin();
+    let res_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let shared_bounds = Rect::new(
+        Pt { x: 0, y: 0 },
+        Pt {
+            x: 2 * STEP,
+            y: STEP,
+        },
+    )
+    .unwrap();
+
+    // Case A: identical symbol, designator, value, orient, origin, bounds, and pin 0,
+    // differing only in pin 1 location.
+    let pair_a = [
+        (
+            Part {
+                symbol: res_id,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R3"),
+                value: Arc::from("1k"),
+            },
+            vec![Pt::ZERO, Pt { x: 2 * STEP, y: 0 }],
+            shared_bounds,
+        ),
+        (
+            Part {
+                symbol: res_id,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R3"),
+                value: Arc::from("1k"),
+            },
+            vec![Pt::ZERO, Pt { x: STEP, y: 0 }],
+            shared_bounds,
+        ),
+    ];
+
+    let doc_fwd = Doc::from_items(pair_a.iter().cloned(), [], []).expect("forward doc");
+    let doc_rev = Doc::from_items(pair_a.iter().rev().cloned(), [], []).expect("reversed doc");
+    let c_fwd = Circuit::build(&doc_fwd, &symbols);
+    let c_rev = Circuit::build(&doc_rev, &symbols);
+    let b_fwd = c_fwd.bindings(&doc_fwd).expect("forward bindings");
+    let b_rev = c_rev.bindings(&doc_rev).expect("reversed bindings");
+
+    assert_eq!(
+        canonicalize_bindings(&doc_fwd, b_fwd),
+        canonicalize_bindings(&doc_rev, b_rev),
+        "CINV3/CINV14: reversed Doc::from_items must preserve anchor and member order for differing second pin"
+    );
+    // In forward order PartId(1) has the lower second pin (STEP, 0) < (2*STEP, 0), so it anchors.
+    let fwd_net = b_fwd.net_of_pin(PartId(0), 0).unwrap();
+    assert_eq!(
+        fwd_net.key,
+        &CircuitKey::Pin {
+            part: PartId(1),
+            pin: 0,
+        }
+    );
+    assert_eq!(fwd_net.pins, &[(PartId(1), 0), (PartId(0), 0)]);
+    // In reversed order that same physical part is PartId(0), so PartId(0) anchors.
+    let rev_net = b_rev.net_of_pin(PartId(0), 0).unwrap();
+    assert_eq!(
+        rev_net.key,
+        &CircuitKey::Pin {
+            part: PartId(0),
+            pin: 0,
+        }
+    );
+    assert_eq!(rev_net.pins, &[(PartId(0), 0), (PartId(1), 0)]);
+
+    // Case B: identical symbol, designator, value, orient, world bounds, and all world pins,
+    // differing only in part origin `part.at`.
+    let pair_b = [
+        (
+            Part {
+                symbol: res_id,
+                at: Pt { x: STEP, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R3"),
+                value: Arc::from("1k"),
+            },
+            vec![Pt { x: -STEP, y: 0 }],
+            Rect::new(Pt { x: -STEP, y: 0 }, Pt { x: STEP, y: STEP }).unwrap(),
+        ),
+        (
+            Part {
+                symbol: res_id,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R3"),
+                value: Arc::from("1k"),
+            },
+            vec![Pt::ZERO],
+            Rect::new(
+                Pt { x: 0, y: 0 },
+                Pt {
+                    x: 2 * STEP,
+                    y: STEP,
+                },
+            )
+            .unwrap(),
+        ),
+    ];
+    let doc_b_fwd = Doc::from_items(pair_b.iter().cloned(), [], []).expect("forward origin doc");
+    let doc_b_rev =
+        Doc::from_items(pair_b.iter().rev().cloned(), [], []).expect("reversed origin doc");
+    let c_b_fwd = Circuit::build(&doc_b_fwd, &symbols);
+    let c_b_rev = Circuit::build(&doc_b_rev, &symbols);
+    let b_b_fwd = c_b_fwd
+        .bindings(&doc_b_fwd)
+        .expect("forward origin bindings");
+    let b_b_rev = c_b_rev
+        .bindings(&doc_b_rev)
+        .expect("reversed origin bindings");
+    assert_eq!(
+        canonicalize_bindings(&doc_b_fwd, b_b_fwd),
+        canonicalize_bindings(&doc_b_rev, b_b_rev),
+        "CINV3/CINV14: reversed Doc::from_items must preserve anchor and member order for differing part origin"
+    );
 }
 
 // ---- CTC-gnd-02 ----
@@ -1324,6 +1555,8 @@ fn oracle_cmp_pin(
     let at_b = doc.pins(b.0).unwrap()[b.1 as usize];
     let body_a = doc.part_body(a.0).unwrap();
     let body_b = doc.part_body(b.0).unwrap();
+    let pins_a = doc.pins(a.0).unwrap();
+    let pins_b = doc.pins(b.0).unwrap();
 
     cmp_natural(&pa.designator, &pb.designator)
         .then_with(|| cmp_num(pin_num(pa, a.1), pin_num(pb, b.1)))
@@ -1339,6 +1572,13 @@ fn oracle_cmp_pin(
                 body_b.max.y,
             ))
         })
+        .then_with(|| {
+            pins_a
+                .iter()
+                .map(|p| (p.x, p.y))
+                .cmp(pins_b.iter().map(|p| (p.x, p.y)))
+        })
+        .then_with(|| (pa.at.x, pa.at.y).cmp(&(pb.at.x, pb.at.y)))
         .then_with(|| a.0.0.cmp(&b.0.0))
         .then_with(|| a.1.cmp(&b.1))
 }

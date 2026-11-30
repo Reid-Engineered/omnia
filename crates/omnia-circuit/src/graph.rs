@@ -386,6 +386,8 @@ impl Circuit {
                 value: interner.resolve(part_values[pr]),
                 orient: part.orient,
                 bounds: part_bodies[pr],
+                part_pins: &pin_positions[part_pin_ranges[pr].as_usize_range()],
+                part_at: part.at,
                 part: part_id,
                 pin_index: pin_indices[p_idx],
             }
