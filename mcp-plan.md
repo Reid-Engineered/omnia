@@ -69,7 +69,7 @@ Checked at `f4fd588`.
 | `apply` is transactional; a failing `Batch` rolls back and truncates the slots it reserved | `crates/omnia-doc/src/command.rs` (`apply_batch`) | Atomic multi-operation edits already exist. No second transaction system. |
 | `Doc::revision()` advances by 1 on every committed apply, undo or redo; a validated no-op keeps it (D8) | `command.rs` (`apply_command`), `undo.rs` | The revision is the concurrency token. |
 | Fresh ids are allocated deterministically: arena append, geometry order for splits (D2) | `arena.rs`, `route.rs` | A full copy of a document allocates the same ids as the original. |
-| `Change.dirty` covers the old and new bounds of every touched item | `command.rs` (`Change` docs), `tests/change_contract.rs` | A diff can be computed exactly by querying `dirty` before and after. |
+| `Change` reports exact membership deltas (`added`, `removed`) and surviving item field edits (`edited_parts`, `modified_wires`, `modified_labels`; CINV12, C1.1) | `command.rs` (`Change` docs), `tests/net_delta.rs` | A diff is built directly from `Change`'s membership and CINV12 edit lists without querying `dirty` over unchanged neighbours. |
 | `Doc` derives only `Debug` and `Default`: no `Clone`, no fork, no `DocSnapshot` | `doc.rs` | Missing prerequisite for preview and for D8 background jobs: task A1.1. |
 | The code's `Command` has `Move { items, delta }` and `Delete(Vec<ItemId>)`; no `follow`, `with_wires`, `DragSegment` or `Paste` | `command.rs` | The canvas plan section 9 sketch is ahead of the code. Schema v1 follows the code; fields are added as W2.2, W3.2, W3.5 and T7.1 merge. Updated at A1.3 (2026-11-21): `follow`, `with_wires` and `DragSegment` are now in the code; schema v1 still has exactly the section 9.2 operations, `invert_follow` and `with_wires` arrive with A2.2 and A2.3, and no task yet exposes `DragSegment`. |
 | No public type derives serde; only the private RON records in `io.rs` do | `io.rs` | The wire schema is a separate DTO layer. Internal types do not become a public contract. |
@@ -120,7 +120,7 @@ budgets still apply; these are added. AB1 to AB3 are chosen figures, not derived
   |  service   sessions, documents, revisions, idempotency        |
   |  ops       DTO operation -> omnia_doc::Command, 1:1           |
   |  preview   Doc::fork() + Doc::apply()  (the commit's code)    |
-  |  diff      before/after over Change.dirty, public APIs only   |
+  |  diff      before/after from Change edit lists, public APIs only|
   |  read      summaries, paging, query modes, canonical nets     |
   |  approval  tiers, effect digests, grants                      |
   |  files     roots, staged writes                               |
@@ -176,9 +176,13 @@ AD below was kept as written, except where an amendment names its date.
 ### AD3 Preview runs the commit's code. DECIDED
 
 - `preview` forks the document (`Doc::fork`, A1.1) and calls `Doc::apply` on the fork, then
-  diffs the two documents over `Change.dirty`.
-- `fork` copies every reserved arena slot and the revision, so a commit at the same revision
-  allocates the same ids and returns the same `Change` (AINV2).
+  diffs the two documents from `Change`'s membership (`added`, `removed`) and `CINV12` edit
+  lists (`edited_parts`, `modified_wires`, `modified_labels`).
+- `fork` copies every reserved arena slot and the revision via internal copy-on-write storage
+  (`Arc`-shared pages, spatial cells, and point-map shards), so a commit at the same revision
+  allocates the same ids and returns the same `Change` (AINV2). Single-owner mutations
+  (`strong_count == 1`) stay allocation-free on warm paths (INV7); forks live off the paint
+  path and are dropped before live commits.
 - The live document is never touched by a preview: preview takes `&Doc` (AINV3).
 - Rejected: applying to the live document and rolling back (it mutates the document the user
   is looking at and needs `&mut`); a separate pure planner per command (a parallel system
@@ -756,11 +760,12 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   document. `apply` previews first, so every refusal and the diff are found before the live
   document is touched (AINV4), then commits the same command through `DocHost::apply`; its
   `Change` equals the preview's (AINV2).
-- The diff (9.3) is computed from `Change.dirty`: `added` and `removed` are the change's ids
-  read in the after and before documents, `modified` the other ids `Doc::query` finds in
-  `dirty` in either document whose fields differ. It is one page of at most AK4's default
-  (500) entries, filled from `added`, then `removed`, then `modified`, each sorted by kind and
-  id; `truncated` says whether any were left out. The change always lists every id.
+- The diff (9.3) is built from `Change`'s membership and `CINV12` edit lists: `added` and
+  `removed` are the change's ids read in the after and before documents, and `modified` are
+  the surviving ids in `edited_parts`, `modified_wires` and `modified_labels` whose projected
+  fields differ. It is one page of at most AK4's default (500) entries, filled from `added`,
+  then `removed`, then `modified`, each sorted by kind and id; items past the page cap are not
+  hydrated and `truncated` says whether any were left out. The change always lists every id.
 - A response about an open document carries its `doc_id` and its revision after the request,
   errors included (a refusal reports the unchanged revision). `document_not_found` carries
   neither, nor do `capabilities`, `request_status` and `idempotency_conflict`.
@@ -1027,7 +1032,7 @@ crates/omnia-agent/
   src/service.rs    sessions, revisions, idempotency                 (A1.5)
   src/ops.rs        operation -> Command                             (A1.5)
   src/preview.rs    fork + apply                                     (A1.5)
-  src/diff.rs       dirty-bounded diff                               (A1.5)
+  src/diff.rs       change-bounded diff                              (A1.5)
   src/host.rs       DocHost, headless store                          (A1.5)
   src/files.rs      roots, staged writes                             (A1.6)
   src/approval.rs   tiers, digests, grants                           (A1.6)

@@ -4,6 +4,7 @@ pub mod arena;
 pub mod clip;
 pub mod command;
 pub mod connectivity;
+mod cow;
 pub mod doc;
 pub mod geom;
 pub mod index;
