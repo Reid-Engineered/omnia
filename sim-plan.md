@@ -338,7 +338,7 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `DeviceIdx -> PartId`, so every ERC error, convergence failure, and waveform channel highlights
   the exact schematic nets or part.
 
-### SD8 Electrical Rules Check (ERC) ruleset. DECIDED (HS1, 2026-11-23; amended per XD2, XD6, XD9)
+### SD8 Electrical Rules Check (ERC) ruleset. DECIDED (HS1, 2026-11-23; amended per XD2, XD6, XD9; `ERC009` widened with owner sign-off, 2026-11-30)
 
 - Severity levels: **`Error`** (blocks simulation start), **`Warning`** (allows run, shown in
   status bar & Diagnostics), **`Info`**. This Error/Warning policy is the Run gate; context
