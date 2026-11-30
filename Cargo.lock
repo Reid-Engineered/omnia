@@ -3624,6 +3624,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-sim"
+version = "0.1.0"
+dependencies = [
+ "omnia-circuit",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-symbols",
+ "proptest",
+ "smallvec",
+]
+
+[[package]]
 name = "omnia-symbols"
 version = "0.1.0"
 dependencies = [

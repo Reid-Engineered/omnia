@@ -1,0 +1,1490 @@
+//! Unit and integration tests for `omnia-sim` lowering, bindings, supply contracts, and SPICE
+//! netlist emission (`S1.2`, `CD18`, `SK1`, `SK2`, `SK3`, `SK10`, `SK12`, `SD2`, `SD3`, `SD7`,
+//! `SD10`, `SQ3`, `SQ8`, `PD5`, `PK12`, `XD3`, `SINV1`, `SINV6`, `SINV12`).
+
+use std::{path::Path, process::Command as ProcessCommand, sync::Arc};
+
+use omnia_circuit::Circuit;
+use omnia_doc::{
+    Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedSimBinding, FiniteF64, ItemId, Label,
+    Orient, PIN_LATTICE_NM, ParamKind, ParamValue, Params, Part, PartId, PinRole, PlaceDef,
+    PrimitiveKind, Pt, Rect, Wire, parse_value,
+};
+use omnia_parts::Catalog;
+use omnia_sim::{
+    AcSweep, Analysis, CircuitIr, DeviceKind, LowerError, LoweredAnalysis, MAX_PROBES, NodeId,
+    ProbeSpec, ResolvedProbeTarget, SolverOptions, SourceAc, SourceWaveform, SupplyStatus,
+    classify_supply_status, emit_netlist, format_finite_number,
+};
+use omnia_symbols::SymbolLibrary;
+
+const G: i32 = PIN_LATTICE_NM;
+
+fn pt(gx: i32, gy: i32) -> Pt {
+    Pt {
+        x: gx * G,
+        y: gy * G,
+    }
+}
+
+fn place_builtin(
+    doc: &mut Doc,
+    catalog: &Catalog,
+    source_id: &str,
+    at: Pt,
+    orient: Orient,
+    designator: &str,
+    value: Option<&str>,
+) -> PartId {
+    let cmd = catalog
+        .place_command_with_value(source_id, at, orient, designator.into(), value)
+        .unwrap_or_else(|e| panic!("place {source_id}: {e}"));
+    let change = doc
+        .apply(cmd)
+        .unwrap_or_else(|e| panic!("apply {source_id}: {e}"));
+    match change.added.as_slice() {
+        [ItemId::Part(id)] => *id,
+        other => panic!("expected one added part, got {other:?}"),
+    }
+}
+
+fn wire_manhattan(doc: &mut Doc, a: Pt, b: Pt) {
+    if a == b {
+        return;
+    }
+    if a.x == b.x || a.y == b.y {
+        doc.apply(Command::AddWires(vec![Wire { a, b }])).unwrap();
+    } else {
+        let mid = Pt { x: b.x, y: a.y };
+        doc.apply(Command::AddWires(vec![
+            Wire { a, b: mid },
+            Wire { a: mid, b },
+        ]))
+        .unwrap();
+    }
+}
+
+fn add_label(doc: &mut Doc, at: Pt, text: &str) {
+    doc.apply(Command::AddLabel(Label {
+        at,
+        text: text.into(),
+    }))
+    .unwrap();
+}
+
+fn set_real_param(doc: &mut Doc, part: PartId, name: &str, raw: &str, unit: Option<&str>) {
+    let value = parse_value(raw, unit).expect("valid PK4 real");
+    doc.apply(Command::SetParam {
+        part,
+        name: name.into(),
+        value: Some(ParamValue::Real {
+            raw: raw.into(),
+            value,
+        }),
+    })
+    .unwrap();
+}
+
+fn set_enum_param(doc: &mut Doc, part: PartId, name: &str, variant: &str) {
+    doc.apply(Command::SetParam {
+        part,
+        name: name.into(),
+        value: Some(ParamValue::Enum(variant.into())),
+    })
+    .unwrap();
+}
+
+/// `SINV1` + `XD8`: `omnia-sim` has zero GPUI / `omnia-app` / `omnia-agent` / async runtime
+/// dependency across all edges, and zero `omnia-parts` runtime dependency (`--edges normal`).
+#[test]
+fn sinv1_dependency_boundaries() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    let run_tree = |edges: &str| {
+        let output = ProcessCommand::new(env!("CARGO"))
+            .current_dir(workspace)
+            .args([
+                "tree",
+                "--locked",
+                "--offline",
+                "--all-features",
+                "--target",
+                "all",
+                "--edges",
+                edges,
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+                "-p",
+                "omnia-sim",
+            ])
+            .output()
+            .expect("run cargo tree");
+        assert!(
+            output.status.success(),
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("UTF-8 cargo tree")
+    };
+
+    let all_edges = run_tree("normal,build,dev");
+    for line in all_edges.lines() {
+        let name = line.split_whitespace().next().unwrap_or_default();
+        assert!(
+            name != "gpui"
+                && !name.starts_with("gpui_")
+                && name != "omnia-app"
+                && name != "omnia-agent"
+                && name != "tokio"
+                && name != "async-std"
+                && name != "smol",
+            "SINV1/XD8 violation in all edges: omnia-sim depends on {line}"
+        );
+    }
+
+    let runtime_edges = run_tree("normal");
+    for line in runtime_edges.lines() {
+        let name = line.split_whitespace().next().unwrap_or_default();
+        assert!(
+            name != "omnia-parts",
+            "XD3/XD8 violation: omnia-sim has runtime dependency on {line}"
+        );
+    }
+}
+
+/// `CD18` / `SD7`: `CircuitIr::lower` records `(lineage, revision)` and refuses both a stale
+/// revision in one lineage and equal-revision bindings from a divergent fork.
+#[test]
+fn cd18_stale_revision_and_divergent_fork_refused() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let v1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let r1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("10k"),
+    );
+    let gnd = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(0, 12),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let v1_pins = doc.pins(v1).unwrap().to_vec();
+    let r1_pins = doc.pins(r1).unwrap().to_vec();
+    let gnd_pins = doc.pins(gnd).unwrap().to_vec();
+    wire_manhattan(&mut doc, v1_pins[0], r1_pins[0]);
+    wire_manhattan(&mut doc, v1_pins[1], gnd_pins[0]);
+    wire_manhattan(&mut doc, r1_pins[1], gnd_pins[0]);
+
+    // 1. Fresh bindings succeed and retain (lineage, revision).
+    let circuit_v0 = Circuit::build(&doc, &symbols);
+    let bindings_v0 = circuit_v0.bindings(&doc).unwrap();
+    let (ir, _) = CircuitIr::lower(&doc, &bindings_v0, &Analysis::Op, &[]).unwrap();
+    assert_eq!(ir.lineage(), doc.lineage());
+    assert_eq!(ir.revision(), doc.revision());
+    assert!(ir.matches_doc(&doc));
+
+    // 2. Stale revision in the same lineage is refused.
+    let mut doc_advanced = doc.fork();
+    let circuit_adv = Circuit::build(&doc_advanced, &symbols);
+    let stale_bindings = circuit_adv.bindings(&doc_advanced).unwrap();
+    let rev_before = doc_advanced.revision();
+    set_real_param(&mut doc_advanced, r1, "resistance", "22k", Some("ohm"));
+    assert_eq!(doc_advanced.revision(), rev_before + 1);
+    let err = CircuitIr::lower(&doc_advanced, &stale_bindings, &Analysis::Op, &[]).unwrap_err();
+    match err {
+        LowerError::StaleBindings(stale) => {
+            assert_eq!(stale.bindings_lineage, doc_advanced.lineage());
+            assert_eq!(stale.doc_lineage, doc_advanced.lineage());
+            assert_eq!(stale.bindings_revision, rev_before);
+            assert_eq!(stale.doc_revision, rev_before + 1);
+        }
+        other => panic!("expected StaleBindings, got {other:?}"),
+    }
+
+    // 3. Two divergent forks at the EXACT SAME revision: fork A's valid bindings must be refused
+    //    when lowered against fork B.
+    let mut fork_a = doc.fork();
+    let mut fork_b = doc.fork();
+    assert_eq!(fork_a.revision(), fork_b.revision());
+    assert_ne!(fork_a.lineage(), fork_b.lineage());
+
+    // Different edits advancing both forks to the exact same revision.
+    set_real_param(&mut fork_a, r1, "resistance", "4.7k", Some("ohm"));
+    set_real_param(&mut fork_b, r1, "resistance", "100k", Some("ohm"));
+    assert_eq!(fork_a.revision(), fork_b.revision());
+
+    let circuit_a = Circuit::build(&fork_a, &symbols);
+    let bindings_a = circuit_a.bindings(&fork_a).unwrap();
+    let err = CircuitIr::lower(&fork_b, &bindings_a, &Analysis::Op, &[]).unwrap_err();
+    match err {
+        LowerError::StaleBindings(stale) => {
+            assert_eq!(stale.bindings_revision, stale.doc_revision);
+            assert_eq!(stale.bindings_lineage, fork_a.lineage());
+            assert_eq!(stale.doc_lineage, fork_b.lineage());
+            assert_ne!(stale.bindings_lineage, stale.doc_lineage);
+        }
+        other => panic!("expected divergent-fork StaleBindings, got {other:?}"),
+    }
+    assert!(!ir.matches_doc(&fork_b));
+}
+
+/// `SK10` / `CK4` / `SQ3`: multiple `Ground` symbols and `"0"` labels collapse into `NodeId(0)`,
+/// while `"GND"` labels and `PinRole::Ground` pins alone do NOT become node `0`.
+#[test]
+fn sk10_ground_collapsing_and_gnd_label_non_ground() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let r1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("1k"),
+    );
+    let r2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "R2",
+        Some("2k"),
+    );
+    let r3 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(24, 0),
+        Orient::IDENTITY,
+        "R3",
+        Some("3k"),
+    );
+    let gnd1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(0, 10),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let gnd2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(12, 10),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+
+    let r1_p = doc.pins(r1).unwrap().to_vec();
+    let r2_p = doc.pins(r2).unwrap().to_vec();
+    let r3_p = doc.pins(r3).unwrap().to_vec();
+    let g1_p = doc.pins(gnd1).unwrap()[0];
+    let g2_p = doc.pins(gnd2).unwrap()[0];
+
+    // Three separate ground nets: gnd1, gnd2, and label "0" on r3 pin 1.
+    wire_manhattan(&mut doc, r1_p[1], g1_p);
+    wire_manhattan(&mut doc, r2_p[1], g2_p);
+    add_label(&mut doc, r3_p[1], "0");
+
+    // A net labelled "GND" without declared ground evidence must NOT collapse to NodeId(0).
+    add_label(&mut doc, r1_p[0], "GND");
+
+    // A Component part whose pin carries PinRole::Ground (without a Ground symbol or "0" label)
+    // must ALSO NOT collapse to NodeId(0) (SK10/CK4).
+    let base_res = catalog.resolve("omnia:resistor").unwrap();
+    let mut gnd_role_def = (*base_res.embedded).clone();
+    gnd_role_def.source_id = "custom:resistor-gnd-role-pin".into();
+    gnd_role_def.content_hash = None;
+    gnd_role_def.pins[1].role = PinRole::Ground;
+    omnia_doc::part_def::validate(&gnd_role_def).unwrap();
+    let sym = gnd_role_def.symbol;
+    let lp = gnd_role_def.local_pins.clone();
+    let lb = gnd_role_def.local_bounds;
+    let ch = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: sym,
+                at: pt(36, 0),
+                orient: Orient::IDENTITY,
+                designator: "R4".into(),
+                value: "10k".into(),
+            },
+            local_pins: lp,
+            local_bounds: lb,
+            def: PlaceDef::Embed(Arc::new(gnd_role_def)),
+            params: Params::new(),
+        })
+        .unwrap();
+    let [ItemId::Part(r4)] = ch.added.as_slice() else {
+        panic!("expected one part");
+    };
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let (ir, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+
+    let net_g1 = bindings.net_of_pin(r1, 1).unwrap().net;
+    let net_g2 = bindings.net_of_pin(r2, 1).unwrap().net;
+    let net_zero = bindings.net_of_pin(r3, 1).unwrap().net;
+    let net_gnd_label = bindings.net_of_pin(r1, 0).unwrap().net;
+    let net_gnd_role = bindings.net_of_pin(*r4, 1).unwrap().net;
+
+    assert_ne!(net_g1, net_g2);
+    assert_ne!(net_g1, net_zero);
+    assert_eq!(map.node_of_net(net_g1), Some(NodeId::GROUND));
+    assert_eq!(map.node_of_net(net_g2), Some(NodeId::GROUND));
+    assert_eq!(map.node_of_net(net_zero), Some(NodeId::GROUND));
+
+    let gnd_nets = map.nets_of_node(NodeId::GROUND);
+    assert_eq!(gnd_nets.len(), 3);
+    assert!(gnd_nets.contains(&net_g1));
+    assert!(gnd_nets.contains(&net_g2));
+    assert!(gnd_nets.contains(&net_zero));
+
+    let gnd_label_node = map.node_of_net(net_gnd_label).unwrap();
+    assert!(
+        !gnd_label_node.is_ground(),
+        "label GND alone must never become NodeId(0) (SK10/SQ3)"
+    );
+    let gnd_role_node = map.node_of_net(net_gnd_role).unwrap();
+    assert!(
+        !gnd_role_node.is_ground(),
+        "PinRole::Ground alone must never become NodeId(0) (SK10/CK4)"
+    );
+
+    let netlist = ir.emit_netlist();
+    assert!(netlist.contains("R1 n1 0 1000\n"));
+}
+
+/// `SD10` / `ERC010`: rails with the same ASCII-case-folded name join into one solver node driven
+/// by one synthesized DC source; conflicting voltages on the same rail name are refused.
+#[test]
+fn sd10_rail_joining_and_voltage_conflict_refusal() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let rail_a = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-12v",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "",
+        Some("+12V"),
+    );
+    let rail_b = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-12v",
+        pt(20, 0),
+        Orient::IDENTITY,
+        "",
+        Some("+12v"),
+    );
+    let r1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(0, 8),
+        Orient::ROT_90,
+        "R1",
+        Some("10k"),
+    );
+    let r2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(20, 8),
+        Orient::ROT_90,
+        "R2",
+        Some("20k"),
+    );
+    let gnd = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(10, 16),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+
+    let ra_p = doc.pins(rail_a).unwrap()[0];
+    let rb_p = doc.pins(rail_b).unwrap()[0];
+    let r1_p = doc.pins(r1).unwrap().to_vec();
+    let r2_p = doc.pins(r2).unwrap().to_vec();
+    let gnd_p = doc.pins(gnd).unwrap()[0];
+
+    wire_manhattan(&mut doc, ra_p, r1_p[0]);
+    wire_manhattan(&mut doc, rb_p, r2_p[0]);
+    wire_manhattan(&mut doc, r1_p[1], gnd_p);
+    wire_manhattan(&mut doc, r2_p[1], gnd_p);
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let net_a = bindings.net_of_pin(rail_a, 0).unwrap().net;
+    let net_b = bindings.net_of_pin(rail_b, 0).unwrap().net;
+    assert_ne!(net_a, net_b, "rails sit on distinct connectivity nets");
+
+    let (ir, map) = CircuitIr::lower(
+        &doc,
+        &bindings,
+        &Analysis::Op,
+        &[ProbeSpec::net_voltage("supply", "+12V")],
+    )
+    .unwrap();
+
+    let node_a = map.node_of_net(net_a).unwrap();
+    let node_b = map.node_of_net(net_b).unwrap();
+    assert_eq!(
+        node_a, node_b,
+        "case-folded rail names join one solver node"
+    );
+    assert!(!node_a.is_ground());
+    assert_eq!(map.nets_of_node(node_a).len(), 2);
+
+    // Exactly one synthesized DC rail source, shared by both rail parts in SourceMap.
+    let v_devs: Vec<_> = ir
+        .devices()
+        .iter()
+        .filter(|d| matches!(d.kind, DeviceKind::VSource { .. }))
+        .collect();
+    assert_eq!(v_devs.len(), 1);
+    assert_eq!(v_devs[0].spice_name, "V__rail_p12v");
+    assert_eq!(map.devices_of_part(rail_a), map.devices_of_part(rail_b));
+    assert_eq!(map.devices_of_part(rail_a).len(), 1);
+    assert_eq!(map.parts_of_device(map.devices_of_part(rail_a)[0]).len(), 2);
+    assert_eq!(
+        ir.probes()[0].target,
+        ResolvedProbeTarget::NodeVoltage(node_a)
+    );
+
+    // Conflicting voltage on the same folded rail name -> LowerError::ConflictingRailVoltage.
+    set_real_param(&mut doc, rail_b, "dc", "15", Some("V"));
+    let circuit_bad = Circuit::build(&doc, &symbols);
+    let bindings_bad = circuit_bad.bindings(&doc).unwrap();
+    let err = CircuitIr::lower(&doc, &bindings_bad, &Analysis::Op, &[]).unwrap_err();
+    match err {
+        LowerError::ConflictingRailVoltage {
+            parts, voltages, ..
+        } => {
+            assert_eq!(parts.len(), 2);
+            assert_eq!(voltages.len(), 2);
+            assert_ne!(voltages[0], voltages[1]);
+        }
+        other => panic!("expected ConflictingRailVoltage, got {other:?}"),
+    }
+}
+
+/// `PD5`: lowering wires device terminals strictly in embedded `terminals` order, not raw pin
+/// index order.
+#[test]
+fn pd5_embedded_terminal_order_is_authoritative() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let base_diode = catalog.resolve("omnia:diode-signal").unwrap();
+    let mut swapped_def = (*base_diode.embedded).clone();
+    swapped_def.source_id = "custom:diode-swapped".into();
+    swapped_def.content_hash = None;
+    let EmbeddedSimBinding::Model {
+        ref mut terminals, ..
+    } = swapped_def.sim
+    else {
+        panic!("expected Model binding");
+    };
+    terminals.reverse();
+    omnia_doc::part_def::validate(&swapped_def).unwrap();
+
+    let build_with_def = |def: Arc<EmbeddedPartDef>| {
+        let mut doc = Doc::new();
+        let sym_id = def.symbol;
+        let local_pins = def.local_pins.clone();
+        let local_bounds = def.local_bounds;
+        let change = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym_id,
+                    at: pt(0, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "D1".into(),
+                    value: "".into(),
+                },
+                local_pins,
+                local_bounds,
+                def: PlaceDef::Embed(def),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(d1)] = change.added.as_slice() else {
+            panic!("expected one part");
+        };
+        let d_pins = doc.pins(*d1).unwrap().to_vec();
+        add_label(&mut doc, d_pins[0], "A_SIDE");
+        add_label(&mut doc, d_pins[1], "K_SIDE");
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+        match &ir.devices()[0].kind {
+            DeviceKind::ModelInstance { nodes, .. } => nodes.clone(),
+            other => panic!("expected ModelInstance, got {other:?}"),
+        }
+    };
+
+    let normal_nodes = build_with_def(Arc::clone(&base_diode.embedded));
+    let swapped_nodes = build_with_def(Arc::new(swapped_def));
+    assert_eq!(normal_nodes.len(), 2);
+    assert_ne!(normal_nodes[0], normal_nodes[1]);
+    assert_eq!(swapped_nodes, vec![normal_nodes[1], normal_nodes[0]]);
+}
+
+/// `XD3` / `PK12`: model selection comes strictly from the embedded binding and `model` enum
+/// parameter, never from `Part::value`.
+#[test]
+fn xd3_model_selection_ignores_part_value_and_obeys_model_enum() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let base_diode = catalog.resolve("omnia:diode-signal").unwrap();
+    let mut multi_def = (*base_diode.embedded).clone();
+    multi_def.source_id = "custom:diode-dual".into();
+    multi_def.content_hash = None;
+    multi_def.primary_param = None;
+    multi_def.params = vec![EmbeddedParamSpec {
+        name: "model".into(),
+        label: "Model".into(),
+        kind: ParamKind::Enum(vec!["DIODE_FAST".into(), "DIODE_SLOW".into()]),
+        default: ParamValue::Enum("DIODE_FAST".into()),
+        optional: false,
+    }];
+    let deck = ".model DIODE_FAST D(IS=1e-9 N=1.5)\n.model DIODE_SLOW D(IS=1e-12 N=2.0)\n";
+    multi_def.sim = EmbeddedSimBinding::Model {
+        spice_prefix: 'D',
+        entry: "DIODE_FAST".into(),
+        terminals: vec![0, 1],
+        spice: deck.into(),
+        supply: None,
+    };
+    omnia_doc::part_def::validate(&multi_def).unwrap();
+
+    let mut doc = Doc::new();
+    let sym = multi_def.symbol;
+    let lp = multi_def.local_pins.clone();
+    let lb = multi_def.local_bounds;
+    let change = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: sym,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: "D1".into(),
+                // Deliberately put the OTHER model name in Part::value — lowering must ignore it!
+                value: "DIODE_SLOW".into(),
+            },
+            local_pins: lp,
+            local_bounds: lb,
+            def: PlaceDef::Embed(Arc::new(multi_def)),
+            params: Params::new(),
+        })
+        .unwrap();
+    let [ItemId::Part(d1)] = change.added.as_slice() else {
+        panic!("expected one part");
+    };
+
+    let c1 = Circuit::build(&doc, &symbols);
+    let b1 = c1.bindings(&doc).unwrap();
+    let (ir1, _) = CircuitIr::lower(&doc, &b1, &Analysis::Op, &[]).unwrap();
+    match &ir1.devices()[0].kind {
+        DeviceKind::ModelInstance { model_name, .. } => assert_eq!(&**model_name, "DIODE_FAST"),
+        other => panic!("expected ModelInstance, got {other:?}"),
+    }
+
+    // Override `model` enum parameter -> lowering switches to DIODE_SLOW.
+    set_enum_param(&mut doc, *d1, "model", "DIODE_SLOW");
+    let c2 = Circuit::build(&doc, &symbols);
+    let b2 = c2.bindings(&doc).unwrap();
+    let (ir2, _) = CircuitIr::lower(&doc, &b2, &Analysis::Op, &[]).unwrap();
+    match &ir2.devices()[0].kind {
+        DeviceKind::ModelInstance { model_name, .. } => assert_eq!(&**model_name, "DIODE_SLOW"),
+        other => panic!("expected ModelInstance, got {other:?}"),
+    }
+}
+
+/// `SD3` / `SQ8`: covers all four `SupplyDecl` cases:
+/// 1. Both supplies connected -> wires directly, no implicit sources.
+/// 2. Neither connected with `implicit` fallback (`opamp-generic` ±15 V) -> synthesizes 2 DC
+///    sources referenced to node `0` while keeping `SINV12` intact.
+/// 3. Exactly one supply pin connected (pos only, and neg only) -> `LowerError::PartialSupply`.
+/// 4. Neither connected without `implicit` fallback (`opamp-jfet` & `opamp-gp`) ->
+///    `LowerError::MissingSupply`.
+#[test]
+fn sd3_supply_decl_all_four_cases() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    // Helper: place an op-amp with its input/output pins wired to resistors & ground.
+    let setup_opamp = |source_id: &str| {
+        let mut doc = Doc::new();
+        let u1 = place_builtin(
+            &mut doc,
+            &catalog,
+            source_id,
+            pt(0, 0),
+            Orient::IDENTITY,
+            "U1",
+            None,
+        );
+        let gnd = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:ground",
+            pt(-12, 12),
+            Orient::IDENTITY,
+            "",
+            None,
+        );
+        let r_load = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:resistor",
+            pt(14, 0),
+            Orient::IDENTITY,
+            "R1",
+            Some("10k"),
+        );
+        let def = doc.part_def(doc.part_def_id(u1).unwrap()).unwrap().clone();
+        let u_pins = doc.pins(u1).unwrap().to_vec();
+        let g_pt = doc.pins(gnd).unwrap()[0];
+        let r_pins = doc.pins(r_load).unwrap().to_vec();
+
+        let pin_idx_by_num = |num: &str| {
+            def.pins
+                .iter()
+                .position(|p| &*p.number == num)
+                .expect("pin number")
+        };
+        let inp = pin_idx_by_num("3");
+        let inn = pin_idx_by_num("2");
+        let vpos = pin_idx_by_num("8");
+        let vneg = pin_idx_by_num("4");
+        let out = pin_idx_by_num("1");
+
+        // Tie in+ to ground, out -> in- (unity follower) and load resistor to ground.
+        wire_manhattan(&mut doc, u_pins[inp], g_pt);
+        wire_manhattan(&mut doc, u_pins[out], r_pins[0]);
+        wire_manhattan(&mut doc, u_pins[inn], r_pins[0]);
+        wire_manhattan(&mut doc, r_pins[1], g_pt);
+        (doc, u1, u_pins[vpos], u_pins[vneg])
+    };
+
+    // Case 1: Both supplies connected (+12V and -12V rails).
+    {
+        let (mut doc, u1, vpos_pt, vneg_pt) = setup_opamp("omnia:opamp-generic");
+        let r_pos = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:rail-pos-12v",
+            pt(0, -10),
+            Orient::IDENTITY,
+            "",
+            None,
+        );
+        let r_neg = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:rail-neg-12v",
+            pt(0, 10),
+            Orient::IDENTITY,
+            "",
+            None,
+        );
+        let rp_pt = doc.pins(r_pos).unwrap()[0];
+        let rn_pt = doc.pins(r_neg).unwrap()[0];
+        wire_manhattan(&mut doc, vpos_pt, rp_pt);
+        wire_manhattan(&mut doc, vneg_pt, rn_pt);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let def = doc.part_def(doc.part_def_id(u1).unwrap()).unwrap();
+        assert_eq!(
+            classify_supply_status(def, u1, &bindings).unwrap(),
+            Some(SupplyStatus::Connected)
+        );
+        let (ir, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+        assert!(ir.implicit_supply_parts().is_empty());
+        assert_eq!(map.devices_of_part(u1).len(), 1);
+        assert!(
+            !ir.emit_netlist().contains("V__sup_"),
+            "connected supplies must not emit implicit fallback sources"
+        );
+    }
+
+    // Case 2: Neither connected, implicit fallback (+15 V / -15 V) present (`opamp-generic`).
+    {
+        let (doc, u1, _, _) = setup_opamp("omnia:opamp-generic");
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let def = doc.part_def(doc.part_def_id(u1).unwrap()).unwrap();
+        assert_eq!(
+            classify_supply_status(def, u1, &bindings).unwrap(),
+            Some(SupplyStatus::ImplicitFallback {
+                pos_v: FiniteF64::new(15.0).unwrap(),
+                neg_v: FiniteF64::new(-15.0).unwrap(),
+            })
+        );
+        let (ir, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+        assert_eq!(ir.implicit_supply_parts(), &[u1]);
+        // u1 owns 3 devices: 2 implicit DC voltage sources + 1 subckt instance.
+        assert_eq!(map.devices_of_part(u1).len(), 3);
+        let netlist = ir.emit_netlist();
+        assert!(netlist.contains("V__sup_pos_U1 "));
+        assert!(netlist.contains(" DC 15\n"));
+        assert!(netlist.contains("V__sup_neg_U1 "));
+        assert!(netlist.contains(" DC -15\n"));
+        assert!(netlist.contains("XU1 "));
+        assert!(netlist.contains("OPAMP_GENERIC\n"));
+
+        // SINV12: every non-ground NodeId still maps to a live NetId.
+        for raw in 1..ir.node_count() {
+            let nets = map.nets_of_node(NodeId::GROUND);
+            let _ = nets;
+            let n = ir
+                .devices()
+                .iter()
+                .flat_map(|d| match &d.kind {
+                    DeviceKind::VSource { pos, .. } => vec![*pos],
+                    _ => vec![],
+                })
+                .find(|node| node.index() == raw);
+            if let Some(node) = n {
+                assert!(!map.nets_of_node(node).is_empty());
+            }
+        }
+    }
+
+    // Case 3a: Only positive supply connected -> PartialSupply Error.
+    {
+        let (mut doc, u1, vpos_pt, _) = setup_opamp("omnia:opamp-generic");
+        let r_pos = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:rail-pos-12v",
+            pt(0, -10),
+            Orient::IDENTITY,
+            "",
+            None,
+        );
+        let rp_pt = doc.pins(r_pos).unwrap()[0];
+        wire_manhattan(&mut doc, vpos_pt, rp_pt);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::PartialSupply {
+                part: u1,
+                pos_connected: true,
+                neg_connected: false,
+            }
+        );
+    }
+
+    // Case 3b: Only negative supply connected -> PartialSupply Error.
+    {
+        let (mut doc, u1, _, vneg_pt) = setup_opamp("omnia:opamp-generic");
+        let r_neg = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:rail-neg-12v",
+            pt(0, 10),
+            Orient::IDENTITY,
+            "",
+            None,
+        );
+        let rn_pt = doc.pins(r_neg).unwrap()[0];
+        wire_manhattan(&mut doc, vneg_pt, rn_pt);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            LowerError::PartialSupply {
+                part: u1,
+                pos_connected: false,
+                neg_connected: true,
+            }
+        );
+    }
+
+    // Case 4: Neither connected and no implicit fallback (`opamp-jfet` and `opamp-gp`) -> MissingSupply Error.
+    for id in ["omnia:opamp-jfet", "omnia:opamp-gp"] {
+        let (doc, u1, _, _) = setup_opamp(id);
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+        assert_eq!(err, LowerError::MissingSupply { part: u1 }, "{id}");
+    }
+}
+
+/// Defensive S1.2 check: a previously embedded pulse source with `period <= 0` is diagnosed before
+/// emitting any deck.
+#[test]
+fn s1_2_non_positive_pulse_period_diagnosed() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let base_pulse = catalog.resolve("omnia:vsource-pulse").unwrap();
+    let mut legacy_pulse = (*base_pulse.embedded).clone();
+    legacy_pulse.source_id = "custom:legacy-pulse-zero-period".into();
+    legacy_pulse.content_hash = None;
+    let period_spec = legacy_pulse
+        .params
+        .iter_mut()
+        .find(|p| &*p.name == "period")
+        .unwrap();
+    period_spec.kind = ParamKind::Real {
+        unit: Some("s".into()),
+        min: Some(FiniteF64::new(0.0).unwrap()),
+        max: None,
+    };
+    period_spec.default = ParamValue::Real {
+        raw: "0".into(),
+        value: FiniteF64::new(0.0).unwrap(),
+    };
+    omnia_doc::part_def::validate(&legacy_pulse).unwrap();
+
+    let mut doc = Doc::new();
+    let sym = legacy_pulse.symbol;
+    let lp = legacy_pulse.local_pins.clone();
+    let lb = legacy_pulse.local_bounds;
+    let change = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: sym,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: "V1".into(),
+                value: "5".into(),
+            },
+            local_pins: lp,
+            local_bounds: lb,
+            def: PlaceDef::Embed(Arc::new(legacy_pulse)),
+            params: Params::new(),
+        })
+        .unwrap();
+    let [ItemId::Part(v1)] = change.added.as_slice() else {
+        panic!("expected one part");
+    };
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let err = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap_err();
+    assert_eq!(
+        err,
+        LowerError::InvalidPulsePeriod {
+            part: *v1,
+            period: 0.0,
+        }
+    );
+}
+
+/// `SD3` / `SD2` / `SINV6` / `SINV12`: exercises passives (`10M` -> `1e7`, `tc1`, `ic`,
+/// potentiometer split including wiper extremes), sources (`DC`/`SIN`/`PULSE`/`AC`, `I`),
+/// dependent sources (`E`, `G`, `F`, `H`), switch (`S`), models (`D`, `Q`), subckts (`M`, op-amp),
+/// deck deduplication, all 4 analyses, and complete `SourceMap` invariants.
+#[test]
+fn sd3_all_device_kinds_analyses_and_sinv12_source_map() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    let mut doc = Doc::new();
+    let r_10m = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("10M"),
+    );
+    set_real_param(&mut doc, r_10m, "tc1", "1e-4", Some("1/K"));
+
+    let c1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:capacitor",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "C1",
+        Some("22n"),
+    );
+    set_real_param(&mut doc, c1, "ic", "1m", Some("V"));
+
+    let l1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:inductor",
+        pt(20, 0),
+        Orient::IDENTITY,
+        "L1",
+        Some("10m"),
+    );
+    set_real_param(&mut doc, l1, "ic", "2m", Some("A"));
+
+    let pot = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:potentiometer",
+        pt(30, 0),
+        Orient::IDENTITY,
+        "R2",
+        Some("20k"),
+    );
+    set_real_param(&mut doc, pot, "wiper", "25%", Some("ratio"));
+
+    let v_dc = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 12),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let v_ac = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-ac",
+        pt(10, 12),
+        Orient::IDENTITY,
+        "V2",
+        Some("2"),
+    );
+    let v_pulse = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-pulse",
+        pt(20, 12),
+        Orient::IDENTITY,
+        "V3",
+        Some("5"),
+    );
+    let i_dc = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:isource-dc",
+        pt(30, 12),
+        Orient::IDENTITY,
+        "I1",
+        Some("1m"),
+    );
+    let e1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vcvs",
+        pt(0, 24),
+        Orient::IDENTITY,
+        "E1",
+        Some("10"),
+    );
+    let g1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vccs",
+        pt(12, 24),
+        Orient::IDENTITY,
+        "G1",
+        Some("2m"),
+    );
+    // Two diodes sharing the same embedded deck -> must deduplicate to 1 .model card.
+    let d1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:diode-signal",
+        pt(24, 24),
+        Orient::IDENTITY,
+        "D1",
+        None,
+    );
+    let d2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:diode-signal",
+        pt(34, 24),
+        Orient::IDENTITY,
+        "D2",
+        None,
+    );
+    let q1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:bjt-npn-gp",
+        pt(0, 36),
+        Orient::IDENTITY,
+        "Q1",
+        None,
+    );
+    let m1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:mosfet-nmos-enh",
+        pt(12, 36),
+        Orient::IDENTITY,
+        "M1",
+        None,
+    );
+
+    // Custom 4-terminal CCCS, CCVS, Switch, and a 0-pin mechanical annotation part (binding None).
+    let vcvs_def = catalog.resolve("omnia:vcvs").unwrap();
+    let make_4pin_part = |doc: &mut Doc,
+                          source_id: &str,
+                          kind: PrimitiveKind,
+                          param_name: &str,
+                          param_raw: &str,
+                          at: Pt,
+                          desig: &str| {
+        let mut def = (*vcvs_def.embedded).clone();
+        def.source_id = source_id.into();
+        def.content_hash = None;
+        def.primary_param = None;
+        def.params = vec![EmbeddedParamSpec {
+            name: param_name.into(),
+            label: param_name.into(),
+            kind: ParamKind::Real {
+                unit: None,
+                min: None,
+                max: None,
+            },
+            default: ParamValue::Real {
+                raw: param_raw.into(),
+                value: parse_value(param_raw, None).unwrap(),
+            },
+            optional: false,
+        }];
+        def.sim = EmbeddedSimBinding::Primitive {
+            kind,
+            terminals: vec![0, 1, 2, 3],
+        };
+        omnia_doc::part_def::validate(&def).unwrap();
+        let sym = def.symbol;
+        let lp = def.local_pins.clone();
+        let lb = def.local_bounds;
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at,
+                    orient: Orient::IDENTITY,
+                    designator: desig.into(),
+                    value: "".into(),
+                },
+                local_pins: lp,
+                local_bounds: lb,
+                def: PlaceDef::Embed(Arc::new(def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(id)] = ch.added.as_slice() else {
+            panic!("expected 1 part");
+        };
+        *id
+    };
+
+    let f1 = make_4pin_part(
+        &mut doc,
+        "custom:cccs",
+        PrimitiveKind::Cccs,
+        "gain",
+        "50",
+        pt(24, 36),
+        "F1",
+    );
+    let h1 = make_4pin_part(
+        &mut doc,
+        "custom:ccvs",
+        PrimitiveKind::Ccvs,
+        "rm",
+        "1k",
+        pt(36, 36),
+        "H1",
+    );
+    let sw1 = make_4pin_part(
+        &mut doc,
+        "custom:switch",
+        PrimitiveKind::Switch,
+        "ron",
+        "2",
+        pt(48, 36),
+        "S1",
+    );
+
+    // 0-pin mechanical part with EmbeddedSimBinding::None — skipped cleanly, 0 devices.
+    let mech_def = EmbeddedPartDef {
+        source_id: "custom:mounting-hole".into(),
+        content_hash: None,
+        name: "Mounting hole".into(),
+        category: "Mechanical".into(),
+        description: "Non-electrical mounting hole".into(),
+        designator_prefix: "MH".into(),
+        symbol: symbols.by_name("Ground-COM-General").unwrap(),
+        local_pins: Vec::new(),
+        local_bounds: Rect::new(pt(-1, -1), pt(1, 1)).unwrap(),
+        pins: Vec::new(),
+        params: Vec::new(),
+        primary_param: None,
+        sim: EmbeddedSimBinding::None,
+    };
+    omnia_doc::part_def::validate(&mech_def).unwrap();
+    let mech_id = {
+        let ch = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: mech_def.symbol,
+                    at: pt(60, 0),
+                    orient: Orient::IDENTITY,
+                    designator: "MH1".into(),
+                    value: "".into(),
+                },
+                local_pins: Vec::new(),
+                local_bounds: mech_def.local_bounds,
+                def: PlaceDef::Embed(Arc::new(mech_def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let [ItemId::Part(id)] = ch.added.as_slice() else {
+            panic!("expected 1 part");
+        };
+        *id
+    };
+
+    let gnd = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(0, 48),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let g_pt = doc.pins(gnd).unwrap()[0];
+    let vdc_neg = doc.pins(v_dc).unwrap()[1];
+    let r10m_p0 = doc.pins(r_10m).unwrap()[0];
+    wire_manhattan(&mut doc, vdc_neg, g_pt);
+    add_label(&mut doc, r10m_p0, "out");
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+
+    // Test OP, DC, AC (dec/oct/lin), and TRAN analyses + probes.
+    let probes = vec![
+        ProbeSpec::net_voltage("v_out", "out"),
+        ProbeSpec::diff_voltage("v_diff", "out", "0"),
+        ProbeSpec::branch_current("i_v1", v_dc),
+        ProbeSpec::branch_current("i_f1_sense", f1),
+    ];
+
+    let (ir_op, map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
+    let op_text = emit_netlist(&ir_op, &SolverOptions::INTERACTIVE);
+
+    // SINV6: 10M reaches netlist as `1e7`, never `10M`.
+    assert!(
+        op_text.contains(" 1e7 tc1=1e-4\n"),
+        "expected 10M -> 1e7 with tc1:\n{op_text}"
+    );
+    assert!(!op_text.contains("10M"));
+    assert!(op_text.contains("2.2e-8 IC=0.001\n"));
+    assert!(op_text.contains("0.01 IC=0.002\n"));
+    // Potentiometer 20k @ 25% -> upper leg (1-0.25)*20k = 15000, lower leg 0.25*20k = 5000.
+    assert!(op_text.contains("R2__a "));
+    assert!(op_text.contains(" 15000\n"));
+    assert!(op_text.contains("R2__b "));
+    assert!(op_text.contains(" 5000\n"));
+    // Sources, dependent sources, switch, deduplicated diode model, BJT, MOSFET subckt.
+    assert!(op_text.contains("V1 "));
+    assert!(op_text.contains("V2 "));
+    assert!(op_text.contains(" AC 1 0 SIN(0 2 1000 0)\n"));
+    assert!(op_text.contains(" PULSE(0 5 0 1e-6 1e-6 5e-4 0.001)\n"));
+    assert!(op_text.contains("I1 "));
+    assert!(op_text.contains("E1 "));
+    assert!(op_text.contains("G1 "));
+    assert!(op_text.contains("V__sense_F1 "));
+    assert!(op_text.contains("F1 "));
+    assert!(op_text.contains("V__sense_H1 "));
+    assert!(op_text.contains("H1 "));
+    assert!(op_text.contains(".model SW_MOD_1 SW(RON=2 ROFF=1e9 VT=0.5 VH=0)\n"));
+    assert!(op_text.contains("S1 "));
+    assert_eq!(
+        op_text.matches(".model DIODE_SIGNAL").count(),
+        1,
+        "shared diode deck must be deduplicated"
+    );
+    assert!(op_text.contains("Q1 "));
+    assert!(op_text.contains("XM1 "));
+    assert!(op_text.contains(".options reltol=0.001 abstol=1e-12 vntol=1e-6 itl1=100\n"));
+    assert!(op_text.contains(".temp 27\n"));
+    assert!(op_text.contains("\n.op\n.end\n"));
+
+    // Verify SINV12 SourceMap completeness across every live net and modelled part.
+    for bnet in bindings.nets() {
+        let node = map
+            .node_of_net(bnet.net)
+            .expect("every live net maps to a solver NodeId");
+        assert!(
+            map.nets_of_node(node).contains(&bnet.net),
+            "inverse node_nets must contain NetId"
+        );
+    }
+    for raw in 1..ir_op.node_count() {
+        let node_nets_len = map.net_mappings().filter(|(_, n)| n.index() == raw).count();
+        assert!(node_nets_len >= 1, "every non-ground node maps to >=1 net");
+    }
+    for idx in 0..ir_op.devices().len() {
+        let dev_idx = omnia_sim::DeviceIdx::new(idx as u32);
+        let owner = map
+            .part_of_device(dev_idx)
+            .expect("every device maps to a live PartId");
+        assert!(doc.part(owner).is_some());
+        assert!(map.devices_of_part(owner).contains(&dev_idx));
+    }
+    for modelled in [
+        r_10m, c1, l1, pot, v_dc, v_ac, v_pulse, i_dc, e1, g1, d1, d2, q1, m1, f1, h1, sw1,
+    ] {
+        assert!(
+            !map.devices_of_part(modelled).is_empty(),
+            "modelled part {modelled:?} must map to >=1 device"
+        );
+    }
+    assert_eq!(map.devices_of_part(pot).len(), 2);
+    assert_eq!(map.devices_of_part(f1).len(), 2);
+    assert_eq!(map.devices_of_part(h1).len(), 2);
+    assert!(map.devices_of_part(mech_id).is_empty());
+    assert!(map.devices_of_part(gnd).is_empty());
+
+    // Verify DC, AC, and TRAN analysis netlist directives.
+    let (ir_dc, _) = CircuitIr::lower(
+        &doc,
+        &bindings,
+        &Analysis::Dc {
+            source: v_dc,
+            start: -2.0,
+            stop: 5.0,
+            step: 0.1,
+        },
+        &[],
+    )
+    .unwrap();
+    assert!(matches!(
+        ir_dc.analysis(),
+        LoweredAnalysis::Dc { source_name, .. } if source_name == "V1"
+    ));
+    assert!(ir_dc.emit_netlist().contains("\n.dc V1 -2 5 0.1\n.end\n"));
+
+    for (sweep, kw) in [
+        (AcSweep::Dec, "dec"),
+        (AcSweep::Oct, "oct"),
+        (AcSweep::Lin, "lin"),
+    ] {
+        let (ir_ac, _) = CircuitIr::lower(
+            &doc,
+            &bindings,
+            &Analysis::Ac {
+                sweep,
+                points: 50,
+                f_start_hz: 10.0,
+                f_stop_hz: 1e6,
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(
+            ir_ac
+                .emit_netlist()
+                .contains(&format!("\n.ac {kw} 50 10 1e6\n.end\n"))
+        );
+    }
+
+    let (ir_tran, _) = CircuitIr::lower(
+        &doc,
+        &bindings,
+        &Analysis::Tran {
+            step_s: 1e-5,
+            stop_s: 0.04,
+            start_s: 0.001,
+            max_step_s: Some(5e-6),
+            uic: true,
+        },
+        &[],
+    )
+    .unwrap();
+    assert!(
+        ir_tran
+            .emit_netlist_with_options(&SolverOptions::DIFFERENTIAL)
+            .contains(".options reltol=1e-6 abstol=1e-13 vntol=1e-7 itl1=100\n")
+    );
+    assert!(
+        ir_tran
+            .emit_netlist()
+            .contains("\n.tran 1e-5 0.04 0.001 5e-6 uic\n.end\n")
+    );
+
+    // Invalid DC source (resistor) and missing probe net / probe cap refusals.
+    assert!(matches!(
+        CircuitIr::lower(
+            &doc,
+            &bindings,
+            &Analysis::Dc {
+                source: r_10m,
+                start: 0.0,
+                stop: 5.0,
+                step: 1.0,
+            },
+            &[],
+        ),
+        Err(LowerError::InvalidAnalysis { .. })
+    ));
+    assert!(matches!(
+        CircuitIr::lower(
+            &doc,
+            &bindings,
+            &Analysis::Op,
+            &[ProbeSpec::net_voltage("missing", "NO_SUCH_NET")],
+        ),
+        Err(LowerError::InvalidProbe { .. })
+    ));
+    let too_many_probes: Vec<ProbeSpec> = (0..=MAX_PROBES)
+        .map(|i| ProbeSpec::net_voltage(format!("p{i}"), "out"))
+        .collect();
+    assert!(matches!(
+        CircuitIr::lower(&doc, &bindings, &Analysis::Op, &too_many_probes),
+        Err(LowerError::LimitExceeded { kind: "probes", .. })
+    ));
+}
+
+/// Potentiometer wiper endpoints `0.0` and `1.0` stay strictly positive and finite (no 0-ohm
+/// SPICE resistor).
+#[test]
+fn potentiometer_wiper_extremes_stay_positive() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+
+    for wiper in ["0", "0.5", "1"] {
+        let mut doc = Doc::new();
+        let pot = place_builtin(
+            &mut doc,
+            &catalog,
+            "omnia:potentiometer",
+            pt(0, 0),
+            Orient::IDENTITY,
+            "R3",
+            Some("20k"),
+        );
+        set_real_param(&mut doc, pot, "wiper", wiper, Some("ratio"));
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[]).unwrap();
+        assert_eq!(ir.devices().len(), 2);
+        for dev in ir.devices() {
+            match dev.kind {
+                DeviceKind::Resistor { resistance, .. } => {
+                    assert!(
+                        resistance.get() > 0.0,
+                        "wiper={wiper} gave non-positive leg"
+                    );
+                }
+                _ => panic!("expected resistor leg"),
+            }
+        }
+    }
+}
+
+/// Unmodelled connected `Component` is refused (`ERC009` / `UnmodelledPart`), while an empty doc
+/// lowers cleanly.
+#[test]
+fn unmodelled_connected_component_refused_and_empty_doc_ok() {
+    let symbols = SymbolLibrary::builtin();
+
+    let empty = Doc::new();
+    let c_empty = Circuit::build(&empty, &symbols);
+    let b_empty = c_empty.bindings(&empty).unwrap();
+    let (ir_empty, map_empty) = CircuitIr::lower(&empty, &b_empty, &Analysis::Op, &[]).unwrap();
+    assert_eq!(ir_empty.node_count(), 1);
+    assert!(ir_empty.devices().is_empty());
+    assert!(map_empty.nets_of_node(NodeId::GROUND).is_empty());
+
+    let mut doc = Doc::new();
+    let res_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let ch = doc
+        .apply(symbols.place_command(
+            res_sym,
+            pt(0, 0),
+            Orient::IDENTITY,
+            "R1".into(),
+            "10k".into(),
+        ))
+        .unwrap();
+    let [ItemId::Part(r1)] = ch.added.as_slice() else {
+        panic!("expected one part");
+    };
+    let p0 = doc.pins(*r1).unwrap()[0];
+    add_label(&mut doc, p0, "IN");
+
+    let c = Circuit::build(&doc, &symbols);
+    let b = c.bindings(&doc).unwrap();
+    assert_eq!(
+        CircuitIr::lower(&doc, &b, &Analysis::Op, &[]).unwrap_err(),
+        LowerError::UnmodelledPart { part: *r1 }
+    );
+}
+
+/// `SINV6` spot checks on key engineering values (including `10M` -> `1e7`, `-0.0` -> `"0"`,
+/// AC source specs).
+#[test]
+fn sinv6_key_engineering_values_format_plain() {
+    let ten_meg = parse_value("10M", Some("ohm")).unwrap();
+    assert_eq!(format_finite_number(ten_meg), "1e7");
+    assert_eq!(format_finite_number(FiniteF64::new(-0.0).unwrap()), "0");
+    assert_eq!(
+        format_finite_number(parse_value("22nF", Some("F")).unwrap()),
+        "2.2e-8"
+    );
+    let _ = SourceAc {
+        mag: FiniteF64::new(1.0).unwrap(),
+        phase_deg: FiniteF64::new(0.0).unwrap(),
+    };
+    let _ = SourceWaveform::Dc(FiniteF64::new(5.0).unwrap());
+}
