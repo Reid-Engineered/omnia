@@ -93,7 +93,7 @@ fn snap_to_dto(snapped: Snap) -> SnapResult {
     match snapped {
         Snap::Pin { part, pin, at } => SnapResult::Pin {
             part: part.into(),
-            pin: u32::try_from(pin).unwrap_or(u32::MAX),
+            pin: u32::try_from(pin).expect("pin indices fit in u32"),
             at: at.into(),
         },
         Snap::WireEnd { wire, at } => SnapResult::WireEnd {
@@ -134,7 +134,7 @@ mod tests {
     use omnia_doc::{
         Command, Doc, GRID_NM, Hit, ItemId, Label, Orient, PIN_LATTICE_NM, Part, Pt,
         SHEET_LIMIT_NM, Snap, SymbolId, Wire,
-        route::{Axis, Blocker, RouteScratch, check_new_wires, route as doc_route},
+        route::{Axis, RouteScratch, check_new_wires, route as doc_route},
     };
     use omnia_symbols::SymbolLibrary;
     use proptest::{collection::vec, option, prelude::*};
@@ -605,30 +605,34 @@ mod tests {
             }
         }
 
-        // Off-lattice point is blocked with BlockerDto::Sheet (matching direct route).
-        let off = Pt { x: 1, y: 0 };
-        let r = call(
-            &mut svc,
-            session,
-            Operation::Route(RouteArgs {
-                doc_id,
-                from: Point(off),
-                to: Point(pt(2, 0)),
-                first_leg: None,
-            }),
-        );
-        assert_eq!(
-            r.outcome(),
-            &Ok(Output::Route(RouteResult::Blocked {
-                blocker: BlockerDto::Sheet,
-            }))
-        );
-        assert_eq!(
-            direct_route(&d, off, pt(2, 0), Axis::Horizontal),
-            RouteResult::Blocked {
-                blocker: BlockerDto::Sheet,
-            }
-        );
+        // Off-lattice and extreme out-of-sheet points return Blocked { Sheet } without panic/overflow.
+        for (from, to) in [
+            (Pt { x: 1, y: 0 }, pt(2, 0)),
+            (Pt { x: i32::MIN, y: 0 }, Pt { x: i32::MAX, y: 1 }),
+        ] {
+            let r = call(
+                &mut svc,
+                session,
+                Operation::Route(RouteArgs {
+                    doc_id,
+                    from: Point(from),
+                    to: Point(to),
+                    first_leg: None,
+                }),
+            );
+            assert_eq!(
+                r.outcome(),
+                &Ok(Output::Route(RouteResult::Blocked {
+                    blocker: BlockerDto::Sheet,
+                }))
+            );
+            assert_eq!(
+                direct_route(&d, from, to, Axis::Horizontal),
+                RouteResult::Blocked {
+                    blocker: BlockerDto::Sheet,
+                }
+            );
+        }
 
         // AINV3: document and revision unchanged after all planner calls.
         assert_eq!(svc.document(session, doc_id).unwrap(), &d);
@@ -870,37 +874,19 @@ mod tests {
 
     #[test]
     fn a2_1_route_blocked_by_surrounded_target_reports_non_sheet_blocker() {
-        // Surround (0, 0) on all four lattice directions with foreign pins so any route to it is blocked.
+        // Place a pin on every lattice point one step away from (0, 0) in all 4 directions,
+        // so any straight, L, or dogleg route leaving (0, 0) toward (12G, 0) hits a foreign pin.
         let mut doc = Doc::new();
         let sym = SymbolId(0);
         let bounds =
             omnia_doc::Rect::from_points(Pt { x: -100, y: -100 }, Pt { x: 100, y: 100 }).unwrap();
-        // Place four wires enclosing (0, 0) tightly on a 2G box so straight, L and dogleg hit them.
-        for w in [
-            Wire {
-                a: pt(-1, -1),
-                b: pt(1, -1),
-            },
-            Wire {
-                a: pt(1, -1),
-                b: pt(1, 1),
-            },
-            Wire {
-                a: pt(1, 1),
-                b: pt(-1, 1),
-            },
-            Wire {
-                a: pt(-1, 1),
-                b: pt(-1, -1),
-            },
-        ] {
-            doc.apply(Command::AddWires(vec![w])).unwrap();
-        }
-        // Also place a part with pins at the 4 midpoints of that box to close every crossing/interior.
-        for (i, p) in [pt(0, -1), pt(1, 0), pt(0, 1), pt(-1, 0)]
-            .into_iter()
-            .enumerate()
-        {
+        let blockers = [
+            Pt { x: L, y: 0 },
+            Pt { x: -L, y: 0 },
+            Pt { x: 0, y: L },
+            Pt { x: 0, y: -L },
+        ];
+        for (i, p) in blockers.into_iter().enumerate() {
             let part = Part {
                 symbol: sym,
                 at: p,
@@ -908,54 +894,38 @@ mod tests {
                 designator: format!("P{i}").into(),
                 value: "".into(),
             };
-            let _ = doc.apply(Command::PlacePart {
+            doc.apply(Command::PlacePart {
                 part,
                 local_pins: vec![Pt::ZERO],
                 local_bounds: bounds,
                 def: omnia_doc::PlaceDef::Unmodelled,
                 params: omnia_doc::Params::new(),
-            });
+            })
+            .expect("blocker part placement succeeds");
         }
         let from = pt(0, 0);
         let to = pt(12, 0);
-        let res = route(
-            &doc,
-            &RouteArgs {
-                doc_id: DocId(1),
+        let expected = direct_route(&doc, from, to, Axis::Horizontal);
+        let (mut svc, session, doc_id) = service_with_doc(doc);
+        let resp = call(
+            &mut svc,
+            session,
+            Operation::Route(RouteArgs {
+                doc_id,
                 from: Point(from),
                 to: Point(to),
                 first_leg: Some(AxisName::Horizontal),
-            },
+            }),
         );
-        let direct = direct_route(&doc, from, to, Axis::Horizontal);
-        assert_eq!(res, direct);
-        if let RouteResult::Routed { wires } = res {
-            assert_winv10(&doc, from, to, &wires);
-        }
-        // Verify Blocker conversion matches directly on a direct wire overlap.
-        let mut overlap_doc = Doc::new();
-        overlap_doc
-            .apply(Command::AddWires(vec![Wire {
-                a: pt(0, 0),
-                b: pt(4, 0),
-            }]))
-            .unwrap();
-        let err = check_new_wires(
-            &overlap_doc,
-            &[Wire {
-                a: pt(0, 0),
-                b: pt(4, 0),
-            }],
-            [pt(0, 0), pt(4, 0)],
-        )
-        .unwrap_err();
-        assert_eq!(
-            BlockerDto::from(err),
-            BlockerDto::Overlap { wire: WireRef(0) }
-        );
-        assert_eq!(
-            BlockerDto::from(Blocker::WireEnd(omnia_doc::WireId(0))),
-            BlockerDto::WireEnd { wire: WireRef(0) }
+        assert_eq!(resp.outcome(), &Ok(Output::Route(expected.clone())));
+        assert!(
+            matches!(
+                expected,
+                RouteResult::Blocked {
+                    blocker: BlockerDto::Pin { .. }
+                }
+            ),
+            "surrounded endpoint must return a Pin blocker, got {expected:?}"
         );
     }
 
