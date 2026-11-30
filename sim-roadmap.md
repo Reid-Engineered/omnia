@@ -166,7 +166,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 ### S1.3 Deterministic ERC engine · done
 - Lane: sim-core · Depends: S1.2 · Read: `sim-plan.md` SD3 (supply contract), SD8, SD10, SB1, SK9, SK10, SQ3, SQ8, SINV2, SINV3, STC-erc-01, STC-erc-03, XD6; `context-plan.md` CD18; `context-plan.md` CK4 and section 9.4 (case folding, blank designators, ERC crosswalk)
 - Owns: `crates/omnia-sim/src/erc.rs`
-- Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, and item id. The Error/Warning policy is the Run gate.
+- Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, content tie-breaks (pin, probe, requested net, message), and item id (`SD8`). The Error/Warning policy is the Run gate.
 - Done when: `STC-erc-01` passes for `ERC001`–`ERC004`, `ERC006`, `ERC008` (both severities and the partial-supply Error), `ERC009` and `ERC010`, and `STC-erc-03` (headless-probe `ERC005`); an empty sheet raises nothing; a same-revision divergent-fork `bindings` is refused. Assert that the v3 fixture with `resistance = 0` is refused at load (`PD8`, `PD10`); test any defensive typed `ERC003` check with an internal fixture. `SINV2` determinism and `SINV3` immutability property tests pass.
 
 ### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · todo
@@ -650,4 +650,19 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        including `SINV1`) locally on Linux; full workspace clippy/tests and
                        `cargo deny check` left to CI. Rule-1 scan clean; no dependency added;
                        no budgets measured.
+2026-11-30 S1.3 review fixes (PR #180) — `run_erc` now raises an Error wherever
+                       `CircuitIr::lower` would refuse the part: `ERC009` for a `PowerRail`-class
+                       part with binding `None` (connected or not), a symbol outside the library,
+                       a part without its embedded definition, and a primitive whose terminal count
+                       differs from its arity; `ERC003` for controlled sources missing `gain`
+                       (VCVS, CCCS), `gm`/`gain` (VCCS) or `rm`/`transresistance`/`gain` (CCVS).
+                       `ERC003`'s defensive predicate keeps the `PK7` string cap. `ERC008` and
+                       source-branch `ERC004` messages name the symbol for blank parts. `SD8` records
+                       the widened `ERC009` predicate and the sort order. Follow-up for the
+                       `omnia-doc` owner: expose `part_def::check_value` so `ERC003` calls the
+                       `PD6` predicate instead of mirroring it (`XD6`). Not changed: `ERC006` still
+                       warns on an op-amp's open supply pins under the implicit supply, since it
+                       shares the context `pin.unconnected` predicate (`XD6`); left for the owner.
+                       Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
+                       warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
 ```
