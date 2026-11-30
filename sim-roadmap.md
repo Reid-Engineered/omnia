@@ -583,4 +583,23 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        finding and re-ran `cargo fmt --all --check`, workspace clippy,
                        `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
                        unittests, and `git diff --check` locally on Windows.
+2026-11-29 S1.2 done (pass-2 review fixes) — Addressed pass-2 independent review finding `B1`
+                       and nit `N1` on `dc668db`, and merged `origin/main` (`a82bdce`, preserving
+                       both `omnia-plugin` and `omnia-sim` in `Cargo.lock`): (1) `B1` — extended
+                       embedded SPICE deck screening in `crates/omnia-sim/src/ir.rs`
+                       (`LowerError::DisallowedDeckCard` with deterministic `PartId` attribution)
+                       to permit only `.model` and `.subckt ... .ends` at top level (refusing
+                       top-level stray devices, `.param`, `.end`, `.options`, `.temp`, analysis
+                       cards, etc.) and to refuse global-effect directives (`.end`,
+                       `.opt`/`.option`/`.options`, `.temp`, analysis/output/control cards,
+                       `.ic`, `.nodeset`, `.global`, `.include`/`.inc`/`.lib`) at any nesting
+                       depth including inside `.subckt ... .ends`; (2) `N1` — bound
+                       `LoweredAnalysis` to its originating `(DocLineage, revision)` and verified
+                       lineage, revision, device kind, origin, and `spice_name` in
+                       `emit_netlist_with` (`EmitError::AnalysisSourceMismatch`). Added
+                       regression tests for all disallowed deck cards, cross-circuit `V1` DC
+                       mismatch, and all built-in `library/` model/subckt definitions; re-ran
+                       `cargo fmt --all --check`, workspace and `omnia-bench` clippy,
+                       `cargo test -p omnia-sim -p xtask -j 2`, `cargo deny check`, wiki
+                       unittests, and `git diff --check` locally on Windows.
 ```
