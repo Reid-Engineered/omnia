@@ -4,7 +4,13 @@
 mod io;
 pub use io::UnsupportedVersionError;
 
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use crate::{
     Change, Command, CommandError, Connectivity, GeomError, NetId, Orient, Pt, Rect, SpatialIndex,
@@ -102,7 +108,26 @@ pub(crate) struct StoredPart {
     pub(crate) params: Params,
 }
 
-#[derive(Debug, Default)]
+/// Opaque lineage token identifying one [`Doc`] value's edit history (`CD18`, `C1.9`).
+///
+/// Drawn from a process-wide atomic counter on every fresh [`Doc`] (`new`, `Default`, `load`,
+/// `from_items` and `fork`), preserved across `apply`, `undo` and `redo`, never saved, and
+/// excluded from `Doc`'s `PartialEq` so `fork() == self` still holds. Paired with
+/// [`Doc::revision`], it uniquely identifies one document state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DocLineage(u64);
+
+static NEXT_DOC_LINEAGE: AtomicU64 = AtomicU64::new(1);
+
+impl DocLineage {
+    fn fresh() -> Self {
+        let id = NEXT_DOC_LINEAGE.fetch_add(1, Ordering::Relaxed);
+        assert_ne!(id, u64::MAX, "DocLineage counter exhausted");
+        Self(id)
+    }
+}
+
+#[derive(Debug)]
 pub struct Doc {
     pub(crate) parts: Arena<StoredPart>,
     pub(crate) wires: Arena<Wire>,
@@ -113,7 +138,26 @@ pub struct Doc {
     pub(crate) history: History,
     /// Definition table (`PD8`): referenced and retained records, never renumbered.
     pub(crate) part_defs: DefArena,
+    /// Per-value lineage token (`CD18`, `C1.9`); excluded from `PartialEq` and serialization.
+    lineage: DocLineage,
     revision: u64,
+}
+
+impl Default for Doc {
+    fn default() -> Self {
+        Self {
+            parts: Arena::default(),
+            wires: Arena::default(),
+            labels: Arena::default(),
+            points: Points::default(),
+            index: SpatialIndex::default(),
+            connectivity: Connectivity::default(),
+            history: History::default(),
+            part_defs: DefArena::default(),
+            lineage: DocLineage::fresh(),
+            revision: 0,
+        }
+    }
 }
 
 /// Test-only in-memory snapshot (`P2.1`, `PD8`): every persistent slot, the revision and the
@@ -150,6 +194,7 @@ impl Doc {
             connectivity: self.connectivity.clone(),
             history: History::default(),
             part_defs: self.part_defs.clone(),
+            lineage: DocLineage::fresh(),
             revision: self.revision,
         }
     }
@@ -240,6 +285,12 @@ impl Doc {
     }
     pub fn net_wires(&self, net: NetId, out: &mut Vec<WireId>) {
         self.connectivity.net_wires(net, out);
+    }
+
+    /// Opaque lineage token for this document value (`CD18`, `C1.9`).
+    #[inline]
+    pub const fn lineage(&self) -> DocLineage {
+        self.lineage
     }
 
     pub fn revision(&self) -> u64 {
@@ -2029,5 +2080,108 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// C1.9 / CD18: `new`, `Default`, `from_items`, `load` and `fork` each receive a distinct
+    /// `DocLineage` token; commands, undo and redo preserve it; lineage is never saved and is
+    /// excluded from `PartialEq` so `fork() == self` and `load(save(self)) == self` still hold.
+    #[test]
+    fn c1_9_doc_lineage_distinct_on_creation_and_preserved_across_commands() {
+        let mut doc = Doc::new();
+        let default_a = Doc::default();
+        let default_b = Doc::default();
+        let from_items = Doc::from_items([], [], []).unwrap();
+
+        let original_lineage = doc.lineage();
+        let bounds = Rect::from_points(Pt { x: -2, y: -1 }, Pt { x: 2, y: 1 }).unwrap();
+
+        // Mutating commands preserve lineage.
+        doc.apply(Command::PlacePart {
+            part: part(Pt::ZERO, Orient::IDENTITY),
+            local_pins: vec![Pt::ZERO, Pt { x: 10, y: 0 }],
+            local_bounds: bounds,
+            def: crate::PlaceDef::Unmodelled,
+            params: crate::Params::new(),
+        })
+        .unwrap();
+        assert_eq!(doc.lineage(), original_lineage);
+
+        doc.apply(Command::AddWires(vec![Wire {
+            a: Pt::ZERO,
+            b: Pt { x: 10, y: 0 },
+        }]))
+        .unwrap();
+        assert_eq!(doc.lineage(), original_lineage);
+
+        doc.apply(Command::AddLabel(Label {
+            at: Pt::ZERO,
+            text: "VCC".into(),
+        }))
+        .unwrap();
+        assert_eq!(doc.lineage(), original_lineage);
+
+        // No-op and refused commands preserve lineage.
+        let noop = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(PartId(0)),
+                field: TextField::Designator,
+                text: "R1".into(),
+            })
+            .unwrap();
+        assert!(noop.dirty.is_none());
+        assert_eq!(doc.lineage(), original_lineage);
+
+        let refused = doc.apply(Command::AddWires(vec![Wire {
+            a: Pt::ZERO,
+            b: Pt::ZERO,
+        }]));
+        assert!(refused.is_err());
+        assert_eq!(doc.lineage(), original_lineage);
+
+        // Undo and redo preserve lineage.
+        assert!(doc.undo().is_some());
+        assert_eq!(doc.lineage(), original_lineage);
+        assert!(doc.redo().is_some());
+        assert_eq!(doc.lineage(), original_lineage);
+
+        // Forks get fresh tokens yet compare equal under PartialEq and serialize identically.
+        let fork_a = doc.fork();
+        let fork_b = doc.fork();
+        assert_eq!(fork_a, doc);
+        assert_eq!(fork_b, doc);
+        assert_eq!(fork_a, fork_b);
+        assert_ne!(fork_a.lineage(), original_lineage);
+        assert_ne!(fork_b.lineage(), original_lineage);
+        assert_ne!(fork_a.lineage(), fork_b.lineage());
+
+        let mut saved_doc = Vec::new();
+        let mut saved_fork = Vec::new();
+        doc.save(&mut saved_doc).unwrap();
+        fork_a.save(&mut saved_fork).unwrap();
+        assert_eq!(saved_doc, saved_fork, "lineage must never be serialized");
+
+        // Loads get fresh tokens (even from identical bytes) and compare equal under PartialEq.
+        let loaded_a = Doc::load(saved_doc.as_slice()).unwrap();
+        let loaded_b = Doc::load(saved_doc.as_slice()).unwrap();
+        assert_eq!(loaded_a, doc);
+        assert_eq!(loaded_b, doc);
+
+        // Every created Doc has a pairwise-distinct lineage token.
+        let all_lineages = [
+            original_lineage,
+            default_a.lineage(),
+            default_b.lineage(),
+            from_items.lineage(),
+            fork_a.lineage(),
+            fork_b.lineage(),
+            loaded_a.lineage(),
+            loaded_b.lineage(),
+        ];
+        let unique: std::collections::HashSet<DocLineage> = all_lineages.into_iter().collect();
+        assert_eq!(
+            unique.len(),
+            all_lineages.len(),
+            "every Doc constructor (new, Default, from_items, fork, load) must yield a unique lineage"
+        );
     }
 }
