@@ -153,25 +153,28 @@ pub(crate) fn undo(doc: &mut Doc) -> Option<Change> {
     let entry = doc.history.pop_undo()?;
     let (op, before, after) = (entry.op, entry.before, entry.after);
     let mut acc = ChangeAcc::default();
+    doc.connectivity.begin_tx();
     let inverse = apply_undo_op(doc, op, &mut acc);
     doc.history.push_redo(before, after, inverse);
     doc.bump_revision();
-    Some(acc.into_change(doc.revision()))
+    Some(acc.into_change(doc, doc.revision()))
 }
 
 pub(crate) fn redo(doc: &mut Doc) -> Option<Change> {
     let entry = doc.history.pop_redo()?;
     let (op, before, after) = (entry.op, entry.before, entry.after);
     let mut acc = ChangeAcc::default();
+    doc.connectivity.begin_tx();
     let inverse = apply_undo_op(doc, op, &mut acc);
     doc.history.push_undo_from_redo(before, after, inverse);
     doc.bump_revision();
-    Some(acc.into_change(doc.revision()))
+    Some(acc.into_change(doc, doc.revision()))
 }
 
 pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> UndoOp {
     match op {
         UndoOp::RemovePart(id) => {
+            acc.snapshot_part_before(doc, id, true);
             let (stored, bounds) = doc
                 .remove_stored_part_raw(id)
                 .expect("undo part must exist");
@@ -198,6 +201,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             let mut restored = Vec::with_capacity(ids.len());
             for id in ids {
                 let (wire, bounds) = doc.remove_wire_raw(id).expect("undo wire must exist");
+                acc.snapshot_wire_before(id, wire);
                 acc.record_dirty(bounds);
                 acc.record_removed(ItemId::Wire(id));
                 acc.nets_changed = true;
@@ -224,6 +228,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 let (wire, bounds) = doc
                     .remove_wire_raw(id)
                     .expect("undo replace wire must exist");
+                acc.snapshot_wire_before(id, wire);
                 acc.record_dirty(bounds);
                 acc.record_removed(ItemId::Wire(id));
                 acc.nets_changed = true;
@@ -246,6 +251,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
         }
         UndoOp::SetLabelAt { id, at } => {
             let (mut label, old_bounds) = doc.remove_label_raw(id).expect("planned label exists");
+            acc.snapshot_label_before(id, &label);
             let old = label.at;
             label.at = at;
             let bounds = doc
@@ -258,6 +264,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
         }
         UndoOp::RemoveLabel(id) => {
             let (label, bounds) = doc.remove_label_raw(id).expect("undo label must exist");
+            acc.snapshot_label_before(id, &label);
             acc.record_dirty(bounds);
             acc.record_removed(ItemId::Label(id));
             acc.nets_changed = true;
@@ -336,6 +343,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             for item in ids {
                 match item {
                     ItemId::Part(id) => {
+                        acc.snapshot_part_before(doc, id, true);
                         let (stored, bounds) = doc
                             .remove_stored_part_raw(id)
                             .expect("redo part must exist");
@@ -348,6 +356,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                     }
                     ItemId::Wire(id) => {
                         let (wire, bounds) = doc.remove_wire_raw(id).expect("redo wire must exist");
+                        acc.snapshot_wire_before(id, wire);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
                         acc.nets_changed = true;
@@ -356,6 +365,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                     ItemId::Label(id) => {
                         let (label, bounds) =
                             doc.remove_label_raw(id).expect("redo label must exist");
+                        acc.snapshot_label_before(id, &label);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
                         acc.nets_changed = true;
@@ -370,6 +380,15 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
         }
         UndoOp::SetText { item, field, text } => {
+            match item {
+                ItemId::Part(id) => acc.snapshot_part_before(doc, id, false),
+                ItemId::Label(id) => {
+                    if let Some(label) = doc.labels.get(id.0) {
+                        acc.snapshot_label_before(id, label);
+                    }
+                }
+                ItemId::Wire(_) => {}
+            }
             let (old_text, bounds, nets_changed) = doc
                 .set_text_raw(item, field, text)
                 .expect("undo/redo set_text target must remain valid");
@@ -389,6 +408,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             value,
             part_value,
         } => {
+            acc.snapshot_part_before(doc, part, true);
             let stored = doc
                 .parts
                 .get_mut(part.0)
@@ -403,7 +423,6 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 .bounds(ItemId::Part(part))
                 .expect("live part must exist in index");
             acc.record_dirty(bounds);
-            acc.record_modified(part);
             UndoOp::SetParam {
                 part,
                 name,
@@ -414,6 +433,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
         UndoOp::UpdatePartDef { from, to, parts } => {
             let mut inverse_parts = Vec::with_capacity(parts.len());
             for (part, target_value, target_params) in parts {
+                acc.snapshot_part_before(doc, part, true);
                 doc.part_defs.release(from);
                 doc.part_defs.acquire(to);
                 let stored = doc
@@ -429,7 +449,6 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                     .bounds(ItemId::Part(part))
                     .expect("live part must exist in index");
                 acc.record_dirty(bounds);
-                acc.record_modified(part);
                 inverse_parts.push((part, prev_value, prev_params));
             }
             UndoOp::UpdatePartDef {
