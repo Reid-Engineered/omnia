@@ -148,6 +148,8 @@ struct DeltaRecorder {
     wire_pre: Vec<(u32, u32)>,
     label_pre: Vec<(u32, u32)>,
     pin_pre: FxHashMap<(PartId, u32), u32>,
+    // Generation and original member count. NET_NONE marks a reused free slot;
+    // zero marks an appended slot. Every pre-transaction live net has members.
     net_pre: Vec<(u32, u32)>,
     net_slot: Vec<u32>,
     touched_wires: Vec<WireId>,
@@ -212,7 +214,7 @@ impl DeltaRecorder {
     }
 
     #[inline]
-    fn record_net_before(&mut self, net: NetId, pre_count: Option<u32>) {
+    fn record_net_before(&mut self, net: NetId, pre_count: u32) {
         let idx = net.0 as usize;
         if idx >= self.net_pre.len() {
             self.net_pre.resize(idx + 1, (0, NET_NONE));
@@ -220,7 +222,7 @@ impl DeltaRecorder {
         }
         let slot = &mut self.net_pre[idx];
         if slot.0 != self.tx_gen {
-            *slot = (self.tx_gen, pre_count.unwrap_or(NET_NONE));
+            *slot = (self.tx_gen, pre_count);
             let pos = u32::try_from(self.touched_nets.len()).expect("net count overflow");
             self.net_slot[idx] = pos;
             self.touched_nets.push(net);
@@ -512,7 +514,65 @@ impl Connectivity {
         self.delta.begin_tx();
     }
 
-    pub(crate) fn abort_tx(&mut self) {
+    /// Restore transaction-entry net handles after all document inverses have run.
+    /// Inverses also record their touches, since they can reuse previously untouched slots.
+    pub(crate) fn rollback_tx(&mut self) {
+        let delta = &self.delta;
+        let wires = delta
+            .touched_wires
+            .iter()
+            .map(|&id| (delta.wire_pre[id.0 as usize].1, self.net_of(id)));
+        let pins = delta
+            .touched_pins
+            .iter()
+            .map(|&(part, pin)| (delta.pin_pre[&(part, pin)], self.net_of_pin(part, pin)));
+        let labels = delta
+            .touched_labels
+            .iter()
+            .map(|&id| (delta.label_pre[id.0 as usize].1, self.net_of_label(id)));
+        let mut original_ids = FxHashMap::default();
+        for (before, after) in wires.chain(pins).chain(labels) {
+            if let Some(after) = after.filter(|_| before != NET_NONE) {
+                let before = NetId(before);
+                let old = original_ids.insert(after, before);
+                assert!(
+                    old.is_none_or(|old| old == before),
+                    "conflicting original net handles"
+                );
+            }
+        }
+
+        // Take all displaced nets before writing their destinations, including swaps.
+        let displaced: Vec<_> = original_ids
+            .into_iter()
+            .filter(|(after, before)| after != before)
+            .map(|(after, before)| (before, self.nets[after.0 as usize].take().unwrap()))
+            .collect();
+        for (before, net) in displaced {
+            for &comp in &net.comps {
+                self.comps[comp.0 as usize].as_mut().unwrap().net = before;
+            }
+            for (text, _) in &net.label_counts {
+                *self.label_nets.get_mut(text).unwrap() = before;
+            }
+            let slot = &mut self.nets[before.0 as usize];
+            assert!(slot.is_none(), "original net slot is occupied");
+            *slot = Some(net);
+        }
+
+        // Original free slots are first touched in pop order. The untouched prefix
+        // stays in order even when intermediate frees and allocations interleave.
+        self.free_nets
+            .retain(|&id| !delta.is_net_recorded(NetId(id)));
+        let mut original_len = self.nets.len();
+        for &id in delta.touched_nets.iter().rev() {
+            match delta.net_pre[id.0 as usize].1 {
+                NET_NONE => self.free_nets.push(id.0),
+                0 => original_len = original_len.min(id.0 as usize),
+                _ => {}
+            }
+        }
+        self.nets.truncate(original_len);
         self.delta.abort_tx();
     }
 
@@ -560,7 +620,7 @@ impl Connectivity {
         let mut stats = Vec::with_capacity(k);
         for &net in &self.delta.touched_nets {
             let pre_raw = self.delta.net_pre[net.0 as usize].1;
-            let pre_count = (pre_raw != NET_NONE).then_some(pre_raw);
+            let pre_count = (pre_raw != NET_NONE && pre_raw != 0).then_some(pre_raw);
             let post_count = self
                 .nets
                 .get(net.0 as usize)
@@ -1187,7 +1247,7 @@ impl Connectivity {
                 comp.wires.push(id);
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1221,7 +1281,7 @@ impl Connectivity {
                 comp.wires.push(id);
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1264,7 +1324,7 @@ impl Connectivity {
         comp.wires.push(id);
         if self.delta.active {
             let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_id, Some(mc));
+            self.delta.record_net_before(net_id, mc);
         }
         self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
         self.wires[idx] = Some(WireEntry {
@@ -1283,7 +1343,7 @@ impl Connectivity {
         let old_net = self.comps[old_comp.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
             let mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(old_net, Some(mc));
+            self.delta.record_net_before(old_net, mc);
             self.delta.record_wire_before(id, Some(old_net));
         }
 
@@ -1493,7 +1553,7 @@ impl Connectivity {
                         .as_ref()
                         .unwrap()
                         .member_count;
-                    self.delta.record_net_before(existing_net, Some(mc));
+                    self.delta.record_net_before(existing_net, mc);
                 }
                 let net = self.nets[existing_net.0 as usize].as_mut().unwrap();
                 let net_idx = u32::try_from(net.comps.len()).expect("net comp overflow");
@@ -1523,7 +1583,7 @@ impl Connectivity {
         };
         if self.delta.active {
             let mc = self.nets[net_c.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_c, Some(mc));
+            self.delta.record_net_before(net_c, mc);
         }
         self.nets[net_c.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1573,7 +1633,7 @@ impl Connectivity {
         let net_c = self.comps[comp_id.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
             let mc = self.nets[net_c.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_c, Some(mc));
+            self.delta.record_net_before(net_c, mc);
             self.delta.record_label_before(id, Some(net_c));
         }
 
@@ -1674,7 +1734,7 @@ impl Connectivity {
                 let net_id = comp.net;
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
                 continue;
@@ -1737,7 +1797,7 @@ impl Connectivity {
             let net = self.comps[comp_id.0 as usize].as_ref().unwrap().net;
             if self.delta.active {
                 let mc = self.nets[net.0 as usize].as_ref().unwrap().member_count;
-                self.delta.record_net_before(net, Some(mc));
+                self.delta.record_net_before(net, mc);
                 self.delta.record_pin_before(id, pin_idx, Some(net));
             }
             self.comps[comp_id.0 as usize].as_mut().unwrap().pin_count -= 1;
@@ -1777,16 +1837,16 @@ impl Connectivity {
 
     fn alloc_net(&mut self, net: Net) -> NetId {
         self.live_nets += 1;
-        let net_id = if let Some(id) = self.free_nets.pop() {
+        let (net_id, pre_count) = if let Some(id) = self.free_nets.pop() {
             self.nets[id as usize] = Some(net);
-            NetId(id)
+            (NetId(id), NET_NONE)
         } else {
             let id = u32::try_from(self.nets.len()).expect("net id space exhausted");
             self.nets.push(Some(net));
-            NetId(id)
+            (NetId(id), 0)
         };
         if self.delta.active {
-            self.delta.record_net_before(net_id, None);
+            self.delta.record_net_before(net_id, pre_count);
         }
         net_id
     }
@@ -1875,7 +1935,7 @@ impl Connectivity {
             .member_count();
         if self.delta.active {
             let old_mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(old_net, Some(old_mc));
+            self.delta.record_net_before(old_net, old_mc);
             let comp = self.comps[comp_id.0 as usize].as_ref().unwrap();
             self.delta
                 .record_comp_members_before(comp, &self.points, old_net);
@@ -1914,8 +1974,8 @@ impl Connectivity {
                 .as_ref()
                 .unwrap()
                 .member_count;
-            self.delta.record_net_before(net_drop, Some(drop_mc));
-            self.delta.record_net_before(net_keep, Some(keep_mc));
+            self.delta.record_net_before(net_drop, drop_mc);
+            self.delta.record_net_before(net_keep, keep_mc);
             let drop_comp = self.comps[drop.0 as usize].as_ref().unwrap();
             self.delta
                 .record_comp_members_before(drop_comp, &self.points, net_drop);
@@ -1977,8 +2037,8 @@ impl Connectivity {
         if self.delta.active {
             let keep_mc = self.nets[keep.0 as usize].as_ref().unwrap().member_count;
             let drop_mc = self.nets[drop.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(keep, Some(keep_mc));
-            self.delta.record_net_before(drop, Some(drop_mc));
+            self.delta.record_net_before(keep, keep_mc);
+            self.delta.record_net_before(drop, drop_mc);
             let drop_comps = &self.nets[drop.0 as usize].as_ref().unwrap().comps;
             for &cid in drop_comps {
                 let comp = self.comps[cid.0 as usize].as_ref().unwrap();
@@ -2063,7 +2123,7 @@ impl Connectivity {
     fn re_flood_net(&mut self, net_id: NetId) {
         if self.delta.active {
             let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_id, Some(mc));
+            self.delta.record_net_before(net_id, mc);
         }
         let all_comps = mem::take(&mut self.nets[net_id.0 as usize].as_mut().unwrap().comps);
         self.nets[net_id.0 as usize]
