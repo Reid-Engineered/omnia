@@ -155,6 +155,7 @@ fact no longer matches, stop and log it.
 | UG16 | `Div::on_click` records the press with `window.refresh()` on mouse-down and refreshes again when the release over the hitbox completes the click. | `elements/div.rs` (click listeners, mouse-down and mouse-up handlers) | Chrome controls activate from their own `on_mouse_down`/`on_mouse_up` handlers with pressed state that notifies no view (U1.5 keeps it in element state, `Window::use_keyed_state`), never `on_click` (UQ14). Found by the UH0 review. |
 | UG17 | `Window::dispatch_event` tracks input modality (keyboard, mouse, touch) and calls `refresh()` whenever it changes, before any handler runs. A refreshing window re-renders every cached view (UG15), so the first key after mouse input, or the first mouse move or press after a key, repaints `SheetView` once. Headless `simulate_keystrokes` uses the same dispatcher. | `window.rs` `dispatch_event`; `view.rs` cache check | No chrome code can avoid it; UQ15. Found by the UH0 review. |
 | UG18 | `Window::dispatch_action` dispatches from the focused element; with nothing focused it dispatches on the dispatch tree's root node only, which is above the root view's own element, so that element's `on_action` handlers never see it. `capture_action` runs root first and stops at `stop_propagation`; a bubble `on_action` stops propagation unless it calls `cx.propagate()`, and a propagating key action then reaches the focused element's key-down listeners. | `window.rs` `dispatch_action`, `focus_node_id_in_rendered_frame`, `dispatch_action_on_node`, `dispatch_key_event` | A toolbar or menu command needs GPUI focus inside the window root (the sheet, U1.7); the `KeyTarget` router captures `Nav*` and propagates the keys it leaves to a focused control (UD3). Found by U1.5. |
+| UG19 | A cached view that misses its cache (dirty, or new bounds) renders with `window.refreshing` set, so every cached view inside it renders again too; and `notify` marks the view and every ancestor view dirty. The root view and any uncached view render on every drawn frame, and their cached children replay unless they changed themselves. | `view.rs` `prepaint_view` (`mem::replace(&mut window.refreshing, true)` around the render); `window.rs` `mark_view_dirty` (`view_path_reversed`) | The sheet's cached view must have no cached ancestor: `Shell` embeds the screen (`Workspace`) uncached, and `Workspace` embeds the sheet and every chrome region as direct cached children. A cached `Workspace` would repaint the sheet on every hover, menu or status change inside it. Found by U1.7. |
 
 Not settled by reading, so measured in section 9: whether a `deferred` child of a `.cached()` view
 replays and occludes correctly (US2); what our render code allocates for a view whose only child
@@ -206,11 +207,14 @@ that show those booleans are notified only when a boolean flips.
 
 Invalidation is D7 extended to the shell. Every chrome view is its own entity embedded with
 `.cached(..)`. A view is notified only by the state it shows. The window root (`Shell`, and
-`Workspace` inside it) re-renders only for a layout change: switching screen or tab, toggling or
+`Workspace` inside it) is notified only for a layout change: switching screen or tab, toggling or
 resizing a dock, opening or closing a modal, switching theme. Because every child is cached, a
 root re-render replays the sheet's previous primitives (G6) and does not run `SheetView`'s paint
-code. Hover, menu, toolbar, status, toast and instrument-frame changes notify only their own view
-(UINV2). The only shell actions that repaint the sheet are the ones D7 already allows: a theme
+code. `Workspace` is embedded in `Shell` uncached, because a cached view that re-renders also
+re-renders every cached view inside it (UG19). The root and `Workspace` therefore render on
+every drawn frame, which costs only their own small trees, while the sheet and every chrome view
+are direct cached children of `Workspace` and replay unless they changed themselves. Hover, menu,
+toolbar, status, toast and instrument-frame changes notify only their own view (UINV2). The only shell actions that repaint the sheet are the ones D7 already allows: a theme
 change, a scale-factor change, and a viewport change from a dock resize, at most once per frame.
 Independently of the shell, GPUI itself refreshes the window, and so repaints the sheet once,
 when input switches between mouse and keyboard (UG17). The owner accepted that repaint on
@@ -741,7 +745,7 @@ crates/omnia-app/src/
   dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs        (U2.4, U3.3)
   toast.rs             ToastLayer                                                    (U2.4)
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
-  panels/              dock.rs, toolbox.rs, spreadsheet.rs, results.rs (stubs)       (U1.7)
+  panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, preview.rs                      (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)
