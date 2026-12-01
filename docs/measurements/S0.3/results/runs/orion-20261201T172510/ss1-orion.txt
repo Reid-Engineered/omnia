@@ -1,0 +1,10 @@
+SS1 complete (reps=10, batch=256, inproc_dlopen=1.84 ms, spawn_ready p50=2.43 ms p99=2.70 ms, coop_stops=50, late_coop_stops=0, hard_fallbacks=0, orphans=0)
+worker-cold-op             median run p99    3.048 ms  range   2.954-3.163   ms  p50   2.859 ms
+worker-cold-wien-first     median run p99    3.465 ms  range   3.330-3.697   ms  p50   3.217 ms
+worker-warm-wien-first     median run p99    0.692 ms  range   0.616-0.762   ms  p50   0.594 ms
+inproc-wien-first          median run p99    0.486 ms  range   0.459-1.088   ms  p50   0.444 ms
+worker-stream-tran         median run p99  197.664 ms  p50 195.515 ms  rate    511532 pts/s (1023064 ch-S/s)
+inproc-stream-tran         median run p99  190.922 ms  p50 190.356 ms  rate    525394 pts/s (1050788 ch-S/s)
+worker-cancel-coop-kill    median run p99   11.677 ms  range  11.655-11.741  ms  p50  11.571 ms
+worker-cancel-hard-kill    median run p99    0.445 ms  range   0.414-0.641   ms  p50   0.409 ms
+inproc-cancel-bghalt       median run p99   10.289 ms  range  10.282-10.619  ms  p50  10.270 ms
