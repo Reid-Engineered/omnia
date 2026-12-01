@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod assets;
 pub mod chrome;
+pub mod dialogs;
 pub mod document;
 pub mod files;
 pub mod instruments;
@@ -13,14 +14,15 @@ pub mod readout;
 pub mod shell;
 pub mod status_bar;
 pub mod theme;
+pub mod toast;
 pub mod widgets;
 pub mod workspace;
 
 pub use files::{ErrorAction, FileError, FileErrorReport};
 pub use shell::Shell;
-pub use workspace::{RecentFilesPath, Workspace, WorkspaceEvent};
+pub use workspace::{PrefsPath, RecentFilesPath, WindowStatePath, Workspace, WorkspaceEvent};
 
-use gpui::{App, AppContext as _, WindowHandle};
+use gpui::{App, AppContext as _, SharedString, WindowHandle};
 use std::{borrow::Cow, num::NonZeroU64, path::PathBuf};
 use theme::ActiveTheme;
 
@@ -79,6 +81,8 @@ pub fn open_workspace_with_paths(
 ) -> gpui::Result<WindowHandle<Shell>> {
     ActiveTheme::install(cx);
     install_recent_files(cx);
+    install_window_state_path(cx);
+    let prefs_warning = install_prefs(cx);
     cx.bind_keys(keymap::default_bindings());
     load_fonts(cx)?;
     cx.on_window_closed(|cx, _| {
@@ -94,6 +98,11 @@ pub fn open_workspace_with_paths(
         } else {
             cx.new(|cx| Workspace::new(frames).with_paths(paths, cx))
         };
+        if let Some((title, detail)) = prefs_warning {
+            workspace.update(cx, |ws, cx| {
+                ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
+            });
+        }
         cx.new(|cx| Shell::new(workspace, window, cx))
     })?;
     cx.activate(true);
@@ -112,5 +121,42 @@ fn install_recent_files(cx: &mut App) {
         }
     } else if !cx.has_global::<persist::RecentFiles>() {
         cx.set_global(persist::RecentFiles::default());
+    }
+}
+
+fn install_window_state_path(cx: &mut App) {
+    if !cx.has_global::<WindowStatePath>()
+        && let Some(dirs) = persist::Dirs::from_env()
+    {
+        cx.set_global(WindowStatePath(dirs.window_path()));
+    }
+}
+
+fn install_prefs(cx: &mut App) -> Option<(SharedString, SharedString)> {
+    let prefs_path = cx
+        .try_global::<PrefsPath>()
+        .map(|p| p.0.clone())
+        .or_else(|| persist::Dirs::from_env().map(|d| d.prefs_path()));
+    let Some(path) = prefs_path else {
+        if !cx.has_global::<persist::Prefs>() {
+            cx.set_global(persist::Prefs::default());
+        }
+        return None;
+    };
+    if !cx.has_global::<PrefsPath>() {
+        cx.set_global(PrefsPath(path.clone()));
+    }
+    match persist::Prefs::load_or_default(&path) {
+        persist::LoadOutcome::Loaded(prefs) | persist::LoadOutcome::Missing(prefs) => {
+            cx.set_global(prefs);
+            None
+        }
+        persist::LoadOutcome::Unreadable { fallback, error } => {
+            cx.set_global(fallback);
+            Some((
+                "Preferences file unreadable; using defaults.".into(),
+                error.to_string().into(),
+            ))
+        }
     }
 }

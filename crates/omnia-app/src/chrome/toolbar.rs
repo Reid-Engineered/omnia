@@ -289,6 +289,15 @@ impl Toolbar {
         cx.notify();
     }
 
+    /// Closes any open toolbar or part-picker popovers and restores the key target.
+    pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
+        if self.open_picker.is_some() {
+            self.dismiss_analysis(cx);
+        }
+        self.picker
+            .update(cx, |picker, cx| picker.close_popover(cx));
+    }
+
     /// Closes the analysis popover and returns the key target to where it was.
     fn dismiss_analysis(&mut self, cx: &mut Context<Self>) {
         self.open_picker = None;
