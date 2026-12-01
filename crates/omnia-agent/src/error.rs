@@ -14,7 +14,7 @@ use serde::{
     ser::SerializeStruct,
 };
 
-use crate::schema::{ItemRef, PartRef, Point, TextFieldName, WireRef};
+use crate::schema::{ItemRef, LabelRef, PartRef, Point, TextFieldName, WireRef};
 
 macro_rules! error_codes {
     ($($variant:ident => $code:literal, $retryable:literal;)*) => {
@@ -170,6 +170,8 @@ pub enum BlockerDto {
     WireEnd { wire: WireRef },
     /// A foreign wire's interior.
     WireBody { wire: WireRef },
+    /// A foreign net label.
+    Label { label: LabelRef },
     /// A foreign wire sharing a stretch.
     Overlap { wire: WireRef },
     /// Outside K1 or off the WK1 lattice.
@@ -186,6 +188,9 @@ impl From<Blocker> for BlockerDto {
             },
             Blocker::WireEnd(wire) => Self::WireEnd { wire: wire.into() },
             Blocker::WireBody(wire) => Self::WireBody { wire: wire.into() },
+            Blocker::Label(label) => Self::Label {
+                label: label.into(),
+            },
             Blocker::Overlap(wire) => Self::Overlap { wire: wire.into() },
             Blocker::Sheet => Self::Sheet,
         }
@@ -198,6 +203,7 @@ impl fmt::Display for BlockerDto {
             Self::Pin { part, pin } => write!(f, "pin {pin} of {part}"),
             Self::WireEnd { wire } => write!(f, "the end of {wire}"),
             Self::WireBody { wire } => write!(f, "the interior of {wire}"),
+            Self::Label { label } => write!(f, "label {label}"),
             Self::Overlap { wire } => write!(f, "an overlap with {wire}"),
             Self::Sheet => f.write_str("the sheet limit or the pin lattice"),
         }
@@ -776,6 +782,7 @@ mod tests {
             },
             Blocker::WireEnd(WireId(3)),
             Blocker::WireBody(WireId(4)),
+            Blocker::Label(LabelId(10)),
             Blocker::Overlap(WireId(5)),
             Blocker::Sheet,
         ];

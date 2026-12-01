@@ -204,6 +204,26 @@ impl SpatialIndex {
         }
     }
 
+    /// Streams every item (part, wire, or label) whose indexed bounds intersect `area`
+    /// (normalised), without allocating or touching visit stamps (W2.1 purity).
+    pub(crate) fn visit_all_unstamped(&self, area: Rect, mut on_item: impl FnMut(ItemId, Rect)) {
+        debug_assert!(area.min.x <= area.max.x && area.min.y <= area.max.y);
+        let (x0, y0, x1, y1) = cell_span(area);
+        for cy in y0..=y1 {
+            let row = &self.cells[cy * CELLS_PER_AXIS..][..CELLS_PER_AXIS];
+            for cell in &row[x0..=x1] {
+                let Some(cell) = cell else {
+                    continue;
+                };
+                for &ci in cell.iter() {
+                    if ci.bounds.intersects(area) {
+                        on_item(ci.item, ci.bounds);
+                    }
+                }
+            }
+        }
+    }
+
     /// Streams every part and wire whose indexed bounds intersect `area` (normalised),
     /// without allocating or touching visit stamps (W2.1 purity). An item spanning several
     /// cells under `area` is visited once per shared cell; for a 1D axis-aligned segment

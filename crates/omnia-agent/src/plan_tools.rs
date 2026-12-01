@@ -263,6 +263,17 @@ mod tests {
                 );
             }
         }
+        for (_, label) in doc.labels() {
+            if label.at != from && label.at != to {
+                for seg in &raw {
+                    assert!(
+                        !wire_contains(seg, label.at),
+                        "WINV10: foreign label {:?} touched by segment {seg:?}",
+                        label.at
+                    );
+                }
+            }
+        }
         // WINV10 validator agreement and clean application on a fork.
         assert_eq!(
             check_new_wires(doc, &raw, [from, to]),
