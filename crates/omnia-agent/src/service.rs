@@ -525,11 +525,15 @@ impl<H: DocHost> AgentService<H> {
         let doc = self.host.doc(t.handle)?;
         let (after, forecast) = preview::run(doc, cmd.clone())?;
         let diff = diff::diff(doc, &after, &forecast, &self.symbols)?;
+        let doc_lineage = doc.lineage();
+        debug_assert_eq!(forecast.lineage, after.lineage());
         drop(after);
         let change = self.host.apply(t.handle, cmd)??;
-        debug_assert_eq!(
-            change, forecast,
-            "AINV2: the commit returns the previewed change"
+        debug_assert_eq!(change.lineage, doc_lineage);
+        debug_assert_ne!(forecast.lineage, change.lineage);
+        debug_assert!(
+            change.same_effect(&forecast),
+            "AINV2: the commit has the previewed effect"
         );
         Ok(Output::Applied(EditResult {
             change: (&change).into(),
