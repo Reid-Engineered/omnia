@@ -1,0 +1,28 @@
+=== library ===
+20 bytes  libngspice.so
+=== build stamp ===
+303c9afac6fd239609c148e1eca434825097a9defaf605f8d7d6be882745485a
+=== ldd ===
+	linux-vdso.so.1 (0x00007f6648370000)
+	libm.so.6 => /usr/lib/libm.so.6 (0x00007f6648203000)
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x00007f6647600000)
+	libsndfile.so.1 => /usr/lib/libsndfile.so.1 (0x00007f6648179000)
+	libsamplerate.so.0 => /usr/lib/libsamplerate.so.0 (0x00007f6647492000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x00007f664814a000)
+	libc.so.6 => /usr/lib/libc.so.6 (0x00007f6647200000)
+	/usr/lib64/ld-linux-x86-64.so.2 (0x00007f6648372000)
+	libogg.so.0 => /usr/lib/libogg.so.0 (0x00007f66479f6000)
+	libvorbisenc.so.2 => /usr/lib/libvorbisenc.so.2 (0x00007f664795e000)
+	libFLAC.so.14 => /usr/lib/libFLAC.so.14 (0x00007f6647915000)
+	libopus.so.0 => /usr/lib/libopus.so.0 (0x00007f6646e00000)
+	libmpg123.so.0 => /usr/lib/libmpg123.so.0 (0x00007f6647433000)
+	libmp3lame.so.0 => /usr/lib/libmp3lame.so.0 (0x00007f6646db2000)
+	libvorbis.so.0 => /usr/lib/libvorbis.so.0 (0x00007f66478e7000)
+=== readelf -d (NEEDED) ===
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libsndfile.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libsamplerate.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000e (SONAME)             Library soname: [libngspice.so.0]
