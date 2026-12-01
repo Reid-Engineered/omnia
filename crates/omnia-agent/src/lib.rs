@@ -24,6 +24,7 @@ pub mod ops;
 pub mod plan_tools;
 pub mod preview;
 pub mod read;
+pub mod render;
 pub mod schema;
 pub mod service;
 
