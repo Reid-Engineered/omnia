@@ -1247,6 +1247,7 @@ mod tests {
         // A non-retryable failure is stored and reported.
         let missing = EditOp::Delete {
             items: vec![ItemRef(ItemId::Label(LabelId(42)))],
+            with_wires: false,
         };
         let failed = send(&mut svc, s, &apply_req(d, 2, &[missing], None, Some("m")));
         assert_eq!(error(&failed).code(), ErrorCode::MissingItem);
@@ -2440,6 +2441,324 @@ mod tests {
         assert_follow_refusal(label_doc, main_label_id, true);
     }
 
+    // ---- A2.3: delete with wires (WD10, TC-del-01 to TC-del-03) ----------------------------
+
+    fn del_wire_pts(a: (i32, i32), b: (i32, i32)) -> Wire {
+        Wire {
+            a: grid_pt(a.0, a.1),
+            b: grid_pt(b.0, b.1),
+        }
+    }
+
+    /// Mirrors `omnia_doc::command::tests::tc_del_01_02` setup: R1 at `(0, 0)`, R2 at `(2, 2)`,
+    /// run `(0, 0)-(2, 0)-(2, 2)` and beyond-pin wire `(2, 2)-(4, 2)`.
+    fn tc_del_01_02_doc() -> (Doc, PartId, Vec<WireId>) {
+        let mut doc = Doc::new();
+        let c1 = doc
+            .apply(place_unmodelled("R1", vec![grid_pt(0, 0)]))
+            .unwrap();
+        let ItemId::Part(r1) = c1.added[0] else {
+            panic!("expected R1");
+        };
+        doc.apply(place_unmodelled("R2", vec![grid_pt(2, 2)]))
+            .unwrap();
+        doc.apply(Command::AddWires(vec![
+            del_wire_pts((0, 0), (2, 0)),
+            del_wire_pts((2, 0), (2, 2)),
+            del_wire_pts((2, 2), (4, 2)),
+        ]))
+        .unwrap();
+        let wires = doc.wires().map(|(id, _)| id).collect();
+        (doc, r1, wires)
+    }
+
+    #[test]
+    fn a2_3_tc_del_01_02_with_wires_omitted_false_and_true_match_omnia_doc() {
+        // 1. Omitted `with_wires` and explicit `with_wires: false` (TC-del-02) give identical
+        //    validate/preview/apply/undo results and leave every wire intact.
+        for (form, omit_field) in [
+            (Form::Envelope, true),
+            (Form::Envelope, false),
+            (Form::Arguments, true),
+            (Form::Arguments, false),
+        ] {
+            let (base, r1, wires) = tc_del_01_02_doc();
+            let mut direct = base.fork();
+            direct
+                .apply(Command::Delete {
+                    items: vec![ItemId::Part(r1)],
+                    with_wires: false,
+                })
+                .unwrap();
+
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let (d, rev) = svc.adopt(s, base.fork(), None).unwrap();
+            let r1_ref = ItemRef(ItemId::Part(r1));
+            let op_json = if omit_field {
+                json!({ "op": "delete", "items": [r1_ref.to_string()] })
+            } else {
+                json!({ "op": "delete", "items": [r1_ref.to_string()], "with_wires": false })
+            };
+            let validate_raw = match form {
+                Form::Envelope => json!({
+                    "op": "validate",
+                    "params": { "doc_id": d.to_string(), "expected_revision": rev, "operations": [op_json.clone()] }
+                })
+                .to_string(),
+                Form::Arguments => json!({
+                    "doc_id": d.to_string(), "expected_revision": rev, "operations": [op_json.clone()]
+                })
+                .to_string(),
+            };
+            let req_v = match form {
+                Form::Envelope => Request::from_slice(validate_raw.as_bytes()).unwrap(),
+                Form::Arguments => {
+                    Request::from_arguments(OpName::Validate, validate_raw.as_bytes()).unwrap()
+                }
+            };
+            let resp_v = svc.handle_in(s, &req_v, form);
+            checked(OpName::Validate, &resp_v);
+            assert!(matches!(result(&resp_v), Output::Validated(_)));
+            assert_eq!(doc(&svc, s, d), &base);
+
+            let preview_raw = match form {
+                Form::Envelope => json!({
+                    "op": "preview",
+                    "params": { "doc_id": d.to_string(), "expected_revision": rev, "operations": [op_json.clone()] }
+                })
+                .to_string(),
+                Form::Arguments => json!({
+                    "doc_id": d.to_string(), "expected_revision": rev, "operations": [op_json.clone()]
+                })
+                .to_string(),
+            };
+            let req_p = match form {
+                Form::Envelope => Request::from_slice(preview_raw.as_bytes()).unwrap(),
+                Form::Arguments => {
+                    Request::from_arguments(OpName::Preview, preview_raw.as_bytes()).unwrap()
+                }
+            };
+            let resp_p = svc.handle_in(s, &req_p, form);
+            checked(OpName::Preview, &resp_p);
+            let Output::Preview(pv) = result(&resp_p).clone() else {
+                panic!("expected preview");
+            };
+            assert_eq!(doc(&svc, s, d), &base);
+
+            let apply_raw = match form {
+                Form::Envelope => json!({
+                    "op": "apply",
+                    "params": {
+                        "doc_id": d.to_string(),
+                        "expected_revision": rev,
+                        "operations": [op_json],
+                        "preview_id": pv.preview_id.to_string()
+                    }
+                })
+                .to_string(),
+                Form::Arguments => json!({
+                    "doc_id": d.to_string(),
+                    "expected_revision": rev,
+                    "operations": [op_json],
+                    "preview_id": pv.preview_id.to_string()
+                })
+                .to_string(),
+            };
+            let req_a = match form {
+                Form::Envelope => Request::from_slice(apply_raw.as_bytes()).unwrap(),
+                Form::Arguments => {
+                    Request::from_arguments(OpName::Apply, apply_raw.as_bytes()).unwrap()
+                }
+            };
+            let resp_a = svc.handle_in(s, &req_a, form);
+            checked(OpName::Apply, &resp_a);
+            let after = doc(&svc, s, d);
+            assert!(after.content_eq(&direct));
+            assert_eq!(after, &direct);
+            assert_eq!(after.wires().count(), wires.len());
+            for &wid in &wires {
+                assert!(after.wire(wid).is_some());
+            }
+
+            // Undo restores R1 and all wires with identical live ids (INV4, INV10).
+            let undo_resp = send(&mut svc, s, &step_req(Step::Undo, d, rev + 1, None));
+            assert_eq!(undo_resp.revision(), Some(rev + 2));
+            assert!(doc(&svc, s, d).content_eq(&base));
+            assert!(doc(&svc, s, d).part(r1).is_some());
+            for &wid in &wires {
+                assert!(doc(&svc, s, d).wire(wid).is_some());
+            }
+        }
+
+        // 2. `with_wires: true` (TC-del-01): R1 and its run `(0, 0)-(2, 0)-(2, 2)` are removed;
+        //    R2 and beyond-pin wire `(2, 2)-(4, 2)` stay; `preview_id` differs from `false`.
+        for form in [Form::Envelope, Form::Arguments] {
+            let (base, r1, wires) = tc_del_01_02_doc();
+            let mut direct = base.fork();
+            direct
+                .apply(Command::Delete {
+                    items: vec![ItemId::Part(r1)],
+                    with_wires: true,
+                })
+                .unwrap();
+
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let (d, rev) = svc.adopt(s, base.fork(), None).unwrap();
+            let r1_ref = ItemRef(ItemId::Part(r1));
+            let ops_false = [EditOp::Delete {
+                items: vec![r1_ref],
+                with_wires: false,
+            }];
+            let ops_true = [EditOp::Delete {
+                items: vec![r1_ref],
+                with_wires: true,
+            }];
+
+            let Output::Preview(pv_false) =
+                result(&send(&mut svc, s, &preview_req(d, rev, &ops_false))).clone()
+            else {
+                panic!("expected preview");
+            };
+            let pv_true_resp = svc.handle_in(s, &preview_req(d, rev, &ops_true), form);
+            checked(OpName::Preview, &pv_true_resp);
+            let Output::Preview(pv_true) = result(&pv_true_resp).clone() else {
+                panic!("expected preview");
+            };
+            assert_ne!(pv_true.preview_id, pv_false.preview_id);
+            assert_eq!(doc(&svc, s, d), &base);
+
+            // Applying `with_wires: true` with the `with_wires: false` preview_id is refused (AINV4).
+            let mismatch = svc.handle_in(
+                s,
+                &apply_req(d, rev, &ops_true, Some(pv_false.preview_id), None),
+                form,
+            );
+            checked(OpName::Apply, &mismatch);
+            assert_eq!(error(&mismatch).code(), ErrorCode::PreviewMismatch);
+            assert_eq!(doc(&svc, s, d), &base);
+
+            let validate_resp = svc.handle_in(s, &validate_req(d, rev, &ops_true), form);
+            checked(OpName::Validate, &validate_resp);
+            assert!(matches!(result(&validate_resp), Output::Validated(_)));
+
+            let apply_resp = svc.handle_in(
+                s,
+                &apply_req(d, rev, &ops_true, Some(pv_true.preview_id), None),
+                form,
+            );
+            checked(OpName::Apply, &apply_resp);
+            let after = doc(&svc, s, d);
+            assert!(after.content_eq(&direct));
+            assert_eq!(after, &direct);
+            assert_eq!(after.wires().count(), 1);
+            for &wid in &wires {
+                let is_beyond = base.wire(wid).unwrap().a == grid_pt(2, 2);
+                assert_eq!(after.wire(wid).is_some(), is_beyond);
+            }
+
+            // Undo restores R1 and all three original wires with identical live ids (INV4, INV10).
+            send(&mut svc, s, &step_req(Step::Undo, d, rev + 1, None));
+            assert!(doc(&svc, s, d).content_eq(&base));
+            assert!(doc(&svc, s, d).part(r1).is_some());
+            for &wid in &wires {
+                assert_eq!(doc(&svc, s, d).wire(wid), base.wire(wid));
+            }
+
+            // Redo reproduces the exact post-delete state.
+            send(&mut svc, s, &step_req(Step::Redo, d, rev + 2, None));
+            assert!(doc(&svc, s, d).content_eq(&direct));
+        }
+    }
+
+    #[test]
+    fn a2_3_tc_del_03_junction_other_wires_merge_and_undo_restores_ids() {
+        // TC-del-03: R1's run `(0, 0)-(2, 0)-(2, 2)` ends on junction `(2, 2)` where collinear
+        // wires `(0, 2)-(2, 2)` and `(2, 2)-(4, 2)` meet.
+        let mut base = Doc::new();
+        let c1 = base
+            .apply(place_unmodelled("R1", vec![grid_pt(0, 0)]))
+            .unwrap();
+        let ItemId::Part(r1) = c1.added[0] else {
+            panic!("expected R1");
+        };
+        base.apply(Command::AddWires(vec![
+            del_wire_pts((0, 0), (2, 0)),
+            del_wire_pts((2, 0), (2, 2)),
+            del_wire_pts((0, 2), (2, 2)),
+            del_wire_pts((2, 2), (4, 2)),
+        ]))
+        .unwrap();
+        let orig_wires: Vec<_> = base.wires().map(|(id, &w)| (id, w)).collect();
+
+        let mut direct = base.fork();
+        direct
+            .apply(Command::Delete {
+                items: vec![ItemId::Part(r1)],
+                with_wires: true,
+            })
+            .unwrap();
+
+        for form in [Form::Envelope, Form::Arguments] {
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let (d, rev) = svc.adopt(s, base.fork(), None).unwrap();
+            let ops = [EditOp::Delete {
+                items: vec![ItemRef(ItemId::Part(r1))],
+                with_wires: true,
+            }];
+
+            let v = svc.handle_in(s, &validate_req(d, rev, &ops), form);
+            checked(OpName::Validate, &v);
+            let p = svc.handle_in(s, &preview_req(d, rev, &ops), form);
+            checked(OpName::Preview, &p);
+            let Output::Preview(pv) = result(&p).clone() else {
+                panic!("expected preview");
+            };
+            let a = svc.handle_in(s, &apply_req(d, rev, &ops, Some(pv.preview_id), None), form);
+            checked(OpName::Apply, &a);
+
+            let after = doc(&svc, s, d);
+            assert!(after.content_eq(&direct));
+            assert_eq!(after, &direct);
+            assert_eq!(after.wires().count(), 1);
+            let (_, merged) = after.wires().next().unwrap();
+            assert_eq!(*merged, del_wire_pts((0, 2), (4, 2)));
+
+            // Undo restores R1 and all four unmerged wires with their original ids (INV4, INV10).
+            send(&mut svc, s, &step_req(Step::Undo, d, rev + 1, None));
+            assert!(doc(&svc, s, d).content_eq(&base));
+            assert!(doc(&svc, s, d).part(r1).is_some());
+            for &(wid, w) in &orig_wires {
+                assert_eq!(doc(&svc, s, d).wire(wid), Some(&w));
+            }
+            send(&mut svc, s, &step_req(Step::Redo, d, rev + 2, None));
+            assert!(doc(&svc, s, d).content_eq(&direct));
+        }
+
+        // AINV4: `with_wires: true` targeting a missing item refuses cleanly and mutates nothing.
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        let (d, rev) = svc.adopt(s, base.fork(), None).unwrap();
+        let before = snapshot(doc(&svc, s, d));
+        let bad = [EditOp::Delete {
+            items: vec![ItemRef(ItemId::Part(PartId(99)))],
+            with_wires: true,
+        }];
+        for req in [
+            validate_req(d, rev, &bad),
+            preview_req(d, rev, &bad),
+            apply_req(d, rev, &bad, None, None),
+        ] {
+            let op_name = req.op().name();
+            let resp = svc.handle_in(s, &req, Form::Arguments);
+            checked(op_name, &resp);
+            assert_eq!(error(&resp).code(), ErrorCode::MissingItem);
+            assert_unchanged(doc(&svc, s, d), &before);
+        }
+    }
+
     // ---- AINV1: commands only ----
 
     fn rust_files(dir: &Path) -> Vec<PathBuf> {
@@ -2706,6 +3025,7 @@ mod tests {
         },
         Delete {
             picks: Vec<u32>,
+            with_wires: bool,
         },
         SetText {
             pick: u32,
@@ -2765,7 +3085,8 @@ mod tests {
                     invert_follow,
                 },
             ),
-            picks().prop_map(|picks| Raw::Delete { picks }),
+            (picks(), any::<bool>())
+                .prop_map(|(picks, with_wires)| Raw::Delete { picks, with_wires }),
             (
                 any::<u32>(),
                 0usize..3,
@@ -2867,8 +3188,9 @@ mod tests {
                     by: OrientName(Orient::ALL[*orient]),
                     invert_follow: *invert_follow,
                 },
-                Raw::Delete { picks } => EditOp::Delete {
+                Raw::Delete { picks, with_wires } => EditOp::Delete {
                     items: picked(&items, picks),
+                    with_wires: *with_wires,
                 },
                 &Raw::SetText {
                     pick: k,
