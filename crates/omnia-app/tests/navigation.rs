@@ -2,7 +2,7 @@
 //!
 //! - The world point under the cursor stays fixed across wheel and pinch zooms.
 //! - A status update (cursor movement) notifies neither the sheet canvas (which renders
-//!   `SheetView`) nor the window root; only the status bar view renders again.
+//!   `SheetView`) nor the window root; only the readouts view renders again (U1.8, UD18).
 //! - Middle-drag and space-drag pan, and a drag keeps panning outside the sheet.
 //!
 //! GPUI's test platform (feature `test-support`) has no GPU and opens no OS window, and it
@@ -13,6 +13,7 @@ use gpui::{
     ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 use omnia_app::Workspace;
+use omnia_app::readout::Readouts;
 use omnia_app::status_bar::StatusBar;
 use omnia_canvas::SheetCanvas;
 use omnia_doc::Pt;
@@ -22,9 +23,11 @@ struct Fixture {
     root: Entity<Workspace>,
     canvas: Entity<SheetCanvas>,
     bar: Entity<StatusBar>,
+    readouts: Entity<Readouts>,
     root_notifies: Rc<Cell<u32>>,
     canvas_notifies: Rc<Cell<u32>>,
     bar_notifies: Rc<Cell<u32>>,
+    readouts_notifies: Rc<Cell<u32>>,
 }
 
 fn counter<T: 'static>(cx: &mut VisualTestContext, entity: &Entity<T>) -> Rc<Cell<u32>> {
@@ -36,32 +39,41 @@ fn counter<T: 'static>(cx: &mut VisualTestContext, entity: &Entity<T>) -> Rc<Cel
 
 fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let (root, cx) = cx.add_window_view(|_, cx| Workspace::new(None).with_sheet(cx));
-    let (canvas, bar) = cx.update(|_, cx| {
+    let (canvas, bar, readouts) = cx.update(|_, cx| {
         let workspace = root.read(cx);
         (
             workspace.canvas().unwrap().clone(),
             workspace.status_bar().unwrap().clone(),
+            workspace.readouts().unwrap().clone(),
         )
     });
     let fixture = Fixture {
         root_notifies: counter(cx, &root),
         canvas_notifies: counter(cx, &canvas),
         bar_notifies: counter(cx, &bar),
+        readouts_notifies: counter(cx, &readouts),
         root,
         canvas,
         bar,
+        readouts,
     };
     (fixture, cx)
 }
 
 impl Fixture {
+    /// `(SheetCanvas renders, Readouts renders)`; the static `StatusBar` is checked
+    /// separately in the status test (U1.8: it must not re-render on a status update).
     fn renders(&self, cx: &mut VisualTestContext) -> (u64, u64) {
         cx.update(|_, cx| {
             (
                 self.canvas.read(cx).render_count(),
-                self.bar.read(cx).render_count(),
+                self.readouts.read(cx).render_count(),
             )
         })
+    }
+
+    fn bar_renders(&self, cx: &mut VisualTestContext) -> u64 {
+        cx.update(|_, cx| self.bar.read(cx).render_count())
     }
 
     fn world_under(&self, cx: &mut VisualTestContext, p: Point<Pixels>) -> Pt {
@@ -92,21 +104,32 @@ fn on_sheet() -> Point<Pixels> {
 }
 
 #[gpui::test]
-fn status_update_notifies_only_the_status_bar(cx: &mut TestAppContext) {
+fn status_update_notifies_only_the_readouts(cx: &mut TestAppContext) {
     let (f, cx) = open(cx);
     let renders = f.renders(cx);
-    assert_eq!(cx.update(|_, cx| f.bar.read(cx).status().cursor), None);
+    let bar_renders = f.bar_renders(cx);
+    assert_eq!(cx.update(|_, cx| f.readouts.read(cx).status().cursor), None);
 
     for (i, x) in [431.25f32, 432.0, 500.75].into_iter().enumerate() {
         cx.simulate_mouse_move(point(px(x), px(300.5)), None, Modifiers::none());
-        let status = cx.update(|_, cx| f.bar.read(cx).status());
+        let status = cx.update(|_, cx| f.readouts.read(cx).status());
         assert_eq!(
             status.cursor,
             Some(f.world_under(cx, point(px(x), px(300.5))))
         );
-        assert_eq!(f.bar_notifies.get(), i as u32 + 1);
+        assert_eq!(f.readouts_notifies.get(), i as u32 + 1);
         assert_eq!(f.renders(cx), (renders.0, renders.1 + i as u64 + 1));
     }
+    assert_eq!(
+        f.bar_notifies.get(),
+        0,
+        "a status update notified StatusBar"
+    );
+    assert_eq!(
+        f.bar_renders(cx),
+        bar_renders,
+        "U1.8/UD18: a status update re-rendered the static StatusBar"
+    );
     assert_eq!(
         f.canvas_notifies.get(),
         0,
@@ -137,7 +160,7 @@ fn wheel_zoom_keeps_the_world_point_under_the_cursor(cx: &mut TestAppContext) {
         expected *= (f64::from(lines) / 12.0).exp2();
         assert!((f.zoom(cx) / expected - 1.0).abs() < 1e-12);
         assert_fixed(before, f.world_under(cx, at));
-        let status = cx.update(|_, cx| f.bar.read(cx).status());
+        let status = cx.update(|_, cx| f.readouts.read(cx).status());
         assert_eq!(status.zoom, expected as f32);
         assert_fixed(before, status.cursor.unwrap());
     }

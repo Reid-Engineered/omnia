@@ -1,95 +1,115 @@
-//! The status bar (T1.5): cursor position in mm, the drawn grid step and the zoom.
+//! The static half of the status bar (T1.5, extended by U1.8 per UD18): the message, the
+//! context hint from the active tool and the ERC indicator, in UK6's slots.
 //!
-//! It is its own view, embedded with `.cached(..)`, and fed only by
-//! [`CanvasEvent::Status`]: a status update re-renders this view and nothing else (D7). It
-//! never reads the canvas while rendering, so the canvas's cached frame does not depend on
-//! it either.
+//! It is its own view, embedded with `.cached(..)` as a sibling of the dynamic
+//! [`Readouts`](crate::readout::Readouts) view, and re-renders only when a message, hint,
+//! ERC state or the active tab changes (UD4, UD18, US3). The dynamic readouts (cursor, grid,
+//! zoom, simulation time, counts) live in `readout.rs`; a status update never re-renders
+//! this view (UINV2). It never reads the canvas while rendering.
 
 use crate::theme;
-use gpui::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
-use omnia_canvas::{CanvasEvent, CanvasStatus, SheetCanvas};
+use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 use omnia_theme::Theme;
+use std::time::Duration;
 
 /// Mockup status bar height (`build-omnia.mjs`, "Status bar").
 pub const STATUS_BAR_HEIGHT: f32 = 40.0;
 
-const NM_PER_MM: f64 = 1_000_000.0;
+/// UK6 slots at the mockup's 1440 px: message at x = 14, hint at x = 220, ERC ending at
+/// the readouts. The slots are a flex row (message 192 wide from 14, hint flexible), so at
+/// the minimum window width the hint shrinks and the ERC indicator stays inside the bar
+/// instead of falling off its right edge.
+const MESSAGE_X: f32 = 14.0;
+const MESSAGE_WIDTH: f32 = 192.0;
+const HINT_GAP: f32 = 14.0;
+
+/// The idle left-hand message (UD18: middle dot, as in the mockup).
+pub const DEFAULT_MESSAGE: &str = "Ready · F1 for help";
+/// The ERC indicator until ERC exists (UD18).
+pub const ERC_NOT_RUN: &str = "ERC not run";
+/// A status message lives until the next input or 5 s (UK12).
+pub const MESSAGE_LIFETIME: Duration = Duration::from_secs(5);
 
 pub struct StatusBar {
-    status: CanvasStatus,
+    message: SharedString,
+    hint: SharedString,
     theme: &'static Theme,
     renders: u64,
-    _subscription: Subscription,
+    /// Bumped on every message change, so a stale 5 s timer cannot clear a newer message.
+    message_gen: u64,
 }
 
 impl StatusBar {
-    pub fn new(
-        canvas: &Entity<SheetCanvas>,
-        theme: &'static Theme,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let subscription = cx.subscribe(canvas, |this, _, event: &CanvasEvent, cx| match event {
-            CanvasEvent::Status(status) => {
-                if this.status != *status {
-                    this.status = *status;
-                    cx.notify();
-                }
-            }
-        });
+    pub fn new(theme: &'static Theme) -> Self {
         Self {
-            status: canvas.read(cx).status(),
+            message: DEFAULT_MESSAGE.into(),
+            hint: SharedString::default(),
             theme,
             renders: 0,
-            _subscription: subscription,
+            message_gen: 0,
         }
     }
 
-    pub fn status(&self) -> CanvasStatus {
-        self.status
+    /// Follows the active tab (UD4, UD18): the message and hint belong to the previous tab's
+    /// context, so both reset. Called on a tab switch (U2.2 and later); the readouts follow
+    /// through [`Readouts::follow`](crate::readout::Readouts::follow).
+    pub fn follow(&mut self, cx: &mut Context<Self>) {
+        self.message_gen += 1;
+        self.message = DEFAULT_MESSAGE.into();
+        self.hint = SharedString::default();
+        cx.notify();
     }
 
-    /// How many times this view has rendered (tests check D7 with it).
+    /// Shows a UD11 status message: it replaces the left status text until the next input
+    /// ([`clear_message`](Self::clear_message)) or 5 s pass (UK12).
+    pub fn show_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.message = message.into();
+        self.message_gen += 1;
+        let generation = self.message_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MESSAGE_LIFETIME).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.message_gen == generation && this.message.as_ref() != DEFAULT_MESSAGE {
+                    this.message = DEFAULT_MESSAGE.into();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The next input ends a status message early (UK12: "until the next input or 5 s").
+    pub fn clear_message(&mut self, cx: &mut Context<Self>) {
+        if self.message.as_ref() != DEFAULT_MESSAGE {
+            self.message_gen += 1;
+            self.message = DEFAULT_MESSAGE.into();
+            cx.notify();
+        }
+    }
+
+    /// Sets the context hint from the active tool (UD18's second slot). Tools feed this as
+    /// they land; it is empty until then.
+    pub fn set_hint(&mut self, hint: Option<&str>, cx: &mut Context<Self>) {
+        let hint: SharedString = hint.unwrap_or_default().to_owned().into();
+        if self.hint != hint {
+            self.hint = hint;
+            cx.notify();
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn hint(&self) -> &str {
+        &self.hint
+    }
+
+    /// How many times this view has rendered (tests check D7/UINV2 with it).
     pub fn render_count(&self) -> u64 {
         self.renders
     }
-}
-
-/// `x, y mm` to 0.01 mm, or a dash before the pointer has been over the sheet. World y grows
-/// downward, as on screen.
-pub fn format_cursor(cursor: Option<omnia_doc::Pt>) -> String {
-    match cursor {
-        Some(p) => format!(
-            "{:.2}, {:.2} mm",
-            f64::from(p.x) / NM_PER_MM,
-            f64::from(p.y) / NM_PER_MM
-        ),
-        None => "—".into(),
-    }
-}
-
-/// A grid step in mm, exact (every K10 level is a whole number of nm, at most 6 decimals),
-/// trailing zeros dropped but at least two decimals: `2.54`, `0.079375`, `81.28`.
-pub fn format_grid(step_nm: i32) -> String {
-    let mut text = format!("{:.6}", f64::from(step_nm) / NM_PER_MM);
-    while text.ends_with('0') && text.len() - text.find('.').unwrap_or(text.len()) > 3 {
-        text.pop();
-    }
-    text
-}
-
-/// Zoom as a whole percentage: `100%`, `119%`, `5%`.
-pub fn format_zoom(zoom: f32) -> String {
-    format!("{:.0}%", f64::from(zoom) * 100.0)
-}
-
-/// The whole right-hand status text, in the mockup's order.
-pub fn format_status(status: &CanvasStatus) -> String {
-    format!(
-        "{}     grid {}     zoom {}",
-        format_cursor(status.cursor),
-        format_grid(status.grid),
-        format_zoom(status.zoom)
-    )
 }
 
 impl Render for StatusBar {
@@ -100,48 +120,126 @@ impl Render for StatusBar {
             .h(px(STATUS_BAR_HEIGHT))
             .flex()
             .items_center()
-            .justify_end()
-            .px(px(14.0))
             .bg(theme::color(self.theme.bg_panel))
             .border_t_1()
             .border_color(theme::color(self.theme.rule))
-            .font_family("Source Code Pro")
-            .text_size(px(11.5))
+            .font_family("Inter")
+            .text_size(px(12.0))
             .text_color(theme::color(self.theme.text_secondary))
-            .child(format_status(&self.status))
+            .child(
+                div()
+                    .id("status-message")
+                    .debug_selector(|| "status-message".to_owned())
+                    .flex_none()
+                    .w(px(MESSAGE_WIDTH))
+                    .ml(px(MESSAGE_X))
+                    .overflow_hidden()
+                    .child(self.message.clone()),
+            )
+            .child(
+                div()
+                    .id("status-hint")
+                    .debug_selector(|| "status-hint".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(HINT_GAP))
+                    .overflow_hidden()
+                    .child(self.hint.clone()),
+            )
+            .child(
+                div()
+                    .id("status-erc")
+                    .debug_selector(|| "status-erc".to_owned())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        // A `Mark`-style dot (UD18); muted while ERC has not run.
+                        div()
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .rounded_full()
+                            .bg(theme::color(self.theme.text_muted)),
+                    )
+                    .child(ERC_NOT_RUN),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use omnia_doc::{GRID_NM, Pt};
+    use gpui::TestAppContext;
 
-    #[test]
-    fn formats() {
-        assert_eq!(format_grid(GRID_NM), "2.54");
-        assert_eq!(format_grid(GRID_NM >> 1), "1.27");
-        assert_eq!(format_grid(GRID_NM >> 5), "0.079375");
-        assert_eq!(format_grid(GRID_NM << 5), "81.28");
-        assert_eq!(format_zoom(1.0), "100%");
-        assert_eq!(format_zoom(2f32.powf(0.25)), "119%");
-        assert_eq!(format_zoom(0.05), "5%");
-        assert_eq!(format_zoom(32.0), "3200%");
-        assert_eq!(format_cursor(None), "—");
-        assert_eq!(
-            format_cursor(Some(Pt {
-                x: 12_700_000,
-                y: -5_080_000
-            })),
-            "12.70, -5.08 mm"
-        );
-        assert_eq!(
-            format_status(&CanvasStatus {
-                cursor: None,
-                grid: GRID_NM,
-                zoom: 1.0
-            }),
-            "—     grid 2.54     zoom 100%"
-        );
+    fn open(cx: &mut TestAppContext) -> (gpui::Entity<StatusBar>, &mut gpui::VisualTestContext) {
+        cx.add_window_view(|_, _| StatusBar::new(&omnia_theme::GRAPHITE))
+    }
+
+    #[gpui::test]
+    fn default_message_and_erc_not_run(cx: &mut TestAppContext) {
+        let (bar, cx) = open(cx);
+        cx.update(|_, cx| {
+            let bar = bar.read(cx);
+            assert_eq!(bar.message(), DEFAULT_MESSAGE);
+            assert_eq!(bar.hint(), "");
+            assert_eq!(bar.render_count(), 1);
+        });
+    }
+
+    /// UK12: a status message reverts after 5 s, and the next input ends it sooner.
+    #[gpui::test]
+    fn message_lifetime_is_five_seconds_or_next_input(cx: &mut TestAppContext) {
+        let (bar, cx) = open(cx);
+        cx.update(|_, cx| bar.update(cx, |bar, cx| bar.show_message("Saved wien.omnia", cx)));
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), "Saved wien.omnia"));
+        // Still shown just before 5 s, gone after.
+        cx.executor().advance_clock(Duration::from_millis(4_999));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), "Saved wien.omnia"));
+        cx.executor().advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
+
+        // Next input ends a fresh message at once.
+        cx.update(|_, cx| {
+            bar.update(cx, |bar, cx| {
+                bar.show_message("Move refused", cx);
+                bar.clear_message(cx);
+            })
+        });
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
+
+        // A stale timer must not clear a newer message: show one, let 3 s pass, show
+        // another, then cross the first message's 5 s deadline. An unconditional-clear
+        // timer would wipe the second message here and fail this check.
+        cx.update(|_, cx| bar.update(cx, |bar, cx| bar.show_message("First", cx)));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|_, cx| bar.update(cx, |bar, cx| bar.show_message("Second", cx)));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), "Second"));
+        cx.executor().advance_clock(Duration::from_millis(2_001));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
+    }
+
+    /// `follow` resets message and hint for the new active tab (UD18).
+    #[gpui::test]
+    fn follow_resets_message_and_hint(cx: &mut TestAppContext) {
+        let (bar, cx) = open(cx);
+        cx.update(|_, cx| {
+            bar.update(cx, |bar, cx| {
+                bar.show_message("Saved wien.omnia", cx);
+                bar.set_hint(Some("Wire: click to place"), cx);
+                bar.follow(cx);
+            })
+        });
+        cx.update(|_, cx| {
+            let bar = bar.read(cx);
+            assert_eq!(bar.message(), DEFAULT_MESSAGE);
+            assert_eq!(bar.hint(), "");
+        });
     }
 }
