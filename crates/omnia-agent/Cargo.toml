@@ -10,6 +10,8 @@ publish.workspace = true
 omnia-doc = { path = "../omnia-doc" }
 # Symbol names, pins and bounds for the read projections (A1.4); GPUI-free (AINV8).
 omnia-symbols = { path = "../omnia-symbols" }
+# Colour tokens for deterministic SVG rendering (A2.4, INV6); GPUI-free (AINV8).
+omnia-theme = { path = "../omnia-theme" }
 # Canvas plan section 10 (MIT OR Apache-2.0); already in Cargo.lock.
 serde = { version = "1", features = ["derive"] }
 # Canvas plan section 10: the agent wire schema (MIT OR Apache-2.0); already in Cargo.lock.

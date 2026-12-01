@@ -6,6 +6,12 @@ a new schema version string.
 
 ## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
 
+- **2026-11-30 (`A2.4`):** Added read-only SVG rendering operation `render_svg`
+  (`omnia_render_svg {doc_id, area?, theme}`) in `crates/omnia-agent/src/render.rs` using
+  `SymbolArt::write_svg`, wires, junctions, XML-escaped labels, and `omnia-theme` colour tokens
+  only (`INV6`, `K5`–`K8`). Added 3 committed JSON Schema 2020-12 files under
+  `crates/omnia-agent/schema/` (56 total), golden SVG fixtures in both themes, an automated
+  colour-literal scan test, and updated the contract and exact MCP transcripts.
 - **2026-11-30 (`A2.1`):** Added read-only planner query operations `route` (`omnia_route`),
   `snap` (`omnia_snap`), and `hit` (`omnia_hit`) in `crates/omnia-agent/src/plan_tools.rs`
   backing `omnia_doc::route::route`, `omnia_doc::snap`, and `omnia_doc::hit_test` (`WD4`, `WD5`,

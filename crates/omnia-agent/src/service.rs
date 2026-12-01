@@ -53,7 +53,7 @@ use crate::{
     error::Limit,
     files::{self, Roots},
     host::{DocHandle, DocHost, HeadlessHost},
-    ops, plan_tools, preview, read,
+    ops, plan_tools, preview, read, render,
     schema::{
         ApplyArgs, ChangeResult, CloseArgs, CloseResult, DocId, DocInfo, EditArgs, EditResult,
         KeyArgs, OpenArgs, PreviewResult, RequestStatus, RevArgs, SaveArgs, SaveResult,
@@ -404,6 +404,9 @@ impl<H: DocHost> AgentService<H> {
             }),
             Operation::Hit(a) => self.on_doc(session, a.doc_id, |svc, t| {
                 plan_tools::hit(svc.host.doc(t.handle)?, a).map(Output::Hit)
+            }),
+            Operation::RenderSvg(a) => self.on_doc(session, a.doc_id, |svc, t| {
+                render::render_svg(svc.host.doc(t.handle)?, &svc.symbols, a).map(Output::RenderSvg)
             }),
             // Not available until A3.1, so the decoder never yields them.
             Operation::JobStatus(_) | Operation::JobCancel(_) => {
@@ -2631,6 +2634,16 @@ mod tests {
                 Operation::Validate(edit(da, r, &ops)),
                 Operation::Preview(edit(da, r, &ops)),
                 Operation::Preview(edit(da, r + 1, &ops)),
+                Operation::RenderSvg(crate::schema::RenderSvgArgs {
+                    doc_id: da,
+                    area: None,
+                    theme: crate::schema::ThemeName::Graphite,
+                }),
+                Operation::RenderSvg(crate::schema::RenderSvgArgs {
+                    doc_id: da,
+                    area: Some(area(rect)),
+                    theme: crate::schema::ThemeName::Gray,
+                }),
                 Operation::RequestStatus(KeyArgs { idempotency_key: "k".into() }),
             ];
             for op in reads {
