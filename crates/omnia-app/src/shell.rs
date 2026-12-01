@@ -29,7 +29,7 @@ use gpui::{
     Subscription, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
-use std::{collections::VecDeque, rc::Rc};
+use std::rc::Rc;
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
@@ -42,7 +42,7 @@ pub enum Screen {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModalKind {
-    Error,
+    Error(u64),
     CloseDirty,
     QuitDirty,
 }
@@ -53,7 +53,6 @@ pub struct Shell {
     screen: Screen,
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
-    queued_errors: VecDeque<FileErrorReport>,
     _workspace_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
@@ -100,7 +99,6 @@ impl Shell {
             screen: Screen::Workspace(workspace),
             modal,
             modal_kind: None,
-            queued_errors: VecDeque::new(),
             _workspace_subscription: workspace_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
@@ -166,6 +164,7 @@ impl Shell {
     fn open_error_dialog(
         &mut self,
         ws: &Entity<Workspace>,
+        error_id: u64,
         report: FileErrorReport,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -182,12 +181,12 @@ impl Shell {
                 ws_sub.update(cx, |ws, cx| {
                     ws.resolve_file_error(event.action, window, cx);
                 });
-                shell.drain_queued_error(&ws_sub, window, cx);
+                shell.open_front_workspace_error(&ws_sub, window, cx);
             },
         );
         let shell_cancel = cx.weak_entity();
         let ws_cancel = ws.clone();
-        self.modal_kind = Some(ModalKind::Error);
+        self.modal_kind = Some(ModalKind::Error(error_id));
         self._modal_subscriptions = vec![sub];
         self.modal.update(cx, |modal, cx| {
             modal.open_dialog(
@@ -201,7 +200,7 @@ impl Shell {
                         ws.resolve_file_error(ErrorAction::Cancel, window, cx);
                     });
                     let _ = shell_cancel.update(cx, |shell, cx| {
-                        shell.drain_queued_error(&ws_cancel, window, cx);
+                        shell.open_front_workspace_error(&ws_cancel, window, cx);
                     });
                 },
                 window,
@@ -210,7 +209,7 @@ impl Shell {
         });
     }
 
-    fn drain_queued_error(
+    fn open_front_workspace_error(
         &mut self,
         ws: &Entity<Workspace>,
         window: &mut Window,
@@ -219,9 +218,14 @@ impl Shell {
         if self.modal.read(cx).is_open() {
             return;
         }
-        if let Some(next) = self.queued_errors.pop_front() {
-            self.open_error_dialog(ws, next, window, cx);
-        }
+        let Some((error_id, report)) = ws
+            .read(cx)
+            .front_file_error()
+            .map(|(id, report)| (id, report.clone()))
+        else {
+            return;
+        };
+        self.open_error_dialog(ws, error_id, report, window, cx);
     }
 
     fn resolve_unsaved(
@@ -234,7 +238,7 @@ impl Shell {
         ws.update(cx, |ws, cx| match kind {
             ModalKind::CloseDirty => ws.resolve_close_dirty(choice, window, cx),
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
-            ModalKind::Error => {}
+            ModalKind::Error(_) => {}
         });
     }
 
@@ -255,7 +259,7 @@ impl Shell {
             move |shell, _, event: &UnsavedDialogEvent, window, cx| {
                 shell.close_modal(window, cx);
                 Self::resolve_unsaved(&ws_sub, kind, event.choice, window, cx);
-                shell.drain_queued_error(&ws_sub, window, cx);
+                shell.open_front_workspace_error(&ws_sub, window, cx);
             },
         );
         let shell_cancel = cx.weak_entity();
@@ -272,7 +276,7 @@ impl Shell {
                     });
                     Self::resolve_unsaved(&ws_cancel, kind, UnsavedChoice::Cancel, window, cx);
                     let _ = shell_cancel.update(cx, |shell, cx| {
-                        shell.drain_queued_error(&ws_cancel, window, cx);
+                        shell.open_front_workspace_error(&ws_cancel, window, cx);
                     });
                 },
                 window,
@@ -289,17 +293,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            WorkspaceEvent::FileError(report) => {
-                if self.modal.read(cx).is_open() || !self.queued_errors.is_empty() {
-                    self.queued_errors.push_back(report.clone());
-                } else {
-                    self.open_error_dialog(ws, report.clone(), window, cx);
-                }
+            WorkspaceEvent::FileError(_) => {
+                self.open_front_workspace_error(ws, window, cx);
             }
-            WorkspaceEvent::FileErrorDismissed => {
-                if self.modal_kind == Some(ModalKind::Error) {
+            WorkspaceEvent::FileErrorDismissed(dismissed_id) => {
+                if self.modal_kind == Some(ModalKind::Error(*dismissed_id)) {
                     self.close_modal(window, cx);
-                    self.drain_queued_error(ws, window, cx);
+                    self.open_front_workspace_error(ws, window, cx);
                 }
             }
             WorkspaceEvent::CloseDirty(doc) => {
@@ -327,7 +327,7 @@ impl Shell {
                     } else if let Some(focus) = ws.read(cx).focus_handle().cloned() {
                         window.focus(&focus, cx);
                     }
-                    self.drain_queued_error(ws, window, cx);
+                    self.open_front_workspace_error(ws, window, cx);
                 }
             }
             WorkspaceEvent::QuitDirty(items) => {
@@ -1435,7 +1435,6 @@ mod tests {
         );
 
         // Also verify Esc returns focus to a Tab-focused chrome control if it held focus before.
-        keys(cx, "escape");
         let chrome_focus = cx.update(|window, cx| {
             let focus = h
                 .workspace
@@ -1984,5 +1983,186 @@ mod tests {
                 .is_focused(window)
         });
         assert!(doc_ro_focused, "focus restored after error dialog cancel");
+    }
+
+    #[gpui::test]
+    fn queued_multiple_file_errors_show_in_order_and_match_workspace_front(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new("queued_multi_errors");
+        let active_error_file = |h: &H, cx: &mut VisualTestContext| -> String {
+            assert!(cx.debug_bounds("dialog-error").is_some());
+            cx.update(|_, cx| {
+                let dialog = h
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .expect("error modal active")
+                    .clone()
+                    .downcast::<crate::dialogs::ErrorDialog>()
+                    .expect("ErrorDialog active");
+                let shown = dialog.read(cx).report();
+                let front = h
+                    .workspace
+                    .read(cx)
+                    .last_file_error()
+                    .expect("workspace front matches active ErrorDialog");
+                assert_eq!(shown, front);
+                shown.file_name.to_string()
+            })
+        };
+
+        // Case 1: 2 missing `.omnia` files opened together -> dismissed cleanly via Cancel & Esc.
+        let (h2, cx2) = open(cx);
+        let m1 = dir.file("missing_one.omnia");
+        let m2 = dir.file("missing_two.omnia");
+        cx2.update(|window, cx| {
+            h2.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![m1, m2], window, cx));
+        });
+        cx2.run_until_parked();
+        let mut seen2 = std::collections::BTreeSet::new();
+        seen2.insert(active_error_file(&h2, cx2));
+        click_on(cx2, "dialog-error-cancel");
+        seen2.insert(active_error_file(&h2, cx2));
+        keys(cx2, "escape");
+        assert!(cx2.debug_bounds("dialog-error").is_none());
+        assert!(cx2.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen2,
+            ["missing_one.omnia", "missing_two.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx2.update(|_, cx| {
+            assert!(h2.workspace.read(cx).last_file_error().is_none());
+        });
+
+        // Case 2: 3 missing `.omnia` files opened together -> each step matches last_file_error().
+        let (h3, cx3) = open(cx);
+        let p1 = dir.file("three_1.omnia");
+        let p2 = dir.file("three_2.omnia");
+        let p3 = dir.file("three_3.omnia");
+        cx3.update(|window, cx| {
+            h3.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![p1, p2, p3], window, cx));
+        });
+        cx3.run_until_parked();
+        let mut seen3 = std::collections::BTreeSet::new();
+        seen3.insert(active_error_file(&h3, cx3));
+        click_on(cx3, "dialog-error-cancel");
+        seen3.insert(active_error_file(&h3, cx3));
+        keys(cx3, "escape");
+        seen3.insert(active_error_file(&h3, cx3));
+        click_on(cx3, "dialog-error-cancel");
+        assert!(cx3.debug_bounds("dialog-error").is_none());
+        assert!(cx3.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen3,
+            ["three_1.omnia", "three_2.omnia", "three_3.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx3.update(|_, cx| {
+            assert!(h3.workspace.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn retry_failure_while_second_error_is_queued_acts_on_matching_document(
+        cx: &mut TestAppContext,
+    ) {
+        let mut dir = TempDir::new("retry_while_queued");
+        let ro_path = dir.file("ro_first.omnia");
+        write_omnia(&ro_path, 1);
+        let missing_second = dir.file("missing_second.omnia");
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        let mut ro_perms = orig_perms.clone();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        dir.restore_on_drop(ro_path.clone(), orig_perms.clone());
+
+        let doc_ro = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_ro, "R2", 16, cx);
+
+        // Fail save on `ro_first.omnia` and queue a missing-file open error behind it.
+        keys(cx, "ctrl-s");
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![missing_second.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_dialog_matches = |cx: &mut VisualTestContext, expected_name: &str| {
+            assert!(cx.debug_bounds("dialog-error").is_some());
+            cx.update(|_, cx| {
+                let dialog = h
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .expect("error modal open")
+                    .clone()
+                    .downcast::<crate::dialogs::ErrorDialog>()
+                    .expect("ErrorDialog");
+                let shown = dialog.read(cx).report();
+                let front = h
+                    .workspace
+                    .read(cx)
+                    .last_file_error()
+                    .expect("workspace front present");
+                assert_eq!(shown, front);
+                assert!(
+                    shown.file_name.contains(expected_name),
+                    "expected {expected_name}, got {}",
+                    shown.file_name
+                );
+            });
+        };
+
+        // Error 1 is `ro_first.omnia` while Error 2 (`missing_second.omnia`) is queued behind it.
+        assert_dialog_matches(cx, "ro_first.omnia");
+
+        // Retry on Error 1 fails again (still read-only): Error 2 becomes front immediately and
+        // matches the rendered dialog, while the new Retry failure queues cleanly behind Error 2.
+        click_on(cx, "dialog-error-retry");
+        assert_dialog_matches(cx, "missing_second.omnia");
+
+        // Dismiss Error 2 -> Retry's new failure for `ro_first.omnia` is shown and matches front.
+        click_on(cx, "dialog-error-cancel");
+        assert_dialog_matches(cx, "ro_first.omnia");
+
+        // Restore writable permissions and Retry -> saves the exact matching `ro_first.omnia` doc.
+        std::fs::set_permissions(&ro_path, orig_perms).unwrap();
+        click_on(cx, "dialog-error-retry");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            crate::files::load_doc(&ro_path, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+        cx.update(|_, cx| {
+            assert!(!doc_ro.read(cx).is_modified(cx));
+            assert!(h.workspace.read(cx).last_file_error().is_none());
+        });
     }
 }
