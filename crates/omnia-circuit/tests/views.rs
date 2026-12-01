@@ -3099,75 +3099,121 @@ fn cinv9_arbitrary_text_roundtrip_and_injection_safety_proptest() {
 
 /// `CINV13`: An alias matching 2..N entities is refused with `AmbiguousHandle` carrying exact
 /// `candidate_count` and bounded sorted prefix of complete typed handles fitting the JSON error
-/// budget (possibly empty).
+/// budget (possibly empty), with explicit zero-candidate envelope floor handling across `160..=1024`
+/// and unconditional compliance across all valid request budgets `4096..=32768`.
 #[test]
 fn cinv13_ambiguous_handle_exact_count_and_bounded_sorted_prefix_proptest() {
     let symbols = SymbolLibrary::builtin();
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(20));
     runner
-        .run(&(2usize..=25, 180usize..=1024), |(dup_count, max_bytes)| {
-            let mut doc = Doc::new();
-            let mut expected_handles = Vec::with_capacity(dup_count);
-            for i in 0..dup_count {
-                let pid = place_symbol(
-                    &mut doc,
-                    &symbols,
-                    "Resistor-IEEE-Standard",
-                    pt(i as i32 * 6, 0),
-                    Orient::IDENTITY,
-                    "DUP",
-                    "10k",
-                );
-                expected_handles.push(format!("part:{}", pid.0));
-            }
-            expected_handles.sort();
-
-            let circuit = Circuit::build(&doc, &symbols);
-            let journal = Journal::open(&circuit, &doc);
-            let mut ctx = ViewContext::new(&circuit, &doc, &symbols).with_journal(&journal);
-            let mut out = Vec::new();
-            let err = Circuit::render_with_context(
-                &mut ctx,
-                &ViewRequest {
-                    views: vec![ViewSpec::Focus {
-                        at: "DUP".to_owned(),
-                        depth: Some(1),
-                    }],
-                    budget: RenderBudget::default(),
-                    format: Format::Json,
-                },
-                &mut out,
-            )
-            .expect_err("duplicate alias must fail");
-
-            match &err {
-                ViewError::AmbiguousHandle {
-                    candidate_count,
-                    candidates,
-                    ..
-                } => {
-                    prop_assert_eq!(*candidate_count, dup_count);
-                    prop_assert_eq!(candidates, &expected_handles);
+        .run(
+            &(2usize..=25, 160usize..=1024, 4096usize..=32768),
+            |(dup_count, max_bytes, valid_max_bytes)| {
+                let mut doc = Doc::new();
+                let mut expected_handles = Vec::with_capacity(dup_count);
+                for i in 0..dup_count {
+                    let pid = place_symbol(
+                        &mut doc,
+                        &symbols,
+                        "Resistor-IEEE-Standard",
+                        pt(i as i32 * 6, 0),
+                        Orient::IDENTITY,
+                        "DUP",
+                        "10k",
+                    );
+                    expected_handles.push(format!("part:{}", pid.0));
                 }
-                other => panic!("expected AmbiguousHandle, got {other:?}"),
-            }
+                expected_handles.sort();
 
-            let bounded = err.to_bounded_error_json("d1", doc.revision(), max_bytes);
-            prop_assert!(bounded.len() <= max_bytes);
-            let v: serde_json::Value = serde_json::from_slice(&bounded).unwrap();
-            prop_assert_eq!(
-                v["error"]["details"]["candidate_count"].as_u64(),
-                Some(dup_count as u64)
-            );
-            let shown: Vec<String> = v["error"]["details"]["candidates"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_str().unwrap().to_owned())
-                .collect();
-            prop_assert_eq!(&shown[..], &expected_handles[..shown.len()]);
-            Ok(())
-        })
+                let circuit = Circuit::build(&doc, &symbols);
+                let journal = Journal::open(&circuit, &doc);
+                let mut ctx = ViewContext::new(&circuit, &doc, &symbols).with_journal(&journal);
+                let mut out = Vec::new();
+                let err = Circuit::render_with_context(
+                    &mut ctx,
+                    &ViewRequest {
+                        views: vec![ViewSpec::Focus {
+                            at: "DUP".to_owned(),
+                            depth: Some(1),
+                        }],
+                        budget: RenderBudget::default(),
+                        format: Format::Json,
+                    },
+                    &mut out,
+                )
+                .expect_err("duplicate alias must fail");
+
+                match &err {
+                    ViewError::AmbiguousHandle {
+                        candidate_count,
+                        candidates,
+                        ..
+                    } => {
+                        prop_assert_eq!(*candidate_count, dup_count);
+                        prop_assert_eq!(candidates, &expected_handles);
+                    }
+                    other => panic!("expected AmbiguousHandle, got {other:?}"),
+                }
+
+                // Compute the dynamic zero-candidate envelope floor for the exact same error.
+                let zero_cand_err = ViewError::AmbiguousHandle {
+                    query: "DUP".to_owned(),
+                    candidate_count: dup_count,
+                    candidates: Vec::new(),
+                };
+                let floor = zero_cand_err
+                    .to_bounded_error_json("d1", doc.revision(), 0)
+                    .len();
+
+                let bounded = err.to_bounded_error_json("d1", doc.revision(), max_bytes);
+                prop_assert!(bounded.len() <= max_bytes.max(floor));
+                if max_bytes >= floor {
+                    prop_assert!(bounded.len() <= max_bytes);
+                }
+                let v: serde_json::Value = serde_json::from_slice(&bounded).unwrap();
+                prop_assert_eq!(
+                    v["error"]["details"]["candidate_count"].as_u64(),
+                    Some(dup_count as u64)
+                );
+                let shown: Vec<String> = v["error"]["details"]["candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_owned())
+                    .collect();
+                prop_assert_eq!(&shown[..], &expected_handles[..shown.len()]);
+
+                // Unconditional compliance across all valid request budgets 4096..=32768 with large
+                // revision, long doc_id, and 25+ candidates.
+                let mut many_handles: Vec<String> =
+                    (0..30).map(|i| format!("part:{}", i + 1000)).collect();
+                many_handles.sort();
+                let large_err = ViewError::AmbiguousHandle {
+                    query: "DUP_LARGE".to_owned(),
+                    candidate_count: many_handles.len(),
+                    candidates: many_handles.clone(),
+                };
+                let valid_bounded = large_err.to_bounded_error_json(
+                    "doc-with-long-identifier-123456789",
+                    123_456_789,
+                    valid_max_bytes,
+                );
+                prop_assert!(valid_bounded.len() <= valid_max_bytes);
+                let valid_v: serde_json::Value = serde_json::from_slice(&valid_bounded).unwrap();
+                prop_assert_eq!(
+                    valid_v["error"]["details"]["candidate_count"].as_u64(),
+                    Some(many_handles.len() as u64)
+                );
+                let valid_shown: Vec<String> = valid_v["error"]["details"]["candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_owned())
+                    .collect();
+                prop_assert_eq!(&valid_shown[..], &many_handles[..valid_shown.len()]);
+                Ok(())
+            },
+        )
         .expect("CINV13 proptest failed");
 }
 
@@ -3899,5 +3945,334 @@ fn path_section_9_1_names_sequence_beats_earlier_position_and_id() {
     assert!(
         !lines.iter().any(|l| l.starts_with("N N_Z ")),
         "path should not pick N_Z:\n{txt}"
+    );
+}
+
+fn reassemble_finding_lines(lines: &[String]) -> Vec<(String, Vec<String>)> {
+    let parsed = parse_lines(&lines.join("\n")).expect("lines/1 output must parse");
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut id_buf = String::new();
+    let mut handle_buf = String::new();
+
+    for pl in parsed {
+        match pl {
+            ParsedLine::Finding { id, handles, .. } => {
+                out.push((String::new(), Vec::new()));
+                let cur = out.last_mut().unwrap();
+                match id {
+                    ParsedField::Text(s) => cur.0 = s,
+                    ParsedField::Fragment {
+                        text,
+                        part,
+                        of,
+                        is_id: true,
+                    } => {
+                        id_buf.push_str(&text);
+                        if part == of {
+                            cur.0 = std::mem::take(&mut id_buf);
+                        }
+                    }
+                    other => panic!("unexpected finding id field: {other:?}"),
+                }
+                for h in handles {
+                    match h {
+                        ParsedField::Text(s) => cur.1.push(s),
+                        ParsedField::Fragment {
+                            text,
+                            part,
+                            of,
+                            is_id: false,
+                        } => {
+                            handle_buf.push_str(&text);
+                            if part == of {
+                                cur.1.push(std::mem::take(&mut handle_buf));
+                            }
+                        }
+                        other => panic!("unexpected finding handle field: {other:?}"),
+                    }
+                }
+            }
+            ParsedLine::ContinuationFields(fields) => {
+                let cur = out
+                    .last_mut()
+                    .expect("ContinuationFields must follow Finding");
+                for f in fields {
+                    match f {
+                        ParsedField::Text(s) => cur.1.push(s),
+                        ParsedField::Fragment {
+                            text,
+                            part,
+                            of,
+                            is_id: true,
+                        } => {
+                            id_buf.push_str(&text);
+                            if part == of {
+                                cur.0 = std::mem::take(&mut id_buf);
+                            }
+                        }
+                        ParsedField::Fragment {
+                            text,
+                            part,
+                            of,
+                            is_id: false,
+                        } => {
+                            handle_buf.push_str(&text);
+                            if part == of {
+                                cur.1.push(std::mem::take(&mut handle_buf));
+                            }
+                        }
+                        other => panic!("unexpected continuation field: {other:?}"),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(id_buf.is_empty(), "dangling partial id");
+    assert!(handle_buf.is_empty(), "dangling partial handle");
+    out
+}
+
+fn reassemble_finding_json_rows(rows: &[ViewRowJson]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut active_key: Option<String> = None;
+    let mut id_buf = String::new();
+    let mut handle_buf = String::new();
+
+    for r in rows {
+        let ViewRowJson::Finding(fr) = r else {
+            continue;
+        };
+        let same_group = matches!(
+            (&active_key, &fr.key),
+            (Some(prev), Some(curr)) if prev == curr
+        );
+        if !same_group {
+            active_key = fr.key.clone();
+            out.push((String::new(), Vec::new()));
+        }
+        let cur = out.last_mut().unwrap();
+        match (fr.id_part, fr.id_of) {
+            (None, None) => {
+                if cur.0.is_empty() && !fr.id.is_empty() {
+                    cur.0 = fr.id.clone();
+                }
+            }
+            (Some(p), Some(tot)) => {
+                id_buf.push_str(&fr.id);
+                if p == tot {
+                    cur.0 = std::mem::take(&mut id_buf);
+                }
+            }
+            other => panic!("unexpected id_part/id_of: {other:?}"),
+        }
+        match (fr.handle_part, fr.handle_of) {
+            (None, None) => cur.1.extend(fr.handles.clone()),
+            (Some(p), Some(tot)) => {
+                assert_eq!(fr.handles.len(), 1);
+                handle_buf.push_str(&fr.handles[0]);
+                if p == tot {
+                    cur.1.push(std::mem::take(&mut handle_buf));
+                }
+            }
+            other => panic!("unexpected handle_part/handle_of: {other:?}"),
+        }
+    }
+    assert!(id_buf.is_empty(), "dangling JSON partial id");
+    assert!(handle_buf.is_empty(), "dangling JSON partial handle");
+    out
+}
+
+/// Blocker-1 regression (`CINV7`, `CK15`): finding IDs and handles (600B handle `net:"<600×N>"`,
+/// 600B id, 1,100B handle, and 4,500B id/handle) are NEVER silently truncated in `Unlimited` or
+/// tight budgets, agree across `lines/1` and JSON, and reconstruct identically via cursors.
+#[test]
+fn findings_long_ids_and_handles_never_silently_truncated_both_formats() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let _ = r1;
+    let circuit = Circuit::build(&doc, &symbols);
+    let journal = Journal::open(&circuit, &doc);
+
+    let h_600 = format!("net:\"{}\"", "N".repeat(600));
+    let id_600 = "R".repeat(600);
+    let h_1100 = format!("net:\"{}\"", "Q".repeat(1_100));
+    let id_4500 = "I".repeat(4_500);
+    let h_4500 = format!("net:\"{}\"", "H".repeat(4_500));
+
+    let findings = vec![
+        FindingItem {
+            id: "finding.long_handle_600".to_owned(),
+            tier: 0,
+            severity: FindingSeverity::Error,
+            evidence: EvidenceTier::Declared,
+            handles: vec![h_600.clone(), "part:0".to_owned()],
+        },
+        FindingItem {
+            id: id_600.clone(),
+            tier: 0,
+            severity: FindingSeverity::Error,
+            evidence: EvidenceTier::Declared,
+            handles: vec!["part:0".to_owned()],
+        },
+        FindingItem {
+            id: "finding.long_handle_1100".to_owned(),
+            tier: 1,
+            severity: FindingSeverity::Warning,
+            evidence: EvidenceTier::Exact,
+            handles: vec![h_1100.clone(), h_1100.clone()],
+        },
+        FindingItem {
+            id: id_4500.clone(),
+            tier: 2,
+            severity: FindingSeverity::Info,
+            evidence: EvidenceTier::Derived,
+            handles: vec![h_4500.clone()],
+        },
+    ];
+    let mut expected_sorted = findings.clone();
+    expected_sorted.sort_by(FindingItem::cmp_canonical);
+    let expected_pairs: Vec<(String, Vec<String>)> = expected_sorted
+        .iter()
+        .map(|f| (f.id.clone(), f.handles.clone()))
+        .collect();
+
+    let spec = ViewSpec::Findings {
+        tier: None,
+        handle: None,
+    };
+
+    // 1. `RenderBudget::Unlimited`: both lines/1 and JSON emit full IDs and handles intact.
+    let (unb_lines, unb_l_pages) = collect_all_lines_pages_with_findings(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        &findings,
+        spec.clone(),
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_l_pages, 1);
+    assert_eq!(reassemble_finding_lines(&unb_lines), expected_pairs);
+
+    let (unb_json, unb_j_pages) = collect_all_json_pages_with_findings(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        &findings,
+        spec.clone(),
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_j_pages, 1);
+    assert_eq!(reassemble_finding_json_rows(&unb_json), expected_pairs);
+
+    // 2. `RenderBudget::Bytes(4096)`: splits deterministically without truncation and reconstructs.
+    let (paged_lines, l_pages) = collect_all_lines_pages_with_findings(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        &findings,
+        spec.clone(),
+        RenderBudget::Bytes(4096),
+    );
+    assert!(l_pages >= 4);
+    assert_eq!(reassemble_finding_lines(&paged_lines), expected_pairs);
+
+    let (paged_json, j_pages) = collect_all_json_pages_with_findings(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        &findings,
+        spec,
+        RenderBudget::Bytes(4096),
+    );
+    assert!(j_pages >= 4);
+    assert_eq!(reassemble_finding_json_rows(&paged_json), expected_pairs);
+}
+
+/// Verifies net candidate aliases (`A` / `aliases`) with `> 1,024` bytes get real
+/// `TextTarget::LabelText` truncation handles instead of silent `None` drops (`CK15`).
+#[test]
+fn net_aliases_long_strings_emit_valid_text_handles_both_formats() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let p0 = doc.pins(r1).unwrap()[0];
+    let p1 = doc.pins(r1).unwrap()[1];
+    add_wire(&mut doc, p0, p1);
+    add_label(&mut doc, p0, "A_PRIMARY");
+    let long_alias = format!("Z_LONG_ALIAS_{}", "L".repeat(1_200));
+    add_label(&mut doc, p1, &long_alias);
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let journal = Journal::open(&circuit, &doc);
+
+    let (lines, _) = render_lines_vec(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        vec![ViewSpec::Net {
+            name: "A_PRIMARY".to_owned(),
+        }],
+        RenderBudget::Bytes(4096),
+    );
+    let has_trunc_alias_line =
+        parse_lines(&lines.join("\n"))
+            .unwrap()
+            .into_iter()
+            .any(|pl| match pl {
+                ParsedLine::Alias(ParsedField::Truncated {
+                    handle,
+                    omitted_bytes,
+                    ..
+                }) => handle.starts_with("label:") && omitted_bytes > 0,
+                _ => false,
+            });
+    assert!(
+        has_trunc_alias_line,
+        "expected text handle on long alias:\n{}",
+        lines.join("\n")
+    );
+
+    let jdoc = render_json_doc(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        vec![ViewSpec::Net {
+            name: "A_PRIMARY".to_owned(),
+        }],
+        RenderBudget::Bytes(4096),
+    );
+    let ViewRowJson::Net(nr) = &jdoc.views[0].rows.as_ref().unwrap()[0] else {
+        panic!("expected Net");
+    };
+    assert!(
+        nr.text_handles
+            .iter()
+            .any(|th| th.field == "alias" && th.handle.starts_with("label:")),
+        "expected alias text_handle in JSON: {:?}",
+        nr.text_handles
     );
 }

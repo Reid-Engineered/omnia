@@ -136,7 +136,15 @@ pub enum SinceRowJson {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<u32>,
         id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id_part: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id_of: Option<u32>,
         handles: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handle_part: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handle_of: Option<u32>,
     },
 }
 
@@ -288,14 +296,17 @@ pub(crate) fn format_since_event_line(
             }
         }
         JournalEvent::Param {
-            part: _,
+            part,
             designator,
             name,
             from,
             to,
         } => {
             out.push_str("E param ");
-            let (d, dt) = fit_document_string(designator, None, max_field_bytes);
+            let des_target = circuit
+                .part_row(*part)
+                .map(|_| TextTarget::PartDesignator(*part));
+            let (d, dt) = fit_document_string(designator, des_target, max_field_bytes);
             write_ck9_possibly_truncated(out, &d, dt.as_ref());
             out.push(' ');
             push_ck9_field(out, name);
@@ -311,6 +322,9 @@ pub(crate) fn format_since_event_line(
 }
 
 fn event_fits_untruncated(event: &JournalEvent, max_field_bytes: usize) -> bool {
+    if max_field_bytes == usize::MAX {
+        return true;
+    }
     let fits = |s: &str| {
         s.len() <= STRING_TRUNCATE_THRESHOLD
             && ck9_field_json_escaped_len(s) <= max_field_bytes
@@ -695,7 +709,11 @@ pub(crate) fn event_to_json(
             part: None,
             of: None,
             id: id.to_string(),
+            id_part: None,
+            id_of: None,
             handles: handles.iter().map(|h| h.to_string()).collect(),
+            handle_part: None,
+            handle_of: None,
         },
     }
 }

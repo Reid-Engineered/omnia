@@ -1014,6 +1014,7 @@ pub enum ViewError {
 }
 impl ViewError {
     pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5
+    /// Trims candidates/suggestions down to 0 so JSON never exceeds max_bytes when >= empty envelope floor (clamps to compact zero-candidate envelope below floor).
     pub fn to_bounded_error_json(&self, doc_id: &str, revision: u64, max_bytes: usize) -> Vec<u8>; // CK13, CINV13
 }
 pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize, pub json_channel_bytes: usize }

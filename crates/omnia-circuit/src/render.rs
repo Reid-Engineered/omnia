@@ -3,13 +3,14 @@
 
 use std::{borrow::Cow, fmt::Write as _};
 
+use omnia_doc::Doc;
 use omnia_symbols::SymbolLibrary;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     graph::{Circuit, NetRow, PartRow, PinRow},
     journal::{Journal, JournalEvent, SinceScratch, SinceView},
-    keys::{CircuitKey, push_ck9_field},
+    keys::{CircuitKey, push_ck9_field, write_ck9_quoted},
 };
 
 use super::view::{
@@ -43,7 +44,7 @@ use super::view::{
     summary::{SummaryData, SummaryRowJson, collect_summary},
     text::{
         fit_document_string, parse_and_resolve_text, resolve_text_target, slice_text_page,
-        write_ck9_possibly_truncated,
+        split_utf8_chunks, write_ck9_possibly_truncated,
     },
 };
 
@@ -847,13 +848,11 @@ fn render_single_view(
             member_pos,
             include_header,
         } => Ok(render_net_view(
-            ctx.circuit,
+            ctx,
             *net_row,
             *member_pos,
             *include_header,
-            args.view_budget,
-            args.format,
-            args.row_scratch,
+            &mut args,
         )),
         PreparedView::Focus {
             root,
@@ -1183,6 +1182,332 @@ fn fit_part_step_json(
     } else {
         Err(cur_pin)
     }
+}
+
+/// Fixed worst-case CK9+JSON byte ceiling per finding token under bounded budgets (`CK15`).
+/// Small enough that every `F`/`E`/`+` line stays `<= 512` bytes and request-independent.
+const FINDING_LINES_TOKEN_CAP: usize = 380;
+/// JSON-encoded byte caps per finding `id` / handle chunk when a single item must be split (`CK15`).
+/// Bounded so the largest single fragment fits inside `MIN_VIEW_SHARE_BYTES` (`2,048` B).
+const JSON_FINDING_ID_CHUNK_CAP: usize = 650;
+const JSON_FINDING_HANDLE_CHUNK_CAP: usize = 650;
+const JSON_FINDING_PACK_CAP: usize = 1_550;
+
+fn resolve_alias_text_target(
+    circuit: &Circuit,
+    doc: &Doc,
+    net_row: NetRow,
+    cand: &str,
+) -> Option<TextTarget> {
+    circuit
+        .net_labels(net_row)
+        .iter()
+        .copied()
+        .find(|&lid| doc.label(lid).is_some_and(|l| l.text.as_ref() == cand))
+        .map(TextTarget::LabelText)
+}
+
+enum FindingPiece<'a> {
+    IdWhole(&'a str),
+    IdFrag { text: &'a str, part: u32, of: u32 },
+    HandleWhole(&'a str),
+    HandleFrag { text: &'a str, part: u32, of: u32 },
+}
+
+fn build_finding_line_pieces<'a, S: AsRef<str>>(
+    id: &'a str,
+    handles: &'a [S],
+    view_budget: usize,
+) -> Vec<FindingPiece<'a>> {
+    let mut pieces = Vec::with_capacity(1 + handles.len());
+    if view_budget == usize::MAX
+        || super::view::text::ck9_field_json_escaped_len(id) <= FINDING_LINES_TOKEN_CAP
+    {
+        pieces.push(FindingPiece::IdWhole(id));
+    } else {
+        let chunks = split_utf8_chunks(id, FINDING_LINES_TOKEN_CAP - 24);
+        let tot = chunks.len() as u32;
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            pieces.push(FindingPiece::IdFrag {
+                text: chunk,
+                part: (idx + 1) as u32,
+                of: tot,
+            });
+        }
+    }
+
+    for h in handles {
+        let h = h.as_ref();
+        if view_budget == usize::MAX
+            || super::view::text::ck9_field_json_escaped_len(h) <= FINDING_LINES_TOKEN_CAP
+        {
+            pieces.push(FindingPiece::HandleWhole(h));
+        } else {
+            let chunks = split_utf8_chunks(h, FINDING_LINES_TOKEN_CAP - 24);
+            let tot = chunks.len() as u32;
+            for (idx, chunk) in chunks.into_iter().enumerate() {
+                pieces.push(FindingPiece::HandleFrag {
+                    text: chunk,
+                    part: (idx + 1) as u32,
+                    of: tot,
+                });
+            }
+        }
+    }
+    pieces
+}
+
+fn push_finding_piece_ck9(out: &mut String, piece: &FindingPiece<'_>) {
+    match *piece {
+        FindingPiece::IdWhole(s) | FindingPiece::HandleWhole(s) => push_ck9_field(out, s),
+        FindingPiece::IdFrag { text, part, of } => {
+            let _ = write_ck9_quoted(out, text);
+            let _ = write!(out, "+id({part}/{of})");
+        }
+        FindingPiece::HandleFrag { text, part, of } => {
+            let _ = write_ck9_quoted(out, text);
+            let _ = write!(out, "+part({part}/{of})");
+        }
+    }
+}
+
+/// Emits `F <id> <sev> <ev> [handles...]` or `E finding <added|cleared> <id> [handles...]` plus
+/// `+` continuation lines without ever truncating `id` or any handle (`CK15`, `CINV7`).
+fn emit_finding_lines_common(
+    prefix_before_id: &str,
+    suffix_after_id: &str,
+    pieces: &[FindingPiece<'_>],
+    start_sub: usize,
+    view_budget: usize,
+    acc: &mut LinesAccumulator,
+) -> (bool, Option<usize>) {
+    let mut line_buf = String::with_capacity(128);
+    let mut cur_sub = start_sub;
+    let mut started = false;
+    let total = pieces.len();
+
+    if cur_sub == 0 {
+        // Check if the entire unsplit finding fits cleanly on one <= 512B line.
+        line_buf.push_str(prefix_before_id);
+        push_finding_piece_ck9(&mut line_buf, &pieces[0]);
+        line_buf.push_str(suffix_after_id);
+        let mut whole_fits_len = view_budget == usize::MAX || line_buf.len() <= 512;
+        if whole_fits_len {
+            for piece in &pieces[1..] {
+                line_buf.push(' ');
+                push_finding_piece_ck9(&mut line_buf, piece);
+                if view_budget != usize::MAX && line_buf.len() > 512 {
+                    whole_fits_len = false;
+                    break;
+                }
+            }
+        }
+        if whole_fits_len && acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
+            acc.push(line_buf);
+            return (true, None);
+        }
+        if whole_fits_len
+            && acc.lines.len() > 2
+            && (view_budget == usize::MAX
+                || VIEW_WRAPPER_RESERVE
+                    + 180
+                    + ELISION_LINE_RESERVE
+                    + line_buf.len().max(json_encoded_string_len(&line_buf))
+                    <= view_budget)
+        {
+            return (false, Some(0));
+        }
+
+        // First line: prefix + pieces[0] + suffix_after_id, plus trailing pieces that fit.
+        line_buf.clear();
+        line_buf.push_str(prefix_before_id);
+        push_finding_piece_ck9(&mut line_buf, &pieces[0]);
+        line_buf.push_str(suffix_after_id);
+        cur_sub = 1;
+        while cur_sub < total {
+            let before = line_buf.len();
+            line_buf.push(' ');
+            push_finding_piece_ck9(&mut line_buf, &pieces[cur_sub]);
+            let over = view_budget != usize::MAX && line_buf.len() > 512;
+            if over || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
+                line_buf.truncate(before);
+                break;
+            }
+            cur_sub += 1;
+        }
+        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            || acc.lines.len() == 2
+        {
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
+            return (false, Some(0));
+        }
+    }
+
+    while cur_sub < total {
+        line_buf.clear();
+        line_buf.push('+');
+        let line_start = cur_sub;
+        while cur_sub < total {
+            let before = line_buf.len();
+            line_buf.push(' ');
+            push_finding_piece_ck9(&mut line_buf, &pieces[cur_sub]);
+            let over = view_budget != usize::MAX && line_buf.len() > 512;
+            if cur_sub > line_start
+                && (over || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+            {
+                line_buf.truncate(before);
+                break;
+            }
+            cur_sub += 1;
+        }
+        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            || acc.lines.len() == 2
+        {
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
+            return (started, Some(line_start));
+        }
+    }
+
+    (started, None)
+}
+
+#[derive(Clone)]
+struct FindingJsonFrag {
+    part: u32,
+    of: u32,
+    id: String,
+    id_part: Option<u32>,
+    id_of: Option<u32>,
+    handles: Vec<String>,
+    handle_part: Option<u32>,
+    handle_of: Option<u32>,
+}
+
+fn build_finding_json_frags<Row: Serialize>(
+    id: &str,
+    handles: &[String],
+    scratch: &mut Vec<u8>,
+    mut make_probe: impl FnMut(
+        String,
+        Option<u32>,
+        Option<u32>,
+        Vec<String>,
+        Option<u32>,
+        Option<u32>,
+    ) -> Row,
+) -> Vec<FindingJsonFrag> {
+    let id_chunks: Vec<&str> = if json_encoded_string_len(id) <= JSON_FINDING_ID_CHUNK_CAP {
+        vec![id]
+    } else {
+        split_utf8_chunks(id, JSON_FINDING_ID_CHUNK_CAP)
+    };
+    let id_is_split = id_chunks.len() > 1;
+    let id_of = id_is_split.then_some(id_chunks.len() as u32);
+    let fixed_id = if id_is_split { "" } else { id };
+
+    // Partition handles into whole-handle runs (packed up to `JSON_FINDING_PACK_CAP`) and
+    // individually split UTF-8 chunks for oversized single handles.
+    let mut handle_batches: Vec<(Vec<String>, Option<u32>, Option<u32>)> = Vec::new();
+    let mut whole_run: Vec<String> = Vec::new();
+
+    let mut flush_whole_run = |run: &mut Vec<String>,
+                               out: &mut Vec<(Vec<String>, Option<u32>, Option<u32>)>,
+                               scratch: &mut Vec<u8>| {
+        if run.is_empty() {
+            return;
+        }
+        let slices = partition_slice_fragments(
+            run,
+            JSON_FINDING_PACK_CAP,
+            JSON_FINDING_PACK_CAP,
+            scratch,
+            |items, tot, _| {
+                let _ = tot;
+                make_probe(fixed_id.to_owned(), None, None, items, None, None)
+            },
+        );
+        for (s, e) in slices {
+            out.push((run[s..e].to_vec(), None, None));
+        }
+        run.clear();
+    };
+
+    for h in handles {
+        if json_encoded_string_len(h) <= JSON_FINDING_HANDLE_CHUNK_CAP {
+            whole_run.push(h.clone());
+        } else {
+            flush_whole_run(&mut whole_run, &mut handle_batches, scratch);
+            let h_chunks = split_utf8_chunks(h, JSON_FINDING_HANDLE_CHUNK_CAP);
+            let h_tot = h_chunks.len() as u32;
+            for (idx, hc) in h_chunks.into_iter().enumerate() {
+                handle_batches.push((vec![hc.to_owned()], Some((idx + 1) as u32), Some(h_tot)));
+            }
+        }
+    }
+    flush_whole_run(&mut whole_run, &mut handle_batches, scratch);
+
+    let mut out = Vec::new();
+    if id_is_split {
+        for (idx, ic) in id_chunks.into_iter().enumerate() {
+            out.push(FindingJsonFrag {
+                part: 0,
+                of: 0,
+                id: ic.to_owned(),
+                id_part: Some((idx + 1) as u32),
+                id_of,
+                handles: Vec::new(),
+                handle_part: None,
+                handle_of: None,
+            });
+        }
+        for (hs, hp, ho) in handle_batches {
+            out.push(FindingJsonFrag {
+                part: 0,
+                of: 0,
+                id: String::new(),
+                id_part: None,
+                id_of: None,
+                handles: hs,
+                handle_part: hp,
+                handle_of: ho,
+            });
+        }
+    } else if handle_batches.is_empty() {
+        out.push(FindingJsonFrag {
+            part: 1,
+            of: 1,
+            id: id.to_owned(),
+            id_part: None,
+            id_of: None,
+            handles: Vec::new(),
+            handle_part: None,
+            handle_of: None,
+        });
+    } else {
+        for (hs, hp, ho) in handle_batches {
+            out.push(FindingJsonFrag {
+                part: 0,
+                of: 0,
+                id: id.to_owned(),
+                id_part: None,
+                id_of: None,
+                handles: hs,
+                handle_part: hp,
+                handle_of: ho,
+            });
+        }
+    }
+
+    let tot = out.len() as u32;
+    for (idx, f) in out.iter_mut().enumerate() {
+        f.part = (idx + 1) as u32;
+        f.of = tot;
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1671,10 +1996,7 @@ fn push_pin_net_pair_budgeted(
     out: &mut String,
 ) {
     match circuit.pin_number(pin_row) {
-        Some(num) => {
-            let (num_text, num_trunc) = fit_document_string(num, None, field_budget);
-            write_ck9_possibly_truncated(out, &num_text, num_trunc.as_ref());
-        }
+        Some(num) => push_ck9_field(out, num),
         None => {
             let _ = write!(out, "#{}", circuit.pin_index(pin_row));
         }
@@ -1797,14 +2119,15 @@ use super::view::text::TextTruncation;
 // ---------------------------------------------------------------------------
 
 fn render_net_view(
-    circuit: &Circuit,
+    ctx: &ViewContext<'_>,
     net_row: NetRow,
     start_member_pos: usize,
     include_header: bool,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let circuit = ctx.circuit;
+    let doc = ctx.doc;
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
     let pin_rows = circuit.net_pin_rows(net_row);
     let total_pins = pin_rows.len();
@@ -1819,7 +2142,7 @@ fn render_net_view(
         view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + ELISION_LINE_RESERVE + 128) / 2
     };
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -1845,7 +2168,8 @@ fn render_net_view(
                 acc.push(n_line);
 
                 for cand in circuit.net_candidate_names(net_row) {
-                    let (c_text, c_trunc) = fit_document_string(cand, None, field_budget);
+                    let target = resolve_alias_text_target(circuit, doc, net_row, cand);
+                    let (c_text, c_trunc) = fit_document_string(cand, target, field_budget);
                     let mut a_line = String::from("A ");
                     write_ck9_possibly_truncated(&mut a_line, &c_text, c_trunc.as_ref());
                     if acc.fits_with_reserve(&a_line, ELISION_LINE_RESERVE, view_budget) {
@@ -1941,7 +2265,14 @@ fn render_net_view(
             let aliases: Vec<String> = if include_header {
                 circuit
                     .net_candidate_names(net_row)
-                    .map(|c| fit_document_string(c, None, field_budget).0)
+                    .map(|c| {
+                        let target = resolve_alias_text_target(circuit, doc, net_row, c);
+                        let (s, t) = fit_document_string(c, target, field_budget);
+                        if let Some(tr) = t {
+                            text_handles.push(TextTruncationJson::from_trunc("alias", &tr));
+                        }
+                        s
+                    })
                     .collect()
             } else {
                 Vec::new()
@@ -1981,7 +2312,7 @@ fn render_net_view(
                     &all_members,
                     base_cap,
                     base_cap,
-                    row_scratch,
+                    args.row_scratch,
                     |items, total, is_first| {
                         probe_base.of = Some(total as u32);
                         if !is_first {
@@ -2321,7 +2652,15 @@ fn render_focus_view(
                         let aliases: Vec<String> = if cur_sub == 0 {
                             circuit
                                 .net_candidate_names(nr)
-                                .map(|c| fit_document_string(c, None, field_budget).0)
+                                .map(|c| {
+                                    let target = resolve_alias_text_target(circuit, doc, nr, c);
+                                    let (s, t) = fit_document_string(c, target, field_budget);
+                                    if let Some(tr) = t {
+                                        text_handles
+                                            .push(TextTruncationJson::from_trunc("alias", &tr));
+                                    }
+                                    s
+                                })
                                 .collect()
                         } else {
                             Vec::new()
@@ -2678,6 +3017,16 @@ fn emit_since_event_lines(
     view_budget: usize,
     acc: &mut LinesAccumulator,
 ) -> (bool, Option<usize>) {
+    if let JournalEvent::Finding { added, id, handles } = event {
+        let pieces = build_finding_line_pieces(id, handles, view_budget);
+        let prefix = if *added {
+            "E finding added "
+        } else {
+            "E finding cleared "
+        };
+        return emit_finding_lines_common(prefix, "", &pieces, start_sub, view_budget, acc);
+    }
+
     let mut line_buf = String::with_capacity(128);
     if start_sub == 0 {
         format_since_event_line(circuit, event, field_budget, &mut line_buf);
@@ -2783,54 +3132,6 @@ fn emit_since_event_lines(
                         line_buf.push_str(" -> ");
                         push_endpoint_budgeted(circuit, to, field_budget, &mut line_buf);
                     }
-                    let over = view_budget != usize::MAX && line_buf.len() > 512;
-                    if cur_sub > s
-                        && (over
-                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
-                    {
-                        line_buf.truncate(before);
-                        break;
-                    }
-                    cur_sub += 1;
-                }
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf.clone());
-                    started = true;
-                } else {
-                    return (started, Some(s));
-                }
-            }
-            (started, None)
-        }
-        JournalEvent::Finding { added, id, handles } => {
-            if handles.is_empty() {
-                format_since_event_line(circuit, event, field_budget, &mut line_buf);
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf);
-                    return (true, None);
-                }
-                return (false, Some(0));
-            }
-            while cur_sub < handles.len() {
-                line_buf.clear();
-                if cur_sub == 0 && start_sub == 0 && !started {
-                    let act = if *added { "added" } else { "cleared" };
-                    let _ = write!(line_buf, "E finding {act} ");
-                    let (id_fit, _) = fit_document_string(id, None, field_budget);
-                    push_ck9_field(&mut line_buf, &id_fit);
-                } else {
-                    line_buf.push('+');
-                }
-                let s = cur_sub;
-                while cur_sub < handles.len() {
-                    let before = line_buf.len();
-                    line_buf.push(' ');
-                    let (h_fit, _) = fit_document_string(&handles[cur_sub], None, field_budget);
-                    push_ck9_field(&mut line_buf, &h_fit);
                     let over = view_budget != usize::MAX && line_buf.len() > 512;
                     if cur_sub > s
                         && (over
@@ -3093,46 +3394,44 @@ fn render_since_delta(
                     }
                     SinceRowJson::Finding {
                         added, id, handles, ..
-                    } if !handles.is_empty() => {
-                        let frags = partition_slice_fragments(
+                    } => {
+                        let frags = build_finding_json_frags(
+                            &id,
                             &handles,
-                            sub_cap,
-                            sub_cap,
                             args.row_scratch,
-                            |items, tot, _| SinceRowJson::Finding {
+                            |fid, ip, io, hs, hp, ho| SinceRowJson::Finding {
                                 added,
                                 key: Some(key_str.clone()),
                                 part: Some(1),
-                                of: Some(tot as u32),
-                                id: id.clone(),
-                                handles: items,
+                                of: Some(1),
+                                id: fid,
+                                id_part: ip,
+                                id_of: io,
+                                handles: hs,
+                                handle_part: hp,
+                                handle_of: ho,
                             },
                         );
-                        let frag_idx = frags
-                            .iter()
-                            .position(|&(s, _)| s == cur_sub)
-                            .unwrap_or_else(|| {
-                                frags
-                                    .iter()
-                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
-                                    .unwrap_or(0)
-                            });
-                        let (_, end) = frags[frag_idx];
+                        let frag = &frags[cur_sub.min(frags.len().saturating_sub(1))];
                         let frag_row = SinceRowJson::Finding {
                             added,
                             key: Some(key_str),
-                            part: Some((frag_idx + 1) as u32),
-                            of: Some(frags.len() as u32),
-                            id,
-                            handles: handles[cur_sub..end].to_vec(),
+                            part: Some(frag.part),
+                            of: Some(frag.of),
+                            id: frag.id.clone(),
+                            id_part: frag.id_part,
+                            id_of: frag.id_of,
+                            handles: frag.handles.clone(),
+                            handle_part: frag.handle_part,
+                            handle_of: frag.handle_of,
                         };
                         let sz = measure_json_row(&frag_row, args.row_scratch);
                         if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
                         {
                             used += sep + sz;
                             rows.push(ViewRowJson::Since(frag_row));
-                            if end < handles.len() {
-                                next_cursor = Some((cur, end));
+                            if cur_sub + 1 < frags.len() {
+                                next_cursor = Some((cur, cur_sub + 1));
                                 break;
                             }
                             cur += 1;
@@ -3207,7 +3506,6 @@ fn render_findings_view(
     let rev = circuit.revision();
     let filtered = collect_filtered_findings(circuit, findings, tier, handle);
     let total = filtered.len();
-    let field_budget = compute_field_budget(view_budget, 6);
 
     match args.format {
         Format::Lines => {
@@ -3226,7 +3524,6 @@ fn render_findings_view(
                 "= findings rev={rev} total={total} shown={total}{cont_suffix}"
             ));
 
-            let mut line_buf = String::with_capacity(96);
             let mut cur = start_pos;
             let mut cur_sub = start_sub;
             let mut shown = 0usize;
@@ -3234,127 +3531,21 @@ fn render_findings_view(
 
             while cur < total {
                 let f = filtered[cur];
-                let h_len = f.handles.len();
-                let mut started_here = false;
-
-                if cur_sub == 0 {
-                    f.format_ck9_prefix(&mut line_buf);
-                    if h_len == 0 {
-                        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                            || acc.lines.len() == 2
-                        {
-                            acc.push(line_buf.clone());
-                            shown += 1;
-                            cur += 1;
-                            continue;
-                        }
-                        next_cursor = Some((cur, 0));
-                        break;
-                    }
-                    // Check if whole unsplit line fits cleanly on one <= 512B line.
-                    let mut single_line = line_buf.clone();
-                    for h in &f.handles {
-                        single_line.push(' ');
-                        let (hf, _) = fit_document_string(h, None, field_budget);
-                        push_ck9_field(&mut single_line, &hf);
-                        if view_budget != usize::MAX && single_line.len() > 512 {
-                            break;
-                        }
-                    }
-                    let fits_single_len = view_budget == usize::MAX || single_line.len() <= 512;
-                    if fits_single_len
-                        && acc.fits_with_reserve(&single_line, ELISION_LINE_RESERVE, view_budget)
-                    {
-                        acc.push(single_line);
-                        shown += 1;
-                        cur += 1;
-                        continue;
-                    }
-                    if fits_single_len
-                        && acc.lines.len() > 2
-                        && (view_budget == usize::MAX
-                            || VIEW_WRAPPER_RESERVE
-                                + 180
-                                + ELISION_LINE_RESERVE
-                                + single_line.len().max(json_encoded_string_len(&single_line))
-                                <= view_budget)
-                    {
-                        next_cursor = Some((cur, 0));
-                        break;
-                    }
-
-                    // Split prefix + first batch of handles on `F` line.
-                    while cur_sub < h_len {
-                        let before = line_buf.len();
-                        line_buf.push(' ');
-                        let (hf, _) = fit_document_string(&f.handles[cur_sub], None, field_budget);
-                        push_ck9_field(&mut line_buf, &hf);
-                        let over = view_budget != usize::MAX && line_buf.len() > 512;
-                        if cur_sub > 0
-                            && (over
-                                || !acc.fits_with_reserve(
-                                    &line_buf,
-                                    ELISION_LINE_RESERVE,
-                                    view_budget,
-                                ))
-                        {
-                            line_buf.truncate(before);
-                            break;
-                        }
-                        cur_sub += 1;
-                    }
-                    if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                        || acc.lines.len() == 2
-                    {
-                        acc.push(line_buf.clone());
-                        shown += 1;
-                        started_here = true;
-                    } else {
-                        next_cursor = Some((cur, 0));
-                        break;
-                    }
+                let pieces = build_finding_line_pieces(&f.id, &f.handles, view_budget);
+                let suffix = format!(" {} {}", f.severity.as_str(), evidence_tier_str(f.evidence));
+                let (started, stop_sub) = emit_finding_lines_common(
+                    "F ",
+                    &suffix,
+                    &pieces,
+                    cur_sub,
+                    view_budget,
+                    &mut acc,
+                );
+                if started {
+                    shown += 1;
                 }
-
-                // Continuation `+ <handles...>` lines.
-                let mut stopped_mid = false;
-                while cur_sub < h_len {
-                    line_buf.clear();
-                    line_buf.push('+');
-                    let s = cur_sub;
-                    while cur_sub < h_len {
-                        let before = line_buf.len();
-                        line_buf.push(' ');
-                        let (hf, _) = fit_document_string(&f.handles[cur_sub], None, field_budget);
-                        push_ck9_field(&mut line_buf, &hf);
-                        let over = view_budget != usize::MAX && line_buf.len() > 512;
-                        if cur_sub > s
-                            && (over
-                                || !acc.fits_with_reserve(
-                                    &line_buf,
-                                    ELISION_LINE_RESERVE,
-                                    view_budget,
-                                ))
-                        {
-                            line_buf.truncate(before);
-                            break;
-                        }
-                        cur_sub += 1;
-                    }
-                    if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                        || acc.lines.len() == 2
-                    {
-                        acc.push(line_buf.clone());
-                        if !started_here {
-                            shown += 1;
-                            started_here = true;
-                        }
-                    } else {
-                        next_cursor = Some((cur, s));
-                        stopped_mid = true;
-                        break;
-                    }
-                }
-                if stopped_mid {
+                if let Some(ns) = stop_sub {
+                    next_cursor = Some((cur, ns));
                     break;
                 }
                 cur += 1;
@@ -3402,23 +3593,21 @@ fn render_findings_view(
 
             while cur < total {
                 let f = filtered[cur];
-                let id_bounded = fit_document_string(&f.id, None, field_budget).0;
                 let ev_str = evidence_tier_str(f.evidence).to_owned();
-                let all_handles: Vec<String> = f
-                    .handles
-                    .iter()
-                    .map(|h| fit_document_string(h, None, field_budget).0)
-                    .collect();
                 let unsplit = FindingRowJson {
                     kind: Cow::Borrowed("finding"),
                     key: None,
                     part: None,
                     of: None,
-                    id: id_bounded.clone(),
+                    id: f.id.clone(),
+                    id_part: None,
+                    id_of: None,
                     tier: f.tier,
                     severity: f.severity,
                     evidence: ev_str.clone(),
-                    handles: all_handles.clone(),
+                    handles: f.handles.clone(),
+                    handle_part: None,
+                    handle_of: None,
                 };
                 let full_sz = measure_json_row(&unsplit, args.row_scratch);
                 let sep = usize::from(!rows.is_empty());
@@ -3440,68 +3629,50 @@ fn render_findings_view(
                     next_cursor = Some((cur, 0));
                     break;
                 }
-                if all_handles.is_empty() {
-                    if rows.is_empty() {
-                        used += full_sz;
-                        rows.push(ViewRowJson::Finding(unsplit));
-                        cur += 1;
-                        cur_sub = 0;
-                        continue;
-                    }
-                    next_cursor = Some((cur, 0));
-                    break;
-                }
 
-                let key_str = format!(
-                    "finding:{cur}:{}",
-                    fit_document_string(&id_bounded, None, 48).0
-                );
-                let sub_cap =
-                    view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
-                let frags = partition_slice_fragments(
-                    &all_handles,
-                    sub_cap,
-                    sub_cap,
+                let key_str = format!("finding:{cur}");
+                let frags = build_finding_json_frags(
+                    &f.id,
+                    &f.handles,
                     args.row_scratch,
-                    |items, tot, _| FindingRowJson {
+                    |fid, ip, io, hs, hp, ho| FindingRowJson {
                         kind: Cow::Borrowed("finding"),
                         key: Some(key_str.clone()),
                         part: Some(1),
-                        of: Some(tot as u32),
-                        id: id_bounded.clone(),
+                        of: Some(1),
+                        id: fid,
+                        id_part: ip,
+                        id_of: io,
                         tier: f.tier,
                         severity: f.severity,
                         evidence: ev_str.clone(),
-                        handles: items,
+                        handles: hs,
+                        handle_part: hp,
+                        handle_of: ho,
                     },
                 );
-                let frag_idx = frags
-                    .iter()
-                    .position(|&(s, _)| s == cur_sub)
-                    .unwrap_or_else(|| {
-                        frags
-                            .iter()
-                            .position(|&(s, e)| cur_sub >= s && cur_sub < e)
-                            .unwrap_or(0)
-                    });
-                let (_, frag_end) = frags[frag_idx];
+                let frag = &frags[cur_sub.min(frags.len().saturating_sub(1))];
                 let frag_row = FindingRowJson {
                     kind: Cow::Borrowed("finding"),
                     key: Some(key_str),
-                    part: Some((frag_idx + 1) as u32),
-                    of: Some(frags.len() as u32),
-                    id: id_bounded,
+                    part: Some(frag.part),
+                    of: Some(frag.of),
+                    id: frag.id.clone(),
+                    id_part: frag.id_part,
+                    id_of: frag.id_of,
                     tier: f.tier,
                     severity: f.severity,
                     evidence: ev_str,
-                    handles: all_handles[cur_sub..frag_end].to_vec(),
+                    handles: frag.handles.clone(),
+                    handle_part: frag.handle_part,
+                    handle_of: frag.handle_of,
                 };
                 let frag_sz = measure_json_row(&frag_row, args.row_scratch);
                 if rows.is_empty() || used + sep + frag_sz + JSON_ELISION_RESERVE <= view_budget {
                     used += sep + frag_sz;
                     rows.push(ViewRowJson::Finding(frag_row));
-                    if frag_end < all_handles.len() {
-                        next_cursor = Some((cur, frag_end));
+                    if cur_sub + 1 < frags.len() {
+                        next_cursor = Some((cur, cur_sub + 1));
                         break;
                     }
                     cur += 1;
@@ -4401,7 +4572,8 @@ impl<T> PipeExt for T {}
 // Strict `CK9` (`lines/1`) Parser for `CINV9` and `CTC-inj-01`
 // ===========================================================================
 
-/// Parsed CK9 field: either full unescaped text or a `CK15`-truncated preview with `text` handle.
+/// Parsed CK9 field: full text, a `CK15`-truncated preview with `text` handle, or a numbered
+/// `+id`/`+part` continuation fragment (`CK15`, `CINV7`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedField {
     Text(String),
@@ -4409,6 +4581,12 @@ pub enum ParsedField {
         preview: String,
         omitted_bytes: usize,
         handle: String,
+    },
+    Fragment {
+        text: String,
+        part: u32,
+        of: u32,
+        is_id: bool,
     },
 }
 
@@ -4798,6 +4976,26 @@ fn parse_ck9_possibly_truncated_prefix(s: &str) -> Option<(ParsedField, &str)> {
     if s.starts_with('"') {
         let (text, rem) = parse_ck9_quoted_prefix(s)?;
         if let Some(after_plus) = rem.strip_prefix('+') {
+            if let Some((is_id, after_tag)) = after_plus
+                .strip_prefix("id(")
+                .map(|r| (true, r))
+                .or_else(|| after_plus.strip_prefix("part(").map(|r| (false, r)))
+                && let Some(close_idx) = after_tag.find(')')
+                && let Some((p_str, of_str)) = after_tag[..close_idx].split_once('/')
+                && let (Ok(part), Ok(of)) = (p_str.parse::<u32>(), of_str.parse::<u32>())
+                && part >= 1
+                && part <= of
+            {
+                return Some((
+                    ParsedField::Fragment {
+                        text,
+                        part,
+                        of,
+                        is_id,
+                    },
+                    &after_tag[close_idx + 1..],
+                ));
+            }
             let digits_end = after_plus
                 .bytes()
                 .position(|b| !b.is_ascii_digit())
@@ -4876,4 +5074,280 @@ fn split_ck9_space_tokens(s: &str, line_no: usize) -> Result<Vec<String>, ParseL
         tokens.push(s[start..i].to_owned());
     }
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use omnia_doc::Doc;
+    use omnia_symbols::SymbolLibrary;
+
+    use super::*;
+
+    fn reassemble_since_finding_lines(lines: &[String]) -> Vec<(bool, String, Vec<String>)> {
+        let parsed = parse_lines(&lines.join("\n")).expect("since finding lines/1 must parse");
+        let mut out: Vec<(bool, String, Vec<String>)> = Vec::new();
+        let mut id_buf = String::new();
+        let mut handle_buf = String::new();
+
+        for pl in parsed {
+            match pl {
+                ParsedLine::Event { kind, tokens } if kind == "finding" => {
+                    let added = match tokens[0].as_str() {
+                        "added" => true,
+                        "cleared" => false,
+                        other => panic!("unexpected finding action `{other}`"),
+                    };
+                    out.push((added, String::new(), Vec::new()));
+                    let cur = out.last_mut().unwrap();
+                    let id_field = parse_field_exact(&tokens[1], 1).expect("valid finding id");
+                    match id_field {
+                        ParsedField::Text(s) => cur.1 = s,
+                        ParsedField::Fragment {
+                            text,
+                            part,
+                            of,
+                            is_id: true,
+                        } => {
+                            id_buf.push_str(&text);
+                            if part == of {
+                                cur.1 = std::mem::take(&mut id_buf);
+                            }
+                        }
+                        other => panic!("unexpected finding event id: {other:?}"),
+                    }
+                    for tok in &tokens[2..] {
+                        match parse_field_exact(tok, 1).expect("valid finding handle") {
+                            ParsedField::Text(s) => cur.2.push(s),
+                            ParsedField::Fragment {
+                                text,
+                                part,
+                                of,
+                                is_id: false,
+                            } => {
+                                handle_buf.push_str(&text);
+                                if part == of {
+                                    cur.2.push(std::mem::take(&mut handle_buf));
+                                }
+                            }
+                            other => panic!("unexpected finding event handle: {other:?}"),
+                        }
+                    }
+                }
+                ParsedLine::ContinuationFields(fields) => {
+                    let cur = out.last_mut().expect("continuation follows finding event");
+                    for f in fields {
+                        match f {
+                            ParsedField::Text(s) => cur.2.push(s),
+                            ParsedField::Fragment {
+                                text,
+                                part,
+                                of,
+                                is_id: true,
+                            } => {
+                                id_buf.push_str(&text);
+                                if part == of {
+                                    cur.1 = std::mem::take(&mut id_buf);
+                                }
+                            }
+                            ParsedField::Fragment {
+                                text,
+                                part,
+                                of,
+                                is_id: false,
+                            } => {
+                                handle_buf.push_str(&text);
+                                if part == of {
+                                    cur.2.push(std::mem::take(&mut handle_buf));
+                                }
+                            }
+                            other => {
+                                panic!("unexpected since finding continuation field: {other:?}")
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(id_buf.is_empty());
+        assert!(handle_buf.is_empty());
+        out
+    }
+
+    fn reassemble_since_finding_json(rows: &[ViewRowJson]) -> Vec<(bool, String, Vec<String>)> {
+        let mut out: Vec<(bool, String, Vec<String>)> = Vec::new();
+        let mut active_key: Option<String> = None;
+        let mut id_buf = String::new();
+        let mut handle_buf = String::new();
+
+        for r in rows {
+            let ViewRowJson::Since(SinceRowJson::Finding {
+                added,
+                key,
+                id,
+                id_part,
+                id_of,
+                handles,
+                handle_part,
+                handle_of,
+                ..
+            }) = r
+            else {
+                continue;
+            };
+            let same_group = matches!((&active_key, key), (Some(p), Some(c)) if p == c);
+            if !same_group {
+                active_key = key.clone();
+                out.push((*added, String::new(), Vec::new()));
+            }
+            let cur = out.last_mut().unwrap();
+            match (id_part, id_of) {
+                (None, None) => {
+                    if cur.1.is_empty() && !id.is_empty() {
+                        cur.1 = id.clone();
+                    }
+                }
+                (Some(p), Some(tot)) => {
+                    id_buf.push_str(id);
+                    if p == tot {
+                        cur.1 = std::mem::take(&mut id_buf);
+                    }
+                }
+                other => panic!("unexpected since id_part/id_of: {other:?}"),
+            }
+            match (handle_part, handle_of) {
+                (None, None) => cur.2.extend(handles.clone()),
+                (Some(p), Some(tot)) => {
+                    assert_eq!(handles.len(), 1);
+                    handle_buf.push_str(&handles[0]);
+                    if p == tot {
+                        cur.2.push(std::mem::take(&mut handle_buf));
+                    }
+                }
+                other => panic!("unexpected since handle_part/handle_of: {other:?}"),
+            }
+        }
+        assert!(id_buf.is_empty());
+        assert!(handle_buf.is_empty());
+        out
+    }
+
+    #[test]
+    fn since_finding_events_long_ids_and_handles_both_formats() {
+        let doc = Doc::new();
+        let symbols = SymbolLibrary::builtin();
+        let circuit = Circuit::build(&doc, &symbols);
+
+        let h_600 = format!("net:\"{}\"", "N".repeat(600));
+        let id_600 = "R".repeat(600);
+        let h_1100 = format!("net:\"{}\"", "Q".repeat(1_100));
+        let id_4500 = "I".repeat(4_500);
+        let h_4500 = format!("net:\"{}\"", "H".repeat(4_500));
+
+        let events = vec![
+            JournalEvent::Finding {
+                added: true,
+                id: Arc::from("finding.since.h600"),
+                handles: vec![Arc::from(h_600.as_str()), Arc::from("part:0")],
+            },
+            JournalEvent::Finding {
+                added: false,
+                id: Arc::from(id_600.as_str()),
+                handles: vec![Arc::from("part:0")],
+            },
+            JournalEvent::Finding {
+                added: true,
+                id: Arc::from("finding.since.h1100"),
+                handles: vec![Arc::from(h_1100.as_str()), Arc::from(h_1100.as_str())],
+            },
+            JournalEvent::Finding {
+                added: true,
+                id: Arc::from(id_4500.as_str()),
+                handles: vec![Arc::from(h_4500.as_str())],
+            },
+        ];
+        let expected: Vec<(bool, String, Vec<String>)> = vec![
+            (
+                true,
+                "finding.since.h600".to_owned(),
+                vec![h_600, "part:0".to_owned()],
+            ),
+            (false, id_600, vec!["part:0".to_owned()]),
+            (
+                true,
+                "finding.since.h1100".to_owned(),
+                vec![h_1100.clone(), h_1100],
+            ),
+            (true, id_4500, vec![h_4500]),
+        ];
+
+        let collect_since = |budget: usize, format: Format| -> (Vec<RenderedView>, usize) {
+            let mut scratch = Vec::new();
+            let mut cur_pos = (0usize, 0usize);
+            let mut pages = Vec::new();
+            loop {
+                let mut args = RenderArgs {
+                    view_budget: budget,
+                    format,
+                    row_scratch: &mut scratch,
+                };
+                let rv = render_since_delta(&circuit, (0, 0), &events, cur_pos, &mut args);
+                if budget != usize::MAX {
+                    let encoded = serde_json::to_vec(&rv).unwrap();
+                    assert!(
+                        encoded.len() <= budget,
+                        "since finding page exceeded budget: {} > {budget}",
+                        encoded.len()
+                    );
+                    if let Some(lines) = &rv.lines {
+                        assert!(lines.join("\n").len() <= budget);
+                        for line in lines {
+                            assert!(line.len() <= 512, "line > 512 bytes: {}", line.len());
+                        }
+                    }
+                }
+                let next = rv.elided.as_ref().map(|e| e.next.clone());
+                pages.push(rv);
+                if let Some(tok) = next {
+                    let payload = CursorPayload::decode_checked(&circuit, &tok).unwrap();
+                    let CursorTarget::Since {
+                        event_pos, sub_pos, ..
+                    } = payload.target
+                    else {
+                        panic!("expected Since cursor");
+                    };
+                    cur_pos = (event_pos as usize, sub_pos as usize);
+                } else {
+                    break;
+                }
+                assert!(pages.len() < 100);
+            }
+            let count = pages.len();
+            (pages, count)
+        };
+
+        let bounded_view_budget = 4096 - OUTER_ENVELOPE_RESERVE;
+        let (unb_l, unb_l_cnt) = collect_since(usize::MAX, Format::Lines);
+        assert_eq!(unb_l_cnt, 1);
+        let unb_l_all: Vec<String> = unb_l.into_iter().flat_map(|v| v.lines.unwrap()).collect();
+        assert_eq!(reassemble_since_finding_lines(&unb_l_all), expected);
+
+        let (unb_j, unb_j_cnt) = collect_since(usize::MAX, Format::Json);
+        assert_eq!(unb_j_cnt, 1);
+        let unb_j_all: Vec<ViewRowJson> = unb_j.into_iter().flat_map(|v| v.rows.unwrap()).collect();
+        assert_eq!(reassemble_since_finding_json(&unb_j_all), expected);
+
+        let (paged_l, paged_l_cnt) = collect_since(bounded_view_budget, Format::Lines);
+        assert!(paged_l_cnt >= 4);
+        let paged_l_all: Vec<String> = paged_l.into_iter().flat_map(|v| v.lines.unwrap()).collect();
+        assert_eq!(reassemble_since_finding_lines(&paged_l_all), expected);
+
+        let (paged_j, paged_j_cnt) = collect_since(bounded_view_budget, Format::Json);
+        assert!(paged_j_cnt >= 4);
+        let paged_j_all: Vec<ViewRowJson> =
+            paged_j.into_iter().flat_map(|v| v.rows.unwrap()).collect();
+        assert_eq!(reassemble_since_finding_json(&paged_j_all), expected);
+    }
 }
