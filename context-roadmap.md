@@ -206,7 +206,7 @@ journal and the views, so that sim S1.2 can start.
   changes advance bindings without rebuilding. Check that a same-revision no-op leaves the
   circuit unchanged, a skipped revision triggers a rebuild, and stale reads fail (CINV5).
 
-### C1.4 Journal and `since` · todo
+### C1.4 Journal and `since` · done
 - Lane: circuit · Depends: C1.3 · Read: CD6, CK8, CINV4
 - Owns: `crates/omnia-circuit/src/journal.rs`
 - Do: signed facts per revision, the ring, checkpoints, consolidation, truncation; key-churn
@@ -654,3 +654,21 @@ incremental updates, `CTC-bind-01` advancing without rebuilding, `CTC-key-04`, `
 backdating, same-revision no-op, skipped-revision rebuild, lineage-mismatch rebuild (including
 equal-revision cross-fork incremental and no-op `Change`s), refused `Batch` followed by no-op and
 edit, and CINV5 stale-read refusal. Nothing measured; rule-1 scan clean.
+
+2026-11-30 C1.4 done — implemented `Journal`, signed facts (`SignedFact`, `Fact`), bounded
+ring storage (CK8: 1,024 revision slots, 262,144 fact slots, and dedicated oversized-entry
+buffer), checkpoint snapshots for historical endpoints, k-way merge consolidation
+(`consolidate_facts`), `since` / `since_checked` / `since_with` / `interval` queries,
+truncation (`Since::Truncated`), and CQ1 key-churn counters (`KeyChurn`) in
+`crates/omnia-circuit/src/journal.rs` (plus `pub mod journal;` re-exports in
+`crates/omnia-circuit/src/lib.rs` per AGENTS.md). `Journal` lives standalone beside `Circuit`
+for this task's file ownership; `Journal::open`, `Journal::update`, and `Journal::record` track
+base-revision boundaries cleanly across open, skipped-revision/lineage-mismatch rebuilds, and
+ring evictions, relying on the CQ1 default (derived CK1 anchor keys with key-churn counters, no
+persisted net keys). `omnia-circuit` tests (`36` unit + `8` bindings + `10` graph + `3`
+invariants + `4` doctests, covering both CINV4 oracles under property tests with and without
+evictions, CINV5 stale-read checks, CQ1 counters, `CTC-key-01`, `CTC-key-02`, `CTC-key-06`,
+`CTC-key-07`, and `CTC-since-01`..`06`), `cargo fmt --all --check`, `cargo clippy -p
+omnia-circuit --all-targets -- -D warnings`, `cargo deny check`, `python -m unittest discover -s
+.github/wiki`, and `git diff --check` pass on Windows (certifies no budgets; full `--workspace`
+and `omnia-bench` checks left to CI); rule-1 scan clean.
