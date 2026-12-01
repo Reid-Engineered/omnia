@@ -306,7 +306,13 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `ControlFlow::Break(())` (`Error::Cancelled`), and maps `risc_c::RunError` through `SourceMap`
   into typed `SimError`.
 - Never silently substitute `0.0` for missing signals (`sample.get(&circuit, name)` error
-  propagates explicitly per `RIS-C` contract 4).
+  propagates explicitly per `RIS-C` contract 4). Because `CircuitIr` and `SourceMap` do not
+  retain schematic net-label strings after lowering, callers requesting pre-lowered label probes
+  pass an empty `probes` slice (`Vec::new()`) to `SimEngine::start` or use `NetIdVoltage` /
+  `BranchCurrent` with `SourceMap`; `omnia-sim-risc` refuses unverified non-ground `NetVoltage` /
+  `DiffVoltage` labels or `NetIdVoltage` / `BranchCurrent` without `SourceMap` when reusing an
+  existing IR probe name (`SimError::InvalidRequest`). Retaining a net-name lookup or original
+  `ProbeSpec`s on `CircuitIr` / `SourceMap` is logged for `omnia-sim` (§13).
 
 ### SD7 Deterministic circuit lowering and source mapping. DECIDED (HS1, 2026-11-23; amended per XD4)
 
@@ -689,6 +695,7 @@ this plan does not edit those files.
 | `AGENTS.md` | Add `sim-plan.md` and `sim-roadmap.md` to Sources of truth and register `S`-prefixed ids (`SB`, `SK`, `SD`, `SINV`, `STC`, `SS`, `SQ`, `HS`, `S0.1`…; note `Milestone S0`–`S4` vs canvas spikes `S1`–`S8`). (Applied in S0.1.) |
 | `ROADMAP.md` | Link `sim-plan.md` and `sim-roadmap.md` in intro and Stage 3; update open product decisions with 2026-11-23 owner answers. (Applied in S0.1.) |
 | `deny.toml` (`S1.5`) | Add `https://github.com/Reid-Engineered/RIS-C` to `sources.allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`). `RIS-C` is public, so CI needs no fetch credentials. |
+| `crates/omnia-sim` (post-`S1.5` follow-up) | Retain a net-name lookup or original `ProbeSpec`s on `CircuitIr` / `SourceMap` so `SimEngine::start` can verify `ProbeTarget::NetVoltage` / `DiffVoltage` label targets against pre-lowered `ResolvedProbe`s without `Doc` (`SD6`, `SINV7`). |
 | `.github/workflows/ci.yml` & `scripts/build-ngspice.*` (`S1.6`) | Wire the cached BSD-3-Clause `libngspice` CI artifact (`SQ9`) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` differential tests in CI before `S4.2` finalises app packaging. |
 | `crates/omnia-doc`, `omnia-agent`, `ui-plan.md`, `mcp-plan.md` | No simulation change (`XD1`). The withdrawn props / `SetPartProp` / RON v3 row is replaced by parts tasks `P2.1` (definition table, typed `params` on `StoredPart`), `P2.2` (`SetParam`, `UpdatePartDef`, `Change::modified`) and `P2.3` (RON v3, v2 migration, unsupported-version fixtures in `io.rs`, `omnia-agent/src/files.rs`, `mcp-plan.md` `AQ12`); `ui-plan.md` `UTC-open-bad` and File > Open `check_doc` go to whichever of `P2.3` and UI `U2.3` merges second. |
 | `crates/omnia-symbols` (`S1.1`, `S3.2`) | After parts `P1.4` (`XD5`): add the symbol class (`Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), distinct from parts `PD5` pin roles, and compile the remaining v1 analog symbols (S1.1); then on-sheet `XSC1`/`XMM1`/`XBP1` artwork (S3.2). Every existing `SymbolId` unchanged. |

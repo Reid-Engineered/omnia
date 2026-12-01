@@ -307,7 +307,7 @@ fn stc_lin_01_op_and_dc_wheatstone_divider() {
             Arc::new(ir_op),
             Arc::new(map_op),
             Analysis::Op,
-            probes.clone(),
+            Vec::new(),
             Vec::new(),
         )
         .unwrap()
@@ -347,7 +347,7 @@ fn stc_lin_01_op_and_dc_wheatstone_divider() {
     };
     let (ir_dc, _) = CircuitIr::lower(&doc, &bindings, &dc_analysis, &probes).unwrap();
     let res_dc = engine
-        .start(Arc::new(ir_dc), dc_analysis, probes, Vec::new())
+        .start(Arc::new(ir_dc), dc_analysis, Vec::new(), Vec::new())
         .unwrap()
         .wait()
         .unwrap();
@@ -438,7 +438,7 @@ fn stc_ac_01_rc_lowpass_and_rlc_bandpass() {
         let (ir, _) = CircuitIr::lower(&doc, &bindings, &ac_dec, &probes).unwrap();
         let engine = RiscEngine::with_options(SolverOptions::DIFFERENTIAL).unwrap();
         let res = engine
-            .start(Arc::new(ir), ac_dec, probes.clone(), Vec::new())
+            .start(Arc::new(ir), ac_dec, Vec::new(), Vec::new())
             .unwrap()
             .wait()
             .unwrap();
@@ -463,7 +463,7 @@ fn stc_ac_01_rc_lowpass_and_rlc_bandpass() {
         };
         let (ir_fc, _) = CircuitIr::lower(&doc, &bindings, &ac_fc, &probes).unwrap();
         let res_fc = engine
-            .start(Arc::new(ir_fc), ac_fc, probes, Vec::new())
+            .start(Arc::new(ir_fc), ac_fc, Vec::new(), Vec::new())
             .unwrap()
             .wait()
             .unwrap();
@@ -549,7 +549,7 @@ fn stc_ac_01_rc_lowpass_and_rlc_bandpass() {
         let (ir, _) = CircuitIr::lower(&doc, &bindings, &ac_dec, &probes).unwrap();
         let engine = RiscEngine::with_options(SolverOptions::DIFFERENTIAL).unwrap();
         let res = engine
-            .start(Arc::new(ir), ac_dec, probes, Vec::new())
+            .start(Arc::new(ir), ac_dec, Vec::new(), Vec::new())
             .unwrap()
             .wait()
             .unwrap();
@@ -655,7 +655,9 @@ fn stc_tran_01_rc_step_and_ring_streaming() {
 
     let (tx, mut rx) = SampleRing::split();
     let engine = RiscEngine::with_options(SolverOptions::DIFFERENTIAL).unwrap();
-    let handle = engine.start(Arc::new(ir), tran, probes, vec![tx]).unwrap();
+    let handle = engine
+        .start(Arc::new(ir), tran, Vec::new(), vec![tx])
+        .unwrap();
     let res = handle.wait().unwrap();
 
     let Trace::Real(_, samples) = res.trace("vout").unwrap() else {
@@ -776,7 +778,7 @@ fn sinv5_pause_resume_and_cancel_within_sk11() {
     // 1. Pause -> verify paused & quiesced -> Resume -> Cancel -> wait within 100 ms.
     let (tx, mut rx) = SampleRing::split();
     let handle = engine
-        .start(Arc::clone(&ir), long_tran.clone(), probes.clone(), vec![tx])
+        .start(Arc::clone(&ir), long_tran.clone(), Vec::new(), vec![tx])
         .unwrap();
 
     let wait_start = Instant::now();
@@ -810,7 +812,7 @@ fn sinv5_pause_resume_and_cancel_within_sk11() {
 
     // 2. Cancel directly while Paused must wake Condvar and return within 100 ms.
     let (tx2, mut rx2) = SampleRing::split();
-    let handle2 = engine.start(ir, long_tran, probes, vec![tx2]).unwrap();
+    let handle2 = engine.start(ir, long_tran, Vec::new(), vec![tx2]).unwrap();
     let wait2 = Instant::now();
     while rx2.pop().is_none() {
         assert!(wait2.elapsed() < Duration::from_secs(2));
@@ -889,7 +891,7 @@ fn sinv7_missing_signal_returns_error_never_zero() {
     let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
     let ir = Arc::new(ir);
     let result = engine
-        .start(Arc::clone(&ir), Analysis::Op, probes, Vec::new())
+        .start(Arc::clone(&ir), Analysis::Op, Vec::new(), Vec::new())
         .unwrap()
         .wait()
         .unwrap();
@@ -921,7 +923,7 @@ fn sinv7_missing_signal_returns_error_never_zero() {
     let orphan_probes = vec![ProbeSpec::net_voltage("v_orphan", "orphan")];
     let (ir_orphan, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &orphan_probes).unwrap();
     let err_orphan = engine
-        .start(Arc::new(ir_orphan), Analysis::Op, orphan_probes, Vec::new())
+        .start(Arc::new(ir_orphan), Analysis::Op, Vec::new(), Vec::new())
         .err()
         .expect("unallocated RIS-C node signal must error, never return 0.0");
     assert_eq!(
@@ -931,18 +933,29 @@ fn sinv7_missing_signal_returns_error_never_zero() {
         }
     );
 
-    // Case 4 (B1): reusing an existing IR probe name with a mismatched target must error,
-    // never silently return the IR probe's waveform.
-    let mixed_probes = vec![ProbeSpec::net_voltage("Vout", "out")];
+    // Case 4 (B1): strict probe verification rejects unverified label reuse and absent-SourceMap
+    // reuse for `NetIdVoltage` and `BranchCurrent`.
+    let out_net = bindings.net_of_pin(r1, 0).unwrap().net;
+    let gnd_net = bindings.net_of_pin(r1, 1).unwrap().net;
+    let mixed_probes = vec![
+        ProbeSpec::net_voltage("Vout", "out"),
+        ProbeSpec::diff_voltage("Vdiff", "out", "0"),
+        ProbeSpec::net_id_voltage("Vnid", out_net),
+        ProbeSpec::branch_current("Iv1", v1),
+    ];
     let (ir_mixed, map_mixed) =
         CircuitIr::lower(&doc, &bindings, &Analysis::Op, &mixed_probes).unwrap();
     let ir_mixed = Arc::new(ir_mixed);
     let map_mixed = Arc::new(map_mixed);
 
+    // Unverified non-ground label mismatches (even with `SourceMap`) must error.
     for mismatched in [
+        ProbeSpec::net_voltage("Vout", "in"),
+        ProbeSpec::diff_voltage("Vdiff", "in", "0"),
         ProbeSpec::branch_current("Vout", v1),
         ProbeSpec::diff_voltage("vout", "out", "0"),
         ProbeSpec::net_voltage("Vout", "0"),
+        ProbeSpec::net_id_voltage("Vnid", gnd_net),
     ] {
         let mismatch_err = engine
             .start_with_source_map(
@@ -953,26 +966,51 @@ fn sinv7_missing_signal_returns_error_never_zero() {
                 Vec::new(),
             )
             .err()
-            .expect("mismatched target for existing probe name must error");
+            .expect("unverified or mismatched target for existing probe name must error");
         assert!(matches!(mismatch_err, SimError::InvalidRequest(_)));
     }
 
-    // Case 5 (B1): ASCII case-insensitive probe name matching uses the caller's casing in `SimResult`.
+    // Without `SourceMap` (`RiscEngine::start`), `NetIdVoltage` and `BranchCurrent` reuse must error.
+    for unverified in [
+        ProbeSpec::net_id_voltage("Vnid", out_net),
+        ProbeSpec::branch_current("Iv1", v1),
+    ] {
+        let err = engine
+            .start(
+                Arc::clone(&ir_mixed),
+                Analysis::Op,
+                vec![unverified],
+                Vec::new(),
+            )
+            .err()
+            .expect("reusing IR probe without SourceMap verification must error");
+        assert!(matches!(err, SimError::InvalidRequest(_)));
+    }
+
+    // Case 5 (B1): With `SourceMap`, verified `NetIdVoltage` and `BranchCurrent` reuse succeeds
+    // case-insensitively and emits traces under the caller's requested casing.
     let lower_res = engine
         .start_with_source_map(
             Arc::clone(&ir_mixed),
             Arc::clone(&map_mixed),
             Analysis::Op,
-            vec![ProbeSpec::net_voltage("vout", "out")],
+            vec![
+                ProbeSpec::net_id_voltage("vnid", out_net),
+                ProbeSpec::branch_current("iv1", v1),
+            ],
             Vec::new(),
         )
         .unwrap()
         .wait()
         .unwrap();
-    let Trace::Real(_, lower_samples) = lower_res.trace("vout").unwrap() else {
+    let Trace::Real(_, lower_samples) = lower_res.trace("vnid").unwrap() else {
         panic!("expected real trace");
     };
-    assert_sk4_close(lower_samples[0].y, 5.0, "case-folded probe vout");
+    assert_sk4_close(lower_samples[0].y, 5.0, "case-folded probe vnid");
+    let Trace::Real(_, iv1_samples) = lower_res.trace("iv1").unwrap() else {
+        panic!("expected real trace");
+    };
+    assert_sk4_close(iv1_samples[0].y, -0.005, "case-folded probe iv1");
 }
 
 /// `SD13`: Solver failures map through `SourceMap` to typed `SimError` with attributed `NetId`s
@@ -1035,12 +1073,13 @@ fn sd13_maps_risc_errors_through_source_map() {
     let source_map = Arc::new(source_map);
 
     let engine = RiscEngine::new();
+    let float_net = bindings.net_of_pin(c1, 1).unwrap().net;
     let err = engine
         .start_with_source_map(
             Arc::clone(&ir),
             Arc::clone(&source_map),
             Analysis::Op,
-            probes.clone(),
+            Vec::new(),
             Vec::new(),
         )
         .unwrap()
@@ -1050,10 +1089,11 @@ fn sd13_maps_risc_errors_through_source_map() {
     match &err {
         SimError::SingularMatrix { nodes } => {
             assert!(!nodes.is_empty());
+            let expected_tag = format!("net:{}", float_net.0);
             assert!(
                 nodes
                     .iter()
-                    .any(|n| n.nets.iter().any(|name| name == "floating_cap"))
+                    .any(|n| n.nets.iter().any(|name| name == &expected_tag))
             );
             assert!(
                 nodes
@@ -1203,7 +1243,7 @@ fn engine_metadata_drop_cleanup_and_analysis_override() {
 
     // Non-transient (`Op`) runs reject `pause()` without switching to `SimState::Paused`.
     let op_handle = engine
-        .start(Arc::clone(&ir), Analysis::Op, probes.clone(), Vec::new())
+        .start(Arc::clone(&ir), Analysis::Op, Vec::new(), Vec::new())
         .unwrap();
     if let Err(err) = op_handle.pause() {
         assert!(matches!(err, SimError::InvalidRequest(_)));
@@ -1225,7 +1265,7 @@ fn engine_metadata_drop_cleanup_and_analysis_override() {
             Arc::clone(&ir),
             Arc::clone(&source_map),
             dc,
-            probes.clone(),
+            Vec::new(),
             Vec::new(),
         )
         .unwrap()
@@ -1241,7 +1281,7 @@ fn engine_metadata_drop_cleanup_and_analysis_override() {
         f_stop_hz: 1000.0,
     };
     let ac_res = engine
-        .start(Arc::clone(&ir), ac, probes.clone(), Vec::new())
+        .start(Arc::clone(&ir), ac, Vec::new(), Vec::new())
         .unwrap()
         .wait()
         .unwrap();
@@ -1255,7 +1295,7 @@ fn engine_metadata_drop_cleanup_and_analysis_override() {
         max_step_s: Some(1e-5),
         uic: false,
     };
-    let handle = engine.start(ir, long_tran, probes, Vec::new()).unwrap();
+    let handle = engine.start(ir, long_tran, Vec::new(), Vec::new()).unwrap();
     let drop_t0 = Instant::now();
     drop(handle);
     assert!(

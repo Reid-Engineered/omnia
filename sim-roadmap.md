@@ -757,4 +757,15 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        transient OP check cancel on return). Re-ran Windows checks (`fmt`,
                        clippy, 65 `omnia-sim` + 8 `omnia-sim-risc` tests, wiki unittests,
                        `git diff --check`, Hard Rule 1 scan).
+2026-11-30 S1.5 B1 tightening — Closed the remaining net-name / absent-`SourceMap` half of `B1`
+                       in `probe_matches_resolved`: `NetVoltage` / `DiffVoltage` only match
+                       verified `"0"` (`NodeId::GROUND`) or exact `n<k>` solver node names (all
+                       unverified schematic net labels return `SimError::InvalidRequest`), and
+                       `NetIdVoltage` / `BranchCurrent` reuse requires `SourceMap`
+                       (`is_some_and`). Callers running pre-lowered label probes leave
+                       `request.probes` empty (reusing `ir.probes()`) or pass `NetIdVoltage` /
+                       `BranchCurrent` with `SourceMap`; logged `CircuitIr`/`SourceMap`
+                       net-label retention for `omnia-sim` in `sim-plan.md` (`SD6`, §13).
+                       `deny.toml` `[advisories]` remains untouched and `S1.5` `blocked` on
+                       `RUSTSEC-2024-0436`.
 ```
