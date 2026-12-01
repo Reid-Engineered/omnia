@@ -1702,6 +1702,7 @@ mod tests {
         .unwrap();
 
         let mut circuit = Circuit::build(&doc, &symbols);
+        let mut public_circuit = Circuit::build(&doc, &symbols);
         let rev_before = doc.revision();
 
         // Refused Batch: adds a label, deletes `w12` (splits net), adds a wire merging with R1.1,
@@ -1731,6 +1732,8 @@ mod tests {
         // Bindings still hold and match a fresh build without calling `update`.
         assert!(circuit.bindings(&doc).is_ok());
         assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+        assert!(public_circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&public_circuit, &doc, &symbols);
 
         // Followed by a same-revision no-op -> `NoOp`.
         let noop = doc
@@ -1747,6 +1750,10 @@ mod tests {
         assert!(circuit.bindings(&doc).is_ok());
         assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
 
+        public_circuit.update(&doc, &symbols, &noop);
+        assert!(public_circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&public_circuit, &doc, &symbols);
+
         // Followed by a subsequent successful edit -> `Incremental`.
         let next = doc
             .apply(Command::SetText {
@@ -1761,6 +1768,10 @@ mod tests {
         );
         assert!(circuit.bindings(&doc).is_ok());
         assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+
+        public_circuit.update(&doc, &symbols, &next);
+        assert!(public_circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&public_circuit, &doc, &symbols);
     }
 
     #[test]
