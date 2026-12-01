@@ -984,6 +984,30 @@ fn wire_split_merge_transform_and_label_bridge_deltas() {
 }
 
 #[test]
+fn cd18_changes_report_lineage_even_for_equal_revision_forks() {
+    let mut doc = Doc::new();
+    let applied = checked_apply(
+        &mut doc,
+        Command::AddLabel(Label {
+            at: Pt::ZERO,
+            text: "SIG".into(),
+        }),
+    );
+    let undone = checked_undo(&mut doc);
+    let redone = checked_redo(&mut doc);
+    let noop = checked_apply(&mut doc, Command::Batch(vec![]));
+    for change in [&applied, &undone, &redone, &noop] {
+        assert_eq!(change.lineage, doc.lineage());
+    }
+    let mut fork = doc.fork();
+    let fork_noop = checked_apply(&mut fork, Command::Batch(vec![]));
+    assert_eq!(noop.revision, redone.revision);
+    assert_eq!(noop.revision, fork_noop.revision);
+    assert_eq!(fork_noop.lineage, fork.lineage());
+    assert_ne!(noop.lineage, fork_noop.lineage);
+}
+
+#[test]
 fn refused_batch_and_fork_preserve_clean_delta_recorder() {
     let mut doc = Doc::new();
     checked_apply(
@@ -994,7 +1018,9 @@ fn refused_batch_and_fork_preserve_clean_delta_recorder() {
         }]),
     );
 
-    // Failing batch rolls back mid-transaction; recorder must abort cleanly.
+    let before = doc.fork();
+    let pre = DocOracleState::capture(&doc);
+    // CINV12: replacing the original wire and then refusing must preserve its handle.
     let err = doc.apply(Command::Batch(vec![
         Command::AddWires(vec![Wire {
             a: lpt(2, 0),
@@ -1010,6 +1036,9 @@ fn refused_batch_and_fork_preserve_clean_delta_recorder() {
         }]),
     ]));
     assert!(err.is_err());
+    assert_eq!(doc, before);
+    assert_eq!(doc.revision(), before.revision());
+    assert_eq!(DocOracleState::capture(&doc).partition, pre.partition);
 
     // Subsequent edit on original and on fork must produce exact CINV12 deltas.
     let mut forked = doc.fork();
@@ -1027,6 +1056,99 @@ fn refused_batch_and_fork_preserve_clean_delta_recorder() {
             b: lpt(2, 2),
         }]),
     );
+}
+
+fn assert_refused_nested_batch_preserves_net_ids(x: i32, reverse: bool) {
+    let wire_at = |y| Wire {
+        a: lpt(x, y),
+        b: lpt(x + 2, y),
+    };
+    let place = |y| Command::PlacePart {
+        part: make_part(lpt(x, y), Orient::IDENTITY, "P", ""),
+        local_pins: vec![Pt::ZERO],
+        local_bounds: rect(
+            -PIN_LATTICE_NM,
+            -PIN_LATTICE_NM,
+            PIN_LATTICE_NM,
+            PIN_LATTICE_NM,
+        ),
+        def: PlaceDef::Unmodelled,
+        params: Params::new(),
+    };
+    let mut doc = Doc::new();
+    let mut wires = vec![wire_at(0), wire_at(4), wire_at(8), wire_at(12), wire_at(16)];
+    if reverse {
+        wires.reverse();
+    }
+    let added: Vec<_> = wires
+        .into_iter()
+        .flat_map(|wire| checked_apply(&mut doc, Command::AddWires(vec![wire])).added)
+        .collect();
+    checked_apply(
+        &mut doc,
+        Command::Delete {
+            items: added[3..].to_vec(),
+            with_wires: false,
+        },
+    );
+    let part = checked_apply(&mut doc, place(20)).added[0];
+    checked_apply(
+        &mut doc,
+        Command::AddLabel(Label {
+            at: lpt(x, 20),
+            text: "SIG".into(),
+        }),
+    );
+    // Leave two free net slots so the refused batch must restore their allocation order.
+    let temporary = checked_apply(&mut doc, Command::AddWires(vec![wire_at(24), wire_at(28)]));
+    checked_apply(
+        &mut doc,
+        Command::Delete {
+            items: temporary.added,
+            with_wires: false,
+        },
+    );
+    let mut before = doc.fork();
+    let pre = DocOracleState::capture(&doc);
+    let result = doc.apply(Command::Batch(vec![
+        Command::AddWires(vec![wire_at(32)]),
+        Command::Batch(vec![
+            place(36),
+            Command::Delete {
+                items: added[..3].to_vec(),
+                with_wires: false,
+            },
+            Command::Move {
+                items: vec![part],
+                delta: lpt(2, 0),
+                follow: follow_policy(false),
+            },
+            Command::AddWires(vec![Wire {
+                a: Pt::ZERO,
+                b: Pt::ZERO,
+            }]),
+        ]),
+    ]));
+    assert_eq!(result, Err(omnia_doc::CommandError::InvalidWire));
+    assert_eq!(doc, before);
+    assert_eq!(doc.revision(), before.revision());
+    assert_eq!(DocOracleState::capture(&doc).partition, pre.partition);
+
+    let next = Command::AddWires(vec![wire_at(40), wire_at(44), wire_at(48)]);
+    let expected = checked_apply(&mut before, next.clone());
+    let actual = checked_apply(&mut doc, next);
+    assert_eq!(actual.net_delta, expected.net_delta);
+    assert_eq!(
+        DocOracleState::capture(&doc).partition,
+        DocOracleState::capture(&before).partition
+    );
+    checked_undo(&mut doc);
+    checked_redo(&mut doc);
+}
+
+#[test]
+fn cinv12_refused_nested_batch_preserves_net_ids() {
+    assert_refused_nested_batch_preserves_net_ids(0, false);
 }
 
 #[test]
@@ -1320,6 +1442,14 @@ fn proptest_cfg(default_cases: u32) -> ProptestConfig {
 
 proptest! {
     #![proptest_config(proptest_cfg(128))]
+
+    #[test]
+    fn cinv12_refused_nested_batch_preserves_net_ids_across_placements(
+        x in -200..200_i32,
+        reverse in any::<bool>(),
+    ) {
+        assert_refused_nested_batch_preserves_net_ids(x, reverse);
+    }
 
     /// CINV12: after every `apply`, `undo` and `redo` over a T5.1-style random command stream
     /// (including batches, `SetParam`, `UpdatePartDef`, `Transform`, `DragSegment`, `Paste`,
@@ -1650,6 +1780,7 @@ proptest! {
                         GenStep::Undo | GenStep::Redo => unreachable!(),
                     };
 
+                    let before = doc.fork();
                     let pre = DocOracleState::capture(&doc);
                     match doc.apply(cmd) {
                         Ok(change) => {
@@ -1674,11 +1805,9 @@ proptest! {
                             prop_assert_eq!(&pre.parts, &post.parts);
                             prop_assert_eq!(&pre.wires, &post.wires);
                             prop_assert_eq!(&pre.labels, &post.labels);
-                            let pre_sets: BTreeSet<&BTreeSet<NetMember>> =
-                                pre.partition.values().collect();
-                            let post_sets: BTreeSet<&BTreeSet<NetMember>> =
-                                post.partition.values().collect();
-                            prop_assert_eq!(pre_sets, post_sets);
+                            prop_assert_eq!(&doc, &before);
+                            prop_assert_eq!(doc.revision(), before.revision());
+                            prop_assert_eq!(pre.partition, post.partition);
                         }
                     }
                 }

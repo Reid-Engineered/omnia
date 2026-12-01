@@ -6,9 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
-    DefError, Doc, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError, Isometry,
-    ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part, PartDefId,
-    PartId, Pt, Rect, StoreError, Wire, WireId,
+    DefError, Doc, DocLineage, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError,
+    Isometry, ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part,
+    PartDefId, PartId, Pt, Rect, StoreError, Wire, WireId,
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
     prefs::FollowPolicy,
@@ -197,6 +197,8 @@ impl From<GeomError> for CommandError {
 /// "nothing changed"; `dirty: None` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    /// Identity of the document that emitted this change (CD18).
+    pub lineage: DocLineage,
     pub revision: u64,
     /// No region for a validated no-op; callers must not repaint in that case.
     pub dirty: Option<Rect>,
@@ -461,6 +463,7 @@ impl ChangeAcc {
         );
 
         Change {
+            lineage: doc.lineage(),
             revision,
             dirty: self.dirty,
             added: self.added,
@@ -481,7 +484,7 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     let defs_len = doc.part_defs.len();
     doc.connectivity.begin_tx();
     let undo_op = apply_inner(doc, cmd, &mut acc).inspect_err(|_| {
-        doc.connectivity.abort_tx();
+        doc.connectivity.rollback_tx();
         doc.part_defs.truncate(defs_len);
     })?;
     if acc.dirty.is_some() {
@@ -1528,7 +1531,6 @@ fn apply_batch(
         match apply_inner(doc, cmd, acc) {
             Ok(op) => undo_ops.push(op),
             Err(err) => {
-                doc.connectivity.abort_tx();
                 let mut scratch = ChangeAcc::default();
                 for op in undo_ops.into_iter().rev() {
                     undo::apply_undo_op(doc, op, &mut scratch);
@@ -2616,7 +2618,7 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        let cb = b
+        let mut cb = b
             .apply(Command::Transform {
                 items: vec![p_a],
                 delta: del_point(2, 2),
@@ -2625,6 +2627,8 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
+        assert_eq!(cb.lineage, b.lineage());
+        cb.lineage = a.lineage();
         assert_eq!(ca, cb);
         assert!(a.content_eq(&b));
 
@@ -2637,7 +2641,7 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        let cd = c
+        let mut cd = c
             .apply(Command::Transform {
                 items: vec![p_a],
                 delta: Pt::ZERO,
@@ -2646,6 +2650,8 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
+        assert_eq!(cd.lineage, c.lineage());
+        cd.lineage = a.lineage();
         assert_eq!(cc, cd);
         assert!(a.content_eq(&c));
     }

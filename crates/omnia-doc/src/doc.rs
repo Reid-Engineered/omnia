@@ -187,7 +187,7 @@ impl Doc {
     /// Full copy for previews and jobs (A1.1, AD3): every arena slot, reserved ones
     /// included, the point map, the spatial index, the connectivity and the revision. The
     /// history is empty, so the fork cannot undo past its own commands. `fork() == self`
-    /// under `PartialEq`, and the same command applied to both gives the same `Change`.
+    /// under `PartialEq`, and changes emitted by the fork carry its own lineage.
     pub fn fork(&self) -> Doc {
         Doc {
             parts: self.parts.clone(),
@@ -1665,8 +1665,10 @@ mod tests {
         );
 
         // AD3: a commit at the same revision allocates the same ids in both.
-        let on_fork = fork.apply(place(20)).unwrap();
+        let mut on_fork = fork.apply(place(20)).unwrap();
         let on_doc = doc.apply(place(20)).unwrap();
+        assert_eq!(on_fork.lineage, fork.lineage());
+        on_fork.lineage = doc.lineage();
         assert_eq!(on_fork, on_doc);
         assert_eq!(on_fork.added, vec![ItemId::Part(PartId(2))]);
         assert_eq!(fork, doc);
@@ -2045,8 +2047,8 @@ mod tests {
         #![proptest_config(crate::proptest_config(128))]
         /// A1.1 done-when (AD3, INV4, INV10): at every state the T5.1 generator reaches,
         /// undone and redone states included, `fork() == original`, the fork carries the same
-        /// derived state, and applying the same command to both gives equal results (`Change`
-        /// or error), `PartialEq` documents and INV10 on each.
+        /// derived state, and applying the same command to both gives equal results apart
+        /// from the lineage of each successful change, `PartialEq` documents and INV10 on each.
         #[test]
         fn a1_1_fork_equals_original_and_commits_identically(
             steps in prop::collection::vec(gen_step(), 1..80),
@@ -2073,7 +2075,11 @@ mod tests {
                     }
                     step => {
                         let cmd = step_command(&doc, step);
-                        let on_fork = fork.apply(cmd.clone());
+                        let on_fork = fork.apply(cmd.clone()).map(|mut change| {
+                            assert_eq!(change.lineage, fork.lineage());
+                            change.lineage = doc.lineage();
+                            change
+                        });
                         let on_doc = doc.apply(cmd);
                         prop_assert_eq!(&on_fork, &on_doc);
                         prop_assert_eq!(&fork, &doc);

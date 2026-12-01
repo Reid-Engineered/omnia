@@ -180,7 +180,8 @@ AD below was kept as written, except where an amendment names its date.
   lists (`edited_parts`, `modified_wires`, `modified_labels`).
 - `fork` copies every reserved arena slot and the revision via internal copy-on-write storage
   (`Arc`-shared pages, spatial cells, and point-map shards), so a commit at the same revision
-  allocates the same ids and returns the same `Change` (AINV2). Single-owner mutations
+  allocates the same ids and returns equivalent change data with the preview fork's lineage
+  (AINV2, CD18). Single-owner mutations
   (`strong_count == 1`) stay allocation-free on warm paths (INV7); forks live off the paint
   path and are dropped before live commits.
 - The live document is never touched by a preview: preview takes `&Doc` (AINV3).
@@ -784,7 +785,8 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
 - `validate` and `preview` apply the command to a fork (`Doc::fork`) and only read the live
   document. `apply` previews first, so every refusal and the diff are found before the live
   document is touched (AINV4), then commits the same command through `DocHost::apply`; its
-  `Change` equals the preview's (AINV2).
+  `Change` carries the live document's lineage and yields the same response fields as the preview
+  (AINV2, CD18).
 - The diff (9.3) is built from `Change`'s membership and `CINV12` edit lists: `added` and
   `removed` are the change's ids read in the after and before documents, and `modified` are
   the surviving ids in `edited_parts`, `modified_wires` and `modified_labels` whose projected
