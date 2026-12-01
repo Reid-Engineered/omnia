@@ -3779,6 +3779,7 @@ fn cursor_length_bounded_64_ascii_all_views() {
         },
         CursorTarget::Net {
             net_rank: 5_000,
+            alias_pos: 500,
             member_pos: 4_000,
             include_header: false,
         },
@@ -4577,6 +4578,7 @@ fn merge_since_json_rows(
             }
             SinceRowJson::Param {
                 designator,
+                designator_part,
                 name,
                 name_part,
                 from,
@@ -4586,8 +4588,12 @@ fn merge_since_json_rows(
                 ..
             } => {
                 acc.kind = "param".to_owned();
-                if !designator.is_empty() && acc.f0.is_empty() {
-                    acc.f0 = designator.clone();
+                if designator_part.is_some() || (!designator.is_empty() && acc.f0.is_empty()) {
+                    if designator_part.is_some() {
+                        acc.f0.push_str(designator);
+                    } else {
+                        acc.f0 = designator.clone();
+                    }
                 }
                 if name_part.is_some() || (!name.is_empty() && acc.f1.is_empty()) {
                     if name_part.is_some() {
@@ -4617,17 +4623,71 @@ fn merge_since_json_rows(
             }
             SinceRowJson::Rename { from, to, .. } => {
                 acc.kind = "rename".to_owned();
-                if from.name_part.is_some() || (!from.name.is_empty() && acc.f0.is_empty()) {
+                if from.name_part.is_some()
+                    || from.key_part.is_some()
+                    || (!from.name.is_empty() && acc.f0.is_empty())
+                {
                     if from.name_part.is_some() {
                         acc.f0.push_str(&from.name);
-                    } else {
+                    } else if from.key_part.is_none() {
                         acc.f0 = from.name.clone();
                     }
                 }
-                if to.name_part.is_some() || (!to.name.is_empty() && acc.f1.is_empty()) {
+                if to.name_part.is_some()
+                    || to.key_part.is_some()
+                    || (!to.name.is_empty() && acc.f1.is_empty())
+                {
                     if to.name_part.is_some() {
                         acc.f1.push_str(&to.name);
+                    } else if to.key_part.is_none() {
+                        acc.f1 = to.name.clone();
+                    }
+                }
+            }
+            SinceRowJson::Split {
+                from,
+                from_part,
+                to,
+                endpoint_part,
+                ..
+            } => {
+                acc.kind = "split".to_owned();
+                if from_part.is_some() || from.name_part.is_some() || !from.name.is_empty() {
+                    if from_part.is_some() || from.name_part.is_some() {
+                        acc.f0.push_str(&from.name);
+                    } else if acc.f0.is_empty() {
+                        acc.f0 = from.name.clone();
+                    }
+                }
+                for ep in to {
+                    if endpoint_part.is_some() || ep.name_part.is_some() {
+                        acc.f1.push_str(&ep.name);
                     } else {
+                        acc.f1.push_str(&ep.name);
+                        acc.f1.push(';');
+                    }
+                }
+            }
+            SinceRowJson::Merge {
+                from,
+                endpoint_part,
+                to,
+                to_part,
+                ..
+            } => {
+                acc.kind = "merge".to_owned();
+                for ep in from {
+                    if endpoint_part.is_some() || ep.name_part.is_some() {
+                        acc.f0.push_str(&ep.name);
+                    } else {
+                        acc.f0.push_str(&ep.name);
+                        acc.f0.push(';');
+                    }
+                }
+                if to_part.is_some() || to.name_part.is_some() || !to.name.is_empty() {
+                    if to_part.is_some() || to.name_part.is_some() {
+                        acc.f1.push_str(&to.name);
+                    } else if acc.f1.is_empty() {
                         acc.f1 = to.name.clone();
                     }
                 }
@@ -4960,4 +5020,248 @@ fn since_long_historical_designator_label_param_endpoint_multibyte_via_circuit_r
         .find(|(k, f)| k == "rename" && f[1] == "NET_END")
         .unwrap();
     assert_eq!(ep_entry.1[0], ep_long);
+}
+
+/// Blocker regression (`CK10`, `CK15`, `CINV7`): a net with 40 distinct ~205-byte labels
+/// (39 aliases) paginates and fragments losslessly across BOTH `ViewSpec::Net` and `ViewSpec::Focus`
+/// (focused on the net and on a connected part, plus a hub net in `Focus`) in BOTH `lines/1` and
+/// JSON at `Bytes(4096)` and `Bytes(5000)` without silent drops or budget overflows.
+#[test]
+fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(-20, 0),
+        Orient::IDENTITY,
+        "R2",
+        "20k",
+    );
+    let r1_p0 = doc.pins(r1).unwrap()[0];
+    let r2_p0 = doc.pins(r2).unwrap()[1];
+    add_wire(&mut doc, r1_p0, r2_p0);
+
+    // 40 distinct ~205-byte labels on the same net -> primary `L_000_...` + 39 aliases!
+    let pad = "A".repeat(196);
+    let mut all_labels = Vec::with_capacity(40);
+    for i in 0..40usize {
+        let lbl = format!("L_{i:03}_{pad}");
+        assert!(lbl.len() >= 200);
+        add_label(&mut doc, r1_p0, &lbl);
+        all_labels.push(lbl);
+    }
+    let primary_name = &all_labels[0];
+    let expected_aliases = all_labels[1..].to_vec();
+    assert_eq!(expected_aliases.len(), 39);
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let journal = Journal::open(&circuit, &doc);
+
+    // 1. `ViewSpec::Net` in `lines/1` and JSON at `Unlimited`, `Bytes(4096)`, `Bytes(5000)`.
+    let net_spec = ViewSpec::Net {
+        name: primary_name.clone(),
+    };
+    let (unb_nl, unb_nl_pages) = collect_all_lines_pages(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        net_spec.clone(),
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_nl_pages, 1);
+
+    let extract_net_lines = |lines: &[String]| -> (Vec<String>, usize) {
+        let parsed = parse_lines(&lines.join("\n")).expect("net lines/1 must parse");
+        let mut aliases = Vec::new();
+        let mut member_cnt = 0usize;
+        for pl in parsed {
+            match pl {
+                ParsedLine::Alias(ParsedField::Text(s)) => aliases.push(s),
+                ParsedLine::Members(ms) => member_cnt += ms.len(),
+                ParsedLine::Elision {
+                    cursor: Some(c), ..
+                } => {
+                    assert!(
+                        c.len() <= 64
+                            && c.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                        "oversized/invalid cursor: {c}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        (aliases, member_cnt)
+    };
+    assert_eq!(extract_net_lines(&unb_nl), (expected_aliases.clone(), 2));
+
+    for b in [4096usize, 5000usize] {
+        let (paged_nl, nl_pages) = collect_all_lines_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            net_spec.clone(),
+            RenderBudget::Bytes(b),
+        );
+        assert!(nl_pages >= 2, "net lines should paginate aliases at {b}B");
+        assert_eq!(extract_net_lines(&paged_nl), (expected_aliases.clone(), 2));
+    }
+
+    let (unb_nj, unb_nj_pages) = collect_all_json_pages(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        net_spec.clone(),
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_nj_pages, 1);
+    let extract_net_json = |rows: &[ViewRowJson]| -> (Vec<String>, usize) {
+        let mut aliases = Vec::new();
+        let mut mems = 0usize;
+        for r in rows {
+            if let ViewRowJson::Net(nr) = r {
+                aliases.extend(nr.aliases.clone());
+                mems += nr.members.len();
+            }
+        }
+        (aliases, mems)
+    };
+    assert_eq!(extract_net_json(&unb_nj), (expected_aliases.clone(), 2));
+
+    for b in [4096usize, 5000usize] {
+        let (paged_nj, nj_pages) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            net_spec.clone(),
+            RenderBudget::Bytes(b),
+        );
+        assert!(nj_pages >= 2, "net JSON should paginate aliases at {b}B");
+        assert_eq!(extract_net_json(&paged_nj), (expected_aliases.clone(), 2));
+    }
+
+    // 2. `ViewSpec::Focus` focused BOTH on the net AND on connected part `R1`, across JSON & lines.
+    for focus_at in [primary_name.as_str(), "R1"] {
+        let focus_spec = ViewSpec::Focus {
+            at: focus_at.to_owned(),
+            depth: Some(1),
+        };
+        let (unb_fj, unb_fj_pages) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            focus_spec.clone(),
+            RenderBudget::Unlimited,
+        );
+        assert_eq!(unb_fj_pages, 1);
+
+        let extract_focus_json = |rows: &[ViewRowJson]| -> (Vec<String>, usize) {
+            let mut aliases = Vec::new();
+            let mut mems = 0usize;
+            for r in rows {
+                if let ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
+                    name,
+                    aliases: a,
+                    members: m,
+                    ..
+                }) = r
+                    && name == primary_name
+                {
+                    aliases.extend(a.clone());
+                    mems += m.len();
+                }
+            }
+            (aliases, mems)
+        };
+        assert_eq!(extract_focus_json(&unb_fj), (expected_aliases.clone(), 2));
+
+        for b in [4096usize, 5000usize] {
+            let (paged_fj, fj_pages) = collect_all_json_pages(
+                &circuit,
+                &doc,
+                &symbols,
+                &journal,
+                focus_spec.clone(),
+                RenderBudget::Bytes(b),
+            );
+            assert!(
+                fj_pages >= 2,
+                "focus({focus_at}) JSON must paginate aliases at {b}B"
+            );
+            assert_eq!(extract_focus_json(&paged_fj), (expected_aliases.clone(), 2));
+
+            let (paged_fl, _) = collect_all_lines_pages(
+                &circuit,
+                &doc,
+                &symbols,
+                &journal,
+                focus_spec.clone(),
+                RenderBudget::Bytes(b),
+            );
+            let _ = parse_lines(&paged_fl.join("\n")).expect("focus lines/1 must parse");
+        }
+    }
+
+    // 3. Also verify a 35-pin hub net (`all_members == []`, `aliases == 39`) fragments cleanly in
+    //    `Focus` JSON (covering the `total_m == 0 && aliases > 0` hub case).
+    for i in 0..34usize {
+        let rp = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(0, (i as i32 + 1) * 8),
+            Orient::IDENTITY,
+            &format!("RH{i}"),
+            "1k",
+        );
+        let rp_p0 = doc.pins(rp).unwrap()[0];
+        add_wire(&mut doc, r1_p0, rp_p0);
+    }
+    let hub_circuit = Circuit::build(&doc, &symbols);
+    let hub_journal = Journal::open(&hub_circuit, &doc);
+    let (hub_fj, hub_pages) = collect_all_json_pages(
+        &hub_circuit,
+        &doc,
+        &symbols,
+        &hub_journal,
+        ViewSpec::Focus {
+            at: primary_name.clone(),
+            depth: Some(1),
+        },
+        RenderBudget::Bytes(4096),
+    );
+    assert!(hub_pages >= 2);
+    let mut hub_aliases = Vec::new();
+    for r in hub_fj {
+        if let ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
+            hub,
+            aliases,
+            members,
+            members_truncated,
+            ..
+        }) = r
+        {
+            assert!(hub);
+            assert!(members.is_empty());
+            assert!(members_truncated);
+            hub_aliases.extend(aliases);
+        }
+    }
+    assert_eq!(hub_aliases, expected_aliases);
 }

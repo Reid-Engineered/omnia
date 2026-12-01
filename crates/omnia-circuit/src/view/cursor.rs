@@ -118,6 +118,7 @@ pub enum CursorTarget {
     },
     Net {
         net_rank: u32,
+        alias_pos: u32,
         member_pos: u32,
         include_header: bool,
     },
@@ -333,11 +334,13 @@ fn encode_target(target: &CursorTarget, out: &mut Vec<u8>) {
         }
         CursorTarget::Net {
             net_rank,
+            alias_pos,
             member_pos,
             include_header,
         } => {
             out.push(1);
             write_var_u32(*net_rank, out);
+            write_var_u32(*alias_pos, out);
             write_var_u32(*member_pos, out);
             out.push(u8::from(*include_header));
         }
@@ -469,6 +472,7 @@ fn decode_target(buf: &[u8], pos: &mut usize) -> Result<CursorTarget, ViewError>
         }
         1 => {
             let net_rank = read_var_u32(buf, pos)?;
+            let alias_pos = read_var_u32(buf, pos)?;
             let member_pos = read_var_u32(buf, pos)?;
             let include_header = match read_u8(buf, pos)? {
                 0 => false,
@@ -481,6 +485,7 @@ fn decode_target(buf: &[u8], pos: &mut usize) -> Result<CursorTarget, ViewError>
             };
             Ok(CursorTarget::Net {
                 net_rank,
+                alias_pos,
                 member_pos,
                 include_header,
             })
