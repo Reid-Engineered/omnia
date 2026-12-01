@@ -9,13 +9,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     graph::{Circuit, NetRow, PartRow},
-    keys::{CircuitKey, cmp_natural},
+    keys::{CircuitKey, WireSortKey, cmp_natural},
 };
 
 use super::{
-    Entity, Resolution, ViewError,
+    Entity, Resolution, ViewError, cd18_net_ranks,
     handle::EntityKinds,
-    outline::{PartRowJson, part_position, part_symbol_name},
+    outline::{PartRowJson, cmp_part_outline_order, part_position},
 };
 
 /// A node in the bipartite part / non-hub-net graph.
@@ -149,6 +149,14 @@ pub(crate) fn shortest_non_hub_path(
         return (false, 0, Vec::new());
     }
 
+    let net_ranks = cd18_net_ranks(circuit);
+    let mut part_ranks = vec![u32::MAX; circuit.part_ids.len()];
+    let mut parts_sorted: Vec<PartRow> = circuit.part_rows().collect();
+    parts_sorted.sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+    for (rank, pr) in parts_sorted.into_iter().enumerate() {
+        part_ranks[pr.index()] = rank as u32;
+    }
+
     let mut states = vec![
         NodeState {
             dist: u32::MAX,
@@ -198,6 +206,10 @@ pub(crate) fn shortest_non_hub_path(
         }
         neighbors.sort_unstable();
         neighbors.dedup();
+        neighbors.sort_unstable_by_key(|&node| match node {
+            GraphNode::Part(pr) => (0u8, part_ranks[pr.index()]),
+            GraphNode::Net(nr) => (1u8, net_ranks[nr.index()]),
+        });
 
         for v_node in neighbors {
             let v_idx = to_idx(v_node);
@@ -213,7 +225,7 @@ pub(crate) fn shortest_non_hub_path(
                         None => v_idx,
                         Some(prev_t) => {
                             if cmp_paths_equal_len(
-                                circuit, doc, symbols, &states, from_idx, v_idx, prev_t,
+                                circuit, doc, &net_ranks, &states, from_idx, v_idx, prev_t,
                             ) == Ordering::Less
                             {
                                 v_idx
@@ -227,15 +239,17 @@ pub(crate) fn shortest_non_hub_path(
                 }
             } else if next_dist == cur_v_dist
                 && let Some(old_parent) = states[v_idx].parent
-                && cmp_paths_equal_len(circuit, doc, symbols, &states, from_idx, u_idx, old_parent)
-                    == Ordering::Less
+                && cmp_paths_equal_len(
+                    circuit, doc, &net_ranks, &states, from_idx, u_idx, old_parent,
+                ) == Ordering::Less
             {
                 states[v_idx].parent = Some(u_idx);
                 if target_nodes.contains(&v_node)
                     && let Some(prev_t) = best_target_idx
                     && prev_t != v_idx
-                    && cmp_paths_equal_len(circuit, doc, symbols, &states, from_idx, v_idx, prev_t)
-                        == Ordering::Less
+                    && cmp_paths_equal_len(
+                        circuit, doc, &net_ranks, &states, from_idx, v_idx, prev_t,
+                    ) == Ordering::Less
                 {
                     best_target_idx = Some(v_idx);
                 }
@@ -258,10 +272,12 @@ pub(crate) fn shortest_non_hub_path(
     (true, hops, path)
 }
 
+/// Section 9.1 `path` tie-breaker: compare equal-length paths lexicographically by the whole
+/// sequence of designators and net names first, then positions `(x, y)`, then entity ids (`CINV3`).
 fn cmp_paths_equal_len(
     circuit: &Circuit,
     doc: &Doc,
-    symbols: &SymbolLibrary,
+    net_ranks: &[u32],
     states: &[NodeState],
     from_idx: impl Fn(usize) -> GraphNode,
     a_end: usize,
@@ -273,76 +289,127 @@ fn cmp_paths_equal_len(
     let mut pa = Vec::new();
     let mut cur = Some(a_end);
     while let Some(idx) = cur {
-        pa.push(idx);
+        pa.push(from_idx(idx));
         cur = states[idx].parent;
     }
     let mut pb = Vec::new();
     let mut cur = Some(b_end);
     while let Some(idx) = cur {
-        pb.push(idx);
+        pb.push(from_idx(idx));
         cur = states[idx].parent;
     }
     pa.reverse();
     pb.reverse();
 
-    for (&ia, &ib) in pa.iter().zip(pb.iter()) {
-        if ia == ib {
+    // Pass 1: entire sequence of designators and net names.
+    for (&na, &nb) in pa.iter().zip(pb.iter()) {
+        if na == nb {
             continue;
         }
-        let ord = cmp_graph_node(circuit, doc, symbols, from_idx(ia), from_idx(ib));
+        let ord = cmp_node_name(circuit, na, nb);
         if ord != Ordering::Equal {
             return ord;
         }
     }
+
+    // Pass 2: entire sequence of positions `(x, y)`.
+    for (&na, &nb) in pa.iter().zip(pb.iter()) {
+        if na == nb {
+            continue;
+        }
+        let ord = node_position(circuit, doc, na).cmp(&node_position(circuit, doc, nb));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+
+    // Pass 3: entire sequence of canonical entity ids (no raw NetRow slot indices).
+    for (&na, &nb) in pa.iter().zip(pb.iter()) {
+        if na == nb {
+            continue;
+        }
+        let ord = node_canonical_id(circuit, net_ranks, na)
+            .cmp(&node_canonical_id(circuit, net_ranks, nb));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+
     Ordering::Equal
 }
 
-fn cmp_graph_node(
-    circuit: &Circuit,
-    doc: &Doc,
-    symbols: &SymbolLibrary,
-    a: GraphNode,
-    b: GraphNode,
-) -> Ordering {
+fn cmp_node_name(circuit: &Circuit, a: GraphNode, b: GraphNode) -> Ordering {
     match (a, b) {
         (GraphNode::Part(_), GraphNode::Net(_)) => Ordering::Less,
         (GraphNode::Net(_), GraphNode::Part(_)) => Ordering::Greater,
         (GraphNode::Part(pa), GraphNode::Part(pb)) => {
             cmp_natural(circuit.part_designator(pa), circuit.part_designator(pb))
-                .then_with(|| {
-                    circuit
-                        .part_value(pa)
-                        .as_bytes()
-                        .cmp(circuit.part_value(pb).as_bytes())
-                })
-                .then_with(|| {
-                    part_symbol_name(circuit, symbols, pa)
-                        .as_bytes()
-                        .cmp(part_symbol_name(circuit, symbols, pb).as_bytes())
-                })
-                .then_with(|| {
-                    let pos_a = part_position(circuit, doc, pa);
-                    let pos_b = part_position(circuit, doc, pb);
-                    (pos_a.x, pos_a.y).cmp(&(pos_b.x, pos_b.y))
-                })
-                .then_with(|| circuit.part_id(pa).0.cmp(&circuit.part_id(pb).0))
         }
-        (GraphNode::Net(na), GraphNode::Net(nb)) => cmp_net_for_path(circuit, na, nb),
+        (GraphNode::Net(na), GraphNode::Net(nb)) => {
+            let key_fields = |nr: NetRow| -> (u8, &str) {
+                match circuit.net_key(nr) {
+                    CircuitKey::Wire(_) => (1, ""),
+                    CircuitKey::Label(_) | CircuitKey::Pin { .. } => {
+                        (0, circuit.net_display_name(nr))
+                    }
+                }
+            };
+            let (ra, sa) = key_fields(na);
+            let (rb, sb) = key_fields(nb);
+            ra.cmp(&rb).then_with(|| cmp_natural(sa, sb))
+        }
     }
 }
 
-fn cmp_net_for_path(circuit: &Circuit, a: NetRow, b: NetRow) -> Ordering {
-    // Compare net names (using N(wire:0) rank for bare wire islands so ids only break real ties),
-    // then CD18 NetRow order (which already compares geometry before ids).
-    let name_rank = |nr: NetRow| -> (u8, &str) {
-        match circuit.net_key(nr) {
-            CircuitKey::Wire(_) => (1, ""),
-            CircuitKey::Label(_) | CircuitKey::Pin { .. } => (0, circuit.net_display_name(nr)),
+fn node_position(circuit: &Circuit, doc: &Doc, node: GraphNode) -> (i32, i32) {
+    match node {
+        GraphNode::Part(pr) => {
+            let pt = part_position(circuit, doc, pr);
+            (pt.x, pt.y)
         }
-    };
-    let (ra, sa) = name_rank(a);
-    let (rb, sb) = name_rank(b);
-    ra.cmp(&rb)
-        .then_with(|| cmp_natural(sa, sb))
-        .then_with(|| a.cmp(&b))
+        GraphNode::Net(nr) => net_anchor_position(circuit, doc, nr),
+    }
+}
+
+fn net_anchor_position(circuit: &Circuit, doc: &Doc, nr: NetRow) -> (i32, i32) {
+    if let Some(&pin_row) = circuit.net_pin_rows(nr).first() {
+        let pt = circuit.pin_position(pin_row);
+        return (pt.x, pt.y);
+    }
+    if let Some(best_lbl) = circuit
+        .net_labels(nr)
+        .iter()
+        .filter_map(|&lid| doc.label(lid).map(|l| (l.at.x, l.at.y)))
+        .min()
+    {
+        return best_lbl;
+    }
+    if let CircuitKey::Wire(wid) = circuit.net_key(nr)
+        && let Some(w) = doc.wire(*wid)
+    {
+        return WireSortKey::from_wire(*wid, *w).lower;
+    }
+    (0, 0)
+}
+
+fn node_canonical_id(circuit: &Circuit, net_ranks: &[u32], node: GraphNode) -> (u8, u32, u32, u32) {
+    match node {
+        GraphNode::Part(pr) => (0, circuit.part_id(pr).0, 0, 0),
+        GraphNode::Net(nr) => {
+            let rank = net_ranks[nr.index()];
+            match circuit.net_key(nr) {
+                CircuitKey::Pin { part, pin } => (1, part.0, *pin, rank),
+                CircuitKey::Label(_) => {
+                    let min_lbl = circuit
+                        .net_labels(nr)
+                        .iter()
+                        .map(|l| l.0)
+                        .min()
+                        .unwrap_or(u32::MAX);
+                    (2, min_lbl, 0, rank)
+                }
+                CircuitKey::Wire(wid) => (3, wid.0, 0, rank),
+            }
+        }
+    }
 }

@@ -9,19 +9,23 @@ use std::hash::{Hash, Hasher};
 use omnia_doc::{DocLineage, LabelId, PartId, WireId};
 use rustc_hash::FxHasher;
 
-use crate::graph::{Circuit, NetRow};
+use crate::graph::Circuit;
 
-use super::{Entity, ViewError};
+use super::{Entity, ViewError, net_by_cd18_rank, net_cd18_rank};
 
 const CURSOR_PREFIX: &str = "c1_";
 const CURSOR_VERSION: u8 = 1;
 
-/// Compact entity reference stored inside a cursor (`CINV3` id-mappable).
+/// Compact entity reference stored inside a cursor (`CINV2`/`CINV3` slot-order and id-mappable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorEntity {
     Part(PartId),
-    Pin { part: PartId, pin: u32 },
-    Net(NetRow),
+    Pin {
+        part: PartId,
+        pin: u32,
+    },
+    /// Canonical `CD18` rank inside `circuit.net_rows()` (never raw `NetRow` slot index).
+    NetRank(u32),
     Wire(WireId),
     Label(LabelId),
 }
@@ -34,7 +38,7 @@ impl CursorEntity {
                 part: circuit.pin_part_id(r),
                 pin: circuit.pin_index(r),
             },
-            Entity::Net(r) => Self::Net(r),
+            Entity::Net(r) => Self::NetRank(net_cd18_rank(circuit, r)),
             Entity::Wire(id) => Self::Wire(id),
             Entity::Label(id) => Self::Label(id),
         }
@@ -44,7 +48,7 @@ impl CursorEntity {
         match self {
             Self::Part(id) => circuit.part_row(id).map(Entity::Part),
             Self::Pin { part, pin } => circuit.pin_row(part, pin).map(Entity::Pin),
-            Self::Net(row) => (row.index() < circuit.net_count()).then_some(Entity::Net(row)),
+            Self::NetRank(rank) => net_by_cd18_rank(circuit, rank).map(Entity::Net),
             Self::Wire(id) => Some(Entity::Wire(id)),
             Self::Label(id) => Some(Entity::Label(id)),
         }
@@ -113,7 +117,7 @@ pub enum CursorTarget {
         pin_pos: u32,
     },
     Net {
-        net_row: NetRow,
+        net_rank: u32,
         member_pos: u32,
         include_header: bool,
     },
@@ -132,16 +136,18 @@ pub enum CursorTarget {
         tier: Option<u8>,
         handle: Option<CursorEntity>,
         finding_pos: u32,
+        sub_pos: u32,
     },
     Path {
         from: CursorEntity,
         to: CursorEntity,
         step_pos: u32,
+        sub_pos: u32,
     },
     CheckPinOnNet {
         part: PartId,
         pin: u32,
-        net_row: NetRow,
+        net_rank: u32,
         step_pos: u32,
     },
     CheckShareNet {
@@ -185,10 +191,10 @@ impl CursorPayload {
 
     /// Encodes this payload into an opaque `c1_<base64url>` cursor string.
     pub fn encode(&self) -> String {
-        let mut raw = Vec::with_capacity(48);
+        let mut raw = Vec::with_capacity(44);
         raw.push(CURSOR_VERSION);
         raw.extend_from_slice(&self.lineage_tag.to_le_bytes());
-        raw.extend_from_slice(&self.revision.to_le_bytes());
+        write_var_u64(self.revision, &mut raw);
         encode_target(&self.target, &mut raw);
 
         // 4-byte integrity tag so malformed or truncated cursor strings fail cleanly.
@@ -213,7 +219,7 @@ impl CursorPayload {
         let raw = decode_base64url(encoded).ok_or(ViewError::InvalidCursor {
             reason: "invalid base64url cursor payload",
         })?;
-        if raw.len() < 1 + 8 + 8 + 1 + 4 {
+        if raw.len() < 1 + 8 + 1 + 1 + 4 {
             return Err(ViewError::InvalidCursor {
                 reason: "cursor payload too short",
             });
@@ -234,7 +240,7 @@ impl CursorPayload {
         }
         let mut pos = 1usize;
         let lineage_tag = read_u64(body, &mut pos)?;
-        let revision = read_u64(body, &mut pos)?;
+        let revision = read_var_u64(body, &mut pos)?;
         let target = decode_target(body, &mut pos)?;
         if pos != body.len() {
             return Err(ViewError::InvalidCursor {
@@ -275,9 +281,9 @@ fn encode_entity(e: CursorEntity, out: &mut Vec<u8>) {
             write_var_u32(part.0, out);
             write_var_u32(pin, out);
         }
-        CursorEntity::Net(row) => {
+        CursorEntity::NetRank(rank) => {
             out.push(2);
-            write_var_u32(row.raw(), out);
+            write_var_u32(rank, out);
         }
         CursorEntity::Wire(id) => {
             out.push(3);
@@ -298,7 +304,7 @@ fn decode_entity(buf: &[u8], pos: &mut usize) -> Result<CursorEntity, ViewError>
             part: PartId(read_var_u32(buf, pos)?),
             pin: read_var_u32(buf, pos)?,
         }),
-        2 => Ok(CursorEntity::Net(NetRow(read_var_u32(buf, pos)?))),
+        2 => Ok(CursorEntity::NetRank(read_var_u32(buf, pos)?)),
         3 => Ok(CursorEntity::Wire(WireId(read_var_u32(buf, pos)?))),
         4 => Ok(CursorEntity::Label(LabelId(read_var_u32(buf, pos)?))),
         _ => Err(ViewError::InvalidCursor {
@@ -326,12 +332,12 @@ fn encode_target(target: &CursorTarget, out: &mut Vec<u8>) {
             write_var_u32(*pin_pos, out);
         }
         CursorTarget::Net {
-            net_row,
+            net_rank,
             member_pos,
             include_header,
         } => {
             out.push(1);
-            write_var_u32(net_row.raw(), out);
+            write_var_u32(*net_rank, out);
             write_var_u32(*member_pos, out);
             out.push(u8::from(*include_header));
         }
@@ -361,6 +367,7 @@ fn encode_target(target: &CursorTarget, out: &mut Vec<u8>) {
             tier,
             handle,
             finding_pos,
+            sub_pos,
         } => {
             out.push(4);
             match tier {
@@ -378,23 +385,30 @@ fn encode_target(target: &CursorTarget, out: &mut Vec<u8>) {
                 None => out.push(0),
             }
             write_var_u32(*finding_pos, out);
+            write_var_u32(*sub_pos, out);
         }
-        CursorTarget::Path { from, to, step_pos } => {
+        CursorTarget::Path {
+            from,
+            to,
+            step_pos,
+            sub_pos,
+        } => {
             out.push(5);
             encode_entity(*from, out);
             encode_entity(*to, out);
             write_var_u32(*step_pos, out);
+            write_var_u32(*sub_pos, out);
         }
         CursorTarget::CheckPinOnNet {
             part,
             pin,
-            net_row,
+            net_rank,
             step_pos,
         } => {
             out.push(6);
             write_var_u32(part.0, out);
             write_var_u32(*pin, out);
-            write_var_u32(net_row.raw(), out);
+            write_var_u32(*net_rank, out);
             write_var_u32(*step_pos, out);
         }
         CursorTarget::CheckShareNet { a, b, step_pos } => {
@@ -454,7 +468,7 @@ fn decode_target(buf: &[u8], pos: &mut usize) -> Result<CursorTarget, ViewError>
             })
         }
         1 => {
-            let net_row = NetRow(read_var_u32(buf, pos)?);
+            let net_rank = read_var_u32(buf, pos)?;
             let member_pos = read_var_u32(buf, pos)?;
             let include_header = match read_u8(buf, pos)? {
                 0 => false,
@@ -466,7 +480,7 @@ fn decode_target(buf: &[u8], pos: &mut usize) -> Result<CursorTarget, ViewError>
                 }
             };
             Ok(CursorTarget::Net {
-                net_row,
+                net_rank,
                 member_pos,
                 include_header,
             })
@@ -513,27 +527,35 @@ fn decode_target(buf: &[u8], pos: &mut usize) -> Result<CursorTarget, ViewError>
                 }
             };
             let finding_pos = read_var_u32(buf, pos)?;
+            let sub_pos = read_var_u32(buf, pos)?;
             Ok(CursorTarget::Findings {
                 tier,
                 handle,
                 finding_pos,
+                sub_pos,
             })
         }
         5 => {
             let from = decode_entity(buf, pos)?;
             let to = decode_entity(buf, pos)?;
             let step_pos = read_var_u32(buf, pos)?;
-            Ok(CursorTarget::Path { from, to, step_pos })
+            let sub_pos = read_var_u32(buf, pos)?;
+            Ok(CursorTarget::Path {
+                from,
+                to,
+                step_pos,
+                sub_pos,
+            })
         }
         6 => {
             let part = PartId(read_var_u32(buf, pos)?);
             let pin = read_var_u32(buf, pos)?;
-            let net_row = NetRow(read_var_u32(buf, pos)?);
+            let net_rank = read_var_u32(buf, pos)?;
             let step_pos = read_var_u32(buf, pos)?;
             Ok(CursorTarget::CheckPinOnNet {
                 part,
                 pin,
-                net_row,
+                net_rank,
                 step_pos,
             })
         }

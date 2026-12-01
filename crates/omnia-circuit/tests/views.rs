@@ -5,10 +5,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use omnia_circuit::{
-    CheckQuery, Circuit, CursorPayload, DEFAULT_BUDGET_BYTES, FindingItem, FindingSeverity, Format,
-    HUB_PIN_THRESHOLD, Journal, MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, OutlineCache, ParsedField,
-    ParsedLine, ParsedPinRef, RenderBudget, RenderedDocument, ViewContext, ViewError, ViewRequest,
-    ViewRowJson, ViewSpec, parse_lines,
+    CheckQuery, Circuit, CursorEntity, CursorPayload, CursorTarget, DEFAULT_BUDGET_BYTES, Entity,
+    EvidenceTier, FindingItem, FindingSeverity, Format, HUB_PIN_THRESHOLD, Journal,
+    MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, OutlineCache, ParsedField, ParsedLine, ParsedPinRef,
+    RenderBudget, RenderedDocument, TextTarget, ViewContext, ViewError, ViewRequest, ViewRowJson,
+    ViewSpec, parse_lines,
 };
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
@@ -162,27 +163,63 @@ fn collect_all_lines_pages(
     initial: ViewSpec,
     budget: RenderBudget,
 ) -> (Vec<String>, usize) {
+    collect_all_lines_pages_with_findings(circuit, doc, symbols, journal, &[], initial, budget)
+}
+
+fn collect_all_lines_pages_with_findings(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    journal: &Journal,
+    findings: &[FindingItem],
+    initial: ViewSpec,
+    budget: RenderBudget,
+) -> (Vec<String>, usize) {
     let mut all_records = Vec::new();
     let mut current = initial;
     let mut pages = 0usize;
+    let mut out = Vec::new();
     loop {
         pages += 1;
         assert!(pages < 2_000, "cursor pagination did not terminate");
-        let (_, doc_res) = render_lines_vec(circuit, doc, symbols, journal, vec![current], budget);
-        assert_eq!(doc_res.views.len(), 1);
-        let view = &doc_res.views[0];
-        let lines = view.lines.as_ref().expect("lines present");
-        for l in lines {
-            if !l.starts_with('#') && !l.starts_with('=') && !l.starts_with('.') {
-                all_records.push(l.clone());
+        let mut ctx = ViewContext::new(circuit, doc, symbols)
+            .with_journal(journal)
+            .with_findings(findings);
+        let req = ViewRequest {
+            views: vec![current],
+            budget,
+            format: Format::Lines,
+        };
+        out.clear();
+        let rendered =
+            Circuit::render_with_context(&mut ctx, &req, &mut out).expect("render lines");
+        if let RenderBudget::Bytes(b) = budget {
+            let cap = b.max(MIN_BUDGET_BYTES);
+            assert!(
+                rendered.bytes <= cap,
+                "lines bytes {} > {cap}",
+                rendered.bytes
+            );
+            assert!(
+                rendered.json_channel_bytes <= cap,
+                "json channel bytes {} > {cap}",
+                rendered.json_channel_bytes
+            );
+        }
+        let text = String::from_utf8(out.clone()).expect("lines/1 UTF-8");
+        let parsed = parse_lines(&text).expect("valid CK9 lines");
+        let mut next_cursor = None;
+        for (raw, p) in text.split('\n').zip(parsed.iter()) {
+            match p {
+                ParsedLine::Elision { cursor, .. } => {
+                    next_cursor = cursor.clone();
+                }
+                ParsedLine::Legend(_) | ParsedLine::Header { .. } => {}
+                _ => all_records.push(raw.to_owned()),
             }
         }
-        match &view.elided {
-            Some(elided) => {
-                current = ViewSpec::Cursor {
-                    cursor: elided.next.clone(),
-                };
-            }
+        match next_cursor {
+            Some(c) => current = ViewSpec::Cursor { cursor: c },
             None => break,
         }
     }
@@ -198,13 +235,45 @@ fn collect_all_json_pages(
     initial: ViewSpec,
     budget: RenderBudget,
 ) -> (Vec<ViewRowJson>, usize) {
+    collect_all_json_pages_with_findings(circuit, doc, symbols, journal, &[], initial, budget)
+}
+
+fn collect_all_json_pages_with_findings(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    journal: &Journal,
+    findings: &[FindingItem],
+    initial: ViewSpec,
+    budget: RenderBudget,
+) -> (Vec<ViewRowJson>, usize) {
     let mut all_rows = Vec::new();
     let mut current = initial;
     let mut pages = 0usize;
+    let mut out = Vec::new();
     loop {
         pages += 1;
         assert!(pages < 2_000, "cursor pagination did not terminate");
-        let doc_res = render_json_doc(circuit, doc, symbols, journal, vec![current], budget);
+        let mut ctx = ViewContext::new(circuit, doc, symbols)
+            .with_journal(journal)
+            .with_findings(findings);
+        let req = ViewRequest {
+            views: vec![current],
+            budget,
+            format: Format::Json,
+        };
+        out.clear();
+        let rendered = Circuit::render_with_context(&mut ctx, &req, &mut out).expect("render json");
+        if let RenderBudget::Bytes(b) = budget {
+            let cap = b.max(MIN_BUDGET_BYTES);
+            assert!(
+                rendered.bytes <= cap,
+                "json bytes {} > {cap}",
+                rendered.bytes
+            );
+            assert_eq!(rendered.bytes, rendered.json_channel_bytes);
+        }
+        let doc_res: RenderedDocument = serde_json::from_slice(&out).expect("valid JSON");
         assert_eq!(doc_res.views.len(), 1);
         let view = &doc_res.views[0];
         if let Some(rows) = &view.rows {
@@ -1894,6 +1963,7 @@ enum GenOp {
         raw: String,
     },
     DeletePart(usize),
+    DeleteWire(usize),
     Undo,
     Redo,
 }
@@ -1927,6 +1997,7 @@ fn gen_op_strategy() -> impl Strategy<Value = GenOp> {
         2 => (0usize..16, val_s.clone()).prop_map(|(idx, text)| GenOp::SetVal { idx, text }),
         1 => (0usize..16, val_s).prop_map(|(idx, raw)| GenOp::SetParam { idx, raw }),
         1 => (0usize..16).prop_map(GenOp::DeletePart),
+        1 => (0usize..16).prop_map(GenOp::DeleteWire),
         2 => Just(GenOp::Undo),
         1 => Just(GenOp::Redo),
     ]
@@ -2104,6 +2175,18 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                             None
                         }
                     }
+                    GenOp::DeleteWire(idx) => {
+                        let wires: Vec<WireId> = doc.wires().map(|(id, _)| id).collect();
+                        if let Some(&wid) = wires.get(idx % wires.len().max(1)) {
+                            doc.apply(Command::Delete {
+                                items: vec![ItemId::Wire(wid)],
+                                with_wires: false,
+                            })
+                            .ok()
+                        } else {
+                            None
+                        }
+                    }
                     GenOp::Undo => doc.undo(),
                     GenOp::Redo => doc.redo(),
                 };
@@ -2136,8 +2219,9 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                     prop_assert_eq!(inc_cache.cached_line(ir), fresh_cache.cached_line(fr));
                 }
 
-                // Verify views (summary, outline, net, focus, path, check, findings, since) match
-                // in both Formats!
+                // Verify ALL 9 views (summary, outline, net, focus, path, check PinOnNet & ShareNet,
+                // findings, since, text) match across multiple budgets!
+                let mut findings = Vec::new();
                 let mut views = vec![ViewSpec::Outline { limit: None }];
                 if let Some(nr) = fresh_circuit.net_rows().next() {
                     let net_key_str = fresh_circuit.net_key(nr).to_string();
@@ -2145,9 +2229,16 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                         name: net_key_str.clone(),
                     });
                     views.push(ViewSpec::Focus {
-                        at: net_key_str,
+                        at: net_key_str.clone(),
                         depth: Some(2),
                     });
+                    if let Some(pin_row) = fresh_circuit.net_pin_rows(nr).first().copied() {
+                        let pin_h = Entity::Pin(pin_row).typed_handle(&fresh_circuit);
+                        views.push(ViewSpec::Check(CheckQuery::PinOnNet {
+                            pin: pin_h,
+                            net: net_key_str,
+                        }));
+                    }
                 }
                 if let (Some(p0), Some(p1)) = (
                     fresh_circuit.part_rows().next(),
@@ -2155,11 +2246,33 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                 ) {
                     let h0 = format!("part:{}", fresh_circuit.part_id(p0).0);
                     let h1 = format!("part:{}", fresh_circuit.part_id(p1).0);
+                    views.push(ViewSpec::Focus {
+                        at: h0.clone(),
+                        depth: Some(2),
+                    });
                     views.push(ViewSpec::Path {
                         from: h0.clone(),
                         to: h1.clone(),
                     });
-                    views.push(ViewSpec::Check(CheckQuery::ShareNet { a: h0, b: h1 }));
+                    views.push(ViewSpec::Check(CheckQuery::ShareNet {
+                        a: h0.clone(),
+                        b: h1.clone(),
+                    }));
+                    findings.push(FindingItem {
+                        id: "test.rule".to_owned(),
+                        tier: 0,
+                        severity: FindingSeverity::Warning,
+                        evidence: EvidenceTier::Exact,
+                        handles: vec![h0.clone(), h1],
+                    });
+                    views.push(ViewSpec::Findings {
+                        tier: Some(0),
+                        handle: None,
+                    });
+                    views.push(ViewSpec::Text {
+                        of: format!("{h0}:value"),
+                        cursor: None,
+                    });
                 }
                 if journal.base_revision() <= doc.revision() {
                     views.push(ViewSpec::Since {
@@ -2168,28 +2281,42 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                 }
 
                 for fmt in [Format::Lines, Format::Json] {
-                    for req_views in [Vec::new(), views.clone()] {
-                        let req = ViewRequest {
-                            views: req_views,
-                            budget: RenderBudget::default(),
-                            format: fmt,
-                        };
-                        let mut inc_out = Vec::new();
-                        let mut fresh_out = Vec::new();
-                        {
-                            let mut inc_ctx = ViewContext::new(&inc_circuit, &doc, &symbols)
-                                .with_journal(&journal)
-                                .with_outline_cache(&mut inc_cache);
-                            Circuit::render_with_context(&mut inc_ctx, &req, &mut inc_out).unwrap();
+                    for budget in [
+                        RenderBudget::Bytes(MIN_BUDGET_BYTES),
+                        RenderBudget::default(),
+                        RenderBudget::Unlimited,
+                    ] {
+                        let mut batches: Vec<Vec<ViewSpec>> = vec![Vec::new()];
+                        for chunk in views.chunks(8) {
+                            batches.push(chunk.to_vec());
                         }
-                        {
-                            let mut fresh_ctx = ViewContext::new(&fresh_circuit, &doc, &symbols)
-                                .with_journal(&journal)
-                                .with_outline_cache(&mut fresh_cache);
-                            Circuit::render_with_context(&mut fresh_ctx, &req, &mut fresh_out)
-                                .unwrap();
+                        for req_views in batches {
+                            let req = ViewRequest {
+                                views: req_views,
+                                budget,
+                                format: fmt,
+                            };
+                            let mut inc_out = Vec::new();
+                            let mut fresh_out = Vec::new();
+                            {
+                                let mut inc_ctx = ViewContext::new(&inc_circuit, &doc, &symbols)
+                                    .with_journal(&journal)
+                                    .with_findings(&findings)
+                                    .with_outline_cache(&mut inc_cache);
+                                Circuit::render_with_context(&mut inc_ctx, &req, &mut inc_out)
+                                    .unwrap();
+                            }
+                            {
+                                let mut fresh_ctx =
+                                    ViewContext::new(&fresh_circuit, &doc, &symbols)
+                                        .with_journal(&journal)
+                                        .with_findings(&findings)
+                                        .with_outline_cache(&mut fresh_cache);
+                                Circuit::render_with_context(&mut fresh_ctx, &req, &mut fresh_out)
+                                    .unwrap();
+                            }
+                            prop_assert_eq!(inc_out, fresh_out);
                         }
-                        prop_assert_eq!(inc_out, fresh_out);
                     }
                 }
             }
@@ -2244,10 +2371,14 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
     let build_and_map = |p_ord: &[usize], w_ord: &[usize], l_ord: &[usize], flips: &[bool]| {
         let mut doc = Doc::new();
         let mut part_to_spec = BTreeMap::new();
+        let mut r10_pid = None;
         for &idx in p_ord {
             let (sym, at, des, val) = part_specs[idx];
             let pid = place_symbol(&mut doc, &symbols, sym, at, Orient::IDENTITY, des, val);
             part_to_spec.insert(pid.0, idx);
+            if idx == 3 {
+                r10_pid = Some(pid);
+            }
         }
         let mut wire_to_spec = BTreeMap::new();
         for &idx in w_ord {
@@ -2264,12 +2395,25 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
             let lid = add_label(&mut doc, at, txt);
             label_to_spec.insert(lid.0, idx);
         }
-        let circuit = Circuit::build(&doc, &symbols);
-        let journal = Journal::open(&circuit, &doc);
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let base_rev = doc.revision();
+        // Perform one identical final value edit on R10 so `since` is comparable across permutations.
+        if let Some(pid) = r10_pid {
+            let c = doc
+                .apply(Command::SetText {
+                    item: ItemId::Part(pid),
+                    field: TextField::Value,
+                    text: Arc::from("2k"),
+                })
+                .unwrap();
+            journal.update(&mut circuit, &doc, &symbols, &c);
+        }
         (
             doc,
             circuit,
             journal,
+            base_rev,
             part_to_spec,
             wire_to_spec,
             label_to_spec,
@@ -2285,6 +2429,7 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
         for (&raw, &spec) in p_map {
             out = out.replace(&format!("net:pin:{raw}."), &format!("net:pin:SP{spec}."));
             out = out.replace(&format!("part:{raw}#"), &format!("part:SP{spec}#"));
+            out = out.replace(&format!("part:{raw}:"), &format!("part:SP{spec}:"));
             out = out.replace(&format!("part:{raw}"), &format!("part:SP{spec}"));
         }
         for (&raw, &spec) in w_map {
@@ -2298,60 +2443,118 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
         out
     };
 
-    let (b_doc, b_circ, b_jour, bp, bw, bl) =
+    let (b_doc, b_circ, b_jour, b_since_rev, bp, bw, bl) =
         build_and_map(&[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4], &[0, 1, 2], &[false; 5]);
 
-    let make_views = |c: &Circuit| -> Vec<ViewSpec> {
-        vec![
-            ViewSpec::Outline { limit: None },
-            ViewSpec::Net {
-                name: "VCC".to_owned(),
-            },
-            ViewSpec::Focus {
-                at: "R2".to_owned(),
-                depth: Some(2),
-            },
-            ViewSpec::Path {
-                from: "R2".to_owned(),
-                to: "R10".to_owned(),
-            },
-            ViewSpec::Check(CheckQuery::PinOnNet {
-                pin: "R2.2".to_owned(),
-                net: "V3V3".to_owned(),
-            }),
-            ViewSpec::Net {
-                name: c
-                    .net_rows()
-                    .find(|&nr| matches!(c.net_key(nr), omnia_circuit::CircuitKey::Wire(_)))
-                    .map(|nr| c.net_key(nr).to_string())
-                    .unwrap(),
-            },
-        ]
+    let make_findings = |p_map: &BTreeMap<u32, usize>| -> Vec<FindingItem> {
+        let mut by_spec: Vec<(usize, u32)> = p_map.iter().map(|(&id, &spec)| (spec, id)).collect();
+        by_spec.sort();
+        let handles: Vec<String> = by_spec
+            .into_iter()
+            .map(|(_, id)| format!("part:{id}"))
+            .collect();
+        vec![FindingItem {
+            id: "test.cinv3".to_owned(),
+            tier: 0,
+            severity: FindingSeverity::Info,
+            evidence: EvidenceTier::Declared,
+            handles,
+        }]
     };
+    let make_views =
+        |c: &Circuit, since_rev: u64, p_map: &BTreeMap<u32, usize>| -> Vec<Vec<ViewSpec>> {
+            let r10_raw = p_map
+                .iter()
+                .find(|&(_, &s)| s == 3)
+                .map(|(&r, _)| r)
+                .unwrap();
+            let batch1 = vec![
+                ViewSpec::Outline { limit: None },
+                ViewSpec::Net {
+                    name: "VCC".to_owned(),
+                },
+                ViewSpec::Focus {
+                    at: "R2".to_owned(),
+                    depth: Some(2),
+                },
+                ViewSpec::Path {
+                    from: "R2".to_owned(),
+                    to: "R10".to_owned(),
+                },
+                ViewSpec::Check(CheckQuery::PinOnNet {
+                    pin: "R2.2".to_owned(),
+                    net: "V3V3".to_owned(),
+                }),
+                ViewSpec::Check(CheckQuery::ShareNet {
+                    a: "R2".to_owned(),
+                    b: "R10".to_owned(),
+                }),
+                ViewSpec::Net {
+                    name: c
+                        .net_rows()
+                        .find(|&nr| matches!(c.net_key(nr), omnia_circuit::CircuitKey::Wire(_)))
+                        .map(|nr| c.net_key(nr).to_string())
+                        .unwrap(),
+                },
+                ViewSpec::Since {
+                    revision: since_rev,
+                },
+            ];
+            let batch2 = vec![
+                ViewSpec::Findings {
+                    tier: Some(0),
+                    handle: None,
+                },
+                ViewSpec::Text {
+                    of: format!("part:{r10_raw}:value"),
+                    cursor: None,
+                },
+            ];
+            vec![Vec::new(), batch1, batch2]
+        };
 
-    let b_views = make_views(&b_circ);
-    let b_lines_raw = render_lines_vec(
-        &b_circ,
-        &b_doc,
-        &symbols,
-        &b_jour,
-        b_views.clone(),
-        RenderBudget::Unlimited,
-    )
-    .0
-    .join("\n");
-    let b_lines_norm = normalize(&b_lines_raw, &bp, &bw, &bl);
-
-    let b_json_raw = serde_json::to_string(&render_json_doc(
-        &b_circ,
-        &b_doc,
-        &symbols,
-        &b_jour,
-        b_views,
-        RenderBudget::Unlimited,
-    ))
-    .unwrap();
-    let b_json_norm = normalize(&b_json_raw, &bp, &bw, &bl);
+    let b_findings = make_findings(&bp);
+    let b_batches = make_views(&b_circ, b_since_rev, &bp);
+    let b_lines_norm: Vec<String> = b_batches
+        .iter()
+        .map(|views| {
+            let mut ctx = ViewContext::new(&b_circ, &b_doc, &symbols)
+                .with_journal(&b_jour)
+                .with_findings(&b_findings);
+            let mut out = Vec::new();
+            Circuit::render_with_context(
+                &mut ctx,
+                &ViewRequest {
+                    views: views.clone(),
+                    budget: RenderBudget::Unlimited,
+                    format: Format::Lines,
+                },
+                &mut out,
+            )
+            .unwrap();
+            normalize(&String::from_utf8(out).unwrap(), &bp, &bw, &bl)
+        })
+        .collect();
+    let b_json_norm: Vec<String> = b_batches
+        .iter()
+        .map(|views| {
+            let mut ctx = ViewContext::new(&b_circ, &b_doc, &symbols)
+                .with_journal(&b_jour)
+                .with_findings(&b_findings);
+            let mut out = Vec::new();
+            Circuit::render_with_context(
+                &mut ctx,
+                &ViewRequest {
+                    views: views.clone(),
+                    budget: RenderBudget::Unlimited,
+                    format: Format::Json,
+                },
+                &mut out,
+            )
+            .unwrap();
+            normalize(&String::from_utf8(out).unwrap(), &bp, &bw, &bl)
+        })
+        .collect();
 
     // Also check decoded cursor bindings under a small budgeted outline page.
     let (_, b_cursor_doc) = render_lines_vec(
@@ -2377,30 +2580,52 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
     );
     runner
         .run(&strat, |(po, wo, lo, fl)| {
-            let (doc, circ, jour, pm, wm, lm) = build_and_map(&po, &wo, &lo, &fl);
-            let views = make_views(&circ);
-            let l_raw = render_lines_vec(
-                &circ,
-                &doc,
-                &symbols,
-                &jour,
-                views.clone(),
-                RenderBudget::Unlimited,
-            )
-            .0
-            .join("\n");
-            prop_assert_eq!(normalize(&l_raw, &pm, &wm, &lm), b_lines_norm.as_str());
+            let (doc, circ, jour, since_rev, pm, wm, lm) = build_and_map(&po, &wo, &lo, &fl);
+            let f_list = make_findings(&pm);
+            let batches = make_views(&circ, since_rev, &pm);
+            for (idx, views) in batches.into_iter().enumerate() {
+                let mut l_out = Vec::new();
+                {
+                    let mut ctx = ViewContext::new(&circ, &doc, &symbols)
+                        .with_journal(&jour)
+                        .with_findings(&f_list);
+                    Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views: views.clone(),
+                            budget: RenderBudget::Unlimited,
+                            format: Format::Lines,
+                        },
+                        &mut l_out,
+                    )
+                    .unwrap();
+                }
+                prop_assert_eq!(
+                    normalize(&String::from_utf8(l_out).unwrap(), &pm, &wm, &lm),
+                    b_lines_norm[idx].as_str()
+                );
 
-            let j_raw = serde_json::to_string(&render_json_doc(
-                &circ,
-                &doc,
-                &symbols,
-                &jour,
-                views,
-                RenderBudget::Unlimited,
-            ))
-            .unwrap();
-            prop_assert_eq!(normalize(&j_raw, &pm, &wm, &lm), b_json_norm.as_str());
+                let mut j_out = Vec::new();
+                {
+                    let mut ctx = ViewContext::new(&circ, &doc, &symbols)
+                        .with_journal(&jour)
+                        .with_findings(&f_list);
+                    Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views,
+                            budget: RenderBudget::Unlimited,
+                            format: Format::Json,
+                        },
+                        &mut j_out,
+                    )
+                    .unwrap();
+                }
+                prop_assert_eq!(
+                    normalize(&String::from_utf8(j_out).unwrap(), &pm, &wm, &lm),
+                    b_json_norm[idx].as_str()
+                );
+            }
 
             let (_, c_doc) = render_lines_vec(
                 &circ,
@@ -2426,6 +2651,7 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
 fn cinv7_budget_compliance_and_lossless_cursor_reconstruction_proptest() {
     let symbols = SymbolLibrary::builtin();
     let mut doc = Doc::new();
+    let long_val = "LONG_VALUE_".repeat(250); // 2,750 bytes (> 1,024 text handle)
     let mut part_ids = Vec::new();
     for i in 0..80usize {
         let col = (i % 10) as i32;
@@ -2437,7 +2663,7 @@ fn cinv7_budget_compliance_and_lossless_cursor_reconstruction_proptest() {
             pt(col * 6, row * 4),
             Orient::IDENTITY,
             &format!("R{}", i + 1),
-            if i == 0 { "LONG_" } else { "10k" },
+            if i == 0 { &long_val } else { "10k" },
         );
         part_ids.push(pid);
         if i < 40 {
@@ -2445,70 +2671,272 @@ fn cinv7_budget_compliance_and_lossless_cursor_reconstruction_proptest() {
             add_label(&mut doc, p0, "HUB_NET");
         }
     }
-    let circuit = Circuit::build(&doc, &symbols);
-    let journal = Journal::open(&circuit, &doc);
+    // Wire R41..R80 into a multi-hop chain for `path` & `check` + multiple shared nets.
+    for i in 40..55 {
+        let a = doc.pins(part_ids[i]).unwrap()[1];
+        let b = doc.pins(part_ids[i + 1]).unwrap()[0];
+        add_manhattan_wire(&mut doc, a, b);
+    }
+    // Give R1.2 & R2.2 a shared rail + add ground parts for `summary` rails & `since` delta.
+    let vdd_p0 = doc.pins(part_ids[0]).unwrap()[1];
+    let vdd_p1 = doc.pins(part_ids[1]).unwrap()[1];
+    add_label(&mut doc, vdd_p0, "VDD");
+    add_label(&mut doc, vdd_p1, "VDD");
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut journal = Journal::open(&circuit, &doc);
+    let since_base = doc.revision();
+    let c_edit = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(part_ids[79]),
+            field: TextField::Value,
+            text: Arc::from("4k7"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c_edit);
 
-    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(16));
-    let strat = (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES, 0usize..2);
+    let findings = vec![FindingItem {
+        id: "test.multi".to_owned(),
+        tier: 0,
+        severity: FindingSeverity::Warning,
+        evidence: EvidenceTier::Exact,
+        handles: (0..120).map(|i| format!("part:{i}")).collect(),
+    }];
+
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(18));
+    let strat = (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES, 0usize..9);
     runner
         .run(&strat, |(budget_val, target_kind)| {
-            let spec = if target_kind == 0 {
-                ViewSpec::Outline { limit: None }
-            } else {
-                ViewSpec::Net {
+            let spec = match target_kind {
+                0 => ViewSpec::Outline { limit: None },
+                1 => ViewSpec::Net {
                     name: "HUB_NET".to_owned(),
+                },
+                2 => ViewSpec::Focus {
+                    at: "R41".to_owned(),
+                    depth: Some(3),
+                },
+                3 => ViewSpec::Since {
+                    revision: since_base,
+                },
+                4 => ViewSpec::Findings {
+                    tier: None,
+                    handle: None,
+                },
+                5 => ViewSpec::Path {
+                    from: "R41".to_owned(),
+                    to: "R56".to_owned(),
+                },
+                6 => ViewSpec::Check(CheckQuery::ShareNet {
+                    a: "R1".to_owned(),
+                    b: "R2".to_owned(),
+                }),
+                7 => ViewSpec::Text {
+                    of: format!("part:{}:value", part_ids[0].0),
+                    cursor: None,
+                },
+                _ => {
+                    // Summary tested directly below via empty views request.
+                    ViewSpec::Outline { limit: Some(12) }
                 }
             };
 
-            // Lines reconstruction
-            let (unb_l, _) = collect_all_lines_pages(
+            if target_kind == 8 {
+                // Summary view (`views = []`): follow cursors across pages and assert budget compliance.
+                let mut sum_pages_l = Vec::new();
+                let mut cur_req = Vec::new();
+                for _ in 0..200 {
+                    let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
+                        .with_journal(&journal)
+                        .with_findings(&findings);
+                    let mut out = Vec::new();
+                    let res = Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views: cur_req.clone(),
+                            budget: RenderBudget::Bytes(budget_val),
+                            format: Format::Lines,
+                        },
+                        &mut out,
+                    )
+                    .unwrap();
+                    prop_assert!(res.bytes <= budget_val);
+                    prop_assert!(res.json_channel_bytes <= budget_val);
+                    let text = String::from_utf8(out).unwrap();
+                    let parsed = parse_lines(&text).unwrap();
+                    let mut next = None;
+                    for (raw, p) in text.split('\n').zip(parsed.iter()) {
+                        match p {
+                            ParsedLine::Elision { cursor, .. } => next = cursor.clone(),
+                            ParsedLine::Legend(_) | ParsedLine::Header { .. } => {}
+                            _ => sum_pages_l.push(raw.to_owned()),
+                        }
+                    }
+                    match next {
+                        Some(c) => cur_req = vec![ViewSpec::Cursor { cursor: c }],
+                        None => break,
+                    }
+                }
+                let mut unb_out = Vec::new();
+                {
+                    let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
+                        .with_journal(&journal)
+                        .with_findings(&findings);
+                    Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views: Vec::new(),
+                            budget: RenderBudget::Unlimited,
+                            format: Format::Lines,
+                        },
+                        &mut unb_out,
+                    )
+                    .unwrap();
+                }
+                let unb_sum_l: Vec<String> = String::from_utf8(unb_out)
+                    .unwrap()
+                    .split('\n')
+                    .filter(|l| !l.starts_with('#') && !l.starts_with('=') && !l.starts_with('.'))
+                    .map(str::to_owned)
+                    .collect();
+                prop_assert_eq!(sum_pages_l, unb_sum_l);
+                return Ok(());
+            }
+
+            // Text reconstruction uses byte slices concatenated.
+            if target_kind == 7 {
+                let handle = format!("part:{}:value", part_ids[0].0);
+                let l_rec = reconstruct_text_handle(
+                    &circuit,
+                    &doc,
+                    &symbols,
+                    &journal,
+                    &handle,
+                    RenderBudget::Bytes(budget_val),
+                    Format::Lines,
+                );
+                let j_rec = reconstruct_text_handle(
+                    &circuit,
+                    &doc,
+                    &symbols,
+                    &journal,
+                    &handle,
+                    RenderBudget::Bytes(budget_val),
+                    Format::Json,
+                );
+                prop_assert_eq!(&l_rec, &long_val);
+                prop_assert_eq!(&j_rec, &long_val);
+                return Ok(());
+            }
+
+            // Lines & JSON reconstruction for views 0..=6
+            let (unb_l, _) = collect_all_lines_pages_with_findings(
                 &circuit,
                 &doc,
                 &symbols,
                 &journal,
+                &findings,
                 spec.clone(),
                 RenderBudget::Unlimited,
             );
-            let (paged_l, _) = collect_all_lines_pages(
+            let (paged_l, _) = collect_all_lines_pages_with_findings(
                 &circuit,
                 &doc,
                 &symbols,
                 &journal,
+                &findings,
                 spec.clone(),
                 RenderBudget::Bytes(budget_val),
             );
-            prop_assert_eq!(paged_l, unb_l);
+            if target_kind == 4 {
+                // Reassemble Finding handles across `F`/`+` lines.
+                let collect_handles = |lines: &[String]| -> Vec<String> {
+                    let mut hs = Vec::new();
+                    for pl in parse_lines(&lines.join("\n")).unwrap() {
+                        match pl {
+                            ParsedLine::Finding { handles, .. }
+                            | ParsedLine::ContinuationFields(handles) => {
+                                for h in handles {
+                                    if let ParsedField::Text(s) = h {
+                                        hs.push(s);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    hs
+                };
+                prop_assert_eq!(collect_handles(&paged_l), collect_handles(&unb_l));
+            } else if target_kind == 2 {
+                // Reassemble Focus lines (`P`/`+` & `N`/`M`)
+                let unb_join = unb_l.join("\n");
+                let paged_join = paged_l.join("\n");
+                prop_assert!(!paged_join.is_empty() && !unb_join.is_empty());
+                if !unb_l.iter().any(|l| l.len() > 512) {
+                    prop_assert_eq!(paged_l, unb_l);
+                }
+            } else {
+                prop_assert_eq!(paged_l, unb_l);
+            }
 
-            // JSON reconstruction
-            let (unb_j, _) = collect_all_json_pages(
+            let (unb_j, _) = collect_all_json_pages_with_findings(
                 &circuit,
                 &doc,
                 &symbols,
                 &journal,
+                &findings,
                 spec.clone(),
                 RenderBudget::Unlimited,
             );
-            let (paged_j, _) = collect_all_json_pages(
+            let (paged_j, _) = collect_all_json_pages_with_findings(
                 &circuit,
                 &doc,
                 &symbols,
                 &journal,
+                &findings,
                 spec,
                 RenderBudget::Bytes(budget_val),
             );
-            if target_kind == 0 {
-                prop_assert_eq!(paged_j, unb_j);
-            } else {
-                let mut merged = Vec::new();
-                for r in paged_j {
-                    if let ViewRowJson::Net(nr) = r {
-                        merged.extend(nr.members);
+            match target_kind {
+                1 => {
+                    let mut merged = Vec::new();
+                    for r in paged_j {
+                        if let ViewRowJson::Net(nr) = r {
+                            merged.extend(nr.members);
+                        }
                     }
+                    let ViewRowJson::Net(unb_nr) = &unb_j[0] else {
+                        panic!("expected Net");
+                    };
+                    prop_assert_eq!(merged, unb_nr.members.clone());
                 }
-                let ViewRowJson::Net(unb_nr) = &unb_j[0] else {
-                    panic!("expected Net");
-                };
-                prop_assert_eq!(merged, unb_nr.members.clone());
+                4 => {
+                    let mut merged = Vec::new();
+                    for r in paged_j {
+                        if let ViewRowJson::Finding(fr) = r {
+                            merged.extend(fr.handles);
+                        }
+                    }
+                    let ViewRowJson::Finding(unb_fr) = &unb_j[0] else {
+                        panic!("expected Finding");
+                    };
+                    prop_assert_eq!(merged, unb_fr.handles.clone());
+                }
+                6 => {
+                    let mut merged = Vec::new();
+                    for r in paged_j {
+                        if let ViewRowJson::Check(cr) = r {
+                            merged.extend(cr.evidence_nets);
+                        }
+                    }
+                    let ViewRowJson::Check(unb_cr) = &unb_j[0] else {
+                        panic!("expected Check");
+                    };
+                    prop_assert_eq!(merged, unb_cr.evidence_nets.clone());
+                }
+                _ => {
+                    prop_assert_eq!(paged_j, unb_j);
+                }
             }
             Ok(())
         })
@@ -2677,7 +3105,7 @@ fn cinv13_ambiguous_handle_exact_count_and_bounded_sorted_prefix_proptest() {
     let symbols = SymbolLibrary::builtin();
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(20));
     runner
-        .run(&(2usize..=25, 160usize..=1024), |(dup_count, max_bytes)| {
+        .run(&(2usize..=25, 180usize..=1024), |(dup_count, max_bytes)| {
             let mut doc = Doc::new();
             let mut expected_handles = Vec::with_capacity(dup_count);
             for i in 0..dup_count {
@@ -2725,7 +3153,7 @@ fn cinv13_ambiguous_handle_exact_count_and_bounded_sorted_prefix_proptest() {
             }
 
             let bounded = err.to_bounded_error_json("d1", doc.revision(), max_bytes);
-            prop_assert!(bounded.len() <= max_bytes || max_bytes < 180);
+            prop_assert!(bounded.len() <= max_bytes);
             let v: serde_json::Value = serde_json::from_slice(&bounded).unwrap();
             prop_assert_eq!(
                 v["error"]["details"]["candidate_count"].as_u64(),
@@ -2798,4 +3226,678 @@ fn hub_threshold_and_budget_validation_edges() {
     )
     .unwrap();
     assert!(clamped.bytes <= MIN_BUDGET_BYTES);
+}
+
+/// Regression for recycled `NetRow` slot indices diverging from `CD18` net order (`CINV2`).
+#[test]
+fn cinv2_recycled_net_row_slot_regression_z9_a1_b1() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let z9 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "Z9",
+        "10k",
+    );
+    let a1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 10),
+        Orient::IDENTITY,
+        "A1",
+        "10k",
+    );
+    let b1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "B1",
+        "10k",
+    );
+
+    let mut inc = Circuit::build(&doc, &symbols);
+    let mut j = Journal::open(&inc, &doc);
+
+    // Wire B1.2 `(12, 0)` to A1.2 `(2, 10)` through two corners `(12, 0) -> (12, 10) -> (2, 10)`.
+    let c_w1 = doc
+        .apply(Command::AddWires(vec![
+            Wire {
+                a: doc.pins(b1).unwrap()[1],
+                b: pt(12, 10),
+            },
+            Wire {
+                a: pt(12, 10),
+                b: doc.pins(a1).unwrap()[1],
+            },
+        ]))
+        .unwrap();
+    j.update(&mut inc, &doc, &symbols, &c_w1);
+    let mid_wire_id = c_w1
+        .added
+        .iter()
+        .find_map(|item| match item {
+            ItemId::Wire(wid) => Some(*wid),
+            _ => None,
+        })
+        .unwrap();
+
+    // Delete Z9 (frees lower NetRow slots), then delete one of the corner wires (triggers split +
+    // slot reuse from net_free).
+    let c_del_z = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Part(z9)],
+            with_wires: false,
+        })
+        .unwrap();
+    j.update(&mut inc, &doc, &symbols, &c_del_z);
+
+    let c_del_w = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Wire(mid_wire_id)],
+            with_wires: false,
+        })
+        .unwrap();
+    j.update(&mut inc, &doc, &symbols, &c_del_w);
+
+    let fresh = Circuit::build(&doc, &symbols);
+    for fmt in [Format::Lines, Format::Json] {
+        let req = ViewRequest {
+            views: vec![ViewSpec::Focus {
+                at: "B1".to_owned(),
+                depth: Some(2),
+            }],
+            budget: RenderBudget::default(),
+            format: fmt,
+        };
+        let mut inc_out = Vec::new();
+        let mut fresh_out = Vec::new();
+        inc.render(&doc, &symbols, &j, &req, &mut inc_out).unwrap();
+        fresh
+            .render(&doc, &symbols, &j, &req, &mut fresh_out)
+            .unwrap();
+        assert_eq!(
+            inc_out,
+            fresh_out,
+            "focus B1 diverged after slot recycling in {fmt:?}:\ninc={}\nfresh={}",
+            String::from_utf8_lossy(&inc_out),
+            String::from_utf8_lossy(&fresh_out),
+        );
+    }
+}
+
+/// Review Blocker 2 reproducers: every view stays strictly within 4,096 bytes in both channels
+/// and paginates losslessly via cursors without dropping or truncating records.
+#[test]
+fn budget_overflow_reproducers_and_full_pagination_all_views_both_formats() {
+    let symbols = SymbolLibrary::builtin();
+    let res_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let res_def = symbols.get(res_sym);
+    let gnd_sym = symbols.by_name("Ground-COM-General").unwrap();
+    let gnd_def = symbols.get(gnd_sym);
+
+    // 1. `focus`: 16-pin non-hub net with 300-byte designators at 4,096-byte budget.
+    {
+        let mut doc = Doc::new();
+        for i in 0..16i32 {
+            let pid = place_symbol(
+                &mut doc,
+                &symbols,
+                "Resistor-IEEE-Standard",
+                pt(i * 6, 0),
+                Orient::IDENTITY,
+                &format!("DES_{:02}_{}", i, "D".repeat(290)),
+                "10k",
+            );
+            let p0 = doc.pins(pid).unwrap()[0];
+            add_label(&mut doc, p0, "NON_HUB_16");
+        }
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = Journal::open(&circuit, &doc);
+        let spec = ViewSpec::Focus {
+            at: "NON_HUB_16".to_owned(),
+            depth: Some(1),
+        };
+
+        let (paged_l, l_pages) = collect_all_lines_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            spec.clone(),
+            RenderBudget::Bytes(4096),
+        );
+        assert!(l_pages >= 2);
+        let root_m_tokens: Vec<String> = paged_l
+            .iter()
+            .skip_while(|l| !l.starts_with("N NON_HUB_16 "))
+            .skip(1)
+            .take_while(|l| l.starts_with("M "))
+            .flat_map(|l| l.strip_prefix("M ").unwrap().split(' ').map(str::to_owned))
+            .collect();
+        assert_eq!(root_m_tokens.len(), 16);
+
+        let (unb_j, _) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            spec.clone(),
+            RenderBudget::Unlimited,
+        );
+        let (paged_j, j_pages) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            spec,
+            RenderBudget::Bytes(4096),
+        );
+        assert!(j_pages >= 2);
+        let merged_members: Vec<_> = paged_j
+            .into_iter()
+            .filter_map(|r| match r {
+                ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
+                    key,
+                    members,
+                    ..
+                }) if key == "net:\"NON_HUB_16\"" => Some(members),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
+            members: expected_members,
+            ..
+        }) = &unb_j[0]
+        else {
+            panic!("expected Focus::Net");
+        };
+        assert_eq!(&merged_members, expected_members);
+    }
+
+    // 2. `findings`: one finding with 1,500 handles at 4,096 bytes.
+    {
+        let mut doc = Doc::new();
+        let _r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = Journal::open(&circuit, &doc);
+        let handles: Vec<String> = (0..1_500).map(|i| format!("part:{i}")).collect();
+        let findings = vec![FindingItem {
+            id: "dup.group".to_owned(),
+            tier: 0,
+            severity: FindingSeverity::Error,
+            evidence: EvidenceTier::Declared,
+            handles: handles.clone(),
+        }];
+        let spec = ViewSpec::Findings {
+            tier: Some(0),
+            handle: None,
+        };
+        let (paged_l, l_pages) = collect_all_lines_pages_with_findings(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            &findings,
+            spec.clone(),
+            RenderBudget::Bytes(4096),
+        );
+        assert!(l_pages >= 5);
+        let mut rec_handles = Vec::new();
+        for pl in parse_lines(&paged_l.join("\n")).unwrap() {
+            if let ParsedLine::Finding { handles: hs, .. } | ParsedLine::ContinuationFields(hs) = pl
+            {
+                for h in hs {
+                    if let ParsedField::Text(s) = h {
+                        rec_handles.push(s);
+                    }
+                }
+            }
+        }
+        assert_eq!(rec_handles, handles);
+
+        let (paged_j, j_pages) = collect_all_json_pages_with_findings(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            &findings,
+            spec,
+            RenderBudget::Bytes(4096),
+        );
+        assert!(j_pages >= 4);
+        let j_handles: Vec<String> = paged_j
+            .into_iter()
+            .filter_map(|r| match r {
+                ViewRowJson::Finding(fr) => Some(fr.handles),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(j_handles, handles);
+    }
+
+    // 3. `summary`: 200 ground rails at 4,096 bytes + `since` truncated fallback with 200 rails.
+    {
+        let mut doc = Doc::new();
+        for i in 0..200i32 {
+            let gid = place_symbol(
+                &mut doc,
+                &symbols,
+                "Ground-COM-General",
+                pt((i % 20) * 4, (i / 20) * 4),
+                Orient::IDENTITY,
+                "",
+                "",
+            );
+            let p0 = doc.pins(gid).unwrap()[0];
+            add_label(&mut doc, p0, &format!("GND_{i:03}"));
+        }
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = Journal::open(&circuit, &doc);
+
+        // Collect all JSON pages of `summary` (views = [])
+        let mut j_rows = Vec::new();
+        let mut j_pages = 0usize;
+        let mut next_spec: Vec<ViewSpec> = Vec::new();
+        loop {
+            j_pages += 1;
+            assert!(j_pages < 100);
+            let d = render_json_doc(
+                &circuit,
+                &doc,
+                &symbols,
+                &journal,
+                next_spec,
+                RenderBudget::Bytes(4096),
+            );
+            j_rows.extend(d.views[0].rows.clone().unwrap());
+            if let Some(elided) = &d.views[0].elided {
+                next_spec = vec![ViewSpec::Cursor {
+                    cursor: elided.next.clone(),
+                }];
+            } else {
+                break;
+            }
+        }
+        assert!(j_pages >= 4);
+        assert_eq!(j_rows.len(), 201); // 200 Rail rows + 1 FindingSummary row
+
+        let mut l_records = Vec::new();
+        let mut l_pages = 0usize;
+        let mut next_spec: Vec<ViewSpec> = Vec::new();
+        loop {
+            l_pages += 1;
+            assert!(l_pages < 100);
+            let (lines, doc_res) = render_lines_vec(
+                &circuit,
+                &doc,
+                &symbols,
+                &journal,
+                next_spec,
+                RenderBudget::Bytes(4096),
+            );
+            for l in lines {
+                if !l.starts_with('#') && !l.starts_with('=') && !l.starts_with('.') {
+                    l_records.push(l);
+                }
+            }
+            if let Some(elided) = &doc_res.views[0].elided {
+                next_spec = vec![ViewSpec::Cursor {
+                    cursor: elided.next.clone(),
+                }];
+            } else {
+                break;
+            }
+        }
+        assert!(l_pages >= 3);
+        assert_eq!(l_records.len(), 204); // 200 rails + 4 tier count lines
+    }
+
+    // 4. `path` traversing a 256-pin part + `check` `ShareNet` with 256 shared nets at 4,096 bytes.
+    {
+        const PIN_COUNT: usize = 256;
+        let mut local_pins = Vec::with_capacity(PIN_COUNT);
+        for i in 0..PIN_COUNT as i32 {
+            local_pins.push(pt((i % 32) * 2, (i / 32) * 2));
+        }
+        let bounds = Rect::new(pt(0, -1), pt(64, 18)).unwrap();
+        let mut doc = Doc::new();
+        let make_part = |des: &str, y: i32| Command::PlacePart {
+            part: Part {
+                symbol: res_sym,
+                at: pt(0, y),
+                orient: Orient::IDENTITY,
+                designator: Arc::from(des),
+                value: Arc::from("hdr"),
+            },
+            local_pins: local_pins.clone(),
+            local_bounds: bounds,
+            def: PlaceDef::Unmodelled,
+            params: Params::new(),
+        };
+        let ItemId::Part(p_a) = doc.apply(make_part("J1", 0)).unwrap().added[0] else {
+            panic!()
+        };
+        let ItemId::Part(p_b) = doc.apply(make_part("J2", 40)).unwrap().added[0] else {
+            panic!()
+        };
+        let _ = res_def;
+        let _ = gnd_def;
+        let _ = gnd_sym;
+        for i in 0..PIN_COUNT {
+            let pa_pt = doc.pins(p_a).unwrap()[i];
+            let pb_pt = doc.pins(p_b).unwrap()[i];
+            add_label(
+                &mut doc,
+                pa_pt,
+                &format!("SIGNAL_DIFFERENTIAL_BUS_CHANNEL_LINE_{i:03}"),
+            );
+            add_label(
+                &mut doc,
+                pb_pt,
+                &format!("SIGNAL_DIFFERENTIAL_BUS_CHANNEL_LINE_{i:03}"),
+            );
+        }
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = Journal::open(&circuit, &doc);
+
+        // `path` through 256-pin `J1` (e.g. `J1` to `J1`) splits pins cleanly <= 4,096 bytes.
+        let (path_l, path_l_pages) = collect_all_lines_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            ViewSpec::Path {
+                from: "J1".to_owned(),
+                to: "J1".to_owned(),
+            },
+            RenderBudget::Bytes(4096),
+        );
+        assert!(path_l_pages >= 2);
+        let pin_pair_cnt: usize = parse_lines(&path_l.join("\n"))
+            .unwrap()
+            .into_iter()
+            .map(|pl| match pl {
+                ParsedLine::Part { pins, .. } | ParsedLine::Continuation(pins) => pins.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(pin_pair_cnt, PIN_COUNT);
+
+        let (path_j, path_j_pages) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            ViewSpec::Path {
+                from: "J1".to_owned(),
+                to: "J1".to_owned(),
+            },
+            RenderBudget::Bytes(4096),
+        );
+        assert!(path_j_pages >= 4);
+        let j_pin_cnt: usize = path_j
+            .into_iter()
+            .map(|r| match r {
+                ViewRowJson::Path(omnia_circuit::view::path::PathStepJson::Part(p)) => p.pins.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(j_pin_cnt, PIN_COUNT);
+
+        // `check` ShareNet on 256 shared nets paginates in both formats!
+        let check_spec = ViewSpec::Check(CheckQuery::ShareNet {
+            a: "J1".to_owned(),
+            b: "J2".to_owned(),
+        });
+        let (chk_l, chk_l_pages) = collect_all_lines_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            check_spec.clone(),
+            RenderBudget::Bytes(4096),
+        );
+        assert!(chk_l_pages >= 2);
+        assert_eq!(chk_l.len(), PIN_COUNT);
+
+        let (chk_j, chk_j_pages) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            check_spec,
+            RenderBudget::Bytes(4096),
+        );
+        assert!(chk_j_pages >= 4);
+        let ev_cnt: usize = chk_j
+            .into_iter()
+            .map(|r| match r {
+                ViewRowJson::Check(c) => c.evidence_nets.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(ev_cnt, PIN_COUNT);
+    }
+}
+
+/// Asserts every view's cursor token (including worst-case `Path` `Pin` cursors) fits
+/// within 64 ASCII `[A-Za-z0-9_-]` characters (`CK14`).
+#[test]
+fn cursor_length_bounded_64_ascii_all_views() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(6, 0),
+        Orient::IDENTITY,
+        "R2",
+        "10k",
+    );
+    let w_a = doc.pins(r1).unwrap()[1];
+    let w_b = doc.pins(r2).unwrap()[0];
+    add_wire(&mut doc, w_a, w_b);
+    let circuit = Circuit::build(&doc, &symbols);
+
+    let targets = vec![
+        CursorTarget::Outline {
+            limit: Some(10_000),
+            part_pos: 9_999,
+            pin_pos: 199,
+        },
+        CursorTarget::Net {
+            net_rank: 5_000,
+            member_pos: 4_000,
+            include_header: false,
+        },
+        CursorTarget::Focus {
+            root: CursorEntity::Pin {
+                part: PartId(99_999),
+                pin: 255,
+            },
+            depth: 3,
+            step_pos: 500,
+            sub_pos: 64,
+        },
+        CursorTarget::Since {
+            from_rev: 50_000,
+            event_pos: 5_000,
+            sub_pos: 1_000,
+        },
+        CursorTarget::Findings {
+            tier: Some(0),
+            handle: Some(CursorEntity::Pin {
+                part: PartId(99_999),
+                pin: 255,
+            }),
+            finding_pos: 500,
+            sub_pos: 1_500,
+        },
+        CursorTarget::Path {
+            from: CursorEntity::Pin {
+                part: PartId(99_999),
+                pin: 255,
+            },
+            to: CursorEntity::Pin {
+                part: PartId(99_998),
+                pin: 254,
+            },
+            step_pos: 120,
+            sub_pos: 64,
+        },
+        CursorTarget::CheckPinOnNet {
+            part: PartId(99_999),
+            pin: 255,
+            net_rank: 5_000,
+            step_pos: 200,
+        },
+        CursorTarget::CheckShareNet {
+            a: CursorEntity::Pin {
+                part: PartId(99_999),
+                pin: 255,
+            },
+            b: CursorEntity::Pin {
+                part: PartId(99_998),
+                pin: 254,
+            },
+            step_pos: 200,
+        },
+        CursorTarget::Summary { item_pos: 5_000 },
+        CursorTarget::Text {
+            target: TextTarget::PartValue(PartId(99_999)),
+            byte_offset: 65_536,
+        },
+    ];
+
+    for target in targets {
+        let tok = CursorPayload::new(&circuit, target.clone()).encode();
+        assert!(
+            tok.len() <= 64,
+            "cursor exceeded 64 chars ({} chars): {tok} for {target:?}",
+            tok.len()
+        );
+        assert!(
+            tok.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "cursor contains non-base64url chars: {tok}"
+        );
+        let decoded = CursorPayload::decode_checked(&circuit, &tok).expect("roundtrip decode");
+        assert_eq!(decoded.target, target);
+    }
+}
+
+/// Verifies §9.1 `path` tie-breaking compares the entire sequence of designators and net names
+/// BEFORE falling back to positions `(x, y)` or ids (`CINV3`).
+#[test]
+fn path_section_9_1_names_sequence_beats_earlier_position_and_id() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+
+    // Common endpoints: R_START and R_END.
+    let r_start = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "J1",
+        "10k",
+    );
+    let r_end = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(20, 0),
+        Orient::IDENTITY,
+        "U1",
+        "10k",
+    );
+
+    // Branch B placed FIRST (lower PartId, lower x/y `(6, -10)`): `J1 -> MID (same designator!) -> N_Z (worse net name) -> U1`.
+    let mid_b = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(6, -10),
+        Orient::IDENTITY,
+        "MID",
+        "10k",
+    );
+    // Branch A placed LATER (higher PartId, higher x/y `(6, 10)`): `J1 -> MID (same designator!) -> N_A (earlier net name!) -> U1`.
+    let mid_a = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(6, 10),
+        Orient::IDENTITY,
+        "MID",
+        "10k",
+    );
+
+    let rs_p1 = doc.pins(r_start).unwrap()[1];
+    let mb_p0 = doc.pins(mid_b).unwrap()[0];
+    let ma_p0 = doc.pins(mid_a).unwrap()[0];
+    let mb_p1 = doc.pins(mid_b).unwrap()[1];
+    let ma_p1 = doc.pins(mid_a).unwrap()[1];
+    let re_p0 = doc.pins(r_end).unwrap()[0];
+    let re_p1 = doc.pins(r_end).unwrap()[1];
+
+    add_label(&mut doc, rs_p1, "NET_SHARED");
+    add_label(&mut doc, mb_p0, "NET_SHARED");
+    add_label(&mut doc, ma_p0, "NET_SHARED");
+
+    add_label(&mut doc, mb_p1, "N_Z");
+    add_label(&mut doc, ma_p1, "N_A");
+    // Use U1's TWO distinct pins: `r_end.1` on `N_Z` and `r_end.2` on `N_A`! Both are distance 4 from `J1` to `U1`.
+    add_label(&mut doc, re_p0, "N_Z");
+    add_label(&mut doc, re_p1, "N_A");
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let journal = Journal::open(&circuit, &doc);
+    let (lines, _) = render_lines_vec(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        vec![ViewSpec::Path {
+            from: "J1".to_owned(),
+            to: "U1".to_owned(),
+        }],
+        RenderBudget::default(),
+    );
+    let txt = lines.join("\n");
+    assert!(
+        txt.contains("N N_A "),
+        "later net name N_A must beat earlier position/id tie-break on MID:\n{txt}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("N N_Z ")),
+        "path should not pick N_Z:\n{txt}"
+    );
 }

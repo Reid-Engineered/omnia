@@ -30,12 +30,16 @@ use super::view::{
         NetMemberJson, NetRowJson, build_member_json, format_member_pin_token, net_kind_str,
         resolve_net_handle,
     },
+    net_by_cd18_rank, net_cd18_rank,
     outline::{
         PartRowJson, PinNetJson, TextTruncationJson, format_net_key_bounded,
         format_net_name_budgeted, format_part_outline_line, ordered_part_rows, part_symbol_name,
     },
     path::{GraphNode, PathStepJson, resolve_path_endpoint, shortest_non_hub_path},
-    since::{SinceRowJson, event_to_json, format_since_event_line, query_since_with},
+    since::{
+        SinceRowJson, event_to_json, format_since_event_line, push_endpoint_budgeted,
+        query_since_with,
+    },
     summary::{SummaryData, SummaryRowJson, collect_summary},
     text::{
         fit_document_string, parse_and_resolve_text, resolve_text_target, slice_text_page,
@@ -184,11 +188,13 @@ enum PreparedView {
         tier: Option<u8>,
         handle: Option<Entity>,
         finding_pos: usize,
+        sub_pos: usize,
     },
     Path {
         from: Entity,
         to: Entity,
         step_pos: usize,
+        sub_pos: usize,
     },
     Check {
         resolved: ResolvedCheck,
@@ -234,7 +240,7 @@ impl PreparedView {
                 member_pos,
                 include_header,
             } => CursorTarget::Net {
-                net_row: *net_row,
+                net_rank: net_cd18_rank(circuit, *net_row),
                 member_pos: *member_pos as u32,
                 include_header: *include_header,
             },
@@ -262,15 +268,23 @@ impl PreparedView {
                 tier,
                 handle,
                 finding_pos,
+                sub_pos,
             } => CursorTarget::Findings {
                 tier: *tier,
                 handle: handle.map(|e| CursorEntity::from_entity(circuit, e)),
                 finding_pos: *finding_pos as u32,
+                sub_pos: *sub_pos as u32,
             },
-            Self::Path { from, to, step_pos } => CursorTarget::Path {
+            Self::Path {
+                from,
+                to,
+                step_pos,
+                sub_pos,
+            } => CursorTarget::Path {
                 from: CursorEntity::from_entity(circuit, *from),
                 to: CursorEntity::from_entity(circuit, *to),
                 step_pos: *step_pos as u32,
+                sub_pos: *sub_pos as u32,
             },
             Self::Check { resolved, step_pos } => match resolved {
                 ResolvedCheck::PinOnNet {
@@ -278,7 +292,7 @@ impl PreparedView {
                 } => CursorTarget::CheckPinOnNet {
                     part: circuit.pin_part_id(*pin),
                     pin: circuit.pin_index(*pin),
-                    net_row: *target_net,
+                    net_rank: net_cd18_rank(circuit, *target_net),
                     step_pos: *step_pos as u32,
                 },
                 ResolvedCheck::ShareNet { a, b, .. } => CursorTarget::CheckShareNet {
@@ -342,6 +356,7 @@ fn prepare_view(ctx: &ViewContext<'_>, spec: &ViewSpec) -> Result<PreparedView, 
                 tier: *tier,
                 handle: ent,
                 finding_pos: 0,
+                sub_pos: 0,
             })
         }
         ViewSpec::Path { from, to } => {
@@ -351,6 +366,7 @@ fn prepare_view(ctx: &ViewContext<'_>, spec: &ViewSpec) -> Result<PreparedView, 
                 from: from_e,
                 to: to_e,
                 step_pos: 0,
+                sub_pos: 0,
             })
         }
         ViewSpec::Check(query) => {
@@ -402,15 +418,13 @@ fn prepared_from_cursor(
             pin_pos: pin_pos as usize,
         }),
         CursorTarget::Net {
-            net_row,
+            net_rank,
             member_pos,
             include_header,
         } => {
-            if net_row.index() >= circuit.net_count() {
-                return Err(ViewError::InvalidCursor {
-                    reason: "net row out of range",
-                });
-            }
+            let net_row = net_by_cd18_rank(circuit, net_rank).ok_or(ViewError::InvalidCursor {
+                reason: "net rank out of range",
+            })?;
             Ok(PreparedView::Net {
                 net_row,
                 member_pos: member_pos as usize,
@@ -446,6 +460,7 @@ fn prepared_from_cursor(
             tier,
             handle,
             finding_pos,
+            sub_pos,
         } => {
             let ent = match handle {
                 Some(ce) => Some(ce.to_entity(circuit).ok_or(ViewError::InvalidCursor {
@@ -457,9 +472,15 @@ fn prepared_from_cursor(
                 tier,
                 handle: ent,
                 finding_pos: finding_pos as usize,
+                sub_pos: sub_pos as usize,
             })
         }
-        CursorTarget::Path { from, to, step_pos } => {
+        CursorTarget::Path {
+            from,
+            to,
+            step_pos,
+            sub_pos,
+        } => {
             let fe = from.to_entity(circuit).ok_or(ViewError::InvalidCursor {
                 reason: "path from entity missing",
             })?;
@@ -470,29 +491,29 @@ fn prepared_from_cursor(
                 from: fe,
                 to: te,
                 step_pos: step_pos as usize,
+                sub_pos: sub_pos as usize,
             })
         }
         CursorTarget::CheckPinOnNet {
             part,
             pin,
-            net_row,
+            net_rank,
             step_pos,
         } => {
             let pin_row = circuit.pin_row(part, pin).ok_or(ViewError::InvalidCursor {
                 reason: "check pin missing",
             })?;
-            if net_row.index() >= circuit.net_count() {
-                return Err(ViewError::InvalidCursor {
-                    reason: "check net row out of range",
-                });
-            }
+            let target_net =
+                net_by_cd18_rank(circuit, net_rank).ok_or(ViewError::InvalidCursor {
+                    reason: "check net rank out of range",
+                })?;
             let pin_net = circuit.pin_net_row(pin_row);
             Ok(PreparedView::Check {
                 resolved: ResolvedCheck::PinOnNet {
                     pin: pin_row,
                     pin_net,
-                    target_net: net_row,
-                    matched: pin_net == net_row,
+                    target_net,
+                    matched: pin_net == target_net,
                 },
                 step_pos: step_pos as usize,
             })
@@ -681,16 +702,17 @@ pub(crate) fn render_since_standalone_inner(
         total_budget.saturating_sub(OUTER_ENVELOPE_RESERVE)
     };
     let mut row_scratch = Vec::with_capacity(512);
+    let mut args = RenderArgs {
+        view_budget,
+        format,
+        row_scratch: &mut row_scratch,
+    };
     let view = render_since_view(
         circuit,
         journal,
         &[],
-        from_rev,
-        event_pos,
-        sub_pos,
-        view_budget,
-        format,
-        &mut row_scratch,
+        (from_rev, event_pos, sub_pos),
+        &mut args,
     )?;
 
     let doc_doc = RenderedDocument { views: vec![view] };
@@ -780,6 +802,14 @@ fn render_elided_stub(circuit: &Circuit, pv: &PreparedView, format: Format) -> R
     }
 }
 
+/// Bundled per-view render parameters so helper functions stay well within clippy's
+/// argument-count limits without `#[allow]`.
+struct RenderArgs<'a> {
+    view_budget: usize,
+    format: Format,
+    row_scratch: &'a mut Vec<u8>,
+}
+
 fn render_single_view(
     ctx: &ViewContext<'_>,
     pv: &PreparedView,
@@ -787,14 +817,17 @@ fn render_single_view(
     format: Format,
     row_scratch: &mut Vec<u8>,
 ) -> Result<RenderedView, ViewError> {
+    let mut args = RenderArgs {
+        view_budget,
+        format,
+        row_scratch,
+    };
     match pv {
         PreparedView::Summary { item_pos } => Ok(render_summary_view(
             ctx.circuit,
             ctx.findings,
             *item_pos,
-            view_budget,
-            format,
-            row_scratch,
+            &mut args,
         )),
         PreparedView::Outline {
             limit,
@@ -805,9 +838,9 @@ fn render_single_view(
             *limit,
             *part_pos,
             *pin_pos,
-            view_budget,
-            format,
-            row_scratch,
+            args.view_budget,
+            args.format,
+            args.row_scratch,
         )),
         PreparedView::Net {
             net_row,
@@ -818,9 +851,9 @@ fn render_single_view(
             *net_row,
             *member_pos,
             *include_header,
-            view_budget,
-            format,
-            row_scratch,
+            args.view_budget,
+            args.format,
+            args.row_scratch,
         )),
         PreparedView::Focus {
             root,
@@ -828,14 +861,7 @@ fn render_single_view(
             step_pos,
             sub_pos,
         } => Ok(render_focus_view(
-            ctx,
-            *root,
-            *depth,
-            *step_pos,
-            *sub_pos,
-            view_budget,
-            format,
-            row_scratch,
+            ctx, *root, *depth, *step_pos, *sub_pos, &mut args,
         )),
         PreparedView::Since {
             from_rev,
@@ -850,48 +876,44 @@ fn render_single_view(
                 ctx.circuit,
                 journal,
                 ctx.findings,
-                *from_rev,
-                *event_pos,
-                *sub_pos,
-                view_budget,
-                format,
-                row_scratch,
+                (*from_rev, *event_pos, *sub_pos),
+                &mut args,
             )
         }
         PreparedView::Findings {
             tier,
             handle,
             finding_pos,
+            sub_pos,
         } => Ok(render_findings_view(
             ctx.circuit,
             ctx.findings,
-            *tier,
-            *handle,
-            *finding_pos,
-            view_budget,
-            format,
-            row_scratch,
+            (*tier, *handle),
+            (*finding_pos, *sub_pos),
+            &mut args,
         )),
-        PreparedView::Path { from, to, step_pos } => Ok(render_path_view(
-            ctx,
-            *from,
-            *to,
-            *step_pos,
-            view_budget,
-            format,
-            row_scratch,
+        PreparedView::Path {
+            from,
+            to,
+            step_pos,
+            sub_pos,
+        } => Ok(render_path_view(
+            ctx, *from, *to, *step_pos, *sub_pos, &mut args,
         )),
         PreparedView::Check { resolved, step_pos } => Ok(render_check_view(
             ctx.circuit,
             resolved,
             *step_pos,
-            view_budget,
-            format,
-            row_scratch,
+            &mut args,
         )),
-        PreparedView::Text { target, offset } => {
-            render_text_view(ctx.circuit, ctx.doc, *target, *offset, view_budget, format)
-        }
+        PreparedView::Text { target, offset } => render_text_view(
+            ctx.circuit,
+            ctx.doc,
+            *target,
+            *offset,
+            args.view_budget,
+            args.format,
+        ),
     }
 }
 
@@ -942,6 +964,226 @@ fn measure_json_row<T: Serialize>(row: &T, scratch: &mut Vec<u8>) -> usize {
 
 const ELISION_LINE_RESERVE: usize = 132;
 const JSON_ELISION_RESERVE: usize = 128;
+
+#[inline]
+fn compute_field_budget(view_budget: usize, divisor: usize) -> usize {
+    if view_budget == usize::MAX {
+        usize::MAX
+    } else {
+        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + ELISION_LINE_RESERVE + 256)
+            / divisor.max(1)
+    }
+}
+
+/// Partitions `all_items` into contiguous `[start..end)` fragments whose serialized JSON row fits
+/// within `first_cap` (fragment 0) and `subsequent_cap` (later fragments), advancing at least
+/// one element per fragment (`CK15`).
+fn partition_slice_fragments<T: Clone, R: Serialize>(
+    all_items: &[T],
+    first_cap: usize,
+    subsequent_cap: usize,
+    scratch: &mut Vec<u8>,
+    mut build_probe: impl FnMut(Vec<T>, usize, bool) -> R,
+) -> Vec<(usize, usize)> {
+    let total = all_items.len();
+    if total == 0 {
+        return vec![(0, 0)];
+    }
+    let mut frags = Vec::new();
+    let mut start = 0usize;
+    while start < total {
+        let cap = if frags.is_empty() {
+            first_cap
+        } else {
+            subsequent_cap
+        };
+        let is_first = frags.is_empty();
+        let mut items = Vec::new();
+        let mut end = start;
+        while end < total {
+            items.push(all_items[end].clone());
+            let row = build_probe(items.clone(), total, is_first);
+            let sz = measure_json_row(&row, scratch);
+            if sz > cap && end > start {
+                items.pop();
+                break;
+            }
+            end += 1;
+        }
+        if end == start {
+            end = start + 1;
+        }
+        frags.push((start, end));
+        start = end;
+    }
+    frags
+}
+
+/// Emits one `PartRow` step (`P` line and/or `+` pin continuations) into `acc` respecting
+/// `view_budget`, returning `(step_started_here, next_pin_pos)`.
+fn emit_part_step_lines(
+    ctx: &ViewContext<'_>,
+    part_row: PartRow,
+    start_pin: usize,
+    field_budget: usize,
+    view_budget: usize,
+    acc: &mut LinesAccumulator,
+) -> (bool, Option<usize>) {
+    let circuit = ctx.circuit;
+    let doc = ctx.doc;
+    let symbols = ctx.symbols;
+    let pins: Vec<PinRow> = circuit.part_pin_rows(part_row).collect();
+    let mut line_buf = String::with_capacity(128);
+    let mut cur_pin = start_pin;
+    let mut started = false;
+
+    if cur_pin == 0 {
+        let has_long = format_part_outline_line(circuit, doc, symbols, part_row, &mut line_buf);
+        let unsplit_fits_now =
+            !has_long && acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget);
+        if unsplit_fits_now && (view_budget == usize::MAX || line_buf.len() <= 512) {
+            acc.push(line_buf);
+            return (true, None);
+        }
+        let unsplit_fits_fresh = !has_long
+            && (view_budget == usize::MAX
+                || VIEW_WRAPPER_RESERVE
+                    + 180
+                    + ELISION_LINE_RESERVE
+                    + line_buf.len().max(json_encoded_string_len(&line_buf))
+                    <= view_budget)
+            && line_buf.len() <= 512;
+        if acc.lines.len() > 2 && unsplit_fits_fresh {
+            return (false, Some(0));
+        }
+
+        build_budgeted_part_header(circuit, symbols, part_row, field_budget, &mut line_buf);
+        if !pins.is_empty() {
+            line_buf.push_str(" |");
+        }
+        while cur_pin < pins.len() {
+            let before_len = line_buf.len();
+            line_buf.push(' ');
+            push_pin_net_pair_budgeted(circuit, pins[cur_pin], field_budget, &mut line_buf);
+            let line_cap_ok = view_budget == usize::MAX || (cur_pin == 0 || line_buf.len() <= 512);
+            if !line_cap_ok || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            {
+                line_buf.truncate(before_len);
+                break;
+            }
+            cur_pin += 1;
+        }
+        let header_fits = acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget);
+        let must_emit_first = acc.lines.len() == 2;
+        if (pins.is_empty() && (header_fits || must_emit_first))
+            || (!pins.is_empty() && (cur_pin > 0 || must_emit_first))
+        {
+            if cur_pin == 0 && !pins.is_empty() && must_emit_first {
+                line_buf.push(' ');
+                push_pin_net_pair_budgeted(circuit, pins[0], field_budget, &mut line_buf);
+                cur_pin = 1;
+            }
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
+            return (false, Some(0));
+        }
+    }
+
+    while cur_pin < pins.len() {
+        line_buf.clear();
+        line_buf.push('+');
+        let start_p = cur_pin;
+        while cur_pin < pins.len() {
+            let before_len = line_buf.len();
+            line_buf.push(' ');
+            push_pin_net_pair_budgeted(circuit, pins[cur_pin], field_budget, &mut line_buf);
+            let over_len = view_budget != usize::MAX && line_buf.len() > 512;
+            if cur_pin > start_p
+                && (over_len
+                    || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+            {
+                line_buf.truncate(before_len);
+                break;
+            }
+            cur_pin += 1;
+        }
+        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            || acc.lines.len() == 2
+        {
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
+            return (started, Some(start_p));
+        }
+    }
+
+    (started, None)
+}
+
+/// Packs one `PartRowJson` (or a `part n of m` fragment) for JSON views, returning
+/// `Ok((row, next_pin_pos))` when admitted or `Err(stop_pin)` if the page has no room.
+fn fit_part_step_json(
+    circuit: &Circuit,
+    symbols: &SymbolLibrary,
+    part_row: PartRow,
+    cur_pin: usize,
+    ctx_budget: (usize, usize, bool),
+    row_scratch: &mut Vec<u8>,
+) -> Result<(PartRowJson, Option<usize>), usize> {
+    let (used, view_budget, page_is_empty) = ctx_budget;
+    let field_budget = compute_field_budget(view_budget, 8);
+    let base_row = build_part_row_json(circuit, symbols, part_row, field_budget);
+    let total_pins = base_row.pins.len();
+    let full_len = measure_json_row(&base_row, row_scratch);
+    let sep = usize::from(!page_is_empty);
+
+    if cur_pin == 0
+        && (view_budget == usize::MAX
+            || used + sep + full_len + JSON_ELISION_RESERVE <= view_budget)
+    {
+        return Ok((base_row, None));
+    }
+    if cur_pin == 0
+        && !page_is_empty
+        && VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE + full_len <= view_budget
+    {
+        return Err(0);
+    }
+    if total_pins == 0 {
+        if page_is_empty {
+            return Ok((base_row, None));
+        }
+        return Err(0);
+    }
+
+    let first_cap = view_budget.saturating_sub(used + sep + JSON_ELISION_RESERVE);
+    let sub_cap = view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+    let frags = partition_part_pin_fragments(&base_row, first_cap, sub_cap, row_scratch);
+    let frag_idx = frags
+        .iter()
+        .position(|&(s, _)| s == cur_pin)
+        .unwrap_or_else(|| {
+            frags
+                .iter()
+                .position(|&(s, e)| cur_pin >= s && cur_pin < e)
+                .unwrap_or(0)
+        });
+    let (_, frag_end) = frags[frag_idx];
+    let mut frag_row = base_row;
+    let id_clone = frag_row.id.clone();
+    frag_row.key = Some(id_clone);
+    frag_row.part = Some((frag_idx + 1) as u32);
+    frag_row.of = Some(frags.len() as u32);
+    frag_row.pins = frag_row.pins[cur_pin..frag_end].to_vec();
+    let frag_len = measure_json_row(&frag_row, row_scratch);
+    if page_is_empty || used + sep + frag_len + JSON_ELISION_RESERVE <= view_budget {
+        let next_pin = (frag_end < total_pins).then_some(frag_end);
+        Ok((frag_row, next_pin))
+    } else {
+        Err(cur_pin)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 1. `outline` view
@@ -1656,7 +1898,7 @@ fn render_net_view(
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Net {
-                        net_row,
+                        net_rank: net_cd18_rank(circuit, net_row),
                         member_pos: cur as u32,
                         include_header: false,
                     },
@@ -1721,18 +1963,35 @@ fn render_net_view(
             } else if view_budget == usize::MAX {
                 (total_pins, None, None)
             } else {
-                let frags = partition_net_member_fragments(
-                    &key_str,
-                    &name_str,
-                    kind_str,
-                    total_pins,
-                    is_hub,
-                    is_ground_ref,
-                    &aliases,
-                    &text_handles,
+                let mut probe_base = NetRowJson {
+                    kind: Cow::Borrowed("net"),
+                    key: key_str.clone(),
+                    part: Some(1),
+                    of: Some(total_pins as u32),
+                    name: name_str.clone(),
+                    net_kind: Cow::Borrowed(kind_str),
+                    pins: total_pins,
+                    hub: is_hub,
+                    ground_reference: is_ground_ref,
+                    aliases: aliases.clone(),
+                    members: Vec::new(),
+                    text_handles: text_handles.clone(),
+                };
+                let frags = partition_slice_fragments(
                     &all_members,
                     base_cap,
+                    base_cap,
                     row_scratch,
+                    |items, total, is_first| {
+                        probe_base.of = Some(total as u32);
+                        if !is_first {
+                            probe_base.aliases.clear();
+                        } else {
+                            probe_base.aliases = aliases.clone();
+                        }
+                        probe_base.members = items;
+                        probe_base.clone()
+                    },
                 );
                 if frags.len() <= 1 && start_member_pos == 0 {
                     (total_pins, None, None)
@@ -1778,7 +2037,7 @@ fn render_net_view(
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Net {
-                        net_row,
+                        net_rank: net_cd18_rank(circuit, net_row),
                         member_pos: slice_end as u32,
                         include_header: false,
                     },
@@ -1808,92 +2067,30 @@ fn render_net_view(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn partition_net_member_fragments(
-    key: &str,
-    name: &str,
-    net_kind: &'static str,
-    pins: usize,
-    hub: bool,
-    ground_reference: bool,
-    aliases: &[String],
-    text_handles: &[TextTruncationJson],
-    all_members: &[NetMemberJson],
-    cap: usize,
-    scratch: &mut Vec<u8>,
-) -> Vec<(usize, usize)> {
-    let total = all_members.len();
-    let mut frags = Vec::new();
-    let mut start = 0usize;
-    let mut probe = NetRowJson {
-        kind: Cow::Borrowed("net"),
-        key: key.to_owned(),
-        part: Some(1),
-        of: Some(total as u32),
-        name: name.to_owned(),
-        net_kind: Cow::Borrowed(net_kind),
-        pins,
-        hub,
-        ground_reference,
-        aliases: aliases.to_vec(),
-        members: Vec::new(),
-        text_handles: text_handles.to_vec(),
-    };
-
-    while start < total {
-        probe.members.clear();
-        if !frags.is_empty() {
-            probe.aliases.clear();
-        }
-        let mut end = start;
-        while end < total {
-            probe.members.push(all_members[end].clone());
-            let sz = measure_json_row(&probe, scratch);
-            if sz > cap && end > start {
-                probe.members.pop();
-                break;
-            }
-            end += 1;
-        }
-        if end == start {
-            end = start + 1;
-        }
-        frags.push((start, end));
-        start = end;
-    }
-    frags
-}
-
 // ---------------------------------------------------------------------------
 // 3. `focus` view
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn render_focus_view(
     ctx: &ViewContext<'_>,
     root: Entity,
     depth: u8,
     start_step: usize,
-    _start_sub: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    start_sub: usize,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
     let circuit = ctx.circuit;
     let doc = ctx.doc;
     let symbols = ctx.symbols;
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
 
     let (steps, part_cnt, net_cnt) = collect_focus_steps(circuit, doc, symbols, root, depth);
     let total_steps = steps.len();
     let root_handle = root.typed_handle(circuit);
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + ELISION_LINE_RESERVE + 128) / 5
-    };
+    let field_budget = compute_field_budget(view_budget, 8);
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -1901,158 +2098,159 @@ fn render_focus_view(
                     .to_owned(),
             );
             let header_idx = acc.lines.len();
+            let cont_suffix = if start_sub > 0 && start_step < total_steps {
+                match steps[start_step] {
+                    FocusStep::Part(pr) => format!(" continuing=part:{}", circuit.part_id(pr).0),
+                    FocusStep::Net(_) => String::new(),
+                }
+            } else {
+                String::new()
+            };
             acc.push(format!(
-                "= focus rev={rev} root={root_handle} depth={depth} parts={part_cnt} nets={net_cnt} shown={total_steps}"
+                "= focus rev={rev} root={root_handle} depth={depth} parts={part_cnt} nets={net_cnt} shown={total_steps}{cont_suffix}"
             ));
 
             let mut cur = start_step;
+            let mut cur_sub = start_sub;
             let mut shown = 0usize;
+            let mut next_cursor: Option<(usize, usize)> = None;
             let mut line_buf = String::with_capacity(128);
 
             while cur < total_steps {
-                let step = steps[cur];
-                let mut step_lines: Vec<String> = Vec::new();
-                match step {
+                match steps[cur] {
                     FocusStep::Part(pr) => {
-                        let has_long =
-                            format_part_outline_line(circuit, doc, symbols, pr, &mut line_buf);
-                        if !has_long && line_buf.len() <= 512 {
-                            step_lines.push(line_buf.clone());
-                        } else {
-                            build_budgeted_part_header(
-                                circuit,
-                                symbols,
-                                pr,
-                                field_budget,
-                                &mut line_buf,
-                            );
-                            let pins: Vec<PinRow> = circuit.part_pin_rows(pr).collect();
-                            if !pins.is_empty() {
-                                line_buf.push_str(" |");
-                            }
-                            let mut idx = 0usize;
-                            while idx < pins.len() {
-                                let before = line_buf.len();
-                                line_buf.push(' ');
-                                push_pin_net_pair_budgeted(
-                                    circuit,
-                                    pins[idx],
-                                    field_budget,
-                                    &mut line_buf,
-                                );
-                                if idx > 0 && line_buf.len() > 512 {
-                                    line_buf.truncate(before);
-                                    break;
-                                }
-                                idx += 1;
-                            }
-                            step_lines.push(line_buf.clone());
-                            while idx < pins.len() {
-                                line_buf.clear();
-                                line_buf.push('+');
-                                let s = idx;
-                                while idx < pins.len() {
-                                    let before = line_buf.len();
-                                    line_buf.push(' ');
-                                    push_pin_net_pair_budgeted(
-                                        circuit,
-                                        pins[idx],
-                                        field_budget,
-                                        &mut line_buf,
-                                    );
-                                    if idx > s && line_buf.len() > 512 {
-                                        line_buf.truncate(before);
-                                        break;
-                                    }
-                                    idx += 1;
-                                }
-                                step_lines.push(line_buf.clone());
-                            }
+                        let (started, stop_pin) = emit_part_step_lines(
+                            ctx,
+                            pr,
+                            cur_sub,
+                            field_budget,
+                            view_budget,
+                            &mut acc,
+                        );
+                        if started {
+                            shown += 1;
                         }
+                        if let Some(np) = stop_pin {
+                            next_cursor = Some((cur, np));
+                            break;
+                        }
+                        cur += 1;
+                        cur_sub = 0;
                     }
                     FocusStep::Net(nr) => {
                         let pin_rows = circuit.net_pin_rows(nr);
                         let pin_count = pin_rows.len();
                         let is_hub = circuit.net_is_hub(nr);
-                        let kind_str = net_kind_str(circuit.net_kind(nr));
-                        line_buf.clear();
-                        line_buf.push_str("N ");
-                        format_net_name_budgeted(circuit, nr, field_budget, &mut line_buf);
-                        line_buf.push(' ');
-                        let (key_str, _) = format_net_key_bounded(circuit, nr, field_budget);
-                        line_buf.push_str(&key_str);
-                        let _ = write!(line_buf, " {kind_str} {pin_count}");
-                        if is_hub {
-                            line_buf.push_str(" hub");
-                        }
-                        step_lines.push(line_buf.clone());
+                        let inline_cap = if is_hub {
+                            0
+                        } else {
+                            pin_count.min(INLINE_MEMBER_LIMIT)
+                        };
 
-                        // Inline members only for non-hub nets, capped at `INLINE_MEMBER_LIMIT` (16, CK7).
-                        if !is_hub && !pin_rows.is_empty() {
+                        let mut m_idx = cur_sub.saturating_sub(usize::from(cur_sub > 0));
+                        let mut step_started = false;
+                        if cur_sub == 0 {
+                            let kind_str = net_kind_str(circuit.net_kind(nr));
+                            line_buf.clear();
+                            line_buf.push_str("N ");
+                            format_net_name_budgeted(circuit, nr, field_budget, &mut line_buf);
+                            line_buf.push(' ');
+                            let (key_str, _) = format_net_key_bounded(circuit, nr, field_budget);
+                            line_buf.push_str(&key_str);
+                            let _ = write!(line_buf, " {kind_str} {pin_count}");
+                            if is_hub {
+                                line_buf.push_str(" hub");
+                            }
+                            if !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                                && acc.lines.len() > 2
+                            {
+                                next_cursor = Some((cur, 0));
+                                break;
+                            }
+                            acc.push(line_buf.clone());
+                            shown += 1;
+                            step_started = true;
+                        }
+
+                        let mut stopped_mid = false;
+                        while m_idx < inline_cap {
                             line_buf.clear();
                             line_buf.push('M');
-                            let inline_count = pin_count.min(INLINE_MEMBER_LIMIT);
-                            for &pr in &pin_rows[..inline_count] {
+                            let chunk_start = m_idx;
+                            while m_idx < inline_cap {
+                                let before = line_buf.len();
                                 line_buf.push(' ');
-                                format_member_pin_token(circuit, pr, field_budget, &mut line_buf);
+                                format_member_pin_token(
+                                    circuit,
+                                    pin_rows[m_idx],
+                                    field_budget,
+                                    &mut line_buf,
+                                );
+                                let over_cap = view_budget != usize::MAX && line_buf.len() > 512;
+                                if m_idx > chunk_start
+                                    && (over_cap
+                                        || !acc.fits_with_reserve(
+                                            &line_buf,
+                                            ELISION_LINE_RESERVE,
+                                            view_budget,
+                                        ))
+                                {
+                                    line_buf.truncate(before);
+                                    break;
+                                }
+                                m_idx += 1;
                             }
-                            step_lines.push(line_buf.clone());
+                            if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                                || acc.lines.len() == 2
+                            {
+                                acc.push(line_buf.clone());
+                                if !step_started {
+                                    shown += 1;
+                                    step_started = true;
+                                }
+                            } else {
+                                next_cursor = Some((cur, chunk_start + 1));
+                                stopped_mid = true;
+                                break;
+                            }
                         }
+                        if stopped_mid {
+                            break;
+                        }
+                        cur += 1;
+                        cur_sub = 0;
                     }
-                }
-
-                // Check if all lines of this step fit in remaining budget.
-                let mut t_extra = 0usize;
-                let mut j_extra = 0usize;
-                for (i, l) in step_lines.iter().enumerate() {
-                    t_extra += l.len() + usize::from(!(acc.lines.is_empty() && i == 0));
-                    j_extra +=
-                        json_encoded_string_len(l) + usize::from(!(acc.lines.is_empty() && i == 0));
-                }
-                let fits = view_budget == usize::MAX
-                    || (acc.text_bytes + t_extra + ELISION_LINE_RESERVE <= view_budget
-                        && acc.json_bytes + j_extra + ELISION_LINE_RESERVE <= view_budget);
-                if fits || shown == 0 {
-                    for l in step_lines {
-                        acc.push(l);
-                    }
-                    shown += 1;
-                    cur += 1;
-                } else {
-                    break;
                 }
             }
 
             let updated_header = format!(
-                "= focus rev={rev} root={root_handle} depth={depth} parts={part_cnt} nets={net_cnt} shown={shown}"
+                "= focus rev={rev} root={root_handle} depth={depth} parts={part_cnt} nets={net_cnt} shown={shown}{cont_suffix}"
             );
             let diff = updated_header.len() as isize - acc.lines[header_idx].len() as isize;
             acc.text_bytes = (acc.text_bytes as isize + diff) as usize;
             acc.json_bytes = (acc.json_bytes as isize + diff) as usize;
             acc.lines[header_idx] = updated_header;
 
-            let elided = if cur < total_steps {
-                let remaining = total_steps - cur;
+            let elided = next_cursor.map(|(step_p, sub_p)| {
+                let remaining = total_steps.saturating_sub(step_p);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Focus {
                         root: CursorEntity::from_entity(circuit, root),
                         depth,
-                        step_pos: cur as u32,
-                        sub_pos: 0,
+                        step_pos: step_p as u32,
+                        sub_pos: sub_p as u32,
                     },
                 )
                 .encode();
                 acc.push(format!(
                     ". {remaining} more items; next focus cursor={cursor}"
                 ));
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "focus".to_owned(),
@@ -2073,11 +2271,37 @@ fn render_focus_view(
             let mut rows = Vec::new();
             let mut used = VIEW_WRAPPER_RESERVE;
             let mut cur = start_step;
+            let mut cur_sub = start_sub;
+            let mut next_cursor: Option<(usize, usize)> = None;
 
             while cur < total_steps {
-                let row = match steps[cur] {
+                match steps[cur] {
                     FocusStep::Part(pr) => {
-                        FocusRowJson::Part(build_part_row_json(circuit, symbols, pr, field_budget))
+                        match fit_part_step_json(
+                            circuit,
+                            symbols,
+                            pr,
+                            cur_sub,
+                            (used, view_budget, rows.is_empty()),
+                            args.row_scratch,
+                        ) {
+                            Ok((part_row, next_pin)) => {
+                                let sep = usize::from(!rows.is_empty());
+                                let sz = measure_json_row(&part_row, args.row_scratch);
+                                used += sep + sz;
+                                rows.push(ViewRowJson::Focus(FocusRowJson::Part(part_row)));
+                                if let Some(np) = next_pin {
+                                    next_cursor = Some((cur, np));
+                                    break;
+                                }
+                                cur += 1;
+                                cur_sub = 0;
+                            }
+                            Err(stop_pin) => {
+                                next_cursor = Some((cur, stop_pin));
+                                break;
+                            }
+                        }
                     }
                     FocusStep::Net(nr) => {
                         let pin_rows = circuit.net_pin_rows(nr);
@@ -2094,11 +2318,15 @@ fn render_focus_view(
                         if let Some(t) = nt {
                             text_handles.push(TextTruncationJson::from_trunc("name", &t));
                         }
-                        let aliases: Vec<String> = circuit
-                            .net_candidate_names(nr)
-                            .map(|c| fit_document_string(c, None, field_budget).0)
-                            .collect();
-                        let (members, members_truncated) = if is_hub {
+                        let aliases: Vec<String> = if cur_sub == 0 {
+                            circuit
+                                .net_candidate_names(nr)
+                                .map(|c| fit_document_string(c, None, field_budget).0)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let (all_members, members_truncated) = if is_hub {
                             (Vec::new(), pin_count > 0)
                         } else {
                             let cap = pin_count.min(INLINE_MEMBER_LIMIT);
@@ -2109,58 +2337,150 @@ fn render_focus_view(
                             (list, pin_count > INLINE_MEMBER_LIMIT)
                         };
                         let summary = format!("{name_str} ({pin_count} pins)");
-                        FocusRowJson::Net {
+                        let total_m = all_members.len();
+                        let unsplit = FocusRowJson::Net {
                             kind: Cow::Borrowed("net"),
-                            key: key_str,
+                            key: key_str.clone(),
                             part: None,
                             of: None,
+                            name: name_str.clone(),
+                            net_kind: Cow::Borrowed(kind_str),
+                            pins: pin_count,
+                            hub: is_hub,
+                            ground_reference: is_ground_ref,
+                            summary: summary.clone(),
+                            aliases: aliases.clone(),
+                            members: all_members.clone(),
+                            members_truncated,
+                            text_handles: text_handles.clone(),
+                        };
+                        let full_sz = measure_json_row(&unsplit, args.row_scratch);
+                        let sep = usize::from(!rows.is_empty());
+
+                        if cur_sub == 0
+                            && (view_budget == usize::MAX
+                                || used + sep + full_sz + JSON_ELISION_RESERVE <= view_budget)
+                        {
+                            used += sep + full_sz;
+                            rows.push(ViewRowJson::Focus(unsplit));
+                            cur += 1;
+                            cur_sub = 0;
+                            continue;
+                        }
+                        if cur_sub == 0
+                            && !rows.is_empty()
+                            && VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE + full_sz <= view_budget
+                        {
+                            next_cursor = Some((cur, 0));
+                            break;
+                        }
+                        if total_m == 0 {
+                            if rows.is_empty() {
+                                used += full_sz;
+                                rows.push(ViewRowJson::Focus(unsplit));
+                                cur += 1;
+                                cur_sub = 0;
+                                continue;
+                            }
+                            next_cursor = Some((cur, 0));
+                            break;
+                        }
+
+                        let first_cap =
+                            view_budget.saturating_sub(used + sep + JSON_ELISION_RESERVE);
+                        let sub_cap =
+                            view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+                        let frags = partition_slice_fragments(
+                            &all_members,
+                            sub_cap,
+                            sub_cap,
+                            args.row_scratch,
+                            |items, tot, is_first| FocusRowJson::Net {
+                                kind: Cow::Borrowed("net"),
+                                key: key_str.clone(),
+                                part: Some(1),
+                                of: Some(tot as u32),
+                                name: name_str.clone(),
+                                net_kind: Cow::Borrowed(kind_str),
+                                pins: pin_count,
+                                hub: is_hub,
+                                ground_reference: is_ground_ref,
+                                summary: summary.clone(),
+                                aliases: if is_first {
+                                    aliases.clone()
+                                } else {
+                                    Vec::new()
+                                },
+                                members: items,
+                                members_truncated,
+                                text_handles: text_handles.clone(),
+                            },
+                        );
+                        let frag_idx = frags
+                            .iter()
+                            .position(|&(s, _)| s == cur_sub)
+                            .unwrap_or_else(|| {
+                                frags
+                                    .iter()
+                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                                    .unwrap_or(0)
+                            });
+                        let (_, frag_end) = frags[frag_idx];
+                        let frag_row = FocusRowJson::Net {
+                            kind: Cow::Borrowed("net"),
+                            key: key_str,
+                            part: Some((frag_idx + 1) as u32),
+                            of: Some(frags.len() as u32),
                             name: name_str,
                             net_kind: Cow::Borrowed(kind_str),
                             pins: pin_count,
                             hub: is_hub,
                             ground_reference: is_ground_ref,
                             summary,
-                            aliases,
-                            members,
+                            aliases: if cur_sub == 0 { aliases } else { Vec::new() },
+                            members: all_members[cur_sub..frag_end].to_vec(),
                             members_truncated,
                             text_handles,
+                        };
+                        let frag_sz = measure_json_row(&frag_row, args.row_scratch);
+                        let _ = first_cap;
+                        if rows.is_empty()
+                            || used + sep + frag_sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + frag_sz;
+                            rows.push(ViewRowJson::Focus(frag_row));
+                            if frag_end < total_m {
+                                next_cursor = Some((cur, frag_end));
+                                break;
+                            }
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, cur_sub));
+                            break;
                         }
                     }
-                };
-                let sz = measure_json_row(&row, row_scratch);
-                let sep = usize::from(!rows.is_empty());
-                if rows.is_empty()
-                    || view_budget == usize::MAX
-                    || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
-                {
-                    used += sep + sz;
-                    rows.push(ViewRowJson::Focus(row));
-                    cur += 1;
-                } else {
-                    break;
                 }
             }
 
             let shown = rows.len();
-            let elided = if cur < total_steps {
-                let remaining = total_steps - cur;
+            let elided = next_cursor.map(|(step_p, sub_p)| {
+                let remaining = total_steps.saturating_sub(step_p);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Focus {
                         root: CursorEntity::from_entity(circuit, root),
                         depth,
-                        step_pos: cur as u32,
-                        sub_pos: 0,
+                        step_pos: step_p as u32,
+                        sub_pos: sub_p as u32,
                     },
                 )
                 .encode();
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "focus".to_owned(),
@@ -2184,18 +2504,14 @@ fn render_focus_view(
 // 4. `since` view
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn render_since_view(
     circuit: &Circuit,
     journal: &Journal,
     findings: &[FindingItem],
-    from_rev: u64,
-    start_event_pos: usize,
-    _start_sub_pos: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    pos: (u64, usize, usize),
+    args: &mut RenderArgs<'_>,
 ) -> Result<RenderedView, ViewError> {
+    let (from_rev, start_event_pos, start_sub_pos) = pos;
     let mut scratch = SinceScratch::new();
     match query_since_with(circuit, journal, from_rev, &mut scratch)? {
         SinceView::UnknownRevision { requested, current } => {
@@ -2208,43 +2524,35 @@ fn render_since_view(
         } => Ok(render_since_truncated(
             circuit,
             findings,
-            requested,
-            base,
-            current,
-            view_budget,
-            format,
-            row_scratch,
+            (requested, base, current),
+            start_sub_pos,
+            args,
         )),
         SinceView::Delta {
             from, to, events, ..
         } => Ok(render_since_delta(
             circuit,
-            from,
-            to,
+            (from, to),
             events,
-            start_event_pos,
-            view_budget,
-            format,
-            row_scratch,
+            (start_event_pos, start_sub_pos),
+            args,
         )),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_since_truncated(
     circuit: &Circuit,
     findings: &[FindingItem],
-    requested: u64,
-    base: u64,
-    current: u64,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    revs: (u64, u64, u64),
+    start_item_pos: usize,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let (requested, base, current) = revs;
     let msg = format!("history truncated at {base}");
     let sum = collect_summary(circuit, findings);
+    let view_budget = args.view_budget;
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -2254,7 +2562,30 @@ fn render_since_truncated(
             acc.push(format!(
                 "= since rev={current} requested={requested} base={base} status=\"{msg}\""
             ));
-            append_summary_lines(&sum, circuit, &mut acc, view_budget);
+            let next_pos = append_summary_lines_paged(
+                &sum,
+                circuit,
+                start_item_pos,
+                &mut acc,
+                view_budget,
+                false,
+            );
+            let elided = next_pos.map(|(rem, npos)| {
+                let cursor = CursorPayload::new(
+                    circuit,
+                    CursorTarget::Since {
+                        from_rev: requested,
+                        event_pos: 0,
+                        sub_pos: npos as u32,
+                    },
+                )
+                .encode();
+                acc.push(format!(". {rem} more items; next since cursor={cursor}"));
+                ElidedInfo {
+                    count: rem,
+                    next: cursor,
+                }
+            });
             RenderedView {
                 view: "since".to_owned(),
                 revision: current,
@@ -2267,27 +2598,48 @@ fn render_since_truncated(
                     truncated: Some(1),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: Some(acc.lines),
                 rows: None,
             }
         }
         Format::Json => {
-            let mut rows = vec![ViewRowJson::Since(SinceRowJson::Truncated {
-                message: msg,
-                requested,
-                base,
-                current,
-            })];
-            let mut used = VIEW_WRAPPER_RESERVE + measure_json_row(&rows[0], row_scratch);
-            append_summary_json_rows(
+            let mut rows = Vec::new();
+            let mut used = VIEW_WRAPPER_RESERVE;
+            if start_item_pos == 0 {
+                let marker = ViewRowJson::Since(SinceRowJson::Truncated {
+                    message: msg,
+                    requested,
+                    base,
+                    current,
+                });
+                used += measure_json_row(&marker, args.row_scratch);
+                rows.push(marker);
+            }
+            let next_pos = append_summary_json_paged(
                 &sum,
                 circuit,
+                start_item_pos,
                 &mut rows,
                 &mut used,
                 view_budget,
-                row_scratch,
+                args.row_scratch,
             );
+            let elided = next_pos.map(|(rem, npos)| {
+                let cursor = CursorPayload::new(
+                    circuit,
+                    CursorTarget::Since {
+                        from_rev: requested,
+                        event_pos: 0,
+                        sub_pos: npos as u32,
+                    },
+                )
+                .encode();
+                ElidedInfo {
+                    count: rem,
+                    next: cursor,
+                }
+            });
             RenderedView {
                 view: "since".to_owned(),
                 revision: current,
@@ -2301,7 +2653,7 @@ fn render_since_truncated(
                     shown: Some(rows.len()),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: None,
                 rows: Some(rows),
             }
@@ -2309,77 +2661,280 @@ fn render_since_truncated(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn since_event_list_len(event: &JournalEvent) -> Option<usize> {
+    match event {
+        JournalEvent::Split { to, .. } => Some(to.len()),
+        JournalEvent::Merge { from, .. } => Some(from.len()),
+        JournalEvent::Finding { handles, .. } => Some(handles.len()),
+        _ => None,
+    }
+}
+
+fn emit_since_event_lines(
+    circuit: &Circuit,
+    event: &JournalEvent,
+    start_sub: usize,
+    field_budget: usize,
+    view_budget: usize,
+    acc: &mut LinesAccumulator,
+) -> (bool, Option<usize>) {
+    let mut line_buf = String::with_capacity(128);
+    if start_sub == 0 {
+        format_since_event_line(circuit, event, field_budget, &mut line_buf);
+        let fits_line = view_budget == usize::MAX || line_buf.len() <= 512;
+        if fits_line && acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
+            acc.push(line_buf);
+            return (true, None);
+        }
+        let fresh_fits = (view_budget == usize::MAX
+            || VIEW_WRAPPER_RESERVE
+                + 180
+                + ELISION_LINE_RESERVE
+                + line_buf.len().max(json_encoded_string_len(&line_buf))
+                <= view_budget)
+            && fits_line;
+        if acc.lines.len() > 2 && fresh_fits {
+            return (false, Some(0));
+        }
+        if since_event_list_len(event).is_none() {
+            if acc.lines.len() == 2
+                || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            {
+                acc.push(line_buf);
+                return (true, None);
+            }
+            return (false, Some(0));
+        }
+    }
+
+    let mut cur_sub = start_sub;
+    let mut started = false;
+    match event {
+        JournalEvent::Split { from, to } => {
+            if to.is_empty() {
+                format_since_event_line(circuit, event, field_budget, &mut line_buf);
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf);
+                    return (true, None);
+                }
+                return (false, Some(0));
+            }
+            while cur_sub < to.len() {
+                line_buf.clear();
+                if cur_sub == 0 && start_sub == 0 && !started {
+                    line_buf.push_str("E split ");
+                    push_endpoint_budgeted(circuit, from, field_budget, &mut line_buf);
+                    line_buf.push_str(" ->");
+                } else {
+                    line_buf.push('+');
+                }
+                let s = cur_sub;
+                while cur_sub < to.len() {
+                    let before = line_buf.len();
+                    line_buf.push(' ');
+                    push_endpoint_budgeted(circuit, &to[cur_sub], field_budget, &mut line_buf);
+                    let over = view_budget != usize::MAX && line_buf.len() > 512;
+                    if cur_sub > s
+                        && (over
+                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+                    {
+                        line_buf.truncate(before);
+                        break;
+                    }
+                    cur_sub += 1;
+                }
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf.clone());
+                    started = true;
+                } else {
+                    return (started, Some(s));
+                }
+            }
+            (started, None)
+        }
+        JournalEvent::Merge { from, to } => {
+            if from.is_empty() {
+                format_since_event_line(circuit, event, field_budget, &mut line_buf);
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf);
+                    return (true, None);
+                }
+                return (false, Some(0));
+            }
+            while cur_sub < from.len() {
+                line_buf.clear();
+                if cur_sub == 0 && start_sub == 0 && !started {
+                    line_buf.push_str("E merge");
+                } else {
+                    line_buf.push('+');
+                }
+                let s = cur_sub;
+                while cur_sub < from.len() {
+                    let before = line_buf.len();
+                    line_buf.push(' ');
+                    push_endpoint_budgeted(circuit, &from[cur_sub], field_budget, &mut line_buf);
+                    if cur_sub + 1 == from.len() {
+                        line_buf.push_str(" -> ");
+                        push_endpoint_budgeted(circuit, to, field_budget, &mut line_buf);
+                    }
+                    let over = view_budget != usize::MAX && line_buf.len() > 512;
+                    if cur_sub > s
+                        && (over
+                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+                    {
+                        line_buf.truncate(before);
+                        break;
+                    }
+                    cur_sub += 1;
+                }
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf.clone());
+                    started = true;
+                } else {
+                    return (started, Some(s));
+                }
+            }
+            (started, None)
+        }
+        JournalEvent::Finding { added, id, handles } => {
+            if handles.is_empty() {
+                format_since_event_line(circuit, event, field_budget, &mut line_buf);
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf);
+                    return (true, None);
+                }
+                return (false, Some(0));
+            }
+            while cur_sub < handles.len() {
+                line_buf.clear();
+                if cur_sub == 0 && start_sub == 0 && !started {
+                    let act = if *added { "added" } else { "cleared" };
+                    let _ = write!(line_buf, "E finding {act} ");
+                    let (id_fit, _) = fit_document_string(id, None, field_budget);
+                    push_ck9_field(&mut line_buf, &id_fit);
+                } else {
+                    line_buf.push('+');
+                }
+                let s = cur_sub;
+                while cur_sub < handles.len() {
+                    let before = line_buf.len();
+                    line_buf.push(' ');
+                    let (h_fit, _) = fit_document_string(&handles[cur_sub], None, field_budget);
+                    push_ck9_field(&mut line_buf, &h_fit);
+                    let over = view_budget != usize::MAX && line_buf.len() > 512;
+                    if cur_sub > s
+                        && (over
+                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+                    {
+                        line_buf.truncate(before);
+                        break;
+                    }
+                    cur_sub += 1;
+                }
+                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                    || acc.lines.len() == 2
+                {
+                    acc.push(line_buf.clone());
+                    started = true;
+                } else {
+                    return (started, Some(s));
+                }
+            }
+            (started, None)
+        }
+        _ => (false, Some(start_sub)),
+    }
+}
+
 fn render_since_delta(
     circuit: &Circuit,
-    from: u64,
-    to: u64,
+    rev_range: (u64, u64),
     events: &[JournalEvent],
-    start_event_pos: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    pos: (usize, usize),
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let (from, to) = rev_range;
+    let (start_event_pos, start_sub_pos) = pos;
+    let view_budget = args.view_budget;
     let total_events = events.len();
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + ELISION_LINE_RESERVE + 128) / 5
-    };
+    let field_budget = compute_field_budget(view_budget, 6);
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push("# lines/1 since: E kind ... ; tokens after the tag are data".to_owned());
             let header_idx = acc.lines.len();
+            let cont_suffix = if start_sub_pos > 0 {
+                " continuing=since"
+            } else {
+                ""
+            };
             acc.push(format!(
-                "= since rev={to} from={from} to={to} events={total_events} shown={total_events}"
+                "= since rev={to} from={from} to={to} events={total_events} shown={total_events}{cont_suffix}"
             ));
 
-            let mut line_buf = String::with_capacity(128);
             let mut cur = start_event_pos;
+            let mut cur_sub = start_sub_pos;
             let mut shown = 0usize;
+            let mut next_cursor: Option<(usize, usize)> = None;
 
             while cur < total_events {
-                format_since_event_line(circuit, &events[cur], field_budget, &mut line_buf);
-                if shown == 0 || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                {
-                    acc.push(line_buf.clone());
+                let (started, stop_sub) = emit_since_event_lines(
+                    circuit,
+                    &events[cur],
+                    cur_sub,
+                    field_budget,
+                    view_budget,
+                    &mut acc,
+                );
+                if started {
                     shown += 1;
-                    cur += 1;
-                } else {
+                }
+                if let Some(ns) = stop_sub {
+                    next_cursor = Some((cur, ns));
                     break;
                 }
+                cur += 1;
+                cur_sub = 0;
             }
 
-            let updated_header =
-                format!("= since rev={to} from={from} to={to} events={total_events} shown={shown}");
+            let updated_header = format!(
+                "= since rev={to} from={from} to={to} events={total_events} shown={shown}{cont_suffix}"
+            );
             let diff = updated_header.len() as isize - acc.lines[header_idx].len() as isize;
             acc.text_bytes = (acc.text_bytes as isize + diff) as usize;
             acc.json_bytes = (acc.json_bytes as isize + diff) as usize;
             acc.lines[header_idx] = updated_header;
 
-            let elided = if cur < total_events {
-                let remaining = total_events - cur;
+            let elided = next_cursor.map(|(ev_p, sub_p)| {
+                let remaining = total_events.saturating_sub(ev_p);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Since {
                         from_rev: from,
-                        event_pos: cur as u32,
-                        sub_pos: 0,
+                        event_pos: ev_p as u32,
+                        sub_pos: sub_p as u32,
                     },
                 )
                 .encode();
                 acc.push(format!(
                     ". {remaining} more events; next since cursor={cursor}"
                 ));
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "since".to_owned(),
@@ -2398,42 +2953,226 @@ fn render_since_delta(
             let mut rows = Vec::new();
             let mut used = VIEW_WRAPPER_RESERVE;
             let mut cur = start_event_pos;
+            let mut cur_sub = start_sub_pos;
+            let mut next_cursor: Option<(usize, usize)> = None;
 
             while cur < total_events {
                 let row = event_to_json(circuit, &events[cur], field_budget);
-                let sz = measure_json_row(&row, row_scratch);
+                let full_sz = measure_json_row(&row, args.row_scratch);
                 let sep = usize::from(!rows.is_empty());
-                if rows.is_empty()
-                    || view_budget == usize::MAX
-                    || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                if cur_sub == 0
+                    && (view_budget == usize::MAX
+                        || used + sep + full_sz + JSON_ELISION_RESERVE <= view_budget)
                 {
-                    used += sep + sz;
+                    used += sep + full_sz;
                     rows.push(ViewRowJson::Since(row));
                     cur += 1;
-                } else {
+                    cur_sub = 0;
+                    continue;
+                }
+                if cur_sub == 0
+                    && !rows.is_empty()
+                    && VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE + full_sz <= view_budget
+                {
+                    next_cursor = Some((cur, 0));
                     break;
+                }
+
+                // Fragment list-bearing events (`Split`, `Merge`, `Finding`).
+                let sub_cap =
+                    view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+                let key_str = format!("since:{from}:{cur}");
+                match row {
+                    SinceRowJson::Split {
+                        from: ep_from,
+                        to: ep_to,
+                        text_handles,
+                        ..
+                    } if !ep_to.is_empty() => {
+                        let frags = partition_slice_fragments(
+                            &ep_to,
+                            sub_cap,
+                            sub_cap,
+                            args.row_scratch,
+                            |items, tot, _| SinceRowJson::Split {
+                                key: Some(key_str.clone()),
+                                part: Some(1),
+                                of: Some(tot as u32),
+                                from: ep_from.clone(),
+                                to: items,
+                                text_handles: text_handles.clone(),
+                            },
+                        );
+                        let frag_idx = frags
+                            .iter()
+                            .position(|&(s, _)| s == cur_sub)
+                            .unwrap_or_else(|| {
+                                frags
+                                    .iter()
+                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                                    .unwrap_or(0)
+                            });
+                        let (_, end) = frags[frag_idx];
+                        let frag_row = SinceRowJson::Split {
+                            key: Some(key_str),
+                            part: Some((frag_idx + 1) as u32),
+                            of: Some(frags.len() as u32),
+                            from: ep_from,
+                            to: ep_to[cur_sub..end].to_vec(),
+                            text_handles,
+                        };
+                        let sz = measure_json_row(&frag_row, args.row_scratch);
+                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + sz;
+                            rows.push(ViewRowJson::Since(frag_row));
+                            if end < ep_to.len() {
+                                next_cursor = Some((cur, end));
+                                break;
+                            }
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, cur_sub));
+                            break;
+                        }
+                    }
+                    SinceRowJson::Merge {
+                        from: ep_from,
+                        to: ep_to,
+                        text_handles,
+                        ..
+                    } if !ep_from.is_empty() => {
+                        let frags = partition_slice_fragments(
+                            &ep_from,
+                            sub_cap,
+                            sub_cap,
+                            args.row_scratch,
+                            |items, tot, _| SinceRowJson::Merge {
+                                key: Some(key_str.clone()),
+                                part: Some(1),
+                                of: Some(tot as u32),
+                                from: items,
+                                to: ep_to.clone(),
+                                text_handles: text_handles.clone(),
+                            },
+                        );
+                        let frag_idx = frags
+                            .iter()
+                            .position(|&(s, _)| s == cur_sub)
+                            .unwrap_or_else(|| {
+                                frags
+                                    .iter()
+                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                                    .unwrap_or(0)
+                            });
+                        let (_, end) = frags[frag_idx];
+                        let frag_row = SinceRowJson::Merge {
+                            key: Some(key_str),
+                            part: Some((frag_idx + 1) as u32),
+                            of: Some(frags.len() as u32),
+                            from: ep_from[cur_sub..end].to_vec(),
+                            to: ep_to,
+                            text_handles,
+                        };
+                        let sz = measure_json_row(&frag_row, args.row_scratch);
+                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + sz;
+                            rows.push(ViewRowJson::Since(frag_row));
+                            if end < ep_from.len() {
+                                next_cursor = Some((cur, end));
+                                break;
+                            }
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, cur_sub));
+                            break;
+                        }
+                    }
+                    SinceRowJson::Finding {
+                        added, id, handles, ..
+                    } if !handles.is_empty() => {
+                        let frags = partition_slice_fragments(
+                            &handles,
+                            sub_cap,
+                            sub_cap,
+                            args.row_scratch,
+                            |items, tot, _| SinceRowJson::Finding {
+                                added,
+                                key: Some(key_str.clone()),
+                                part: Some(1),
+                                of: Some(tot as u32),
+                                id: id.clone(),
+                                handles: items,
+                            },
+                        );
+                        let frag_idx = frags
+                            .iter()
+                            .position(|&(s, _)| s == cur_sub)
+                            .unwrap_or_else(|| {
+                                frags
+                                    .iter()
+                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                                    .unwrap_or(0)
+                            });
+                        let (_, end) = frags[frag_idx];
+                        let frag_row = SinceRowJson::Finding {
+                            added,
+                            key: Some(key_str),
+                            part: Some((frag_idx + 1) as u32),
+                            of: Some(frags.len() as u32),
+                            id,
+                            handles: handles[cur_sub..end].to_vec(),
+                        };
+                        let sz = measure_json_row(&frag_row, args.row_scratch);
+                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + sz;
+                            rows.push(ViewRowJson::Since(frag_row));
+                            if end < handles.len() {
+                                next_cursor = Some((cur, end));
+                                break;
+                            }
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, cur_sub));
+                            break;
+                        }
+                    }
+                    other => {
+                        if rows.is_empty() {
+                            used += full_sz;
+                            rows.push(ViewRowJson::Since(other));
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, 0));
+                            break;
+                        }
+                    }
                 }
             }
 
             let shown = rows.len();
-            let elided = if cur < total_events {
-                let remaining = total_events - cur;
+            let elided = next_cursor.map(|(ev_p, sub_p)| {
+                let remaining = total_events.saturating_sub(ev_p);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Since {
                         from_rev: from,
-                        event_pos: cur as u32,
-                        sub_pos: 0,
+                        event_pos: ev_p as u32,
+                        sub_pos: sub_p as u32,
                     },
                 )
                 .encode();
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "since".to_owned(),
@@ -2455,22 +3194,22 @@ fn render_since_delta(
 // 5. `findings` view
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn render_findings_view(
     circuit: &Circuit,
     findings: &[FindingItem],
-    tier: Option<u8>,
-    handle: Option<Entity>,
-    start_pos: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    filter: (Option<u8>, Option<Entity>),
+    pos: (usize, usize),
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let (tier, handle) = filter;
+    let (start_pos, start_sub) = pos;
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
     let filtered = collect_filtered_findings(circuit, findings, tier, handle);
     let total = filtered.len();
+    let field_budget = compute_field_budget(view_budget, 6);
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -2478,42 +3217,168 @@ fn render_findings_view(
                     .to_owned(),
             );
             let header_idx = acc.lines.len();
-            acc.push(format!("= findings rev={rev} total={total} shown={total}"));
+            let cont_suffix = if start_sub > 0 {
+                " continuing=finding"
+            } else {
+                ""
+            };
+            acc.push(format!(
+                "= findings rev={rev} total={total} shown={total}{cont_suffix}"
+            ));
 
             let mut line_buf = String::with_capacity(96);
             let mut cur = start_pos;
+            let mut cur_sub = start_sub;
             let mut shown = 0usize;
+            let mut next_cursor: Option<(usize, usize)> = None;
+
             while cur < total {
-                filtered[cur].format_ck9_line(&mut line_buf);
-                if shown == 0 || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                {
-                    acc.push(line_buf.clone());
-                    shown += 1;
-                    cur += 1;
-                } else {
+                let f = filtered[cur];
+                let h_len = f.handles.len();
+                let mut started_here = false;
+
+                if cur_sub == 0 {
+                    f.format_ck9_prefix(&mut line_buf);
+                    if h_len == 0 {
+                        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                            || acc.lines.len() == 2
+                        {
+                            acc.push(line_buf.clone());
+                            shown += 1;
+                            cur += 1;
+                            continue;
+                        }
+                        next_cursor = Some((cur, 0));
+                        break;
+                    }
+                    // Check if whole unsplit line fits cleanly on one <= 512B line.
+                    let mut single_line = line_buf.clone();
+                    for h in &f.handles {
+                        single_line.push(' ');
+                        let (hf, _) = fit_document_string(h, None, field_budget);
+                        push_ck9_field(&mut single_line, &hf);
+                        if view_budget != usize::MAX && single_line.len() > 512 {
+                            break;
+                        }
+                    }
+                    let fits_single_len = view_budget == usize::MAX || single_line.len() <= 512;
+                    if fits_single_len
+                        && acc.fits_with_reserve(&single_line, ELISION_LINE_RESERVE, view_budget)
+                    {
+                        acc.push(single_line);
+                        shown += 1;
+                        cur += 1;
+                        continue;
+                    }
+                    if fits_single_len
+                        && acc.lines.len() > 2
+                        && (view_budget == usize::MAX
+                            || VIEW_WRAPPER_RESERVE
+                                + 180
+                                + ELISION_LINE_RESERVE
+                                + single_line.len().max(json_encoded_string_len(&single_line))
+                                <= view_budget)
+                    {
+                        next_cursor = Some((cur, 0));
+                        break;
+                    }
+
+                    // Split prefix + first batch of handles on `F` line.
+                    while cur_sub < h_len {
+                        let before = line_buf.len();
+                        line_buf.push(' ');
+                        let (hf, _) = fit_document_string(&f.handles[cur_sub], None, field_budget);
+                        push_ck9_field(&mut line_buf, &hf);
+                        let over = view_budget != usize::MAX && line_buf.len() > 512;
+                        if cur_sub > 0
+                            && (over
+                                || !acc.fits_with_reserve(
+                                    &line_buf,
+                                    ELISION_LINE_RESERVE,
+                                    view_budget,
+                                ))
+                        {
+                            line_buf.truncate(before);
+                            break;
+                        }
+                        cur_sub += 1;
+                    }
+                    if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                        || acc.lines.len() == 2
+                    {
+                        acc.push(line_buf.clone());
+                        shown += 1;
+                        started_here = true;
+                    } else {
+                        next_cursor = Some((cur, 0));
+                        break;
+                    }
+                }
+
+                // Continuation `+ <handles...>` lines.
+                let mut stopped_mid = false;
+                while cur_sub < h_len {
+                    line_buf.clear();
+                    line_buf.push('+');
+                    let s = cur_sub;
+                    while cur_sub < h_len {
+                        let before = line_buf.len();
+                        line_buf.push(' ');
+                        let (hf, _) = fit_document_string(&f.handles[cur_sub], None, field_budget);
+                        push_ck9_field(&mut line_buf, &hf);
+                        let over = view_budget != usize::MAX && line_buf.len() > 512;
+                        if cur_sub > s
+                            && (over
+                                || !acc.fits_with_reserve(
+                                    &line_buf,
+                                    ELISION_LINE_RESERVE,
+                                    view_budget,
+                                ))
+                        {
+                            line_buf.truncate(before);
+                            break;
+                        }
+                        cur_sub += 1;
+                    }
+                    if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                        || acc.lines.len() == 2
+                    {
+                        acc.push(line_buf.clone());
+                        if !started_here {
+                            shown += 1;
+                            started_here = true;
+                        }
+                    } else {
+                        next_cursor = Some((cur, s));
+                        stopped_mid = true;
+                        break;
+                    }
+                }
+                if stopped_mid {
                     break;
                 }
+                cur += 1;
+                cur_sub = 0;
             }
 
-            let updated_header = format!("= findings rev={rev} total={total} shown={shown}");
+            let updated_header =
+                format!("= findings rev={rev} total={total} shown={shown}{cont_suffix}");
             let diff = updated_header.len() as isize - acc.lines[header_idx].len() as isize;
             acc.text_bytes = (acc.text_bytes as isize + diff) as usize;
             acc.json_bytes = (acc.json_bytes as isize + diff) as usize;
             acc.lines[header_idx] = updated_header;
 
-            let elided = if cur < total {
-                let remaining = total - cur;
-                let cursor = make_findings_cursor(circuit, tier, handle, cur);
+            let elided = next_cursor.map(|(fp, sp)| {
+                let remaining = total.saturating_sub(fp);
+                let cursor = make_findings_cursor(circuit, tier, handle, fp, sp);
                 acc.push(format!(
                     ". {remaining} more findings; next findings cursor={cursor}"
                 ));
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "findings".to_owned(),
@@ -2532,40 +3397,129 @@ fn render_findings_view(
             let mut rows = Vec::new();
             let mut used = VIEW_WRAPPER_RESERVE;
             let mut cur = start_pos;
+            let mut cur_sub = start_sub;
+            let mut next_cursor: Option<(usize, usize)> = None;
+
             while cur < total {
                 let f = filtered[cur];
-                let row = FindingRowJson {
+                let id_bounded = fit_document_string(&f.id, None, field_budget).0;
+                let ev_str = evidence_tier_str(f.evidence).to_owned();
+                let all_handles: Vec<String> = f
+                    .handles
+                    .iter()
+                    .map(|h| fit_document_string(h, None, field_budget).0)
+                    .collect();
+                let unsplit = FindingRowJson {
                     kind: Cow::Borrowed("finding"),
-                    id: f.id.clone(),
+                    key: None,
+                    part: None,
+                    of: None,
+                    id: id_bounded.clone(),
                     tier: f.tier,
                     severity: f.severity,
-                    evidence: evidence_tier_str(f.evidence).to_owned(),
-                    handles: f.handles.clone(),
+                    evidence: ev_str.clone(),
+                    handles: all_handles.clone(),
                 };
-                let sz = measure_json_row(&row, row_scratch);
+                let full_sz = measure_json_row(&unsplit, args.row_scratch);
                 let sep = usize::from(!rows.is_empty());
-                if rows.is_empty()
-                    || view_budget == usize::MAX
-                    || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+
+                if cur_sub == 0
+                    && (view_budget == usize::MAX
+                        || used + sep + full_sz + JSON_ELISION_RESERVE <= view_budget)
                 {
-                    used += sep + sz;
-                    rows.push(ViewRowJson::Finding(row));
+                    used += sep + full_sz;
+                    rows.push(ViewRowJson::Finding(unsplit));
                     cur += 1;
+                    cur_sub = 0;
+                    continue;
+                }
+                if cur_sub == 0
+                    && !rows.is_empty()
+                    && VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE + full_sz <= view_budget
+                {
+                    next_cursor = Some((cur, 0));
+                    break;
+                }
+                if all_handles.is_empty() {
+                    if rows.is_empty() {
+                        used += full_sz;
+                        rows.push(ViewRowJson::Finding(unsplit));
+                        cur += 1;
+                        cur_sub = 0;
+                        continue;
+                    }
+                    next_cursor = Some((cur, 0));
+                    break;
+                }
+
+                let key_str = format!(
+                    "finding:{cur}:{}",
+                    fit_document_string(&id_bounded, None, 48).0
+                );
+                let sub_cap =
+                    view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+                let frags = partition_slice_fragments(
+                    &all_handles,
+                    sub_cap,
+                    sub_cap,
+                    args.row_scratch,
+                    |items, tot, _| FindingRowJson {
+                        kind: Cow::Borrowed("finding"),
+                        key: Some(key_str.clone()),
+                        part: Some(1),
+                        of: Some(tot as u32),
+                        id: id_bounded.clone(),
+                        tier: f.tier,
+                        severity: f.severity,
+                        evidence: ev_str.clone(),
+                        handles: items,
+                    },
+                );
+                let frag_idx = frags
+                    .iter()
+                    .position(|&(s, _)| s == cur_sub)
+                    .unwrap_or_else(|| {
+                        frags
+                            .iter()
+                            .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                            .unwrap_or(0)
+                    });
+                let (_, frag_end) = frags[frag_idx];
+                let frag_row = FindingRowJson {
+                    kind: Cow::Borrowed("finding"),
+                    key: Some(key_str),
+                    part: Some((frag_idx + 1) as u32),
+                    of: Some(frags.len() as u32),
+                    id: id_bounded,
+                    tier: f.tier,
+                    severity: f.severity,
+                    evidence: ev_str,
+                    handles: all_handles[cur_sub..frag_end].to_vec(),
+                };
+                let frag_sz = measure_json_row(&frag_row, args.row_scratch);
+                if rows.is_empty() || used + sep + frag_sz + JSON_ELISION_RESERVE <= view_budget {
+                    used += sep + frag_sz;
+                    rows.push(ViewRowJson::Finding(frag_row));
+                    if frag_end < all_handles.len() {
+                        next_cursor = Some((cur, frag_end));
+                        break;
+                    }
+                    cur += 1;
+                    cur_sub = 0;
                 } else {
+                    next_cursor = Some((cur, cur_sub));
                     break;
                 }
             }
             let shown = rows.len();
-            let elided = if cur < total {
-                let remaining = total - cur;
-                let cursor = make_findings_cursor(circuit, tier, handle, cur);
-                Some(ElidedInfo {
+            let elided = next_cursor.map(|(fp, sp)| {
+                let remaining = total.saturating_sub(fp);
+                let cursor = make_findings_cursor(circuit, tier, handle, fp, sp);
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "findings".to_owned(),
@@ -2592,26 +3546,22 @@ fn render_path_view(
     from: Entity,
     to: Entity,
     start_step: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    start_sub: usize,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
     let circuit = ctx.circuit;
     let doc = ctx.doc;
     let symbols = ctx.symbols;
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
 
     let (found, hops, steps) = shortest_non_hub_path(circuit, doc, symbols, from, to);
     let total_steps = steps.len();
     let from_h = from.typed_handle(circuit);
     let to_h = to.typed_handle(circuit);
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + ELISION_LINE_RESERVE + 128) / 5
-    };
+    let field_budget = compute_field_budget(view_budget, 8);
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -2619,36 +3569,44 @@ fn render_path_view(
                     .to_owned(),
             );
             let header_idx = acc.lines.len();
+            let cont_suffix = if start_sub > 0 && start_step < total_steps {
+                match steps[start_step] {
+                    GraphNode::Part(pr) => format!(" continuing=part:{}", circuit.part_id(pr).0),
+                    GraphNode::Net(_) => String::new(),
+                }
+            } else {
+                String::new()
+            };
             acc.push(format!(
-                "= path rev={rev} found={found} hops={hops} steps={total_steps} shown={total_steps} from={from_h} to={to_h}"
+                "= path rev={rev} found={found} hops={hops} steps={total_steps} shown={total_steps} from={from_h} to={to_h}{cont_suffix}"
             ));
 
             let mut line_buf = String::with_capacity(128);
             let mut cur = start_step;
+            let mut cur_sub = start_sub;
             let mut shown = 0usize;
+            let mut next_cursor: Option<(usize, usize)> = None;
+
             while cur < total_steps {
                 match steps[cur] {
                     GraphNode::Part(pr) => {
-                        build_budgeted_part_header(
-                            circuit,
-                            symbols,
+                        let (started, stop_pin) = emit_part_step_lines(
+                            ctx,
                             pr,
+                            cur_sub,
                             field_budget,
-                            &mut line_buf,
+                            view_budget,
+                            &mut acc,
                         );
-                        let pins: Vec<PinRow> = circuit.part_pin_rows(pr).collect();
-                        if !pins.is_empty() {
-                            line_buf.push_str(" |");
-                            for pin_row in pins {
-                                line_buf.push(' ');
-                                push_pin_net_pair_budgeted(
-                                    circuit,
-                                    pin_row,
-                                    field_budget,
-                                    &mut line_buf,
-                                );
-                            }
+                        if started {
+                            shown += 1;
                         }
+                        if let Some(np) = stop_pin {
+                            next_cursor = Some((cur, np));
+                            break;
+                        }
+                        cur += 1;
+                        cur_sub = 0;
                     }
                     GraphNode::Net(nr) => {
                         let pin_count = circuit.net_pins(nr).len();
@@ -2663,47 +3621,49 @@ fn render_path_view(
                         if circuit.net_is_hub(nr) {
                             line_buf.push_str(" hub");
                         }
+                        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                            || acc.lines.len() == 2
+                        {
+                            acc.push(line_buf.clone());
+                            shown += 1;
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, 0));
+                            break;
+                        }
                     }
-                }
-                if shown == 0 || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                {
-                    acc.push(line_buf.clone());
-                    shown += 1;
-                    cur += 1;
-                } else {
-                    break;
                 }
             }
 
             let updated_header = format!(
-                "= path rev={rev} found={found} hops={hops} steps={total_steps} shown={shown} from={from_h} to={to_h}"
+                "= path rev={rev} found={found} hops={hops} steps={total_steps} shown={shown} from={from_h} to={to_h}{cont_suffix}"
             );
             let diff = updated_header.len() as isize - acc.lines[header_idx].len() as isize;
             acc.text_bytes = (acc.text_bytes as isize + diff) as usize;
             acc.json_bytes = (acc.json_bytes as isize + diff) as usize;
             acc.lines[header_idx] = updated_header;
 
-            let elided = if cur < total_steps {
-                let remaining = total_steps - cur;
+            let elided = next_cursor.map(|(sp, subp)| {
+                let remaining = total_steps.saturating_sub(sp);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Path {
                         from: CursorEntity::from_entity(circuit, from),
                         to: CursorEntity::from_entity(circuit, to),
-                        step_pos: cur as u32,
+                        step_pos: sp as u32,
+                        sub_pos: subp as u32,
                     },
                 )
                 .encode();
                 acc.push(format!(
                     ". {remaining} more steps; next path cursor={cursor}"
                 ));
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "path".to_owned(),
@@ -2723,52 +3683,82 @@ fn render_path_view(
             let mut rows = Vec::new();
             let mut used = VIEW_WRAPPER_RESERVE;
             let mut cur = start_step;
+            let mut cur_sub = start_sub;
+            let mut next_cursor: Option<(usize, usize)> = None;
+
             while cur < total_steps {
-                let step_json = match steps[cur] {
+                match steps[cur] {
                     GraphNode::Part(pr) => {
-                        PathStepJson::Part(build_part_row_json(circuit, symbols, pr, field_budget))
+                        match fit_part_step_json(
+                            circuit,
+                            symbols,
+                            pr,
+                            cur_sub,
+                            (used, view_budget, rows.is_empty()),
+                            args.row_scratch,
+                        ) {
+                            Ok((part_row, next_pin)) => {
+                                let sep = usize::from(!rows.is_empty());
+                                let sz = measure_json_row(&part_row, args.row_scratch);
+                                used += sep + sz;
+                                rows.push(ViewRowJson::Path(PathStepJson::Part(part_row)));
+                                if let Some(np) = next_pin {
+                                    next_cursor = Some((cur, np));
+                                    break;
+                                }
+                                cur += 1;
+                                cur_sub = 0;
+                            }
+                            Err(stop_pin) => {
+                                next_cursor = Some((cur, stop_pin));
+                                break;
+                            }
+                        }
                     }
-                    GraphNode::Net(nr) => PathStepJson::Net {
-                        kind: Cow::Borrowed("net"),
-                        key: format_net_key_bounded(circuit, nr, field_budget).0,
-                        name: fit_net_display_for_json(circuit, nr, field_budget).0,
-                        net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
-                        pins: circuit.net_pins(nr).len(),
-                        hub: circuit.net_is_hub(nr),
-                    },
-                };
-                let sz = measure_json_row(&step_json, row_scratch);
-                let sep = usize::from(!rows.is_empty());
-                if rows.is_empty()
-                    || view_budget == usize::MAX
-                    || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
-                {
-                    used += sep + sz;
-                    rows.push(ViewRowJson::Path(step_json));
-                    cur += 1;
-                } else {
-                    break;
+                    GraphNode::Net(nr) => {
+                        let step_json = PathStepJson::Net {
+                            kind: Cow::Borrowed("net"),
+                            key: format_net_key_bounded(circuit, nr, field_budget).0,
+                            name: fit_net_display_for_json(circuit, nr, field_budget).0,
+                            net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
+                            pins: circuit.net_pins(nr).len(),
+                            hub: circuit.net_is_hub(nr),
+                        };
+                        let sz = measure_json_row(&step_json, args.row_scratch);
+                        let sep = usize::from(!rows.is_empty());
+                        if rows.is_empty()
+                            || view_budget == usize::MAX
+                            || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + sz;
+                            rows.push(ViewRowJson::Path(step_json));
+                            cur += 1;
+                            cur_sub = 0;
+                        } else {
+                            next_cursor = Some((cur, 0));
+                            break;
+                        }
+                    }
                 }
             }
             let shown = rows.len();
-            let elided = if cur < total_steps {
-                let remaining = total_steps - cur;
+            let elided = next_cursor.map(|(sp, subp)| {
+                let remaining = total_steps.saturating_sub(sp);
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Path {
                         from: CursorEntity::from_entity(circuit, from),
                         to: CursorEntity::from_entity(circuit, to),
-                        step_pos: cur as u32,
+                        step_pos: sp as u32,
+                        sub_pos: subp as u32,
                     },
                 )
                 .encode();
-                Some(ElidedInfo {
+                ElidedInfo {
                     count: remaining,
                     next: cursor,
-                })
-            } else {
-                None
-            };
+                }
+            });
 
             RenderedView {
                 view: "path".to_owned(),
@@ -2794,16 +3784,18 @@ fn render_path_view(
 fn render_check_view(
     circuit: &Circuit,
     resolved: &ResolvedCheck,
-    _step_pos: usize,
-    view_budget: usize,
-    format: Format,
-    _row_scratch: &mut Vec<u8>,
+    start_step: usize,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + 128) / 3
+    let field_budget = compute_field_budget(view_budget, 6);
+
+    let bound_entity_handle = |ent: Entity| -> String {
+        match ent {
+            Entity::Net(nr) => format_net_key_bounded(circuit, nr, field_budget).0,
+            other => other.typed_handle(circuit),
+        }
     };
 
     let (mode, matched, left_h, right_h, ev_nets): (
@@ -2826,8 +3818,8 @@ fn render_check_view(
             (
                 "pin_on_net",
                 *matched,
-                Entity::Pin(*pin).typed_handle(circuit),
-                Entity::Net(*target_net).typed_handle(circuit),
+                bound_entity_handle(Entity::Pin(*pin)),
+                bound_entity_handle(Entity::Net(*target_net)),
                 nets,
             )
         }
@@ -2841,14 +3833,35 @@ fn render_check_view(
             (
                 "share_net",
                 *matched,
-                a.typed_handle(circuit),
-                b.typed_handle(circuit),
+                bound_entity_handle(*a),
+                bound_entity_handle(*b),
                 nets,
             )
         }
     };
 
-    match format {
+    let make_check_cursor = |next_pos: usize| -> String {
+        let target = match resolved {
+            ResolvedCheck::PinOnNet {
+                pin, target_net, ..
+            } => CursorTarget::CheckPinOnNet {
+                part: circuit.pin_part_id(*pin),
+                pin: circuit.pin_index(*pin),
+                net_rank: net_cd18_rank(circuit, *target_net),
+                step_pos: next_pos as u32,
+            },
+            ResolvedCheck::ShareNet { a, b, .. } => CursorTarget::CheckShareNet {
+                a: CursorEntity::from_entity(circuit, *a),
+                b: CursorEntity::from_entity(circuit, *b),
+                step_pos: next_pos as u32,
+            },
+        };
+        CursorPayload::new(circuit, target).encode()
+    };
+
+    let total_ev = ev_nets.len();
+
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
@@ -2860,7 +3873,10 @@ fn render_check_view(
                 "= check rev={rev} match={answer} mode={mode} left={left_h} right={right_h}"
             ));
             let mut n_buf = String::with_capacity(96);
-            for &(_role, nr) in &ev_nets {
+            let mut cur = start_step;
+            let mut shown = 0usize;
+            while cur < total_ev {
+                let (_, nr) = ev_nets[cur];
                 n_buf.clear();
                 n_buf.push_str("N ");
                 format_net_name_budgeted(circuit, nr, field_budget, &mut n_buf);
@@ -2875,23 +3891,43 @@ fn render_check_view(
                 if circuit.net_is_hub(nr) {
                     n_buf.push_str(" hub");
                 }
-                acc.push(n_buf.clone());
+                if shown == 0 || acc.fits_with_reserve(&n_buf, ELISION_LINE_RESERVE, view_budget) {
+                    acc.push(n_buf.clone());
+                    shown += 1;
+                    cur += 1;
+                } else {
+                    break;
+                }
             }
+            let elided = if cur < total_ev {
+                let remaining = total_ev - cur;
+                let cursor = make_check_cursor(cur);
+                acc.push(format!(
+                    ". {remaining} more nets; next check cursor={cursor}"
+                ));
+                Some(ElidedInfo {
+                    count: remaining,
+                    next: cursor,
+                })
+            } else {
+                None
+            };
             RenderedView {
                 view: "check".to_owned(),
                 revision: rev,
                 counts: ViewCountsJson {
                     matched: Some(usize::from(matched)),
-                    nets: Some(ev_nets.len()),
+                    nets: Some(total_ev),
+                    shown: Some(shown),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: Some(acc.lines),
                 rows: None,
             }
         }
         Format::Json => {
-            let evidence_nets = ev_nets
+            let all_ev: Vec<CheckNetEvidenceJson> = ev_nets
                 .iter()
                 .map(|&(role, nr)| CheckNetEvidenceJson {
                     role: Cow::Borrowed(role),
@@ -2902,23 +3938,87 @@ fn render_check_view(
                     hub: circuit.net_is_hub(nr),
                 })
                 .collect();
+            let base_cap = view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+            let check_key = format!("check:{mode}:{left_h}:{right_h}");
+            let (slice_end, key_opt, part_num, of_num) = if total_ev == 0 {
+                (0, None, None, None)
+            } else if view_budget == usize::MAX {
+                (total_ev, None, None, None)
+            } else {
+                let frags = partition_slice_fragments(
+                    &all_ev,
+                    base_cap,
+                    base_cap,
+                    args.row_scratch,
+                    |items, tot, _| CheckRowJson {
+                        kind: Cow::Borrowed("check"),
+                        key: Some(check_key.clone()),
+                        part: Some(1),
+                        of: Some(tot as u32),
+                        mode: Cow::Borrowed(mode),
+                        matched,
+                        left: left_h.clone(),
+                        right: right_h.clone(),
+                        evidence_nets: items,
+                    },
+                );
+                if frags.len() <= 1 && start_step == 0 {
+                    (total_ev, None, None, None)
+                } else {
+                    let frag_idx = frags
+                        .iter()
+                        .position(|&(s, _)| s == start_step)
+                        .unwrap_or_else(|| {
+                            frags
+                                .iter()
+                                .position(|&(s, e)| start_step >= s && start_step < e)
+                                .unwrap_or(0)
+                        });
+                    let (_, end) = frags[frag_idx];
+                    (
+                        end,
+                        Some(check_key),
+                        Some((frag_idx + 1) as u32),
+                        Some(frags.len() as u32),
+                    )
+                }
+            };
+            let ev_slice = if start_step < total_ev {
+                all_ev[start_step..slice_end].to_vec()
+            } else {
+                Vec::new()
+            };
+            let shown_nets = ev_slice.len();
             let row = CheckRowJson {
                 kind: Cow::Borrowed("check"),
+                key: key_opt,
+                part: part_num,
+                of: of_num,
                 mode: Cow::Borrowed(mode),
                 matched,
                 left: left_h,
                 right: right_h,
-                evidence_nets,
+                evidence_nets: ev_slice,
+            };
+            let elided = if slice_end < total_ev {
+                let remaining = total_ev - slice_end;
+                Some(ElidedInfo {
+                    count: remaining,
+                    next: make_check_cursor(slice_end),
+                })
+            } else {
+                None
             };
             RenderedView {
                 view: "check".to_owned(),
                 revision: rev,
                 counts: ViewCountsJson {
                     matched: Some(usize::from(matched)),
-                    nets: Some(ev_nets.len()),
+                    nets: Some(total_ev),
+                    shown: Some(shown_nets),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: None,
                 rows: Some(vec![ViewRowJson::Check(row)]),
             }
@@ -2933,22 +4033,36 @@ fn render_check_view(
 fn render_summary_view(
     circuit: &Circuit,
     findings: &[FindingItem],
-    _item_pos: usize,
-    view_budget: usize,
-    format: Format,
-    row_scratch: &mut Vec<u8>,
+    item_pos: usize,
+    args: &mut RenderArgs<'_>,
 ) -> RenderedView {
+    let view_budget = args.view_budget;
     let rev = circuit.revision();
     let sum = collect_summary(circuit, findings);
 
-    match format {
+    match args.format {
         Format::Lines => {
             let mut acc = LinesAccumulator::new(VIEW_WRAPPER_RESERVE);
             acc.push(
                 "# lines/1 summary: N name key kind pins [hub] ; F tier count ; tokens after the tag are data"
                     .to_owned(),
             );
-            append_summary_lines(&sum, circuit, &mut acc, view_budget);
+            let next_pos =
+                append_summary_lines_paged(&sum, circuit, item_pos, &mut acc, view_budget, true);
+            let elided = next_pos.map(|(rem, npos)| {
+                let cursor = CursorPayload::new(
+                    circuit,
+                    CursorTarget::Summary {
+                        item_pos: npos as u32,
+                    },
+                )
+                .encode();
+                acc.push(format!(". {rem} more items; next summary cursor={cursor}"));
+                ElidedInfo {
+                    count: rem,
+                    next: cursor,
+                }
+            });
             RenderedView {
                 view: "summary".to_owned(),
                 revision: rev,
@@ -2964,7 +4078,7 @@ fn render_summary_view(
                     tier3: Some(sum.finding_counts.tier3),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: Some(acc.lines),
                 rows: None,
             }
@@ -2972,14 +4086,25 @@ fn render_summary_view(
         Format::Json => {
             let mut rows = Vec::new();
             let mut used = VIEW_WRAPPER_RESERVE;
-            append_summary_json_rows(
+            let next_pos = append_summary_json_paged(
                 &sum,
                 circuit,
+                item_pos,
                 &mut rows,
                 &mut used,
                 view_budget,
-                row_scratch,
+                args.row_scratch,
             );
+            let elided = next_pos.map(|(rem, npos)| ElidedInfo {
+                count: rem,
+                next: CursorPayload::new(
+                    circuit,
+                    CursorTarget::Summary {
+                        item_pos: npos as u32,
+                    },
+                )
+                .encode(),
+            });
             RenderedView {
                 view: "summary".to_owned(),
                 revision: rev,
@@ -2996,7 +4121,7 @@ fn render_summary_view(
                     shown: Some(rows.len()),
                     ..ViewCountsJson::default()
                 },
-                elided: None,
+                elided,
                 lines: None,
                 rows: Some(rows),
             }
@@ -3004,137 +4129,171 @@ fn render_summary_view(
     }
 }
 
-fn append_summary_lines(
-    sum: &SummaryData,
-    circuit: &Circuit,
-    acc: &mut LinesAccumulator,
-    view_budget: usize,
-) {
-    let rev = circuit.revision();
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + 128) / 3
-    };
-    acc.push(format!(
-        "= summary rev={rev} parts={} pins={} nets={} hubs={} rails={} top_nets={} findings={}",
-        sum.parts,
-        sum.pins,
-        sum.nets,
-        sum.hubs,
-        sum.rails.len(),
-        sum.top_non_hub_nets.len(),
-        sum.finding_counts.total()
-    ));
+enum SummaryEntry {
+    Rail(NetRow),
+    TopNet(NetRow),
+    TierCount(u8, usize),
+    FindingSummary,
+}
 
-    let mut line_buf = String::with_capacity(96);
+fn collect_summary_entries(sum: &SummaryData, format: Format) -> Vec<SummaryEntry> {
+    let mut entries = Vec::with_capacity(sum.rails.len() + sum.top_non_hub_nets.len() + 4);
     for &nr in &sum.rails {
-        line_buf.clear();
-        line_buf.push_str("N ");
-        format_net_name_budgeted(circuit, nr, field_budget, &mut line_buf);
-        line_buf.push(' ');
-        line_buf.push_str(&format_net_key_bounded(circuit, nr, field_budget).0);
-        let _ = write!(
-            line_buf,
-            " {} {}",
-            net_kind_str(circuit.net_kind(nr)),
-            circuit.net_pins(nr).len()
-        );
-        if circuit.net_is_hub(nr) {
-            line_buf.push_str(" hub");
-        }
-        if acc.fits_with_reserve(&line_buf, 64, view_budget) {
-            acc.push(line_buf.clone());
-        }
+        entries.push(SummaryEntry::Rail(nr));
     }
-
     for &nr in &sum.top_non_hub_nets {
-        line_buf.clear();
-        line_buf.push_str("N ");
-        format_net_name_budgeted(circuit, nr, field_budget, &mut line_buf);
-        line_buf.push(' ');
-        line_buf.push_str(&format_net_key_bounded(circuit, nr, field_budget).0);
-        let _ = write!(
-            line_buf,
-            " {} {}",
-            net_kind_str(circuit.net_kind(nr)),
-            circuit.net_pins(nr).len()
-        );
-        if acc.fits_with_reserve(&line_buf, 64, view_budget) {
-            acc.push(line_buf.clone());
+        entries.push(SummaryEntry::TopNet(nr));
+    }
+    match format {
+        Format::Lines => {
+            for (tier, count) in [
+                (0u8, sum.finding_counts.tier0),
+                (1, sum.finding_counts.tier1),
+                (2, sum.finding_counts.tier2),
+                (3, sum.finding_counts.tier3),
+            ] {
+                entries.push(SummaryEntry::TierCount(tier, count));
+            }
+        }
+        Format::Json => {
+            entries.push(SummaryEntry::FindingSummary);
         }
     }
+    entries
+}
 
-    for (tier, count) in [
-        (0, sum.finding_counts.tier0),
-        (1, sum.finding_counts.tier1),
-        (2, sum.finding_counts.tier2),
-        (3, sum.finding_counts.tier3),
-    ] {
-        let f_line = format!("F tier{tier} info declared {count}");
-        if acc.fits_with_reserve(&f_line, 0, view_budget) {
-            acc.push(f_line);
-        }
+fn format_summary_net_line(
+    circuit: &Circuit,
+    nr: NetRow,
+    field_budget: usize,
+    is_rail: bool,
+    out: &mut String,
+) {
+    out.clear();
+    out.push_str("N ");
+    format_net_name_budgeted(circuit, nr, field_budget, out);
+    out.push(' ');
+    out.push_str(&format_net_key_bounded(circuit, nr, field_budget).0);
+    let _ = write!(
+        out,
+        " {} {}",
+        net_kind_str(circuit.net_kind(nr)),
+        circuit.net_pins(nr).len()
+    );
+    if is_rail && circuit.net_is_hub(nr) {
+        out.push_str(" hub");
     }
 }
 
-fn append_summary_json_rows(
+fn append_summary_lines_paged(
     sum: &SummaryData,
     circuit: &Circuit,
+    item_pos: usize,
+    acc: &mut LinesAccumulator,
+    view_budget: usize,
+    emit_header: bool,
+) -> Option<(usize, usize)> {
+    let rev = circuit.revision();
+    let field_budget = compute_field_budget(view_budget, 6);
+    if emit_header {
+        acc.push(format!(
+            "= summary rev={rev} parts={} pins={} nets={} hubs={} rails={} top_nets={} findings={}",
+            sum.parts,
+            sum.pins,
+            sum.nets,
+            sum.hubs,
+            sum.rails.len(),
+            sum.top_non_hub_nets.len(),
+            sum.finding_counts.total()
+        ));
+    }
+
+    let entries = collect_summary_entries(sum, Format::Lines);
+    let total = entries.len();
+    let mut line_buf = String::with_capacity(96);
+    let mut cur = item_pos.min(total);
+    let mut emitted_here = 0usize;
+
+    while cur < total {
+        match entries[cur] {
+            SummaryEntry::Rail(nr) => {
+                format_summary_net_line(circuit, nr, field_budget, true, &mut line_buf);
+            }
+            SummaryEntry::TopNet(nr) => {
+                format_summary_net_line(circuit, nr, field_budget, false, &mut line_buf);
+            }
+            SummaryEntry::TierCount(tier, count) => {
+                line_buf.clear();
+                let _ = write!(line_buf, "F tier{tier} info declared {count}");
+            }
+            SummaryEntry::FindingSummary => unreachable!("Lines uses TierCount entries"),
+        }
+        if emitted_here == 0 || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+        {
+            acc.push(line_buf.clone());
+            emitted_here += 1;
+            cur += 1;
+        } else {
+            return Some((total - cur, cur));
+        }
+    }
+    None
+}
+
+fn append_summary_json_paged(
+    sum: &SummaryData,
+    circuit: &Circuit,
+    item_pos: usize,
     rows: &mut Vec<ViewRowJson>,
     used: &mut usize,
     view_budget: usize,
     row_scratch: &mut Vec<u8>,
-) {
-    let field_budget = if view_budget == usize::MAX {
-        usize::MAX
-    } else {
-        view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + 128) / 3
-    };
-    for &nr in &sum.rails {
-        let row = SummaryRowJson::Rail {
-            name: fit_net_display_for_json(circuit, nr, field_budget).0,
-            key: format_net_key_bounded(circuit, nr, field_budget).0,
-            net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
-            pins: circuit.net_pins(nr).len(),
-            hub: circuit.net_is_hub(nr),
-            ground_reference: circuit.net_is_ground_reference(nr),
+) -> Option<(usize, usize)> {
+    let field_budget = compute_field_budget(view_budget, 6);
+    let entries = collect_summary_entries(sum, Format::Json);
+    let total = entries.len();
+    let mut cur = item_pos.min(total);
+
+    while cur < total {
+        let row = match entries[cur] {
+            SummaryEntry::Rail(nr) => SummaryRowJson::Rail {
+                name: fit_net_display_for_json(circuit, nr, field_budget).0,
+                key: format_net_key_bounded(circuit, nr, field_budget).0,
+                net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
+                pins: circuit.net_pins(nr).len(),
+                hub: circuit.net_is_hub(nr),
+                ground_reference: circuit.net_is_ground_reference(nr),
+            },
+            SummaryEntry::TopNet(nr) => SummaryRowJson::TopNet {
+                name: fit_net_display_for_json(circuit, nr, field_budget).0,
+                key: format_net_key_bounded(circuit, nr, field_budget).0,
+                net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
+                pins: circuit.net_pins(nr).len(),
+                hub: false,
+            },
+            SummaryEntry::FindingSummary => SummaryRowJson::FindingSummary {
+                tier0: sum.finding_counts.tier0,
+                tier1: sum.finding_counts.tier1,
+                tier2: sum.finding_counts.tier2,
+                tier3: sum.finding_counts.tier3,
+                total: sum.finding_counts.total(),
+            },
+            SummaryEntry::TierCount(..) => unreachable!("Json uses FindingSummary entry"),
         };
         let sz = measure_json_row(&row, row_scratch);
         let sep = usize::from(!rows.is_empty());
-        if view_budget == usize::MAX || *used + sep + sz <= view_budget {
+        if rows.is_empty()
+            || view_budget == usize::MAX
+            || *used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+        {
             *used += sep + sz;
             rows.push(ViewRowJson::Summary(row));
+            cur += 1;
+        } else {
+            return Some((total - cur, cur));
         }
     }
-    for &nr in &sum.top_non_hub_nets {
-        let row = SummaryRowJson::TopNet {
-            name: fit_net_display_for_json(circuit, nr, field_budget).0,
-            key: format_net_key_bounded(circuit, nr, field_budget).0,
-            net_kind: Cow::Borrowed(net_kind_str(circuit.net_kind(nr))),
-            pins: circuit.net_pins(nr).len(),
-            hub: false,
-        };
-        let sz = measure_json_row(&row, row_scratch);
-        let sep = usize::from(!rows.is_empty());
-        if view_budget == usize::MAX || *used + sep + sz <= view_budget {
-            *used += sep + sz;
-            rows.push(ViewRowJson::Summary(row));
-        }
-    }
-    let f_row = SummaryRowJson::FindingSummary {
-        tier0: sum.finding_counts.tier0,
-        tier1: sum.finding_counts.tier1,
-        tier2: sum.finding_counts.tier2,
-        tier3: sum.finding_counts.tier3,
-        total: sum.finding_counts.total(),
-    };
-    let sz = measure_json_row(&f_row, row_scratch);
-    let sep = usize::from(!rows.is_empty());
-    if view_budget == usize::MAX || *used + sep + sz <= view_budget {
-        *used += sep + sz;
-        rows.push(ViewRowJson::Summary(f_row));
-    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -3308,6 +4467,7 @@ pub enum ParsedLine {
     },
     Structure(Vec<String>),
     Continuation(Vec<ParsedPinNet>),
+    ContinuationFields(Vec<ParsedField>),
     Elision {
         raw: String,
         cursor: Option<String>,
@@ -3336,6 +4496,8 @@ pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError> {
         return Ok(Vec::new());
     }
     let mut records = Vec::new();
+    let mut expect_part_cont = false;
+    let mut last_data_tag: Option<&'static str> = None;
     for (idx, line) in input.split('\n').enumerate() {
         let line_no = idx + 1;
         if line.is_empty() {
@@ -3356,8 +4518,13 @@ pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError> {
             None => (line, ""),
         };
         let parsed = match tag {
-            "#" => ParsedLine::Legend(rest.to_owned()),
+            "#" => {
+                last_data_tag = None;
+                expect_part_cont = false;
+                ParsedLine::Legend(rest.to_owned())
+            }
             "=" => {
+                last_data_tag = None;
                 let mut parts = split_ck9_space_tokens(rest, line_no)?;
                 if parts.is_empty() {
                     return Err(ParseLineError {
@@ -3366,14 +4533,22 @@ pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError> {
                     });
                 }
                 let view = parts.remove(0);
+                expect_part_cont = parts.iter().any(|t| t.starts_with("continuing=part:"));
                 ParsedLine::Header {
                     view,
                     tokens: parts,
                 }
             }
-            "P" => parse_part_line(rest, line_no)?,
-            "N" => parse_net_line(rest, line_no)?,
+            "P" => {
+                last_data_tag = Some("P");
+                parse_part_line(rest, line_no)?
+            }
+            "N" => {
+                last_data_tag = Some("N");
+                parse_net_line(rest, line_no)?
+            }
             "A" => {
+                last_data_tag = Some("A");
                 let (field, rem) =
                     parse_ck9_possibly_truncated_prefix(rest).ok_or_else(|| ParseLineError {
                         line: line_no,
@@ -3387,8 +4562,12 @@ pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError> {
                 }
                 ParsedLine::Alias(field)
             }
-            "M" => parse_members_line(rest, line_no)?,
+            "M" => {
+                last_data_tag = Some("M");
+                parse_members_line(rest, line_no)?
+            }
             "E" => {
+                last_data_tag = Some("E");
                 let mut tokens = split_ck9_space_tokens(rest, line_no)?;
                 if tokens.is_empty() {
                     return Err(ParseLineError {
@@ -3399,14 +4578,34 @@ pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError> {
                 let kind = tokens.remove(0);
                 ParsedLine::Event { kind, tokens }
             }
-            "F" => parse_finding_line(rest, line_no)?,
-            "S" => ParsedLine::Structure(split_ck9_space_tokens(rest, line_no)?),
+            "F" => {
+                last_data_tag = Some("F");
+                parse_finding_line(rest, line_no)?
+            }
+            "S" => {
+                last_data_tag = Some("S");
+                ParsedLine::Structure(split_ck9_space_tokens(rest, line_no)?)
+            }
             "+" => {
-                let mut pins = Vec::new();
-                for tok in split_ck9_space_tokens(rest, line_no)? {
-                    pins.push(parse_pin_net_token(&tok, line_no)?);
+                let is_part_cont =
+                    last_data_tag == Some("P") || (last_data_tag.is_none() && expect_part_cont);
+                if is_part_cont {
+                    let mut pins = Vec::new();
+                    for tok in split_ck9_space_tokens(rest, line_no)? {
+                        pins.push(parse_pin_net_token(&tok, line_no)?);
+                    }
+                    ParsedLine::Continuation(pins)
+                } else {
+                    let mut fields = Vec::new();
+                    for tok in split_ck9_space_tokens(rest, line_no)? {
+                        if tok == "->" {
+                            fields.push(ParsedField::Text(tok));
+                        } else {
+                            fields.push(parse_net_field_exact(&tok, line_no)?);
+                        }
+                    }
+                    ParsedLine::ContinuationFields(fields)
                 }
-                ParsedLine::Continuation(pins)
             }
             "." => {
                 let cursor = rest.split_once("cursor=").map(|(_, c)| c.trim().to_owned());

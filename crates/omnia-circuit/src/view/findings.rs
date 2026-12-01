@@ -75,7 +75,7 @@ impl FindingItem {
             .then_with(|| self.handles.cmp(&other.handles))
     }
 
-    pub(crate) fn format_ck9_line(&self, out: &mut String) {
+    pub(crate) fn format_ck9_prefix(&self, out: &mut String) {
         out.clear();
         out.push_str("F ");
         push_ck9_field(out, &self.id);
@@ -83,17 +83,19 @@ impl FindingItem {
         out.push_str(self.severity.as_str());
         out.push(' ');
         out.push_str(evidence_tier_str(self.evidence));
-        for h in &self.handles {
-            out.push(' ');
-            push_ck9_field(out, h);
-        }
     }
 }
 
-/// JSON row for the `findings` view.
+/// JSON row for the `findings` view (supports `CK15` fragment splitting across `handles`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingRowJson {
     pub kind: Cow<'static, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
     pub id: String,
     pub tier: u8,
     pub severity: FindingSeverity,
@@ -183,6 +185,7 @@ pub(crate) fn make_findings_cursor(
     tier: Option<u8>,
     handle: Option<Entity>,
     finding_pos: usize,
+    sub_pos: usize,
 ) -> String {
     CursorPayload::new(
         circuit,
@@ -190,6 +193,7 @@ pub(crate) fn make_findings_cursor(
             tier,
             handle: handle.map(|e| CursorEntity::from_entity(circuit, e)),
             finding_pos: u32::try_from(finding_pos).expect("finding pos fits u32"),
+            sub_pos: u32::try_from(sub_pos).expect("finding sub pos fits u32"),
         },
     )
     .encode()
