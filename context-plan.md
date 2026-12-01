@@ -730,7 +730,7 @@ Each is a test with the required result. Agent transcripts live beside the A1 on
 | `net` | One net: name, key, kind, candidate names, members; the pageable member list for hubs | Members in CD18's pin order |
 | `focus` | A part or net and its neighbourhood to `depth` (default 1, at most 3), never through hubs | Breadth-first, then as above |
 | `since` | Circuit events after `revision` | Fact order (CD6) |
-| `findings` | Findings, filterable by tier and handle | Severity, then rule id, then first handle |
+| `findings` | Findings, filterable by tier and handle | Severity, then rule id, then first handle (ties by canonical CD18/outline entity order) |
 | `path` | The shortest part-and-net path between two handles, hubs excluded | Shortest; ties by the sequence of designators and net names, then positions, then ids |
 | `check` | A yes or no for "pin X is on net Y" or "X and Y share a net", with the evidence | — |
 | `text` | The whole of one long document string (CK15), paged | Byte order |
@@ -951,6 +951,8 @@ impl Circuit {
     pub fn render_with_context(ctx: &mut ViewContext<'_>, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>;     // CB4, CB5, CINV5
     pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
     pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
+    pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
+    pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
@@ -998,6 +1000,16 @@ impl OutlineCache {
 pub struct EntityKinds(u8); // PART, PIN, NET, WIRE, LABEL, ALL (bitflags)
 pub enum Entity { Part(PartRow), Pin(PinRow), Net(NetRow), Wire(WireId), Label(LabelId) }
 pub enum Resolution { One(Entity), Many { candidate_count: usize, candidates: Vec<String> }, None { suggestions: Vec<String> } }
+pub enum Tier { Tier0, Tier1, Tier2, Tier3, All }
+pub struct Findings<'a> { /* CD11: revision, &[FindingItem]; Deref<Target = [FindingItem]>, IntoIterator */ }
+impl<'a> Findings<'a> {
+    pub const fn new(revision: u64, items: &'a [FindingItem]) -> Self;
+    pub const fn revision(self) -> u64;
+    pub const fn items(self) -> &'a [FindingItem];
+    pub const fn len(self) -> usize;
+    pub const fn is_empty(self) -> bool;
+    pub fn iter(self) -> std::slice::Iter<'a, FindingItem>;
+}
 pub enum FindingSeverity { Error, Warning, Info }
 pub struct FindingItem { pub id: String, pub tier: u8, pub severity: FindingSeverity, pub evidence: EvidenceTier, pub handles: Vec<String> }
 pub struct FindingTierCounts { pub tier0: usize, pub tier1: usize, pub tier2: usize, pub tier3: usize }

@@ -72,6 +72,8 @@ impl Circuit {
         }
 
         self.begin_update_marks();
+        self.tier0_begin_update();
+        self.tier0_pre_apply(change);
 
         // 1. Apply removals (parts and labels; wires are covered by retired/mapping).
         if !self.apply_removals(change) {
@@ -130,6 +132,7 @@ impl Circuit {
             self.update_cd18_net_order(doc);
         }
 
+        self.tier0_reconcile(doc, symbols);
         self.revision = doc_revision;
         UpdateOutcome::Incremental
     }
@@ -347,6 +350,7 @@ impl Circuit {
                 row
             };
             self.net_id_to_row.insert(net_id, row);
+            self.tier0_ensure_net_cap(self.net_ids.len());
             self.scratch.net_created[row.index()] = stamp;
             self.mark_net(row, true);
         }
@@ -443,6 +447,8 @@ impl Circuit {
                         self.part_id_to_row.resize(id_idx + 1, ROW_NONE);
                     }
                     self.part_id_to_row[id_idx] = part_row.0;
+                    self.tier0_ensure_part_cap(self.part_ids.len());
+                    self.tier0.dirty_parts.push(part_row);
 
                     if self
                         .part_rows_ordered
@@ -503,6 +509,9 @@ impl Circuit {
                         self.scratch.label_incoming_gen.resize(l_idx + 1, 0);
                     }
                     self.label_id_to_net[l_idx] = net_row.0;
+                    self.tier0_ensure_label_cap(self.label_id_to_net.len());
+                    self.tier0.label_live[l_idx] = true;
+                    self.tier0.dirty_labels.push(label_id);
                     self.scratch.label_incoming_gen[l_idx] = stamp;
                     self.scratch.incoming_labels.push((net_row, label_id));
                     self.mark_net(net_row, true);
@@ -654,6 +663,9 @@ impl Circuit {
             let r = net_row.index();
             let is_created = self.scratch.net_created[r] == stamp;
             let is_membership_dirty = self.scratch.net_membership_dirty[r] == stamp;
+            if !is_created {
+                self.tier0_clear_net_findings(net_row);
+            }
 
             // Advance incoming cursors past any retired targets (shouldn't happen, defensive) and
             // collect incoming pins/labels for `net_row`.
@@ -925,6 +937,7 @@ impl Circuit {
                 }
             }
 
+            self.tier0.net_ground_name_hint[r] = derived.has_ground_name_hint;
             self.scratch.order_insert.push(net_row);
         }
     }
@@ -1440,6 +1453,10 @@ mod tests {
                 assert_eq!(inc_b.net_of_pin(part, pin), Some(*bn));
             }
         }
+
+        // 4. C1.6 / CINV2: Tier 0 findings and counts match fresh rebuild.
+        assert_eq!(inc.tier0_findings(), fresh.tier0_findings());
+        assert_eq!(inc.finding_tier_counts(), fresh.finding_tier_counts());
     }
 
     #[test]
