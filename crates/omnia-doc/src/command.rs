@@ -6740,9 +6740,6 @@ mod tests {
         assert_v3_pinv4(&embedded);
     }
 
-    /// Covers `SetText(Value)` sync for `Int`, `Bool`, `Enum` and `Text` primary parameters,
-    /// `UpdatePartDef` with `primary_param: None`, validated no-op `UpdatePartDef`, and
-    /// `UpdatePartDef` refusals (missing/retained `from`, incompatible override/geometry).
     #[test]
     fn winv1_follow_avoids_floating_labels_and_never_shorts_nets() {
         let mut doc = Doc::new();
@@ -6805,6 +6802,9 @@ mod tests {
         );
     }
 
+    /// Covers `SetText(Value)` sync for `Int`, `Bool`, `Enum` and `Text` primary parameters,
+    /// `UpdatePartDef` with `primary_param: None`, validated no-op `UpdatePartDef`, and
+    /// `UpdatePartDef` refusals (missing/retained `from`, incompatible override/geometry).
     #[test]
     fn p2_2_set_text_all_kinds_and_update_part_def_edges() {
         let pins = vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }];
