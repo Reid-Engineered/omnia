@@ -655,6 +655,9 @@ impl Workspace {
         let Some(doc_handle) = self.active_document().cloned() else {
             return;
         };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
         if let Some(path) = doc_handle.read(cx).path().map(Path::to_path_buf) {
             self.write_document_to_path(doc_handle, path, false, window, cx);
         } else {
@@ -674,6 +677,9 @@ impl Workspace {
         let Some(doc_handle) = self.active_document().cloned() else {
             return;
         };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
         self.save_as_document(doc_handle, window, cx);
     }
 
@@ -683,6 +689,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
         let (directory, suggested_name) = {
             let doc = doc_handle.read(cx);
             match doc.path() {
@@ -734,7 +743,9 @@ impl Workspace {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if !sheet.documents.iter().any(|d| d == &doc_handle) {
+        if !sheet.documents.iter().any(|d| d == &doc_handle)
+            || doc_handle.read(cx).state() != DocState::Ready
+        {
             return;
         }
         let open_elsewhere = sheet.documents.iter().any(|other| {
@@ -767,7 +778,7 @@ impl Workspace {
             return;
         };
         if !sheet.documents.iter().any(|d| d == &doc_handle)
-            || doc_handle.read(cx).state() == DocState::Loading
+            || doc_handle.read(cx).state() != DocState::Ready
         {
             return;
         }
@@ -2926,6 +2937,7 @@ mod tests {
 
     struct TestTempDir {
         path: PathBuf,
+        protected: Vec<(PathBuf, std::fs::Permissions)>,
     }
 
     impl TestTempDir {
@@ -2935,40 +2947,26 @@ mod tests {
             let path =
                 std::env::temp_dir().join(format!("omnia_u2_3_{tag}_{}_{n}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
-            Self { path }
+            Self {
+                path,
+                protected: Vec::new(),
+            }
         }
 
         fn file(&self, name: &str) -> PathBuf {
             self.path.join(name)
         }
-    }
 
-    fn make_writable(path: &Path) {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = if meta.is_dir() { 0o755 } else { 0o644 };
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-        }
-        #[cfg(not(unix))]
-        {
-            let mut perm = meta.permissions();
-            perm.set_readonly(false);
-            let _ = std::fs::set_permissions(path, perm);
+        fn restore_on_drop(&mut self, path: PathBuf, original: std::fs::Permissions) {
+            self.protected.push((path, original));
         }
     }
 
     impl Drop for TestTempDir {
         fn drop(&mut self) {
-            if let Ok(entries) = std::fs::read_dir(&self.path) {
-                for entry in entries.flatten() {
-                    make_writable(&entry.path());
-                }
+            for (path, orig) in self.protected.iter().rev() {
+                let _ = std::fs::set_permissions(path, orig.clone());
             }
-            make_writable(&self.path);
             let _ = std::fs::remove_dir_all(&self.path);
         }
     }
@@ -3116,26 +3114,73 @@ mod tests {
     ) {
         let dir = TestTempDir::new("utc_open_bad");
         let future_path = dir.file("future.omnia");
-        std::fs::write(&future_path, "(version: 4)").unwrap();
+        std::fs::write(
+            &future_path,
+            "(version: 4, revision: 0, part_defs: [], parts: [], wires: [], labels: [])",
+        )
+        .unwrap();
         let corrupt_path = dir.file("corrupt.omnia");
         std::fs::write(&corrupt_path, "(version: 3, parts: [").unwrap();
         let unknown_sym_path = dir.file("unknown.omnia");
-        let mut sym_doc = Doc::new();
-        sym_doc
-            .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
-            .unwrap();
-        let mut sym_bytes = Vec::new();
-        sym_doc.save(&mut sym_bytes).unwrap();
-        let raw_ron = String::from_utf8(sym_bytes).unwrap();
-        let bad_sym_ron = raw_ron.replacen("symbol: 5", "symbol: 999", 1);
-        assert_ne!(raw_ron, bad_sym_ron);
-        std::fs::write(&unknown_sym_path, bad_sym_ron).unwrap();
+        let bad_part = omnia_doc::Part {
+            symbol: omnia_doc::SymbolId(999),
+            at: Pt::ZERO,
+            orient: omnia_doc::Orient::IDENTITY,
+            designator: "U1".into(),
+            value: "BAD".into(),
+        };
+        let sym_doc = omnia_doc::Doc::from_items(
+            [(
+                bad_part,
+                vec![Pt::ZERO],
+                omnia_doc::Rect::new(Pt::ZERO, Pt::ZERO).unwrap(),
+            )],
+            [],
+            [],
+        )
+        .unwrap();
+        let (sym_bytes, _) = files::serialize_doc(&sym_doc).unwrap();
+        std::fs::write(&unknown_sym_path, sym_bytes).unwrap();
         let missing_path = dir.file("missing.omnia");
 
+        type ErrorCheck = fn(&FileErrorReport);
         let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_empty_sheet(cx));
-        for bad in [&future_path, &corrupt_path, &unknown_sym_path] {
+        let cases: [(&Path, ErrorCheck); 3] = [
+            (&future_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('4')),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&corrupt_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(_)),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(
+                    err.reason.as_ref(),
+                    "The file is not a valid Omnia schematic."
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&unknown_sym_path, |err| {
+                assert_eq!(
+                    err.error,
+                    FileError::UnknownSymbol(omnia_symbols::UnknownSymbol {
+                        symbol: omnia_doc::SymbolId(999)
+                    })
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+        ];
+        for (bad, check_error) in cases {
             cx.update(|window, cx| {
-                ws.update(cx, |ws, cx| ws.open_paths(vec![bad.clone()], window, cx));
+                ws.update(cx, |ws, cx| {
+                    ws.open_paths(vec![bad.to_path_buf()], window, cx)
+                });
             });
             cx.run_until_parked();
             cx.update(|_, cx| {
@@ -3147,8 +3192,7 @@ mod tests {
                 let err = ws_ref.last_file_error().expect("error surfaced");
                 let name = bad.file_name().unwrap().to_string_lossy().into_owned();
                 assert!(err.file_name.contains(&name), "file_name={}", err.file_name);
-                assert!(!err.reason.is_empty());
-                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+                check_error(err);
             });
         }
 
@@ -3172,6 +3216,8 @@ mod tests {
                 assert!(ws_ref.documents().is_empty());
                 let err = ws_ref.last_file_error().expect("missing recent error");
                 assert!(err.file_name.contains("missing.omnia"));
+                assert!(err.error.is_missing());
+                assert_eq!(err.reason.as_ref(), "The file could not be found.");
                 assert_eq!(
                     err.actions,
                     vec![ErrorAction::RemoveFromRecent, ErrorAction::Cancel]
@@ -3310,7 +3356,7 @@ mod tests {
 
     #[gpui::test]
     fn utc_save_fail_keeps_existing_file_modified_state_and_no_temp_files(cx: &mut TestAppContext) {
-        let dir = TestTempDir::new("utc_save_fail");
+        let mut dir = TestTempDir::new("utc_save_fail");
         let locked = dir.file("locked.omnia");
         let original = write_omnia_with_parts(&locked, 1);
 
@@ -3322,9 +3368,11 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let mut perm = std::fs::metadata(&locked).unwrap().permissions();
+        let orig_locked_perms = std::fs::metadata(&locked).unwrap().permissions();
+        let mut perm = orig_locked_perms.clone();
         perm.set_readonly(true);
         std::fs::set_permissions(&locked, perm).unwrap();
+        dir.restore_on_drop(locked.clone(), orig_locked_perms);
 
         cx.update(|_, cx| {
             let raw = h
@@ -3357,11 +3405,80 @@ mod tests {
             assert!(doc.is_modified(cx));
             let err = ws.last_file_error().expect("save error surfaced");
             assert!(err.file_name.contains("locked.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
             assert_eq!(
                 err.actions,
                 vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
             );
         });
+
+        // Cross-platform unwritable parent path (regular file blocking directory creation).
+        let file_blocker = dir.file("file_blocker");
+        std::fs::write(&file_blocker, b"blocker").unwrap();
+        let bad_parent_target = file_blocker.join("child.omnia");
+        cx.update(|_, cx| {
+            h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
+        });
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(move |_| Some(bad_parent_target));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file_blocker).unwrap(), b"blocker");
+        for entry in std::fs::read_dir(&dir.path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "stray temp file {name}");
+        }
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            let err = ws
+                .last_file_error()
+                .expect("unwritable parent error surfaced");
+            assert!(err.file_name.contains("child.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
+            assert_eq!(
+                err.actions,
+                vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+            );
+        });
+
+        // Unix 0o555 read-only directory save failure in the app flow.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let ro_dir = dir.file("ro_dir");
+            std::fs::create_dir_all(&ro_dir).unwrap();
+            let orig_dir_perms = std::fs::metadata(&ro_dir).unwrap().permissions();
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            dir.restore_on_drop(ro_dir.clone(), orig_dir_perms);
+
+            let ro_dir_target = ro_dir.join("in_ro.omnia");
+            cx.update(|_, cx| {
+                h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
+            });
+            keys(cx, "ctrl-shift-s");
+            assert!(cx.did_prompt_for_new_path());
+            let target_pick = ro_dir_target.clone();
+            cx.simulate_new_path_selection(move |_| Some(target_pick));
+            cx.run_until_parked();
+            assert!(!ro_dir_target.exists());
+            for entry in std::fs::read_dir(&ro_dir).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                assert!(!name.contains(".tmp"), "stray temp file {name}");
+            }
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                let doc = ws.active_document().unwrap().read(cx);
+                assert!(doc.is_modified(cx));
+                let err = ws.last_file_error().expect("ro_dir save error surfaced");
+                assert!(err.file_name.contains("in_ro.omnia"));
+                assert_eq!(
+                    err.actions,
+                    vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+                );
+            });
+        }
 
         // Save As over a path open in another tab is refused without overwriting.
         let other = dir.file("other.omnia");
@@ -3420,6 +3537,20 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .state(),
+                DocState::Saving
+            );
+            // Concurrent Save / Save As while a save is already in flight is a no-op.
+            h.workspace.update(cx, |ws, cx| {
+                ws.save_active(window, cx);
+                ws.save_active_as(window, cx);
+            });
             // Apply an edit while the background save is in flight.
             let raw = h
                 .workspace
@@ -3436,6 +3567,7 @@ mod tests {
             });
         });
         cx.run_until_parked();
+        assert!(!cx.did_prompt_for_new_path());
 
         let disk = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
         assert_eq!(disk.parts().count(), 2, "file contains pre-edit snapshot");

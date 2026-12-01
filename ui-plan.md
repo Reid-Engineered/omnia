@@ -838,14 +838,17 @@ pub enum HistoryMark { Cursor(u64) }
 pub enum DocumentEvent {
     Modified(bool), HistoryChanged { can_undo: bool, can_redo: bool },
     CountsChanged { parts: usize, nets: usize }, SelectionChanged(bool),
-    Changed, Renamed, Saved, Loaded, // Failed(FileError) arrives with U2.3
+    Changed, Renamed, Saved, Loaded, Failed(FileError),
 }
 impl Document {
     pub fn untitled_name(n: u32) -> SharedString;
     pub fn name_for_path(path: &Path) -> SharedString;
     pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn from_doc_with_camera(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                                camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
     pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
     pub fn path(&self) -> Option<&Path>;
@@ -861,15 +864,20 @@ impl Document {
     pub fn counts(&self, cx: &App) -> (usize, usize);
     pub fn has_selection(&self, cx: &App) -> bool;
     pub fn tab_info(&self, cx: &App) -> TabInfo;
+    pub fn finish_loading(&mut self, doc: Entity<Doc>, path: PathBuf, camera: Camera,
+                          theme: &'static Theme, cx: &mut Context<Self>);
+    pub fn fail_loading(&mut self, error: FileError, cx: &mut Context<Self>);
+    pub fn set_state(&mut self, state: DocState, cx: &mut Context<Self>);
     pub fn mark_saved(&mut self, cx: &mut Context<Self>);
+    pub fn mark_saved_at(&mut self, cursor: u64, cx: &mut Context<Self>);
+    pub fn fail_saving(&mut self, error: FileError, cx: &mut Context<Self>);
     pub fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>);
     pub fn sync(&mut self, cx: &mut Context<Self>);
-    // open, save, save_as arrive with U2.3
 }
 impl EventEmitter<DocumentEvent> for Document {}
 
 // ---- chrome/tab_strip.rs ----
-pub enum TabStripEvent { Activate(usize) }
+pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
     pub fn set_tabs(&mut self, tabs: Vec<TabInfo>, active: usize, cx: &mut Context<Self>);
@@ -879,10 +887,33 @@ impl TabStrip {
 }
 
 // ---- files.rs ----
-pub enum FileError { Read(io::Error), Invalid(String), NotOmnia, Write(io::Error),
-                     PickerUnavailable(String), AlreadyOpen(PathBuf) }
+pub enum FileError {
+    Read { kind: io::ErrorKind, message: String },
+    Invalid(String),
+    UnknownSymbol(omnia_symbols::UnknownSymbol),
+    NotOmnia,
+    Write { kind: io::ErrorKind, message: String },
+    PickerUnavailable(String),
+    AlreadyOpen(PathBuf),
+}
+pub enum ErrorAction { Cancel, Retry, SaveAs, RemoveFromRecent }
+pub struct FileErrorReport {
+    pub title: SharedString, pub path: Option<PathBuf>, pub rejected_paths: Vec<PathBuf>,
+    pub file_name: SharedString, pub reason: SharedString, pub detail: Option<SharedString>,
+    pub error: FileError, pub actions: Vec<ErrorAction>,
+}
+pub const OMNIA_EXTENSION: &str = "omnia";
+pub fn has_omnia_extension(path: &Path) -> bool;
 pub fn ensure_extension(path: PathBuf) -> PathBuf;                  // ".omnia"
-// Uses persist::write_atomic rather than duplicating it.
+pub fn display_file_name(path: &Path) -> SharedString;
+pub fn absolutize_path(path: PathBuf) -> PathBuf;
+pub fn paths_match(a: &Path, b: &Path) -> bool;
+pub fn load_doc_from_bytes(bytes: &[u8], library: &SymbolLibrary) -> Result<omnia_doc::Doc, FileError>;
+pub fn load_doc(path: &Path, library: &SymbolLibrary) -> Result<omnia_doc::Doc, FileError>;
+pub fn serialize_doc(doc: &omnia_doc::Doc) -> Result<(Vec<u8>, u64), FileError>;
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()>;
+// Reuses persist::write_atomic (sibling `.{stem}.{pid}-{stamp}-{seq}.tmp` temp file) rather than duplicating it.
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), FileError>;
 
 // ---- persist.rs ----
 pub enum PersistError { Io(io::Error), Format(String),
@@ -910,13 +941,33 @@ pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pu
                          pub maximized: bool, pub display: Option<String> }
 
 // ---- workspace.rs ----
+pub struct RecentFilesPath(pub PathBuf);
+pub enum WorkspaceEvent { FileError(FileErrorReport), CloseDirty(Entity<Document>) }
+impl EventEmitter<WorkspaceEvent> for Workspace {}
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
                           docks: DockLayout, command_state: Entity<CommandState> */ }
 impl Workspace {
+    pub fn with_sheet(self, cx: &mut Context<Self>) -> Self;
+    pub fn with_paths(self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self;
+    pub fn with_empty_sheet(self, cx: &mut Context<Self>) -> Self;
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
     pub fn open_doc(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
+    pub fn open_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>);
+    pub fn open_recent_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
+    pub fn open_recent_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
+    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn save_active_as(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
+    pub fn force_close_document(&mut self, doc: &Entity<Document>, window: &mut Window, cx: &mut Context<Self>);
+    pub fn last_file_error(&self) -> Option<&FileErrorReport>;
+    pub fn dismiss_file_error(&mut self);
+    pub fn resolve_file_error(&mut self, action: ErrorAction, window: &mut Window, cx: &mut Context<Self>);
+    pub fn pending_close_dirty(&self) -> Option<&Entity<Document>>;
+    pub fn clear_pending_close_dirty(&mut self);
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -924,7 +975,7 @@ impl Workspace {
     pub fn active_index(&self) -> Option<usize>;
     pub fn active_document(&self) -> Option<&Entity<Document>>;
     pub fn active_counts(&self) -> Option<(usize, usize)>;
-    // open_paths, close, request_quit arrive with U2.3 / U2.4
+    // request_quit arrives with U2.4
 }
 
 // ---- instruments/layer.rs ----
