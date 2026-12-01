@@ -3534,6 +3534,7 @@ dependencies = [
  "gpui_platform",
  "omnia-canvas",
  "omnia-doc",
+ "omnia-parts",
  "omnia-symbols",
  "omnia-theme",
 ]

@@ -1,0 +1,34 @@
+schema = 1
+id = "oscilloscope"
+name = "Oscilloscope"
+category = "Instruments"
+description = "On-sheet oscilloscope"
+designator_prefix = "XSC"
+
+[symbol]
+builtin = "Instrument-Omnia-XSC"
+
+[[pins]]
+number = "A"
+name = "A"
+role = "input"
+
+[[pins]]
+number = "B"
+name = "B"
+role = "input"
+
+[params.input_resistance]
+kind = "real"
+unit = "Ohm"
+default = "10M"
+min = "1p"
+label = "Input resistance"
+
+[params.ideal_open]
+kind = "bool"
+default = false
+label = "Ideal open input"
+
+[sim]
+kind = "none"

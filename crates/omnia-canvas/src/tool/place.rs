@@ -99,6 +99,8 @@ pub fn designator_prefix(symbol: SymbolId) -> &'static str {
         "D"
     } else if name.starts_with("IC-") {
         "U"
+    } else if let Some(prefix) = name.strip_prefix("Instrument-Omnia-") {
+        prefix
     } else if name.starts_with("Ground-") {
         "GND"
     } else {

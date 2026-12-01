@@ -60,7 +60,7 @@ fn diff_fraction(a: &resvg::tiny_skia::Pixmap, b: &resvg::tiny_skia::Pixmap) -> 
 }
 
 #[test]
-fn builtin_library_has_all_v1_analog_symbols_with_stable_ids_and_classes() {
+fn builtin_library_has_stable_symbol_ids_and_classes() {
     let lib = SymbolLibrary::builtin();
     let expected = [
         ("Capacitor-IEEE-NonPolarized", SymbolClass::Component),
@@ -88,6 +88,9 @@ fn builtin_library_has_all_v1_analog_symbols_with_stable_ids_and_classes() {
         ),
         ("Power-Omnia-RailPos", SymbolClass::PowerRail),
         ("Power-Omnia-RailNeg", SymbolClass::PowerRail),
+        ("Instrument-Omnia-XSC", SymbolClass::Instrument),
+        ("Instrument-Omnia-XMM", SymbolClass::Instrument),
+        ("Instrument-Omnia-XBP", SymbolClass::Instrument),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());
