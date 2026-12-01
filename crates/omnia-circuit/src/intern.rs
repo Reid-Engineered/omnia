@@ -114,6 +114,65 @@ impl<K: Eq + Hash, V> LookupMap<K, V> {
         }
     }
 
+    #[inline]
+    pub(crate) fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let cap = self.slots.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        loop {
+            match &self.slots[idx] {
+                Some((k, _)) if k.borrow() == key => {
+                    return Some(&mut self.slots[idx].as_mut().expect("matched slot").1);
+                }
+                Some(_) => idx = (idx + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    pub(crate) fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let cap = self.slots.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        loop {
+            match &self.slots[idx] {
+                Some((k, _)) if k.borrow() == key => break,
+                Some(_) => idx = (idx + 1) & mask,
+                None => return None,
+            }
+        }
+        let (_, removed_val) = self.slots[idx].take().expect("matched slot populated");
+        self.len -= 1;
+
+        // Backward-shift subsequent entries in the probe run so linear probing remains exact
+        // without tombstones.
+        let mut hole = idx;
+        let mut probe = (idx + 1) & mask;
+        while let Some((k, _)) = &self.slots[probe] {
+            let ideal = Self::hash_key(k) & mask;
+            if (probe.wrapping_sub(ideal) & mask) >= (probe.wrapping_sub(hole) & mask) {
+                self.slots[hole] = self.slots[probe].take();
+                hole = probe;
+            }
+            probe = (probe + 1) & mask;
+        }
+        Some(removed_val)
+    }
+
     /// Probes for `key` using a precomputed `hash`: returns `Ok(idx)` if `key` is already stored
     /// or `Err(vacant_idx)` for the first empty slot when the table is non-empty.
     #[inline]
@@ -206,6 +265,8 @@ impl<K: Eq + Hash, V> LookupMap<K, V> {
 pub struct StrId(u32);
 
 impl StrId {
+    pub(crate) const PLACEHOLDER: Self = Self(0);
+
     /// Returns the raw `u32` slot index. For diagnostics only; never use for output ordering.
     #[inline]
     pub const fn raw(self) -> u32 {
@@ -367,5 +428,92 @@ mod tests {
             assert_eq!(*map.get_or_insert_with(k, || 999), k * 20);
         }
         assert_eq!(map.slots.len(), 8);
+    }
+
+    #[test]
+    fn lookup_map_remove_preserves_probing_and_matches_oracle() {
+        use std::collections::BTreeMap;
+
+        let mut map: LookupMap<u32, u32> = LookupMap::with_capacity(8);
+        let mut oracle: BTreeMap<u32, u32> = BTreeMap::new();
+        assert_eq!(map.remove(&42), None);
+        assert_eq!(map.get_mut(&42), None);
+
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        for step in 0..2_000u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let key = (rng as u32) % 32;
+            if (rng >> 32).is_multiple_of(3) {
+                let expected = oracle.remove(&key);
+                assert_eq!(map.remove(&key), expected);
+            } else {
+                let val = step + 1;
+                if let Some(slot) = map.get_mut(&key) {
+                    *slot = val;
+                    *oracle.get_mut(&key).unwrap() = val;
+                } else {
+                    assert_eq!(map.insert(key, val), oracle.insert(key, val));
+                }
+            }
+            for k in 0..32u32 {
+                assert_eq!(map.get(&k), oracle.get(&k));
+            }
+        }
+    }
+
+    #[test]
+    fn lookup_map_remove_handles_wrapped_probe_chain() {
+        let mut map: LookupMap<u32, u32> = LookupMap::with_capacity(5);
+        assert_eq!(map.slots.len(), 8);
+        let mask = map.slots.len() - 1;
+
+        // Collect five distinct keys that all hash to slot 6 so insertion wraps across slot 0.
+        let mut keys = Vec::with_capacity(5);
+        for candidate in 0u32.. {
+            if (LookupMap::<u32, u32>::hash_key(&candidate) & mask) == 6 {
+                keys.push(candidate);
+                if keys.len() == 5 {
+                    break;
+                }
+            }
+        }
+        let [k0, k1, k2, k3, k4] = [keys[0], keys[1], keys[2], keys[3], keys[4]];
+
+        for (i, &k) in keys.iter().enumerate() {
+            assert_eq!(map.insert(k, (i as u32 + 1) * 10), None);
+        }
+        assert_eq!(map.slots.len(), 8);
+        assert_eq!(map.slots[6].as_ref().map(|(k, _)| *k), Some(k0));
+        assert_eq!(map.slots[7].as_ref().map(|(k, _)| *k), Some(k1));
+        assert_eq!(map.slots[0].as_ref().map(|(k, _)| *k), Some(k2));
+        assert_eq!(map.slots[1].as_ref().map(|(k, _)| *k), Some(k3));
+        assert_eq!(map.slots[2].as_ref().map(|(k, _)| *k), Some(k4));
+
+        // Delete `k1` from the middle of the wrapped chain (slot 7): entries at slots 0..=2 must
+        // shift back across the wrap boundary without breaking lookup of before- or after-wrap keys.
+        assert_eq!(map.remove(&k1), Some(20));
+        assert_eq!(map.get(&k1), None);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k3), Some(&40));
+        assert_eq!(map.get(&k4), Some(&50));
+
+        // Delete `k3` from the post-wrap portion as well, then cleanly reinsert both removed keys.
+        assert_eq!(map.remove(&k3), Some(40));
+        assert_eq!(map.get(&k3), None);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k4), Some(&50));
+
+        assert_eq!(map.insert(k1, 200), None);
+        assert_eq!(map.insert(k3, 400), None);
+        assert_eq!(map.slots.len(), 8);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k1), Some(&200));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k3), Some(&400));
+        assert_eq!(map.get(&k4), Some(&50));
     }
 }
