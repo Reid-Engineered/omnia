@@ -7,6 +7,7 @@
 pub mod bindings;
 pub mod graph;
 pub mod intern;
+pub mod journal;
 pub mod keys;
 pub mod update;
 
@@ -16,4 +17,8 @@ pub use graph::{
     PartRow, PinRole, PinRow, SymbolClass,
 };
 pub use intern::{Interner, StrId};
+pub use journal::{
+    Fact, JOURNAL_MAX_FACTS, JOURNAL_MAX_REVISIONS, Journal, JournalEvent, KeyChurn, MemberDisplay,
+    NetEndpoint, PartFieldKind, SignedFact, Since, SinceScratch, SinceView,
+};
 pub use keys::{CircuitKey, cmp_natural, write_ck9_quoted};
