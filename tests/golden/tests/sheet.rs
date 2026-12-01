@@ -86,7 +86,9 @@ fn main() {
     let mut docs = Vec::new();
     let mut shots = Vec::new();
     for fixture in FIXTURES {
-        if std::env::var_os("OMNIA_SIM_GOLDEN_ONLY").is_some() && !fixture.name.starts_with("sim/")
+        if omnia_golden::update_requested()
+            && std::env::var_os("OMNIA_SIM_GOLDEN_ONLY").is_some()
+            && !fixture.name.starts_with("sim/")
         {
             continue;
         }
