@@ -21,13 +21,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     bindings::Stale,
-    graph::Circuit,
+    graph::{Circuit, NetRow},
     journal::Journal,
     render::{
         RenderedDocument, render_since_standalone_inner, render_views_inner,
         render_views_structured_inner,
     },
 };
+
+/// Builds a `net_row.index() -> CD18 rank` table so sorting and tie-breaking never rely on
+/// recycled [`NetRow`] slot indices (`CINV2`, `CINV3`).
+pub(crate) fn cd18_net_ranks(circuit: &Circuit) -> Vec<u32> {
+    let mut ranks = vec![u32::MAX; circuit.net_ids.len()];
+    for (rank, nr) in circuit.net_rows().enumerate() {
+        ranks[nr.index()] = rank as u32;
+    }
+    ranks
+}
+
+/// Returns the canonical `CD18` rank of `target` in `circuit.net_rows()`.
+pub(crate) fn net_cd18_rank(circuit: &Circuit, target: NetRow) -> u32 {
+    circuit
+        .net_rows()
+        .position(|nr| nr == target)
+        .expect("live NetRow must appear in net_rows()") as u32
+}
+
+/// Resolves a canonical `CD18` rank back to its current [`NetRow`] in `circuit`.
+pub(crate) fn net_by_cd18_rank(circuit: &Circuit, rank: u32) -> Option<NetRow> {
+    circuit.net_rows().nth(rank as usize)
+}
 
 pub use check::CheckQuery;
 pub use cursor::{CursorEntity, CursorPayload, CursorTarget, TextTarget};

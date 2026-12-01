@@ -698,14 +698,22 @@ single-record `P`/`+` and `key`/`part`/`of` splitting, `>1,024`-byte / expanded-
 bounded sorted prefix errors, `CD18`/`CK14` `(lineage, revision)`-checked `<=64`-char
 cursors (`StaleCursor`/`InvalidCursor`), `CINV5` freshness enforcement (`ViewContext::check_fresh`),
 and `CD7`/`CB6`/`CD5` `OutlineCache`. Added `serde` and `serde_json` (both MIT OR Apache-2.0,
-already in `Cargo.lock` and §13) to `crates/omnia-circuit/Cargo.toml` and synced §12 signatures in
-`context-plan.md`. Verified `cargo test -p omnia-circuit` (`36` unit + `8` bindings + `10` graph +
-`3` invariants + `15` views covering `CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`,
+already in `Cargo.lock` and §13) to `crates/omnia-circuit/Cargo.toml` and synced §12 and §13 in
+`context-plan.md`. Review fixes: removed all `#[allow]` attributes (introducing `RenderArgs` and
+shared partitioning helpers), completed sub-item splitting (`+` continuations and `part`/`of` JSON
+fragments with `sub_pos`/`step_pos`/`item_pos` cursors) across `focus`, `since`, `findings`,
+`path`, `check`, and `summary`, replaced raw `NetRow` ordering/cursor fields with `CD18`-rank
+indices (`CursorEntity::NetRank`, `cd18_net_ranks`), fixed `path` §9.1 3-pass tie-breaking, and
+hardened tests (`CINV2` recycled `NetRow` slot regression & all-9-view rebuild/shuffled property
+tests, unconditional `CINV13` `180..=1024`, `<=64`-char ASCII cursor check across all views,
+§9.1 `path` tie-break test, and overflow/pagination reproducers across all views in both
+formats). Verified `cargo test -p omnia-circuit` (`36` unit + `8` bindings + `10` graph + `3`
+invariants + `19` views covering `CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`,
 `CTC-order-01`, `CTC-view-01`..`05`, `CTC-hub-01`, `CTC-handle-01`..`02`, `CTC-inj-01`,
-`CTC-since-06` + `4` doctests), `cargo fmt --all --check`, `cargo deny check`, `cargo clippy`
-across all 11 non-GPUI crates (`omnia-circuit`, `omnia-doc`, `omnia-symbols`, `omnia-parts`,
-`omnia-agent`, `omnia-cli`, `omnia-sim`, `omnia-sim-risc`, `omnia-theme`, `omnia-plugin`,
-`xtask`) `--all-targets -- -D warnings`, `python3 -m unittest discover -s .github/wiki` (`35`
-tests), and `git diff --check` on macOS (Command Line Tools without Xcode `metal` shader
-compiler prevents building `gpui_apple` locally, so `omnia-canvas`, `omnia-app`, `omnia-bench`,
-and workspace GPUI crates are left to CI; certifies no budgets); rule-1 scan clean.
+`CTC-since-06`, §9.1, and overflow pagination + `4` doctests), `cargo fmt --all --check`,
+`cargo deny check`, `cargo clippy` across all 11 non-GPUI crates (`omnia-circuit`, `omnia-doc`,
+`omnia-symbols`, `omnia-parts`, `omnia-agent`, `omnia-cli`, `omnia-sim`, `omnia-sim-risc`,
+`omnia-theme`, `omnia-plugin`, `xtask`) `--all-targets -- -D warnings`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check` on macOS
+(the platform shader compiler is unavailable locally, so `omnia-canvas`, `omnia-app`,
+`omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets); rule-1 scan clean.

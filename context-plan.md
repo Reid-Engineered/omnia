@@ -947,10 +947,10 @@ impl Circuit {
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
     pub fn resolve(&self, handle: &str, allowed: EntityKinds) -> Resolution;      // CB3, CK13
     pub fn resolve_with_doc(&self, doc: &Doc, handle: &str, allowed: EntityKinds) -> Resolution; // CK13 (PinRef fallback)
-    pub fn render(&self, doc: &Doc, symbols: &SymbolLibrary, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // C1.5
+    pub fn render(&self, doc: &Doc, symbols: &SymbolLibrary, journal: &Journal, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // C1.5
     pub fn render_with_context(ctx: &mut ViewContext<'_>, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>;     // CB4, CB5, CINV5
     pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
-    pub fn render_since(&self, journal: &Journal, since_rev: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
+    pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
@@ -963,14 +963,14 @@ pub enum ViewSpec {
     Outline { limit: Option<usize> },
     Net { name: String },
     Focus { at: String, depth: Option<u8> },
-    Since { rev: u64 },
+    Since { revision: u64 },
     Findings { tier: Option<u8>, handle: Option<String> },
     Path { from: String, to: String },
     Check(CheckQuery),
     Text { of: String, cursor: Option<String> },
     Cursor { cursor: String },
 }
-pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) clamps [0, 32_768], raising < 4_096 to 4_096
+pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
 pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
 pub struct ViewContext<'a> {
     pub circuit: &'a Circuit, pub doc: &'a Doc, pub symbols: &'a SymbolLibrary,
@@ -987,29 +987,30 @@ impl<'a> ViewContext<'a> {
 pub struct OutlineCache { /* CD7, CB6: lineage, revision, byte arena, part ranges, ordered_parts */ }
 impl OutlineCache {
     pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self;
-    pub fn sync(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: Option<&Change>, outcome: Option<&UpdateOutcome>);
-    pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, outcome: &UpdateOutcome);
-    pub fn lineage(&self) -> DocLineage;
-    pub fn revision(&self) -> u64;
-    pub fn part_count(&self) -> usize;
+    pub fn sync(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary);
+    pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change);
+    pub const fn lineage(&self) -> DocLineage;
+    pub const fn revision(&self) -> u64;
     pub fn ordered_parts(&self) -> &[PartRow];
     pub fn cached_line(&self, part_row: PartRow) -> Option<&str>;
-    pub fn matches_circuit(&self, circuit: &Circuit) -> bool;
+    pub fn part_has_long_field(&self, part_row: PartRow) -> bool;
 }
 pub struct EntityKinds(u8); // PART, PIN, NET, WIRE, LABEL, ALL (bitflags)
-pub enum Entity { Part(PartRow), Pin(PinRow), Net(NetRow), Wire(WireId), Label(LabelId), PinRef(PartId, u32) }
+pub enum Entity { Part(PartRow), Pin(PinRow), Net(NetRow), Wire(WireId), Label(LabelId) }
 pub enum Resolution { One(Entity), Many { candidate_count: usize, candidates: Vec<String> }, None { suggestions: Vec<String> } }
 pub enum FindingSeverity { Error, Warning, Info }
-pub struct FindingItem { pub rule_id: Cow<'static, str>, pub severity: FindingSeverity, pub tier: u8, pub handles: Vec<String>, pub summary: String }
+pub struct FindingItem { pub id: String, pub tier: u8, pub severity: FindingSeverity, pub evidence: EvidenceTier, pub handles: Vec<String> }
 pub struct FindingTierCounts { pub tier0: usize, pub tier1: usize, pub tier2: usize, pub tier3: usize }
 pub enum ViewError {
-    Stale(Stale), StaleCursor { expected_rev: u64, got_rev: u64 }, InvalidCursor,
-    UnknownHandle { query: String, suggestions: Vec<String> },
+    Stale(Stale),
+    StaleCursor { cursor_revision: u64, current_revision: u64, hint: &'static str },
+    InvalidCursor { reason: &'static str },
+    UnknownRevision { requested: u64, current: u64 },
     AmbiguousHandle { query: String, candidate_count: usize, candidates: Vec<String> },
-    UnknownRevision { requested: u64, current: u64 }, MissingJournal,
-    BudgetExceeded { requested: usize, max: usize }, TooManyViews { count: usize, max: usize },
-    InvalidDepth { depth: u8, max: u8 }, InvalidTextOffset { offset: usize, total_bytes: usize },
-    CrossViewCursorNotSupported,
+    UnknownHandle { query: String, suggestions: Vec<String> },
+    TooManyViews { count: usize, max: usize },
+    BudgetExceeded { requested: usize, max: usize },
+    InvalidDepth { depth: u8, max: u8 },
 }
 impl ViewError {
     pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5
@@ -1018,7 +1019,7 @@ impl ViewError {
 pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize, pub json_channel_bytes: usize }
 pub struct RenderedDocument { pub views: Vec<RenderedView> }
 pub struct RenderedView { pub view: String, pub revision: u64, pub counts: ViewCountsJson, pub elided: Option<ElidedInfo>, pub lines: Option<Vec<String>>, pub rows: Option<Vec<ViewRowJson>> }
-pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLinesError>;    // CK9, CINV9
+pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError>;     // CK9, CINV9
 
 // Standalone revision journal beside Circuit (C1.4). C1.5 takes `(&Circuit, &Journal)` for
 // view rendering and owns cursor paging over `since` (including oversized CK8 / CTC-since-06
@@ -1105,8 +1106,8 @@ impl NetDelta { pub fn is_empty(&self) -> bool; }
 
 ## 13. Dependencies and risks
 
-No new dependency. `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram`, `criterion` and
-`proptest` are already in `Cargo.lock` and canvas-plan.md section 10; C0.2 extends their use
+No new dependency. `rustc-hash`, `smallvec`, `serde`, `serde_json`, `hdrhistogram`, `criterion`
+and `proptest` are already in `Cargo.lock` and canvas-plan.md section 10; C0.2 extends their use
 column to `omnia-circuit`. A crate not listed there needs its licence logged first.
 
 | Risk | Mitigation | Early test |

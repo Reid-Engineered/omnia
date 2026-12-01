@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::graph::{Circuit, NetRow, PartRow};
 
 use super::{
-    Entity, MAX_FOCUS_DEPTH, Resolution, ViewError,
+    Entity, MAX_FOCUS_DEPTH, Resolution, ViewError, cd18_net_ranks,
     handle::EntityKinds,
     net::NetMemberJson,
     outline::{PartRowJson, TextTruncationJson, cmp_part_outline_order},
@@ -90,6 +90,7 @@ pub(crate) fn collect_focus_steps(
     root: Entity,
     depth: u8,
 ) -> (Vec<FocusStep>, usize, usize) {
+    let net_ranks = cd18_net_ranks(circuit);
     let mut visited_parts = vec![false; circuit.part_ids.len()];
     let mut visited_nets = vec![false; circuit.net_ids.len()];
     let mut steps = Vec::new();
@@ -113,7 +114,7 @@ pub(crate) fn collect_focus_steps(
                     adj_nets.push(nr);
                 }
             }
-            adj_nets.sort_unstable(); // NetRow is already assigned in CD18 net order.
+            adj_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
             for nr in adj_nets {
                 steps.push(FocusStep::Net(nr));
                 net_count += 1;
@@ -152,7 +153,7 @@ pub(crate) fn collect_focus_steps(
                             p_nets.push(nr);
                         }
                     }
-                    p_nets.sort_unstable();
+                    p_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
                     for nr in p_nets {
                         steps.push(FocusStep::Net(nr));
                         net_count += 1;
@@ -203,7 +204,7 @@ pub(crate) fn collect_focus_steps(
                                 p_nets.push(nr);
                             }
                         }
-                        p_nets.sort_unstable();
+                        p_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
                         for nr in p_nets {
                             steps.push(FocusStep::Net(nr));
                             net_count += 1;

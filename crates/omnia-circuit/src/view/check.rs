@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph::{Circuit, NetRow, PinRow};
 
-use super::{Entity, Resolution, ViewError, handle::EntityKinds};
+use super::{Entity, Resolution, ViewError, cd18_net_ranks, handle::EntityKinds};
 
 /// Query parameters for the `check` view (section 9.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,10 +35,16 @@ pub(crate) enum ResolvedCheck {
     },
 }
 
-/// JSON row for the `check` view.
+/// JSON row for the `check` view (supports `CK15` fragment splitting across `evidence_nets`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRowJson {
     pub kind: Cow<'static, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
     pub mode: Cow<'static, str>,
     pub matched: bool,
     pub left: String,
@@ -81,6 +87,7 @@ pub(crate) fn resolve_check(
 }
 
 pub(crate) fn eval_share_net(circuit: &Circuit, a: Entity, b: Entity) -> ResolvedCheck {
+    let net_ranks = cd18_net_ranks(circuit);
     let nets_of = |e: Entity| -> Vec<NetRow> {
         let mut out = Vec::new();
         match e {
@@ -92,7 +99,7 @@ pub(crate) fn eval_share_net(circuit: &Circuit, a: Entity, b: Entity) -> Resolve
             }
             _ => unreachable!("share_net accepts Pin or Part"),
         }
-        out.sort_unstable();
+        out.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
         out.dedup();
         out
     };
@@ -103,7 +110,7 @@ pub(crate) fn eval_share_net(circuit: &Circuit, a: Entity, b: Entity) -> Resolve
     let mut ia = 0usize;
     let mut ib = 0usize;
     while ia < nets_a.len() && ib < nets_b.len() {
-        match nets_a[ia].cmp(&nets_b[ib]) {
+        match net_ranks[nets_a[ia].index()].cmp(&net_ranks[nets_b[ib].index()]) {
             std::cmp::Ordering::Less => ia += 1,
             std::cmp::Ordering::Greater => ib += 1,
             std::cmp::Ordering::Equal => {

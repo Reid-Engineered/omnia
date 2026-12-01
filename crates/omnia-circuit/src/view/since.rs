@@ -28,12 +28,24 @@ pub enum SinceRowJson {
         current: u64,
     },
     Split {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
         from: NetEndpointJson,
         to: Vec<NetEndpointJson>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         text_handles: Vec<TextTruncationJson>,
     },
     Merge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
         from: Vec<NetEndpointJson>,
         to: NetEndpointJson,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -117,6 +129,12 @@ pub enum SinceRowJson {
     },
     Finding {
         added: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
         id: String,
         handles: Vec<String>,
     },
@@ -352,7 +370,7 @@ fn event_fits_untruncated(event: &JournalEvent, max_field_bytes: usize) -> bool 
     }
 }
 
-fn push_endpoint_budgeted(
+pub(crate) fn push_endpoint_budgeted(
     circuit: &Circuit,
     ep: &NetEndpoint,
     max_field_bytes: usize,
@@ -447,6 +465,9 @@ pub(crate) fn event_to_json(
             let from_j = conv_ep(from, &mut text_handles);
             let to_j = to.iter().map(|e| conv_ep(e, &mut text_handles)).collect();
             SinceRowJson::Split {
+                key: None,
+                part: None,
+                of: None,
                 from: from_j,
                 to: to_j,
                 text_handles,
@@ -457,6 +478,9 @@ pub(crate) fn event_to_json(
             let from_j = from.iter().map(|e| conv_ep(e, &mut text_handles)).collect();
             let to_j = conv_ep(to, &mut text_handles);
             SinceRowJson::Merge {
+                key: None,
+                part: None,
+                of: None,
                 from: from_j,
                 to: to_j,
                 text_handles,
@@ -667,6 +691,9 @@ pub(crate) fn event_to_json(
         }
         JournalEvent::Finding { added, id, handles } => SinceRowJson::Finding {
             added: *added,
+            key: None,
+            part: None,
+            of: None,
             id: id.to_string(),
             handles: handles.iter().map(|h| h.to_string()).collect(),
         },
