@@ -6,10 +6,13 @@
 //! its ancestors (the toolbar and the window root, `Window::mark_view_dirty`), which replay every
 //! other cached child, so the sheet does not re-render for them (UINV2).
 //!
-//! Opening, closing and choosing move focus (Esc and Tab need it, UINV12), and at the pinned
-//! GPUI revision `Window::focus` calls `refresh()`, which re-renders every cached view for one
-//! draw, the sheet included. That is recorded in the U4.2 log entry for an owner decision; it is
-//! not isolated here.
+//! Opening, closing and choosing never move GPUI focus (UQ14, U1.5): `Window::focus` refreshes
+//! the window and so repaints the sheet (UG15). An open popover becomes the window's key target
+//! instead ([`KeyTargetRouter`], `KeyTarget::Popover`): arrows, Tab and Shift+Tab move the
+//! highlighted row, Enter chooses it and Esc closes the popover, wherever GPUI focus is. The
+//! triggers suppress mouse-down focus, and a click outside the popover that lands outside the
+//! picker is consumed, so it neither reaches the sheet (which would take focus) nor anything
+//! else; a press on the picker's own buttons still switches or closes popovers.
 //!
 //! - Each of the twelve place-strip buttons opens a popover listing that category's built-in
 //!   symbols (T2.3's library). A category with no built-in symbol is a disabled button.
@@ -29,18 +32,23 @@ use crate::actions::{CommandState, PlacePart, place_part_enabled};
 use crate::chrome::toolbar::{
     IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PlaceCategory, TOOLBAR_GROUP_GAP,
 };
+use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme;
-use crate::widgets::button::{BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE};
+use crate::widgets::button::{
+    BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
+};
 use crate::widgets::{
     ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
 };
 use gpui::{
-    ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Role,
-    Subscription, Window, div, point, prelude::*, px,
+    Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    Pixels, Render, Role, Subscription, WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 use omnia_doc::{Doc, SymbolId};
 use omnia_symbols::{SymbolClass, SymbolDef, SymbolLibrary};
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,6 +61,8 @@ pub const PLACE_STRIP_WIDTH: f32 = PLACE_CATEGORIES.len() as f32 * ICON_BUTTON_S
 pub const PART_PICKER_WIDTH: f32 = PLACE_STRIP_WIDTH + TOOLBAR_GROUP_GAP + IN_USE_PICKER_WIDTH;
 /// Minimum width of a category or "In use" popover (chosen).
 pub const PICKER_POPOVER_MIN_WIDTH: f32 = 180.0;
+/// The picker's key target while one of its popovers is open (UQ14).
+pub const PART_PICKER_POPOVER: PopoverId = PopoverId("part-picker");
 /// Category id that catches library symbols missing from [`SYMBOL_CATALOG`].
 pub const FALLBACK_CATEGORY: &str = "misc";
 
@@ -217,15 +227,18 @@ pub struct PartPicker {
     /// The one `CommandState` value the picker shows: [`place_part_enabled`].
     place_enabled: bool,
     open: Option<PickerPopover>,
+    /// The keyboard-highlighted row of the open popover (UQ14: rows never take focus).
+    highlight: Option<usize>,
     /// The popover that closed on this very press: click-outside fires on mouse-down before
     /// the trigger's own handler, so that press must not reopen it. Cleared on the next tick.
     suppress_press: Option<PickerPopover>,
     category_focus: Vec<FocusHandle>,
     in_use_focus: FocusHandle,
-    popover_focus: FocusHandle,
-    /// Closes the open popover when focus leaves it (registered at first render, which has
-    /// the window).
-    focus_out: Option<Subscription>,
+    /// The window's key-target router while a popover is open.
+    router: Option<WeakEntity<KeyTargetRouter>>,
+    /// The picker's own bounds, recorded at prepaint: a click-outside inside them is a press
+    /// on a picker button, which handles it, and is not consumed.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
 }
@@ -259,11 +272,12 @@ impl PartPicker {
             in_use_total: 0,
             place_enabled,
             open: None,
+            highlight: None,
             suppress_press: None,
             category_focus: PLACE_CATEGORIES.iter().map(|_| cx.focus_handle()).collect(),
             in_use_focus: cx.focus_handle(),
-            popover_focus: cx.focus_handle(),
-            focus_out: None,
+            router: None,
+            bounds: Rc::new(Cell::new(Bounds::default())),
             renders: 0,
             _state_subscription: subscription,
         }
@@ -292,7 +306,9 @@ impl PartPicker {
             self.in_use = entries;
             self.in_use_total = total;
             if self.in_use_total == 0 && self.open == Some(PickerPopover::InUse) {
-                self.open = None;
+                self.dismiss(cx);
+            } else if self.open == Some(PickerPopover::InUse) {
+                self.highlight = None;
             }
             cx.notify();
         }
@@ -323,27 +339,97 @@ impl PartPicker {
         }
     }
 
-    /// Opens `popover` (closing any other) or closes it if it is the open one.
+    /// The keyboard-highlighted row of the open popover, if any.
+    pub fn highlighted(&self) -> Option<usize> {
+        self.highlight
+    }
+
+    /// The symbols of the open popover's rows, in display order.
+    fn open_rows(&self) -> Vec<SymbolId> {
+        match self.open {
+            Some(PickerPopover::Category(index)) => {
+                self.categories[index].iter().map(|e| e.symbol).collect()
+            }
+            Some(PickerPopover::InUse) => self.in_use.iter().map(|e| e.symbol).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Opens `popover` (closing any other) or closes it if it is the open one. The open
+    /// popover becomes the key target; GPUI focus does not move (UQ14).
     fn toggle(&mut self, popover: PickerPopover, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_open(popover) {
             return;
         }
         if self.open == Some(popover) {
-            self.open = None;
-            window.focus(self.trigger_focus(popover), cx);
-        } else {
-            self.open = Some(popover);
-            window.focus(&self.popover_focus, cx);
+            self.dismiss(cx);
+            return;
+        }
+        self.open = Some(popover);
+        self.highlight = None;
+        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+            let picker = cx.weak_entity();
+            router.update(cx, |router, _| {
+                router.open(
+                    KeyTarget::Popover(PART_PICKER_POPOVER),
+                    picker.clone(),
+                    Rc::new(move |nav, window, cx| {
+                        let _ = picker.update(cx, |picker, cx| picker.nav(nav, window, cx));
+                    }),
+                )
+            });
+            self.router = Some(router.downgrade());
         }
         cx.notify();
+    }
+
+    /// Closes the open popover and returns the key target to where it was.
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        self.highlight = None;
+        if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
+            router.update(cx, |router, _| {
+                router.close(KeyTarget::Popover(PART_PICKER_POPOVER))
+            });
+        }
+        cx.notify();
+    }
+
+    /// A navigation key while a popover is the key target (UD3, UQ14).
+    fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.is_none() {
+            return;
+        }
+        match nav {
+            Nav::Cancel => self.dismiss(cx),
+            Nav::Down | Nav::Next | Nav::Up | Nav::Prev => {
+                // Only enabled rows are reachable (UD2); with placing off there are none.
+                let rows = if self.place_enabled {
+                    self.open_rows().len()
+                } else {
+                    0
+                };
+                let forward = matches!(nav, Nav::Down | Nav::Next);
+                let next = step_highlight(self.highlight, rows, forward);
+                if next != self.highlight {
+                    self.highlight = next;
+                    cx.notify();
+                }
+            }
+            Nav::Confirm => {
+                let rows = self.open_rows();
+                if let Some(symbol) = self.highlight.and_then(|row| rows.get(row).copied()) {
+                    self.choose(symbol, window, cx);
+                }
+            }
+            Nav::Left | Nav::Right => {}
+        }
     }
 
     /// A mouse press on a trigger: toggles, unless this press already closed it.
     fn press(&mut self, popover: PickerPopover, window: &mut Window, cx: &mut Context<Self>) {
         if self.suppress_press.take() == Some(popover) {
-            // This press closed the popover through click-outside, which leaves focus alone;
-            // the trigger stops propagation, so put focus on it here (keyboard reopens it).
-            window.focus(self.trigger_focus(popover), cx);
+            // This press closed the popover through click-outside; it must not reopen it.
             return;
         }
         self.toggle(popover, window, cx);
@@ -359,19 +445,22 @@ impl PartPicker {
         if self.open != Some(popover) {
             return;
         }
-        self.open = None;
-        match reason {
-            PopoverCloseReason::Escape => window.focus(self.trigger_focus(popover), cx),
-            PopoverCloseReason::ClickOutside => {
+        self.dismiss(cx);
+        if reason == PopoverCloseReason::ClickOutside {
+            if self.bounds.get().contains(&window.mouse_position()) {
+                // A press on one of the picker's own buttons: its handler runs next.
                 self.suppress_press = Some(popover);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::ZERO).await;
                     let _ = this.update(cx, |this, _| this.suppress_press = None);
                 })
                 .detach();
+            } else {
+                // Anywhere else the press only dismisses: the sheet must not take focus
+                // from it while another chrome control holds focus (UQ14).
+                cx.stop_propagation();
             }
         }
-        cx.notify();
     }
 
     /// Chooses `symbol`: dispatches [`PlacePart`] when placing is enabled, else does nothing.
@@ -382,28 +471,42 @@ impl PartPicker {
             return;
         }
         window.dispatch_action(Box::new(PlacePart { symbol }), cx);
-        if let Some(open) = self.open.take() {
-            window.focus(self.trigger_focus(open), cx);
+        if self.open.is_some() {
+            self.dismiss(cx);
         }
-        cx.notify();
     }
 
     fn symbol_row(
         &self,
+        row: usize,
         id: String,
         label: String,
         aria: String,
         symbol: SymbolId,
         cx: &mut Context<Self>,
-    ) -> TextButton {
-        TextButton::new(id, label)
-            .full_width()
-            .role(Role::MenuItem)
-            .aria_label(aria)
-            .disabled(!self.place_enabled)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.choose(symbol, window, cx);
+    ) -> impl IntoElement {
+        let active = theme::theme(cx);
+        let highlighted = self.highlight == Some(row);
+        div()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::color(if highlighted {
+                active.focus_ring
+            } else {
+                active.bg_card
             }))
+            .child(
+                TextButton::new(id, label)
+                    .full_width()
+                    .role(Role::MenuItem)
+                    .aria_label(aria)
+                    .active(highlighted)
+                    .tab_stop(false)
+                    .disabled(!self.place_enabled)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.choose(symbol, window, cx);
+                    })),
+            )
     }
 
     fn popover(
@@ -418,7 +521,6 @@ impl PartPicker {
             .aria_label(title)
             .role(Role::Menu)
             .min_width(px(PICKER_POPOVER_MIN_WIDTH))
-            .focus_handle(&self.popover_focus)
             .offset(point(px(0.0), px(4.0)))
             .on_close(
                 cx.listener(move |this, event: &PopoverCloseEvent, window, cx| {
@@ -480,8 +582,9 @@ impl PartPicker {
                 category.label,
                 cx,
             );
-            for entry in self.categories[index].clone() {
+            for (row, entry) in self.categories[index].clone().into_iter().enumerate() {
                 panel = panel.child(self.symbol_row(
+                    row,
                     format!("picker-place-{}", entry.symbol.0),
                     entry.label.to_owned(),
                     entry.label.to_owned(),
@@ -533,6 +636,7 @@ impl PartPicker {
             } else {
                 active.text_muted
             }));
+        let trigger = no_pointer_focus(trigger);
         let trigger = if enabled {
             trigger
                 .track_focus(&self.in_use_focus)
@@ -562,8 +666,9 @@ impl PartPicker {
         if self.open == Some(popover) {
             let mut panel =
                 self.popover(popover, "toolbar-in-use-popover".to_owned(), "In use", cx);
-            for entry in self.in_use.clone() {
+            for (row, entry) in self.in_use.clone().into_iter().enumerate() {
                 panel = panel.child(self.symbol_row(
+                    row,
                     format!("picker-in-use-{}", entry.symbol.0),
                     format!("{} · {}", entry.label, entry.count),
                     format!("{}, {} in use", entry.label, entry.count),
@@ -577,21 +682,23 @@ impl PartPicker {
     }
 }
 
+/// Moves a row highlight one step through `rows` rows, wrapping; `None` with no rows.
+fn step_highlight(current: Option<usize>, rows: usize, forward: bool) -> Option<usize> {
+    if rows == 0 {
+        return None;
+    }
+    Some(match (current, forward) {
+        (None, true) => 0,
+        (None, false) => rows - 1,
+        (Some(row), true) => (row + 1) % rows,
+        (Some(row), false) => (row + rows - 1) % rows,
+    })
+}
+
 impl Render for PartPicker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        if self.focus_out.is_none() {
-            // Focus leaving an open popover (Tab past its last enabled row, or to anywhere
-            // else) closes it, so Esc can never be left without a popover to reach.
-            let handle = self.popover_focus.clone();
-            self.focus_out = Some(cx.on_focus_out(&handle, window, |this, _, window, cx| {
-                if this.open.take().is_some() {
-                    // Focus listeners run inside a draw, where a notify does not schedule
-                    // another frame; notify once the draw is over.
-                    cx.defer_in(window, |_, _, cx| cx.notify());
-                }
-            }));
-        }
+        let bounds = self.bounds.clone();
         let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
             strip = strip.child(self.category_trigger(index, *category, cx));
@@ -605,6 +712,12 @@ impl Render for PartPicker {
             .items_center()
             .w(px(PART_PICKER_WIDTH))
             .h(px(PICKER_HEIGHT))
+            .relative()
+            .child(
+                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .child(strip)
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
             .child(self.in_use_trigger(cx))
@@ -775,9 +888,13 @@ mod tests {
         }
     }
 
+    /// Stands in for the `Shell` root: it hosts the key-target router (UQ14) and a focusable
+    /// sheet stand-in, focused at setup as the real sheet is.
     struct RootView {
+        router: Entity<KeyTargetRouter>,
         picker: Entity<PartPicker>,
         sibling: Entity<SiblingView>,
+        sheet_focus: FocusHandle,
         placed: Rc<RefCell<Vec<SymbolId>>>,
         renders: u64,
     }
@@ -786,7 +903,7 @@ mod tests {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             self.renders += 1;
             let placed = self.placed.clone();
-            div()
+            KeyTargetRouter::attach(&self.router, div().key_context("Shell"))
                 .size_full()
                 .flex()
                 .flex_col()
@@ -803,9 +920,17 @@ mod tests {
                     ),
                 )
                 .child(
-                    self.sibling
-                        .clone()
-                        .cached(StyleRefinement::default().flex_1().w_full()),
+                    div()
+                        .id("sheet-stand-in")
+                        .key_context("Sheet")
+                        .track_focus(&self.sheet_focus)
+                        .flex_1()
+                        .w_full()
+                        .child(
+                            self.sibling
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
                 )
         }
     }
@@ -825,18 +950,23 @@ mod tests {
         let placed = Rc::new(RefCell::new(Vec::new()));
         let in_view = placed.clone();
         let lib = library.clone();
-        let (root, cx) = cx.add_window_view(move |_, cx| {
+        cx.update(|cx| cx.bind_keys(crate::keymap::default_bindings()));
+        let (root, cx) = cx.add_window_view(move |window, cx| {
             let state = cx.new(|_| ready_state(place));
             let picker = cx.new(|cx| PartPicker::new(state, lib, cx));
             let sibling = cx.new(|_| SiblingView { renders: 0 });
             RootView {
+                router: KeyTargetRouter::install(window, cx),
                 picker,
                 sibling,
+                sheet_focus: cx.focus_handle(),
                 placed: in_view,
                 renders: 0,
             }
         });
         cx.simulate_resize(size(px(1440.0), px(900.0)));
+        let sheet = cx.update(|_, cx| root.read(cx).sheet_focus.clone());
+        cx.update(|window, cx| window.focus(&sheet, cx));
         cx.run_until_parked();
         let (picker, sibling) = cx.update(|_, cx| {
             let view = root.read(cx);
@@ -884,6 +1014,11 @@ mod tests {
         let handle = cx.update(|_, cx| h.picker.read(cx).trigger_focus(popover).clone());
         cx.update(|window, cx| window.focus(&handle, cx));
         cx.run_until_parked();
+    }
+
+    fn sheet_focused(cx: &mut VisualTestContext, h: &Harness) -> bool {
+        let handle = cx.update(|_, cx| h.root.read(cx).sheet_focus.clone());
+        cx.update(|window, _| handle.is_focused(window))
     }
 
     fn trigger_focused(cx: &mut VisualTestContext, h: &Harness, popover: PickerPopover) -> bool {
@@ -1012,11 +1147,9 @@ mod tests {
         assert_eq!(open(cx, &h), Some(PickerPopover::Category(4)));
 
         // Hover traffic over an open popover and the strip re-renders nothing but the
-        // picker's own subtree: the cached sheet stand-in is replayed (UD4, UINV2).
-        // Clicks are different: GPUI focuses a focusable element on mouse-down and
-        // `Window::focus` calls `refresh()`, which re-renders every cached view. That is
-        // a GPUI fact logged for the owner (U4.2 log entry), not something the picker
-        // can avoid while popovers take focus for Esc and Tab (UINV12).
+        // picker's own subtree: the cached sheet stand-in is replayed (UD4, UINV2). Clicks
+        // do not refresh either since U1.5 (no press moves focus, UQ14); the pointer test
+        // below counts them.
         let sibling_before = renders(cx, &h).2;
         let rows: Vec<_> = menu[4]
             .entries
@@ -1191,16 +1324,40 @@ mod tests {
         assert_eq!(*h.placed.borrow(), [opamp]);
         assert_eq!(open(cx, &h), None, "choosing closes the popover");
 
-        // By keyboard: open, Tab to the first row, Enter.
+        assert!(
+            sheet_focused(cx, &h),
+            "pointer choice leaves focus on the sheet"
+        );
+
+        // By keyboard: open, Down to the first row, Enter. The rows are highlighted through
+        // the key target, so focus stays on the trigger throughout (UQ14).
         let ground = h.library.by_name("Ground-COM-General").unwrap();
         focus_trigger(cx, &h, PickerPopover::Category(0));
         press_key(cx, "enter");
         assert_eq!(open(cx, &h), Some(PickerPopover::Category(0)));
-        cx.update(|window, cx| window.focus_next(cx));
+        press_key(cx, "down");
+        assert_eq!(cx.update(|_, cx| h.picker.read(cx).highlighted()), Some(0));
         press_key(cx, "enter");
         assert_eq!(*h.placed.borrow(), [opamp, ground]);
         assert_eq!(open(cx, &h), None);
         assert!(trigger_focused(cx, &h, PickerPopover::Category(0)));
+
+        // Tab and Shift+Tab step the rows too (wrapping), and Esc closes.
+        focus_trigger(cx, &h, PickerPopover::Category(1));
+        press_key(cx, "enter");
+        let rows = part_menu(&h.library)[1].entries.len();
+        press_key(cx, "tab");
+        press_key(cx, "tab");
+        assert_eq!(cx.update(|_, cx| h.picker.read(cx).highlighted()), Some(1));
+        press_key(cx, "shift-tab");
+        press_key(cx, "shift-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.picker.read(cx).highlighted()),
+            Some(rows - 1)
+        );
+        press_key(cx, "escape");
+        assert_eq!(open(cx, &h), None);
+        assert!(trigger_focused(cx, &h, PickerPopover::Category(1)));
     }
 
     #[gpui::test]
@@ -1265,7 +1422,8 @@ mod tests {
     #[gpui::test]
     fn closing_by_a_second_press_leaves_focus_on_the_button(cx: &mut TestAppContext) {
         // Review of #96: the press that closes a popover through click-outside must leave
-        // focus on its button, so Enter reopens it.
+        // focus on its Tab-focused button, so Enter reopens it. Since U1.5 no press moves
+        // focus at all (UQ14), so the button keeps the focus Tab gave it.
         let (h, cx) = harness(cx, false);
         let mut doc = Doc::new();
         let resistor = h.library.by_name("Resistor-IEEE-Standard").unwrap();
@@ -1280,6 +1438,7 @@ mod tests {
             ("toolbar-in-use", PickerPopover::InUse),
             ("toolbar-place-basic", PickerPopover::Category(1)),
         ] {
+            focus_trigger(cx, &h, popover);
             click(cx, trigger);
             assert_eq!(open(cx, &h), Some(popover), "{trigger} opens");
             click(cx, trigger);
@@ -1293,19 +1452,131 @@ mod tests {
     }
 
     #[gpui::test]
-    fn focus_leaving_an_open_popover_closes_it(cx: &mut TestAppContext) {
-        // Review of #96: with placing off every row is disabled, so Tab leaves the panel;
-        // the popover must not stay open where Esc can no longer reach it.
+    fn esc_and_tab_reach_an_open_popover_wherever_focus_is(cx: &mut TestAppContext) {
+        // Review of #96 asked that a popover never stay open out of Esc's reach. Since U1.5 the
+        // open popover is the key target (UQ14): Tab steps its rows instead of leaving it, and
+        // Esc closes it whether the sheet, its trigger or another control has focus.
         let (h, cx) = harness(cx, false);
-        // GPUI dispatches focus listeners only for an active window.
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
+        // Opened by pointer, with the sheet focused.
+        click(cx, "toolbar-place-basic");
+        assert_eq!(open(cx, &h), Some(PickerPopover::Category(1)));
+        assert!(sheet_focused(cx, &h), "the press did not take focus");
+        for _ in 0..3 {
+            press_key(cx, "tab");
+        }
+        assert_eq!(
+            open(cx, &h),
+            Some(PickerPopover::Category(1)),
+            "Tab stays inside"
+        );
+        assert!(
+            sheet_focused(cx, &h),
+            "Tab moved no focus while the popover is open"
+        );
+        assert!(cx.debug_bounds("toolbar-place-basic-popover").is_some());
+        press_key(cx, "escape");
+        assert_eq!(open(cx, &h), None);
+        assert!(
+            cx.debug_bounds("toolbar-place-basic-popover").is_none(),
+            "the panel left the rendered tree"
+        );
+        assert!(sheet_focused(cx, &h));
+
+        // Opened by keyboard, then focus moves to another control: Esc still closes it.
         focus_trigger(cx, &h, PickerPopover::Category(1));
         press_key(cx, "enter");
         assert_eq!(open(cx, &h), Some(PickerPopover::Category(1)));
-        cx.update(|window, cx| window.focus_next(cx));
+        focus_trigger(cx, &h, PickerPopover::Category(0));
+        press_key(cx, "escape");
+        assert_eq!(open(cx, &h), None);
+        assert!(
+            cx.debug_bounds("toolbar-place-basic-popover").is_none(),
+            "the panel left the rendered tree"
+        );
+        assert!(trigger_focused(cx, &h, PickerPopover::Category(0)));
+    }
+
+    #[gpui::test]
+    fn pointer_open_and_dismissal_keep_focus_and_never_render_the_sheet(cx: &mut TestAppContext) {
+        // U1.5 done-when: opening and driving the picker by pointer, and closing it by a
+        // second press, Esc and click-outside (place flag off, so no row starts placement),
+        // with focus on another chrome control, leaves that focus unchanged and the sheet
+        // stand-in's shell-caused renders at 0. GPUI's modality refresh (UG17) is counted
+        // apart: each switch is made explicitly before the measured step (UQ15).
+        let (h, cx) = harness(cx, false);
+        let other = PickerPopover::Category(0);
+        focus_trigger(cx, &h, other);
+        let sibling = h.sibling.clone();
+        let sheet = move |cx: &mut VisualTestContext| cx.update(|_, cx| sibling.read(cx).renders);
+        let neutral = point(px(700.0), px(600.0));
+        let keyboard =
+            |cx: &mut VisualTestContext| cx.update(|window, _| window.last_input_was_keyboard());
+        // A fresh window is already in mouse modality: this move is no switch, so it must
+        // paint nothing (UQ15 credits only real switches).
+        assert!(!keyboard(cx));
+        let before_move = sheet(cx);
+        cx.simulate_mouse_move(neutral, None, Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(open(cx, &h), None, "focus left, popover closed");
-        assert!(cx.debug_bounds("toolbar-place-basic-popover").is_none());
+        assert_eq!(
+            sheet(cx) - before_move,
+            0,
+            "same-modality move paints nothing"
+        );
+        let mut modality_paints = 0;
+        let mut modality_switches = 0;
+
+        let before = sheet(cx);
+        click(cx, "toolbar-place-basic");
+        assert_eq!(
+            open(cx, &h),
+            Some(PickerPopover::Category(1)),
+            "pointer open"
+        );
+        let row = cx
+            .debug_bounds(row_selector(
+                h.library.by_name("Resistor-IEEE-Standard").unwrap(),
+            ))
+            .unwrap()
+            .center();
+        cx.simulate_mouse_move(row, None, Modifiers::none());
+        click(
+            cx,
+            row_selector(h.library.by_name("Resistor-IEEE-Standard").unwrap()),
+        );
+        assert!(h.placed.borrow().is_empty(), "place flag off: no placement");
+        click(cx, "toolbar-place-basic");
+        assert_eq!(open(cx, &h), None, "second press closes");
+        click(cx, "toolbar-place-analog");
+        // Click-outside landing on the sheet: consumed, so the sheet takes no focus.
+        cx.simulate_click(neutral, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open(cx, &h), None, "click-outside closes");
+        assert!(trigger_focused(cx, &h, other), "focus unchanged by pointer");
+        assert_eq!(
+            sheet(cx) - before,
+            0,
+            "shell-caused sheet renders (pointer)"
+        );
+
+        // Esc after pointer input: switch to keyboard first (counted), then measure.
+        click(cx, "toolbar-place-basic");
+        assert_eq!(sheet(cx) - before, 0, "pointer open: 0 shell renders");
+        assert!(!keyboard(cx));
+        let before_switch = sheet(cx);
+        press_key(cx, "f19");
+        assert!(keyboard(cx), "f19 switched to keyboard");
+        let switch_paints = sheet(cx) - before_switch;
+        assert!(switch_paints <= 1, "one switch: at most one modality paint");
+        modality_paints += switch_paints;
+        modality_switches += 1;
+        let before = sheet(cx);
+        press_key(cx, "escape");
+        assert_eq!(open(cx, &h), None, "Esc closes");
+        assert!(trigger_focused(cx, &h, other), "focus unchanged by Esc");
+        assert_eq!(sheet(cx) - before, 0, "shell-caused sheet renders (Esc)");
+        assert!(
+            modality_paints <= modality_switches,
+            "UQ15: {modality_paints} modality paints for {modality_switches} switches"
+        );
     }
 }
