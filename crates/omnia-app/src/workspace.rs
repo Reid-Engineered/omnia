@@ -290,6 +290,9 @@ impl Workspace {
         sheet.active = Some(index);
         let new_canvas = sheet.documents[index].read(cx).canvas().clone();
         sheet.canvas = Some(new_canvas.clone());
+        // Rebuild StatusBar for the incoming canvas until U1.8 adds StatusBar::follow.
+        let theme = theme::theme(cx);
+        sheet.status_bar = cx.new(|cx| StatusBar::new(&new_canvas, theme, cx));
 
         if let Some(router) = KeyTargetRouter::for_window(window, cx) {
             let weak = new_canvas.downgrade();
@@ -461,6 +464,7 @@ impl Workspace {
                 let library = sheet.library.clone();
                 let picker = sheet.toolbar.read(cx).picker().clone();
                 let menu_bar = sheet.menu_bar.clone();
+                // Lease Doc via update so its &Doc borrow stays independent of cx for follow_document.
                 doc_entity.update(cx, |doc_ref, cx| {
                     picker.update(cx, |picker, cx| {
                         picker.follow_document(doc_ref, &library, cx);
@@ -1369,11 +1373,36 @@ mod tests {
 
         // Switch back to A, then switch between A and B ten times.
         click_on(cx, "tab-0");
+        assert!(
+            (f64::from(cx.update(|_, cx| {
+                h.workspace
+                    .read(cx)
+                    .status_bar()
+                    .unwrap()
+                    .read(cx)
+                    .status()
+                    .zoom
+            })) - zoom_a)
+                .abs()
+                < 1e-4,
+            "StatusBar follows A's zoom on switch"
+        );
         for _ in 0..10 {
             keys(cx, "ctrl-tab");
             assert_eq!(
                 cx.update(|_, cx| h.workspace.read(cx).active_index()),
                 Some(1)
+            );
+            assert_eq!(
+                cx.update(|_, cx| h
+                    .workspace
+                    .read(cx)
+                    .status_bar()
+                    .unwrap()
+                    .read(cx)
+                    .status()
+                    .zoom),
+                zoom_b as f32
             );
             keys(cx, "ctrl-shift-tab");
             assert_eq!(
@@ -1609,6 +1638,92 @@ mod tests {
             cx.update(|_, cx| active_canvas.read(cx).render_count()),
             before_active,
             "DocumentEvent chrome updates never paint SheetView"
+        );
+
+        // Switching to an inactive tab paints the incoming sheet at most once and the outgoing
+        // sheet 0 times.
+        let before_outgoing = cx.update(|_, cx| active_canvas.read(cx).render_count());
+        let before_incoming = cx.update(|_, cx| inactive_canvas.read(cx).render_count());
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        let outgoing_paints =
+            cx.update(|_, cx| active_canvas.read(cx).render_count()) - before_outgoing;
+        let incoming_paints =
+            cx.update(|_, cx| inactive_canvas.read(cx).render_count()) - before_incoming;
+        assert_eq!(outgoing_paints, 0, "outgoing sheet never paints on switch");
+        assert!(
+            incoming_paints <= 1,
+            "incoming sheet paints at most once on switch (got {incoming_paints})"
+        );
+    }
+
+    #[gpui::test]
+    fn uq14_tab_switch_preserves_chrome_focus_and_focuses_sheet_when_unfocused(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        keys(cx, "ctrl-n");
+        let doc_0 = doc_at(&h, 0, cx);
+        let doc_1 = doc_at(&h, 1, cx);
+        let canvas_0 = cx.update(|_, cx| doc_0.read(cx).canvas().clone());
+        let canvas_1 = cx.update(|_, cx| doc_1.read(cx).canvas().clone());
+
+        // (a) Switching tabs while focus is on a chrome control leaves focus unchanged.
+        let chrome_focus = cx.update(|window, cx| {
+            let focus = h
+                .workspace
+                .read(cx)
+                .toolbar()
+                .unwrap()
+                .read(cx)
+                .picker()
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(0))
+                .clone();
+            window.focus(&focus, cx);
+            focus
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| chrome_focus.is_focused(window)));
+        assert!(!cx.update(|window, cx| canvas_1.read(cx).focus_handle().is_focused(window)));
+
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert!(
+            cx.update(|window, _| chrome_focus.is_focused(window)),
+            "pointer tab switch preserves focus outside the sheet"
+        );
+        assert!(!cx.update(|window, cx| canvas_0.read(cx).focus_handle().is_focused(window)));
+
+        keys(cx, "ctrl-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(1)
+        );
+        assert!(
+            cx.update(|window, _| chrome_focus.is_focused(window)),
+            "keyboard tab switch preserves focus outside the sheet"
+        );
+
+        // (b) Switching tabs when nothing is focused focuses the incoming sheet.
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert!(
+            cx.update(|window, cx| canvas_0.read(cx).focus_handle().is_focused(window)),
+            "tab switch focuses incoming sheet when nothing was focused"
         );
     }
 
