@@ -175,7 +175,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: define `SimEngine`, `SimRunHandle`, `SimState`, typed `SimError` (using S1.2's `Analysis` and `ProbeSpec`); implement bounded lock-free SPSC `SampleRing` (`SK6`, zero post-init allocs, drop-counter on overrun); implement `SimResult` storage caps (`SK7`) and waveform measurement routines (`vpp`, `vrms`, `vavg`, `freq`, `duty`, `rise_time`, `bandwidth_3db`, `phase_margin`).
 - Done when: `SINV4` allocation-counting & concurrent stress tests pass; measurement unit tests verify analytical sine/square/RC signals.
 
-### S1.5 `omnia-sim-risc`: `SimEngine` adapter over pinned `risc-c` (`OP`/`DC`/`AC`/`TRAN`) · todo
+### S1.5 `omnia-sim-risc`: `SimEngine` adapter over pinned `risc-c` (`OP`/`DC`/`AC`/`TRAN`) · blocked (cargo deny check fails on RUSTSEC-2024-0436 unmaintained paste 1.0.15 via risc-c)
 - Lane: sim-risc · Depends: S1.4 · Read: `sim-plan.md` SD1, SD2, SD6, SD13, SQ4, SINV1, SINV5, SINV7, SINV11; `Reid-Engineered/RIS-C` `docs/AGENT_INTEGRATION.md`
 - Owns: `Cargo.toml` (pinned `risc-c` git dep), `deny.toml` (`allow-git` for `RIS-C`), `crates/omnia-sim-risc/`
 - Do: add `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`; `RIS-C` is public, so CI needs no credentials), and create GPUI-free `omnia-sim-risc` wrapping `risc-c` (pinned commit SHA) behind `RiscEngine: SimEngine`; wire `OP`, single-source `DC`, `AC`, and live-streaming `TRAN` (`transient_with` pushing into `SampleRingProducer`, pause gate, `ControlFlow::Break(())` cancellation within `SK11`); map `risc_c::RunError` through `SourceMap` to typed `SimError`; enforce `SINV7` (missing signal name returns error, never `0.0`).
@@ -712,4 +712,33 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        and bounded results (SK7), exported in `lib.rs`. SINV4 tests verified zero allocations,
                        concurrent FIFO order and exact drop counts. Analytic sine, square
                        and RC tests passed for all eight measurements.
+2026-11-30 S1.5 blocked — Added `https://github.com/Reid-Engineered/RIS-C` to `deny.toml`
+                       `sources.allow-git` (`SQ4`) and pinned `risc-c` at commit
+                       `24710eafa14698f8667f75715d9acbf98edb523b` in workspace `Cargo.toml`
+                       and `Cargo.lock` (`SD6`). Created GPUI-free crate `omnia-sim-risc`
+                       (`crates/omnia-sim-risc/`) implementing `RiscEngine: SimEngine` strictly
+                       through `risc-c`'s public API (`SD1`, `SD2`, `SD6`, `SINV1`): wired
+                       `OP`, single-source `DC`, `AC` (with unwrapped phase in degrees), and
+                       live-streaming `TRAN` via `transient_with` into `SampleRingProducer`,
+                       worker `Condvar` pause/resume, `ControlFlow::Break(())` cancellation
+                       within `SK11` (`SINV5`, including `Drop` cleanup), `SK2` tolerance
+                       propagation (scaling `transient_reltol` when `reltol < 1e-3`), `SINV7`
+                       missing-signal error enforcement (never returning `0.0`), and
+                       `SourceMap`-attributed `SimError` mapping (`SD13`, `map_run_error`,
+                       `map_core_error`, `RiscEngine::start_with_source_map`).
+                       Windows local checks (non-certifying, certifies no budgets):
+                       `cargo fmt --all --check`, `cargo clippy -p omnia-sim -p omnia-sim-risc
+                       --all-targets -- -D warnings`, `cargo test -p omnia-sim -p omnia-sim-risc`
+                       (65 `omnia-sim` tests + 8 `omnia-sim-risc` integration tests covering
+                       `STC-lin-01` OP/DC, `STC-ac-01` RC low-pass & RLC bandpass,
+                       `STC-tran-01` RC step + `SampleRing` streaming, `SINV5` pause/resume/cancel
+                       within `SK11`, `SINV7`, `SINV1` `cargo tree` zero-GPUI check, and `SD13`
+                       `SourceMap` error attribution), `python -m unittest discover -s .github/wiki`
+                       (35 tests), and `git diff --check` all passed. Full `--workspace` and
+                       `omnia-bench` clippy/tests left to CI.
+                       Blocked on `cargo deny check`: `bans`, `licenses`, and `sources` pass,
+                       but `advisories` fails on `RUSTSEC-2024-0436` (`paste 1.0.15` unmaintained,
+                       no safe upgrade available, reached transitively from `risc-c-core` via
+                       `faer v0.24.4` -> `gemm`/`pulp` and `peroxide v0.43.1`). Per Hard Rule 2,
+                       `deny.toml` was not weakened without an owner decision.
 ```
