@@ -305,7 +305,11 @@ fn build_request_bytes(kind: CaseKind, doc_id: DocId, revision: u64) -> Vec<u8> 
             Operation::Preview(EditArgs {
                 doc_id,
                 expected_revision: revision,
-                operations: vec![EditOp::Move { items, delta }],
+                operations: vec![EditOp::Move {
+                    items,
+                    delta,
+                    invert_follow: false,
+                }],
             })
         }
     };
