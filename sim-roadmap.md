@@ -694,4 +694,17 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        symbols/parts/sim/canvas tests, sheet goldens and their headless skip,
                        dependency policy, wiki unit tests and diff whitespace. Workspace-wide
                        tests left to CI.
+2026-11-30 S3.2 done — Review fixes for PR #189. Rail pills clear the supply stubs and
+                       reserve their painted margins in label placement. The Wien fixture routes
+                       channel B below the negative pill. ERC005 covers instrument-only nets and
+                       is the sole diagnostic for an unwired instrument port (SD8, STC-erc-02).
+                       SD10 assigns the XMM1 current-mode branch to S3.4. SQ5 specifies one
+                       ground load per voltage terminal. The sheet golden filter applies only
+                       during baseline regeneration. Outside the ownership list,
+                       `crates/omnia-canvas/src/overlay/follow.rs` and `src/sheet/text.rs`
+                       pass the active theme through follow-label paint and reserve the rail
+                       label margins. `tests/golden/tests/sheet.rs` scopes the update filter.
+                       `crates/omnia-app/src/parts/picker.rs` keeps instruments in their own
+                       strip and verifies each other symbol appears once in the component strip.
+                       `sim-plan.md` and this roadmap record the clarifications.
 ```

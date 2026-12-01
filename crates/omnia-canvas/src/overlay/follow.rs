@@ -313,6 +313,7 @@ pub(super) fn paint_follow_preview(
                         invalid_ink: palette.ink_for(false),
                         sheet_ink: full_ink,
                         stationary_ink: ink_secondary,
+                        theme: params.theme,
                     },
                     window,
                     |work| run_gpui(params.scope, work),
@@ -852,8 +853,9 @@ mod tests {
         let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
         // Camera centered at (0, 0) at 100% zoom: viewport spans x in [-20, 20], y in [-15, 15] grid.
         let camera = Camera::new(Pt::ZERO, 1.0, viewport);
-        let sheet_ink = super::gpui_color(GRAPHITE.stage_ink);
-        let ink = super::gpui_color(GRAPHITE.stage_ink_secondary);
+        let theme = &GRAPHITE;
+        let sheet_ink = super::gpui_color(theme.stage_ink);
+        let ink = super::gpui_color(theme.stage_ink_secondary);
 
         // 1. Stationary edge-crossing label beyond the 16 px marker margin.
         let mut edge_doc = Doc::new();
@@ -929,6 +931,7 @@ mod tests {
                     let dense_doc = self.dense_doc.fork();
                     let camera = self.camera.clone();
                     let viewport = self.viewport;
+                    let theme = &GRAPHITE;
                     let sheet_ink = self.sheet_ink;
                     let ink = self.ink;
                     let edge_lbl = self.edge_lbl;
@@ -953,6 +956,7 @@ mod tests {
                                     invalid_ink: ink,
                                     sheet_ink,
                                     stationary_ink: ink,
+                                    theme,
                                 },
                                 window,
                                 |work| work(),
@@ -971,7 +975,7 @@ mod tests {
                                 &[ItemId::Label(follow_lbl)],
                                 1,
                                 (&camera, viewport),
-                                (sheet_ink, ink),
+                                (sheet_ink, ink, theme),
                                 window,
                             );
                             assert_eq!(sheet_emitted, MAX_VISIBLE_LABELS - 1);
@@ -991,6 +995,7 @@ mod tests {
                                     invalid_ink: ink,
                                     sheet_ink,
                                     stationary_ink: ink,
+                                    theme,
                                 },
                                 window,
                                 |work| work(),
@@ -1018,6 +1023,7 @@ mod tests {
                                     invalid_ink: ink,
                                     sheet_ink,
                                     stationary_ink: ink,
+                                    theme,
                                 },
                                 window,
                                 |work| work(),

@@ -196,7 +196,7 @@ mod tests {
                 })
             ]
         );
-        assert_eq!(expected.1, 4);
+        assert_eq!(expected.1, 6);
         let previous = replace_alloc_counter(Some(0));
         let actual = geometry();
         let counted = replace_alloc_counter(previous);

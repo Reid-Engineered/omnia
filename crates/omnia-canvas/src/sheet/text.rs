@@ -51,6 +51,7 @@ pub(crate) struct FollowLabelPaint<'a> {
     pub(crate) invalid_ink: Hsla,
     pub(crate) sheet_ink: Hsla,
     pub(crate) stationary_ink: Hsla,
+    pub(crate) theme: &'static omnia_theme::Theme,
 }
 
 /// K8/Q3: part designator and value size at 100% zoom, in logical pixels.
@@ -59,6 +60,9 @@ pub const PART_LABEL_PX: f64 = 17.0;
 pub const NET_LABEL_PX: f64 = 13.0;
 /// K8: pin number size at 100% zoom, in logical pixels.
 pub const PIN_NUMBER_PX: f64 = 13.0;
+const RAIL_MARGIN_PX: f64 = 4.0;
+const RAIL_GAP_PX: f64 = 4.0;
+
 /// `build-omnia.mjs` (`lab`): 22 px line step for 17 px stacked designator and value.
 const PART_LINE_STEP_RATIO: f64 = 22.0 / 17.0;
 /// K3: 1 logical px at 100% zoom in nanometres (2,540,000 / 20).
@@ -306,6 +310,7 @@ pub(crate) struct TextCache {
     /// Count of labels emitted by `SheetView` on its most recent paint (`K9` shared cap, `W3.6`).
     sheet_painted_labels: usize,
     query_buf: Vec<ItemId>,
+    rail_pills: Vec<Rect>,
     max_net_chars: usize,
     /// Max world-space overhang `(left, right, top, bottom)` of any placed part label beyond the
     /// part's visual body, computed once per revision so edge-crossing labels are never missed.
@@ -343,6 +348,7 @@ impl TextCache {
             overlay_candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
             sheet_painted_labels: 0,
             query_buf: Vec::new(),
+            rail_pills: Vec::new(),
             max_net_chars: 0,
             max_part_overhang_nm: (0, 0, 0, 0),
             doc_revision: None,
@@ -420,6 +426,18 @@ impl TextCache {
         let doc_bounds = document_visual_bounds(doc, &self.library);
         let pad_nm = (4.0 * PX_TO_NM_100).round() as i32;
 
+        self.rail_pills.clear();
+        for (_, part) in doc.parts() {
+            if !part.value.is_empty()
+                && self
+                    .library
+                    .try_get(part.symbol)
+                    .is_some_and(|def| def.class == omnia_symbols::SymbolClass::PowerRail)
+            {
+                self.rail_pills.push(rail_pill_world_rect(part));
+            }
+        }
+
         for idx in 0..self.part_lines.len() {
             let part_id = PartId(idx as u32);
             let Some(part) = doc.part(part_id) else {
@@ -432,6 +450,12 @@ impl TextCache {
                 continue;
             }
             let def = self.library.get(part.symbol);
+            if def.class == omnia_symbols::SymbolClass::PowerRail && !part.value.is_empty() {
+                self.part_lines[idx].placed_world = Some(rail_pill_world_rect(part));
+                if part.designator.is_empty() {
+                    continue;
+                }
+            }
             let has_both = !part.designator.is_empty() && !part.value.is_empty();
             let max_chars = flattened_char_len(&part.designator)
                 .max(flattened_char_len(&part.value))
@@ -455,7 +479,15 @@ impl TextCache {
                 let query_rect = expand_rect(rect, pad_nm);
                 doc.query(query_rect, &mut self.query_buf);
 
-                let mut score = 0u32;
+                let mut score = if self
+                    .rail_pills
+                    .iter()
+                    .any(|&pill| rects_overlap(query_rect, pill))
+                {
+                    1_000
+                } else {
+                    0u32
+                };
                 for &item in &self.query_buf {
                     match item {
                         ItemId::Part(other_id) if other_id != part_id => {
@@ -534,7 +566,13 @@ impl TextCache {
             }
 
             self.part_lines[idx].placement = best.2;
-            self.part_lines[idx].placed_world = Some(best.3);
+            self.part_lines[idx].placed_world = Some(
+                if def.class == omnia_symbols::SymbolClass::PowerRail && !part.value.is_empty() {
+                    best.3.union(rail_pill_world_rect(part))
+                } else {
+                    best.3
+                },
+            );
         }
 
         // Record maximum world overhang of placed part labels beyond each part's visual body so
@@ -794,7 +832,7 @@ impl TextCache {
             scale_factor: target.scale_factor,
             ink: target.sheet_ink,
             ink_secondary: target.stationary_ink,
-            theme: &omnia_theme::GRAPHITE,
+            theme: target.theme,
         };
         let mut emitted = 0usize;
         for &candidate in &self.overlay_candidates {
@@ -854,7 +892,7 @@ impl TextCache {
         hidden: &[ItemId],
         reserved_follow_labels: usize,
         view: (&Camera, Bounds<Pixels>),
-        inks: (Hsla, Hsla),
+        inks: (Hsla, Hsla, &'static omnia_theme::Theme),
         window: &mut Window,
     ) -> usize {
         let mut parts = Vec::new();
@@ -876,7 +914,7 @@ impl TextCache {
             scale_factor: 1.0,
             ink: inks.0,
             ink_secondary: inks.1,
-            theme: &omnia_theme::GRAPHITE,
+            theme: inks.2,
         };
         self.paint(&frame, window, &());
         self.sheet_painted_labels
@@ -1240,6 +1278,36 @@ impl TextCache {
         }
     }
 
+    fn pin_origin(
+        &self,
+        part: &Part,
+        def: &SymbolDef,
+        pin: Pt,
+        metrics: LineMetrics,
+        camera: &Camera,
+    ) -> (f64, f64) {
+        let (mut x, y) = pin_number_origin(part, def, pin, metrics, camera);
+        loop {
+            let next_x = self
+                .rail_pills
+                .iter()
+                .filter_map(|pill| {
+                    let min = camera.world_to_screen(pill.min);
+                    let max = camera.world_to_screen(pill.max);
+                    (x < max.x
+                        && x + metrics.width > min.x
+                        && y - metrics.ascent < max.y
+                        && y + metrics.descent > min.y)
+                        .then_some(max.x + RAIL_GAP_PX * camera.zoom())
+                })
+                .fold(x, f64::max);
+            if next_x == x {
+                return (x, y);
+            }
+            x = next_x;
+        }
+    }
+
     fn collect_part_pins(
         &mut self,
         part_id: PartId,
@@ -1274,7 +1342,7 @@ impl TextCache {
             {
                 let def = self.library.get(part.symbol);
                 let cm = conservative_metrics(Some(&self.pin_lines[slot_idx]), pin_number, bucket);
-                let (lx, by) = pin_number_origin(part, def, pin_at, cm, frame.camera);
+                let (lx, by) = self.pin_origin(part, def, pin_at, cm, frame.camera);
                 if !label_intersects_viewport(lx, by, cm, frame.scale_factor, frame.viewport) {
                     continue;
                 }
@@ -1284,7 +1352,7 @@ impl TextCache {
             }
             let def = self.library.get(part.symbol);
             let m = line_metrics(Some(&self.pin_lines[slot_idx]), pin_number, bucket);
-            let (left_x, baseline_y) = pin_number_origin(part, def, pin_at, m, frame.camera);
+            let (left_x, baseline_y) = self.pin_origin(part, def, pin_at, m, frame.camera);
             if !label_intersects_viewport(left_x, baseline_y, m, frame.scale_factor, frame.viewport)
             {
                 continue;
@@ -1522,7 +1590,7 @@ impl TextCache {
                     return false;
                 };
                 let def = self.library.get(part.symbol);
-                let (left_x, baseline_y) = pin_number_origin(
+                let (left_x, baseline_y) = self.pin_origin(
                     part,
                     def,
                     def.pins[pin_idx].at,
@@ -1552,12 +1620,20 @@ impl TextCache {
         let top_y = baseline_y - f32::from(line.ascent) * scale;
         let bottom_y = baseline_y + f32::from(line.descent).max(0.0) * scale;
         let right_x = origin_x + f32::from(line.width) * scale;
-        if right_x < v_left || origin_x > v_right || bottom_y < v_top || top_y > v_bottom {
+        let margin = if rail {
+            (RAIL_MARGIN_PX * zoom) as f32
+        } else {
+            0.0
+        };
+        if right_x + margin < v_left
+            || origin_x - margin > v_right
+            || bottom_y + margin * 0.5 < v_top
+            || top_y - margin * 0.5 > v_bottom
+        {
             return false;
         }
 
         if rail {
-            let margin = 4.0 * zoom as f32;
             let bounds = Bounds::from_corners(
                 point(px(origin_x - margin), px(top_y - margin * 0.5)),
                 point(px(right_x + margin), px(bottom_y + margin * 0.5)),
@@ -2024,6 +2100,36 @@ pub(super) fn part_labels_visible(camera: &Camera) -> bool {
     FontBucket::from_logical(PART_LABEL_PX * camera.zoom()).is_some()
 }
 
+fn rail_label_top(part: &Part, height: f64, zoom: f64) -> f64 {
+    let clearance = (RAIL_GAP_PX + RAIL_MARGIN_PX * 0.5) * zoom;
+    if part.value.starts_with(['-', '−']) {
+        clearance
+    } else {
+        -clearance - height
+    }
+}
+
+fn rail_pill_world_rect(part: &Part) -> Rect {
+    // The collision pass runs before shaping. Reserve the nominal line height and a
+    // conservative glyph width, plus the same margins used by the painted pill.
+    let width = flattened_char_len(&part.value) as f64 * PART_LABEL_PX;
+    let height = 24.0;
+    let half_w = ((width * 0.5 + RAIL_MARGIN_PX) * PX_TO_NM_100).ceil() as i32;
+    let top = rail_label_top(part, height, 1.0);
+    let min_y = ((top - RAIL_MARGIN_PX * 0.5) * PX_TO_NM_100).floor() as i32;
+    let max_y = ((top + height + RAIL_MARGIN_PX * 0.5) * PX_TO_NM_100).ceil() as i32;
+    Rect {
+        min: Pt {
+            x: part.at.x.saturating_sub(half_w),
+            y: part.at.y.saturating_add(min_y),
+        },
+        max: Pt {
+            x: part.at.x.saturating_add(half_w),
+            y: part.at.y.saturating_add(max_y),
+        },
+    }
+}
+
 fn part_label_origin(
     part: &Part,
     def: &SymbolDef,
@@ -2035,8 +2141,8 @@ fn part_label_origin(
     if def.class == omnia_symbols::SymbolClass::PowerRail && layout.is_value {
         let anchor = camera.world_to_screen(part.at);
         return (
-            anchor.x + 12.0 * zoom,
-            anchor.y - 4.0 * zoom + (m.ascent - m.descent) * 0.5,
+            anchor.x - m.width * 0.5,
+            anchor.y + rail_label_top(part, m.ascent + m.descent, zoom) + m.ascent,
         );
     }
     if def.class == omnia_symbols::SymbolClass::Instrument && !layout.is_value {
