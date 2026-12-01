@@ -15,13 +15,21 @@
 //! children, the sheet among them, replay unless they changed themselves (D7, G6).
 
 use crate::{
-    actions::KeyContext, chrome::MenuBar, chrome::title_bar, key_target::KeyTargetRouter, theme,
-    workspace::Workspace,
+    actions::{KeyContext, Quit},
+    chrome::{MenuBar, title_bar},
+    dialogs::{ErrorDialog, ErrorDialogEvent, UnsavedChoice, UnsavedDialog, UnsavedDialogEvent},
+    files::{ErrorAction, FileErrorReport},
+    key_target::KeyTargetRouter,
+    keymap::NavCancel,
+    theme,
+    workspace::{Workspace, WorkspaceEvent},
 };
 use gpui::{
-    AnyView, Context, Entity, IntoElement, Render, Role, StyleRefinement, Window, deferred, div,
-    prelude::*,
+    AnyView, App, Context, Entity, FocusHandle, IntoElement, Render, Role, StyleRefinement,
+    Subscription, Window, deferred, div, prelude::*,
 };
+use omnia_canvas::tool::ToolState;
+use std::rc::Rc;
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
@@ -32,16 +40,27 @@ pub enum Screen {
     Workspace(Entity<Workspace>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModalKind {
+    Error(u64),
+    CloseDirty,
+    QuitDirty,
+}
+
 /// The window root (UD4).
 pub struct Shell {
     router: Entity<KeyTargetRouter>,
     screen: Screen,
     modal: Entity<ModalLayer>,
+    modal_kind: Option<ModalKind>,
+    _workspace_subscription: Subscription,
+    _modal_subscriptions: Vec<Subscription>,
     renders: u64,
 }
 
 impl Shell {
-    /// Installs the window's router, makes `workspace` the screen and focuses its sheet.
+    /// Installs the window's router, makes `workspace` the screen, wires close/quit and modal
+    /// handlers, and focuses its sheet.
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let router = KeyTargetRouter::install(window, cx);
         let canvas = workspace.read(cx).canvas().cloned();
@@ -54,12 +73,34 @@ impl Shell {
             });
             let focus = canvas.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
+        } else if let Some(focus) = workspace.read(cx).focus_handle().cloned() {
+            window.focus(&focus, cx);
         }
+
+        let shell_weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell_weak
+                .update(cx, |shell, cx| shell.handle_window_should_close(window, cx))
+                .unwrap_or(true)
+        });
+
+        let workspace_subscription = cx.subscribe_in(
+            &workspace,
+            window,
+            |shell, ws, event: &WorkspaceEvent, window, cx| {
+                shell.on_workspace_event(ws, event, window, cx);
+            },
+        );
+        let modal = cx.new(|_| ModalLayer::default());
+
         workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
         Self {
             router,
             screen: Screen::Workspace(workspace),
-            modal: cx.new(|_| ModalLayer::default()),
+            modal,
+            modal_kind: None,
+            _workspace_subscription: workspace_subscription,
+            _modal_subscriptions: Vec::new(),
             renders: 0,
         }
     }
@@ -82,17 +123,244 @@ impl Shell {
     pub fn render_count(&self) -> u64 {
         self.renders
     }
+
+    fn handle_window_should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.modal.read(cx).is_open() {
+            return false;
+        }
+        let Some(ws) = self.workspace().cloned() else {
+            return true;
+        };
+        let dirty = ws.read(cx).dirty_documents(cx);
+        if dirty.is_empty() {
+            ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
+            return true;
+        }
+        ws.update(cx, |ws, cx| ws.prompt_quit_dirty(&dirty, cx));
+        false
+    }
+
+    fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_kind = None;
+        self._modal_subscriptions.clear();
+        self.modal
+            .update(cx, |modal, cx| modal.close_and_restore(window, cx));
+    }
+
+    fn prepare_for_modal(&self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
+        Workspace::close_overlays(ws, cx);
+        if let Some(canvas) = ws.read(cx).canvas().cloned()
+            && matches!(
+                canvas.read(cx).tool_state(cx),
+                ToolState::Dragging(_) | ToolState::DraggingSegment(_) | ToolState::ZoomingArea(_)
+            )
+        {
+            canvas.update(cx, |canvas, cx| {
+                canvas.cancel(window, cx);
+            });
+        }
+    }
+
+    fn open_error_dialog(
+        &mut self,
+        ws: &Entity<Workspace>,
+        error_id: u64,
+        report: FileErrorReport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_for_modal(ws, window, cx);
+        let dialog = cx.new(|cx| ErrorDialog::new(report, cx));
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &ErrorDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                ws_sub.update(cx, |ws, cx| {
+                    ws.resolve_file_error(event.action, window, cx);
+                });
+                shell.open_front_workspace_error(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws.clone();
+        self.modal_kind = Some(ModalKind::Error(error_id));
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                    });
+                    ws_cancel.update(cx, |ws, cx| {
+                        ws.resolve_file_error(ErrorAction::Cancel, window, cx);
+                    });
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.open_front_workspace_error(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn open_front_workspace_error(
+        &mut self,
+        ws: &Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.read(cx).is_open() {
+            return;
+        }
+        let Some((error_id, report)) = ws
+            .read(cx)
+            .front_file_error()
+            .map(|(id, report)| (id, report.clone()))
+        else {
+            return;
+        };
+        self.open_error_dialog(ws, error_id, report, window, cx);
+    }
+
+    fn resolve_unsaved(
+        ws: &Entity<Workspace>,
+        kind: ModalKind,
+        choice: UnsavedChoice,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        ws.update(cx, |ws, cx| match kind {
+            ModalKind::CloseDirty => ws.resolve_close_dirty(choice, window, cx),
+            ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
+            ModalKind::Error(_) => {}
+        });
+    }
+
+    fn open_unsaved_dialog(
+        &mut self,
+        ws: &Entity<Workspace>,
+        kind: ModalKind,
+        dialog: Entity<UnsavedDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_for_modal(ws, window, cx);
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &UnsavedDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                Self::resolve_unsaved(&ws_sub, kind, event.choice, window, cx);
+                shell.open_front_workspace_error(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws.clone();
+        self.modal_kind = Some(kind);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                    });
+                    Self::resolve_unsaved(&ws_cancel, kind, UnsavedChoice::Cancel, window, cx);
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.open_front_workspace_error(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn on_workspace_event(
+        &mut self,
+        ws: &Entity<Workspace>,
+        event: &WorkspaceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            WorkspaceEvent::FileError(_) => {
+                self.open_front_workspace_error(ws, window, cx);
+            }
+            WorkspaceEvent::FileErrorDismissed(dismissed_id) => {
+                if self.modal_kind == Some(ModalKind::Error(*dismissed_id)) {
+                    self.close_modal(window, cx);
+                    self.open_front_workspace_error(ws, window, cx);
+                }
+            }
+            WorkspaceEvent::CloseDirty(doc) => {
+                if self.modal.read(cx).is_open() {
+                    ws.update(cx, |ws, _| ws.clear_pending_close_dirty());
+                    return;
+                }
+                let items = ws.read(cx).unsaved_items(std::slice::from_ref(doc), cx);
+                let item = items.into_iter().next().unwrap_or_else(|| {
+                    let d = doc.read(cx);
+                    crate::dialogs::UnsavedItem {
+                        name: d.name().clone(),
+                        path: d.path().map(std::path::Path::to_path_buf),
+                    }
+                });
+                let dialog = cx.new(|cx| UnsavedDialog::single(item, cx));
+                self.open_unsaved_dialog(ws, ModalKind::CloseDirty, dialog, window, cx);
+            }
+            WorkspaceEvent::CloseDirtyCleared => {
+                if self.modal_kind == Some(ModalKind::CloseDirty) {
+                    self.close_modal(window, cx);
+                    if let Some(canvas) = ws.read(cx).canvas().cloned() {
+                        let focus = canvas.read(cx).focus_handle().clone();
+                        window.focus(&focus, cx);
+                    } else if let Some(focus) = ws.read(cx).focus_handle().cloned() {
+                        window.focus(&focus, cx);
+                    }
+                    self.open_front_workspace_error(ws, window, cx);
+                }
+            }
+            WorkspaceEvent::QuitDirty(items) => {
+                if self.modal.read(cx).is_open() {
+                    ws.update(cx, |ws, _| ws.clear_pending_quit());
+                    return;
+                }
+                let dialog = cx.new(|cx| UnsavedDialog::multiple(items.clone(), cx));
+                self.open_unsaved_dialog(ws, ModalKind::QuitDirty, dialog, window, cx);
+            }
+        }
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = theme::theme(cx);
+        let modal_open = self.modal.read(cx).is_open();
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
+        if !modal_open {
+            root = root.on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if !this.modal.read(cx).is_open()
+                    && let Some(ws) = this.workspace().cloned()
+                {
+                    ws.update(cx, |ws, cx| ws.request_quit(window, cx));
+                }
+            }));
+        }
         let screen = match &self.screen {
             Screen::Workspace(workspace) => {
-                if let Some(menu_bar) = workspace.read(cx).menu_bar() {
+                if !modal_open && let Some(menu_bar) = workspace.read(cx).menu_bar() {
                     root = MenuBar::attach_actions(menu_bar, root);
                 }
                 workspace.clone().into()
@@ -119,23 +387,56 @@ impl Render for Shell {
     }
 }
 
+type ModalCancel = Rc<dyn Fn(&mut Window, &mut App)>;
+
+struct ModalEntry {
+    view: AnyView,
+    on_cancel: Option<ModalCancel>,
+}
+
 /// The modal slot (UD5): empty, or one dialog over a scrim that blocks the input beneath
 /// (UINV13, U2.4). Its own view, so opening or closing a dialog notifies only this layer.
 #[derive(Default)]
 pub struct ModalLayer {
-    dialog: Option<AnyView>,
+    dialog: Option<ModalEntry>,
+    previous_focus: Option<FocusHandle>,
     renders: u64,
 }
 
 impl ModalLayer {
-    /// Shows `dialog`, replacing any open one.
+    /// Shows `dialog`, replacing any open one without moving GPUI focus.
     pub fn open(&mut self, dialog: AnyView, cx: &mut Context<Self>) {
-        self.dialog = Some(dialog);
+        self.dialog = Some(ModalEntry {
+            view: dialog,
+            on_cancel: None,
+        });
+        cx.notify();
+    }
+
+    /// Shows `dialog`, captures prior focus if no dialog is open, focuses `focus`, and installs
+    /// a scrim Esc fallback `on_cancel` (`UD5`, `UQ14`, `UINV12`, `UINV13`).
+    pub fn open_dialog(
+        &mut self,
+        dialog: AnyView,
+        focus: FocusHandle,
+        on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog.is_none() {
+            self.previous_focus = window.focused(cx);
+        }
+        self.dialog = Some(ModalEntry {
+            view: dialog,
+            on_cancel: Some(Rc::new(on_cancel)),
+        });
+        window.focus(&focus, cx);
         cx.notify();
     }
 
     /// Closes the open dialog; returns whether one was open.
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.previous_focus = None;
         let was_open = self.dialog.take().is_some();
         if was_open {
             cx.notify();
@@ -143,8 +444,26 @@ impl ModalLayer {
         was_open
     }
 
+    /// Closes the open dialog and returns GPUI focus to where it belonged beforehand (`UINV12`).
+    pub fn close_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let was_open = self.dialog.take().is_some();
+        let prev = self.previous_focus.take();
+        if was_open {
+            if let Some(prev) = prev {
+                window.focus(&prev, cx);
+            }
+            cx.notify();
+        }
+        was_open
+    }
+
     pub fn is_open(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_dialog(&self) -> Option<&AnyView> {
+        self.dialog.as_ref().map(|entry| &entry.view)
     }
 
     /// How many times this view has rendered.
@@ -158,7 +477,9 @@ impl Render for ModalLayer {
         self.renders += 1;
         let active = theme::theme(cx);
         // Empty, the layer has no hit box and lets every event through.
-        div().when_some(self.dialog.clone(), |layer, dialog| {
+        div().when_some(self.dialog.as_ref(), |layer, entry| {
+            let dialog = entry.view.clone();
+            let on_cancel = entry.on_cancel.clone();
             layer.size_full().child(
                 deferred(
                     div()
@@ -175,6 +496,13 @@ impl Render for ModalLayer {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
+                        .on_action(move |_: &NavCancel, window, cx| {
+                            if let Some(cancel) = &on_cancel {
+                                cancel(window, cx);
+                            }
+                        })
                         .child(dialog),
                 )
                 .priority(MODAL_PRIORITY),
@@ -617,5 +945,1265 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(matches!(tool(cx), Tool::Place(_)));
+    }
+
+    struct TempDir {
+        path: std::path::PathBuf,
+        protected: Vec<(std::path::PathBuf, std::fs::Permissions)>,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("omnia_u2_4_{tag}_{}_{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self {
+                path,
+                protected: Vec::new(),
+            }
+        }
+
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.path.join(name)
+        }
+
+        fn restore_on_drop(&mut self, path: std::path::PathBuf, original: std::fs::Permissions) {
+            self.protected.push((path, original));
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            for (path, orig) in self.protected.iter().rev() {
+                let _ = std::fs::set_permissions(path, orig.clone());
+            }
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn place_resistor(designator: &str, x: i32) -> omnia_doc::Command {
+        let lib = omnia_symbols::SymbolLibrary::builtin();
+        let symbol = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        lib.place_command(
+            symbol,
+            omnia_doc::Pt {
+                x: x * omnia_doc::GRID_NM,
+                y: 0,
+            },
+            omnia_doc::Orient::default(),
+            designator.into(),
+            "1k".into(),
+        )
+    }
+
+    fn write_omnia(path: &std::path::Path, parts: usize) -> Vec<u8> {
+        let mut doc = omnia_doc::Doc::new();
+        for i in 0..parts {
+            doc.apply(place_resistor(&format!("R{}", i + 1), (i as i32) * 8))
+                .unwrap();
+        }
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    fn modify_doc(
+        doc: &Entity<crate::document::Document>,
+        des: &str,
+        x: i32,
+        cx: &mut VisualTestContext,
+    ) {
+        let designator = des.to_owned();
+        cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |d, cx| {
+                d.apply(place_resistor(&designator, x)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn utc_close_dirty_cancel_dont_save_and_save(cx: &mut TestAppContext) {
+        let dir = TempDir::new("utc_close_dirty");
+        let path_a = dir.file("a.omnia");
+        let original = write_omnia(&path_a, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path_a.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 2));
+
+        let doc_a = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_a, "R2", 16, cx);
+
+        // 1. Ctrl+W -> Cancel: tab stays open and modified, focus returns to sheet.
+        keys(cx, "ctrl-w");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-cancel");
+        assert!(cx.debug_bounds("dialog-unsaved").is_none());
+        let doc_a_focused = cx.update(|window, cx| {
+            doc_a
+                .read(cx)
+                .canvas()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        });
+        assert!(doc_a_focused);
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            assert!(doc_a.read(cx).is_modified(cx));
+            assert!(ws.pending_close_dirty().is_none());
+        });
+
+        // 2. Ctrl+W -> Don't Save: tab closes, file on disk unchanged.
+        keys(cx, "ctrl-w");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-dont-save");
+        assert!(cx.debug_bounds("dialog-unsaved").is_none());
+        assert_eq!(std::fs::read(&path_a).unwrap(), original);
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+        });
+
+        // 3. Reopen, modify, Ctrl+W -> Save: file written and tab closes.
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path_a.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        let doc_a = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_a, "R2", 16, cx);
+        keys(cx, "ctrl-w");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-save");
+        assert!(cx.debug_bounds("dialog-unsaved").is_none());
+        let saved =
+            crate::files::load_doc(&path_a, &omnia_symbols::SymbolLibrary::builtin()).unwrap();
+        assert_eq!(saved.parts().count(), 2);
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+        });
+
+        // 4. Untitled dirty tab: Ctrl+W -> Save -> cancel picker keeps tab open & modified;
+        //    Save -> pick path writes file and closes tab.
+        let doc_u = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_u, "R1", 0, cx);
+        keys(cx, "ctrl-w");
+        click_on(cx, "dialog-unsaved-save");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+            assert!(doc_u.read(cx).is_modified(cx));
+        });
+
+        let target_u = dir.file("untitled_saved.omnia");
+        keys(cx, "ctrl-w");
+        click_on(cx, "dialog-unsaved-save");
+        assert!(cx.did_prompt_for_new_path());
+        let pick = target_u.clone();
+        cx.simulate_new_path_selection(move |_| Some(pick));
+        cx.run_until_parked();
+        assert!(target_u.exists());
+        cx.update(|_, cx| assert!(h.workspace.read(cx).documents().is_empty()));
+    }
+
+    #[gpui::test]
+    fn utc_quit_dirty_save_all_and_cancel_untitled_picker_stops_quit(cx: &mut TestAppContext) {
+        let dir = TempDir::new("utc_quit_dirty");
+        let titled_path = dir.file("titled.omnia");
+        write_omnia(&titled_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![titled_path.clone()], window, cx)
+            });
+        });
+        cx.run_until_parked();
+
+        // Both tabs modified: tab 0 is untitled, tab 1 is titled.
+        let doc_untitled = cx.update(|_, cx| h.workspace.read(cx).documents()[0].clone());
+        let doc_titled = cx.update(|_, cx| h.workspace.read(cx).documents()[1].clone());
+        modify_doc(&doc_untitled, "R1", 0, cx);
+        modify_doc(&doc_titled, "R2", 16, cx);
+
+        keys(cx, "ctrl-q");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-list").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-item-0").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-item-1").is_some());
+
+        click_on(cx, "dialog-unsaved-save-all");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+
+        // Quit stopped: window open, both tabs open, titled one saved, untitled still modified.
+        assert!(!cx.windows().is_empty(), "quit stopped; window stays open");
+        let disk =
+            crate::files::load_doc(&titled_path, &omnia_symbols::SymbolLibrary::builtin()).unwrap();
+        assert_eq!(disk.parts().count(), 2, "titled document saved to disk");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            assert!(!doc_titled.read(cx).is_modified(cx));
+            assert!(doc_untitled.read(cx).is_modified(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn utc_close_window_returns_false_when_dirty_and_dont_save_closes_and_quits(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new("utc_close_window");
+        let recent_path = dir.file("recent.ron");
+        let window_path = dir.file("window.ron");
+
+        let (h, cx) = open(cx);
+        let closed_count = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let closed_ref = closed_count.clone();
+        cx.update(|_, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            cx.set_global(crate::workspace::RecentFilesPath(recent_path.clone()));
+            cx.set_global(crate::workspace::WindowStatePath(window_path.clone()));
+            cx.on_window_closed(move |cx, _| {
+                if cx.windows().is_empty() {
+                    closed_ref.set(closed_ref.get() + 1);
+                    cx.quit();
+                }
+            })
+            .detach();
+        });
+
+        // Clean window: on_window_should_close returns true and persists state.
+        assert!(cx.simulate_close());
+        assert!(window_path.exists());
+        assert!(recent_path.exists());
+
+        // Modify tab -> on_window_should_close returns false and opens UnsavedDialog.
+        let doc = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc, "R1", 0, cx);
+        assert!(!cx.simulate_close());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(!cx.windows().is_empty());
+
+        // Don't Save closes the window and triggers quit.
+        click_on(cx, "dialog-unsaved-dont-save");
+        assert!(cx.windows().is_empty(), "window was removed");
+        assert_eq!(closed_count.get(), 1, "last window closed -> quit");
+    }
+
+    #[gpui::test]
+    fn utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new("utc_toast");
+        let prefs_path = dir.file("prefs.ron");
+        let recent_path = dir.file("recent.ron");
+        let window_path = dir.file("window.ron");
+        let bad_prefs = "Prefs(\n    theme: Gray,\n    symbols: Iec,\n    autosave: false,\n    wiring: WiringPrefsFile(\n        follow_on_move: false,\n        follow_pin_threshold: 0,\n        select_mode: Enclosed,\n        delete_wires_with_part: false,\n    ),\n)\n";
+        std::fs::write(&prefs_path, bad_prefs).unwrap();
+
+        cx.update(|cx| {
+            cx.set_global(crate::workspace::PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(recent_path));
+            cx.set_global(crate::workspace::WindowStatePath(window_path));
+        });
+        let handle = cx
+            .update(|cx| crate::open_workspace_with_paths(cx, None, Vec::new()))
+            .unwrap();
+        let (toast_layer, canvas) = cx.update(|cx| {
+            let shell = handle.read(cx).unwrap();
+            let ws = shell.workspace().unwrap().clone();
+            let toast_layer = ws.read(cx).toast_layer().unwrap().clone();
+            let canvas = ws.read(cx).canvas().unwrap().clone();
+            assert_eq!(
+                cx.global::<crate::persist::Prefs>(),
+                &crate::persist::Prefs::default(),
+                "defaults in use"
+            );
+            (toast_layer, canvas)
+        });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.run_until_parked();
+        // Corrupt file on disk is left untouched (UD10).
+        assert_eq!(std::fs::read_to_string(&prefs_path).unwrap(), bad_prefs);
+
+        vcx.update(|_, cx| {
+            let layer = toast_layer.read(cx);
+            assert_eq!(layer.toasts().len(), 1);
+            assert!(layer.has_active_timer(), "timer active while toast shown");
+        });
+        assert!(vcx.debug_bounds("toast-layer").is_some());
+
+        // Still present just before 8 s.
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(7_999));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert_eq!(toast_layer.read(cx).toasts().len(), 1);
+            assert!(toast_layer.read(cx).has_active_timer());
+        });
+
+        // Expires after 8 s, no timer remains (UINV9), and SheetView never painted (UINV2).
+        let paints_before = vcx.update(|_, cx| canvas.read(cx).render_count());
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(2));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let layer = toast_layer.read(cx);
+            assert!(layer.toasts().is_empty());
+            assert!(!layer.has_active_timer(), "UINV9: no timer after expiry");
+            assert_eq!(
+                canvas.read(cx).render_count(),
+                paints_before,
+                "UINV2: toast expiry never paints SheetView"
+            );
+        });
+        assert!(vcx.debug_bounds("toast-layer").is_none());
+
+        // Pushing and dismissing a toast via UI also paints SheetView 0 times.
+        let id = vcx.update(|_, cx| {
+            toast_layer.update(cx, |layer, cx| {
+                layer.push(crate::toast::ToastKind::Info, "Test toast", None, cx)
+            })
+        });
+        vcx.run_until_parked();
+        let dismiss_sel: &'static str = Box::leak(format!("toast-dismiss-{id}").into_boxed_str());
+        let at = vcx.debug_bounds(dismiss_sel).unwrap().center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            assert!(toast_layer.read(cx).toasts().is_empty());
+            assert!(!toast_layer.read(cx).has_active_timer());
+            assert_eq!(
+                canvas.read(cx).render_count(),
+                paints_before,
+                "UINV2: toast push/dismiss never paints SheetView"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn uinv13_dialog_blocks_actions_and_mouse_events_and_esc_restores_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc, "R1", 0, cx);
+
+        // Start instrument placement on the sheet so we can verify dialog Esc never cancels it.
+        click_on(cx, &item_selector(InstrumentKind::Oscilloscope));
+        assert!(matches!(
+            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
+            Tool::Place(_)
+        ));
+        assert!(h.sheet_focused(cx));
+
+        let cam_before = cx.update(|_, cx| h.canvas.read(cx).camera().zoom());
+        let menu_bar = cx.update(|_, cx| h.workspace.read(cx).menu_bar().unwrap().clone());
+
+        // Open UnsavedDialog via Ctrl+W (single-document mode: no multi-doc list).
+        keys(cx, "ctrl-w");
+        assert!(cx.debug_bounds("modal-scrim").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-list").is_none());
+        assert!(!h.sheet_focused(cx), "focus moved into dialog");
+
+        // Simulated keystrokes outside Dialog context change nothing (Ctrl+S does not prompt).
+        keys(cx, "ctrl-n ctrl-w ctrl-s ctrl-q f10 alt-f ctrl-1 r x y w");
+        assert!(!cx.did_prompt_for_new_path());
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 1);
+            assert!(!ws.pending_quit());
+            assert_eq!(menu_bar.read(cx).mode(), MenuBarMode::Closed);
+            assert!(!ws.docks().unwrap().toolbox);
+            assert!(matches!(h.canvas.read(cx).tool(cx), Tool::Place(_)));
+        });
+        assert!(!cx.windows().is_empty());
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-list").is_none());
+
+        // Closing the window while another modal is open returns false without clobbering it.
+        assert!(!cx.simulate_close());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(cx.debug_bounds("dialog-unsaved-list").is_none());
+        assert!(!cx.update(|_, cx| h.workspace.read(cx).pending_quit()));
+
+        // Mouse clicks beneath the dialog (menu, toolbar, tab, strip, sheet) and on the scrim
+        // change nothing.
+        for selector in [
+            "menu-file",
+            "toolbar-file.new",
+            "tab-new",
+            &item_selector(InstrumentKind::Multimeter),
+        ] {
+            click_on(cx, selector);
+        }
+        cx.simulate_click(SHEET_POINT, gpui::Modifiers::none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: SHEET_POINT,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 5.0)),
+            ..Default::default()
+        });
+        cx.simulate_click(gpui::point(px(20.0), px(120.0)), gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 1);
+            assert_eq!(menu_bar.read(cx).mode(), MenuBarMode::Closed);
+            assert_eq!(h.canvas.read(cx).camera().zoom(), cam_before);
+            assert!(matches!(h.canvas.read(cx).tool(cx), Tool::Place(_)));
+        });
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+
+        // Tab and Shift+Tab cycle strictly within the dialog's 3 button focus handles.
+        let mut seen_buttons = std::collections::HashSet::new();
+        for _ in 0..4 {
+            keys(cx, "tab");
+            cx.update(|window, cx| {
+                let dialog = h
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .expect("dialog active")
+                    .clone()
+                    .downcast::<crate::dialogs::UnsavedDialog>()
+                    .expect("single UnsavedDialog stays open");
+                let handles = dialog.read(cx).button_focus_handles();
+                let pos = handles
+                    .iter()
+                    .position(|handle| handle.is_focused(window))
+                    .expect("focus stays on one of the dialog's own buttons");
+                seen_buttons.insert(pos);
+            });
+        }
+        assert_eq!(seen_buttons.len(), 3, "Tab cycles all three dialog buttons");
+        keys(cx, "shift-tab");
+        cx.update(|window, cx| {
+            let dialog = h
+                .shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<crate::dialogs::UnsavedDialog>()
+                .unwrap();
+            assert!(
+                dialog
+                    .read(cx)
+                    .button_focus_handles()
+                    .iter()
+                    .any(|handle| handle.is_focused(window))
+            );
+        });
+
+        // Esc dismisses the dialog safely, never cancels sheet placement, and returns focus & key
+        // target to the sheet.
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+        assert!(h.sheet_focused(cx), "Esc returned focus to sheet");
+        assert!(matches!(
+            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
+            Tool::Place(_)
+        ));
+        assert_eq!(
+            cx.update(|_, cx| h.shell.read(cx).router().read(cx).target()),
+            KeyTarget::Sheet
+        );
+
+        // Also verify Esc returns focus to a Tab-focused chrome control if it held focus before.
+        let chrome_focus = cx.update(|window, cx| {
+            let focus = h
+                .workspace
+                .read(cx)
+                .toolbar()
+                .unwrap()
+                .read(cx)
+                .picker()
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(0))
+                .clone();
+            window.focus(&focus, cx);
+            focus
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| chrome_focus.is_focused(window)));
+
+        // Open menu first, then open ErrorDialog: opening the dialog closes the menu overlay, and
+        // Esc from the dialog returns focus cleanly to `chrome_focus`.
+        keys(cx, "alt-f");
+        assert_eq!(
+            cx.update(|_, cx| menu_bar.read(cx).mode()),
+            MenuBarMode::Open(TopMenu::File)
+        );
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![std::path::PathBuf::from("bad.txt")], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| menu_bar.read(cx).mode()),
+            MenuBarMode::Closed,
+            "opening dialog closes open menu overlay"
+        );
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        assert!(
+            cx.update(|window, _| chrome_focus.is_focused(window)),
+            "Esc returned focus to prior chrome control"
+        );
+        assert_eq!(
+            cx.update(|_, cx| h.shell.read(cx).router().read(cx).target()),
+            KeyTarget::Sheet
+        );
+    }
+
+    #[gpui::test]
+    fn error_dialog_interactive_retry_save_as_remove_recent_and_cancel(cx: &mut TestAppContext) {
+        let mut dir = TempDir::new("error_dialog");
+        let ro_path = dir.file("ro.omnia");
+        write_omnia(&ro_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx)
+            });
+        });
+        cx.run_until_parked();
+
+        // Make ro.omnia read-only, edit it, and attempt Ctrl+S -> ErrorDialog opens.
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        let mut ro_perms = orig_perms.clone();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        dir.restore_on_drop(ro_path.clone(), orig_perms.clone());
+
+        let doc_ro = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_ro, "R2", 16, cx);
+        keys(cx, "ctrl-s");
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        assert!(cx.debug_bounds("dialog-error-title").is_some());
+        assert!(cx.debug_bounds("dialog-error-file").is_some());
+        assert!(cx.debug_bounds("dialog-error-reason").is_some());
+        assert!(cx.debug_bounds("dialog-error-detail").is_some());
+        assert!(cx.debug_bounds("dialog-error-retry").is_some());
+        assert!(cx.debug_bounds("dialog-error-save-as").is_some());
+        assert!(cx.debug_bounds("dialog-error-cancel").is_some());
+
+        // 1. Retry: restore original writable permissions, click Retry -> file saved, modal closed.
+        std::fs::set_permissions(&ro_path, orig_perms).unwrap();
+        click_on(cx, "dialog-error-retry");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        let saved =
+            crate::files::load_doc(&ro_path, &omnia_symbols::SymbolLibrary::builtin()).unwrap();
+        assert_eq!(saved.parts().count(), 2);
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert!(ws.last_file_error().is_none());
+            assert!(!doc_ro.read(cx).is_modified(cx));
+        });
+
+        // 2. Save As from ErrorDialog: make ro.omnia read-only again, modify, Ctrl+S -> Save As.
+        let mut ro_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        modify_doc(&doc_ro, "R3", 24, cx);
+        keys(cx, "ctrl-s");
+        assert!(cx.debug_bounds("dialog-error").is_some());
+
+        let alt_path = dir.file("saved_elsewhere.omnia");
+        click_on(cx, "dialog-error-save-as");
+        assert!(cx.did_prompt_for_new_path());
+        let pick = alt_path.clone();
+        cx.simulate_new_path_selection(move |_| Some(pick));
+        cx.run_until_parked();
+        assert!(alt_path.exists());
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        cx.update(|_, cx| {
+            assert!(!doc_ro.read(cx).is_modified(cx));
+            assert_eq!(doc_ro.read(cx).name().as_ref(), "saved_elsewhere");
+        });
+
+        // 3. Retry after failed Save As checks AlreadyOpen (U2.3 follow-up):
+        //    Switch to Untitled 1, try Save As onto read-only `ro.omnia` (fails), open `ro.omnia`
+        //    in a new tab, then click Retry on the surfaced ErrorDialog -> refused as AlreadyOpen.
+        let doc_u = cx.update(|_, cx| h.workspace.read(cx).documents()[0].clone());
+        click_on(cx, "tab-0");
+        modify_doc(&doc_u, "R1", 0, cx);
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        let target_ro = ro_path.clone();
+        cx.simulate_new_path_selection(move |_| Some(target_ro));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_some());
+
+        // Open `ro.omnia` in another tab while the retry error is pending, then resolve Retry.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx)
+            });
+        });
+        cx.run_until_parked();
+        click_on(cx, "dialog-error-retry");
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let err = ws.last_file_error().expect("AlreadyOpen error surfaced");
+            assert!(matches!(err.error, crate::files::FileError::AlreadyOpen(_)));
+            assert_eq!(err.actions, vec![crate::files::ErrorAction::Cancel]);
+            assert!(doc_u.read(cx).is_untitled());
+        });
+        // Cancel button dismisses ErrorDialog cleanly.
+        click_on(cx, "dialog-error-cancel");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+
+        // 4. Remove from Recent from ErrorDialog.
+        let missing_path = dir.file("gone.omnia");
+        cx.update(|window, cx| {
+            let mut recent = crate::persist::RecentFiles::default();
+            recent.record(crate::persist::RecentEntry {
+                path: missing_path.clone(),
+                opened: std::time::SystemTime::now(),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 0,
+            });
+            cx.set_global(recent);
+            h.workspace
+                .update(cx, |ws, cx| ws.open_recent_index(0, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        assert!(cx.debug_bounds("dialog-error-remove-recent").is_some());
+        click_on(cx, "dialog-error-remove-recent");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        cx.update(|_, cx| {
+            assert!(cx.global::<crate::persist::RecentFiles>().is_empty());
+            assert!(h.workspace.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn unrelated_save_does_not_disrupt_close_after_save_or_save_all(cx: &mut TestAppContext) {
+        let dir = TempDir::new("unrelated_save_flow");
+        let path_a = dir.file("a.omnia");
+        let path_b = dir.file("b.omnia");
+        write_omnia(&path_a, 1);
+        write_omnia(&path_b, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![path_a.clone(), path_b.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let (doc_a, doc_b) = cx.update(|_, cx| {
+            let docs = h.workspace.read(cx).documents();
+            (docs[1].clone(), docs[2].clone())
+        });
+        modify_doc(&doc_a, "R2", 16, cx);
+        modify_doc(&doc_b, "R3", 32, cx);
+
+        // Start a save on `doc_b` first without running background tasks, then start
+        // CloseAfterSave on `doc_a`: `doc_b` completes first and must NOT clear `doc_a`'s close.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.activate(2, window, cx);
+                ws.save_active(window, cx);
+                assert_eq!(doc_b.read(cx).state(), crate::document::DocState::Saving);
+                ws.activate(1, window, cx);
+                ws.close_tab(1, window, cx);
+                ws.resolve_close_dirty(UnsavedChoice::Save, window, cx);
+                assert_eq!(doc_a.read(cx).state(), crate::document::DocState::Saving);
+            });
+        });
+        cx.run_until_parked();
+
+        let saved_a =
+            crate::files::load_doc(&path_a, &omnia_symbols::SymbolLibrary::builtin()).unwrap();
+        let saved_b =
+            crate::files::load_doc(&path_b, &omnia_symbols::SymbolLibrary::builtin()).unwrap();
+        assert_eq!(saved_a.parts().count(), 2);
+        assert_eq!(saved_b.parts().count(), 2);
+        cx.update(|_, cx| {
+            let docs = h.workspace.read(cx).documents();
+            assert!(
+                !docs.contains(&doc_a),
+                "doc_a closed after its save finished"
+            );
+            assert!(docs.contains(&doc_b), "doc_b remained open");
+            assert!(!doc_b.read(cx).is_modified(cx));
+        });
+
+        // Second scenario: during QuitAfterSaveAll on `[doc_b, doc_c]`, start `doc_c`'s save
+        // before triggering `Save All` (so `doc_c` finishes while `current_doc == doc_b`).
+        let path_c = dir.file("c.omnia");
+        write_omnia(&path_c, 1);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![path_c.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let doc_c = cx.update(|_, cx| h.workspace.read(cx).documents()[2].clone());
+        modify_doc(&doc_b, "R4", 48, cx);
+        modify_doc(&doc_c, "R5", 64, cx);
+
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.activate(2, window, cx);
+                ws.save_active(window, cx);
+                assert_eq!(doc_c.read(cx).state(), crate::document::DocState::Saving);
+                ws.activate(1, window, cx);
+                ws.resolve_quit(UnsavedChoice::Save, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "Save All waits cleanly and quits");
+        assert_eq!(
+            crate::files::load_doc(&path_b, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            3
+        );
+        assert_eq!(
+            crate::files::load_doc(&path_c, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+    }
+
+    #[gpui::test]
+    fn inflight_save_waits_for_quit_save_all_and_dirty_close(cx: &mut TestAppContext) {
+        let dir = TempDir::new("inflight_save_close_quit");
+        let path_a = dir.file("a.omnia");
+        let path_b = dir.file("b.omnia");
+        write_omnia(&path_a, 1);
+        write_omnia(&path_b, 1);
+
+        // Part (b): Ctrl+S in flight on `doc_a` -> Ctrl+W -> "Save" waits and closes `doc_a`.
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![path_a.clone(), path_b.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let (doc_a, doc_b) = cx.update(|_, cx| {
+            let docs = h.workspace.read(cx).documents();
+            (docs[1].clone(), docs[2].clone())
+        });
+        modify_doc(&doc_a, "R2", 16, cx);
+
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.activate(1, window, cx);
+                ws.save_active(window, cx);
+                assert_eq!(doc_a.read(cx).state(), crate::document::DocState::Saving);
+                assert!(doc_a.read(cx).is_modified(cx));
+                ws.close_tab(1, window, cx);
+            });
+        });
+        cx.refresh().unwrap();
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        let save_pos = bounds(cx, "dialog-unsaved-save").center();
+        cx.simulate_click(save_pos, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(
+            crate::files::load_doc(&path_a, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+        cx.update(|_, cx| {
+            assert!(!h.workspace.read(cx).documents().contains(&doc_a));
+            assert!(h.workspace.read(cx).documents().contains(&doc_b));
+        });
+
+        // Part (a): Ctrl+S in flight on `doc_b`, plus dirty `doc_c` -> Ctrl+Q -> "Save All"
+        // waits for `doc_b`'s in-flight save, saves `doc_c`, and quits.
+        let path_c = dir.file("c.omnia");
+        write_omnia(&path_c, 1);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![path_c.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let doc_c = cx.update(|_, cx| h.workspace.read(cx).documents()[2].clone());
+        modify_doc(&doc_b, "R3", 32, cx);
+        modify_doc(&doc_c, "R4", 48, cx);
+
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.activate(1, window, cx);
+                ws.save_active(window, cx);
+                assert_eq!(doc_b.read(cx).state(), crate::document::DocState::Saving);
+                ws.request_quit(window, cx);
+            });
+        });
+        cx.refresh().unwrap();
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        let save_all_pos = bounds(cx, "dialog-unsaved-save-all").center();
+        cx.simulate_click(save_all_pos, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        assert!(
+            cx.windows().is_empty(),
+            "Save All completed and closed window"
+        );
+        assert_eq!(
+            crate::files::load_doc(&path_b, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+        assert_eq!(
+            crate::files::load_doc(&path_c, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+    }
+
+    #[gpui::test]
+    fn queued_file_error_opens_after_open_modal_dismisses(cx: &mut TestAppContext) {
+        let mut dir = TempDir::new("queued_error_modal");
+        let ro_path = dir.file("ro.omnia");
+        write_omnia(&ro_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        let mut ro_perms = orig_perms.clone();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        dir.restore_on_drop(ro_path.clone(), orig_perms);
+
+        let (doc_untitled, doc_ro) = cx.update(|_, cx| {
+            let docs = h.workspace.read(cx).documents();
+            (docs[0].clone(), docs[1].clone())
+        });
+        modify_doc(&doc_untitled, "R1", 0, cx);
+        modify_doc(&doc_ro, "R2", 16, cx);
+
+        // Trigger failing background save on `doc_ro`, then immediately open `UnsavedDialog`
+        // for `doc_untitled` before the background save reports its error.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.save_active(window, cx);
+                ws.close_tab(0, window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        // Background error arrived while `UnsavedDialog` was open: must be queued, not clobbered.
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        cx.update(|_, cx| {
+            assert!(h.workspace.read(cx).last_file_error().is_some());
+        });
+
+        // Dismiss `UnsavedDialog` -> queued `ErrorDialog` opens immediately next.
+        click_on(cx, "dialog-unsaved-cancel");
+        assert!(cx.debug_bounds("dialog-unsaved").is_none());
+        assert!(cx.debug_bounds("dialog-error").is_some());
+
+        click_on(cx, "dialog-error-cancel");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        cx.update(|_, cx| {
+            assert!(h.workspace.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn quit_save_all_succeeds_and_error_aborts_quit_cleanly(cx: &mut TestAppContext) {
+        let mut dir = TempDir::new("quit_save_all_modes");
+        let path_a = dir.file("a.omnia");
+        let path_b = dir.file("b.omnia");
+        write_omnia(&path_a, 1);
+        write_omnia(&path_b, 1);
+
+        // 1. Failing partway through Save All aborts quit and opens ErrorDialog.
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![path_a.clone(), path_b.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let (doc_a, doc_b) = cx.update(|_, cx| {
+            let docs = h.workspace.read(cx).documents();
+            (docs[1].clone(), docs[2].clone())
+        });
+        modify_doc(&doc_a, "R2", 16, cx);
+        modify_doc(&doc_b, "R3", 32, cx);
+
+        let orig_b_perms = std::fs::metadata(&path_b).unwrap().permissions();
+        let mut ro_b_perms = orig_b_perms.clone();
+        ro_b_perms.set_readonly(true);
+        std::fs::set_permissions(&path_b, ro_b_perms).unwrap();
+        dir.restore_on_drop(path_b.clone(), orig_b_perms.clone());
+
+        keys(cx, "ctrl-q");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-save-all");
+        assert!(!cx.windows().is_empty(), "quit aborted on save failure");
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        assert_eq!(
+            crate::files::load_doc(&path_a, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2,
+            "first dirty doc saved cleanly"
+        );
+        cx.update(|_, cx| {
+            assert!(!doc_a.read(cx).is_modified(cx));
+            assert!(doc_b.read(cx).is_modified(cx));
+            assert_eq!(h.workspace.read(cx).documents().len(), 3);
+        });
+        click_on(cx, "dialog-error-cancel");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+
+        // 2. Restore writable permissions and complete Save All -> saves all and closes window.
+        std::fs::set_permissions(&path_b, orig_b_perms).unwrap();
+        modify_doc(&doc_a, "R4", 48, cx);
+        keys(cx, "ctrl-q");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-save-all");
+        assert!(cx.windows().is_empty(), "Save All closed window on success");
+        assert_eq!(
+            crate::files::load_doc(&path_a, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            3
+        );
+        assert_eq!(
+            crate::files::load_doc(&path_b, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+    }
+
+    #[gpui::test]
+    fn close_dirty_save_failure_hands_over_to_error_dialog(cx: &mut TestAppContext) {
+        let mut dir = TempDir::new("close_dirty_save_error");
+        let ro_path = dir.file("ro.omnia");
+        write_omnia(&ro_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        let mut ro_perms = orig_perms.clone();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        dir.restore_on_drop(ro_path.clone(), orig_perms);
+
+        let doc_ro = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_ro, "R2", 16, cx);
+
+        keys(cx, "ctrl-w");
+        assert!(cx.debug_bounds("dialog-unsaved").is_some());
+        click_on(cx, "dialog-unsaved-save");
+
+        assert!(cx.debug_bounds("dialog-unsaved").is_none());
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert!(ws.documents().contains(&doc_ro), "tab stays open on error");
+            assert!(doc_ro.read(cx).is_modified(cx));
+            assert!(ws.last_file_error().is_some());
+        });
+
+        click_on(cx, "dialog-error-cancel");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        let doc_ro_focused = cx.update(|window, cx| {
+            doc_ro
+                .read(cx)
+                .canvas()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        });
+        assert!(doc_ro_focused, "focus restored after error dialog cancel");
+    }
+
+    #[gpui::test]
+    fn queued_multiple_file_errors_show_in_order_and_match_workspace_front(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new("queued_multi_errors");
+        let active_error_state = |h: &H, cx: &mut VisualTestContext| -> (u64, String) {
+            assert!(cx.debug_bounds("dialog-error").is_some());
+            cx.update(|_, cx| {
+                let dialog = h
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .expect("error modal active")
+                    .clone()
+                    .downcast::<crate::dialogs::ErrorDialog>()
+                    .expect("ErrorDialog active");
+                let shown = dialog.read(cx).report();
+                let (id, front) = h
+                    .workspace
+                    .read(cx)
+                    .front_file_error()
+                    .expect("workspace front matches active ErrorDialog");
+                assert_eq!(shown, front);
+                (id, shown.file_name.to_string())
+            })
+        };
+
+        // Case 1: 2 missing `.omnia` files opened together -> dismissed cleanly via Cancel & Esc.
+        let (h2, cx2) = open(cx);
+        let m1 = dir.file("missing_one.omnia");
+        let m2 = dir.file("missing_two.omnia");
+        cx2.update(|window, cx| {
+            h2.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![m1, m2], window, cx));
+        });
+        cx2.run_until_parked();
+        let mut seen2 = std::collections::BTreeSet::new();
+        let (id2_1, f2_1) = active_error_state(&h2, cx2);
+        seen2.insert(f2_1);
+        click_on(cx2, "dialog-error-cancel");
+        let (id2_2, f2_2) = active_error_state(&h2, cx2);
+        assert!(id2_2 > id2_1, "error ids strictly advance in FIFO order");
+        seen2.insert(f2_2);
+        keys(cx2, "escape");
+        assert!(cx2.debug_bounds("dialog-error").is_none());
+        assert!(cx2.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen2,
+            ["missing_one.omnia", "missing_two.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx2.update(|_, cx| {
+            assert!(h2.workspace.read(cx).last_file_error().is_none());
+        });
+
+        // Case 2: 3 missing `.omnia` files opened together -> each step matches last_file_error().
+        let (h3, cx3) = open(cx);
+        let p1 = dir.file("three_1.omnia");
+        let p2 = dir.file("three_2.omnia");
+        let p3 = dir.file("three_3.omnia");
+        cx3.update(|window, cx| {
+            h3.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![p1, p2, p3], window, cx));
+        });
+        cx3.run_until_parked();
+        let mut seen3 = std::collections::BTreeSet::new();
+        let (id3_1, f3_1) = active_error_state(&h3, cx3);
+        seen3.insert(f3_1);
+        click_on(cx3, "dialog-error-cancel");
+        let (id3_2, f3_2) = active_error_state(&h3, cx3);
+        assert!(id3_2 > id3_1);
+        seen3.insert(f3_2);
+        keys(cx3, "escape");
+        let (id3_3, f3_3) = active_error_state(&h3, cx3);
+        assert!(id3_3 > id3_2);
+        seen3.insert(f3_3);
+        click_on(cx3, "dialog-error-cancel");
+        assert!(cx3.debug_bounds("dialog-error").is_none());
+        assert!(cx3.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen3,
+            ["three_1.omnia", "three_2.omnia", "three_3.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx3.update(|_, cx| {
+            assert!(h3.workspace.read(cx).last_file_error().is_none());
+        });
+
+        // Case 3: programmatic `Workspace::dismiss_file_error(cx)` emits `FileErrorDismissed(id)`
+        // and advances `Shell` cleanly to the next queued error without leaving a stale modal.
+        let (h4, cx4) = open(cx);
+        let d1 = dir.file("prog_1.omnia");
+        let d2 = dir.file("prog_2.omnia");
+        cx4.update(|window, cx| {
+            h4.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![d1, d2], window, cx));
+        });
+        cx4.run_until_parked();
+        let mut seen4 = std::collections::BTreeSet::new();
+        let (id4_1, f4_1) = active_error_state(&h4, cx4);
+        seen4.insert(f4_1);
+        cx4.update(|_, cx| h4.workspace.update(cx, |ws, cx| ws.dismiss_file_error(cx)));
+        cx4.run_until_parked();
+        let (id4_2, f4_2) = active_error_state(&h4, cx4);
+        assert!(id4_2 > id4_1);
+        seen4.insert(f4_2);
+        cx4.update(|_, cx| h4.workspace.update(cx, |ws, cx| ws.dismiss_file_error(cx)));
+        cx4.run_until_parked();
+        assert!(cx4.debug_bounds("dialog-error").is_none());
+        assert!(cx4.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen4,
+            ["prog_1.omnia", "prog_2.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx4.update(|_, cx| {
+            assert!(h4.workspace.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn retry_failure_while_second_error_is_queued_acts_on_matching_document(
+        cx: &mut TestAppContext,
+    ) {
+        let mut dir = TempDir::new("retry_while_queued");
+        let ro_path = dir.file("ro_first.omnia");
+        write_omnia(&ro_path, 1);
+        let missing_second = dir.file("missing_second.omnia");
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(crate::persist::RecentFiles::default());
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![ro_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        let mut ro_perms = orig_perms.clone();
+        ro_perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, ro_perms).unwrap();
+        dir.restore_on_drop(ro_path.clone(), orig_perms.clone());
+
+        let doc_ro = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc_ro, "R2", 16, cx);
+
+        // Fail save on `ro_first.omnia` and queue a missing-file open error behind it.
+        keys(cx, "ctrl-s");
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![missing_second.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_dialog_matches = |cx: &mut VisualTestContext, expected_name: &str| {
+            assert!(cx.debug_bounds("dialog-error").is_some());
+            cx.update(|_, cx| {
+                let dialog = h
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .expect("error modal open")
+                    .clone()
+                    .downcast::<crate::dialogs::ErrorDialog>()
+                    .expect("ErrorDialog");
+                let shown = dialog.read(cx).report();
+                let front = h
+                    .workspace
+                    .read(cx)
+                    .last_file_error()
+                    .expect("workspace front present");
+                assert_eq!(shown, front);
+                assert!(
+                    shown.file_name.contains(expected_name),
+                    "expected {expected_name}, got {}",
+                    shown.file_name
+                );
+            });
+        };
+
+        // Error 1 is `ro_first.omnia` while Error 2 (`missing_second.omnia`) is queued behind it.
+        assert_dialog_matches(cx, "ro_first.omnia");
+
+        // Retry on Error 1 fails again (still read-only): Error 2 becomes front immediately and
+        // matches the rendered dialog, while the new Retry failure queues cleanly behind Error 2.
+        click_on(cx, "dialog-error-retry");
+        assert_dialog_matches(cx, "missing_second.omnia");
+
+        // Dismiss Error 2 -> Retry's new failure for `ro_first.omnia` is shown and matches front.
+        click_on(cx, "dialog-error-cancel");
+        assert_dialog_matches(cx, "ro_first.omnia");
+
+        // Restore writable permissions and Retry -> saves the exact matching `ro_first.omnia` doc.
+        std::fs::set_permissions(&ro_path, orig_perms).unwrap();
+        click_on(cx, "dialog-error-retry");
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            crate::files::load_doc(&ro_path, &omnia_symbols::SymbolLibrary::builtin())
+                .unwrap()
+                .parts()
+                .count(),
+            2
+        );
+        cx.update(|_, cx| {
+            assert!(!doc_ro.read(cx).is_modified(cx));
+            assert!(h.workspace.read(cx).last_file_error().is_none());
+        });
     }
 }

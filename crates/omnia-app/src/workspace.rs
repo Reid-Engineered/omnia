@@ -19,15 +19,17 @@ use crate::{
         title_bar::TITLE_BAR_HEIGHT,
         toolbar::TOOLBAR_HEIGHT,
     },
+    dialogs::{UnsavedChoice, UnsavedItem},
     document::{DocState, Document, DocumentEvent},
     files::{self, ErrorAction, FileError, FileErrorReport},
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
-    persist::{RecentEntry, RecentFiles},
+    persist::{RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme,
+    toast::{ToastKind, ToastLayer},
     widgets::splitter::{Splitter, SplitterDragEvent},
 };
 use gpui::{
@@ -39,6 +41,7 @@ use omnia_canvas::{Camera, SheetCanvas, tool::Tool};
 use omnia_doc::{Doc, Pt};
 use omnia_symbols::SymbolLibrary;
 use std::{
+    collections::VecDeque,
     num::NonZeroU64,
     path::{Path, PathBuf},
     sync::Arc,
@@ -101,18 +104,52 @@ pub struct RecentFilesPath(pub PathBuf);
 
 impl Global for RecentFilesPath {}
 
-/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`: error dialog and dirty-tab prompt).
+/// Optional disk path for `prefs.ron` outside isolated tests (`UD10`, `UD14`).
+#[derive(Clone, Debug)]
+pub struct PrefsPath(pub PathBuf);
+
+impl Global for PrefsPath {}
+
+/// Optional disk path for `window.ron` outside isolated tests (`UD10`).
+#[derive(Clone, Debug)]
+pub struct WindowStatePath(pub PathBuf);
+
+impl Global for WindowStatePath {}
+
+/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`: error dialog, dirty-tab close,
+/// and dirty-window quit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
     FileError(FileErrorReport),
+    FileErrorDismissed(u64),
     CloseDirty(Entity<Document>),
+    CloseDirtyCleared,
+    QuitDirty(Vec<UnsavedItem>),
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 struct PendingError {
+    id: u64,
     report: FileErrorReport,
     retry_doc: Option<Entity<Document>>,
+}
+
+enum PendingCloseFlow {
+    CloseTabAfterSave(Entity<Document>),
+    QuitAfterSaveAll {
+        current_doc: Option<Entity<Document>>,
+        queue: VecDeque<Entity<Document>>,
+    },
+}
+
+impl PendingCloseFlow {
+    fn targets(&self, doc_handle: &Entity<Document>) -> bool {
+        match self {
+            Self::CloseTabAfterSave(target) => target == doc_handle,
+            Self::QuitAfterSaveAll { current_doc, .. } => current_doc.as_ref() == Some(doc_handle),
+        }
+    }
 }
 
 struct SaveOutcome {
@@ -134,8 +171,11 @@ struct Sheet {
     active: Option<usize>,
     next_untitled: u32,
     pending_paths: Vec<PathBuf>,
-    last_error: Option<PendingError>,
+    next_error_id: u64,
+    pending_errors: VecDeque<PendingError>,
     pending_close_dirty: Option<Entity<Document>>,
+    pending_close_flow: Option<PendingCloseFlow>,
+    pending_quit: bool,
     library: Arc<SymbolLibrary>,
     state: Entity<CommandState>,
     title_bar: Entity<TitleBar>,
@@ -147,6 +187,7 @@ struct Sheet {
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
     readouts: Entity<Readouts>,
+    toast_layer: Entity<ToastLayer>,
     docks: DockLayout,
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
@@ -248,6 +289,7 @@ impl Workspace {
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
+        let toast_layer = cx.new(|_| ToastLayer::new());
         let doc_subscriptions = documents
             .iter()
             .map(|doc| {
@@ -261,8 +303,11 @@ impl Workspace {
             active,
             next_untitled,
             pending_paths,
-            last_error: None,
+            next_error_id: 1,
+            pending_errors: VecDeque::new(),
             pending_close_dirty: None,
+            pending_close_flow: None,
+            pending_quit: false,
             library,
             state,
             title_bar,
@@ -274,6 +319,7 @@ impl Workspace {
             panels,
             status_bar,
             readouts,
+            toast_layer,
             docks: DockLayout::default(),
             area: (0.0, 0.0),
             active_counts: counts,
@@ -720,8 +766,11 @@ impl Workspace {
                     let target = files::ensure_extension(files::absolutize_path(chosen));
                     ws.save_as_chosen(doc_handle, target, window, cx);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    ws.cancel_pending_close_flow_for(&doc_handle);
+                }
                 Err(err) => {
+                    ws.cancel_pending_close_flow_for(&doc_handle);
                     ws.surface_file_error(
                         FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
                         None,
@@ -731,6 +780,24 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    fn is_path_open_elsewhere(
+        &self,
+        doc_handle: &Entity<Document>,
+        target: &Path,
+        cx: &App,
+    ) -> bool {
+        let Some(sheet) = &self.sheet else {
+            return false;
+        };
+        sheet.documents.iter().any(|other| {
+            other != doc_handle
+                && other
+                    .read(cx)
+                    .path()
+                    .is_some_and(|p| files::paths_match(p, target))
+        })
     }
 
     fn save_as_chosen(
@@ -746,16 +813,11 @@ impl Workspace {
         if !sheet.documents.iter().any(|d| d == &doc_handle)
             || doc_handle.read(cx).state() != DocState::Ready
         {
+            self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
-        let open_elsewhere = sheet.documents.iter().any(|other| {
-            other != &doc_handle
-                && other
-                    .read(cx)
-                    .path()
-                    .is_some_and(|p| files::paths_match(p, &target))
-        });
-        if open_elsewhere {
+        if self.is_path_open_elsewhere(&doc_handle, &target, cx) {
+            self.cancel_pending_close_flow_for(&doc_handle);
             self.surface_file_error(
                 FileErrorReport::for_save(&target, FileError::AlreadyOpen(target.clone())),
                 Some(doc_handle),
@@ -780,6 +842,7 @@ impl Workspace {
         if !sheet.documents.iter().any(|d| d == &doc_handle)
             || doc_handle.read(cx).state() != DocState::Ready
         {
+            self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
         let serialized = {
@@ -790,6 +853,7 @@ impl Workspace {
         let (bytes, cursor) = match serialized {
             Ok(pair) => pair,
             Err(err) => {
+                self.cancel_pending_close_flow_for(&doc_handle);
                 doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
                 self.surface_file_error(
                     FileErrorReport::for_save(&target, err),
@@ -844,6 +908,7 @@ impl Workspace {
         match result {
             Ok(()) => {
                 if !is_open {
+                    self.cancel_pending_close_flow_for(doc_handle);
                     return;
                 }
                 doc_handle.update(cx, |doc, cx| {
@@ -860,8 +925,40 @@ impl Workspace {
                         bar.show_message(format!("Saved {file_name}"), cx);
                     });
                 }
+                let targets_this_doc = self
+                    .sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.pending_close_flow.as_ref())
+                    .is_some_and(|flow| flow.targets(doc_handle));
+                if !targets_this_doc {
+                    return;
+                }
+                let flow = self
+                    .sheet
+                    .as_mut()
+                    .and_then(|sheet| sheet.pending_close_flow.take());
+                match flow {
+                    Some(PendingCloseFlow::CloseTabAfterSave(_))
+                        if !doc_handle.read(cx).is_modified(cx) =>
+                    {
+                        self.force_close_document(doc_handle, window, cx);
+                    }
+                    Some(PendingCloseFlow::QuitAfterSaveAll { queue, .. })
+                        if !doc_handle.read(cx).is_modified(cx) =>
+                    {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                                current_doc: None,
+                                queue,
+                            });
+                        }
+                        self.advance_save_all(window, cx);
+                    }
+                    _ => {}
+                }
             }
             Err(err) => {
+                self.cancel_pending_close_flow_for(doc_handle);
                 if is_open {
                     doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
                 }
@@ -922,10 +1019,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(sheet) = &mut self.sheet
+        let cleared_dirty = if let Some(sheet) = &mut self.sheet
             && sheet.pending_close_dirty.as_ref() == Some(doc_handle)
         {
             sheet.pending_close_dirty = None;
+            true
+        } else {
+            false
+        };
+        if cleared_dirty {
+            cx.emit(WorkspaceEvent::CloseDirtyCleared);
         }
         if let Some(index) = self
             .sheet
@@ -986,7 +1089,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(sheet) = &mut self.sheet {
-            sheet.last_error = Some(PendingError {
+            let id = sheet.next_error_id;
+            sheet.next_error_id = sheet.next_error_id.wrapping_add(1).max(1);
+            sheet.pending_errors.push_back(PendingError {
+                id,
                 report: report.clone(),
                 retry_doc,
             });
@@ -994,17 +1100,26 @@ impl Workspace {
         cx.emit(WorkspaceEvent::FileError(report));
     }
 
-    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
-    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+    /// Front pending file error together with its queue id (`U2.4`).
+    pub fn front_file_error(&self) -> Option<(u64, &FileErrorReport)> {
         self.sheet
             .as_ref()
-            .and_then(|sheet| sheet.last_error.as_ref().map(|e| &e.report))
+            .and_then(|sheet| sheet.pending_errors.front().map(|e| (e.id, &e.report)))
     }
 
-    /// Clears the surfaced file error.
-    pub fn dismiss_file_error(&mut self) {
-        if let Some(sheet) = &mut self.sheet {
-            sheet.last_error = None;
+    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
+    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+        self.front_file_error().map(|(_, report)| report)
+    }
+
+    /// Clears the surfaced file error and emits [`WorkspaceEvent::FileErrorDismissed`].
+    pub fn dismiss_file_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_errors.pop_front())
+        {
+            cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
         }
     }
 
@@ -1019,10 +1134,11 @@ impl Workspace {
         let Some(pending) = self
             .sheet
             .as_mut()
-            .and_then(|sheet| sheet.last_error.take())
+            .and_then(|sheet| sheet.pending_errors.pop_front())
         else {
             return;
         };
+        cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
         match action {
             ErrorAction::Cancel => {}
             ErrorAction::RemoveFromRecent => {
@@ -1036,7 +1152,17 @@ impl Workspace {
                         .read(cx)
                         .path()
                         .is_none_or(|existing| !files::paths_match(existing, &path));
-                    self.write_document_to_path(doc, path, update_path, window, cx);
+                    if update_path {
+                        self.save_as_chosen(doc, path, window, cx);
+                    } else if self.is_path_open_elsewhere(&doc, &path, cx) {
+                        self.surface_file_error(
+                            FileErrorReport::for_save(&path, FileError::AlreadyOpen(path.clone())),
+                            Some(doc),
+                            cx,
+                        );
+                    } else {
+                        self.write_document_to_path(doc, path, false, window, cx);
+                    }
                 }
             }
             ErrorAction::SaveAs => {
@@ -1059,6 +1185,273 @@ impl Workspace {
         if let Some(sheet) = &mut self.sheet {
             sheet.pending_close_dirty = None;
         }
+    }
+
+    /// All open documents with unsaved changes (`UD7`).
+    pub fn dirty_documents(&self, cx: &App) -> Vec<Entity<Document>> {
+        self.sheet.as_ref().map_or_else(Vec::new, |sheet| {
+            sheet
+                .documents
+                .iter()
+                .filter(|doc| {
+                    let d = doc.read(cx);
+                    d.state() != DocState::Loading && d.is_modified(cx)
+                })
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Converts document handles into display items for [`UnsavedDialog`](crate::dialogs::UnsavedDialog).
+    pub fn unsaved_items(&self, docs: &[Entity<Document>], cx: &App) -> Vec<UnsavedItem> {
+        docs.iter()
+            .map(|doc| {
+                let d = doc.read(cx);
+                UnsavedItem {
+                    name: d.name().clone(),
+                    path: d.path().map(Path::to_path_buf),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether a multi-document quit prompt is currently pending.
+    pub fn pending_quit(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|sheet| sheet.pending_quit)
+    }
+
+    /// Clears the pending quit prompt flag.
+    pub fn clear_pending_quit(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_quit = false;
+        }
+    }
+
+    /// Starts the `UD7` quit flow: closes immediately when clean, or asks via
+    /// [`WorkspaceEvent::QuitDirty`] when any document is modified.
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dirty = self.dirty_documents(cx);
+        if dirty.is_empty() {
+            self.finish_quit(window, cx);
+        } else {
+            self.prompt_quit_dirty(&dirty, cx);
+        }
+    }
+
+    /// Emits [`WorkspaceEvent::QuitDirty`] for `dirty` documents (`UD7`, `on_window_should_close`).
+    pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>) {
+        let items = self.unsaved_items(dirty, cx);
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_quit = true;
+        }
+        cx.emit(WorkspaceEvent::QuitDirty(items));
+    }
+
+    /// Resolves a single-tab dirty-close prompt (`UD7`, `UTC-close-dirty`).
+    pub fn resolve_close_dirty(
+        &mut self,
+        choice: UnsavedChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc_handle) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_close_dirty.take())
+        else {
+            return;
+        };
+        match choice {
+            UnsavedChoice::Cancel => self.cancel_pending_close_flow_for(&doc_handle),
+            UnsavedChoice::DontSave => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                self.force_close_document(&doc_handle, window, cx);
+            }
+            UnsavedChoice::Save => {
+                let state = self.sheet.as_ref().and_then(|sheet| {
+                    sheet
+                        .documents
+                        .iter()
+                        .any(|d| d == &doc_handle)
+                        .then(|| doc_handle.read(cx).state())
+                });
+                match state {
+                    Some(DocState::Ready) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle.clone()));
+                        }
+                        self.save_document_for_close(doc_handle, window, cx);
+                    }
+                    Some(DocState::Saving) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Resolves a multi-document quit prompt (`UD7`, `UTC-quit-dirty`, `UTC-close-window`).
+    pub fn resolve_quit(
+        &mut self,
+        choice: UnsavedChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_pending_quit();
+        match choice {
+            UnsavedChoice::Cancel => {
+                self.cancel_pending_close_flow();
+            }
+            UnsavedChoice::DontSave => {
+                self.cancel_pending_close_flow();
+                self.finish_quit(window, cx);
+            }
+            UnsavedChoice::Save => {
+                let dirty = self.dirty_documents(cx);
+                if dirty.is_empty() {
+                    self.finish_quit(window, cx);
+                    return;
+                }
+                // Save titled modified documents before untitled ones so cancelling an
+                // untitled Save As picker leaves titled edits safely written (UTC-quit-dirty).
+                let mut queue = VecDeque::with_capacity(dirty.len());
+                for doc in &dirty {
+                    if !doc.read(cx).is_untitled() {
+                        queue.push_back(doc.clone());
+                    }
+                }
+                for doc in dirty {
+                    if doc.read(cx).is_untitled() {
+                        queue.push_back(doc);
+                    }
+                }
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                        current_doc: None,
+                        queue,
+                    });
+                }
+                self.advance_save_all(window, cx);
+            }
+        }
+    }
+
+    fn cancel_pending_close_flow(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_close_flow = None;
+        }
+    }
+
+    fn cancel_pending_close_flow_for(&mut self, doc_handle: &Entity<Document>) {
+        if let Some(sheet) = &mut self.sheet
+            && sheet
+                .pending_close_flow
+                .as_ref()
+                .is_some_and(|flow| flow.targets(doc_handle))
+        {
+            sheet.pending_close_flow = None;
+        }
+    }
+
+    fn save_document_for_close(
+        &mut self,
+        doc_handle: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = doc_handle.read(cx).path().map(Path::to_path_buf) {
+            self.write_document_to_path(doc_handle, path, false, window, cx);
+        } else {
+            if let Some(index) = self
+                .sheet
+                .as_ref()
+                .and_then(|sheet| sheet.documents.iter().position(|d| d == &doc_handle))
+            {
+                self.activate(index, window, cx);
+            }
+            self.save_as_document(doc_handle, window, cx);
+        }
+    }
+
+    fn advance_save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        loop {
+            let next = match self
+                .sheet
+                .as_mut()
+                .and_then(|sheet| sheet.pending_close_flow.as_mut())
+            {
+                Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, queue }) => {
+                    *current_doc = None;
+                    queue.pop_front()
+                }
+                _ => return,
+            };
+            let Some(doc_handle) = next else {
+                self.cancel_pending_close_flow();
+                if self.dirty_documents(cx).is_empty() {
+                    self.finish_quit(window, cx);
+                }
+                return;
+            };
+            let doc_state = self.sheet.as_ref().and_then(|sheet| {
+                (sheet.documents.iter().any(|d| d == &doc_handle)
+                    && doc_handle.read(cx).is_modified(cx))
+                .then(|| doc_handle.read(cx).state())
+            });
+            match doc_state {
+                Some(DocState::Ready) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle.clone());
+                    }
+                    self.save_document_for_close(doc_handle, window, cx);
+                    return;
+                }
+                Some(DocState::Saving) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Writes `recent.ron` and `window.ron` synchronously when their paths are configured (`UD7`,
+    /// `UD10`).
+    pub fn persist_state_on_close(&self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(sheet) = &self.sheet {
+            let docs = sheet.documents.clone();
+            for doc in &docs {
+                self.refresh_recent_camera_in_global(doc, cx);
+            }
+        }
+        if let Some(recent_path) = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())
+            && let Some(recent) = cx.try_global::<RecentFiles>()
+        {
+            let _ = recent.save(&recent_path);
+        }
+        if let Some(window_path) = cx.try_global::<WindowStatePath>().map(|p| p.0.clone()) {
+            let state = WindowState::capture(window, cx);
+            let _ = state.save(&window_path);
+        }
+    }
+
+    /// Writes state files and closes the window (`UD7`).
+    pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.persist_state_on_close(window, cx);
+        window.remove_window();
     }
 
     fn record_recent_for_doc(&self, doc_handle: &Entity<Document>, cx: &mut Context<Self>) {
@@ -1089,25 +1482,25 @@ impl Workspace {
         persist_recent_if_configured(cx);
     }
 
-    fn update_recent_camera_if_present(
+    fn refresh_recent_camera_in_global(
         &self,
         doc_handle: &Entity<Document>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let doc = doc_handle.read(cx);
         if doc.state() != DocState::Ready {
-            return;
+            return false;
         }
         let Some(path) = doc.path().map(Path::to_path_buf) else {
-            return;
+            return false;
         };
         let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
         let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
         let Some(recent) = cx.try_global::<RecentFiles>() else {
-            return;
+            return false;
         };
         let Some(existing) = find_recent_entry(recent, &path) else {
-            return;
+            return false;
         };
         let mut updated = existing.clone();
         updated.center = (center.x, center.y);
@@ -1124,7 +1517,17 @@ impl Workspace {
         for e in rebuilt.into_iter().rev() {
             entries_mut.record(e);
         }
-        persist_recent_if_configured(cx);
+        true
+    }
+
+    fn update_recent_camera_if_present(
+        &self,
+        doc_handle: &Entity<Document>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refresh_recent_camera_in_global(doc_handle, cx) {
+            persist_recent_if_configured(cx);
+        }
     }
 
     fn remove_from_recent(&self, path: &Path, cx: &mut Context<Self>) {
@@ -1406,6 +1809,38 @@ impl Workspace {
         self.sheet.as_ref().map(|sheet| &sheet.readouts)
     }
 
+    pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>> {
+        self.sheet.as_ref().map(|sheet| &sheet.toast_layer)
+    }
+
+    /// Shows a notification toast in the top-right of the sheet area (`UD11`, `UK12`).
+    pub fn push_toast(
+        &self,
+        kind: ToastKind,
+        title: impl Into<SharedString>,
+        detail: Option<SharedString>,
+        cx: &mut App,
+    ) -> Option<u64> {
+        let layer = self.toast_layer()?.clone();
+        Some(layer.update(cx, |layer, cx| layer.push(kind, title, detail, cx)))
+    }
+
+    /// Closes any open menu or toolbar/part popover (called before opening a modal dialog, `UD3`).
+    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App) {
+        let (menu_bar, toolbar) = {
+            let Some(sheet) = &ws.read(cx).sheet else {
+                return;
+            };
+            (sheet.menu_bar.clone(), sheet.toolbar.clone())
+        };
+        menu_bar.update(cx, |bar, cx| bar.close(cx));
+        toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+    }
+
+    pub fn focus_handle(&self) -> Option<&FocusHandle> {
+        self.sheet.as_ref().map(|sheet| &sheet.focus_handle)
+    }
+
     pub fn menu_bar(&self) -> Option<&Entity<MenuBar>> {
         self.sheet.as_ref().map(|sheet| &sheet.menu_bar)
     }
@@ -1575,6 +2010,7 @@ impl Render for Workspace {
         let sheet_area = div()
             .id("sheet-area")
             .debug_selector(|| "sheet-area".to_owned())
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -1597,7 +2033,17 @@ impl Render for Workspace {
             })
             .when_some(sheet.canvas.clone(), |area, canvas| {
                 area.child(canvas.cached(StyleRefinement::default().size_full()))
-            });
+            })
+            .child(
+                sheet.toast_layer.clone().cached(
+                    StyleRefinement::default()
+                        .absolute()
+                        .top(px(12.0))
+                        .right(px(12.0))
+                        .bottom(px(12.0))
+                        .left(px(12.0)),
+                ),
+            );
         let top = div()
             .flex()
             .flex_row()
@@ -3194,6 +3640,9 @@ mod tests {
                 assert!(err.file_name.contains(&name), "file_name={}", err.file_name);
                 check_error(err);
             });
+            cx.update(|_, cx| {
+                ws.update(cx, |ws, cx| ws.dismiss_file_error(cx));
+            });
         }
 
         // Missing file opened from RecentFiles offers Remove from Recent and honors it.
@@ -3416,9 +3865,8 @@ mod tests {
         let file_blocker = dir.file("file_blocker");
         std::fs::write(&file_blocker, b"blocker").unwrap();
         let bad_parent_target = file_blocker.join("child.omnia");
-        cx.update(|_, cx| {
-            h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
-        });
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("modal-scrim").is_none());
         keys(cx, "ctrl-shift-s");
         assert!(cx.did_prompt_for_new_path());
         cx.simulate_new_path_selection(move |_| Some(bad_parent_target));
@@ -3454,9 +3902,8 @@ mod tests {
             dir.restore_on_drop(ro_dir.clone(), orig_dir_perms);
 
             let ro_dir_target = ro_dir.join("in_ro.omnia");
-            cx.update(|_, cx| {
-                h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
-            });
+            keys(cx, "escape");
+            assert!(cx.debug_bounds("modal-scrim").is_none());
             keys(cx, "ctrl-shift-s");
             assert!(cx.did_prompt_for_new_path());
             let target_pick = ro_dir_target.clone();
@@ -3481,6 +3928,8 @@ mod tests {
         }
 
         // Save As over a path open in another tab is refused without overwriting.
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("modal-scrim").is_none());
         let other = dir.file("other.omnia");
         write_omnia_with_parts(&other, 3);
         cx.update(|window, cx| {
@@ -3644,8 +4093,10 @@ mod tests {
             let doc = h.workspace.read(cx).active_document().unwrap().clone();
             assert_eq!(h.workspace.read(cx).documents().len(), 1);
             assert_eq!(h.workspace.read(cx).pending_close_dirty(), Some(&doc));
-            h.workspace
-                .update(cx, |ws, _cx| ws.clear_pending_close_dirty());
+        });
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            assert!(h.workspace.read(cx).pending_close_dirty().is_none());
         });
 
         let tab0 = rect(bounds(cx, &tab_selector(0)));
