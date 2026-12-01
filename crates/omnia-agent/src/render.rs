@@ -1752,10 +1752,9 @@ mod tests {
                 panic!("expected RenderSvg");
             };
             assert_well_formed_xml_1_0(&out.svg);
-            assert!(
-                out.svg
-                    .contains("R\u{FFFD}1\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\t&amp;&lt;&gt;")
-            );
+            assert!(out.svg.contains(
+                "R\u{FFFD}1\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\t&amp;&lt;&gt;"
+            ));
             assert!(out.svg.contains("10k\u{FFFD}\\n\\r\u{FFFD}"));
             assert!(
                 out.svg
