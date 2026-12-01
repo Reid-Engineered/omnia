@@ -597,7 +597,7 @@ Tier is the AD7 tier. Annotations are MCP tool annotations.
 | `omnia_request_status {idempotency_key}` | 0 | read-only | A1 |
 | `omnia_route {doc_id, from, to, first_leg?}`, `omnia_snap {doc_id, at, radius, grid?}`, `omnia_hit {doc_id, at, tolerance}` | 0 | read-only, idempotent | A2 |
 | `omnia_render_svg {doc_id, area?, theme}` | 0 | read-only, idempotent | A2 |
-| `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; not listed before A3.1 |
+| `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; `jobs.rs` model in A3.1, wired and listed in A3.2 |
 | `omnia_context {doc_id, views, budget?, format?}` | 0 | read-only, idempotent | context C2.1 (`circuit?` on preview and apply: C2.2) |
 
 Every tool declares an `inputSchema` and an `outputSchema`. A result carries
@@ -613,7 +613,7 @@ the adapter decodes it with `Request::from_arguments`, which gives the same requ
 envelope. `tools/list` is built from the catalog, and the catalog lists only operations whose
 milestone is delivered (`OpSpec::available`): an operation that is defined but not available
 keeps its DTOs, is refused as `unknown_operation`, and has no committed schema. The job tools
-are unavailable until A3.1 turns them on.
+are unavailable until A3.2 wires them over MCP (A3.1 delivers `crates/omnia-agent/src/jobs.rs`).
 
 Tool failures are results with `isError: true` and the structured error, so the model can read
 and correct them. Only malformed JSON-RPC messages and unknown tool names are JSON-RPC protocol
@@ -826,8 +826,9 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   executor on a fork in the app (D8).
 - Cancellation is cooperative: the cancel token is checked between steps.
 - A job that edits computes on a fork and commits once at the end, as one `Command`, only if
-  the revision has not changed; otherwise it ends `failed` with `stale_revision`. Simulation
-  jobs, once planned, never edit the document.
+  the document's revision and lineage (`CD18`) have not changed (and no user gesture is active,
+  `AINV13`); otherwise it ends `failed` with `stale_revision` (or `user_gesture_in_progress`).
+  Simulation jobs, once planned, never edit the document.
 - MCP: every AK1 revision uses Omnia's job tools (`omnia_job_status`, `omnia_job_cancel`)
   and `omnia://jobs/{id}` with subscriptions, by era `resources/subscribe` or
   `subscriptions/listen` (10.5); nothing polls (AQ15). Omnia never advertises tasks: no
@@ -964,8 +965,8 @@ impl SymbolLibrary {
 // ---- omnia-agent ----
 pub const SCHEMA: &str = "omnia.agent/1";                    // AK7
 
-// As built at A1.6. Not built yet: `CallContext` and `poll_job` (A3.1 adds `cx` to `handle`
-// and adds `poll_job`).
+// As built at A1.6 (and `jobs.rs` at A3.1). Not wired yet: `cx` on `handle` and `poll_job`
+// (A3.2 adds `cx` to `handle`, adds `poll_job`, and turns on `omnia_job_status` / `omnia_job_cancel`).
 pub struct AgentService<H: DocHost = HeadlessHost> { /* host, policy, symbols, catalog, sessions */ }
 impl<H: DocHost> AgentService<H> {
     pub fn new(host: H, policy: Policy) -> Self;             // built-in symbol library
@@ -1008,8 +1009,10 @@ pub trait DocHost {                       // headless store in A1; Entity<Doc> a
     // first needs a person's approval (A4); headless tiers are decided in the service (A1.6).
 }
 
-// Later (A3.1):
+// Built in `jobs.rs` at A3.1:
 pub struct CallContext<'a> { pub cancel: &'a CancelToken, pub progress: &'a mut dyn ProgressSink }
+pub trait StepJob: Send { fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError>; }
+pub struct JobRegistry { /* jobs keyed by JobId, monotonic j1.. */ }
 
 pub struct Request { /* private: built only by decoding (9.1) */ }
 impl Request {
