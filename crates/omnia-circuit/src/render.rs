@@ -2719,8 +2719,6 @@ fn render_focus_view(
                         if let Some(t) = nt {
                             base_handles.push(TextTruncationJson::from_trunc("name", &t));
                         }
-                        let (all_aliases, alias_truncs) =
-                            collect_net_aliases(circuit, doc, nr, field_budget);
                         let (all_members, members_truncated) = if is_hub {
                             (Vec::new(), pin_count > 0)
                         } else {
@@ -2732,19 +2730,14 @@ fn render_focus_view(
                             (list, pin_count > INLINE_MEMBER_LIMIT)
                         };
                         let summary = format!("{name_str} ({pin_count} pins)");
-                        let a_len = all_aliases.len();
                         let total_m = all_members.len();
-                        let total_items = a_len + total_m;
-                        let slice_handles = |s: usize, e: usize| -> Vec<TextTruncationJson> {
-                            let mut h = if s == 0 {
-                                base_handles.clone()
-                            } else {
-                                Vec::new()
-                            };
-                            for tr in alias_truncs[s.min(a_len)..e.min(a_len)].iter().flatten() {
-                                h.push(TextTruncationJson::from_trunc("alias", tr));
-                            }
-                            h
+                        // Match `lines/1` `FocusStep::Net` cursor convention: `0` = start of net
+                        // (`N` not yet emitted), `k >= 1` = resume at member index `k - 1`.
+                        let m_start = cur_sub.saturating_sub(usize::from(cur_sub > 0));
+                        let step_handles = if cur_sub == 0 {
+                            base_handles
+                        } else {
+                            Vec::new()
                         };
                         let unsplit = FocusRowJson::Net {
                             kind: Cow::Borrowed("net"),
@@ -2757,10 +2750,9 @@ fn render_focus_view(
                             hub: is_hub,
                             ground_reference: is_ground_ref,
                             summary: summary.clone(),
-                            aliases: all_aliases.clone(),
                             members: all_members.clone(),
                             members_truncated,
-                            text_handles: slice_handles(0, total_items),
+                            text_handles: step_handles.clone(),
                         };
                         let full_sz = measure_json_row(&unsplit, args.row_scratch);
                         let sep = usize::from(!rows.is_empty());
@@ -2782,7 +2774,7 @@ fn render_focus_view(
                             next_cursor = Some((cur, 0));
                             break;
                         }
-                        if total_items == 0 {
+                        if total_m == 0 || m_start >= total_m {
                             if rows.is_empty() {
                                 used += full_sz;
                                 rows.push(ViewRowJson::Focus(unsplit));
@@ -2790,76 +2782,57 @@ fn render_focus_view(
                                 cur_sub = 0;
                                 continue;
                             }
-                            next_cursor = Some((cur, 0));
+                            next_cursor = Some((cur, cur_sub));
                             break;
                         }
 
                         let sub_cap =
                             view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
-                        let item_indices: Vec<usize> = (0..total_items).collect();
                         let frags = partition_slice_fragments(
-                            &item_indices,
+                            &all_members,
                             sub_cap,
                             sub_cap,
                             args.row_scratch,
-                            |slice, tot, _| {
-                                let s = slice.first().copied().unwrap_or(0);
-                                let e = slice.last().map_or(s, |&x| x + 1);
-                                FocusRowJson::Net {
-                                    kind: Cow::Borrowed("net"),
-                                    key: key_str.clone(),
-                                    part: Some(1),
-                                    of: Some(tot as u32),
-                                    name: name_str.clone(),
-                                    net_kind: Cow::Borrowed(kind_str),
-                                    pins: pin_count,
-                                    hub: is_hub,
-                                    ground_reference: is_ground_ref,
-                                    summary: summary.clone(),
-                                    aliases: all_aliases[s.min(a_len)..e.min(a_len)].to_vec(),
-                                    members: all_members
-                                        [s.saturating_sub(a_len)..e.saturating_sub(a_len)]
-                                        .to_vec(),
-                                    members_truncated,
-                                    text_handles: slice_handles(s, e),
-                                }
+                            |slice, tot, _| FocusRowJson::Net {
+                                kind: Cow::Borrowed("net"),
+                                key: key_str.clone(),
+                                part: Some(1),
+                                of: Some(tot as u32),
+                                name: name_str.clone(),
+                                net_kind: Cow::Borrowed(kind_str),
+                                pins: pin_count,
+                                hub: is_hub,
+                                ground_reference: is_ground_ref,
+                                summary: summary.clone(),
+                                members: slice.to_vec(),
+                                members_truncated,
+                                text_handles: step_handles.clone(),
                             },
                         );
                         let frag_idx = frags
                             .iter()
-                            .position(|&(s, _)| s == cur_sub)
+                            .position(|&(s, _)| s == m_start)
                             .unwrap_or_else(|| {
                                 frags
                                     .iter()
-                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
+                                    .position(|&(s, e)| m_start >= s && m_start < e)
                                     .unwrap_or(0)
                             });
                         let (_, frag_end) = frags[frag_idx];
-                        let frag_aliases = if cur_sub < a_len {
-                            all_aliases[cur_sub..frag_end.min(a_len)].to_vec()
-                        } else {
-                            Vec::new()
-                        };
-                        let frag_members = if frag_end > a_len {
-                            all_members[cur_sub.saturating_sub(a_len)..frag_end - a_len].to_vec()
-                        } else {
-                            Vec::new()
-                        };
                         let frag_row = FocusRowJson::Net {
                             kind: Cow::Borrowed("net"),
                             key: key_str,
-                            part: Some((frag_idx + 1) as u32),
-                            of: Some(frags.len() as u32),
+                            part: (frags.len() > 1).then_some((frag_idx + 1) as u32),
+                            of: (frags.len() > 1).then_some(frags.len() as u32),
                             name: name_str,
                             net_kind: Cow::Borrowed(kind_str),
                             pins: pin_count,
                             hub: is_hub,
                             ground_reference: is_ground_ref,
                             summary,
-                            aliases: frag_aliases,
-                            members: frag_members,
+                            members: all_members[m_start..frag_end].to_vec(),
                             members_truncated,
-                            text_handles: slice_handles(cur_sub, frag_end),
+                            text_handles: step_handles,
                         };
                         let frag_sz = measure_json_row(&frag_row, args.row_scratch);
                         if rows.is_empty()
@@ -2867,8 +2840,8 @@ fn render_focus_view(
                         {
                             used += sep + frag_sz;
                             rows.push(ViewRowJson::Focus(frag_row));
-                            if frag_end < total_items {
-                                next_cursor = Some((cur, frag_end));
+                            if frag_end < total_m {
+                                next_cursor = Some((cur, frag_end + 1));
                                 break;
                             }
                             cur += 1;
