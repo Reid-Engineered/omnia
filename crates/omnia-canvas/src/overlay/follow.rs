@@ -69,6 +69,21 @@ fn blocker_dev_rect_for_drag(
             )
             .map(|rect| (rect, None))
         }
+        Blocker::Label(id) if items.contains(&ItemId::Label(id)) => {
+            let old = params.doc.label(id)?.at;
+            let at = transform_pt(transform, old).pt;
+            if !params.visible_padded.contains(at) {
+                return None;
+            }
+            label_rect_dev(
+                at,
+                BLOCKER_PIN_HALF_PX,
+                params.camera,
+                params.sf,
+                params.clip,
+            )
+            .map(|rect| (rect, Some(at)))
+        }
         _ => blocker_dev_rect(blocker, params),
     }
 }

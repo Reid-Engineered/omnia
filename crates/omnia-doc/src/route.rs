@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{Doc, ItemId, PartId, Pt, Rect, Wire, WireId, points::End};
+use crate::{Doc, ItemId, LabelId, PartId, Pt, Rect, Wire, WireId, points::End};
 
 /// Threshold above which local obstacle slices are sorted for binary search;
 /// smaller slices are scanned linearly in L1 cache.
@@ -74,9 +74,16 @@ pub(crate) struct LocalObstacles {
     pub res_xy: Vec<(Pt, PartId)>,
     pub res_yx_sorted: bool,
     pub res_xy_sorted: bool,
+    /// Labels; sorted by `(y, x, id.0)` iff `labels_yx_sorted`.
+    pub labels_yx: Vec<(Pt, LabelId)>,
+    /// Labels sorted by `(x, y, id.0)`, populated iff `labels_xy_sorted`.
+    pub labels_xy: Vec<(Pt, LabelId)>,
+    pub labels_yx_sorted: bool,
+    pub labels_xy_sorted: bool,
     /// Scratch deduplication buffers reused across calls.
     pub seen_parts: Vec<(PartId, Rect, Option<Rect>)>,
     pub seen_wires: Vec<(WireId, Wire)>,
+    pub seen_labels: Vec<(LabelId, Pt)>,
 }
 
 impl LocalObstacles {
@@ -91,8 +98,13 @@ impl LocalObstacles {
         self.res_xy.clear();
         self.res_yx_sorted = false;
         self.res_xy_sorted = false;
+        self.labels_yx.clear();
+        self.labels_xy.clear();
+        self.labels_yx_sorted = false;
+        self.labels_xy_sorted = false;
         self.seen_parts.clear();
         self.seen_wires.clear();
+        self.seen_labels.clear();
     }
 
     pub(crate) fn finish(&mut self) {
@@ -157,6 +169,22 @@ impl LocalObstacles {
                 .sort_unstable_by_key(|&(p, id)| (p.x, p.y, id.0));
             self.res_xy_sorted = true;
         }
+        if self.seen_labels.len() > 1 {
+            self.seen_labels.sort_unstable_by_key(|&(id, _)| id.0);
+            self.seen_labels.dedup_by_key(|(id, _)| id.0);
+        }
+        for &(id, at) in &self.seen_labels {
+            self.labels_yx.push((at, id));
+        }
+        if self.labels_yx.len() > LOCAL_SORT_THRESHOLD {
+            self.labels_yx
+                .sort_unstable_by_key(|&(p, id)| (p.y, p.x, id.0));
+            self.labels_yx_sorted = true;
+            self.labels_xy.extend_from_slice(&self.labels_yx);
+            self.labels_xy
+                .sort_unstable_by_key(|&(p, id)| (p.x, p.y, id.0));
+            self.labels_xy_sorted = true;
+        }
     }
 
     #[inline]
@@ -208,6 +236,10 @@ pub(crate) enum SegmentHit<'a> {
         id: PartId,
         at: Pt,
     },
+    Label {
+        id: LabelId,
+        at: Pt,
+    },
 }
 
 /// What WD4's validator and scorer read from a sheet. [`Doc`] is one; the follow planner's
@@ -257,7 +289,7 @@ impl RouteSheet for Doc {
     }
     fn visit_segment(&self, area: Rect, _horizontal: bool, mut on_hit: impl FnMut(SegmentHit<'_>)) {
         self.index
-            .visit_parts_and_wires_unstamped(area, |item, bounds| match item {
+            .visit_all_unstamped(area, |item, bounds| match item {
                 ItemId::Part(id) => on_hit(SegmentHit::Part {
                     id,
                     envelope: bounds,
@@ -271,13 +303,13 @@ impl RouteSheet for Doc {
                         b: bounds.max,
                     },
                 }),
-                ItemId::Label(_) => {}
+                ItemId::Label(id) => on_hit(SegmentHit::Label { id, at: bounds.min }),
             });
     }
     fn collect_box(&self, area: Rect, out: &mut LocalObstacles) {
         out.clear();
         self.index
-            .visit_parts_and_wires_unstamped(area, |item, bounds| match item {
+            .visit_all_unstamped(area, |item, bounds| match item {
                 ItemId::Part(id) => out.seen_parts.push((id, bounds, None)),
                 ItemId::Wire(id) => out.seen_wires.push((
                     id,
@@ -286,7 +318,7 @@ impl RouteSheet for Doc {
                         b: bounds.max,
                     },
                 )),
-                ItemId::Label(_) => {}
+                ItemId::Label(id) => out.seen_labels.push((id, bounds.min)),
             });
         out.finish();
     }
@@ -324,6 +356,9 @@ pub enum Blocker {
     /// A corner of the new wires (a vertex that is not one of the two own ends)
     /// lies in this foreign wire's interior (W1.5 clarification of WD4 rule 2).
     WireBody(WireId),
+    /// A foreign label lies in a segment's interior or on a corner (WD4/WD9/WINV1:
+    /// splitting there at commit would electrically join the routed run to that label's net).
+    Label(LabelId),
     Overlap(WireId),
     /// Outside K1 or off the WK1 lattice (also malformed candidate segments).
     Sheet,
@@ -410,6 +445,9 @@ fn check_new_wires_ignoring<S: RouteSheet>(
             SegmentHit::Res { id, at } => {
                 points.consider(at, 0, id.0, 0, Blocker::Pin { part: id, pin: 0 });
             }
+            SegmentHit::Label { id, at } => {
+                points.label(id, at);
+            }
         });
         if let Some(blocker) = points.blocker() {
             return Err(blocker);
@@ -474,6 +512,10 @@ impl<'a> PointRule<'a> {
                 self.consider(v, 2, id.0, 0, Blocker::WireBody(id));
             }
         }
+    }
+
+    fn label(&mut self, id: LabelId, at: Pt) {
+        self.consider(at, 3, id.0, 0, Blocker::Label(id));
     }
 
     fn blocker(&self) -> Option<Blocker> {
@@ -1070,6 +1112,11 @@ fn assess<S: RouteSheet>(
                     points.consider(at, 0, id.0, 0, Blocker::Pin { part: id, pin: 0 });
                 }
             }
+            SegmentHit::Label { id, at } => {
+                if let Some(points) = points.as_mut() {
+                    points.label(id, at);
+                }
+            }
         });
         score.bodies += u8::from(through_body);
         if let Some(points) = points {
@@ -1210,6 +1257,26 @@ fn assess_local_for_valid<S: RouteSheet>(
                     }
                 }
             }
+            // 1b. Foreign labels along `w`.
+            if local.labels_yx_sorted {
+                let lo = local
+                    .labels_yx
+                    .partition_point(|&(p, _)| (p.y, p.x) < (y, x0));
+                for &(p, _) in &local.labels_yx[lo..] {
+                    if p.y != y || p.x > x1 {
+                        break;
+                    }
+                    if p != own_ends[0] && p != own_ends[1] {
+                        return FastEval::Invalid;
+                    }
+                }
+            } else {
+                for &(p, _) in &local.labels_yx {
+                    if p.y == y && x0 <= p.x && p.x <= x1 && p != own_ends[0] && p != own_ends[1] {
+                        return FastEval::Invalid;
+                    }
+                }
+            }
             // 2. Parallel horizontal wires.
             if local.wires_h_sorted {
                 let lo = local.wires_h.partition_point(|lw| lw.fixed < y);
@@ -1272,6 +1339,26 @@ fn assess_local_for_valid<S: RouteSheet>(
                 }
             } else {
                 for &(p, _) in &local.res_yx {
+                    if p.x == x && y0 <= p.y && p.y <= y1 && p != own_ends[0] && p != own_ends[1] {
+                        return FastEval::Invalid;
+                    }
+                }
+            }
+            // 1b. Foreign labels along `w`.
+            if local.labels_xy_sorted {
+                let lo = local
+                    .labels_xy
+                    .partition_point(|&(p, _)| (p.x, p.y) < (x, y0));
+                for &(p, _) in &local.labels_xy[lo..] {
+                    if p.x != x || p.y > y1 {
+                        break;
+                    }
+                    if p != own_ends[0] && p != own_ends[1] {
+                        return FastEval::Invalid;
+                    }
+                }
+            } else {
+                for &(p, _) in &local.labels_yx {
                     if p.x == x && y0 <= p.y && p.y <= y1 && p != own_ends[0] && p != own_ends[1] {
                         return FastEval::Invalid;
                     }
@@ -1476,6 +1563,23 @@ fn assess_local<S: RouteSheet>(
                         }
                     }
                 }
+                if local.labels_yx_sorted {
+                    let lo = local
+                        .labels_yx
+                        .partition_point(|&(p, _)| (p.y, p.x) < (y, x0));
+                    for &(p, id) in &local.labels_yx[lo..] {
+                        if p.y != y || p.x > x1 {
+                            break;
+                        }
+                        points.label(id, p);
+                    }
+                } else {
+                    for &(p, id) in &local.labels_yx {
+                        if p.y == y && x0 <= p.x && p.x <= x1 {
+                            points.label(id, p);
+                        }
+                    }
+                }
             }
         } else {
             let x = area.min.x;
@@ -1537,6 +1641,23 @@ fn assess_local<S: RouteSheet>(
                     for &(p, id) in &local.res_yx {
                         if p.x == x && y0 <= p.y && p.y <= y1 {
                             points.consider(p, 0, id.0, 0, Blocker::Pin { part: id, pin: 0 });
+                        }
+                    }
+                }
+                if local.labels_xy_sorted {
+                    let lo = local
+                        .labels_xy
+                        .partition_point(|&(p, _)| (p.x, p.y) < (x, y0));
+                    for &(p, id) in &local.labels_xy[lo..] {
+                        if p.x != x || p.y > y1 {
+                            break;
+                        }
+                        points.label(id, p);
+                    }
+                } else {
+                    for &(p, id) in &local.labels_yx {
+                        if p.x == x && y0 <= p.y && p.y <= y1 {
+                            points.label(id, p);
                         }
                     }
                 }
@@ -2124,6 +2245,9 @@ pub(crate) fn plan_segment_drag_inner(
             has_label,
         } => {
             own_ends.push(far);
+            if has_label {
+                own_ends.push(seg.a);
+            }
             if far != new_a {
                 check_wires.push(Wire { a: far, b: new_a });
                 let preserved = if w.a == seg.a {
@@ -2162,6 +2286,9 @@ pub(crate) fn plan_segment_drag_inner(
             has_label,
         } => {
             own_ends.push(far);
+            if has_label {
+                own_ends.push(seg.b);
+            }
             if far != new_b {
                 check_wires.push(Wire { a: new_b, b: far });
                 let preserved = if w.a == seg.b {
@@ -3886,8 +4013,9 @@ mod tests {
             Blocker::Pin { part, pin } => (0, Some(doc.pins(part).unwrap()[pin])),
             Blocker::WireEnd(_) => (1, None),
             Blocker::WireBody(_) => (2, None),
-            Blocker::Overlap(_) => (3, None),
-            Blocker::Sheet => (4, None),
+            Blocker::Label(id) => (3, Some(doc.label(id).unwrap().at)),
+            Blocker::Overlap(_) => (4, None),
+            Blocker::Sheet => (5, None),
         }
     }
 
@@ -4430,5 +4558,188 @@ mod tests {
                 plan_add_wires(&doc, &added),
             );
         }
+    }
+
+    #[test]
+    fn wd4_foreign_label_blocks_and_reroutes_around_floating_label() {
+        let mut doc = Doc::new();
+        let l0 = doc
+            .apply(Command::AddLabel(Label {
+                at: lp(2, 0),
+                text: "VCC".into(),
+            }))
+            .unwrap()
+            .added[0];
+        let ItemId::Label(label_id) = l0 else {
+            unreachable!();
+        };
+
+        // Direct segment over a floating label is refused with Blocker::Label.
+        let straight = [Wire {
+            a: lp(0, 0),
+            b: lp(4, 0),
+        }];
+        assert_eq!(
+            check_new_wires(&doc, &straight, [lp(0, 0), lp(4, 0)]),
+            Err(Blocker::Label(label_id))
+        );
+        // A label sitting on an own endpoint is permitted.
+        let ending_at_label = [Wire {
+            a: lp(0, 0),
+            b: lp(2, 0),
+        }];
+        assert_eq!(
+            check_new_wires(&doc, &ending_at_label, [lp(0, 0), lp(2, 0)]),
+            Ok(())
+        );
+
+        // `route` doglegs around the floating label rather than splitting on it.
+        let mut scratch = RouteScratch::new();
+        let mut out = Vec::new();
+        route(
+            &doc,
+            lp(0, 0),
+            lp(4, 0),
+            Axis::Horizontal,
+            &mut scratch,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(check_new_wires(&doc, &out, [lp(0, 0), lp(4, 0)]), Ok(()));
+        assert!(out.iter().all(|&seg| !contains(seg, lp(2, 0))));
+
+        // Segment drag across a floating label is refused with Blocker::Label.
+        let w_id = doc
+            .apply(Command::AddWires(vec![Wire {
+                a: lp(0, -2),
+                b: lp(4, -2),
+            }]))
+            .unwrap()
+            .added[0];
+        let ItemId::Wire(w_id) = w_id else {
+            unreachable!();
+        };
+        assert_eq!(
+            doc.apply(Command::DragSegment {
+                wire: w_id,
+                offset: 2 * crate::PIN_LATTICE_NM,
+            }),
+            Err(crate::CommandError::Segment(Blocker::Label(label_id)))
+        );
+
+        // Priority: Pin (0) < WireEnd (1) < WireBody (2) < Label (3) < Overlap (4).
+        let mut prio = Doc::new();
+        let lid = prio
+            .insert_label(Label {
+                at: lp(2, 0),
+                text: "SIG".into(),
+            })
+            .unwrap();
+        let wid = prio
+            .insert_wire(Wire {
+                a: lp(2, -2),
+                b: lp(2, 2),
+            })
+            .unwrap();
+        // Corner at lp(2, 0) hits both WireBody(wid) and Label(lid); WireBody wins.
+        let corner = [
+            Wire {
+                a: lp(0, 0),
+                b: lp(2, 0),
+            },
+            Wire {
+                a: lp(2, 0),
+                b: lp(2, 4),
+            },
+        ];
+        assert_eq!(
+            check_new_wires(&prio, &corner, [lp(0, 0), lp(2, 4)]),
+            Err(Blocker::WireBody(wid))
+        );
+        // Straight across lp(2, 0) is a legal crossing of wid, so Label(lid) blocks it.
+        assert_eq!(
+            check_new_wires(
+                &prio,
+                &[Wire {
+                    a: lp(0, 0),
+                    b: lp(4, 0),
+                }],
+                [lp(0, 0), lp(4, 0)]
+            ),
+            Err(Blocker::Label(lid))
+        );
+
+        // Sorted local-obstacle label path (> LOCAL_SORT_THRESHOLD = 24 labels in reach box),
+        // exercising both horizontal (`labels_yx_sorted`) and vertical (`labels_xy_sorted`)
+        // binary-search branches in `assess_local_for_valid` and `assess_local`.
+        let mut dense = Doc::new();
+        for i in 0..32 {
+            let y = i * 2 - 30;
+            if y == 4 {
+                continue; // leave one gap for a valid V-H-V dogleg at y = 4
+            }
+            dense
+                .insert_label(Label {
+                    at: lp(2, y),
+                    text: "L".into(),
+                })
+                .unwrap();
+        }
+        let mut scratch = RouteScratch::new();
+        let mut out = Vec::new();
+        route(
+            &dense,
+            lp(0, 0),
+            lp(4, 0),
+            Axis::Horizontal,
+            &mut scratch,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            out[1],
+            Wire {
+                a: lp(0, 4),
+                b: lp(4, 4)
+            }
+        );
+        assert_eq!(check_new_wires(&dense, &out, [lp(0, 0), lp(4, 0)]), Ok(()));
+        // Wall of >24 labels surrounding lp(0, 0) on both axes forces sorted refusal path.
+        let mut walled = Doc::new();
+        for x in -15..=15 {
+            for y in [-2, 2] {
+                walled
+                    .insert_label(Label {
+                        at: lp(x * 2, y),
+                        text: "W".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        for y in -15..=15 {
+            for x in [-2, 2] {
+                walled
+                    .insert_label(Label {
+                        at: lp(x, y * 2),
+                        text: "W".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        let err = route(
+            &walled,
+            lp(0, 0),
+            lp(8, 0),
+            Axis::Horizontal,
+            &mut scratch,
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, Blocker::Label(_)),
+            "expected Label blocker, got {err:?}"
+        );
     }
 }

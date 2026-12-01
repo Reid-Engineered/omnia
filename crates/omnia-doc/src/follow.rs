@@ -330,6 +330,8 @@ enum ViewEntry {
         wire: Wire,
         bounds: Rect,
     },
+    /// Moved selected label, pin-riding label, or planned riding label.
+    Label { id: LabelId, at: Pt },
 }
 
 #[derive(Clone, Copy)]
@@ -352,10 +354,11 @@ fn has_bit(bits: &[u64], id: u32) -> bool {
 }
 
 /// The sheet in its final geometry, as WD4 sees it while the runs are planned: the document
-/// with the selection transformed, the replaced runs removed, the runs' end reservations and
-/// the wires planned so far. It is layered over the caller's document, which it never
-/// changes, so building it costs the selection and the plan, not the sheet. Labels play no
-/// part in WD4 and are left out.
+/// with the selection transformed, the replaced runs removed, the runs' end reservations,
+/// the wires planned so far, and foreign/moved/planned labels (WD4/WD9/WINV1: a routed
+/// segment must not cross a foreign label and capture its net at commit). It is layered over
+/// the caller's document, which it never changes, so building it costs the selection and the
+/// plan, not the sheet.
 ///
 /// Identities are those of a copy of the document with every slot kept, holes included:
 /// existing items keep their ids, reservations take part ids after the document's part
@@ -377,6 +380,14 @@ struct View<'a> {
     hidden: Vec<WireId>,
     /// Compact O(1) membership bitset for `selected ∪ hidden`.
     excluded_wire_bits: Vec<u64>,
+    /// Live selected labels in their final position, by id.
+    selected_labels: Vec<(LabelId, Pt)>,
+    /// Unselected labels riding moved parts' pins in their final position, by id.
+    pin_labels: Vec<(LabelId, Pt)>,
+    /// Labels riding replaced (not detached) runs, by id.
+    hidden_labels: Vec<LabelId>,
+    /// Compact O(1) membership bitset for `selected_labels ∪ pin_labels ∪ hidden_labels`.
+    excluded_label_bits: Vec<u64>,
     /// Zero-area reservation parts with one pin each, at these points.
     markers: Vec<Pt>,
     /// Reservations sorted by `(y, x, id.0)` when `res_sorted` is true.
@@ -443,6 +454,41 @@ impl<'a> View<'a> {
                 connected_pins: doc.connected_pins(id),
             });
         }
+        let mut label_ids: Vec<LabelId> = items
+            .iter()
+            .filter_map(|item| match *item {
+                ItemId::Label(id) if doc.label(id).is_some() => Some(id),
+                _ => None,
+            })
+            .collect();
+        label_ids.sort_unstable_by_key(|id| id.0);
+        label_ids.dedup();
+        let mut selected_labels = Vec::with_capacity(label_ids.len());
+        for id in label_ids {
+            let at = t
+                .apply(doc.label(id).expect("live selected label").at)
+                .map_err(|_| Blocker::Sheet)?;
+            if !at.is_in_bounds() {
+                return Err(Blocker::Sheet);
+            }
+            selected_labels.push((id, at));
+        }
+        let mut pin_labels = Vec::new();
+        for part in &parts {
+            let orig_pins = doc.pins(part.id).expect("live selected part");
+            for (&orig_pin, &moved_pin) in orig_pins.iter().zip(&pins[part.pins.clone()]) {
+                for &lid in doc.connectivity.labels_at(orig_pin) {
+                    if selected_labels
+                        .binary_search_by_key(&lid.0, |(id, _)| id.0)
+                        .is_err()
+                    {
+                        pin_labels.push((lid, moved_pin));
+                    }
+                }
+            }
+        }
+        pin_labels.sort_unstable_by_key(|(id, _)| id.0);
+        pin_labels.dedup_by_key(|(id, _)| *id);
         let cell_cap = parts.len().max(64);
         let node_cap = parts.len().saturating_mul(6).max(256);
         Ok(Self {
@@ -456,6 +502,10 @@ impl<'a> View<'a> {
             moved: Vec::new(),
             hidden: Vec::new(),
             excluded_wire_bits: Vec::new(),
+            selected_labels,
+            pin_labels,
+            hidden_labels: Vec::new(),
+            excluded_label_bits: Vec::new(),
             markers: Vec::new(),
             res_yx: Vec::new(),
             res_xy: Vec::new(),
@@ -493,6 +543,34 @@ impl<'a> View<'a> {
                 set_bit(&mut self.excluded_wire_bits, id.0);
             }
         }
+        self.hidden_labels.clear();
+        for (run, _) in runs.iter().zip(detached).filter(|(_, d)| !**d) {
+            self.hidden_labels.extend_from_slice(&run.labels);
+        }
+        self.hidden_labels.sort_unstable_by_key(|id| id.0);
+        self.hidden_labels.dedup();
+        self.excluded_label_bits.fill(0);
+        let max_excluded_label = self
+            .selected_labels
+            .last()
+            .map(|(id, _)| id.0)
+            .max(self.pin_labels.last().map(|(id, _)| id.0))
+            .max(self.hidden_labels.last().map(|id| id.0));
+        if let Some(max_id) = max_excluded_label {
+            let words = (max_id as usize >> 6) + 1;
+            if self.excluded_label_bits.len() < words {
+                self.excluded_label_bits.resize(words, 0);
+            }
+            for &(id, _) in &self.selected_labels {
+                set_bit(&mut self.excluded_label_bits, id.0);
+            }
+            for &(id, _) in &self.pin_labels {
+                set_bit(&mut self.excluded_label_bits, id.0);
+            }
+            for &id in &self.hidden_labels {
+                set_bit(&mut self.excluded_label_bits, id.0);
+            }
+        }
         self.moved.clear();
         self.markers.clear();
         self.res_yx.clear();
@@ -527,6 +605,14 @@ impl<'a> View<'a> {
             let bounds = wire_rect(wire);
             self.register_entry(ViewEntry::Wire { id, wire, bounds }, bounds);
         }
+        for i in 0..self.selected_labels.len() {
+            let (id, at) = self.selected_labels[i];
+            self.register_entry(ViewEntry::Label { id, at }, Rect { min: at, max: at });
+        }
+        for i in 0..self.pin_labels.len() {
+            let (id, at) = self.pin_labels[i];
+            self.register_entry(ViewEntry::Label { id, at }, Rect { min: at, max: at });
+        }
         Ok(())
     }
 
@@ -558,6 +644,11 @@ impl<'a> View<'a> {
         has_bit(&self.excluded_wire_bits, id.0)
     }
 
+    #[inline]
+    fn is_excluded_label(&self, id: LabelId) -> bool {
+        has_bit(&self.excluded_label_bits, id.0)
+    }
+
     fn moved_part(&self, id: PartId) -> Option<&MovedPart> {
         if !self.has_moved_part(id) {
             return None;
@@ -574,7 +665,7 @@ impl<'a> View<'a> {
         match item {
             ItemId::Part(id) => !self.has_moved_part(id),
             ItemId::Wire(id) => !self.is_excluded_wire(id),
-            ItemId::Label(_) => false,
+            ItemId::Label(id) => !self.is_excluded_label(id),
         }
     }
 
@@ -619,6 +710,11 @@ impl<'a> View<'a> {
         self.register_entry(ViewEntry::Wire { id, wire, bounds }, bounds);
     }
 
+    /// Adds a riding label placed on an already-planned run so subsequent runs see it.
+    fn insert_label(&mut self, id: LabelId, at: Pt) {
+        self.register_entry(ViewEntry::Label { id, at }, Rect { min: at, max: at });
+    }
+
     fn visit_view_cells(&self, area: Rect, mut on_entry: impl FnMut(ViewEntry)) {
         let (x0, x1) = (cell_of(area.min.x), cell_of(area.max.x));
         let (y0, y1) = (cell_of(area.min.y), cell_of(area.max.y));
@@ -628,6 +724,7 @@ impl<'a> View<'a> {
                 let bounds = match node.entry {
                     ViewEntry::MovedPart { envelope, .. } => envelope,
                     ViewEntry::Wire { bounds, .. } => bounds,
+                    ViewEntry::Label { at, .. } => Rect { min: at, max: at },
                 };
                 if bounds.intersects(area) {
                     on_entry(node.entry);
@@ -766,6 +863,7 @@ impl RouteSheet for View<'_> {
         self.visit_view_cells(area, |entry| match entry {
             ViewEntry::MovedPart { idx, .. } => out.push(ItemId::Part(self.parts[idx as usize].id)),
             ViewEntry::Wire { id, .. } => out.push(ItemId::Wire(id)),
+            ViewEntry::Label { id, .. } => out.push(ItemId::Label(id)),
         });
         if self.res_sorted {
             let lo = self.res_yx.partition_point(|&(p, _)| p.y < area.min.y);
@@ -843,7 +941,7 @@ impl RouteSheet for View<'_> {
     fn visit_segment(&self, area: Rect, horizontal: bool, mut on_hit: impl FnMut(SegmentHit<'_>)) {
         self.doc
             .index
-            .visit_parts_and_wires_unstamped(area, |item, bounds| match item {
+            .visit_all_unstamped(area, |item, bounds| match item {
                 ItemId::Part(id) if !self.has_moved_part(id) => on_hit(SegmentHit::Part {
                     id,
                     envelope: bounds,
@@ -857,6 +955,9 @@ impl RouteSheet for View<'_> {
                         b: bounds.max,
                     },
                 }),
+                ItemId::Label(id) if !self.is_excluded_label(id) => {
+                    on_hit(SegmentHit::Label { id, at: bounds.min })
+                }
                 _ => {}
             });
         self.visit_view_cells(area, |entry| match entry {
@@ -870,6 +971,7 @@ impl RouteSheet for View<'_> {
                 });
             }
             ViewEntry::Wire { id, wire, .. } => on_hit(SegmentHit::Wire { id, wire }),
+            ViewEntry::Label { id, at } => on_hit(SegmentHit::Label { id, at }),
         });
         self.visit_reservations_segment(area, horizontal, |id, at| {
             on_hit(SegmentHit::Res { id, at });
@@ -880,7 +982,7 @@ impl RouteSheet for View<'_> {
         out.clear();
         self.doc
             .index
-            .visit_parts_and_wires_unstamped(area, |item, bounds| match item {
+            .visit_all_unstamped(area, |item, bounds| match item {
                 ItemId::Part(id) if !self.has_moved_part(id) => {
                     out.seen_parts.push((id, bounds, None));
                 }
@@ -893,6 +995,9 @@ impl RouteSheet for View<'_> {
                         },
                     ));
                 }
+                ItemId::Label(id) if !self.is_excluded_label(id) => {
+                    out.seen_labels.push((id, bounds.min));
+                }
                 _ => {}
             });
         self.visit_view_cells(area, |entry| match entry {
@@ -901,6 +1006,7 @@ impl RouteSheet for View<'_> {
                 out.seen_parts.push((part.id, envelope, Some(part.body)));
             }
             ViewEntry::Wire { id, wire, .. } => out.seen_wires.push((id, wire)),
+            ViewEntry::Label { id, at } => out.seen_labels.push((id, at)),
         });
         self.collect_reservations_box(area, out);
         out.finish();
@@ -1107,6 +1213,7 @@ fn build(
                             }
                         })?;
                         plan.labels.push((id, p));
+                        v.insert_label(id, p);
                     }
                 }
             } else {
@@ -1119,6 +1226,7 @@ fn build(
                         let old_at = doc.label(id).unwrap().at;
                         let p = nearest_lattice_point_on_run(old_at, &wires, a, b, has_unmoved_end);
                         plan.labels.push((id, p));
+                        v.insert_label(id, p);
                         run_split_pts.push(p);
                     }
                 }
@@ -2500,6 +2608,7 @@ mod view_tests {
         let mut v = Doc::new();
         v.parts.slots.resize(doc.parts.slots.len(), None);
         v.wires.slots.resize(doc.wires.slots.len(), None);
+        v.labels.slots.resize(doc.labels.slots.len(), None);
         for (i, s) in doc.parts.slots.iter().enumerate() {
             if let Some(s) = s {
                 let mut s = s.clone();
@@ -2528,6 +2637,28 @@ mod view_tests {
                 w
             };
             v.restore_wire_raw(id, w).map_err(|_| Blocker::Sheet)?;
+        }
+        for (id, label) in doc.labels() {
+            let selected_label = items.contains(&ItemId::Label(id));
+            let on_moved_pin = !selected_label
+                && items.iter().any(|&item| match item {
+                    ItemId::Part(pid) => doc.pins(pid).is_some_and(|pins| pins.contains(&label.at)),
+                    _ => false,
+                });
+            let hidden_label = !selected_label
+                && !on_moved_pin
+                && runs
+                    .iter()
+                    .enumerate()
+                    .any(|(i, r)| !detached[i] && r.labels.contains(&id));
+            if hidden_label {
+                continue;
+            }
+            let mut moved = label.clone();
+            if selected_label || on_moved_pin {
+                moved.at = t.apply(label.at).map_err(|_| Blocker::Sheet)?;
+            }
+            v.restore_label_raw(id, moved).map_err(|_| Blocker::Sheet)?;
         }
         for &at in markers {
             let part = Part {
@@ -2701,7 +2832,7 @@ mod view_tests {
                         ItemId::Wire(id) => {
                             prop_assert_eq!(RouteSheet::wire(&view, id), RouteSheet::wire(&copy, id));
                         }
-                        ItemId::Label(_) => prop_assert!(false, "the view holds no labels"),
+                        ItemId::Label(_) => {}
                     }
                 }
             }
