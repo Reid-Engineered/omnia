@@ -169,7 +169,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, content tie-breaks (pin, probe, requested net, message), and item id (`SD8`). The Error/Warning policy is the Run gate.
 - Done when: `STC-erc-01` passes for `ERC001`–`ERC004`, `ERC006`, `ERC008` (both severities and the partial-supply Error), `ERC009` and `ERC010`, and `STC-erc-03` (headless-probe `ERC005`); an empty sheet raises nothing; a same-revision divergent-fork `bindings` is refused. Assert that the v3 fixture with `resistance = 0` is refused at load (`PD8`, `PD10`); test any defensive typed `ERC003` check with an internal fixture. `SINV2` determinism and `SINV3` immutability property tests pass.
 
-### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · todo
+### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · done
 - Lane: sim-core · Depends: S1.2 · Read: `sim-plan.md` §10, SK6, SK7, SD11, SD13, SINV3, SINV4
 - Owns: `crates/omnia-sim/src/{engine.rs,ring.rs,results.rs,measure.rs,error.rs}`
 - Do: define `SimEngine`, `SimRunHandle`, `SimState`, typed `SimError` (using S1.2's `Analysis` and `ProbeSpec`); implement bounded lock-free SPSC `SampleRing` (`SK6`, zero post-init allocs, drop-counter on overrun); implement `SimResult` storage caps (`SK7`) and waveform measurement routines (`vpp`, `vrms`, `vavg`, `freq`, `duty`, `rise_time`, `bandwidth_3db`, `phase_margin`).
@@ -707,4 +707,9 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `crates/omnia-app/src/parts/picker.rs` keeps instruments in their own
                        strip and verifies each other symbol appears once in the component strip.
                        `sim-plan.md` and this roadmap record the clarifications.
+2026-11-30 S1.4 done — Added the immutable engine interface and typed diagnostics (SD13,
+                       SINV3), per-channel rings with incoming-sample drops (SK6, SD11),
+                       and bounded results (SK7), exported in `lib.rs`. SINV4 tests verified zero allocations,
+                       concurrent FIFO order and exact drop counts. Analytic sine, square
+                       and RC tests passed for all eight measurements.
 ```
