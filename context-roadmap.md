@@ -624,3 +624,7 @@ interleaved rotating reps × 1,000 obs/case, recorded in `docs/measurements/C1.1
 +0.0432 ms (p99 0.5338 -> 0.5124 ms), `doc_label_bridge_add` p50 +0.1946 ms (p99 0.0561 ->
 0.3488 ms), `doc_label_bridge_delete` p50 +0.1947 ms (p99 0.2343 -> 0.5454 ms). Orion reference
 re-run requested at HC2. Rule-1 scan clean.
+
+2026-11-30 C1.3 prerequisite — Changes carry the emitting document lineage (CD18, CINV5).
+Refused batches restore the original net handles and free-slot order before returning
+(CINV12), resolving the rollback issue recorded in C1.1.
