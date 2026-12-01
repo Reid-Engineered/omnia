@@ -195,7 +195,7 @@ journal and the views, so that sim S1.2 can start.
   `NetKey`) out of the crate. The `NodeId` check belongs to sim S1.2 (context-plan.md
   section 15), and C2.1 checks that the `context` DTOs keep CK1 keys and `NetKey` distinct.
 
-### C1.3 Incremental update · todo
+### C1.3 Incremental update · done
 - Lane: circuit · Depends: C1.1, C1.2, C1.9 · Read: CD5, CD18, CINV2, CINV5, CINV14
 - Owns: `crates/omnia-circuit/src/update.rs`
 - Do: use the same-lineage revision transition in CD18 to apply `Change` and `net_delta`.
@@ -624,3 +624,26 @@ interleaved rotating reps × 1,000 obs/case, recorded in `docs/measurements/C1.1
 +0.0432 ms (p99 0.5338 -> 0.5124 ms), `doc_label_bridge_add` p50 +0.1946 ms (p99 0.0561 ->
 0.3488 ms), `doc_label_bridge_delete` p50 +0.1947 ms (p99 0.2343 -> 0.5454 ms). Orion reference
 re-run requested at HC2. Rule-1 scan clean.
+
+2026-11-30 C1.3 done — implemented `Circuit::update` in `crates/omnia-circuit/src/update.rs`
+using CD18's same-lineage next-revision transition and CD5's invalidation and backdating rules:
+same-revision validated no-ops (`dirty: None`) leave `Circuit` unchanged (`UpdateOutcome::NoOp`);
+skipped revisions, lineage mismatches, stale `Change` records, and rollback-desynced `NetId`s
+fall back to `Circuit::build` (`UpdateOutcome::Rebuilt`); same-lineage next revisions apply
+`Change::removed`, `net_delta` (`retired`, `renumbered`, `created`, `moved`, `mapping`, `labels`),
+`Change::added`, and surviving-item edits (`edited_parts`, `modified`, `modified_labels`,
+`modified_wires`), recomputing only touched nets via shared `compute_net_derived` / `PinKeyCols` /
+`cmp_cd18_net_repr` helpers, backdating `net_changed_at` on unchanged nets, and maintaining CD18
+net ordering, `key_to_net`, `name_to_nets`, and `Circuit::bindings` ground evidence. Minimal
+changes outside `update.rs` (explicitly declared): `crates/omnia-circuit/src/lib.rs`
+(`pub mod update;`), `crates/omnia-circuit/src/intern.rs` (`LookupMap::get_mut`, backward-shift
+`LookupMap::remove`, `StrId::PLACEHOLDER`, and `LookupMap::remove` test), and
+`crates/omnia-circuit/src/graph.rs` (`pub(crate)` column visibility, `FreeRanges` CSR/pin free
+lists, `UpdateScratch`, live ordered row tracking `part_rows_ordered`/`net_rows_ordered`,
+`label_id_to_net`, `part_bodies`, and shared net-derivation helpers). Tests in `update.rs` verify
+CINV2 and CINV14 over the T5.1 random command generator (undo, redo, `SetParam`, `UpdatePartDef`,
+`SetText`, duplicate designators, `Transform`, `DragSegment`, `Paste`, `Delete`, `Batch`), CINV14
+insertion-order independence after incremental updates, `CTC-bind-01` advancing without
+rebuilding, `CTC-key-04`, `CTC-key-05`, CD5 backdating, same-revision no-op, skipped-revision
+rebuild, lineage-mismatch rebuild, and CINV5 stale-read refusal. Nothing measured; rule-1 scan
+clean.
