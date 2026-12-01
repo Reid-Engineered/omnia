@@ -8,6 +8,7 @@ pub mod bindings;
 pub mod graph;
 pub mod intern;
 pub mod keys;
+pub mod update;
 
 pub use bindings::{Bindings, BoundNet, Stale};
 pub use graph::{
