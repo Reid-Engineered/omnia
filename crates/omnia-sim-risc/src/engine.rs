@@ -69,16 +69,12 @@ impl RiscEngine {
         probes: Vec<ProbeSpec>,
         rings: Vec<SampleRingProducer>,
     ) -> Result<Box<dyn SimRunHandle>, SimError> {
-        if probes.len() > MAX_PROBES {
-            return Err(SimError::InvalidRequest("probe count exceeds MAX_PROBES"));
-        }
-        if !rings.is_empty() && rings.len() != probes.len() {
+        let resolved_probes = resolve_probes(&ir, &probes, source_map.as_deref())?;
+        if !rings.is_empty() && rings.len() != resolved_probes.len() {
             return Err(SimError::InvalidRequest(
                 "ring count must be empty or match probe count",
             ));
         }
-
-        let resolved_probes = resolve_probes(&ir, &probes, source_map.as_deref())?;
 
         let deck = if let Some(sm) = source_map.as_deref() {
             let lowered_analysis = ir
@@ -358,6 +354,16 @@ fn resolve_probes(
     probes: &[ProbeSpec],
     source_map: Option<&SourceMap>,
 ) -> Result<Vec<ResolvedProbe>, SimError> {
+    if probes.is_empty() {
+        if ir.probes().len() > MAX_PROBES {
+            return Err(SimError::InvalidRequest("probe count exceeds MAX_PROBES"));
+        }
+        return Ok(ir.probes().to_vec());
+    }
+    if probes.len() > MAX_PROBES {
+        return Err(SimError::InvalidRequest("probe count exceeds MAX_PROBES"));
+    }
+
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut resolved = Vec::with_capacity(probes.len());
     for probe in probes {
@@ -375,7 +381,7 @@ fn resolve_probes(
         {
             if !probe_matches_resolved(&probe.target, &found.target, source_map) {
                 return Err(SimError::InvalidRequest(
-                    "probe target does not match lowered CircuitIr probe",
+                    "probe target cannot be verified against lowered CircuitIr probe",
                 ));
             }
             resolved.push(ResolvedProbe {
@@ -449,7 +455,7 @@ fn probe_matches_resolved(
 ) -> bool {
     match (spec, resolved) {
         (ProbeTarget::NetVoltage { net }, ResolvedProbeTarget::NodeVoltage(node)) => {
-            net != "0" || node.is_ground()
+            net_token_matches_node(net, *node)
         }
         (
             ProbeTarget::DiffVoltage { pos, neg },
@@ -457,16 +463,23 @@ fn probe_matches_resolved(
                 pos: p_node,
                 neg: n_node,
             },
-        ) => (pos != "0" || p_node.is_ground()) && (neg != "0" || n_node.is_ground()),
+        ) => net_token_matches_node(pos, *p_node) && net_token_matches_node(neg, *n_node),
         (ProbeTarget::NetIdVoltage { net }, ResolvedProbeTarget::NodeVoltage(node)) => {
-            source_map.is_none_or(|sm| sm.node_of_net(*net) == Some(*node))
+            source_map.is_some_and(|sm| sm.node_of_net(*net) == Some(*node))
         }
         (
             ProbeTarget::BranchCurrent { part },
             ResolvedProbeTarget::BranchCurrent { device, .. },
-        ) => source_map.is_none_or(|sm| sm.devices_of_part(*part).contains(device)),
+        ) => source_map.is_some_and(|sm| sm.devices_of_part(*part).contains(device)),
         _ => false,
     }
+}
+
+fn net_token_matches_node(net: &str, node: NodeId) -> bool {
+    if net == "0" {
+        return node.is_ground();
+    }
+    !node.is_ground() && net == node.spice_name()
 }
 
 fn bind_signals(
