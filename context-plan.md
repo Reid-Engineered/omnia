@@ -917,7 +917,7 @@ measurement asks for them (C5.2):
 | Nets | Columns: key, display name, kind, flags, `changed_at`; CSR slice of member pins |
 | Names | Interner (CD7); reverse map name to net row for `net {name}` |
 | Outline cache | Per part: byte range in an arena, dirty bit |
-| Journal | Ring of sorted fact vectors (CK8) plus checkpoints |
+| Journal | Standalone `Journal` alongside `Circuit`: preallocated ring of sorted signed fact vectors (CK8: 1,024 revisions, 262,144 facts, plus oversized single-entry buffer) and checkpoints (`journal.rs`); views take `(&Circuit, &Journal)` in C1.5 (including cursor paging for oversized entries under CK8/CTC-since-06) unless a task owning `graph.rs`/`update.rs` folds it into `Circuit` |
 
 ### 11.3 Snapshots
 
@@ -937,24 +937,54 @@ budgeted (C2.3).
 
 ```rust
 // ---- omnia-circuit ----
-pub struct Circuit { /* rows, CSR, interner, journal, caches */ }
+pub struct Circuit { /* rows, CSR, interner, caches */ }
 
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
-    pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change); // CB1
+    pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome; // CB1
     pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
     pub fn resolve(&self, handle: &str, allowed: Kinds) -> Resolution<'_>;        // CB3, CK13
                                          // Resolution::{One(Entity), Many(&[Entity]), None(near)}
     pub fn render(&self, req: &ViewRequest, budget: usize, format: Format,
-                  out: &mut Vec<u8>) -> Rendered;                                 // CB4, CB5
-    pub fn since(&self, revision: u64) -> Since<'_>;                              // CD6
+                  out: &mut Vec<u8>) -> Rendered;                                 // CB4, CB5, C1.5 (takes &Journal or folded in graph/update)
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
                                          // the state this circuit was built or updated from
 }
+
+// Standalone revision journal beside Circuit (C1.4). C1.5 takes `(&Circuit, &Journal)` for
+// view rendering and owns cursor paging over `since` (including oversized CK8 / CTC-since-06
+// entries), or a downstream owner of `graph.rs`/`update.rs` may fold it into `Circuit`.
+pub struct Journal { /* CK8 bounded ring, oversized single-entry buffer, checkpoints, KeyChurn */ }
+impl Journal {
+    pub fn open(circuit: &Circuit, doc: &Doc) -> Self;
+    pub fn with_limits(circuit: &Circuit, doc: &Doc, max_revisions: usize, max_facts: usize) -> Self;
+    pub fn reset(&mut self, circuit: &Circuit, doc: &Doc);
+    pub fn update(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome;
+    pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change);
+    pub fn since(&self, revision: u64) -> Since;                                  // CD6
+    pub fn since_checked(&self, doc: &Doc, revision: u64) -> Result<Since, Stale>; // CINV5
+    pub fn since_with<'s>(&self, revision: u64, scratch: &'s mut SinceScratch) -> SinceView<'s>;
+    pub fn interval(&self, r0: u64, r1: u64) -> Since;                            // CD6, CINV4
+    pub fn interval_with<'s>(&self, r0: u64, r1: u64, scratch: &'s mut SinceScratch) -> SinceView<'s>;
+    pub fn consolidate_facts(&self, r0: u64, r1: u64) -> Option<Vec<SignedFact>>; // CD6
+    pub fn snapshot_facts(circuit: &Circuit, doc: &Doc) -> Vec<Fact>;
+    pub fn churn(&self) -> KeyChurn;                                              // CQ1
+}
+pub enum Since {
+    Delta { from: u64, to: u64, facts: Vec<SignedFact>, events: Vec<JournalEvent> },
+    Truncated { requested: u64, base: u64, current: u64 },
+    UnknownRevision { requested: u64, current: u64 },
+}
+pub enum SinceView<'a> {
+    Delta { from: u64, to: u64, facts: &'a [SignedFact], events: &'a [JournalEvent] },
+    Truncated { requested: u64, base: u64, current: u64 },
+    UnknownRevision { requested: u64, current: u64 },
+}
+pub struct SinceScratch { /* reuses retained Vec storage; maps/heap await C1.7 CINV6 pass */ }
 
 // Read-only interface for simulation lowering (XD4). Borrowed, so a read allocates nothing.
 pub struct Bindings<'a> { /* lineage, revision, nets, pins, ground evidence */ }
