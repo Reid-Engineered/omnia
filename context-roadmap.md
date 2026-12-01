@@ -206,7 +206,7 @@ journal and the views, so that sim S1.2 can start.
   changes advance bindings without rebuilding. Check that a same-revision no-op leaves the
   circuit unchanged, a skipped revision triggers a rebuild, and stale reads fail (CINV5).
 
-### C1.4 Journal and `since` · todo
+### C1.4 Journal and `since` · done
 - Lane: circuit · Depends: C1.3 · Read: CD6, CK8, CINV4
 - Owns: `crates/omnia-circuit/src/journal.rs`
 - Do: signed facts per revision, the ring, checkpoints, consolidation, truncation; key-churn
@@ -219,7 +219,7 @@ journal and the views, so that sim S1.2 can start.
 - Lane: circuit · Depends: C1.4 · Read: section 9; CD8, CD17, CK7, CK9, CK10, CK13 to CK15,
   CINV3, CINV7, CINV9, CINV13
 - Owns: `crates/omnia-circuit/src/view/`, `src/render.rs`
-- Do: `outline`, `net`, `focus`, `since`, `path`, `check` and the summary, in `lines/1` and
+- Do: `outline`, `net`, `focus`, `since` (reading `(&Circuit, &Journal)` unless `Journal` is folded into `Circuit` by a task owning `graph.rs`/`update.rs`, including cursor paging for oversized entries under CK8/CTC-since-06), `path`, `check` and the summary, in `lines/1` and
   JSON, with budgets, cursors, continuation, elisions, hub capping, handle resolution and the
   outline cache.
 - Done when: CINV3, CINV7, CINV9 and CINV13 hold under property tests; CTC-key-03,
@@ -654,3 +654,30 @@ incremental updates, `CTC-bind-01` advancing without rebuilding, `CTC-key-04`, `
 backdating, same-revision no-op, skipped-revision rebuild, lineage-mismatch rebuild (including
 equal-revision cross-fork incremental and no-op `Change`s), refused `Batch` followed by no-op and
 edit, and CINV5 stale-read refusal. Nothing measured; rule-1 scan clean.
+
+2026-11-30 C1.4 done — implemented standalone `Journal` alongside `Circuit` (`open`,
+`with_limits`, `reset`, `update`, `record`, `since`, `since_checked`, `since_with`, `interval`,
+`interval_with`, `consolidate_facts`, `snapshot_facts`, `churn`, owned `Since`, `SinceView`,
+`SinceScratch`), signed facts (`SignedFact`, `Fact`), bounded preallocated ring storage (CK8:
+1,024 revision slots, 262,144 fact slots, and dedicated oversized single-entry buffer),
+checkpoint reconstruction for historical endpoints, k-way merge consolidation, truncation
+(`Since::Truncated`), and CQ1 key-churn counters (`KeyChurn`: `revisions_recorded`,
+`total_facts_recorded`, `unlabelled_net_rekeys`, `unlabelled_pin_fact_churn`,
+`labelled_net_rekeys`, `wire_net_rekeys`, `evicted_entries`, `oversized_entries`) in
+`crates/omnia-circuit/src/journal.rs` (plus `pub mod journal;` re-exports in
+`crates/omnia-circuit/src/lib.rs` per AGENTS.md). Updated `context-plan.md` §11.2 and §12 to
+document the standalone `Journal` API and noted the `C1.5` handoff: `C1.5` reads `(&Circuit,
+&Journal)` and owns cursor paging over `since` including oversized `CK8` / `CTC-since-06`
+entries (or a downstream owner of `graph.rs`/`update.rs` may fold `Journal` into `Circuit`).
+`SinceScratch` reuses retained `Vec` storage; `BinaryHeap`, `BTreeMap`/`BTreeSet`
+reconstruction maps, and `classify_events` working buffers still allocate and remain logged for
+`C1.7`'s `CINV6` allocation proof pass. `Journal::open`, `Journal::update`, and
+`Journal::record` track base-revision boundaries cleanly across open, skipped-revision and
+lineage-mismatch rebuilds, and ring evictions, relying on the CQ1 default (derived CK1 anchor
+keys with key-churn counters, no persisted net keys). `omnia-circuit` tests (`36` unit + `8`
+bindings + `10` graph + `3` invariants + `4` doctests, covering both CINV4 property-test oracles
+with and without evictions against an independent snapshot classifier, CINV5 stale-read checks,
+CQ1 counters, `CTC-key-01`, `CTC-key-02`, `CTC-key-06`, `CTC-key-07`, and `CTC-since-01`..`06`),
+`cargo fmt --all --check`, `cargo clippy -p omnia-circuit --all-targets -- -D warnings`, `cargo
+deny check`, `python -m unittest discover -s .github/wiki`, and `git diff --check` pass on Windows
+(certifies no budgets; full `--workspace` and `omnia-bench` checks left to CI); rule-1 scan clean.
