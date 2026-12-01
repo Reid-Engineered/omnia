@@ -3537,6 +3537,7 @@ dependencies = [
  "omnia-parts",
  "omnia-symbols",
  "omnia-theme",
+ "proptest",
  "ron",
  "serde",
 ]
