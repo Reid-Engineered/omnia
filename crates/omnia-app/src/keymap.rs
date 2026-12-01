@@ -1,21 +1,84 @@
 //! Default keymap bindings, shortcut formatting, and UINV4 conflict validation (UD2, UD3, UINV4).
+//!
+//! Besides every [`ACTIONS`] binding, [`default_bindings`] adds the shell's internal keys, which
+//! are not user commands and so are not in [`ACTIONS`] (UD3): `F10` ([`FocusMenuBar`]),
+//! `Alt+letter` ([`OpenMenu`], UD2) and the navigation keys ([`NavUp`] to [`NavPrev`]), each
+//! bound once in `Shell` so they resolve on every context stack. The `Shell` root's
+//! [`crate::key_target::KeyTargetRouter`] routes the `Nav*` actions (UQ14).
 
-use crate::actions::{ACTIONS, FocusMenuBar, KeyContext};
+use crate::actions::{ACTIONS, FocusMenuBar, KeyContext, TopMenu};
 use gpui::{KeyBinding, Keystroke, OperatingSystem, is_no_action, is_unbind};
 use std::fmt::Write as _;
+
+gpui::actions!(
+    omnia,
+    [
+        /// Up arrow: previous item of the key target (UD3, UQ14).
+        NavUp,
+        /// Down arrow: next item of the key target.
+        NavDown,
+        /// Left arrow: previous menu, or close a submenu.
+        NavLeft,
+        /// Right arrow: next menu, or open a submenu.
+        NavRight,
+        /// Enter: activate the key target's item.
+        NavConfirm,
+        /// Esc: close the topmost overlay, or `SheetCanvas::cancel` with the sheet the target.
+        NavCancel,
+        /// Tab: next item of an overlay, or the next focus stop (UINV12).
+        NavNext,
+        /// Shift+Tab: previous item of an overlay, or the previous focus stop (UINV12).
+        NavPrev,
+    ]
+);
+
+/// `Alt+letter` opens a top-level menu by keyboard without moving GPUI focus (UD2, UQ14).
+#[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = omnia, no_json)]
+pub struct OpenMenu {
+    pub menu: TopMenu,
+}
+
+/// The navigation keys bound once in `Shell` (UD3), in GPUI keystroke syntax.
+pub const NAV_KEYS: [&str; 8] = [
+    "up",
+    "down",
+    "left",
+    "right",
+    "enter",
+    "escape",
+    "tab",
+    "shift-tab",
+];
+
+/// The `Alt+letter` binding of each top-level menu: its label's first letter, unique across
+/// the nine menus (UK2 labels). The menu bar underlines that letter.
+pub const fn menu_access_keys(menu: TopMenu) -> &'static str {
+    match menu {
+        TopMenu::File => "alt-f",
+        TopMenu::Edit => "alt-e",
+        TopMenu::View => "alt-v",
+        TopMenu::Place => "alt-p",
+        TopMenu::Simulate => "alt-s",
+        TopMenu::Tools => "alt-t",
+        TopMenu::Reports => "alt-r",
+        TopMenu::Window => "alt-w",
+        TopMenu::Help => "alt-h",
+    }
+}
 
 /// Every valid context stack allowed by the shell hierarchy (UD3).
 ///
 /// Outermost is `Shell`, followed by `FirstBoot`, `Home`, or `Workspace`, then at most one leaf
-/// (`Sheet`, `Panel`, `Instrument`, `Menu`, `Dialog`), with `TextField` optionally nested inside
-/// `Dialog`, `Home`, `Panel`, or `Instrument`.
+/// (`Sheet`, `Panel`, `Dialog`), with `TextField` optionally nested inside `Dialog`, `Home`, or
+/// `Panel`. Menus, popovers and instrument frames are key targets, not focused contexts (UQ14),
+/// so they add no stack.
 const VALID_CONTEXT_STACKS: &[&[KeyContext]] = &[
     &[KeyContext::Shell],
     &[KeyContext::Shell, KeyContext::FirstBoot],
     &[KeyContext::Shell, KeyContext::FirstBoot, KeyContext::Dialog],
     &[KeyContext::Shell, KeyContext::Home],
     &[KeyContext::Shell, KeyContext::Home, KeyContext::TextField],
-    &[KeyContext::Shell, KeyContext::Home, KeyContext::Menu],
     &[KeyContext::Shell, KeyContext::Home, KeyContext::Dialog],
     &[
         KeyContext::Shell,
@@ -25,7 +88,6 @@ const VALID_CONTEXT_STACKS: &[&[KeyContext]] = &[
     ],
     &[KeyContext::Shell, KeyContext::Dialog],
     &[KeyContext::Shell, KeyContext::Dialog, KeyContext::TextField],
-    &[KeyContext::Shell, KeyContext::Menu],
     &[KeyContext::Shell, KeyContext::Workspace],
     &[KeyContext::Shell, KeyContext::Workspace, KeyContext::Sheet],
     &[KeyContext::Shell, KeyContext::Workspace, KeyContext::Panel],
@@ -35,18 +97,6 @@ const VALID_CONTEXT_STACKS: &[&[KeyContext]] = &[
         KeyContext::Panel,
         KeyContext::TextField,
     ],
-    &[
-        KeyContext::Shell,
-        KeyContext::Workspace,
-        KeyContext::Instrument,
-    ],
-    &[
-        KeyContext::Shell,
-        KeyContext::Workspace,
-        KeyContext::Instrument,
-        KeyContext::TextField,
-    ],
-    &[KeyContext::Shell, KeyContext::Workspace, KeyContext::Menu],
     &[KeyContext::Shell, KeyContext::Workspace, KeyContext::Dialog],
     &[
         KeyContext::Shell,
@@ -56,14 +106,10 @@ const VALID_CONTEXT_STACKS: &[&[KeyContext]] = &[
     ],
 ];
 
-const UNMODIFIED_ALLOWED_CONTEXTS: &[KeyContext] = &[
-    KeyContext::Sheet,
-    KeyContext::Menu,
-    KeyContext::Dialog,
-    KeyContext::TextField,
-];
+const UNMODIFIED_ALLOWED_CONTEXTS: &[KeyContext] =
+    &[KeyContext::Sheet, KeyContext::Dialog, KeyContext::TextField];
 
-/// Builds all default GPUI key bindings from [`ACTIONS`] and shell navigation keys.
+/// Builds all default GPUI key bindings from [`ACTIONS`] and the shell's internal keys.
 ///
 /// Canvas tool bindings from `omnia_canvas::keymap` will be appended here when T5.2/U5.1 land.
 pub fn default_bindings() -> Vec<KeyBinding> {
@@ -73,11 +119,24 @@ pub fn default_bindings() -> Vec<KeyBinding> {
             bindings.push(spec.key_binding(binding.keys, binding.context));
         }
     }
-    bindings.push(KeyBinding::new(
-        "f10",
-        FocusMenuBar,
-        Some(KeyContext::Shell.as_str()),
-    ));
+    let shell = Some(KeyContext::Shell.as_str());
+    bindings.push(KeyBinding::new("f10", FocusMenuBar, shell));
+    for menu in TopMenu::ALL {
+        bindings.push(KeyBinding::new(
+            menu_access_keys(menu),
+            OpenMenu { menu },
+            shell,
+        ));
+    }
+    let [up, down, left, right, enter, escape, tab, shift_tab] = NAV_KEYS;
+    bindings.push(KeyBinding::new(up, NavUp, shell));
+    bindings.push(KeyBinding::new(down, NavDown, shell));
+    bindings.push(KeyBinding::new(left, NavLeft, shell));
+    bindings.push(KeyBinding::new(right, NavRight, shell));
+    bindings.push(KeyBinding::new(enter, NavConfirm, shell));
+    bindings.push(KeyBinding::new(escape, NavCancel, shell));
+    bindings.push(KeyBinding::new(tab, NavNext, shell));
+    bindings.push(KeyBinding::new(shift_tab, NavPrev, shell));
     bindings
 }
 
@@ -87,7 +146,7 @@ pub fn default_bindings() -> Vec<KeyBinding> {
 /// 1. No two active bindings share a keystroke (or chord prefix) in key contexts that can be
 ///    active together in [`VALID_CONTEXT_STACKS`].
 /// 2. A letter, digit, or Space without a command modifier (`ctrl`, `alt`, `cmd`, `fn`) is bound
-///    only in `Sheet`, `Menu`, `Dialog`, and `TextField`.
+///    only in `Sheet`, `Dialog`, and `TextField`.
 pub fn conflicts(bindings: &[KeyBinding]) -> Vec<(String, String, String)> {
     let parsed_stacks: Vec<Vec<gpui::KeyContext>> = VALID_CONTEXT_STACKS
         .iter()
@@ -136,7 +195,7 @@ pub fn conflicts(bindings: &[KeyBinding]) -> Vec<(String, String, String)> {
                 found.push((
                     format_keybinding(binding, OperatingSystem::Windows),
                     describe_binding(binding),
-                    "unmodified letter, digit, or Space is only allowed in Sheet, Menu, Dialog, or TextField".to_owned(),
+                    "unmodified letter, digit, or Space is only allowed in Sheet, Dialog, or TextField".to_owned(),
                 ));
             }
         }
@@ -430,13 +489,15 @@ mod tests {
 
     #[test]
     fn uinv4_mutually_exclusive_leaf_contexts_do_not_conflict() {
+        // `Menu` is no longer a focused context (UQ14); `Panel` is the third exclusive leaf.
         let bindings = vec![
             KeyBinding::new("escape", Rotate, Some(KeyContext::Sheet.as_str())),
-            KeyBinding::new("escape", Quit, Some(KeyContext::Menu.as_str())),
+            KeyBinding::new("escape", Quit, Some(KeyContext::Panel.as_str())),
             KeyBinding::new("escape", About, Some(KeyContext::Dialog.as_str())),
             KeyBinding::new("a", Rotate, Some(KeyContext::Sheet.as_str())),
-            KeyBinding::new("a", Quit, Some(KeyContext::Menu.as_str())),
             KeyBinding::new("a", About, Some(KeyContext::TextField.as_str())),
+            KeyBinding::new("b", Rotate, Some(KeyContext::Sheet.as_str())),
+            KeyBinding::new("b", Quit, Some(KeyContext::Dialog.as_str())),
             KeyBinding::new("space", Rotate, Some(KeyContext::Sheet.as_str())),
             KeyBinding::new("space", About, Some(KeyContext::Dialog.as_str())),
         ];
@@ -445,6 +506,84 @@ mod tests {
             found.is_empty(),
             "mutually exclusive contexts should not conflict: {found:#?}"
         );
+    }
+
+    #[test]
+    fn uinv4_nav_keys_are_bound_once_in_shell_and_resolve_without_workspace() {
+        // UD3: the navigation keys map to `Nav*` once, in `Shell`, beside `FocusMenuBar`.
+        let bindings = default_bindings();
+        let expected: [(&str, &str); 8] = [
+            ("up", "omnia::NavUp"),
+            ("down", "omnia::NavDown"),
+            ("left", "omnia::NavLeft"),
+            ("right", "omnia::NavRight"),
+            ("enter", "omnia::NavConfirm"),
+            ("escape", "omnia::NavCancel"),
+            ("tab", "omnia::NavNext"),
+            ("shift-tab", "omnia::NavPrev"),
+        ];
+        for (keys, action) in expected {
+            let keystroke = Keystroke::parse(keys).unwrap();
+            let bound: Vec<&KeyBinding> = bindings
+                .iter()
+                .filter(|binding| {
+                    binding.keystrokes().len() == 1
+                        && binding.keystrokes()[0].inner().key == keystroke.key
+                        && binding.keystrokes()[0].inner().modifiers == keystroke.modifiers
+                })
+                .collect();
+            assert_eq!(bound.len(), 1, "{keys} is bound exactly once: {bound:?}");
+            assert_eq!(bound[0].action().name(), action);
+            assert_eq!(
+                bound[0].predicate().map(|p| p.to_string()).as_deref(),
+                Some("Shell"),
+                "{keys} lives in Shell"
+            );
+        }
+        // Nav* are internal actions: never in the registry (UINV3 does not apply).
+        for spec in ACTIONS {
+            assert!(!spec.bindings.iter().any(|b| NAV_KEYS.contains(&b.keys)));
+        }
+    }
+
+    #[test]
+    fn uinv4_planted_nav_key_conflicts_fail() {
+        // A deeper context binding a navigation key would shadow the router (UD3).
+        for (keys, ctx) in [
+            ("escape", KeyContext::Sheet),
+            ("enter", KeyContext::Workspace),
+            ("tab", KeyContext::Dialog),
+            ("down", KeyContext::Home),
+        ] {
+            let mut bindings = default_bindings();
+            bindings.push(KeyBinding::new(keys, Rotate, Some(ctx.as_str())));
+            let found = conflicts(&bindings);
+            assert!(
+                found
+                    .iter()
+                    .any(|(_, a, b)| a.contains("Nav") || b.contains("Nav")),
+                "expected a Nav* conflict for {keys:?} in {ctx:?}, got {found:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn menu_access_keys_are_unique_first_letters() {
+        // UD2: Alt+underlined letter; no bare-Alt binding exists.
+        let mut seen = std::collections::HashSet::new();
+        for menu in TopMenu::ALL {
+            let keys = menu_access_keys(menu);
+            let letter = menu.label().chars().next().unwrap().to_ascii_lowercase();
+            assert_eq!(keys, format!("alt-{letter}"));
+            assert!(seen.insert(keys), "{keys} used twice");
+        }
+        for binding in default_bindings() {
+            let stroke = binding.keystrokes()[0].inner();
+            assert!(
+                !(stroke.key == "alt" && !stroke.modifiers.modified()),
+                "bare Alt must not be bound (WK3)"
+            );
+        }
     }
 
     #[test]
