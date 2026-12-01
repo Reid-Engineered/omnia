@@ -27,8 +27,9 @@ const READOUT_RIGHT_INSET: f32 = 14.0;
 /// Slots are separated by five spaces (UK6, kept from T1.5's `format_status`).
 const SLOT_GAP: &str = "     ";
 
-/// Simulation time while idle (UD18, UD19: this build's `SimState` is `Unavailable`).
-pub const SIM_TIME_IDLE: &str = "Tran: -";
+/// Simulation time while idle (UD18, UD19: em dash; this build's `SimState` is
+/// `Unavailable`).
+pub const SIM_TIME_IDLE: &str = "Tran: —";
 /// Counts until U2.2 supplies `Doc` counts (UD18 section 14, U1.8's task line).
 pub const COUNTS_PLACEHOLDER: &str = "— parts · — nets";
 /// The bottom-row width reserved for the readouts view: the longest readout text
@@ -441,7 +442,7 @@ mod tests {
         });
         assert_eq!(
             text.as_str(),
-            "Tran: -     —     grid 2.54     zoom 100%     — parts · — nets"
+            "Tran: —     —     grid 2.54     zoom 100%     — parts · — nets"
         );
         let text = format_readouts(&CanvasStatus {
             cursor: Some(Pt {
@@ -453,7 +454,7 @@ mod tests {
         });
         assert_eq!(
             text.as_str(),
-            "Tran: -     12.70, -5.08 mm     grid 0.079375     zoom 119%     — parts · — nets"
+            "Tran: —     12.70, -5.08 mm     grid 0.079375     zoom 119%     — parts · — nets"
         );
     }
 
@@ -543,8 +544,8 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(
-            visit_count() > visits_before,
-            "the warm draw entered the readout's render/layout/prepaint/paint"
+            visit_count() >= visits_before + 4,
+            "the warm draw entered the readout's render/layout/prepaint/paint (one visit each)"
         );
         assert_eq!(
             phase_stats::get(),

@@ -15,13 +15,16 @@ use std::time::Duration;
 /// Mockup status bar height (`build-omnia.mjs`, "Status bar").
 pub const STATUS_BAR_HEIGHT: f32 = 40.0;
 
-/// UK6 slot positions, from the bar's left edge.
+/// UK6 slots at the mockup's 1440 px: message at x = 14, hint at x = 220, ERC ending at
+/// the readouts. The slots are a flex row (message 192 wide from 14, hint flexible), so at
+/// the minimum window width the hint shrinks and the ERC indicator stays inside the bar
+/// instead of falling off its right edge.
 const MESSAGE_X: f32 = 14.0;
-const HINT_X: f32 = 220.0;
-const ERC_X: f32 = 760.0;
+const MESSAGE_WIDTH: f32 = 192.0;
+const HINT_GAP: f32 = 14.0;
 
-/// The idle left-hand message (UD18).
-pub const DEFAULT_MESSAGE: &str = "Ready — F1 for help";
+/// The idle left-hand message (UD18: middle dot, as in the mockup).
+pub const DEFAULT_MESSAGE: &str = "Ready · F1 for help";
 /// The ERC indicator until ERC exists (UD18).
 pub const ERC_NOT_RUN: &str = "ERC not run";
 /// A status message lives until the next input or 5 s (UK12).
@@ -113,9 +116,10 @@ impl Render for StatusBar {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         div()
-            .relative()
             .w_full()
             .h(px(STATUS_BAR_HEIGHT))
+            .flex()
+            .items_center()
             .bg(theme::color(self.theme.bg_panel))
             .border_t_1()
             .border_color(theme::color(self.theme.rule))
@@ -124,30 +128,29 @@ impl Render for StatusBar {
             .text_color(theme::color(self.theme.text_secondary))
             .child(
                 div()
-                    .absolute()
-                    .left(px(MESSAGE_X))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
+                    .id("status-message")
+                    .debug_selector(|| "status-message".to_owned())
+                    .flex_none()
+                    .w(px(MESSAGE_WIDTH))
+                    .ml(px(MESSAGE_X))
+                    .overflow_hidden()
                     .child(self.message.clone()),
             )
             .child(
                 div()
-                    .absolute()
-                    .left(px(HINT_X))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
+                    .id("status-hint")
+                    .debug_selector(|| "status-hint".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(HINT_GAP))
+                    .overflow_hidden()
                     .child(self.hint.clone()),
             )
             .child(
                 div()
-                    .absolute()
-                    .left(px(ERC_X))
-                    .top_0()
-                    .h_full()
+                    .id("status-erc")
+                    .debug_selector(|| "status-erc".to_owned())
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -198,15 +201,26 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
 
-        // Next input ends a fresh message at once, and its timer must not clear a later one.
+        // Next input ends a fresh message at once.
         cx.update(|_, cx| {
             bar.update(cx, |bar, cx| {
                 bar.show_message("Move refused", cx);
                 bar.clear_message(cx);
-                bar.show_message("Saved again", cx);
             })
         });
-        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
+
+        // A stale timer must not clear a newer message: show one, let 3 s pass, show
+        // another, then cross the first message's 5 s deadline. An unconditional-clear
+        // timer would wipe the second message here and fail this check.
+        cx.update(|_, cx| bar.update(cx, |bar, cx| bar.show_message("First", cx)));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|_, cx| bar.update(cx, |bar, cx| bar.show_message("Second", cx)));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(bar.read(cx).message(), "Second"));
+        cx.executor().advance_clock(Duration::from_millis(2_001));
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(bar.read(cx).message(), DEFAULT_MESSAGE));
     }
