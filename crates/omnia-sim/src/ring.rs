@@ -137,6 +137,13 @@ mod tests {
             assert_eq!(rx.pop(), Some(sample(i)));
         }
         assert_eq!(rx.pop(), None);
+        for i in 0..SAMPLE_RING_CAPACITY {
+            assert!(tx.push(sample(i)));
+        }
+        for i in 0..SAMPLE_RING_CAPACITY {
+            assert_eq!(rx.pop(), Some(sample(i)));
+        }
+        assert_eq!(rx.pop(), None);
         assert_eq!(ALLOCATIONS.with(|count| count.replace(None)), Some(0));
     }
 

@@ -25,8 +25,8 @@ pub enum TraceKind {
 
 #[derive(Debug)]
 pub enum Trace {
-    Real(TraceKind, Box<[Sample]>),
-    Ac(Box<[AcSample]>),
+    Real(TraceKind, Vec<Sample>),
+    Ac(Vec<AcSample>),
 }
 
 #[derive(Debug)]
@@ -90,11 +90,60 @@ impl SimResult {
         self.store(name, samples, Trace::Ac)
     }
 
+    /// Appends a point to a real trace. Use an empty slice with `store_real` to start one.
+    pub fn append_real(&mut self, name: &str, sample: Sample) -> Result<(), SimError> {
+        self.append(name, sample, |trace| match trace {
+            Trace::Real(_, samples) => Some(samples),
+            Trace::Ac(_) => None,
+        })
+    }
+
+    /// Appends a point to an AC trace. Use an empty slice with `store_ac` to start one.
+    pub fn append_ac(&mut self, name: &str, sample: AcSample) -> Result<(), SimError> {
+        self.append(name, sample, |trace| match trace {
+            Trace::Ac(samples) => Some(samples),
+            Trace::Real(..) => None,
+        })
+    }
+
+    fn append<T>(
+        &mut self,
+        name: &str,
+        sample: T,
+        select: impl FnOnce(&mut Trace) -> Option<&mut Vec<T>>,
+    ) -> Result<(), SimError> {
+        let entry = self
+            .traces
+            .iter_mut()
+            .find(|entry| &*entry.name == name)
+            .ok_or_else(|| SimError::MissingSignal {
+                name: name.to_owned(),
+            })?;
+        let samples = select(&mut entry.trace).ok_or(SimError::InvalidRequest(
+            "Sample type does not match the trace",
+        ))?;
+        let capacity = samples.capacity();
+        if samples.len() == capacity {
+            let sample_bytes = size_of::<T>();
+            let max_capacity = MAX_TRACE_POINTS
+                .min(MAX_TRACE_BYTES / sample_bytes)
+                .min(capacity + (MAX_RESULT_BYTES - self.stored_bytes) / sample_bytes);
+            if capacity == max_capacity {
+                return Err(SimError::ResultCapReached);
+            }
+            let target = (2 * capacity).max(1).min(max_capacity);
+            samples.reserve_exact(target - capacity);
+            self.stored_bytes += (samples.capacity() - capacity) * sample_bytes;
+        }
+        samples.push(sample);
+        Ok(())
+    }
+
     fn store<T: Copy>(
         &mut self,
         name: &str,
         samples: &[T],
-        trace: impl FnOnce(Box<[T]>) -> Trace,
+        trace: impl FnOnce(Vec<T>) -> Trace,
     ) -> Result<(), SimError> {
         if self.traces.iter().any(|entry| &*entry.name == name) {
             return Err(SimError::InvalidRequest("Duplicate result signal name"));
@@ -135,6 +184,25 @@ mod tests {
         let mut result = SimResult::new(&ir);
         assert_eq!((result.lineage(), result.revision()), state);
 
+        result
+            .store_real("stream", TraceKind::Transient, &[])
+            .unwrap();
+        for i in 0..17 {
+            result
+                .append_real(
+                    "stream",
+                    Sample {
+                        t: f64::from(i),
+                        y: 0.0,
+                    },
+                )
+                .unwrap();
+        }
+        let Trace::Real(_, samples) = result.trace("stream").unwrap() else {
+            panic!("expected real trace")
+        };
+        assert_eq!(samples.len(), 17);
+        assert_eq!(samples[16].t, 16.0);
         let mut real = vec![Sample::default(); MAX_TRACE_POINTS + 1];
         assert_eq!(
             result.store_real("large", TraceKind::Transient, &real),
@@ -146,6 +214,11 @@ mod tests {
                 .store_real(name, TraceKind::Transient, &real)
                 .unwrap();
         }
+        assert_eq!(
+            result.append_real("a", Sample::default()),
+            Err(SimError::ResultCapReached)
+        );
+        result.store_ac("ac", &[]).unwrap();
         let remaining = MAX_RESULT_BYTES - result.stored_bytes();
         let ac = vec![
             AcSample {
@@ -168,6 +241,19 @@ mod tests {
             Err(SimError::MissingSignal { .. })
         ));
         assert_eq!(result.stored_bytes(), MAX_RESULT_BYTES - remaining);
+        for &point in &ac[..remaining / size_of::<AcSample>()] {
+            result.append_ac("ac", point).unwrap();
+        }
+        let filled = result.stored_bytes();
+        assert_eq!(
+            result.append_ac("ac", ac[0]),
+            Err(SimError::ResultCapReached)
+        );
+        assert_eq!(result.stored_bytes(), filled);
+        assert!(matches!(
+            result.append_ac("stream", ac[0]),
+            Err(SimError::InvalidRequest(_))
+        ));
         assert_eq!((doc.lineage(), doc.revision()), state);
     }
 }
