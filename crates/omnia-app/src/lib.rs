@@ -6,6 +6,7 @@ pub mod key_target;
 pub mod keymap;
 pub mod panels;
 pub mod parts;
+pub mod persist;
 pub mod readout;
 pub mod shell;
 pub mod status_bar;
