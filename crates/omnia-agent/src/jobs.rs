@@ -340,6 +340,7 @@ struct JobRecord {
     error: Option<AgentError>,
     cancel: CancelToken,
     target: Option<DocTarget>,
+    detached: bool,
     job: Option<Box<dyn StepJob>>,
     last_change: Option<Change>,
 }
@@ -433,6 +434,7 @@ impl JobRegistry {
         &mut self,
         target: Option<DocTarget>,
         initial_progress: Option<Progress>,
+        detached: bool,
         job: Option<Box<dyn StepJob>>,
     ) -> Result<(JobId, CancelToken), AgentError> {
         let id = self.alloc_id()?;
@@ -446,6 +448,7 @@ impl JobRegistry {
                 error: None,
                 cancel: cancel.clone(),
                 target,
+                detached,
                 job,
                 last_change: None,
             },
@@ -471,7 +474,7 @@ impl JobRegistry {
         job: Box<dyn StepJob>,
         initial_progress: Option<Progress>,
     ) -> Result<JobId, AgentError> {
-        let (id, _) = self.insert_record(None, initial_progress, Some(job))?;
+        let (id, _) = self.insert_record(None, initial_progress, false, Some(job))?;
         Ok(id)
     }
 
@@ -492,7 +495,7 @@ impl JobRegistry {
         let target = DocTarget::capture(handle, doc);
         let fork = doc.fork();
         let job = Box::new(build(fork));
-        let (id, _) = self.insert_record(Some(target), initial_progress, Some(job))?;
+        let (id, _) = self.insert_record(Some(target), initial_progress, false, Some(job))?;
         Ok(id)
     }
 
@@ -503,17 +506,23 @@ impl JobRegistry {
         target: Option<DocTarget>,
         initial_progress: Option<Progress>,
     ) -> Result<(JobId, CancelToken), AgentError> {
-        self.insert_record(target, initial_progress, None)
+        self.insert_record(target, initial_progress, true, None)
     }
 
     /// Marks a detached job as `running` (if not already terminal) and optionally updates its
-    /// progress.
+    /// progress. Refuses non-detached jobs with `internal`.
     pub fn mark_running(
         &mut self,
         job_id: JobId,
         progress: Option<Progress>,
     ) -> Result<JobState, AgentError> {
         let rec = self.record_mut(job_id)?;
+        if !rec.detached {
+            return Err(AgentError::with_message(
+                ErrorKind::Internal,
+                "job is not detached",
+            ));
+        }
         if !rec.phase.is_terminal() {
             rec.phase = JobPhase::Running;
             if let Some(p) = progress {
@@ -525,6 +534,7 @@ impl JobRegistry {
 
     /// Finalizes a detached job whose background [`run_job_steps`] finished, enforcing the
     /// cancellation check and single atomic revision/lineage-checked commit on `host`.
+    /// Refuses non-detached jobs with `internal`.
     pub fn finish_detached(
         &mut self,
         job_id: JobId,
@@ -534,6 +544,12 @@ impl JobRegistry {
     ) -> Result<JobState, AgentError> {
         let (cancel, target) = {
             let rec = self.record_mut(job_id)?;
+            if !rec.detached {
+                return Err(AgentError::with_message(
+                    ErrorKind::Internal,
+                    "job is not detached",
+                ));
+            }
             if rec.phase.is_terminal() {
                 return Ok(rec.state());
             }
@@ -578,7 +594,7 @@ impl JobRegistry {
         }
         rec.cancel.cancel(reason);
         if rec.phase == JobPhase::Queued
-            && rec.job.is_some()
+            && !rec.detached
             && let Some(effective) = rec.cancel.reason()
         {
             rec.set_cancelled(effective);
@@ -651,7 +667,12 @@ impl JobRegistry {
         match step_result {
             Ok(StepOutcome::Continue) => {
                 let rec = self.record_mut(job_id)?;
-                rec.job = Some(job);
+                if let Some(reason) = cancel.reason() {
+                    drop(job);
+                    rec.set_cancelled(reason);
+                } else {
+                    rec.job = Some(job);
+                }
                 Ok(rec.state())
             }
             Ok(StepOutcome::Finish(outcome)) => {
@@ -1509,6 +1530,141 @@ mod tests {
             Request::from_slice(raw).unwrap_err().code(),
             ErrorCode::UnknownOperation
         );
+    }
+
+    #[test]
+    fn a3_1_detached_methods_reject_non_detached_jobs_without_mutation() {
+        let mut host = HeadlessHost::new();
+        let h = host.insert(seeded_doc()).unwrap();
+        let original = host.doc(h).unwrap().fork();
+        let mut reg = JobRegistry::new();
+
+        let id = reg
+            .enqueue_on_doc(&host, h, None, |f| BatchLabelsJob::new(f, 2))
+            .unwrap();
+        assert_eq!(reg.status(id).unwrap().state, JobPhase::Queued);
+
+        let err = reg
+            .mark_running(id, Some(Progress::new(1, Some(2), "labels")))
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Internal);
+        assert_eq!(reg.status(id).unwrap().state, JobPhase::Queued);
+        assert!(reg.status(id).unwrap().progress.is_none());
+
+        let err = reg
+            .finish_detached(
+                id,
+                ExecutionStop::Finished(JobOutcome::Commit(label_cmd(5, "SHOULD_NOT_APPLY"))),
+                Some(Progress::new(2, Some(2), "labels")),
+                &mut host,
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Internal);
+        assert_eq!(reg.status(id).unwrap().state, JobPhase::Queued);
+        assert!(reg.status(id).unwrap().progress.is_none());
+        assert_eq!(host.doc(h).unwrap(), &original);
+
+        // Because the job is still legitimately `Queued`, `cancel` transitions immediately.
+        assert_eq!(
+            reg.cancel(id, CancelReason::Client).unwrap().state,
+            JobPhase::CancelledByClient
+        );
+
+        // Also refuse once `Running` or terminal (`Succeeded`).
+        let id2 = reg
+            .enqueue_on_doc(&host, h, None, |f| AnalysisJob::new(f, 2))
+            .unwrap();
+        assert_eq!(
+            reg.step_one(id2, &mut host).unwrap().state,
+            JobPhase::Running
+        );
+        assert_eq!(
+            reg.mark_running(id2, None).unwrap_err().code(),
+            ErrorCode::Internal
+        );
+        assert_eq!(
+            reg.finish_detached(
+                id2,
+                ExecutionStop::Failed(AgentError::new(ErrorKind::Cancelled)),
+                None,
+                &mut host,
+            )
+            .unwrap_err()
+            .code(),
+            ErrorCode::Internal
+        );
+        assert_eq!(reg.status(id2).unwrap().state, JobPhase::Running);
+
+        assert_eq!(
+            reg.run_to_completion(id2, &mut host).unwrap().state,
+            JobPhase::Succeeded
+        );
+        assert_eq!(
+            reg.finish_detached(
+                id2,
+                ExecutionStop::Finished(JobOutcome::ReadOnly),
+                None,
+                &mut host
+            )
+            .unwrap_err()
+            .code(),
+            ErrorCode::Internal
+        );
+        assert_eq!(host.doc(h).unwrap(), &original);
+    }
+
+    #[test]
+    fn a3_1_mid_step_cancel_on_continue_transitions_immediately_and_drops_fork() {
+        use std::sync::atomic::AtomicBool;
+
+        struct MidStepCancelJob {
+            fork: Doc,
+            reason: CancelReason,
+            dropped: Arc<AtomicBool>,
+        }
+
+        impl Drop for MidStepCancelJob {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+
+        impl StepJob for MidStepCancelJob {
+            fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError> {
+                self.fork.apply(label_cmd(7, "FORK_ONLY"))?;
+                cx.cancel.cancel(self.reason);
+                cx.report(Progress::new(1, Some(3), "steps"));
+                Ok(StepOutcome::Continue)
+            }
+        }
+
+        for reason in [CancelReason::Client, CancelReason::System] {
+            let mut host = HeadlessHost::new();
+            let h = host.insert(seeded_doc()).unwrap();
+            let original = host.doc(h).unwrap().fork();
+            let mut reg = JobRegistry::new();
+
+            let dropped = Arc::new(AtomicBool::new(false));
+            let dropped_flag = Arc::clone(&dropped);
+            let id = reg
+                .enqueue_on_doc(&host, h, None, move |f| MidStepCancelJob {
+                    fork: f,
+                    reason,
+                    dropped: dropped_flag,
+                })
+                .unwrap();
+
+            let st = reg.step_one(id, &mut host).unwrap();
+            assert_eq!(st.state, reason.phase());
+            assert!(st.error.is_none());
+            assert_eq!(st.progress.as_ref().unwrap().completed, 1);
+            assert!(
+                dropped.load(Ordering::SeqCst),
+                "job and fork must be dropped"
+            );
+            assert_eq!(reg.active_count(), 0);
+            assert_eq!(host.doc(h).unwrap(), &original);
+        }
     }
 
     proptest! {
