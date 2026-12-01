@@ -127,8 +127,10 @@ fn format_grid_into(out: &mut FixedText<192>, step_nm: i32) {
 }
 
 /// The whole right-hand readout text in UD18's order: simulation time, cursor (UQ8: kept
-/// from T1.5, before grid), grid, zoom, counts. Formatted on the stack; allocates nothing.
-pub fn format_readouts(status: &CanvasStatus) -> FixedText<192> {
+/// from T1.5, before grid), grid, zoom, counts. Counts are the active document's
+/// `(parts, nets)` once the workspace supplies them (U2.2), and the placeholder before
+/// that. Formatted on the stack; allocates nothing.
+pub fn format_readouts(status: &CanvasStatus, counts: Option<(usize, usize)>) -> FixedText<192> {
     use core::fmt::Write as _;
     let mut out = FixedText::<192>::new();
     out.push_str(SIM_TIME_IDLE);
@@ -140,7 +142,12 @@ pub fn format_readouts(status: &CanvasStatus) -> FixedText<192> {
     out.push_str(SLOT_GAP);
     let _ = write!(out, "zoom {:.0}%", f64::from(status.zoom) * 100.0);
     out.push_str(SLOT_GAP);
-    out.push_str(COUNTS_PLACEHOLDER);
+    match counts {
+        Some((parts, nets)) => {
+            let _ = write!(out, "{parts} parts · {nets} nets");
+        }
+        None => out.push_str(COUNTS_PLACEHOLDER),
+    }
     out
 }
 
@@ -348,6 +355,9 @@ impl Element for Readout {
 /// nothing else (D7, UINV2). It never reads the canvas while rendering.
 pub struct Readouts {
     status: CanvasStatus,
+    /// The active document's `(parts, nets)`, supplied by the workspace (U2.2); `None`
+    /// renders the placeholder.
+    counts: Option<(usize, usize)>,
     theme: &'static Theme,
     cache: Option<Rc<ReadoutCache>>,
     renders: u64,
@@ -362,6 +372,7 @@ impl Readouts {
     ) -> Self {
         Self {
             status: canvas.read(cx).status(),
+            counts: None,
             theme,
             cache: None,
             renders: 0,
@@ -391,6 +402,19 @@ impl Readouts {
         }
     }
 
+    /// Sets the active document's `(parts, nets)` counts (UD18; supplied by the
+    /// workspace from U2.2's document counts), notifying only when they changed.
+    pub fn set_counts(&mut self, counts: (usize, usize), cx: &mut Context<Self>) {
+        if self.counts != Some(counts) {
+            self.counts = Some(counts);
+            cx.notify();
+        }
+    }
+
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        self.counts
+    }
+
     pub fn status(&self) -> CanvasStatus {
         self.status
     }
@@ -417,7 +441,7 @@ impl Render for Readouts {
         // would make GPUI box it inside the counting scope, and that box is GPUI's
         // allocation, not ours (UB5 gates our code only, Q5).
         readout_paint(0, || Readout {
-            text: format_readouts(&self.status),
+            text: format_readouts(&self.status, self.counts),
             cache,
             color,
         })
@@ -435,23 +459,32 @@ mod tests {
 
     #[test]
     fn formats_readouts_in_ud18_order() {
-        let text = format_readouts(&CanvasStatus {
+        let status = CanvasStatus {
             cursor: None,
             grid: GRID_NM,
             zoom: 1.0,
-        });
+        };
+        // No counts supplied yet: the U1.8 placeholder.
         assert_eq!(
-            text.as_str(),
+            format_readouts(&status, None).as_str(),
             "Tran: —     —     grid 2.54     zoom 100%     — parts · — nets"
         );
-        let text = format_readouts(&CanvasStatus {
-            cursor: Some(Pt {
-                x: 12_700_000,
-                y: -5_080_000,
-            }),
-            grid: GRID_NM >> 5,
-            zoom: 2f32.powf(0.25),
-        });
+        // U2.2's counts, wired by the workspace: real numbers replace the placeholder.
+        assert_eq!(
+            format_readouts(&status, Some((2, 4))).as_str(),
+            "Tran: —     —     grid 2.54     zoom 100%     2 parts · 4 nets"
+        );
+        let text = format_readouts(
+            &CanvasStatus {
+                cursor: Some(Pt {
+                    x: 12_700_000,
+                    y: -5_080_000,
+                }),
+                grid: GRID_NM >> 5,
+                zoom: 2f32.powf(0.25),
+            },
+            None,
+        );
         assert_eq!(
             text.as_str(),
             "Tran: —     12.70, -5.08 mm     grid 0.079375     zoom 119%     — parts · — nets"
