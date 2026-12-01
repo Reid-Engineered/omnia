@@ -158,7 +158,12 @@ pub enum EditOp {
         invert_follow: bool,
     },
     /// `Delete`.
-    Delete { items: Vec<ItemRef> },
+    Delete {
+        items: Vec<ItemRef>,
+        /// Also remove runs from selected parts' pins to their far anchors (`WD10`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        with_wires: bool,
+    },
     /// `SetText`.
     SetText {
         item: ItemRef,

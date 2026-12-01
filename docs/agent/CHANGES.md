@@ -6,6 +6,13 @@ a new schema version string.
 
 ## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
 
+- **2026-11-30 (`A2.3`):** Added optional `with_wires: bool` (default `false` per `WQ4`) to the
+  `delete` edit operation (`EditOp::Delete`), mapping directly to `Command::Delete { with_wires }`
+  (`WD10`) in `crates/omnia-agent/src/ops.rs`, bound into `preview_id`, and verified
+  `TC-del-01`–`TC-del-03` parity (including junction wire merges, `INV4`/`INV10` undo id
+  restoration, and `AINV4` refusals) in both Envelope and Arguments forms. Updated the committed
+  `validate`, `preview`, `apply`, and `request` JSON Schemas and the `tools/list` MCP transcript
+  fixture.
 - **2026-11-30 (`A2.4`):** Added read-only SVG rendering operation `render_svg`
   (`omnia_render_svg {doc_id, area?, theme}`) in `crates/omnia-agent/src/render.rs` using
   `SymbolArt::write_svg`, wires, junctions, XML-escaped/XML-1.0-sanitized labels, and `omnia-theme`

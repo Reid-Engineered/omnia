@@ -116,10 +116,56 @@ mod tests {
                 }],
                 &prefs,
             ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: true,
+                }],
+                &prefs,
+            ),
         ];
         for other in others {
             assert_ne!(other, id);
         }
+        assert_ne!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: true,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: false,
+                }],
+                &prefs,
+            ),
+        );
+        assert_eq!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: false,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[serde_json::from_str(r#"{"op":"delete","items":[]}"#).unwrap()],
+                &prefs,
+            ),
+        );
         assert_eq!(
             preview_id(
                 DocId(1),
