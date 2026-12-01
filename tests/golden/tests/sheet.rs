@@ -44,6 +44,12 @@ const FIXTURES: &[Fixture] = &[
         center: (-0.35, -0.55),
         zoom: 1.0,
     },
+    Fixture {
+        name: "sim/wien-instruments",
+        size: (1366.0, 718.0),
+        center: (-0.35, -0.55),
+        zoom: 1.0,
+    },
 ];
 
 const THEMES: [(&str, &Theme); 2] = [("graphite", &GRAPHITE), ("gray", &GRAY)];
@@ -79,10 +85,17 @@ fn main() {
 
     let mut docs = Vec::new();
     let mut shots = Vec::new();
-    for (index, fixture) in FIXTURES.iter().enumerate() {
+    for fixture in FIXTURES {
+        if omnia_golden::update_requested()
+            && std::env::var_os("OMNIA_SIM_GOLDEN_ONLY").is_some()
+            && !fixture.name.starts_with("sim/")
+        {
+            continue;
+        }
         let path = dir.join(format!("{}.ron", fixture.name));
         let file =
             std::fs::File::open(&path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+        let index = docs.len();
         docs.push(Doc::load(file).unwrap_or_else(|e| panic!("load {}: {e}", path.display())));
         let shot_size = size(px(fixture.size.0), px(fixture.size.1));
         let viewport = gpui::Bounds::new(point(px(0.0), px(0.0)), shot_size);

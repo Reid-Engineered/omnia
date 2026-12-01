@@ -21,7 +21,7 @@
 //! - Place > Part in the menu bar (U1.5) mirrors both lists through [`part_menu`] and
 //!   [`in_use_entries`], so the menu and the popovers cannot drift apart.
 //!
-//! Which category a built-in symbol belongs to, and the name shown for it, is chosen here
+//! Instruments have their own strip. Component categories and display names are chosen here
 //! ([`SYMBOL_CATALOG`]); a library symbol missing from the table falls back to
 //! "Miscellaneous" under its library name, and a test keeps the table complete.
 
@@ -39,7 +39,7 @@ use gpui::{
     Subscription, Window, div, point, prelude::*, px,
 };
 use omnia_doc::{Doc, SymbolId};
-use omnia_symbols::{SymbolDef, SymbolLibrary};
+use omnia_symbols::{SymbolClass, SymbolDef, SymbolLibrary};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -135,6 +135,7 @@ fn by_label_then_id(a: (&str, SymbolId), b: (&str, SymbolId)) -> std::cmp::Order
 pub fn category_entries(library: &SymbolLibrary, category_id: &str) -> Vec<PickerEntry> {
     let mut entries: Vec<PickerEntry> = library
         .iter()
+        .filter(|def| def.class != SymbolClass::Instrument)
         .filter_map(|def| {
             let (category, label) = symbol_category(def);
             (category == category_id).then_some(PickerEntry {
@@ -653,14 +654,15 @@ mod tests {
     }
 
     #[test]
-    fn catalog_names_every_builtin_symbol_once_in_a_strip_category() {
+    fn component_strip_catalog_lists_each_non_instrument_symbol_once() {
         let library = SymbolLibrary::builtin();
         for def in library.iter() {
             let rows = SYMBOL_CATALOG
                 .iter()
                 .filter(|(name, _, _)| *name == def.name)
                 .count();
-            assert_eq!(rows, 1, "{} needs exactly one catalog row", def.name);
+            let expected = usize::from(def.class != SymbolClass::Instrument);
+            assert_eq!(rows, expected, "component-strip rows for {}", def.name);
         }
         for (name, category, _) in SYMBOL_CATALOG {
             assert!(
@@ -675,7 +677,13 @@ mod tests {
         let menu = part_menu(&library);
         assert_eq!(menu.len(), PLACE_CATEGORIES.len());
         let listed: usize = menu.iter().map(|group| group.entries.len()).sum();
-        assert_eq!(listed, library.len(), "every symbol listed exactly once");
+        assert_eq!(
+            listed,
+            library
+                .iter()
+                .filter(|def| def.class != SymbolClass::Instrument)
+                .count(),
+        );
         let basic = &menu[1];
         assert_eq!(basic.category.id, "basic");
         let labels: Vec<_> = basic.entries.iter().map(|e| e.label).collect();
@@ -920,7 +928,7 @@ mod tests {
 
     /// Debug selector of a symbol row in a category popover.
     fn row_selector(symbol: SymbolId) -> &'static str {
-        const ROWS: [&str; 19] = [
+        const ROWS: [&str; 22] = [
             "picker-place-0",
             "picker-place-1",
             "picker-place-2",
@@ -940,6 +948,9 @@ mod tests {
             "picker-place-16",
             "picker-place-17",
             "picker-place-18",
+            "picker-place-19",
+            "picker-place-20",
+            "picker-place-21",
         ];
         ROWS[symbol.index()]
     }

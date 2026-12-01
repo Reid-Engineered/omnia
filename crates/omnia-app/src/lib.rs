@@ -7,14 +7,15 @@ pub mod status_bar;
 pub mod theme;
 pub mod widgets;
 
+use actions::{InstrumentKind, ToggleInstrument};
 use gpui::{
     App, Bounds, Context, Entity, FontWeight, StyleRefinement, Window, WindowBounds, WindowHandle,
     WindowOptions, div, prelude::*, px, size,
 };
-use omnia_canvas::{Camera, SheetCanvas};
-use omnia_doc::Pt;
+use omnia_canvas::{Camera, OverlayView, SheetCanvas, tool::Tool};
+use omnia_doc::{Doc, Pt};
 use status_bar::{STATUS_BAR_HEIGHT, StatusBar};
-use std::{borrow::Cow, num::NonZeroU64};
+use std::{borrow::Cow, num::NonZeroU64, rc::Rc};
 use theme::ActiveTheme;
 
 pub fn load_fonts(cx: &App) -> gpui::Result<()> {
@@ -70,10 +71,43 @@ impl Workspace {
     pub fn with_sheet(mut self, cx: &mut Context<Self>) -> Self {
         let theme = theme::theme(cx);
         let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
-        let canvas = cx.new(|cx| SheetCanvas::new(camera, theme, cx));
+        let doc = cx.new(|_| Doc::new());
+        let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
+        let canvas = cx.new(|cx| {
+            let mut canvas = SheetCanvas::new(camera, theme, cx);
+            canvas.set_doc(Some(doc), cx);
+            canvas.set_overlay(Some(overlay), cx);
+            canvas.set_place_provider(
+                Some(Rc::new(|request| {
+                    omnia_parts::Catalog::builtin()
+                        .place_symbol(
+                            request.symbol,
+                            request.at,
+                            request.orient,
+                            request.designator,
+                            None,
+                        )
+                        .ok()
+                })),
+                cx,
+            );
+            canvas
+        });
         let status_bar = cx.new(|cx| StatusBar::new(&canvas, theme, cx));
         self.sheet = Some(Sheet { canvas, status_bar });
         self
+    }
+
+    fn place_instrument(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(symbol) = omnia_symbols::SymbolLibrary::builtin().by_name(name) else {
+            return;
+        };
+        if let Some(overlay) = self.canvas().and_then(|canvas| canvas.read(cx).overlay()) {
+            overlay.update(cx, |overlay, cx| {
+                overlay.set_tool(Tool::Place(symbol), cx);
+                window.focus(overlay.focus_handle(), cx);
+            });
+        }
     }
 
     pub fn canvas(&self) -> Option<&Entity<SheetCanvas>> {
@@ -84,6 +118,24 @@ impl Workspace {
         self.sheet.as_ref().map(|sheet| &sheet.status_bar)
     }
 }
+
+const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
+    (
+        InstrumentKind::Oscilloscope,
+        "Instrument-Omnia-XSC",
+        "window.instrument.oscilloscope",
+    ),
+    (
+        InstrumentKind::Multimeter,
+        "Instrument-Omnia-XMM",
+        "window.instrument.multimeter",
+    ),
+    (
+        InstrumentKind::BodePlotter,
+        "Instrument-Omnia-XBP",
+        "window.instrument.bode_plotter",
+    ),
+];
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -125,7 +177,31 @@ impl Render for Workspace {
             .flex_col()
             .child(header)
             .when_some(self.sheet.as_ref(), |root, sheet| {
-                root.child(
+                let strip =
+                    SHEET_INSTRUMENTS
+                        .iter()
+                        .fold(div().flex().gap_2(), |strip, &(_, name, id)| {
+                            let spec = actions::action_spec(id).expect("registered instrument");
+                            strip.child(
+                                widgets::IconButton::new(id, spec.icon.unwrap_or_default())
+                                    .aria_label(spec.label)
+                                    .tooltip(spec.label)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.place_instrument(name, window, cx);
+                                    })),
+                            )
+                        });
+                root.on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
+                    let Some(&(_, name, _)) = SHEET_INSTRUMENTS
+                        .iter()
+                        .find(|entry| entry.0 == action.kind)
+                    else {
+                        return;
+                    };
+                    this.place_instrument(name, window, cx);
+                }))
+                .child(strip)
+                .child(
                     div().flex_1().min_h_0().child(
                         sheet
                             .canvas
@@ -155,6 +231,7 @@ pub fn open_workspace(
     frames: Option<NonZeroU64>,
 ) -> gpui::Result<WindowHandle<Workspace>> {
     ActiveTheme::install(cx);
+    cx.bind_keys(omnia_canvas::keymap::standalone_bindings());
     load_fonts(cx)?;
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {

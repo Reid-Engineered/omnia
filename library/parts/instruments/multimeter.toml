@@ -1,0 +1,34 @@
+schema = 1
+id = "multimeter"
+name = "Multimeter"
+category = "Instruments"
+description = "On-sheet multimeter"
+designator_prefix = "XMM"
+
+[symbol]
+builtin = "Instrument-Omnia-XMM"
+
+[[pins]]
+number = "+"
+name = "+"
+role = "input"
+
+[[pins]]
+number = "-"
+name = "-"
+role = "input"
+
+[params.input_resistance]
+kind = "real"
+unit = "Ohm"
+default = "10M"
+min = "1p"
+label = "Input resistance"
+
+[params.ideal_open]
+kind = "bool"
+default = false
+label = "Ideal open input"
+
+[sim]
+kind = "none"
