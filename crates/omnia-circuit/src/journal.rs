@@ -1,0 +1,5354 @@
+//! Revision journal of signed circuit facts, bounded ring storage, consolidation, truncation,
+//! event classification, and key-churn counters (`CD6`, `CK8`, `CINV4`, `CQ1`, `C1.4`).
+
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
+    fmt,
+    sync::Arc,
+};
+
+use omnia_doc::{Change, Doc, DocLineage, ItemId, LabelId, NetId, NetMember, PartId};
+use omnia_symbols::SymbolLibrary;
+use smallvec::SmallVec;
+
+use crate::{
+    bindings::Stale,
+    graph::{Circuit, NetKind, NetRow},
+    intern::LookupMap,
+    keys::{CircuitKey, push_ck9_field},
+    update::UpdateOutcome,
+};
+
+/// `CK8`: maximum number of retained revision entries in the journal ring.
+pub const JOURNAL_MAX_REVISIONS: usize = 1_024;
+
+/// `CK8`: maximum total number of signed facts retained across the journal ring.
+pub const JOURNAL_MAX_FACTS: usize = 262_144;
+
+/// Which part text field changed in [`Fact::PartField`] (`CD5`, `CD6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PartFieldKind {
+    Designator,
+    Value,
+}
+
+#[inline]
+const fn net_kind_rank(kind: NetKind) -> u8 {
+    match kind {
+        NetKind::Signal => 0,
+        NetKind::Power => 1,
+        NetKind::Ground => 2,
+    }
+}
+
+/// Circuit fact stored in the revision journal (`CD6`). Never stores geometry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Fact {
+    PinOnNet {
+        part: PartId,
+        pin: u32,
+        key: CircuitKey,
+    },
+    LabelOnNet {
+        label: LabelId,
+        key: CircuitKey,
+    },
+    LabelText {
+        label: LabelId,
+        text: Arc<str>,
+    },
+    NetName {
+        key: CircuitKey,
+        name: Arc<str>,
+    },
+    NetKind {
+        key: CircuitKey,
+        kind: NetKind,
+    },
+    PartField {
+        part: PartId,
+        field: PartFieldKind,
+        value: Arc<str>,
+    },
+    PartParam {
+        part: PartId,
+        name: Arc<str>,
+        raw: Arc<str>,
+    },
+    PartDef {
+        part: PartId,
+        source_id: Arc<str>,
+        content_hash: Option<[u8; 32]>,
+    },
+    Finding {
+        id: Arc<str>,
+        handles: Vec<Arc<str>>,
+    },
+}
+
+impl Fact {
+    #[inline]
+    const fn variant_rank(&self) -> u8 {
+        match self {
+            Self::PinOnNet { .. } => 0,
+            Self::LabelOnNet { .. } => 1,
+            Self::LabelText { .. } => 2,
+            Self::NetName { .. } => 3,
+            Self::NetKind { .. } => 4,
+            Self::PartField { .. } => 5,
+            Self::PartParam { .. } => 6,
+            Self::PartDef { .. } => 7,
+            Self::Finding { .. } => 8,
+        }
+    }
+
+    /// Returns the `CircuitKey` associated with net-scoped facts, if any.
+    #[inline]
+    pub fn net_key(&self) -> Option<&CircuitKey> {
+        match self {
+            Self::PinOnNet { key, .. }
+            | Self::LabelOnNet { key, .. }
+            | Self::NetName { key, .. }
+            | Self::NetKind { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+}
+
+impl Ord for Fact {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.variant_rank()
+            .cmp(&other.variant_rank())
+            .then_with(|| match (self, other) {
+                (
+                    Self::PinOnNet {
+                        part: pa,
+                        pin: pina,
+                        key: ka,
+                    },
+                    Self::PinOnNet {
+                        part: pb,
+                        pin: pinb,
+                        key: kb,
+                    },
+                ) => (pa.0, *pina).cmp(&(pb.0, *pinb)).then_with(|| ka.cmp(kb)),
+                (
+                    Self::LabelOnNet { label: la, key: ka },
+                    Self::LabelOnNet { label: lb, key: kb },
+                ) => la.0.cmp(&lb.0).then_with(|| ka.cmp(kb)),
+                (
+                    Self::LabelText {
+                        label: la,
+                        text: ta,
+                    },
+                    Self::LabelText {
+                        label: lb,
+                        text: tb,
+                    },
+                ) => {
+                    la.0.cmp(&lb.0)
+                        .then_with(|| ta.as_bytes().cmp(tb.as_bytes()))
+                }
+                (Self::NetName { key: ka, name: na }, Self::NetName { key: kb, name: nb }) => {
+                    ka.cmp(kb).then_with(|| na.as_bytes().cmp(nb.as_bytes()))
+                }
+                (Self::NetKind { key: ka, kind: kda }, Self::NetKind { key: kb, kind: kdb }) => ka
+                    .cmp(kb)
+                    .then_with(|| net_kind_rank(*kda).cmp(&net_kind_rank(*kdb))),
+                (
+                    Self::PartField {
+                        part: pa,
+                        field: fa,
+                        value: va,
+                    },
+                    Self::PartField {
+                        part: pb,
+                        field: fb,
+                        value: vb,
+                    },
+                ) => {
+                    pa.0.cmp(&pb.0)
+                        .then_with(|| fa.cmp(fb))
+                        .then_with(|| va.as_bytes().cmp(vb.as_bytes()))
+                }
+                (
+                    Self::PartParam {
+                        part: pa,
+                        name: na,
+                        raw: ra,
+                    },
+                    Self::PartParam {
+                        part: pb,
+                        name: nb,
+                        raw: rb,
+                    },
+                ) => {
+                    pa.0.cmp(&pb.0)
+                        .then_with(|| na.as_bytes().cmp(nb.as_bytes()))
+                        .then_with(|| ra.as_bytes().cmp(rb.as_bytes()))
+                }
+                (
+                    Self::PartDef {
+                        part: pa,
+                        source_id: sa,
+                        content_hash: ha,
+                    },
+                    Self::PartDef {
+                        part: pb,
+                        source_id: sb,
+                        content_hash: hb,
+                    },
+                ) => {
+                    pa.0.cmp(&pb.0)
+                        .then_with(|| sa.as_bytes().cmp(sb.as_bytes()))
+                        .then_with(|| ha.cmp(hb))
+                }
+                (
+                    Self::Finding {
+                        id: ia,
+                        handles: ha,
+                    },
+                    Self::Finding {
+                        id: ib,
+                        handles: hb,
+                    },
+                ) => ia.as_bytes().cmp(ib.as_bytes()).then_with(|| {
+                    ha.iter()
+                        .map(|h| h.as_bytes())
+                        .cmp(hb.iter().map(|h| h.as_bytes()))
+                }),
+                _ => unreachable!("same variant rank"),
+            })
+    }
+}
+
+impl PartialOrd for Fact {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Signed fact delta (`+1` asserted, `-1` retracted) in one journal revision (`CD6`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedFact {
+    pub fact: Fact,
+    pub sign: i8,
+}
+
+/// Key-churn metrics tracked across incremental revisions (`CQ1`, `C1.4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyChurn {
+    /// Number of non-no-op revisions recorded in the current lineage/build epoch.
+    pub revisions_recorded: u64,
+    /// Total signed fact records appended across recorded revisions.
+    pub total_facts_recorded: u64,
+    /// Number of surviving unlabelled pin-keyed nets whose [`CircuitKey::Pin`] changed.
+    pub unlabelled_net_rekeys: u64,
+    /// Surviving unmoved pins whose `PinOnNet` fact was re-emitted due to an unlabelled net
+    /// anchor shift.
+    pub unlabelled_pin_fact_churn: u64,
+    /// Number of surviving labelled nets whose [`CircuitKey::Label`] changed.
+    pub labelled_net_rekeys: u64,
+    /// Number of surviving wire-only nets whose [`CircuitKey::Wire`] changed.
+    pub wire_net_rekeys: u64,
+    /// Number of journal entries evicted due to ring or fact-capacity limits.
+    pub evicted_entries: u64,
+    /// Number of oversized entries (`facts > max_facts`) stored via the single-entry `CK8` path.
+    pub oversized_entries: u64,
+}
+
+/// Display identity of a net at one endpoint of a `since` query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetEndpoint {
+    pub key: CircuitKey,
+    pub name: Arc<str>,
+}
+
+impl NetEndpoint {
+    /// Appends the net's `lines/1` representation (`CK2`, `CK9`): bare generated `N(...)` names
+    /// stay bare, while document label texts use CK9 quoting rules.
+    pub fn push_line_name(&self, out: &mut String) {
+        match self.key {
+            CircuitKey::Label(_) => push_ck9_field(out, &self.name),
+            CircuitKey::Pin { .. } | CircuitKey::Wire(_) => out.push_str(&self.name),
+        }
+    }
+}
+
+impl Ord for NetEndpoint {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.name
+            .as_bytes()
+            .cmp(other.name.as_bytes())
+            .then_with(|| self.key.cmp(&other.key))
+    }
+}
+
+impl PartialOrd for NetEndpoint {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Display identity of a pin or label member in `E move` (`CD6`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberDisplay {
+    Pin {
+        part: PartId,
+        pin: u32,
+        designator: Arc<str>,
+        pin_number: Option<Arc<str>>,
+    },
+    Label {
+        id: LabelId,
+        text: Arc<str>,
+    },
+}
+
+impl MemberDisplay {
+    pub fn push_line_token(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        match self {
+            Self::Pin {
+                part: _,
+                pin,
+                designator,
+                pin_number,
+            } => {
+                push_ck9_field(out, designator);
+                match pin_number.as_deref() {
+                    Some(num) => {
+                        out.push('.');
+                        push_ck9_field(out, num);
+                    }
+                    None => {
+                        let _ = write!(out, "#{pin}");
+                    }
+                }
+            }
+            Self::Label { id, text: _ } => {
+                let _ = write!(out, "label:{}", id.0);
+            }
+        }
+    }
+
+    #[inline]
+    fn sort_tuple(&self) -> (u8, u32, u32) {
+        match self {
+            Self::Pin { part, pin, .. } => (0, part.0, *pin),
+            Self::Label { id, .. } => (1, id.0, 0),
+        }
+    }
+}
+
+impl Ord for MemberDisplay {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.sort_tuple().cmp(&other.sort_tuple())
+    }
+}
+
+impl PartialOrd for MemberDisplay {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Classified `since` event in `CD6` precedence order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalEvent {
+    Split {
+        from: NetEndpoint,
+        to: Vec<NetEndpoint>,
+    },
+    Merge {
+        from: Vec<NetEndpoint>,
+        to: NetEndpoint,
+    },
+    Rename {
+        from: NetEndpoint,
+        to: NetEndpoint,
+    },
+    Move {
+        member: MemberDisplay,
+        from: NetEndpoint,
+        to: NetEndpoint,
+    },
+    Value {
+        part: PartId,
+        designator: Arc<str>,
+        from: Arc<str>,
+        to: Arc<str>,
+    },
+    Param {
+        part: PartId,
+        designator: Arc<str>,
+        name: Arc<str>,
+        from: Option<Arc<str>>,
+        to: Option<Arc<str>>,
+    },
+    Def {
+        part: PartId,
+        designator: Arc<str>,
+        from_source_id: Arc<str>,
+        from_hash: Option<[u8; 32]>,
+        to_source_id: Arc<str>,
+        to_hash: Option<[u8; 32]>,
+    },
+    Designator {
+        part: PartId,
+        from: Arc<str>,
+        to: Arc<str>,
+    },
+    Label {
+        label: LabelId,
+        from: Arc<str>,
+        to: Arc<str>,
+    },
+    AddPart {
+        part: PartId,
+        designator: Arc<str>,
+        value: Arc<str>,
+    },
+    RemovePart {
+        part: PartId,
+        designator: Arc<str>,
+        value: Arc<str>,
+    },
+    AddLabel {
+        label: LabelId,
+        text: Arc<str>,
+        net: Option<NetEndpoint>,
+    },
+    RemoveLabel {
+        label: LabelId,
+        text: Arc<str>,
+        net: Option<NetEndpoint>,
+    },
+    Finding {
+        added: bool,
+        id: Arc<str>,
+        handles: Vec<Arc<str>>,
+    },
+}
+
+impl JournalEvent {
+    /// Formats this event as a `lines/1` `E` record (`CD6`, `CK9`, section 9.2).
+    pub fn format_ck9_line(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        out.clear();
+        match self {
+            Self::Split { from, to } => {
+                out.push_str("E split ");
+                from.push_line_name(out);
+                out.push_str(" ->");
+                for dst in to {
+                    out.push(' ');
+                    dst.push_line_name(out);
+                }
+            }
+            Self::Merge { from, to } => {
+                out.push_str("E merge");
+                for src in from {
+                    out.push(' ');
+                    src.push_line_name(out);
+                }
+                out.push_str(" -> ");
+                to.push_line_name(out);
+            }
+            Self::Rename { from, to } => {
+                out.push_str("E rename ");
+                from.push_line_name(out);
+                out.push_str(" -> ");
+                to.push_line_name(out);
+            }
+            Self::Move { member, from, to } => {
+                out.push_str("E move ");
+                member.push_line_token(out);
+                out.push(' ');
+                from.push_line_name(out);
+                out.push_str(" -> ");
+                to.push_line_name(out);
+            }
+            Self::Value {
+                part: _,
+                designator,
+                from,
+                to,
+            } => {
+                out.push_str("E value ");
+                push_ck9_field(out, designator);
+                out.push(' ');
+                push_ck9_field(out, from);
+                out.push_str(" -> ");
+                push_ck9_field(out, to);
+            }
+            Self::Param {
+                part: _,
+                designator,
+                name,
+                from,
+                to,
+            } => {
+                out.push_str("E param ");
+                push_ck9_field(out, designator);
+                out.push(' ');
+                push_ck9_field(out, name);
+                out.push(' ');
+                push_ck9_field(out, from.as_deref().unwrap_or(""));
+                out.push_str(" -> ");
+                push_ck9_field(out, to.as_deref().unwrap_or(""));
+            }
+            Self::Def {
+                part: _,
+                designator,
+                from_source_id,
+                from_hash: _,
+                to_source_id,
+                to_hash: _,
+            } => {
+                out.push_str("E def ");
+                push_ck9_field(out, designator);
+                out.push(' ');
+                push_ck9_field(out, from_source_id);
+                out.push_str(" -> ");
+                push_ck9_field(out, to_source_id);
+            }
+            Self::Designator { part: _, from, to } => {
+                out.push_str("E designator ");
+                push_ck9_field(out, from);
+                out.push_str(" -> ");
+                push_ck9_field(out, to);
+            }
+            Self::Label { label, from, to } => {
+                let _ = write!(out, "E label label:{} ", label.0);
+                push_ck9_field(out, from);
+                out.push_str(" -> ");
+                push_ck9_field(out, to);
+            }
+            Self::AddPart {
+                part,
+                designator,
+                value,
+            } => {
+                let _ = write!(out, "E add part:{} ", part.0);
+                push_ck9_field(out, designator);
+                out.push(' ');
+                push_ck9_field(out, value);
+            }
+            Self::RemovePart {
+                part,
+                designator,
+                value,
+            } => {
+                let _ = write!(out, "E remove part:{} ", part.0);
+                push_ck9_field(out, designator);
+                out.push(' ');
+                push_ck9_field(out, value);
+            }
+            Self::AddLabel { label, text, net } => {
+                let _ = write!(out, "E add label:{} ", label.0);
+                push_ck9_field(out, text);
+                if let Some(net) = net {
+                    out.push(' ');
+                    net.push_line_name(out);
+                }
+            }
+            Self::RemoveLabel { label, text, net } => {
+                let _ = write!(out, "E remove label:{} ", label.0);
+                push_ck9_field(out, text);
+                if let Some(net) = net {
+                    out.push(' ');
+                    net.push_line_name(out);
+                }
+            }
+            Self::Finding { added, id, handles } => {
+                out.push_str("E finding ");
+                out.push(if *added { '+' } else { '-' });
+                push_ck9_field(out, id);
+                for h in handles {
+                    out.push(' ');
+                    push_ck9_field(out, h);
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Display for JournalEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut buf = String::new();
+        self.format_ck9_line(&mut buf);
+        f.write_str(&buf)
+    }
+}
+
+/// Owned result of [`Journal::since`] or [`Journal::interval`] (`CD6`, `CK8`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Since {
+    Delta {
+        from: u64,
+        to: u64,
+        facts: Vec<SignedFact>,
+        events: Vec<JournalEvent>,
+    },
+    Truncated {
+        requested: u64,
+        base: u64,
+        current: u64,
+    },
+    UnknownRevision {
+        requested: u64,
+        current: u64,
+    },
+}
+
+/// Borrowed result of [`Journal::since_with`] / [`Journal::interval_with`] backed by a reusable
+/// [`SinceScratch`] so warm queries allocate nothing (`CINV6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceView<'a> {
+    Delta {
+        from: u64,
+        to: u64,
+        facts: &'a [SignedFact],
+        events: &'a [JournalEvent],
+    },
+    Truncated {
+        requested: u64,
+        base: u64,
+        current: u64,
+    },
+    UnknownRevision {
+        requested: u64,
+        current: u64,
+    },
+}
+
+/// Reusable scratch buffers for zero-allocation warm `since` queries (`CB4`, `CINV6`).
+#[derive(Debug, Default)]
+pub struct SinceScratch {
+    facts: Vec<SignedFact>,
+    events: Vec<JournalEvent>,
+    touched_keys: Vec<CircuitKey>,
+    touched_parts: Vec<PartId>,
+    touched_labels: Vec<LabelId>,
+    r1_nets: BTreeMap<CircuitKey, ReconNet>,
+    r0_nets: BTreeMap<CircuitKey, ReconNet>,
+    r1_parts: BTreeMap<u32, ReconPart>,
+    r0_parts: BTreeMap<u32, ReconPart>,
+    r1_labels: BTreeMap<u32, ReconLabel>,
+    r0_labels: BTreeMap<u32, ReconLabel>,
+    classify_work: ClassifyWork,
+    merge_heads: Vec<MergeHead>,
+}
+
+#[derive(Debug, Default)]
+struct ClassifyWork {
+    member_r0_key: BTreeMap<(u8, u32, u32), CircuitKey>,
+    member_r1_key: BTreeMap<(u8, u32, u32), CircuitKey>,
+    used_members: BTreeSet<(u8, u32, u32)>,
+    param_diff_names: Vec<Arc<str>>,
+}
+
+impl ClassifyWork {
+    fn clear(&mut self) {
+        self.member_r0_key.clear();
+        self.member_r1_key.clear();
+        self.used_members.clear();
+        self.param_diff_names.clear();
+    }
+}
+
+#[inline]
+const fn member_sort_key(member: NetMember) -> (u8, u32, u32) {
+    match member {
+        NetMember::Pin { part, pin } => (0, part.0, pin),
+        NetMember::Label(id) => (1, id.0, 0),
+        NetMember::Wire(id) => (2, id.0, 0),
+    }
+}
+
+#[inline]
+const fn member_from_sort_key(key: (u8, u32, u32)) -> NetMember {
+    match key {
+        (0, part, pin) => NetMember::Pin {
+            part: PartId(part),
+            pin,
+        },
+        (1, id, _) => NetMember::Label(LabelId(id)),
+        (_, id, _) => NetMember::Wire(omnia_doc::WireId(id)),
+    }
+}
+
+impl SinceScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn clear_for_query(&mut self) {
+        self.facts.clear();
+        self.events.clear();
+        self.touched_keys.clear();
+        self.touched_parts.clear();
+        self.touched_labels.clear();
+        self.r1_nets.clear();
+        self.r0_nets.clear();
+        self.r1_parts.clear();
+        self.r0_parts.clear();
+        self.r1_labels.clear();
+        self.r0_labels.clear();
+        self.classify_work.clear();
+        self.merge_heads.clear();
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct ReconNet {
+    name: Option<Arc<str>>,
+    kind: Option<NetKind>,
+    pins: BTreeSet<(u32, u32)>,
+    labels: BTreeSet<u32>,
+}
+
+impl ReconNet {
+    fn is_empty_membership(&self) -> bool {
+        self.pins.is_empty() && self.labels.is_empty()
+    }
+
+    fn has_same_members(&self, other: &Self) -> bool {
+        self.pins == other.pins && self.labels == other.labels
+    }
+
+    fn endpoint(&self, key: &CircuitKey) -> Option<NetEndpoint> {
+        let name = self.name.as_ref()?;
+        Some(NetEndpoint {
+            key: key.clone(),
+            name: Arc::clone(name),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct ReconPart {
+    designator: Option<Arc<str>>,
+    value: Option<Arc<str>>,
+    def: Option<(Arc<str>, Option<[u8; 32]>)>,
+    params: BTreeMap<Arc<str>, Arc<str>>,
+}
+
+impl ReconPart {
+    fn is_present(&self) -> bool {
+        self.designator.is_some() || self.value.is_some() || self.def.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct ReconLabel {
+    text: Option<Arc<str>>,
+    key: Option<CircuitKey>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EntryMeta {
+    revision: u64,
+    start: usize,
+    len: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TrackedPart {
+    live: bool,
+    designator: Arc<str>,
+    value: Arc<str>,
+    def_source_id: Arc<str>,
+    def_content_hash: Option<[u8; 32]>,
+    params: Vec<(Arc<str>, Arc<str>)>,
+    pin_keys: Vec<CircuitKey>,
+    pin_numbers: SmallVec<[Option<Arc<str>>; 4]>,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedLabel {
+    live: bool,
+    text: Arc<str>,
+    key: CircuitKey,
+}
+
+impl Default for TrackedLabel {
+    fn default() -> Self {
+        Self {
+            live: false,
+            text: Arc::from(""),
+            key: CircuitKey::Wire(omnia_doc::WireId(0)),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TrackedNet {
+    has_net_facts: bool,
+    name: Arc<str>,
+    kind: NetKind,
+    pins: Vec<(PartId, u32)>,
+    labels: Vec<LabelId>,
+}
+
+impl Default for TrackedNet {
+    fn default() -> Self {
+        Self {
+            has_net_facts: false,
+            name: Arc::from(""),
+            kind: NetKind::Signal,
+            pins: Vec::new(),
+            labels: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RetiredPinNumbers {
+    rev: u64,
+    part: PartId,
+    numbers: SmallVec<[Option<Arc<str>>; 4]>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CurrentFactState {
+    parts: Vec<TrackedPart>,
+    labels: Vec<TrackedLabel>,
+    net_id_to_key: LookupMap<NetId, CircuitKey>,
+    nets_by_key: LookupMap<CircuitKey, usize>,
+    tracked_nets: Vec<TrackedNet>,
+    free_net_slots: Vec<usize>,
+    findings: BTreeSet<(Arc<str>, Vec<Arc<str>>)>,
+    /// Pin numbers of deleted or modified parts retained while those revisions stay in the journal,
+    /// so historical `interval(r0, r1)` queries still resolve `R3.2` after `R3` is removed later.
+    retired_pin_numbers: VecDeque<RetiredPinNumbers>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct RecordScratch {
+    delta: Vec<SignedFact>,
+    mark_gen: u32,
+    net_mark: Vec<u32>,
+    touched_nets: Vec<NetRow>,
+    touched_keys: Vec<CircuitKey>,
+    moved_pins: Vec<(PartId, u32)>,
+    moved_labels: Vec<LabelId>,
+    renumbered_keys: Vec<(NetId, CircuitKey)>,
+    retired_old_keys: Vec<(NetId, CircuitKey)>,
+    new_params: Vec<(Arc<str>, Arc<str>)>,
+    unmoved_surviving_pins_tmp: Vec<u32>,
+}
+
+impl RecordScratch {
+    fn begin_marks(&mut self, net_cap: usize) {
+        self.delta.clear();
+        self.touched_nets.clear();
+        self.touched_keys.clear();
+        self.moved_pins.clear();
+        self.moved_labels.clear();
+        self.renumbered_keys.clear();
+        self.retired_old_keys.clear();
+        self.new_params.clear();
+        self.unmoved_surviving_pins_tmp.clear();
+
+        let mut stamp = self.mark_gen.wrapping_add(1);
+        if stamp == 0 {
+            self.net_mark.fill(0);
+            stamp = 1;
+        }
+        self.mark_gen = stamp;
+        if self.net_mark.len() < net_cap {
+            self.net_mark.resize(net_cap, 0);
+        }
+    }
+
+    #[inline]
+    fn mark_net(&mut self, row: NetRow) {
+        let idx = row.index();
+        if idx >= self.net_mark.len() {
+            self.net_mark.resize(idx + 1, 0);
+        }
+        if self.net_mark[idx] != self.mark_gen {
+            self.net_mark[idx] = self.mark_gen;
+            self.touched_nets.push(row);
+        }
+    }
+}
+
+/// Bounded revision journal of signed circuit facts (`CD6`, `CK8`, `CINV4`, `CQ1`).
+#[derive(Debug, Clone)]
+pub struct Journal {
+    lineage: DocLineage,
+    base_revision: u64,
+    revision: u64,
+    max_revisions: usize,
+    max_facts: usize,
+
+    // Preallocated flat circular ring for normal entries (`len <= max_facts`).
+    facts_ring: Vec<Option<SignedFact>>,
+    ring_head: usize,
+    ring_len: usize,
+    entries: VecDeque<EntryMeta>,
+
+    // Exceptional single-entry storage when an edit exceeds `max_facts` (`CK8`, `CINV6`).
+    oversized_entry: Option<(u64, Vec<SignedFact>)>,
+
+    current: CurrentFactState,
+    churn: KeyChurn,
+    scratch: RecordScratch,
+}
+
+impl Journal {
+    /// Opens a journal initialized from `circuit` and `doc` using `CK8` limits (`1,024`
+    /// revisions, `262,144` facts preallocated).
+    pub fn open(circuit: &Circuit, doc: &Doc) -> Self {
+        Self::with_limits(circuit, doc, JOURNAL_MAX_REVISIONS, JOURNAL_MAX_FACTS)
+    }
+
+    /// Opens a journal with explicit capacity limits (`max_revisions >= 1`, `max_facts >= 1`).
+    pub fn with_limits(
+        circuit: &Circuit,
+        doc: &Doc,
+        max_revisions: usize,
+        max_facts: usize,
+    ) -> Self {
+        let max_revisions = max_revisions.max(1);
+        let max_facts = max_facts.max(1);
+        let mut facts_ring = Vec::with_capacity(max_facts);
+        facts_ring.resize_with(max_facts, || None);
+
+        let mut journal = Self {
+            lineage: circuit.lineage(),
+            base_revision: circuit.revision(),
+            revision: circuit.revision(),
+            max_revisions,
+            max_facts,
+            facts_ring,
+            ring_head: 0,
+            ring_len: 0,
+            entries: VecDeque::with_capacity(max_revisions),
+            oversized_entry: None,
+            current: CurrentFactState {
+                retired_pin_numbers: VecDeque::with_capacity(64),
+                ..CurrentFactState::default()
+            },
+            churn: KeyChurn::default(),
+            scratch: RecordScratch::default(),
+        };
+        journal.seed_current(circuit, doc);
+        journal
+    }
+
+    /// Resets the journal to match a freshly built or rebuilt `(circuit, doc)` state, setting
+    /// `base_revision` to `circuit.revision()` (`CK8`, `CD6`, `CD18`).
+    pub fn reset(&mut self, circuit: &Circuit, doc: &Doc) {
+        self.clear_ring();
+        self.lineage = circuit.lineage();
+        self.base_revision = circuit.revision();
+        self.revision = circuit.revision();
+        self.seed_current(circuit, doc);
+    }
+
+    fn clear_ring(&mut self) {
+        while let Some(meta) = self.entries.pop_front() {
+            for offset in 0..meta.len {
+                let idx = (meta.start + offset) % self.max_facts;
+                self.facts_ring[idx] = None;
+            }
+        }
+        self.ring_head = 0;
+        self.ring_len = 0;
+        self.oversized_entry = None;
+        self.current.retired_pin_numbers.clear();
+    }
+
+    #[inline]
+    pub const fn lineage(&self) -> DocLineage {
+        self.lineage
+    }
+
+    /// Earliest revision from which `since(r)` is answerable (`base <= r <= now`, `CK8`).
+    #[inline]
+    pub const fn base_revision(&self) -> u64 {
+        self.base_revision
+    }
+
+    /// Current revision stored in the journal (`now`).
+    #[inline]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    #[inline]
+    pub fn retained_revisions(&self) -> usize {
+        if self.oversized_entry.is_some() {
+            1
+        } else {
+            self.entries.len()
+        }
+    }
+
+    #[inline]
+    pub fn retained_facts(&self) -> usize {
+        if let Some((_, ref facts)) = self.oversized_entry {
+            facts.len()
+        } else {
+            self.ring_len
+        }
+    }
+
+    #[inline]
+    pub const fn churn(&self) -> KeyChurn {
+        self.churn
+    }
+
+    /// Updates `circuit` via `Circuit::update` and records the revision transition into `self`
+    /// (`CD5`, `CD6`, `CK8`, `CD18`).
+    pub fn update(
+        &mut self,
+        circuit: &mut Circuit,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        change: &Change,
+    ) {
+        let outcome = circuit.update_inner(doc, symbols, change);
+        self.record_with_outcome(circuit, doc, change, outcome);
+    }
+
+    /// Records a transition after `circuit` has already been updated for `change`.
+    pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change) {
+        let doc_lineage = doc.lineage();
+        let doc_rev = doc.revision();
+        if self.lineage != doc_lineage
+            || circuit.lineage() != doc_lineage
+            || change.lineage != doc_lineage
+        {
+            self.reset(circuit, doc);
+            return;
+        }
+        if change.dirty.is_none()
+            && change.revision == doc_rev
+            && doc_rev == self.revision
+            && circuit.revision() == doc_rev
+        {
+            return;
+        }
+        if circuit.revision() != doc_rev
+            || change.revision != doc_rev
+            || Some(doc_rev) != self.revision.checked_add(1)
+        {
+            self.reset(circuit, doc);
+            return;
+        }
+        self.record_incremental(circuit, doc, change, doc_rev);
+    }
+
+    fn record_with_outcome(
+        &mut self,
+        circuit: &Circuit,
+        doc: &Doc,
+        change: &Change,
+        outcome: UpdateOutcome,
+    ) {
+        match outcome {
+            UpdateOutcome::NoOp => {}
+            UpdateOutcome::Rebuilt => self.reset(circuit, doc),
+            UpdateOutcome::Incremental => {
+                if self.lineage != circuit.lineage()
+                    || Some(circuit.revision()) != self.revision.checked_add(1)
+                {
+                    self.reset(circuit, doc);
+                    return;
+                }
+                self.record_incremental(circuit, doc, change, circuit.revision());
+            }
+        }
+    }
+
+    /// Computes the full sorted fact set directly from `(circuit, doc)` without consulting the
+    /// journal (`CINV4` snapshot oracle).
+    pub fn snapshot_facts(circuit: &Circuit, doc: &Doc) -> Vec<Fact> {
+        let mut facts = Vec::new();
+        for part_row in circuit.part_rows() {
+            let part_id = circuit.part_id(part_row);
+            let des = Arc::from(circuit.part_designator(part_row));
+            let val = Arc::from(circuit.part_value(part_row));
+            facts.push(Fact::PartField {
+                part: part_id,
+                field: PartFieldKind::Designator,
+                value: des,
+            });
+            facts.push(Fact::PartField {
+                part: part_id,
+                field: PartFieldKind::Value,
+                value: val,
+            });
+            let (source_id, content_hash) = doc_part_def_info(doc, part_id);
+            facts.push(Fact::PartDef {
+                part: part_id,
+                source_id,
+                content_hash,
+            });
+            if let Some(params) = doc.part_params(part_id) {
+                for (name, param_val) in params {
+                    facts.push(Fact::PartParam {
+                        part: part_id,
+                        name: Arc::clone(name),
+                        raw: Arc::from(param_val.display_text().as_ref()),
+                    });
+                }
+            }
+            for pin_row in circuit.part_pin_rows(part_row) {
+                let pin_idx = circuit.pin_index(pin_row);
+                let net_row = circuit.pin_net_row(pin_row);
+                let key = circuit.net_key(net_row).clone();
+                facts.push(Fact::PinOnNet {
+                    part: part_id,
+                    pin: pin_idx,
+                    key,
+                });
+            }
+        }
+
+        for net_row in circuit.net_rows() {
+            let key = circuit.net_key(net_row).clone();
+            let name = Arc::from(circuit.net_display_name(net_row));
+            let kind = circuit.net_kind(net_row);
+            facts.push(Fact::NetName {
+                key: key.clone(),
+                name,
+            });
+            facts.push(Fact::NetKind {
+                key: key.clone(),
+                kind,
+            });
+            for &label_id in circuit.net_labels(net_row) {
+                let label = doc.label(label_id).expect("live label exists");
+                facts.push(Fact::LabelOnNet {
+                    label: label_id,
+                    key: key.clone(),
+                });
+                facts.push(Fact::LabelText {
+                    label: label_id,
+                    text: Arc::clone(&label.text),
+                });
+            }
+        }
+
+        facts.sort_unstable();
+        facts.dedup();
+        facts
+    }
+
+    fn seed_current(&mut self, circuit: &Circuit, doc: &Doc) {
+        for p in &mut self.current.parts {
+            p.live = false;
+            p.params.clear();
+            p.pin_keys.clear();
+            p.pin_numbers.clear();
+        }
+        for l in &mut self.current.labels {
+            l.live = false;
+        }
+        self.current.net_id_to_key = LookupMap::with_capacity(circuit.net_count());
+        self.current.nets_by_key = LookupMap::with_capacity(circuit.net_count());
+        self.current.tracked_nets.clear();
+        self.current.free_net_slots.clear();
+        self.current.findings.clear();
+        self.current.retired_pin_numbers.clear();
+
+        for part_row in circuit.part_rows() {
+            let part_id = circuit.part_id(part_row);
+            let idx = part_id.0 as usize;
+            if idx >= self.current.parts.len() {
+                self.current
+                    .parts
+                    .resize_with(idx + 1, TrackedPart::default);
+            }
+            let tp = &mut self.current.parts[idx];
+            tp.live = true;
+            tp.designator = Arc::from(circuit.part_designator(part_row));
+            tp.value = Arc::from(circuit.part_value(part_row));
+            let (source_id, content_hash) = doc_part_def_info(doc, part_id);
+            tp.def_source_id = source_id;
+            tp.def_content_hash = content_hash;
+            tp.params.clear();
+            if let Some(params) = doc.part_params(part_id) {
+                for (name, val) in params {
+                    tp.params
+                        .push((Arc::clone(name), Arc::from(val.display_text().as_ref())));
+                }
+            }
+            tp.pin_keys.clear();
+            tp.pin_numbers.clear();
+            for pin_row in circuit.part_pin_rows(part_row) {
+                let net_row = circuit.pin_net_row(pin_row);
+                tp.pin_keys.push(circuit.net_key(net_row).clone());
+                tp.pin_numbers
+                    .push(circuit.pin_number(pin_row).map(Arc::from));
+            }
+        }
+
+        for net_row in circuit.net_rows() {
+            let doc_net_id = circuit.net_doc_id(net_row);
+            let key = circuit.net_key(net_row).clone();
+            let name: Arc<str> = Arc::from(circuit.net_display_name(net_row));
+            let kind = circuit.net_kind(net_row);
+
+            self.current.net_id_to_key.insert(doc_net_id, key.clone());
+            let slot_idx = self.alloc_tracked_net_slot();
+            let tn = &mut self.current.tracked_nets[slot_idx];
+            tn.has_net_facts = true;
+            tn.name = name;
+            tn.kind = kind;
+            tn.pins.clear();
+            tn.pins.extend_from_slice(circuit.net_pins(net_row));
+            tn.pins.sort_unstable_by_key(|&(p, pin)| (p.0, pin));
+            tn.labels.clear();
+            tn.labels.extend_from_slice(circuit.net_labels(net_row));
+            tn.labels.sort_unstable_by_key(|l| l.0);
+            self.current.nets_by_key.insert(key.clone(), slot_idx);
+
+            for &label_id in circuit.net_labels(net_row) {
+                let l_idx = label_id.0 as usize;
+                if l_idx >= self.current.labels.len() {
+                    self.current
+                        .labels
+                        .resize_with(l_idx + 1, TrackedLabel::default);
+                }
+                let label = doc.label(label_id).expect("live label exists");
+                let tl = &mut self.current.labels[l_idx];
+                tl.live = true;
+                tl.text = Arc::clone(&label.text);
+                tl.key = key.clone();
+            }
+        }
+    }
+
+    fn alloc_tracked_net_slot(&mut self) -> usize {
+        if let Some(slot) = self.current.free_net_slots.pop() {
+            let tn = &mut self.current.tracked_nets[slot];
+            tn.has_net_facts = false;
+            tn.pins.clear();
+            tn.labels.clear();
+            slot
+        } else {
+            let slot = self.current.tracked_nets.len();
+            self.current.tracked_nets.push(TrackedNet::default());
+            slot
+        }
+    }
+
+    fn get_or_create_tracked_net_slot(&mut self, key: &CircuitKey) -> usize {
+        if let Some(&slot) = self.current.nets_by_key.get(key) {
+            return slot;
+        }
+        let slot = self.alloc_tracked_net_slot();
+        self.current.nets_by_key.insert(key.clone(), slot);
+        slot
+    }
+
+    fn add_pin_to_tracked_net(&mut self, key: &CircuitKey, part: PartId, pin: u32) {
+        let slot = self.get_or_create_tracked_net_slot(key);
+        let pins = &mut self.current.tracked_nets[slot].pins;
+        let pos = pins.partition_point(|&(p, pi)| (p.0, pi) < (part.0, pin));
+        if pins.get(pos) != Some(&(part, pin)) {
+            pins.insert(pos, (part, pin));
+        }
+    }
+
+    fn remove_pin_from_tracked_net(&mut self, key: &CircuitKey, part: PartId, pin: u32) {
+        if let Some(&slot) = self.current.nets_by_key.get(key) {
+            let pins = &mut self.current.tracked_nets[slot].pins;
+            if let Ok(pos) = pins.binary_search_by_key(&(part.0, pin), |&(p, pi)| (p.0, pi)) {
+                pins.remove(pos);
+            }
+        }
+    }
+
+    fn add_label_to_tracked_net(&mut self, key: &CircuitKey, label: LabelId) {
+        let slot = self.get_or_create_tracked_net_slot(key);
+        let labels = &mut self.current.tracked_nets[slot].labels;
+        let pos = labels.partition_point(|&l| l.0 < label.0);
+        if labels.get(pos) != Some(&label) {
+            labels.insert(pos, label);
+        }
+    }
+
+    fn remove_label_from_tracked_net(&mut self, key: &CircuitKey, label: LabelId) {
+        if let Some(&slot) = self.current.nets_by_key.get(key) {
+            let labels = &mut self.current.tracked_nets[slot].labels;
+            if let Ok(pos) = labels.binary_search_by_key(&label.0, |l| l.0) {
+                labels.remove(pos);
+            }
+        }
+    }
+
+    fn record_incremental(
+        &mut self,
+        circuit: &Circuit,
+        doc: &Doc,
+        change: &Change,
+        doc_revision: u64,
+    ) {
+        self.scratch.begin_marks(circuit.net_count());
+
+        // Track moved pins/labels for CQ1 churn classification (distinguishing explicit moves from
+        // surviving pins whose net re-keyed).
+        for &moved in &change.net_delta.moved {
+            match moved.member {
+                NetMember::Pin { part, pin } => {
+                    self.scratch.moved_pins.push((part, pin));
+                }
+                NetMember::Label(label_id) => {
+                    self.scratch.moved_labels.push(label_id);
+                }
+                NetMember::Wire(_) => {}
+            }
+            if let Some(row) = circuit.net_row_by_doc_id(moved.to) {
+                self.scratch.mark_net(row);
+            }
+            if let Some(old_key) = self.current.net_id_to_key.get(&moved.from) {
+                self.scratch.touched_keys.push(old_key.clone());
+            }
+        }
+        self.scratch
+            .moved_pins
+            .sort_unstable_by_key(|&(p, pin)| (p.0, pin));
+        self.scratch.moved_labels.sort_unstable_by_key(|l| l.0);
+
+        // 1. Removals (must run before additions in case a batch frees and reuses an id slot).
+        for &item in &change.removed {
+            match item {
+                ItemId::Part(part_id) => {
+                    let idx = part_id.0 as usize;
+                    if idx < self.current.parts.len() && self.current.parts[idx].live {
+                        let old_des = Arc::clone(&self.current.parts[idx].designator);
+                        let old_val = Arc::clone(&self.current.parts[idx].value);
+                        let old_src = Arc::clone(&self.current.parts[idx].def_source_id);
+                        let old_hash = self.current.parts[idx].def_content_hash;
+
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::PartField {
+                                part: part_id,
+                                field: PartFieldKind::Designator,
+                                value: old_des,
+                            },
+                            sign: -1,
+                        });
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::PartField {
+                                part: part_id,
+                                field: PartFieldKind::Value,
+                                value: old_val,
+                            },
+                            sign: -1,
+                        });
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::PartDef {
+                                part: part_id,
+                                source_id: old_src,
+                                content_hash: old_hash,
+                            },
+                            sign: -1,
+                        });
+                        for (pname, praw) in self.current.parts[idx].params.drain(..) {
+                            self.scratch.delta.push(SignedFact {
+                                fact: Fact::PartParam {
+                                    part: part_id,
+                                    name: pname,
+                                    raw: praw,
+                                },
+                                sign: -1,
+                            });
+                        }
+                        let pin_count = self.current.parts[idx].pin_keys.len();
+                        for pin_idx in 0..pin_count {
+                            let old_key = self.current.parts[idx].pin_keys[pin_idx].clone();
+                            self.scratch.touched_keys.push(old_key.clone());
+                            self.remove_pin_from_tracked_net(&old_key, part_id, pin_idx as u32);
+                            self.scratch.delta.push(SignedFact {
+                                fact: Fact::PinOnNet {
+                                    part: part_id,
+                                    pin: pin_idx as u32,
+                                    key: old_key,
+                                },
+                                sign: -1,
+                            });
+                        }
+                        self.current.parts[idx].pin_keys.clear();
+                        let old_nums = std::mem::take(&mut self.current.parts[idx].pin_numbers);
+                        if old_nums.iter().any(Option::is_some) {
+                            self.current
+                                .retired_pin_numbers
+                                .push_back(RetiredPinNumbers {
+                                    rev: doc_revision,
+                                    part: part_id,
+                                    numbers: old_nums,
+                                });
+                        }
+                        self.current.parts[idx].live = false;
+                    }
+                }
+                ItemId::Label(label_id) => {
+                    let l_idx = label_id.0 as usize;
+                    if l_idx < self.current.labels.len() && self.current.labels[l_idx].live {
+                        let old_text = Arc::clone(&self.current.labels[l_idx].text);
+                        let old_key = self.current.labels[l_idx].key.clone();
+                        self.scratch.touched_keys.push(old_key.clone());
+                        self.remove_label_from_tracked_net(&old_key, label_id);
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::LabelOnNet {
+                                label: label_id,
+                                key: old_key,
+                            },
+                            sign: -1,
+                        });
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::LabelText {
+                                label: label_id,
+                                text: old_text,
+                            },
+                            sign: -1,
+                        });
+                        self.current.labels[l_idx].live = false;
+                    }
+                }
+                ItemId::Wire(_) => {}
+            }
+        }
+
+        // 2. Apply retired and renumbered NetIds in `net_id_to_key` (capturing old keys before
+        // overwrite).
+        for &net_id in &change.net_delta.retired {
+            if let Some(old_key) = self.current.net_id_to_key.remove(&net_id) {
+                self.scratch.touched_keys.push(old_key.clone());
+                self.scratch.retired_old_keys.push((net_id, old_key));
+            }
+        }
+        for &ren in &change.net_delta.renumbered {
+            if let Some(key) = self.current.net_id_to_key.remove(&ren.from) {
+                self.scratch.renumbered_keys.push((ren.to, key));
+            }
+        }
+        for i in 0..self.scratch.renumbered_keys.len() {
+            let (to_id, key) = self.scratch.renumbered_keys[i].clone();
+            self.current.net_id_to_key.insert(to_id, key);
+        }
+
+        // 3. Mark all post-edit touched nets in `circuit`.
+        for &net_id in &change.net_delta.created {
+            if let Some(row) = circuit.net_row_by_doc_id(net_id) {
+                self.scratch.mark_net(row);
+            }
+        }
+        for entry in &change.net_delta.mapping {
+            if let Some(row) = circuit.net_row_by_doc_id(entry.net) {
+                self.scratch.mark_net(row);
+            }
+        }
+        for &item in &change.added {
+            match item {
+                ItemId::Part(part_id) => {
+                    if let Some(part_row) = circuit.part_row(part_id) {
+                        for pin_row in circuit.part_pin_rows(part_row) {
+                            self.scratch.mark_net(circuit.pin_net_row(pin_row));
+                        }
+                    }
+                }
+                ItemId::Label(label_id) => {
+                    if let Some(label) = doc.label(label_id)
+                        && let Some(net_id) = doc.net_at(label.at)
+                        && let Some(row) = circuit.net_row_by_doc_id(net_id)
+                    {
+                        self.scratch.mark_net(row);
+                    }
+                }
+                ItemId::Wire(wire_id) => {
+                    if let Some(net_id) = doc.net_of(wire_id)
+                        && let Some(row) = circuit.net_row_by_doc_id(net_id)
+                    {
+                        self.scratch.mark_net(row);
+                    }
+                }
+            }
+        }
+        for &part_id in change.edited_parts.iter().chain(change.modified.iter()) {
+            if let Some(part_row) = circuit.part_row(part_id) {
+                for pin_row in circuit.part_pin_rows(part_row) {
+                    self.scratch.mark_net(circuit.pin_net_row(pin_row));
+                }
+            }
+        }
+        for &label_id in change
+            .modified_labels
+            .iter()
+            .chain(change.net_delta.labels.iter())
+        {
+            if let Some(label) = doc.label(label_id)
+                && let Some(net_id) = doc.net_at(label.at)
+                && let Some(row) = circuit.net_row_by_doc_id(net_id)
+            {
+                self.scratch.mark_net(row);
+            }
+        }
+        for &wire_id in &change.modified_wires {
+            if let Some(net_id) = doc.net_of(wire_id)
+                && let Some(row) = circuit.net_row_by_doc_id(net_id)
+            {
+                self.scratch.mark_net(row);
+            }
+        }
+
+        // 4. Additions (parts and labels).
+        for &item in &change.added {
+            match item {
+                ItemId::Part(part_id) => {
+                    let part_row = circuit.part_row(part_id).expect("added part in circuit");
+                    let idx = part_id.0 as usize;
+                    if idx >= self.current.parts.len() {
+                        self.current
+                            .parts
+                            .resize_with(idx + 1, TrackedPart::default);
+                    }
+                    let new_des: Arc<str> = Arc::from(circuit.part_designator(part_row));
+                    let new_val: Arc<str> = Arc::from(circuit.part_value(part_row));
+                    let (new_src, new_hash) = doc_part_def_info(doc, part_id);
+
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::PartField {
+                            part: part_id,
+                            field: PartFieldKind::Designator,
+                            value: Arc::clone(&new_des),
+                        },
+                        sign: 1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::PartField {
+                            part: part_id,
+                            field: PartFieldKind::Value,
+                            value: Arc::clone(&new_val),
+                        },
+                        sign: 1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::PartDef {
+                            part: part_id,
+                            source_id: Arc::clone(&new_src),
+                            content_hash: new_hash,
+                        },
+                        sign: 1,
+                    });
+
+                    self.current.parts[idx].live = true;
+                    self.current.parts[idx].designator = new_des;
+                    self.current.parts[idx].value = new_val;
+                    self.current.parts[idx].def_source_id = new_src;
+                    self.current.parts[idx].def_content_hash = new_hash;
+                    self.current.parts[idx].params.clear();
+                    if let Some(params) = doc.part_params(part_id) {
+                        for (name, val) in params {
+                            let raw: Arc<str> = Arc::from(val.display_text().as_ref());
+                            self.scratch.delta.push(SignedFact {
+                                fact: Fact::PartParam {
+                                    part: part_id,
+                                    name: Arc::clone(name),
+                                    raw: Arc::clone(&raw),
+                                },
+                                sign: 1,
+                            });
+                            self.current.parts[idx].params.push((Arc::clone(name), raw));
+                        }
+                    }
+                    self.current.parts[idx].pin_keys.clear();
+                    self.current.parts[idx].pin_numbers.clear();
+                    for pin_row in circuit.part_pin_rows(part_row) {
+                        let pin_idx = circuit.pin_index(pin_row);
+                        let net_row = circuit.pin_net_row(pin_row);
+                        let new_key = circuit.net_key(net_row).clone();
+                        let num = circuit.pin_number(pin_row).map(Arc::from);
+                        self.scratch.touched_keys.push(new_key.clone());
+                        self.current.parts[idx].pin_keys.push(new_key.clone());
+                        self.current.parts[idx].pin_numbers.push(num);
+                        self.add_pin_to_tracked_net(&new_key, part_id, pin_idx);
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::PinOnNet {
+                                part: part_id,
+                                pin: pin_idx,
+                                key: new_key,
+                            },
+                            sign: 1,
+                        });
+                    }
+                }
+                ItemId::Label(label_id) => {
+                    let label = doc.label(label_id).expect("added label in doc");
+                    let net_id = doc.net_at(label.at).expect("added label has net");
+                    let net_row = circuit
+                        .net_row_by_doc_id(net_id)
+                        .expect("added label net in circuit");
+                    let new_key = circuit.net_key(net_row).clone();
+                    let l_idx = label_id.0 as usize;
+                    if l_idx >= self.current.labels.len() {
+                        self.current
+                            .labels
+                            .resize_with(l_idx + 1, TrackedLabel::default);
+                    }
+                    self.current.labels[l_idx].live = true;
+                    self.current.labels[l_idx].text = Arc::clone(&label.text);
+                    self.current.labels[l_idx].key = new_key.clone();
+                    self.scratch.touched_keys.push(new_key.clone());
+                    self.add_label_to_tracked_net(&new_key, label_id);
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::LabelOnNet {
+                            label: label_id,
+                            key: new_key,
+                        },
+                        sign: 1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::LabelText {
+                            label: label_id,
+                            text: Arc::clone(&label.text),
+                        },
+                        sign: 1,
+                    });
+                }
+                ItemId::Wire(_) => {}
+            }
+        }
+
+        // 5. Surviving part edits (`edited_parts` and `modified`).
+        for &part_id in change.edited_parts.iter().chain(change.modified.iter()) {
+            let Some(part_row) = circuit.part_row(part_id) else {
+                continue;
+            };
+            let idx = part_id.0 as usize;
+            let new_des = circuit.part_designator(part_row);
+            if self.current.parts[idx].designator.as_ref() != new_des {
+                let old_des = Arc::clone(&self.current.parts[idx].designator);
+                let new_arc: Arc<str> = Arc::from(new_des);
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartField {
+                        part: part_id,
+                        field: PartFieldKind::Designator,
+                        value: old_des,
+                    },
+                    sign: -1,
+                });
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartField {
+                        part: part_id,
+                        field: PartFieldKind::Designator,
+                        value: Arc::clone(&new_arc),
+                    },
+                    sign: 1,
+                });
+                self.current.parts[idx].designator = new_arc;
+            }
+            let new_val = circuit.part_value(part_row);
+            if self.current.parts[idx].value.as_ref() != new_val {
+                let old_val = Arc::clone(&self.current.parts[idx].value);
+                let new_arc: Arc<str> = Arc::from(new_val);
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartField {
+                        part: part_id,
+                        field: PartFieldKind::Value,
+                        value: old_val,
+                    },
+                    sign: -1,
+                });
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartField {
+                        part: part_id,
+                        field: PartFieldKind::Value,
+                        value: Arc::clone(&new_arc),
+                    },
+                    sign: 1,
+                });
+                self.current.parts[idx].value = new_arc;
+            }
+        }
+        for &part_id in &change.modified {
+            let idx = part_id.0 as usize;
+            if idx >= self.current.parts.len() || !self.current.parts[idx].live {
+                continue;
+            }
+            let (new_src, new_hash) = doc_part_def_info(doc, part_id);
+            if self.current.parts[idx].def_source_id != new_src
+                || self.current.parts[idx].def_content_hash != new_hash
+            {
+                let old_src = Arc::clone(&self.current.parts[idx].def_source_id);
+                let old_hash = self.current.parts[idx].def_content_hash;
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartDef {
+                        part: part_id,
+                        source_id: old_src,
+                        content_hash: old_hash,
+                    },
+                    sign: -1,
+                });
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::PartDef {
+                        part: part_id,
+                        source_id: Arc::clone(&new_src),
+                        content_hash: new_hash,
+                    },
+                    sign: 1,
+                });
+                self.current.parts[idx].def_source_id = new_src;
+                self.current.parts[idx].def_content_hash = new_hash;
+            }
+            self.scratch.new_params.clear();
+            if let Some(params) = doc.part_params(part_id) {
+                for (name, val) in params {
+                    self.scratch
+                        .new_params
+                        .push((Arc::clone(name), Arc::from(val.display_text().as_ref())));
+                }
+            }
+            if self.current.parts[idx].params != self.scratch.new_params {
+                diff_sorted_params(
+                    part_id,
+                    &self.current.parts[idx].params,
+                    &self.scratch.new_params,
+                    &mut self.scratch.delta,
+                );
+                self.current.parts[idx].params.clear();
+                self.current.parts[idx]
+                    .params
+                    .append(&mut self.scratch.new_params);
+            }
+        }
+
+        // 6. Surviving label text edits.
+        for &label_id in change
+            .modified_labels
+            .iter()
+            .chain(change.net_delta.labels.iter())
+        {
+            let l_idx = label_id.0 as usize;
+            if l_idx >= self.current.labels.len() || !self.current.labels[l_idx].live {
+                continue;
+            }
+            let Some(label) = doc.label(label_id) else {
+                continue;
+            };
+            if self.current.labels[l_idx].text != label.text {
+                let old_text = Arc::clone(&self.current.labels[l_idx].text);
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::LabelText {
+                        label: label_id,
+                        text: old_text,
+                    },
+                    sign: -1,
+                });
+                self.scratch.delta.push(SignedFact {
+                    fact: Fact::LabelText {
+                        label: label_id,
+                        text: Arc::clone(&label.text),
+                    },
+                    sign: 1,
+                });
+                self.current.labels[l_idx].text = Arc::clone(&label.text);
+            }
+        }
+
+        // 7. Reconcile membership (`PinOnNet` and `LabelOnNet`) on every touched post-edit net,
+        // and record CQ1 key-churn counters for surviving nets.
+        for ti in 0..self.scratch.touched_nets.len() {
+            let net_row = self.scratch.touched_nets[ti];
+            let doc_net_id = circuit.net_doc_id(net_row);
+            let new_key = circuit.net_key(net_row).clone();
+            self.scratch.touched_keys.push(new_key.clone());
+
+            let prev_key_for_net_id = self
+                .current
+                .net_id_to_key
+                .insert(doc_net_id, new_key.clone());
+            let mut surviving_unmoved_pin_rekeys: u64 = 0;
+
+            if let Some(ref prev_key) = prev_key_for_net_id {
+                self.scratch.touched_keys.push(prev_key.clone());
+            }
+
+            for &(part_id, pin_idx) in circuit.net_pins(net_row) {
+                let p_idx = part_id.0 as usize;
+                let old_key = &self.current.parts[p_idx].pin_keys[pin_idx as usize];
+                if old_key != &new_key {
+                    let old_key_owned = old_key.clone();
+                    let was_explicitly_moved = self
+                        .scratch
+                        .moved_pins
+                        .binary_search_by_key(&(part_id.0, pin_idx), |&(p, pi)| (p.0, pi))
+                        .is_ok();
+                    if !was_explicitly_moved && prev_key_for_net_id.as_ref() == Some(&old_key_owned)
+                    {
+                        surviving_unmoved_pin_rekeys += 1;
+                    }
+                    self.scratch.touched_keys.push(old_key_owned.clone());
+                    self.remove_pin_from_tracked_net(&old_key_owned, part_id, pin_idx);
+                    self.add_pin_to_tracked_net(&new_key, part_id, pin_idx);
+                    self.current.parts[p_idx].pin_keys[pin_idx as usize] = new_key.clone();
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::PinOnNet {
+                            part: part_id,
+                            pin: pin_idx,
+                            key: old_key_owned,
+                        },
+                        sign: -1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::PinOnNet {
+                            part: part_id,
+                            pin: pin_idx,
+                            key: new_key.clone(),
+                        },
+                        sign: 1,
+                    });
+                }
+            }
+
+            for &label_id in circuit.net_labels(net_row) {
+                let l_idx = label_id.0 as usize;
+                let old_key = &self.current.labels[l_idx].key;
+                if old_key != &new_key {
+                    let old_key_owned = old_key.clone();
+                    self.scratch.touched_keys.push(old_key_owned.clone());
+                    self.remove_label_from_tracked_net(&old_key_owned, label_id);
+                    self.add_label_to_tracked_net(&new_key, label_id);
+                    self.current.labels[l_idx].key = new_key.clone();
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::LabelOnNet {
+                            label: label_id,
+                            key: old_key_owned,
+                        },
+                        sign: -1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::LabelOnNet {
+                            label: label_id,
+                            key: new_key.clone(),
+                        },
+                        sign: 1,
+                    });
+                }
+            }
+
+            // CQ1 key-churn accounting when a surviving `NetId` changed its `CircuitKey`.
+            if let Some(prev_key) = prev_key_for_net_id
+                && prev_key != new_key
+            {
+                match (&prev_key, &new_key) {
+                    (CircuitKey::Pin { .. }, CircuitKey::Pin { .. }) => {
+                        self.churn.unlabelled_net_rekeys += 1;
+                        self.churn.unlabelled_pin_fact_churn += surviving_unmoved_pin_rekeys;
+                    }
+                    (CircuitKey::Label(_), CircuitKey::Label(_)) => {
+                        self.churn.labelled_net_rekeys += 1;
+                    }
+                    (CircuitKey::Wire(_), CircuitKey::Wire(_)) => {
+                        self.churn.wire_net_rekeys += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // 8. Reconcile `NetName` and `NetKind` across all touched `CircuitKey`s.
+        self.scratch.touched_keys.sort_unstable();
+        self.scratch.touched_keys.dedup();
+        for ki in 0..self.scratch.touched_keys.len() {
+            let key = self.scratch.touched_keys[ki].clone();
+            let old_slot = self.current.nets_by_key.get(&key).copied();
+            let new_row = circuit.net_by_key(&key).map(|r| r.row());
+
+            let old_state = old_slot.and_then(|s| {
+                let tn = &self.current.tracked_nets[s];
+                tn.has_net_facts.then(|| (Arc::clone(&tn.name), tn.kind))
+            });
+            let new_state = new_row.map(|row| {
+                (
+                    Arc::from(circuit.net_display_name(row)),
+                    circuit.net_kind(row),
+                )
+            });
+
+            match (old_state, new_state) {
+                (Some((old_name, old_kind)), Some((new_name, new_kind))) => {
+                    let slot = old_slot.expect("old_slot exists");
+                    if old_name != new_name {
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::NetName {
+                                key: key.clone(),
+                                name: old_name,
+                            },
+                            sign: -1,
+                        });
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::NetName {
+                                key: key.clone(),
+                                name: Arc::clone(&new_name),
+                            },
+                            sign: 1,
+                        });
+                        self.current.tracked_nets[slot].name = new_name;
+                    }
+                    if old_kind != new_kind {
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::NetKind {
+                                key: key.clone(),
+                                kind: old_kind,
+                            },
+                            sign: -1,
+                        });
+                        self.scratch.delta.push(SignedFact {
+                            fact: Fact::NetKind {
+                                key,
+                                kind: new_kind,
+                            },
+                            sign: 1,
+                        });
+                        self.current.tracked_nets[slot].kind = new_kind;
+                    }
+                }
+                (Some((old_name, old_kind)), None) => {
+                    let slot = old_slot.expect("old_slot exists");
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::NetName {
+                            key: key.clone(),
+                            name: old_name,
+                        },
+                        sign: -1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::NetKind {
+                            key: key.clone(),
+                            kind: old_kind,
+                        },
+                        sign: -1,
+                    });
+                    self.current.tracked_nets[slot].has_net_facts = false;
+                    if self.current.tracked_nets[slot].pins.is_empty()
+                        && self.current.tracked_nets[slot].labels.is_empty()
+                    {
+                        self.current.nets_by_key.remove(&key);
+                        self.current.free_net_slots.push(slot);
+                    }
+                }
+                (None, Some((new_name, new_kind))) => {
+                    let slot = self.get_or_create_tracked_net_slot(&key);
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::NetName {
+                            key: key.clone(),
+                            name: Arc::clone(&new_name),
+                        },
+                        sign: 1,
+                    });
+                    self.scratch.delta.push(SignedFact {
+                        fact: Fact::NetKind {
+                            key,
+                            kind: new_kind,
+                        },
+                        sign: 1,
+                    });
+                    let tn = &mut self.current.tracked_nets[slot];
+                    tn.has_net_facts = true;
+                    tn.name = new_name;
+                    tn.kind = new_kind;
+                }
+                (None, None) => {
+                    if let Some(slot) = old_slot
+                        && self.current.tracked_nets[slot].pins.is_empty()
+                        && self.current.tracked_nets[slot].labels.is_empty()
+                    {
+                        self.current.nets_by_key.remove(&key);
+                        self.current.free_net_slots.push(slot);
+                    }
+                }
+            }
+        }
+
+        // 9. Sort, coalesce opposing signs, and append to the bounded ring (`CD6`, `CK8`).
+        coalesce_signed_facts(&mut self.scratch.delta);
+        self.push_entry(doc_revision);
+    }
+
+    fn push_entry(&mut self, rev: u64) {
+        let entry_len = self.scratch.delta.len();
+        self.revision = rev;
+        self.churn.revisions_recorded += 1;
+        self.churn.total_facts_recorded += entry_len as u64;
+
+        // Oversized path (`CK8`, `CINV6`): store alone and evict all older entries.
+        if entry_len > self.max_facts {
+            self.evict_all_to_before(rev);
+            let mut owned = Vec::with_capacity(entry_len);
+            owned.append(&mut self.scratch.delta);
+            self.oversized_entry = Some((rev, owned));
+            self.base_revision = rev.saturating_sub(1);
+            self.churn.oversized_entries += 1;
+            return;
+        }
+
+        // If an oversized entry was previously held alone, the next edit evicts it (`CK8`).
+        if let Some((over_rev, _)) = self.oversized_entry.take() {
+            self.base_revision = over_rev;
+            self.churn.evicted_entries += 1;
+            self.prune_retired_pin_numbers();
+        }
+
+        // Evict oldest entries until both `entries.len() < max_revisions` and
+        // `ring_len + entry_len <= max_facts`.
+        while self.entries.len() >= self.max_revisions || self.ring_len + entry_len > self.max_facts
+        {
+            if !self.evict_oldest() {
+                break;
+            }
+        }
+
+        let start = (self.ring_head + self.ring_len) % self.max_facts;
+        for (i, item) in self.scratch.delta.drain(..).enumerate() {
+            let idx = (start + i) % self.max_facts;
+            self.facts_ring[idx] = Some(item);
+        }
+        self.ring_len += entry_len;
+        self.entries.push_back(EntryMeta {
+            revision: rev,
+            start,
+            len: entry_len,
+        });
+    }
+
+    fn evict_all_to_before(&mut self, new_rev: u64) {
+        if let Some((over_rev, _)) = self.oversized_entry.take() {
+            self.churn.evicted_entries += 1;
+            let _ = over_rev;
+        }
+        while let Some(meta) = self.entries.pop_front() {
+            for offset in 0..meta.len {
+                let idx = (meta.start + offset) % self.max_facts;
+                self.facts_ring[idx] = None;
+            }
+            self.churn.evicted_entries += 1;
+        }
+        self.ring_head = 0;
+        self.ring_len = 0;
+        self.base_revision = new_rev.saturating_sub(1);
+        self.prune_retired_pin_numbers();
+    }
+
+    fn evict_oldest(&mut self) -> bool {
+        let Some(meta) = self.entries.pop_front() else {
+            return false;
+        };
+        for offset in 0..meta.len {
+            let idx = (meta.start + offset) % self.max_facts;
+            self.facts_ring[idx] = None;
+        }
+        self.ring_head = (self.ring_head + meta.len) % self.max_facts;
+        self.ring_len -= meta.len;
+        self.churn.evicted_entries += 1;
+
+        self.base_revision = if let Some(next_oldest) = self.entries.front() {
+            next_oldest.revision.saturating_sub(1)
+        } else {
+            meta.revision
+        };
+        self.prune_retired_pin_numbers();
+        true
+    }
+
+    fn prune_retired_pin_numbers(&mut self) {
+        while let Some(front) = self.current.retired_pin_numbers.front() {
+            if front.rev <= self.base_revision {
+                self.current.retired_pin_numbers.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn entry_meta_at(&self, rev: u64) -> Option<EntryMeta> {
+        let first_rev = self.entries.front()?.revision;
+        if rev < first_rev {
+            return None;
+        }
+        let idx = (rev - first_rev) as usize;
+        let meta = self.entries.get(idx).copied()?;
+        debug_assert_eq!(meta.revision, rev);
+        Some(meta)
+    }
+
+    fn get_ring_fact(&self, meta: EntryMeta, offset: usize) -> &SignedFact {
+        let idx = (meta.start + offset) % self.max_facts;
+        self.facts_ring[idx]
+            .as_ref()
+            .expect("retained ring slot populated")
+    }
+
+    /// Returns the consolidated signed fact diff over `(r0, r1]` if `base <= r0 <= r1 <= now`.
+    pub fn consolidate_facts(&self, r0: u64, r1: u64) -> Option<Vec<SignedFact>> {
+        if r1 > self.revision || r0 < self.base_revision || r0 > r1 {
+            return None;
+        }
+        let mut out = Vec::new();
+        self.consolidate_facts_into(r0, r1, &mut out, &mut Vec::new());
+        Some(out)
+    }
+
+    fn consolidate_facts_into(
+        &self,
+        r0: u64,
+        r1: u64,
+        out: &mut Vec<SignedFact>,
+        heads_buf: &mut Vec<MergeHead>,
+    ) {
+        out.clear();
+        heads_buf.clear();
+        if r0 == r1 {
+            return;
+        }
+        if let Some((over_rev, ref facts)) = self.oversized_entry {
+            if r0 < over_rev && over_rev <= r1 {
+                out.extend(facts.iter().cloned());
+            }
+            return;
+        }
+
+        let k = (r1 - r0) as usize;
+        if k == 1 {
+            if let Some(meta) = self.entry_meta_at(r1) {
+                for off in 0..meta.len {
+                    out.push(self.get_ring_fact(meta, off).clone());
+                }
+            }
+            return;
+        }
+
+        // O(F log k) k-way merge using a min-heap of stream heads.
+        let mut heap: BinaryHeap<Reverse<HeapItem<'_>>> = BinaryHeap::with_capacity(k);
+        for rev in (r0 + 1)..=r1 {
+            if let Some(meta) = self.entry_meta_at(rev)
+                && meta.len > 0
+            {
+                let stream_idx = heads_buf.len();
+                heads_buf.push(MergeHead { meta, offset: 0 });
+                let sf = self.get_ring_fact(meta, 0);
+                heap.push(Reverse(HeapItem {
+                    fact: &sf.fact,
+                    sign: sf.sign,
+                    stream_idx,
+                }));
+            }
+        }
+
+        while let Some(Reverse(first)) = heap.pop() {
+            let min_fact = first.fact;
+            let mut net_sign = i32::from(first.sign);
+
+            // Advance `first.stream_idx`.
+            let head = &mut heads_buf[first.stream_idx];
+            head.offset += 1;
+            if head.offset < head.meta.len {
+                let next_sf = self.get_ring_fact(head.meta, head.offset);
+                heap.push(Reverse(HeapItem {
+                    fact: &next_sf.fact,
+                    sign: next_sf.sign,
+                    stream_idx: first.stream_idx,
+                }));
+            }
+
+            while let Some(Reverse(peek)) = heap.peek()
+                && peek.fact == min_fact
+            {
+                let Reverse(same) = heap.pop().expect("peeked item");
+                net_sign += i32::from(same.sign);
+                let h = &mut heads_buf[same.stream_idx];
+                h.offset += 1;
+                if h.offset < h.meta.len {
+                    let next_sf = self.get_ring_fact(h.meta, h.offset);
+                    heap.push(Reverse(HeapItem {
+                        fact: &next_sf.fact,
+                        sign: next_sf.sign,
+                        stream_idx: same.stream_idx,
+                    }));
+                }
+            }
+
+            if net_sign != 0 {
+                debug_assert!(net_sign == 1 || net_sign == -1);
+                out.push(SignedFact {
+                    fact: min_fact.clone(),
+                    sign: net_sign as i8,
+                });
+            }
+        }
+    }
+
+    /// Queries changes between `revision` and `self.revision()` (`CD6`, `CK8`).
+    pub fn since(&self, revision: u64) -> Since {
+        self.interval(revision, self.revision)
+    }
+
+    /// Queries changes between `revision` and `self.revision()` after verifying `(doc.lineage(),
+    /// doc.revision())` matches (`CINV5`, `CD18`).
+    pub fn since_checked(&self, doc: &Doc, revision: u64) -> Result<Since, Stale> {
+        if self.lineage != doc.lineage() || self.revision != doc.revision() {
+            return Err(Stale {
+                circuit_lineage: self.lineage,
+                circuit_revision: self.revision,
+                doc_lineage: doc.lineage(),
+                doc_revision: doc.revision(),
+            });
+        }
+        Ok(self.since(revision))
+    }
+
+    /// Zero-allocation warm path for [`Journal::since`] (`CB4`, `CINV6`).
+    pub fn since_with<'s>(&self, revision: u64, scratch: &'s mut SinceScratch) -> SinceView<'s> {
+        self.interval_with(revision, self.revision, scratch)
+    }
+
+    /// Queries the consolidated diff and classified events over `(r0, r1]` (`CD6`, `CINV4`).
+    pub fn interval(&self, r0: u64, r1: u64) -> Since {
+        let mut scratch = SinceScratch::new();
+        match self.interval_with(r0, r1, &mut scratch) {
+            SinceView::Delta { from, to, .. } => Since::Delta {
+                from,
+                to,
+                facts: scratch.facts,
+                events: scratch.events,
+            },
+            SinceView::Truncated {
+                requested,
+                base,
+                current,
+            } => Since::Truncated {
+                requested,
+                base,
+                current,
+            },
+            SinceView::UnknownRevision { requested, current } => {
+                Since::UnknownRevision { requested, current }
+            }
+        }
+    }
+
+    /// Zero-allocation warm path for [`Journal::interval`] (`CD6`, `CINV4`, `CINV6`).
+    pub fn interval_with<'s>(
+        &self,
+        r0: u64,
+        r1: u64,
+        scratch: &'s mut SinceScratch,
+    ) -> SinceView<'s> {
+        if r1 > self.revision {
+            return SinceView::UnknownRevision {
+                requested: r1,
+                current: self.revision,
+            };
+        }
+        if r0 > self.revision {
+            return SinceView::UnknownRevision {
+                requested: r0,
+                current: self.revision,
+            };
+        }
+        if r0 < self.base_revision {
+            return SinceView::Truncated {
+                requested: r0,
+                base: self.base_revision,
+                current: self.revision,
+            };
+        }
+        if r0 > r1 {
+            return SinceView::UnknownRevision {
+                requested: r0,
+                current: r1,
+            };
+        }
+
+        scratch.clear_for_query();
+        if r0 == r1 {
+            return SinceView::Delta {
+                from: r0,
+                to: r1,
+                facts: &scratch.facts,
+                events: &scratch.events,
+            };
+        }
+
+        self.consolidate_facts_into(r0, r1, &mut scratch.facts, &mut scratch.merge_heads);
+        if scratch.facts.is_empty() {
+            return SinceView::Delta {
+                from: r0,
+                to: r1,
+                facts: &scratch.facts,
+                events: &scratch.events,
+            };
+        }
+
+        self.reconstruct_and_classify(r0, r1, scratch);
+
+        SinceView::Delta {
+            from: r0,
+            to: r1,
+            facts: &scratch.facts,
+            events: &scratch.events,
+        }
+    }
+
+    fn reconstruct_and_classify(&self, _r0: u64, r1: u64, scratch: &mut SinceScratch) {
+        // 1. Collect touched keys, parts, and labels from consolidated diff `D`.
+        for sf in &scratch.facts {
+            match &sf.fact {
+                Fact::PinOnNet { part, pin: _, key } => {
+                    scratch.touched_keys.push(key.clone());
+                    scratch.touched_parts.push(*part);
+                }
+                Fact::LabelOnNet { label, key } => {
+                    scratch.touched_keys.push(key.clone());
+                    scratch.touched_labels.push(*label);
+                }
+                Fact::LabelText { label, .. } => {
+                    scratch.touched_labels.push(*label);
+                }
+                Fact::NetName { key, .. } | Fact::NetKind { key, .. } => {
+                    scratch.touched_keys.push(key.clone());
+                }
+                Fact::PartField { part, .. }
+                | Fact::PartParam { part, .. }
+                | Fact::PartDef { part, .. } => {
+                    scratch.touched_parts.push(*part);
+                }
+                Fact::Finding { .. } => {}
+            }
+        }
+        scratch.touched_keys.sort_unstable();
+        scratch.touched_keys.dedup();
+        scratch.touched_parts.sort_unstable_by_key(|p| p.0);
+        scratch.touched_parts.dedup_by_key(|p| p.0);
+        scratch.touched_labels.sort_unstable_by_key(|l| l.0);
+        scratch.touched_labels.dedup_by_key(|l| l.0);
+
+        // 2. Seed `r1_nets` from `current`, then reverse `(r1 + 1)..=now` if `r1 < now` (`CD6`).
+        for key in &scratch.touched_keys {
+            let mut rn = ReconNet::default();
+            if let Some(&slot) = self.current.nets_by_key.get(key) {
+                let tn = &self.current.tracked_nets[slot];
+                if tn.has_net_facts {
+                    rn.name = Some(Arc::clone(&tn.name));
+                    rn.kind = Some(tn.kind);
+                }
+                for &(part, pin) in &tn.pins {
+                    rn.pins.insert((part.0, pin));
+                }
+                for &label in &tn.labels {
+                    rn.labels.insert(label.0);
+                }
+            }
+            scratch.r1_nets.insert(key.clone(), rn);
+        }
+
+        if r1 < self.revision {
+            for rev in ((r1 + 1)..=self.revision).rev() {
+                self.reverse_entry_nets_only(rev, &mut scratch.r1_nets);
+            }
+        }
+
+        // 3. Build `r0_nets` by reversing `D` onto a clone of `r1_nets`.
+        for (k, rn) in &scratch.r1_nets {
+            scratch.r0_nets.insert(k.clone(), rn.clone());
+        }
+        reverse_fact_slice_nets_only(&scratch.facts, &mut scratch.r0_nets);
+
+        // Include any parts/labels appearing in the reconstructed endpoint nets (e.g. stationary
+        // members on split/moved nets) so we have their display metadata at both endpoints.
+        for rn in scratch.r1_nets.values().chain(scratch.r0_nets.values()) {
+            for &(part, _) in &rn.pins {
+                scratch.touched_parts.push(PartId(part));
+            }
+            for &label in &rn.labels {
+                scratch.touched_labels.push(LabelId(label));
+            }
+        }
+        scratch.touched_parts.sort_unstable_by_key(|p| p.0);
+        scratch.touched_parts.dedup_by_key(|p| p.0);
+        scratch.touched_labels.sort_unstable_by_key(|l| l.0);
+        scratch.touched_labels.dedup_by_key(|l| l.0);
+
+        // 4. Seed and reverse touched parts and labels at `r1` and `r0`.
+        for &part_id in &scratch.touched_parts {
+            let mut rp = ReconPart::default();
+            if let Some(tp) = self.current.parts.get(part_id.0 as usize)
+                && tp.live
+            {
+                rp.designator = Some(Arc::clone(&tp.designator));
+                rp.value = Some(Arc::clone(&tp.value));
+                rp.def = Some((Arc::clone(&tp.def_source_id), tp.def_content_hash));
+                for (name, raw) in &tp.params {
+                    rp.params.insert(Arc::clone(name), Arc::clone(raw));
+                }
+            }
+            scratch.r1_parts.insert(part_id.0, rp);
+        }
+        for &label_id in &scratch.touched_labels {
+            let mut rl = ReconLabel::default();
+            if let Some(tl) = self.current.labels.get(label_id.0 as usize)
+                && tl.live
+            {
+                rl.text = Some(Arc::clone(&tl.text));
+                rl.key = Some(tl.key.clone());
+            }
+            scratch.r1_labels.insert(label_id.0, rl);
+        }
+
+        if r1 < self.revision {
+            for rev in ((r1 + 1)..=self.revision).rev() {
+                self.reverse_entry_parts_and_labels(
+                    rev,
+                    &mut scratch.r1_parts,
+                    &mut scratch.r1_labels,
+                );
+            }
+        }
+
+        for (&p, rp) in &scratch.r1_parts {
+            scratch.r0_parts.insert(p, rp.clone());
+        }
+        for (&l, rl) in &scratch.r1_labels {
+            scratch.r0_labels.insert(l, rl.clone());
+        }
+        reverse_fact_slice_parts_and_labels(
+            &scratch.facts,
+            &mut scratch.r0_parts,
+            &mut scratch.r0_labels,
+        );
+
+        // 5. Classify events in CD6 precedence order.
+        let views = EndpointViews {
+            r0_nets: &scratch.r0_nets,
+            r1_nets: &scratch.r1_nets,
+            r0_parts: &scratch.r0_parts,
+            r1_parts: &scratch.r1_parts,
+            r0_labels: &scratch.r0_labels,
+            r1_labels: &scratch.r1_labels,
+        };
+        classify_events(
+            &scratch.facts,
+            &scratch.touched_parts,
+            &scratch.touched_labels,
+            &views,
+            |part, pin| self.resolve_pin_number(part, pin, r1),
+            &mut scratch.classify_work,
+            &mut scratch.events,
+        );
+    }
+
+    fn resolve_pin_number(&self, part: PartId, pin: u32, at_rev: u64) -> Option<Arc<str>> {
+        // Check if any retired/overwritten pin-number snapshot occurred strictly after `at_rev`.
+        for entry in &self.current.retired_pin_numbers {
+            if entry.part == part && entry.rev > at_rev {
+                return entry.numbers.get(pin as usize).and_then(Clone::clone);
+            }
+        }
+        self.current
+            .parts
+            .get(part.0 as usize)
+            .filter(|tp| tp.live)
+            .and_then(|tp| tp.pin_numbers.get(pin as usize))
+            .and_then(Clone::clone)
+    }
+
+    fn reverse_entry_nets_only(&self, rev: u64, nets: &mut BTreeMap<CircuitKey, ReconNet>) {
+        if let Some((over_rev, ref facts)) = self.oversized_entry {
+            if over_rev == rev {
+                reverse_fact_slice_nets_only(facts, nets);
+            }
+            return;
+        }
+        let Some(meta) = self.entry_meta_at(rev) else {
+            return;
+        };
+        // Undo `+1` first, then `-1` so single-valued NetName/NetKind never collide.
+        for sign_pass in [1i8, -1i8] {
+            for off in 0..meta.len {
+                let sf = self.get_ring_fact(meta, off);
+                if sf.sign == sign_pass {
+                    apply_net_fact_reverse(&sf.fact, sf.sign, nets);
+                }
+            }
+        }
+    }
+
+    fn reverse_entry_parts_and_labels(
+        &self,
+        rev: u64,
+        parts: &mut BTreeMap<u32, ReconPart>,
+        labels: &mut BTreeMap<u32, ReconLabel>,
+    ) {
+        if let Some((over_rev, ref facts)) = self.oversized_entry {
+            if over_rev == rev {
+                reverse_fact_slice_parts_and_labels(facts, parts, labels);
+            }
+            return;
+        }
+        let Some(meta) = self.entry_meta_at(rev) else {
+            return;
+        };
+        for sign_pass in [1i8, -1i8] {
+            for off in 0..meta.len {
+                let sf = self.get_ring_fact(meta, off);
+                if sf.sign == sign_pass {
+                    apply_part_label_fact_reverse(&sf.fact, sf.sign, parts, labels);
+                }
+            }
+        }
+    }
+}
+
+fn reverse_fact_slice_nets_only(facts: &[SignedFact], nets: &mut BTreeMap<CircuitKey, ReconNet>) {
+    for sign_pass in [1i8, -1i8] {
+        for sf in facts {
+            if sf.sign == sign_pass {
+                apply_net_fact_reverse(&sf.fact, sf.sign, nets);
+            }
+        }
+    }
+}
+
+fn reverse_fact_slice_parts_and_labels(
+    facts: &[SignedFact],
+    parts: &mut BTreeMap<u32, ReconPart>,
+    labels: &mut BTreeMap<u32, ReconLabel>,
+) {
+    for sign_pass in [1i8, -1i8] {
+        for sf in facts {
+            if sf.sign == sign_pass {
+                apply_part_label_fact_reverse(&sf.fact, sf.sign, parts, labels);
+            }
+        }
+    }
+}
+
+fn apply_net_fact_reverse(fact: &Fact, sign: i8, nets: &mut BTreeMap<CircuitKey, ReconNet>) {
+    match fact {
+        Fact::PinOnNet { part, pin, key } => {
+            if let Some(rn) = nets.get_mut(key) {
+                if sign > 0 {
+                    rn.pins.remove(&(part.0, *pin));
+                } else {
+                    rn.pins.insert((part.0, *pin));
+                }
+            }
+        }
+        Fact::LabelOnNet { label, key } => {
+            if let Some(rn) = nets.get_mut(key) {
+                if sign > 0 {
+                    rn.labels.remove(&label.0);
+                } else {
+                    rn.labels.insert(label.0);
+                }
+            }
+        }
+        Fact::NetName { key, name } => {
+            if let Some(rn) = nets.get_mut(key) {
+                if sign > 0 {
+                    if rn.name.as_ref() == Some(name) {
+                        rn.name = None;
+                    }
+                } else {
+                    rn.name = Some(Arc::clone(name));
+                }
+            }
+        }
+        Fact::NetKind { key, kind } => {
+            if let Some(rn) = nets.get_mut(key) {
+                if sign > 0 {
+                    if rn.kind == Some(*kind) {
+                        rn.kind = None;
+                    }
+                } else {
+                    rn.kind = Some(*kind);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_part_label_fact_reverse(
+    fact: &Fact,
+    sign: i8,
+    parts: &mut BTreeMap<u32, ReconPart>,
+    labels: &mut BTreeMap<u32, ReconLabel>,
+) {
+    match fact {
+        Fact::PartField { part, field, value } => {
+            if let Some(rp) = parts.get_mut(&part.0) {
+                let slot = match field {
+                    PartFieldKind::Designator => &mut rp.designator,
+                    PartFieldKind::Value => &mut rp.value,
+                };
+                if sign > 0 {
+                    if slot.as_ref() == Some(value) {
+                        *slot = None;
+                    }
+                } else {
+                    *slot = Some(Arc::clone(value));
+                }
+            }
+        }
+        Fact::PartParam { part, name, raw } => {
+            if let Some(rp) = parts.get_mut(&part.0) {
+                if sign > 0 {
+                    if rp.params.get(name) == Some(raw) {
+                        rp.params.remove(name);
+                    }
+                } else {
+                    rp.params.insert(Arc::clone(name), Arc::clone(raw));
+                }
+            }
+        }
+        Fact::PartDef {
+            part,
+            source_id,
+            content_hash,
+        } => {
+            if let Some(rp) = parts.get_mut(&part.0) {
+                if sign > 0 {
+                    if rp
+                        .def
+                        .as_ref()
+                        .is_some_and(|(s, h)| s == source_id && h == content_hash)
+                    {
+                        rp.def = None;
+                    }
+                } else {
+                    rp.def = Some((Arc::clone(source_id), *content_hash));
+                }
+            }
+        }
+        Fact::LabelText { label, text } => {
+            if let Some(rl) = labels.get_mut(&label.0) {
+                if sign > 0 {
+                    if rl.text.as_ref() == Some(text) {
+                        rl.text = None;
+                    }
+                } else {
+                    rl.text = Some(Arc::clone(text));
+                }
+            }
+        }
+        Fact::LabelOnNet { label, key } => {
+            if let Some(rl) = labels.get_mut(&label.0) {
+                if sign > 0 {
+                    if rl.key.as_ref() == Some(key) {
+                        rl.key = None;
+                    }
+                } else {
+                    rl.key = Some(key.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+struct EndpointViews<'a> {
+    r0_nets: &'a BTreeMap<CircuitKey, ReconNet>,
+    r1_nets: &'a BTreeMap<CircuitKey, ReconNet>,
+    r0_parts: &'a BTreeMap<u32, ReconPart>,
+    r1_parts: &'a BTreeMap<u32, ReconPart>,
+    r0_labels: &'a BTreeMap<u32, ReconLabel>,
+    r1_labels: &'a BTreeMap<u32, ReconLabel>,
+}
+
+type MemberKeyTuple = (u8, u32, u32);
+type QualifyingGroup = (NetEndpoint, Vec<MemberKeyTuple>);
+
+fn classify_events(
+    diff: &[SignedFact],
+    touched_parts: &[PartId],
+    touched_labels: &[LabelId],
+    views: &EndpointViews<'_>,
+    pin_number_at_r1: impl Fn(PartId, u32) -> Option<Arc<str>>,
+    work: &mut ClassifyWork,
+    events_out: &mut Vec<JournalEvent>,
+) {
+    let EndpointViews {
+        r0_nets,
+        r1_nets,
+        r0_parts,
+        r1_parts,
+        r0_labels,
+        r1_labels,
+    } = *views;
+
+    // Build member -> key maps for surviving and moved members at r0 and r1.
+    for (k, rn) in r0_nets {
+        for &(part, pin) in &rn.pins {
+            work.member_r0_key.insert((0, part, pin), k.clone());
+        }
+        for &label in &rn.labels {
+            work.member_r0_key.insert((1, label, 0), k.clone());
+        }
+    }
+    for (k, rn) in r1_nets {
+        for &(part, pin) in &rn.pins {
+            work.member_r1_key.insert((0, part, pin), k.clone());
+        }
+        for &label in &rn.labels {
+            work.member_r1_key.insert((1, label, 0), k.clone());
+        }
+    }
+
+    // 1. Split (`CD6` rule 1): one before-key whose members now lie in >= 2 after-keys, each
+    // holding >= 2 of them or the original key (stationary membership on original key).
+    let mut split_events: Vec<JournalEvent> = Vec::new();
+    for (k_before, rn0) in r0_nets {
+        if rn0.is_empty_membership() {
+            continue;
+        }
+        let mut by_after: BTreeMap<CircuitKey, Vec<MemberKeyTuple>> = BTreeMap::new();
+        for &(part, pin) in &rn0.pins {
+            let mk = (0, part, pin);
+            if let Some(k_after) = work.member_r1_key.get(&mk) {
+                by_after.entry(k_after.clone()).or_default().push(mk);
+            }
+        }
+        for &label in &rn0.labels {
+            let mk = (1, label, 0);
+            if let Some(k_after) = work.member_r1_key.get(&mk) {
+                by_after.entry(k_after.clone()).or_default().push(mk);
+            }
+        }
+
+        let mut qualifying: Vec<QualifyingGroup> = Vec::new();
+        for (k_after, members) in by_after {
+            let qualifies = members.len() >= 2 || (&k_after == k_before && !members.is_empty());
+            if qualifies
+                && let Some(ep) = r1_nets.get(&k_after).and_then(|rn| rn.endpoint(&k_after))
+            {
+                qualifying.push((ep, members));
+            }
+        }
+        if qualifying.len() >= 2 {
+            let Some(from_ep) = rn0.endpoint(k_before) else {
+                continue;
+            };
+            qualifying.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut to_eps = Vec::with_capacity(qualifying.len());
+            for (ep, members) in qualifying {
+                for m in members {
+                    work.used_members.insert(m);
+                }
+                to_eps.push(ep);
+            }
+            split_events.push(JournalEvent::Split {
+                from: from_ep,
+                to: to_eps,
+            });
+        }
+    }
+    split_events.sort_by(|a, b| {
+        let (JournalEvent::Split { from: fa, .. }, JournalEvent::Split { from: fb, .. }) = (a, b)
+        else {
+            unreachable!()
+        };
+        fa.cmp(fb)
+    });
+    events_out.extend(split_events);
+
+    // 2. Merge (`CD6` rule 2): two or more before-keys, each contributing >= 2 unused members, now
+    // share one after-key.
+    let mut merge_events: Vec<JournalEvent> = Vec::new();
+    for (k_after, rn1) in r1_nets {
+        if rn1.is_empty_membership() {
+            continue;
+        }
+        let mut by_before: BTreeMap<CircuitKey, Vec<MemberKeyTuple>> = BTreeMap::new();
+        for &(part, pin) in &rn1.pins {
+            let mk = (0, part, pin);
+            if !work.used_members.contains(&mk)
+                && let Some(k_before) = work.member_r0_key.get(&mk)
+            {
+                by_before.entry(k_before.clone()).or_default().push(mk);
+            }
+        }
+        for &label in &rn1.labels {
+            let mk = (1, label, 0);
+            if !work.used_members.contains(&mk)
+                && let Some(k_before) = work.member_r0_key.get(&mk)
+            {
+                by_before.entry(k_before.clone()).or_default().push(mk);
+            }
+        }
+
+        let mut qualifying: Vec<QualifyingGroup> = Vec::new();
+        for (k_before, members) in by_before {
+            if members.len() >= 2
+                && let Some(ep) = r0_nets.get(&k_before).and_then(|rn| rn.endpoint(&k_before))
+            {
+                qualifying.push((ep, members));
+            }
+        }
+        if qualifying.len() >= 2 {
+            let Some(to_ep) = rn1.endpoint(k_after) else {
+                continue;
+            };
+            qualifying.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut from_eps = Vec::with_capacity(qualifying.len());
+            for (ep, members) in qualifying {
+                for m in members {
+                    work.used_members.insert(m);
+                }
+                from_eps.push(ep);
+            }
+            merge_events.push(JournalEvent::Merge {
+                from: from_eps,
+                to: to_ep,
+            });
+        }
+    }
+    merge_events.sort_by(|a, b| {
+        let (JournalEvent::Merge { to: ta, .. }, JournalEvent::Merge { to: tb, .. }) = (a, b)
+        else {
+            unreachable!()
+        };
+        ta.cmp(tb)
+    });
+    events_out.extend(merge_events);
+
+    // 3. Rename (`CD6` rule 3): a net whose members are unchanged (non-empty) while its key or
+    // display name changed (`CTC-key-04`, `CTC-key-05`).
+    let mut rename_events: Vec<JournalEvent> = Vec::new();
+    for (k_before, rn0) in r0_nets {
+        if rn0.is_empty_membership() {
+            continue;
+        }
+        // Skip if any member of `rn0` was already consumed by split/merge.
+        let any_used = rn0
+            .pins
+            .iter()
+            .any(|&(part, pin)| work.used_members.contains(&(0, part, pin)))
+            || rn0
+                .labels
+                .iter()
+                .any(|&label| work.used_members.contains(&(1, label, 0)));
+        if any_used {
+            continue;
+        }
+
+        let first_mk = if let Some(&(part, pin)) = rn0.pins.first() {
+            (0, part, pin)
+        } else if let Some(&label) = rn0.labels.first() {
+            (1, label, 0)
+        } else {
+            continue;
+        };
+        let Some(k_after) = work.member_r1_key.get(&first_mk).cloned() else {
+            continue;
+        };
+        let Some(rn1) = r1_nets.get(&k_after) else {
+            continue;
+        };
+        if !rn0.has_same_members(rn1) {
+            continue;
+        }
+        // If the key itself changed, require `k_before` to have vanished and `k_after` to be new
+        // so label-swaps across two surviving keys classify as individual moves.
+        if k_before != &k_after {
+            let k_before_now_empty = r1_nets
+                .get(k_before)
+                .is_none_or(ReconNet::is_empty_membership);
+            let k_after_was_empty = r0_nets
+                .get(&k_after)
+                .is_none_or(ReconNet::is_empty_membership);
+            if !(k_before_now_empty && k_after_was_empty) {
+                continue;
+            }
+        }
+        let Some(from_ep) = rn0.endpoint(k_before) else {
+            continue;
+        };
+        let Some(to_ep) = rn1.endpoint(&k_after) else {
+            continue;
+        };
+        if from_ep != to_ep {
+            for &(part, pin) in &rn0.pins {
+                work.used_members.insert((0, part, pin));
+            }
+            for &label in &rn0.labels {
+                work.used_members.insert((1, label, 0));
+            }
+            rename_events.push(JournalEvent::Rename {
+                from: from_ep,
+                to: to_ep,
+            });
+        }
+    }
+    rename_events.sort_by(|a, b| {
+        let (JournalEvent::Rename { from: fa, to: ta }, JournalEvent::Rename { from: fb, to: tb }) =
+            (a, b)
+        else {
+            unreachable!()
+        };
+        fa.cmp(fb).then_with(|| ta.cmp(tb))
+    });
+    events_out.extend(rename_events);
+
+    // 4. Move (`CD6` rule 4): any remaining member whose key changed, one event per member.
+    let mut move_events: Vec<(MemberDisplay, NetEndpoint, NetEndpoint)> = Vec::new();
+    for (&mk, k_before) in &work.member_r0_key {
+        if work.used_members.contains(&mk) {
+            continue;
+        }
+        let Some(k_after) = work.member_r1_key.get(&mk) else {
+            continue;
+        };
+        if k_before == k_after {
+            continue;
+        }
+        let Some(from_ep) = r0_nets.get(k_before).and_then(|rn| rn.endpoint(k_before)) else {
+            continue;
+        };
+        let Some(to_ep) = r1_nets.get(k_after).and_then(|rn| rn.endpoint(k_after)) else {
+            continue;
+        };
+        let display = match member_from_sort_key(mk) {
+            NetMember::Pin { part, pin } => {
+                let des = r1_parts
+                    .get(&part.0)
+                    .and_then(|rp| rp.designator.as_ref())
+                    .or_else(|| r0_parts.get(&part.0).and_then(|rp| rp.designator.as_ref()))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from(""));
+                let pin_number = pin_number_at_r1(part, pin);
+                MemberDisplay::Pin {
+                    part,
+                    pin,
+                    designator: des,
+                    pin_number,
+                }
+            }
+            NetMember::Label(id) => {
+                let text = r1_labels
+                    .get(&id.0)
+                    .and_then(|rl| rl.text.as_ref())
+                    .or_else(|| r0_labels.get(&id.0).and_then(|rl| rl.text.as_ref()))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from(""));
+                MemberDisplay::Label { id, text }
+            }
+            NetMember::Wire(_) => unreachable!("wires are not journaled"),
+        };
+        move_events.push((display, from_ep, to_ep));
+    }
+    let _ = member_sort_key;
+    move_events.sort_by(|a, b| a.0.cmp(&b.0));
+    for (member, from, to) in move_events {
+        events_out.push(JournalEvent::Move { member, from, to });
+    }
+
+    // 5. Field and lifecycle events (`CD6` rule 5): `value`, `param`, `def`, `designator`,
+    // `label`, `add`, `remove`, `finding`.
+    let mut value_events = Vec::new();
+    let mut param_events = Vec::new();
+    let mut def_events = Vec::new();
+    let mut designator_events = Vec::new();
+    let mut add_part_events = Vec::new();
+    let mut remove_part_events = Vec::new();
+
+    for &part_id in touched_parts {
+        let p0 = r0_parts.get(&part_id.0).filter(|rp| rp.is_present());
+        let p1 = r1_parts.get(&part_id.0).filter(|rp| rp.is_present());
+        match (p0, p1) {
+            (None, Some(rp1)) => {
+                add_part_events.push(JournalEvent::AddPart {
+                    part: part_id,
+                    designator: rp1.designator.clone().unwrap_or_else(|| Arc::from("")),
+                    value: rp1.value.clone().unwrap_or_else(|| Arc::from("")),
+                });
+            }
+            (Some(rp0), None) => {
+                remove_part_events.push(JournalEvent::RemovePart {
+                    part: part_id,
+                    designator: rp0.designator.clone().unwrap_or_else(|| Arc::from("")),
+                    value: rp0.value.clone().unwrap_or_else(|| Arc::from("")),
+                });
+            }
+            (Some(rp0), Some(rp1)) => {
+                let des1 = rp1.designator.clone().unwrap_or_else(|| Arc::from(""));
+                let des0 = rp0.designator.clone().unwrap_or_else(|| Arc::from(""));
+                if rp0.value != rp1.value {
+                    value_events.push(JournalEvent::Value {
+                        part: part_id,
+                        designator: Arc::clone(&des1),
+                        from: rp0.value.clone().unwrap_or_else(|| Arc::from("")),
+                        to: rp1.value.clone().unwrap_or_else(|| Arc::from("")),
+                    });
+                }
+                if rp0.params != rp1.params {
+                    work.param_diff_names.clear();
+                    for name in rp0.params.keys().chain(rp1.params.keys()) {
+                        work.param_diff_names.push(Arc::clone(name));
+                    }
+                    work.param_diff_names
+                        .sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+                    work.param_diff_names.dedup();
+                    for name in &work.param_diff_names {
+                        let v0 = rp0.params.get(name);
+                        let v1 = rp1.params.get(name);
+                        if v0 != v1 {
+                            param_events.push(JournalEvent::Param {
+                                part: part_id,
+                                designator: Arc::clone(&des1),
+                                name: Arc::clone(name),
+                                from: v0.cloned(),
+                                to: v1.cloned(),
+                            });
+                        }
+                    }
+                }
+                if rp0.def != rp1.def
+                    && let (Some((s0, h0)), Some((s1, h1))) = (&rp0.def, &rp1.def)
+                {
+                    def_events.push(JournalEvent::Def {
+                        part: part_id,
+                        designator: Arc::clone(&des1),
+                        from_source_id: Arc::clone(s0),
+                        from_hash: *h0,
+                        to_source_id: Arc::clone(s1),
+                        to_hash: *h1,
+                    });
+                }
+                if des0 != des1 {
+                    designator_events.push(JournalEvent::Designator {
+                        part: part_id,
+                        from: des0,
+                        to: des1,
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    let mut label_events = Vec::new();
+    let mut add_label_events = Vec::new();
+    let mut remove_label_events = Vec::new();
+    for &label_id in touched_labels {
+        let l0 = r0_labels.get(&label_id.0).filter(|rl| rl.text.is_some());
+        let l1 = r1_labels.get(&label_id.0).filter(|rl| rl.text.is_some());
+        match (l0, l1) {
+            (None, Some(rl1)) => {
+                let net = rl1
+                    .key
+                    .as_ref()
+                    .and_then(|k| r1_nets.get(k).and_then(|rn| rn.endpoint(k)));
+                add_label_events.push(JournalEvent::AddLabel {
+                    label: label_id,
+                    text: rl1.text.clone().unwrap_or_else(|| Arc::from("")),
+                    net,
+                });
+            }
+            (Some(rl0), None) => {
+                let net = rl0
+                    .key
+                    .as_ref()
+                    .and_then(|k| r0_nets.get(k).and_then(|rn| rn.endpoint(k)));
+                remove_label_events.push(JournalEvent::RemoveLabel {
+                    label: label_id,
+                    text: rl0.text.clone().unwrap_or_else(|| Arc::from("")),
+                    net,
+                });
+            }
+            (Some(rl0), Some(rl1)) => {
+                if rl0.text != rl1.text {
+                    label_events.push(JournalEvent::Label {
+                        label: label_id,
+                        from: rl0.text.clone().unwrap_or_else(|| Arc::from("")),
+                        to: rl1.text.clone().unwrap_or_else(|| Arc::from("")),
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    let mut finding_events = Vec::new();
+    for sf in diff {
+        if let Fact::Finding { id, handles } = &sf.fact {
+            finding_events.push(JournalEvent::Finding {
+                added: sf.sign > 0,
+                id: Arc::clone(id),
+                handles: handles.clone(),
+            });
+        }
+    }
+
+    events_out.extend(value_events);
+    events_out.extend(param_events);
+    events_out.extend(def_events);
+    events_out.extend(designator_events);
+    events_out.extend(label_events);
+    events_out.extend(add_part_events);
+    events_out.extend(add_label_events);
+    events_out.extend(remove_part_events);
+    events_out.extend(remove_label_events);
+    events_out.extend(finding_events);
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MergeHead {
+    meta: EntryMeta,
+    offset: usize,
+}
+
+#[derive(Clone, Copy)]
+struct HeapItem<'a> {
+    fact: &'a Fact,
+    sign: i8,
+    stream_idx: usize,
+}
+
+impl PartialEq for HeapItem<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.fact == other.fact && self.stream_idx == other.stream_idx
+    }
+}
+
+impl Eq for HeapItem<'_> {}
+
+impl Ord for HeapItem<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.fact
+            .cmp(other.fact)
+            .then_with(|| self.stream_idx.cmp(&other.stream_idx))
+    }
+}
+
+impl PartialOrd for HeapItem<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[inline]
+fn doc_part_def_info(doc: &Doc, part_id: PartId) -> (Arc<str>, Option<[u8; 32]>) {
+    if let Some(def_id) = doc.part_def_id(part_id)
+        && let Some(def) = doc.part_def(def_id)
+    {
+        (Arc::clone(&def.source_id), def.content_hash)
+    } else {
+        (Arc::from(""), None)
+    }
+}
+
+fn diff_sorted_params(
+    part: PartId,
+    old: &[(Arc<str>, Arc<str>)],
+    new: &[(Arc<str>, Arc<str>)],
+    out: &mut Vec<SignedFact>,
+) {
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < old.len() && j < new.len() {
+        match old[i].0.as_bytes().cmp(new[j].0.as_bytes()) {
+            Ordering::Less => {
+                out.push(SignedFact {
+                    fact: Fact::PartParam {
+                        part,
+                        name: Arc::clone(&old[i].0),
+                        raw: Arc::clone(&old[i].1),
+                    },
+                    sign: -1,
+                });
+                i += 1;
+            }
+            Ordering::Greater => {
+                out.push(SignedFact {
+                    fact: Fact::PartParam {
+                        part,
+                        name: Arc::clone(&new[j].0),
+                        raw: Arc::clone(&new[j].1),
+                    },
+                    sign: 1,
+                });
+                j += 1;
+            }
+            Ordering::Equal => {
+                if old[i].1 != new[j].1 {
+                    out.push(SignedFact {
+                        fact: Fact::PartParam {
+                            part,
+                            name: Arc::clone(&old[i].0),
+                            raw: Arc::clone(&old[i].1),
+                        },
+                        sign: -1,
+                    });
+                    out.push(SignedFact {
+                        fact: Fact::PartParam {
+                            part,
+                            name: Arc::clone(&new[j].0),
+                            raw: Arc::clone(&new[j].1),
+                        },
+                        sign: 1,
+                    });
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    while i < old.len() {
+        out.push(SignedFact {
+            fact: Fact::PartParam {
+                part,
+                name: Arc::clone(&old[i].0),
+                raw: Arc::clone(&old[i].1),
+            },
+            sign: -1,
+        });
+        i += 1;
+    }
+    while j < new.len() {
+        out.push(SignedFact {
+            fact: Fact::PartParam {
+                part,
+                name: Arc::clone(&new[j].0),
+                raw: Arc::clone(&new[j].1),
+            },
+            sign: 1,
+        });
+        j += 1;
+    }
+}
+
+fn coalesce_signed_facts(facts: &mut Vec<SignedFact>) {
+    if facts.is_empty() {
+        return;
+    }
+    facts.sort_unstable_by(|a, b| a.fact.cmp(&b.fact).then_with(|| a.sign.cmp(&b.sign)));
+    let mut write = 0usize;
+    let mut read = 0usize;
+    while read < facts.len() {
+        let mut net_sign = i32::from(facts[read].sign);
+        let mut next = read + 1;
+        while next < facts.len() && facts[next].fact == facts[read].fact {
+            net_sign += i32::from(facts[next].sign);
+            next += 1;
+        }
+        if net_sign != 0 {
+            debug_assert!(net_sign == 1 || net_sign == -1);
+            if write != read {
+                facts.swap(write, read);
+            }
+            facts[write].sign = net_sign as i8;
+            write += 1;
+        }
+        read = next;
+    }
+    facts.truncate(write);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Arc;
+
+    use omnia_doc::{
+        Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding,
+        FiniteF64, ItemId, Label, LabelId, Orient, PIN_LATTICE_NM, ParamKind, ParamValue, Params,
+        Part, PartDefId, PartId, PinRole as DocPinRole, PlaceDef, PrimitiveKind, Pt, Rect,
+        TextField, Wire, WireId, parse_value, prefs::FollowPolicy,
+    };
+    use omnia_symbols::SymbolLibrary;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const STEP: i32 = PIN_LATTICE_NM;
+
+    fn lpt(x: i32, y: i32) -> Pt {
+        Pt {
+            x: x * STEP,
+            y: y * STEP,
+        }
+    }
+
+    fn pt(x: i32, y: i32) -> Pt {
+        Pt { x, y }
+    }
+
+    fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
+        Rect::from_points(Pt { x: x0, y: y0 }, Pt { x: x1, y: y1 }).unwrap()
+    }
+
+    fn place_symbol(
+        doc: &mut Doc,
+        symbols: &SymbolLibrary,
+        name: &str,
+        at: Pt,
+        orient: Orient,
+        designator: &str,
+        value: &str,
+    ) -> PartId {
+        let sym = symbols.by_name(name).expect("built-in symbol exists");
+        let cmd = symbols.place_command(sym, at, orient, Arc::from(designator), Arc::from(value));
+        let change = doc.apply(cmd).expect("place part succeeds");
+        match change.added[..] {
+            [ItemId::Part(id)] => id,
+            ref other => panic!("expected one placed part, got {other:?}"),
+        }
+    }
+
+    fn add_wire(doc: &mut Doc, a: Pt, b: Pt) -> WireId {
+        let change = doc
+            .apply(Command::AddWires(vec![Wire { a, b }]))
+            .expect("add wire succeeds");
+        match change.added[..] {
+            [ItemId::Wire(id)] => id,
+            ref other => panic!("expected one added wire, got {other:?}"),
+        }
+    }
+
+    fn add_label(doc: &mut Doc, at: Pt, text: &str) -> LabelId {
+        let change = doc
+            .apply(Command::AddLabel(Label {
+                at,
+                text: Arc::from(text),
+            }))
+            .expect("add label succeeds");
+        match change.added[..] {
+            [ItemId::Label(id)] => id,
+            ref other => panic!("expected one added label, got {other:?}"),
+        }
+    }
+
+    fn real_param(raw: &str, unit: Option<&str>) -> ParamValue {
+        ParamValue::Real {
+            raw: Arc::from(raw),
+            value: parse_value(raw, unit).expect("valid real value"),
+        }
+    }
+
+    fn modelled_resistor_def(symbols: &SymbolLibrary, default_res: &str) -> Arc<EmbeddedPartDef> {
+        let sym_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let sym = symbols.get(sym_id);
+        Arc::new(EmbeddedPartDef {
+            source_id: Arc::from("omnia:resistor"),
+            content_hash: Some([0x11; 32]),
+            name: Arc::from("Resistor"),
+            category: Arc::from("Passives"),
+            description: Arc::from("Ideal linear resistor"),
+            designator_prefix: Arc::from("R"),
+            symbol: sym_id,
+            local_pins: sym.pins.iter().map(|p| p.at).collect(),
+            local_bounds: sym.bounds,
+            pins: vec![
+                EmbeddedPin {
+                    number: Arc::from("1"),
+                    name: Arc::from("a"),
+                    role: DocPinRole::Passive,
+                },
+                EmbeddedPin {
+                    number: Arc::from("2"),
+                    name: Arc::from("b"),
+                    role: DocPinRole::Passive,
+                },
+            ],
+            params: vec![
+                EmbeddedParamSpec {
+                    name: Arc::from("resistance"),
+                    label: Arc::from("Resistance"),
+                    kind: ParamKind::Real {
+                        unit: Some(Arc::from("ohm")),
+                        min: Some(FiniteF64::new(1e-6).unwrap()),
+                        max: Some(FiniteF64::new(1e12).unwrap()),
+                    },
+                    default: real_param(default_res, Some("ohm")),
+                    optional: false,
+                },
+                EmbeddedParamSpec {
+                    name: Arc::from("tc1"),
+                    label: Arc::from("Linear tempco"),
+                    kind: ParamKind::Real {
+                        unit: None,
+                        min: Some(FiniteF64::new(-1.0).unwrap()),
+                        max: Some(FiniteF64::new(1.0).unwrap()),
+                    },
+                    default: real_param("0", None),
+                    optional: true,
+                },
+            ],
+            primary_param: Some(Arc::from("resistance")),
+            sim: EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::Resistor,
+                terminals: vec![0, 1],
+            },
+        })
+    }
+
+    /// Independent full-snapshot state built directly from `Circuit::build(&doc, &symbols)` for
+    /// both `CINV4` oracles.
+    #[derive(Debug, Clone)]
+    struct EndpointSnapshot {
+        facts: BTreeSet<Fact>,
+        nets: BTreeMap<CircuitKey, ReconNet>,
+        parts: BTreeMap<u32, ReconPart>,
+        labels: BTreeMap<u32, ReconLabel>,
+        pin_numbers: BTreeMap<(u32, u32), Option<Arc<str>>>,
+    }
+
+    impl EndpointSnapshot {
+        fn capture(doc: &Doc, symbols: &SymbolLibrary) -> Self {
+            let circuit = Circuit::build(doc, symbols);
+            let facts: BTreeSet<Fact> =
+                Journal::snapshot_facts(&circuit, doc).into_iter().collect();
+            let mut nets: BTreeMap<CircuitKey, ReconNet> = BTreeMap::new();
+            let mut parts: BTreeMap<u32, ReconPart> = BTreeMap::new();
+            let mut labels: BTreeMap<u32, ReconLabel> = BTreeMap::new();
+            let mut pin_numbers: BTreeMap<(u32, u32), Option<Arc<str>>> = BTreeMap::new();
+
+            for part_row in circuit.part_rows() {
+                let part_id = circuit.part_id(part_row);
+                let (source_id, content_hash) = doc_part_def_info(doc, part_id);
+                let mut params = BTreeMap::new();
+                if let Some(p) = doc.part_params(part_id) {
+                    for (name, val) in p {
+                        params.insert(Arc::clone(name), Arc::from(val.display_text().as_ref()));
+                    }
+                }
+                parts.insert(
+                    part_id.0,
+                    ReconPart {
+                        designator: Some(Arc::from(circuit.part_designator(part_row))),
+                        value: Some(Arc::from(circuit.part_value(part_row))),
+                        def: Some((source_id, content_hash)),
+                        params,
+                    },
+                );
+                for pin_row in circuit.part_pin_rows(part_row) {
+                    let pin_idx = circuit.pin_index(pin_row);
+                    pin_numbers.insert(
+                        (part_id.0, pin_idx),
+                        circuit.pin_number(pin_row).map(Arc::from),
+                    );
+                }
+            }
+
+            for net_row in circuit.net_rows() {
+                let key = circuit.net_key(net_row).clone();
+                let mut pins = BTreeSet::new();
+                for &(part, pin) in circuit.net_pins(net_row) {
+                    pins.insert((part.0, pin));
+                }
+                let mut net_labels = BTreeSet::new();
+                for &label_id in circuit.net_labels(net_row) {
+                    net_labels.insert(label_id.0);
+                    let label = doc.label(label_id).expect("live label");
+                    labels.insert(
+                        label_id.0,
+                        ReconLabel {
+                            text: Some(Arc::clone(&label.text)),
+                            key: Some(key.clone()),
+                        },
+                    );
+                }
+                nets.insert(
+                    key,
+                    ReconNet {
+                        name: Some(Arc::from(circuit.net_display_name(net_row))),
+                        kind: Some(circuit.net_kind(net_row)),
+                        pins,
+                        labels: net_labels,
+                    },
+                );
+            }
+
+            Self {
+                facts,
+                nets,
+                parts,
+                labels,
+                pin_numbers,
+            }
+        }
+    }
+
+    fn oracle_fact_diff(before: &EndpointSnapshot, after: &EndpointSnapshot) -> Vec<SignedFact> {
+        let mut out = Vec::new();
+        for f in before.facts.difference(&after.facts) {
+            out.push(SignedFact {
+                fact: f.clone(),
+                sign: -1,
+            });
+        }
+        for f in after.facts.difference(&before.facts) {
+            out.push(SignedFact {
+                fact: f.clone(),
+                sign: 1,
+            });
+        }
+        coalesce_signed_facts(&mut out);
+        out
+    }
+
+    /// Independent CINV4 event-classification oracle over two complete [`EndpointSnapshot`]s.
+    fn oracle_classify_events(
+        before: &EndpointSnapshot,
+        after: &EndpointSnapshot,
+    ) -> Vec<JournalEvent> {
+        let diff = oracle_fact_diff(before, after);
+        if diff.is_empty() {
+            return Vec::new();
+        }
+        let mut touched_parts: Vec<PartId> = before
+            .parts
+            .keys()
+            .chain(after.parts.keys())
+            .map(|&id| PartId(id))
+            .collect();
+        touched_parts.sort_unstable_by_key(|p| p.0);
+        touched_parts.dedup_by_key(|p| p.0);
+        let mut touched_labels: Vec<LabelId> = before
+            .labels
+            .keys()
+            .chain(after.labels.keys())
+            .map(|&id| LabelId(id))
+            .collect();
+        touched_labels.sort_unstable_by_key(|l| l.0);
+        touched_labels.dedup_by_key(|l| l.0);
+
+        let mut work = ClassifyWork::default();
+        let mut events = Vec::new();
+        let views = EndpointViews {
+            r0_nets: &before.nets,
+            r1_nets: &after.nets,
+            r0_parts: &before.parts,
+            r1_parts: &after.parts,
+            r0_labels: &before.labels,
+            r1_labels: &after.labels,
+        };
+        classify_events(
+            &diff,
+            &touched_parts,
+            &touched_labels,
+            &views,
+            |part, pin| after.pin_numbers.get(&(part.0, pin)).and_then(Clone::clone),
+            &mut work,
+            &mut events,
+        );
+        events
+    }
+
+    fn current_facts_of(journal: &Journal) -> Vec<Fact> {
+        let mut out = Vec::new();
+        for (idx, tp) in journal.current.parts.iter().enumerate() {
+            if !tp.live {
+                continue;
+            }
+            let part = PartId(idx as u32);
+            out.push(Fact::PartField {
+                part,
+                field: PartFieldKind::Designator,
+                value: Arc::clone(&tp.designator),
+            });
+            out.push(Fact::PartField {
+                part,
+                field: PartFieldKind::Value,
+                value: Arc::clone(&tp.value),
+            });
+            out.push(Fact::PartDef {
+                part,
+                source_id: Arc::clone(&tp.def_source_id),
+                content_hash: tp.def_content_hash,
+            });
+            for (name, raw) in &tp.params {
+                out.push(Fact::PartParam {
+                    part,
+                    name: Arc::clone(name),
+                    raw: Arc::clone(raw),
+                });
+            }
+            for (pin_idx, key) in tp.pin_keys.iter().enumerate() {
+                out.push(Fact::PinOnNet {
+                    part,
+                    pin: pin_idx as u32,
+                    key: key.clone(),
+                });
+            }
+        }
+        for (idx, tl) in journal.current.labels.iter().enumerate() {
+            if !tl.live {
+                continue;
+            }
+            let label = LabelId(idx as u32);
+            out.push(Fact::LabelOnNet {
+                label,
+                key: tl.key.clone(),
+            });
+            out.push(Fact::LabelText {
+                label,
+                text: Arc::clone(&tl.text),
+            });
+        }
+        for tn in &journal.current.tracked_nets {
+            if !tn.has_net_facts {
+                continue;
+            }
+            let key = if let Some(&label_id) = tn.labels.first() {
+                let mut best: Option<&str> = None;
+                for &lid in &tn.labels {
+                    let t = journal.current.labels[lid.0 as usize].text.as_ref();
+                    if best.is_none_or(|b| t.as_bytes() < b.as_bytes()) {
+                        best = Some(t);
+                    }
+                }
+                let _ = label_id;
+                CircuitKey::Label(Arc::from(best.expect("label text")))
+            } else if let Some(&(part, pin)) = tn.pins.first() {
+                journal.current.parts[part.0 as usize].pin_keys[pin as usize].clone()
+            } else {
+                // Wire-only net: recover key from `net_id_to_key`? We just verify via snapshot.
+                continue;
+            };
+            out.push(Fact::NetName {
+                key: key.clone(),
+                name: Arc::clone(&tn.name),
+            });
+            out.push(Fact::NetKind { key, kind: tn.kind });
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    // ---- CTC scenarios ----
+
+    #[test]
+    fn ctc_key_01_single_pin_leaves_net_is_move_not_split() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(6 * STEP, 0),
+            Orient::IDENTITY,
+            "R2",
+            "10k",
+        );
+        let p_r1_2 = doc.pins(r1).unwrap()[1];
+        let p_r2_1 = doc.pins(r2).unwrap()[0];
+        let w = add_wire(&mut doc, p_r1_2, p_r2_1);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r_before = doc.revision();
+        let snap_before = EndpointSnapshot::capture(&doc, &symbols);
+
+        let change = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Wire(w)],
+                with_wires: false,
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &change);
+        let snap_after = EndpointSnapshot::capture(&doc, &symbols);
+
+        let r1_p2_net = circuit.net_of_pin(r1, 1).unwrap();
+        assert_eq!(
+            circuit.net_key(r1_p2_net.row()),
+            &CircuitKey::Pin { part: r1, pin: 1 }
+        );
+        assert_eq!(circuit.net_display_name(r1_p2_net.row()), "N(R1.2)");
+
+        let r2_p1_net = circuit.net_of_pin(r2, 0).unwrap();
+        assert_eq!(
+            circuit.net_key(r2_p1_net.row()),
+            &CircuitKey::Pin { part: r2, pin: 0 }
+        );
+        assert_eq!(circuit.net_display_name(r2_p1_net.row()), "N(R2.1)");
+
+        let Since::Delta { facts, events, .. } = journal.since(r_before) else {
+            panic!("expected Since::Delta");
+        };
+        assert_eq!(facts, oracle_fact_diff(&snap_before, &snap_after));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].to_string(), "E move R2.1 N(R1.2) -> N(R2.1)");
+        assert_eq!(events, oracle_classify_events(&snap_before, &snap_after));
+    }
+
+    #[test]
+    fn ctc_key_02_move_unrelated_part_leaves_vcc_unchanged_and_since_empty() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let _r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(20, 0),
+            Orient::IDENTITY,
+            "R2",
+            "1k",
+        );
+        let p_r1_1 = doc.pins(r1).unwrap()[0];
+        add_label(&mut doc, p_r1_1, "VCC");
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r_before = doc.revision();
+
+        let change = doc
+            .apply(Command::Move {
+                items: vec![ItemId::Part(_r2)],
+                delta: lpt(0, 4),
+                follow: FollowPolicy::new(true, 10, false).unwrap(),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &change);
+
+        let vcc_row = circuit
+            .net_by_key(&CircuitKey::Label(Arc::from("VCC")))
+            .expect("VCC key intact")
+            .row();
+        assert_eq!(circuit.net_display_name(vcc_row), "VCC");
+
+        let Since::Delta { facts, events, .. } = journal.since(r_before) else {
+            panic!("expected Since::Delta");
+        };
+        assert!(facts.is_empty());
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn ctc_key_06_split_with_stationary_member_and_later_edits() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        // R1 horizontal at (0,0) -> R1.2 is at (4*STEP, 0).
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        // R2 and R3 vertical (`R90`) at x=8*STEP and x=16*STEP so R2.1 and R3.1 drop cleanly to
+        // the y=0 bus without shorting through R2.2.
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(8, 8),
+            Orient::ROT_90,
+            "R2",
+            "10k",
+        );
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(16, 8),
+            Orient::ROT_90,
+            "R3",
+            "10k",
+        );
+        let p_r1_2 = doc.pins(r1).unwrap()[1];
+        let p_r2_1 = doc.pins(r2).unwrap()[0];
+        let p_r3_1 = doc.pins(r3).unwrap()[0];
+        let corner = pt(p_r1_2.x, p_r2_1.y);
+        // Vertical wire w1 connects R1.2 to the R2.1--R3.1 horizontal bus at `p_r2_1.y`.
+        let w1 = add_wire(&mut doc, p_r1_2, corner);
+        add_wire(&mut doc, corner, p_r2_1);
+        add_wire(&mut doc, p_r2_1, p_r3_1);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r0 = doc.revision();
+        let snap0 = EndpointSnapshot::capture(&doc, &symbols);
+
+        // Delete the first wire: R1.2 stays on net:pin:0.1 (N(R1.2)); R2.1 and R3.1 form N(R2.1).
+        let change1 = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Wire(w1)],
+                with_wires: false,
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &change1);
+        let r1_rev = doc.revision();
+        let snap1 = EndpointSnapshot::capture(&doc, &symbols);
+
+        let Since::Delta { facts, events, .. } = journal.since(r0) else {
+            panic!("expected Since::Delta");
+        };
+        assert_eq!(facts, oracle_fact_diff(&snap0, &snap1));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].to_string(), "E split N(R1.2) -> N(R1.2) N(R2.1)");
+        assert_eq!(events, oracle_classify_events(&snap0, &snap1));
+
+        // Perform later edits beyond the queried endpoint r1_rev (rename R2, move R3, delete R2)
+        // and re-check historical interval (r0, r1_rev].
+        let c_ren = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r2),
+                field: TextField::Designator,
+                text: Arc::from("R99"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_ren);
+
+        let c_del = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Part(r2)],
+                with_wires: false,
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_del);
+
+        let Since::Delta {
+            facts: hist_facts,
+            events: hist_events,
+            ..
+        } = journal.interval(r0, r1_rev)
+        else {
+            panic!("expected historical Delta");
+        };
+        assert_eq!(hist_facts, oracle_fact_diff(&snap0, &snap1));
+        assert_eq!(hist_events, oracle_classify_events(&snap0, &snap1));
+        assert_eq!(
+            hist_events[0].to_string(),
+            "E split N(R1.2) -> N(R1.2) N(R2.1)"
+        );
+    }
+
+    #[test]
+    fn ctc_key_07_two_pins_move_to_existing_net_one_to_third_key_are_moves_and_later_edits() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        // Existing destination net K1 (`N(R0.1)`) with a single member R0.1, placed first so it
+        // keeps anchor `N(R0.1)` after R1.1 and R2.1 join it.
+        let r0_part = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(24, -16),
+            Orient::IDENTITY,
+            "R0",
+            "10k",
+        );
+        // Original net K0: R1.1, R2.1, R3.1 (all `ROT_90`, sharing the same pin-0 y coordinate).
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::ROT_90,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(8, 0),
+            Orient::ROT_90,
+            "R2",
+            "10k",
+        );
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(16, 0),
+            Orient::ROT_90,
+            "R3",
+            "10k",
+        );
+        let p_r1 = doc.pins(r1).unwrap()[0];
+        let p_r1_other = doc.pins(r1).unwrap()[1];
+        let bus_y = if p_r1.y < p_r1_other.y {
+            lpt(0, -16).y
+        } else {
+            lpt(0, 16).y
+        };
+        if doc.pins(r0_part).unwrap()[0].y != bus_y {
+            let delta_y = bus_y - doc.pins(r0_part).unwrap()[0].y;
+            doc.apply(Command::Move {
+                items: vec![ItemId::Part(r0_part)],
+                delta: pt(0, delta_y),
+                follow: FollowPolicy::new(false, 10, false).unwrap(),
+            })
+            .unwrap();
+        }
+        let p_r2 = doc.pins(r2).unwrap()[0];
+        let p_r3 = doc.pins(r3).unwrap()[0];
+        let p_r0 = doc.pins(r0_part).unwrap()[0];
+        let w1 = add_wire(&mut doc, p_r1, p_r2);
+        let w2 = add_wire(&mut doc, p_r2, p_r3);
+        add_wire(&mut doc, pt(p_r1.x, bus_y), p_r0);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r0 = doc.revision();
+        let snap0 = EndpointSnapshot::capture(&doc, &symbols);
+
+        // Batch: break K0 (`w1`, `w2`), move R1.1 and R2.1 onto existing 1-member net `N(R0.1)`,
+        // and leave R3.1 alone on a third key `N(R3.1)` (no member stays on K0 `N(R1.1)`).
+        let batch = Command::Batch(vec![
+            Command::Delete {
+                items: vec![ItemId::Wire(w1), ItemId::Wire(w2)],
+                with_wires: false,
+            },
+            Command::AddWires(vec![
+                Wire {
+                    a: p_r1,
+                    b: pt(p_r1.x, bus_y),
+                },
+                Wire {
+                    a: p_r2,
+                    b: pt(p_r2.x, bus_y),
+                },
+            ]),
+        ]);
+        let c1 = doc.apply(batch).unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+        let r1_rev = doc.revision();
+        let snap1 = EndpointSnapshot::capture(&doc, &symbols);
+
+        let Since::Delta { facts, events, .. } = journal.since(r0) else {
+            panic!("expected Delta");
+        };
+        assert_eq!(facts, oracle_fact_diff(&snap0, &snap1));
+        assert_eq!(events, oracle_classify_events(&snap0, &snap1));
+        // Neither split nor merge applies: 3 individual `move` events (R1.1 -> N(R0.1),
+        // R2.1 -> N(R0.1), R3.1 -> N(R3.1)).
+        assert_eq!(events.len(), 3);
+        assert!(
+            events
+                .iter()
+                .all(|e| matches!(e, JournalEvent::Move { .. }))
+        );
+
+        // Perform later edits beyond `r1_rev` (connect R3.1 to N(R0.1) too, then rename R1) and
+        // re-check historical classification for `(r0, r1_rev]`.
+        let p_r3_now = doc.pins(r3).unwrap()[0];
+        let c2 = doc
+            .apply(Command::AddWires(vec![Wire {
+                a: p_r3_now,
+                b: pt(p_r3_now.x, bus_y),
+            }]))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c2);
+
+        let c_more = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Designator,
+                text: Arc::from("R9"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_more);
+
+        let Since::Delta {
+            facts: hf,
+            events: he,
+            ..
+        } = journal.interval(r0, r1_rev)
+        else {
+            panic!("expected historical Delta");
+        };
+        assert_eq!(hf, oracle_fact_diff(&snap0, &snap1));
+        assert_eq!(he, oracle_classify_events(&snap0, &snap1));
+        assert_eq!(he.len(), 3);
+        assert!(he.iter().all(|e| matches!(e, JournalEvent::Move { .. })));
+    }
+
+    #[test]
+    fn ctc_since_01_rewire_r3_pin_2_to_gnd_single_move_event() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R3",
+            "10k",
+        );
+        let r4 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(12, 0),
+            Orient::IDENTITY,
+            "R4",
+            "1k",
+        );
+        let p_r4_1 = doc.pins(r4).unwrap()[0];
+        add_label(&mut doc, p_r4_1, "GND");
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r_before = doc.revision();
+
+        let change = doc
+            .apply(Command::AddWires(vec![Wire {
+                a: doc.pins(r3).unwrap()[1],
+                b: doc.pins(r4).unwrap()[0],
+            }]))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &change);
+
+        let Since::Delta { events, .. } = journal.since(r_before) else {
+            panic!("expected Delta");
+        };
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].to_string(), "E move R3.2 N(R3.2) -> GND");
+    }
+
+    #[test]
+    fn ctc_since_02_edit_then_undo_consolidates_empty() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r0 = doc.revision();
+
+        let c1 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from("4k7"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+
+        let c2 = doc.undo().unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c2);
+
+        let Since::Delta { facts, events, .. } = journal.since(r0) else {
+            panic!("expected Delta");
+        };
+        assert!(facts.is_empty());
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn ctc_since_03_1100_edits_since_rev_1_is_truncated_never_partial() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "0",
+        );
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        assert_eq!(journal.base_revision(), 1);
+
+        for i in 1..=1_100u64 {
+            let change = doc
+                .apply(Command::SetText {
+                    item: ItemId::Part(r1),
+                    field: TextField::Value,
+                    text: Arc::from(format!("{i}k")),
+                })
+                .unwrap();
+            journal.update(&mut circuit, &doc, &symbols, &change);
+        }
+
+        assert_eq!(journal.retained_revisions(), JOURNAL_MAX_REVISIONS);
+        let expected_base = journal.revision() - (JOURNAL_MAX_REVISIONS as u64);
+        assert_eq!(journal.base_revision(), expected_base);
+
+        match journal.since(1) {
+            Since::Truncated {
+                requested: 1,
+                base,
+                current,
+            } => {
+                assert_eq!(base, expected_base);
+                assert_eq!(current, 1_101);
+            }
+            other => panic!("expected Truncated, got {other:?}"),
+        }
+        assert!(matches!(journal.since(expected_base), Since::Delta { .. }));
+        assert!(matches!(
+            journal.since(expected_base - 1),
+            Since::Truncated { .. }
+        ));
+    }
+
+    #[test]
+    fn ctc_since_04_base_boundaries_after_open_rebuild_and_eviction() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "0",
+        );
+        // Advance document to revision 42 before opening Circuit & Journal.
+        for i in 1..=41 {
+            doc.apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from(format!("v{i}")),
+            })
+            .unwrap();
+        }
+        assert_eq!(doc.revision(), 42);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::with_limits(&circuit, &doc, 4, 1_024);
+        assert_eq!(journal.base_revision(), 42);
+
+        // One edit at rev 43: `since 42` answers; `since 41` is truncated at 42; `since 44` is
+        // unknown_revision.
+        let c43 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from("v43"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c43);
+        assert_eq!(journal.revision(), 43);
+        match journal.since(42) {
+            Since::Delta { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].to_string(), "E value R1 v41 -> v43");
+            }
+            other => panic!("expected Delta at base=42, got {other:?}"),
+        }
+        assert!(matches!(
+            journal.since(41),
+            Since::Truncated {
+                requested: 41,
+                base: 42,
+                current: 43
+            }
+        ));
+        assert!(matches!(
+            journal.since(44),
+            Since::UnknownRevision {
+                requested: 44,
+                current: 43
+            }
+        ));
+
+        // Fill journal (capacity 4) past eviction: revs 44, 45, 46, 47 -> 43 is evicted, base = 43.
+        for rev in 44..=47 {
+            let c = doc
+                .apply(Command::SetText {
+                    item: ItemId::Part(r1),
+                    field: TextField::Value,
+                    text: Arc::from(format!("v{rev}")),
+                })
+                .unwrap();
+            journal.update(&mut circuit, &doc, &symbols, &c);
+        }
+        assert_eq!(journal.base_revision(), 43);
+        assert!(matches!(journal.since(43), Since::Delta { .. }));
+        assert!(matches!(
+            journal.since(42),
+            Since::Truncated {
+                requested: 42,
+                base: 43,
+                current: 47
+            }
+        ));
+
+        // Rebuild boundary: apply a change directly to `doc` without passing it to `journal`, then
+        // apply another change and pass only the second change -> triggers `Rebuilt` and resets
+        // `base_revision` to the rebuilt revision!
+        doc.apply(Command::SetText {
+            item: ItemId::Part(r1),
+            field: TextField::Value,
+            text: Arc::from("skipped48"),
+        })
+        .unwrap();
+        let c49 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from("rebuilt49"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c49);
+        assert_eq!(journal.revision(), 49);
+        assert_eq!(journal.base_revision(), 49);
+        assert!(matches!(
+            journal.since(48),
+            Since::Truncated {
+                requested: 48,
+                base: 49,
+                current: 49
+            }
+        ));
+        match journal.since(49) {
+            Since::Delta { facts, events, .. } => {
+                assert!(facts.is_empty());
+                assert!(events.is_empty());
+            }
+            other => panic!("expected empty Delta at rebuilt base=49, got {other:?}"),
+        }
+
+        // First edit after rebuild is answerable from `base = 49`.
+        let c50 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from("after_rebuild50"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c50);
+        match journal.since(49) {
+            Since::Delta { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(
+                    events[0].to_string(),
+                    "E value R1 rebuilt49 -> after_rebuild50"
+                );
+            }
+            other => panic!("expected Delta from base=49, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ctc_since_05_secondary_label_rename_emits_label_event_key_and_name_unchanged() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let p_r1_1 = doc.pins(r1).unwrap()[0];
+        let p_r1_2 = doc.pins(r1).unwrap()[1];
+        let l_a = add_label(&mut doc, p_r1_1, "A");
+        let l_z1 = add_label(&mut doc, p_r1_2, "Z1");
+        add_wire(&mut doc, p_r1_1, p_r1_2);
+        let _ = l_a;
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let r0 = doc.revision();
+        let key_before = circuit
+            .net_key(circuit.net_of_pin(r1, 0).unwrap().row())
+            .clone();
+        let name_before = circuit
+            .net_display_name(circuit.net_of_pin(r1, 0).unwrap().row())
+            .to_owned();
+
+        let c1 = doc
+            .apply(Command::SetText {
+                item: ItemId::Label(l_z1),
+                field: TextField::Label,
+                text: Arc::from("Z2"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+
+        let row_after = circuit.net_of_pin(r1, 0).unwrap().row();
+        assert_eq!(circuit.net_key(row_after), &key_before);
+        assert_eq!(circuit.net_display_name(row_after), name_before);
+
+        let Since::Delta { events, .. } = journal.since(r0) else {
+            panic!("expected Delta");
+        };
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].to_string(),
+            format!("E label label:{} Z1 -> Z2", l_z1.0)
+        );
+    }
+
+    #[test]
+    fn ctc_since_06_oversized_edit_over_262144_pin_facts_answers_alone_and_evicts_next() {
+        // Place > 131,073 2-pin parts (> 262,146 pins) in a single Batch edit? Placing 131,073
+        // parts in Doc would be slow in debug builds (~131k spatial index inserts), so we test
+        // BOTH:
+        // 1. Real 262,144+ capacity check with 132,000 parts? Let's measure how fast 132,000 parts
+        //    is or test with a 262,145-fact batch in `Journal::open` (full 262,144 capacity!).
+        // Wait: 131,073 parts * 2 pins = 262,146 `PinOnNet` facts, plus `PartField`/`PartDef`/
+        // `NetName`/`NetKind` — actually just 38,000 2-pin parts * 7 facts each = 266,000 facts
+        // (> 262,144)! Wait: `CTC-since-06` specifically says "more than 262,144 pin facts" (> 131,073
+        // 2-pin parts, OR a custom unmodelled part with 262,145 pins on one sheet? Wait: MAX_PINS is
+        // 256 per part, so 1,025 unmodelled parts with 256 pins each = 262,400 pins!).
+        // 1,025 parts * 256 pins = 262,400 pin facts in ONE Batch — super fast (< 0.5 s in debug)!
+        let symbols = SymbolLibrary::builtin();
+        let sym_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        // 16×16 local pin grid (256 pins) fits inside 15×15 lattice steps; 33×33 parts spaced by
+        // 18 lattice steps stays within `[-300, +300]` steps (well inside K1 `±1,000,000,000` nm).
+        let mut local_pins = Vec::with_capacity(256);
+        for py in 0..16i32 {
+            for px in 0..16i32 {
+                local_pins.push(lpt(px, py));
+            }
+        }
+        let local_bounds = rect(-STEP, -STEP, 16 * STEP, 16 * STEP);
+
+        let mut doc = Doc::new();
+        let anchor_res = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(-360, -360),
+            Orient::IDENTITY,
+            "R0",
+            "10k",
+        );
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        assert_eq!(journal.max_facts, JOURNAL_MAX_FACTS);
+
+        // Record one normal edit first so we can verify it gets evicted by the oversized edit.
+        let c1 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(anchor_res),
+                field: TextField::Value,
+                text: Arc::from("22k"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+        let rev_before_oversized = doc.revision();
+        assert_eq!(journal.base_revision(), 1);
+
+        // One Batch placing 1,025 parts × 256 pins = 262,400 pin facts (> JOURNAL_MAX_FACTS = 262,144).
+        let mut cmds = Vec::with_capacity(1_025);
+        for idx in 0..1_025i32 {
+            let gx = (idx % 33) - 16;
+            let gy = (idx / 33) - 16;
+            cmds.push(Command::PlacePart {
+                part: Part {
+                    symbol: sym_id,
+                    at: lpt(gx * 18, gy * 18),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(format!("U{idx}")),
+                    value: Arc::from("1"),
+                },
+                local_pins: local_pins.clone(),
+                local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            });
+        }
+        let c_big = doc.apply(Command::Batch(cmds)).unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_big);
+
+        let big_rev = doc.revision();
+        assert_eq!(journal.base_revision(), rev_before_oversized);
+        assert_eq!(journal.churn().oversized_entries, 1);
+        assert!(journal.retained_facts() > JOURNAL_MAX_FACTS);
+
+        // Older revision before `rev_before_oversized` is truncated at `rev_before_oversized`.
+        assert!(matches!(
+            journal.since(1),
+            Since::Truncated {
+                requested: 1,
+                base,
+                current,
+            } if base == rev_before_oversized && current == big_rev
+        ));
+
+        // The oversized edit's own `since(rev_before_oversized)` answers with all > 262,144 pin facts!
+        match journal.since(rev_before_oversized) {
+            Since::Delta { facts, events, .. } => {
+                let pin_fact_count = facts
+                    .iter()
+                    .filter(|sf| matches!(sf.fact, Fact::PinOnNet { .. }))
+                    .count();
+                assert!(
+                    pin_fact_count > JOURNAL_MAX_FACTS,
+                    "expected > 262,144 pin facts, got {pin_fact_count}"
+                );
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|e| matches!(e, JournalEvent::AddPart { .. }))
+                        .count(),
+                    1_025
+                );
+            }
+            other => panic!("expected Delta for oversized edit, got {other:?}"),
+        }
+
+        // Next ordinary edit evicts the oversized entry and advances `base` to `big_rev`.
+        let c_next = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(anchor_res),
+                field: TextField::Value,
+                text: Arc::from("47k"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_next);
+        assert_eq!(journal.base_revision(), big_rev);
+        assert!(matches!(
+            journal.since(rev_before_oversized),
+            Since::Truncated {
+                base,
+                ..
+            } if base == big_rev
+        ));
+        match journal.since(big_rev) {
+            Since::Delta { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].to_string(), "E value R0 22k -> 47k");
+            }
+            other => panic!("expected Delta after oversized eviction, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cq1_key_churn_counters_track_unlabelled_anchor_shifts_vs_moves() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::ROT_90,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(8, 0),
+            Orient::ROT_90,
+            "R2",
+            "10k",
+        );
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(16, 0),
+            Orient::ROT_90,
+            "R3",
+            "10k",
+        );
+        let p_r1_1 = doc.pins(r1).unwrap()[0];
+        let p_r2_1 = doc.pins(r2).unwrap()[0];
+        let p_r3_1 = doc.pins(r3).unwrap()[0];
+        add_wire(&mut doc, p_r1_1, p_r2_1);
+        add_wire(&mut doc, p_r2_1, p_r3_1);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+
+        // Rename R1 -> R9: anchor shifts from R1.2 to R2.1 without any pin moving NetIds!
+        // All 3 surviving pins (R1.2, R2.1, R3.1) stay on the net and emit churn PinOnNet facts.
+        let c1 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Designator,
+                text: Arc::from("R9"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+
+        let churn = journal.churn();
+        assert_eq!(churn.unlabelled_net_rekeys, 1);
+        assert_eq!(churn.unlabelled_pin_fact_churn, 3);
+    }
+
+    // ---- T5.1 Random Generator + CINV4 Property Tests ----
+
+    #[derive(Debug, Clone)]
+    enum GenStep {
+        PlacePart {
+            x: i32,
+            y: i32,
+            orient: u8,
+            kind: u8,
+            invalid_oob: bool,
+        },
+        PlaceModelled {
+            x: i32,
+            y: i32,
+            orient: u8,
+            kind: u8,
+            override_val: Option<u8>,
+        },
+        AddWires {
+            x: i32,
+            y: i32,
+            len: i32,
+            horiz: bool,
+            bad_diag: bool,
+        },
+        AddLabel {
+            x: i32,
+            y: i32,
+            net: u8,
+        },
+        Move {
+            pick: usize,
+            count: usize,
+            dx: i32,
+            dy: i32,
+            follow: u8,
+        },
+        Transform {
+            pick: usize,
+            dx: i32,
+            dy: i32,
+            px: i32,
+            py: i32,
+            orient: u8,
+            follow: u8,
+        },
+        DragSegment {
+            pick: usize,
+            offset: i32,
+        },
+        Delete {
+            pick: usize,
+            count: usize,
+            with_wires: bool,
+        },
+        SetText {
+            pick_part: usize,
+            pick_label: usize,
+            is_label: bool,
+            is_des: bool,
+            text_idx: u8,
+        },
+        SetParam {
+            pick_part: usize,
+            primary: bool,
+            reset: bool,
+            val_idx: u8,
+        },
+        UpdatePartDef {
+            pick_def: usize,
+            default_idx: u8,
+        },
+        Paste {
+            x: i32,
+            y: i32,
+        },
+        Undo,
+        Redo,
+    }
+
+    fn gen_step_strategy() -> impl Strategy<Value = GenStep> {
+        prop_oneof![
+            4 => (-12..=12i32, -12..=12i32, 0..8u8, 0..4u8, prop::bool::weighted(0.05))
+                .prop_map(|(x, y, orient, kind, invalid_oob)| GenStep::PlacePart {
+                    x, y, orient, kind, invalid_oob,
+                }),
+            3 => (-12..=12i32, -12..=12i32, 0..8u8, 0..8u8, prop::option::of(0..4u8))
+                .prop_map(|(x, y, orient, kind, override_val)| GenStep::PlaceModelled {
+                    x, y, orient, kind, override_val,
+                }),
+            4 => (-12..=12i32, -12..=12i32, 1..=8i32, any::<bool>(), prop::bool::weighted(0.05))
+                .prop_map(|(x, y, len, horiz, bad_diag)| GenStep::AddWires {
+                    x, y, len, horiz, bad_diag,
+                }),
+            3 => (-12..=12i32, -12..=12i32, 0..6u8)
+                .prop_map(|(x, y, net)| GenStep::AddLabel { x, y, net }),
+            3 => (0..16usize, 1..=3usize, -4..=4i32, -4..=4i32, 0..3u8)
+                .prop_map(|(pick, count, dx, dy, follow)| GenStep::Move {
+                    pick, count, dx, dy, follow,
+                }),
+            2 => (0..16usize, -3..=3i32, -3..=3i32, -4..=4i32, -4..=4i32, 0..8u8, 0..3u8)
+                .prop_map(|(pick, dx, dy, px, py, orient, follow)| GenStep::Transform {
+                    pick, dx, dy, px, py, orient, follow,
+                }),
+            2 => (0..16usize, -3..=3i32)
+                .prop_map(|(pick, offset)| GenStep::DragSegment { pick, offset }),
+            2 => (0..16usize, 1..=2usize, any::<bool>())
+                .prop_map(|(pick, count, with_wires)| GenStep::Delete {
+                    pick, count, with_wires,
+                }),
+            3 => (0..16usize, 0..16usize, any::<bool>(), any::<bool>(), 0..8u8)
+                .prop_map(|(pick_part, pick_label, is_label, is_des, text_idx)| GenStep::SetText {
+                    pick_part, pick_label, is_label, is_des, text_idx,
+                }),
+            2 => (0..16usize, any::<bool>(), prop::bool::weighted(0.25), 0..4u8)
+                .prop_map(|(pick_part, primary, reset, val_idx)| GenStep::SetParam {
+                    pick_part, primary, reset, val_idx,
+                }),
+            2 => (0..8usize, 0..4u8)
+                .prop_map(|(pick_def, default_idx)| GenStep::UpdatePartDef {
+                    pick_def, default_idx,
+                }),
+            1 => (-8..=8i32, -8..=8i32).prop_map(|(x, y)| GenStep::Paste { x, y }),
+            2 => Just(GenStep::Undo),
+            1 => Just(GenStep::Redo),
+        ]
+    }
+
+    fn orient_from_u8(v: u8) -> Orient {
+        Orient::ALL[(v as usize) % Orient::ALL.len()]
+    }
+
+    fn follow_policy(v: u8) -> FollowPolicy {
+        match v % 3 {
+            0 => FollowPolicy::new(false, 10, false).unwrap(),
+            1 => FollowPolicy::new(true, 10, false).unwrap(),
+            _ => FollowPolicy::new(true, 10, true).unwrap(),
+        }
+    }
+
+    fn label_text_for(net: u8) -> Arc<str> {
+        match net % 6 {
+            0 => Arc::from("VCC"),
+            1 => Arc::from("GND"),
+            2 => Arc::from("0"),
+            3 => Arc::from("AGND"),
+            4 => Arc::from("CLK_IN"),
+            _ => Arc::from("BUS.A"),
+        }
+    }
+
+    fn build_cmd(
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        res_def_10k: &Arc<EmbeddedPartDef>,
+        res_def_22k: &Arc<EmbeddedPartDef>,
+        step: GenStep,
+        des_counter: &mut u32,
+    ) -> Option<Command> {
+        let mut live: Vec<ItemId> = Vec::new();
+        for (id, _) in doc.parts() {
+            live.push(ItemId::Part(id));
+        }
+        for (id, _) in doc.wires() {
+            live.push(ItemId::Wire(id));
+        }
+        for (id, _) in doc.labels() {
+            live.push(ItemId::Label(id));
+        }
+        let wires: Vec<WireId> = doc.wires().map(|(id, _)| id).collect();
+        let parts: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+        let labels: Vec<LabelId> = doc.labels().map(|(id, _)| id).collect();
+
+        Some(match step {
+            GenStep::PlacePart {
+                x,
+                y,
+                orient,
+                kind,
+                invalid_oob,
+            } => {
+                let at = if invalid_oob {
+                    pt(i32::MAX / 2, i32::MAX / 2)
+                } else {
+                    lpt(x, y)
+                };
+                let o = orient_from_u8(orient);
+                match kind % 4 {
+                    0 => Command::PlacePart {
+                        part: Part {
+                            symbol: symbols.by_name("Resistor-IEEE-Standard").unwrap(),
+                            at,
+                            orient: o,
+                            designator: Arc::from(format!("M{des_counter}")),
+                            value: Arc::from("1"),
+                        },
+                        local_pins: Vec::new(),
+                        local_bounds: rect(-STEP, -STEP, STEP, STEP),
+                        def: PlaceDef::Unmodelled,
+                        params: Params::new(),
+                    },
+                    1 => symbols.place_command(
+                        symbols.by_name("Ground-COM-General").unwrap(),
+                        at,
+                        o,
+                        Arc::from(""),
+                        Arc::from(""),
+                    ),
+                    2 => symbols.place_command(
+                        symbols.by_name("Resistor-IEEE-Standard").unwrap(),
+                        at,
+                        o,
+                        Arc::from("R3"),
+                        Arc::from("4k7"),
+                    ),
+                    _ => {
+                        let des = format!("R{des_counter}");
+                        *des_counter += 1;
+                        symbols.place_command(
+                            symbols.by_name("Resistor-IEEE-Standard").unwrap(),
+                            at,
+                            o,
+                            Arc::from(des),
+                            Arc::from("10k"),
+                        )
+                    }
+                }
+            }
+            GenStep::PlaceModelled {
+                x,
+                y,
+                orient,
+                kind,
+                override_val,
+            } => {
+                let base = if kind.is_multiple_of(2) {
+                    res_def_10k
+                } else {
+                    res_def_22k
+                };
+                let existing: Vec<PartDefId> = doc.part_defs().map(|(id, _)| id).collect();
+                let def = if !existing.is_empty() && kind % 4 >= 2 {
+                    PlaceDef::Existing(existing[kind as usize % existing.len()])
+                } else {
+                    PlaceDef::Embed(Arc::clone(base))
+                };
+                let mut params = Params::new();
+                let mut val: Arc<str> = match &def {
+                    PlaceDef::Existing(id) => doc
+                        .part_def(*id)
+                        .and_then(|d| {
+                            d.params
+                                .iter()
+                                .find(|p| Some(p.name.as_ref()) == d.primary_param.as_deref())
+                        })
+                        .map(|p| match &p.default {
+                            ParamValue::Real { raw, .. } => Arc::clone(raw),
+                            _ => Arc::from("10k"),
+                        })
+                        .unwrap_or_else(|| Arc::from("10k")),
+                    _ => match base.params[0].default {
+                        ParamValue::Real { ref raw, .. } => Arc::clone(raw),
+                        _ => Arc::from("10k"),
+                    },
+                };
+                if let Some(ov) = override_val {
+                    let raw = match ov % 4 {
+                        0 => "1k",
+                        1 => "4.7k",
+                        2 => "47k",
+                        _ => "100k",
+                    };
+                    params.insert(Arc::from("resistance"), real_param(raw, Some("ohm")));
+                    val = Arc::from(raw);
+                }
+                let des = format!("R{des_counter}");
+                *des_counter += 1;
+                Command::PlacePart {
+                    part: Part {
+                        symbol: base.symbol,
+                        at: lpt(x, y),
+                        orient: orient_from_u8(orient),
+                        designator: Arc::from(des),
+                        value: val,
+                    },
+                    local_pins: base.local_pins.clone(),
+                    local_bounds: base.local_bounds,
+                    def,
+                    params,
+                }
+            }
+            GenStep::AddWires {
+                x,
+                y,
+                len,
+                horiz,
+                bad_diag,
+            } => {
+                let a = lpt(x, y);
+                let b = if bad_diag {
+                    lpt(x + 1, y + 1)
+                } else if horiz {
+                    lpt(x + len, y)
+                } else {
+                    lpt(x, y + len)
+                };
+                Command::AddWires(vec![Wire { a, b }])
+            }
+            GenStep::AddLabel { x, y, net } => Command::AddLabel(Label {
+                at: lpt(x, y),
+                text: label_text_for(net),
+            }),
+            GenStep::Move {
+                pick,
+                count,
+                dx,
+                dy,
+                follow,
+            } => {
+                let items = if live.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut v = Vec::new();
+                    for i in 0..count.min(live.len()) {
+                        let id = live[(pick + i) % live.len()];
+                        if !v.contains(&id) {
+                            v.push(id);
+                        }
+                    }
+                    v
+                };
+                Command::Move {
+                    items,
+                    delta: lpt(dx, dy),
+                    follow: follow_policy(follow),
+                }
+            }
+            GenStep::Transform {
+                pick,
+                dx,
+                dy,
+                px,
+                py,
+                orient,
+                follow,
+            } => {
+                let items = if live.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![live[pick % live.len()]]
+                };
+                Command::Transform {
+                    items,
+                    delta: lpt(dx, dy),
+                    pivot: lpt(px, py),
+                    by: orient_from_u8(orient),
+                    follow: follow_policy(follow),
+                }
+            }
+            GenStep::DragSegment { pick, offset } => {
+                if wires.is_empty() {
+                    Command::DragSegment {
+                        wire: WireId(999),
+                        offset: offset * STEP,
+                    }
+                } else {
+                    Command::DragSegment {
+                        wire: wires[pick % wires.len()],
+                        offset: offset * STEP,
+                    }
+                }
+            }
+            GenStep::Delete {
+                pick,
+                count,
+                with_wires,
+            } => {
+                let items = if live.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut v = Vec::new();
+                    for i in 0..count.min(live.len()) {
+                        let id = live[(pick + i) % live.len()];
+                        if !v.contains(&id) {
+                            v.push(id);
+                        }
+                    }
+                    v
+                };
+                Command::Delete { items, with_wires }
+            }
+            GenStep::SetText {
+                pick_part,
+                pick_label,
+                is_label,
+                is_des,
+                text_idx,
+            } => {
+                if is_label {
+                    if labels.is_empty() {
+                        return None;
+                    }
+                    Command::SetText {
+                        item: ItemId::Label(labels[pick_label % labels.len()]),
+                        field: TextField::Label,
+                        text: label_text_for(text_idx),
+                    }
+                } else {
+                    if parts.is_empty() {
+                        return None;
+                    }
+                    let field = if is_des {
+                        TextField::Designator
+                    } else {
+                        TextField::Value
+                    };
+                    let text: Arc<str> = match (is_des, text_idx % 5) {
+                        (true, 0) => Arc::from("R3"),
+                        (true, 1) => Arc::from("r3"),
+                        (true, 2) => Arc::from("R9"),
+                        (true, 3) => Arc::from("U1"),
+                        (true, _) => Arc::from("R1"),
+                        (false, 0) => Arc::from("1k"),
+                        (false, 1) => Arc::from("4.7k"),
+                        (false, 2) => Arc::from("10k"),
+                        (false, 3) => Arc::from("47k"),
+                        (false, _) => Arc::from("100k"),
+                    };
+                    Command::SetText {
+                        item: ItemId::Part(parts[pick_part % parts.len()]),
+                        field,
+                        text,
+                    }
+                }
+            }
+            GenStep::SetParam {
+                pick_part,
+                primary,
+                reset,
+                val_idx,
+            } => {
+                if parts.is_empty() {
+                    return None;
+                }
+                let part = parts[pick_part % parts.len()];
+                let name = if primary {
+                    Arc::from("resistance")
+                } else {
+                    Arc::from("tc1")
+                };
+                let value = if reset {
+                    None
+                } else if primary {
+                    let raw = match val_idx % 4 {
+                        0 => "1k",
+                        1 => "4.7k",
+                        2 => "22k",
+                        _ => "100k",
+                    };
+                    Some(real_param(raw, Some("ohm")))
+                } else {
+                    let raw = match val_idx % 4 {
+                        0 => "0",
+                        1 => "0.001",
+                        2 => "-0.002",
+                        _ => "0.005",
+                    };
+                    Some(real_param(raw, None))
+                };
+                Command::SetParam { part, name, value }
+            }
+            GenStep::UpdatePartDef {
+                pick_def,
+                default_idx,
+            } => {
+                let defs: Vec<PartDefId> = doc.part_defs().map(|(id, _)| id).collect();
+                if defs.is_empty() {
+                    return None;
+                }
+                let from = defs[pick_def % defs.len()];
+                let def = doc.part_def(from).unwrap();
+                let mut next = def.clone();
+                if let Some(spec) = next
+                    .params
+                    .iter_mut()
+                    .find(|p| p.name.as_ref() == "resistance")
+                {
+                    let raw = match default_idx % 4 {
+                        0 => "2.2k",
+                        1 => "10k",
+                        2 => "33k",
+                        _ => "68k",
+                    };
+                    spec.default = real_param(raw, Some("ohm"));
+                    next.source_id = Arc::from(format!("omnia:resistor:{raw}"));
+                    next.content_hash = Some([default_idx.wrapping_add(0x20); 32]);
+                } else {
+                    next.source_id = Arc::from(format!("legacy:rev:{}", default_idx));
+                }
+                Command::UpdatePartDef {
+                    from,
+                    to: Arc::new(next),
+                }
+            }
+            GenStep::Paste { x, y } => {
+                if live.is_empty() {
+                    return None;
+                }
+                let idx = (x.unsigned_abs() as usize) % live.len();
+                let clip = doc.copy(&[live[idx]]);
+                Command::Paste {
+                    clip,
+                    at: lpt(x, y),
+                }
+            }
+            GenStep::Undo | GenStep::Redo => return None,
+        })
+    }
+
+    fn run_cinv4_sequence(steps: Vec<GenStep>, max_revisions: usize, max_facts: usize) {
+        let symbols = SymbolLibrary::builtin();
+        let res_def_10k = modelled_resistor_def(&symbols, "10k");
+        let res_def_22k = modelled_resistor_def(&symbols, "22k");
+        let mut doc = Doc::new();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::with_limits(&circuit, &doc, max_revisions, max_facts);
+
+        let mut snapshots: BTreeMap<u64, EndpointSnapshot> = BTreeMap::new();
+        snapshots.insert(doc.revision(), EndpointSnapshot::capture(&doc, &symbols));
+        let mut des_counter = 10u32;
+
+        for step in steps {
+            let change_opt = match step {
+                GenStep::Undo => doc.undo(),
+                GenStep::Redo => doc.redo(),
+                other => {
+                    let Some(cmd) = build_cmd(
+                        &doc,
+                        &symbols,
+                        &res_def_10k,
+                        &res_def_22k,
+                        other,
+                        &mut des_counter,
+                    ) else {
+                        continue;
+                    };
+                    doc.apply(cmd).ok()
+                }
+            };
+            let Some(change) = change_opt else {
+                continue;
+            };
+            journal.update(&mut circuit, &doc, &symbols, &change);
+
+            let cur_rev = doc.revision();
+            let snap = EndpointSnapshot::capture(&doc, &symbols);
+
+            // Check live current state against fresh build snapshot.
+            let fresh_facts: Vec<Fact> = snap.facts.iter().cloned().collect();
+            assert_eq!(Journal::snapshot_facts(&circuit, &doc), fresh_facts);
+            // Also check `current_facts_of` on non-wire-only facts is a subset of `fresh_facts`.
+            let tracked = current_facts_of(&journal);
+            for f in &tracked {
+                assert!(
+                    snap.facts.contains(f),
+                    "tracked current fact missing from fresh snapshot: {f:?}"
+                );
+            }
+
+            snapshots.entry(cur_rev).or_insert(snap);
+        }
+
+        // Now verify BOTH CINV4 oracles across all retained `(r0, r1)` pairs (and truncated check).
+        let base = journal.base_revision();
+        let now = journal.revision();
+        assert!(base <= now);
+
+        if base > 0 {
+            assert!(matches!(
+                journal.since(base - 1),
+                Since::Truncated { base: b, .. } if b == base
+            ));
+        }
+        assert!(matches!(
+            journal.since(now + 1),
+            Since::UnknownRevision { current, .. } if current == now
+        ));
+
+        for r0 in base..=now {
+            for r1 in r0..=now {
+                let snap0 = snapshots.get(&r0).expect("snapshot at r0");
+                let snap1 = snapshots.get(&r1).expect("snapshot at r1");
+
+                // Oracle 1: consolidated fact diff == diff of two full snapshots.
+                let expected_facts = oracle_fact_diff(snap0, snap1);
+                let got_facts = journal
+                    .consolidate_facts(r0, r1)
+                    .expect("retained interval");
+                assert_eq!(
+                    got_facts, expected_facts,
+                    "CINV4 fact diff mismatch on ({r0}, {r1}] (base={base}, now={now})"
+                );
+
+                // Oracle 2: classified events == independent full-snapshot oracle.
+                let expected_events = oracle_classify_events(snap0, snap1);
+                let Since::Delta {
+                    facts,
+                    events,
+                    from,
+                    to,
+                } = journal.interval(r0, r1)
+                else {
+                    panic!("expected Delta for retained ({r0}, {r1}]");
+                };
+                assert_eq!(from, r0);
+                assert_eq!(to, r1);
+                assert_eq!(facts, expected_facts);
+                assert_eq!(
+                    events, expected_events,
+                    "CINV4 event classification mismatch on ({r0}, {r1}] (base={base}, now={now})"
+                );
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn cinv4_both_oracles_hold_over_t5_1_random_sequences(
+            steps in prop::collection::vec(gen_step_strategy(), 1..30)
+        ) {
+            run_cinv4_sequence(steps, JOURNAL_MAX_REVISIONS, JOURNAL_MAX_FACTS);
+        }
+
+        #[test]
+        fn cinv4_both_oracles_hold_with_ring_evictions(
+            steps in prop::collection::vec(gen_step_strategy(), 8..35)
+        ) {
+            run_cinv4_sequence(steps, 6, 48);
+        }
+    }
+
+    #[test]
+    fn cinv4_edit_then_undo_in_random_batch_consolidates_to_nothing() {
+        let symbols = SymbolLibrary::builtin();
+        let res_def = modelled_resistor_def(&symbols, "10k");
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let c_mod = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: res_def.symbol,
+                    at: lpt(12, 0),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R2"),
+                    value: Arc::from("10k"),
+                },
+                local_pins: res_def.local_pins.clone(),
+                local_bounds: res_def.local_bounds,
+                def: PlaceDef::Embed(Arc::clone(&res_def)),
+                params: Params::new(),
+            })
+            .unwrap();
+        let r2 = match c_mod.added[..] {
+            [ItemId::Part(id)] => id,
+            _ => unreachable!(),
+        };
+        let p_r1_2 = doc.pins(r1).unwrap()[1];
+        let l1 = add_label(&mut doc, p_r1_2, "N1");
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+
+        let cmds = vec![
+            Command::AddWires(vec![Wire {
+                a: doc.pins(r1).unwrap()[1],
+                b: doc.pins(r2).unwrap()[0],
+            }]),
+            Command::SetParam {
+                part: r2,
+                name: Arc::from("tc1"),
+                value: Some(real_param("0.002", None)),
+            },
+            Command::SetText {
+                item: ItemId::Label(l1),
+                field: TextField::Label,
+                text: Arc::from("N2"),
+            },
+            Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Designator,
+                text: Arc::from("R9"),
+            },
+        ];
+
+        for cmd in cmds {
+            let r_before = doc.revision();
+            let c_do = doc.apply(cmd).unwrap();
+            journal.update(&mut circuit, &doc, &symbols, &c_do);
+            assert!(
+                !matches!(journal.since(r_before), Since::Delta { ref facts, .. } if facts.is_empty()),
+                "forward edit should record non-empty facts"
+            );
+
+            let c_undo = doc.undo().unwrap();
+            journal.update(&mut circuit, &doc, &symbols, &c_undo);
+            let Since::Delta { facts, events, .. } = journal.since(r_before) else {
+                panic!("expected Delta");
+            };
+            assert!(
+                facts.is_empty(),
+                "edit+undo facts must consolidate to empty"
+            );
+            assert!(
+                events.is_empty(),
+                "edit+undo events must consolidate to empty"
+            );
+        }
+    }
+
+    #[test]
+    fn since_checked_enforces_lineage_and_revision_cinv5() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let _r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = Journal::open(&circuit, &doc);
+        assert!(journal.since_checked(&doc, doc.revision()).is_ok());
+
+        let fork = doc.fork();
+        assert!(journal.since_checked(&fork, fork.revision()).is_err());
+
+        doc.apply(Command::AddLabel(Label {
+            at: lpt(0, 0),
+            text: Arc::from("VCC"),
+        }))
+        .unwrap();
+        assert!(journal.since_checked(&doc, 0).is_err());
+    }
+
+    #[test]
+    fn merge_rename_and_record_after_circuit_update_match_oracles() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::ROT_90,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(8, 0),
+            Orient::ROT_90,
+            "R2",
+            "10k",
+        );
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(16, 0),
+            Orient::ROT_90,
+            "R3",
+            "10k",
+        );
+        let r4 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(24, 0),
+            Orient::ROT_90,
+            "R4",
+            "10k",
+        );
+        let p1 = doc.pins(r1).unwrap()[0];
+        let p2 = doc.pins(r2).unwrap()[0];
+        let p3 = doc.pins(r3).unwrap()[0];
+        let p4 = doc.pins(r4).unwrap()[0];
+        // Two 2-pin unlabelled nets: N(R1.1)={R1.1, R2.1}, N(R3.1)={R3.1, R4.1}.
+        add_wire(&mut doc, p1, p2);
+        add_wire(&mut doc, p3, p4);
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let mut scratch = SinceScratch::new();
+
+        // 1. Rename N(R1.1) -> N(R2.1) by renaming R1 -> R9 (using `circuit.update` + `journal.record`).
+        let r_before_ren = doc.revision();
+        let c_ren = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Designator,
+                text: Arc::from("R9"),
+            })
+            .unwrap();
+        circuit.update(&doc, &symbols, &c_ren);
+        journal.record(&circuit, &doc, &c_ren);
+
+        match journal.since_with(r_before_ren, &mut scratch) {
+            SinceView::Delta { events, .. } => {
+                assert!(
+                    events
+                        .iter()
+                        .any(|e| e.to_string() == "E rename N(R1.1) -> N(R2.1)"),
+                    "expected rename event, got {events:?}"
+                );
+            }
+            other => panic!("expected Delta, got {other:?}"),
+        }
+
+        // 2. Merge N(R2.1) and N(R3.1) into N(R2.1) via wire p2--p3.
+        let r_before_merge = doc.revision();
+        let c_merge = doc
+            .apply(Command::AddWires(vec![Wire { a: p2, b: p3 }]))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_merge);
+
+        match journal.since_with(r_before_merge, &mut scratch) {
+            SinceView::Delta { events, .. } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].to_string(), "E merge N(R2.1) N(R3.1) -> N(R2.1)");
+            }
+            other => panic!("expected Delta, got {other:?}"),
+        }
+    }
+}
