@@ -71,7 +71,7 @@ Checked at `f4fd588`.
 | Fresh ids are allocated deterministically: arena append, geometry order for splits (D2) | `arena.rs`, `route.rs` | A full copy of a document allocates the same ids as the original. |
 | `Change` reports exact membership deltas (`added`, `removed`) and surviving item field edits (`edited_parts`, `modified_wires`, `modified_labels`; CINV12, C1.1) | `command.rs` (`Change` docs), `tests/net_delta.rs` | A diff is built directly from `Change`'s membership and CINV12 edit lists without querying `dirty` over unchanged neighbours. |
 | `Doc` derives only `Debug` and `Default`: no `Clone`, no fork, no `DocSnapshot` | `doc.rs` | Missing prerequisite for preview and for D8 background jobs: task A1.1. |
-| The code's `Command` has `Move { items, delta }` and `Delete(Vec<ItemId>)`; no `follow`, `with_wires`, `DragSegment` or `Paste` | `command.rs` | The canvas plan section 9 sketch is ahead of the code. Schema v1 follows the code; fields are added as W2.2, W3.2, W3.5 and T7.1 merge. Updated at A1.3 (2026-11-21): `follow`, `with_wires` and `DragSegment` are now in the code; schema v1 still has exactly the section 9.2 operations, `invert_follow` and `with_wires` arrive with A2.2 and A2.3, and no task yet exposes `DragSegment`. Updated at A2.2 (2026-11-30): `invert_follow` is now on `move` and `reorient`; `with_wires` arrives with A2.3. |
+| The code's `Command` has `Move { items, delta }` and `Delete(Vec<ItemId>)`; no `follow`, `with_wires`, `DragSegment` or `Paste` | `command.rs` | The canvas plan section 9 sketch is ahead of the code. Schema v1 follows the code; fields are added as W2.2, W3.2, W3.5 and T7.1 merge. Updated at A1.3 (2026-11-21): `follow`, `with_wires` and `DragSegment` are now in the code; schema v1 still has exactly the section 9.2 operations, `invert_follow` and `with_wires` arrive with A2.2 and A2.3, and no task yet exposes `DragSegment`. Updated at A2.2 (2026-11-30): `invert_follow` is now on `move` and `reorient`; `with_wires` arrives with A2.3. Updated at A2.3 (2026-11-30): `with_wires` is now on `delete`. |
 | No public type derives serde; only the private RON records in `io.rs` do | `io.rs` | The wire schema is a separate DTO layer. Internal types do not become a public contract. |
 | `PlacePart` needs the caller's `local_pins` and `local_bounds` | `command.rs` | A shared helper in `omnia-symbols` builds it from a symbol (A1.2). |
 | `render_to_image` exists on Windows only (G12) | AGENTS.md | Visual checks for agents use an SVG render, not a GPU screenshot (A2.4). |
@@ -407,7 +407,7 @@ JSON-lines and the command line, as built at A1.7 (2026-11-23, `crates/omnia-cli
 | `add_label` | `at`, `text` | `AddLabel` |
 | `move` | `items`, `delta`, `invert_follow?` (A2.2) | `Move` |
 | `reorient` | `items`, `pivot`, `by`, `invert_follow?` (A2.2) | `Reorient` |
-| `delete` | `items`; `with_wires` from A2.3 | `Delete` |
+| `delete` | `items`, `with_wires?` (A2.3) | `Delete` |
 | `set_text` | `item`, `field` (`designator`, `value`, `label`), `text` | `SetText` |
 
 Future minor schema additions once `omnia-doc` lands `parts-plan.md` `PD8` (`P2.2`): `set_param`,
@@ -425,6 +425,9 @@ as before.
 
 `invert_follow` (optional boolean, default `false`) means exactly what holding Alt at commit means
 (WK3), applied to the session's `WiringPrefs` (WK10).
+
+`with_wires` on `delete` (optional boolean, default `false` per WQ4) removes runs from selected
+parts' pins to their far anchors (`WD10`), leaving wires beyond a junction to merge locally.
 
 ### 9.3 Results of edits
 
@@ -777,7 +780,7 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
 - Operations become commands one to one (9.2). `move` and `reorient` build their
   `FollowPolicy` from the session's `WiringPrefs` (WK10 defaults) and `invert_follow` (WK3:
   `follow_policy(invert_follow)`, defaulting `invert_follow` to `false` when omitted);
-  `delete` still uses `delete_wires_with_part` (false, until A2.3 adds `with_wires`).
+  `delete` passes `with_wires` (defaulting to `false` when omitted, per WQ4 and WD10).
 - `validate` and `preview` apply the command to a fork (`Doc::fork`) and only read the live
   document. `apply` previews first, so every refusal and the diff are found before the live
   document is touched (AINV4), then commits the same command through `DocHost::apply`; its
