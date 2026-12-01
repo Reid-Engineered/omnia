@@ -60,7 +60,6 @@ pub fn render_svg(
     let view_box = match scene.view_box.take() {
         Some(vb) => vb,
         None => compute_auto_view_box(
-            doc,
             symbols,
             &scene.parts,
             &placements,
@@ -344,14 +343,12 @@ fn explicit_view_box(rect: Rect) -> ViewBox {
 }
 
 fn compute_auto_view_box(
-    doc: &Doc,
     symbols: &SymbolLibrary,
     parts: &[PartEntry<'_>],
     placements: &[Option<PlacedPartLabel>],
     wires: &[WireEntry],
     labels: &[LabelEntry<'_>],
 ) -> ViewBox {
-    let _ = doc;
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -823,6 +820,8 @@ fn part_label_origin_px(
     (left_x, block_top_y + row_offset + ascent)
 }
 
+/// Matches `push_xml_escaped`'s rendered character count: `\`, `\n`, and `\r` expand to 2 chars,
+/// while XML-illegal characters map 1-to-1 to `U+FFFD`.
 fn flattened_char_len(text: &str) -> usize {
     text.chars()
         .map(|c| {
@@ -988,6 +987,9 @@ fn write_parts(
 
 /// Extracts `<path .../>` fragments from `SymbolArt::write_svg` output and replaces non-`none`
 /// `fill` and `stroke` values with `ink_hex` / `ink_opacity`.
+///
+/// Assumes `SymbolArt::write_svg` emits a single outer `<svg ...>` wrapper and double-quoted
+/// `fill`/`stroke` attributes.
 fn recolor_symbol_svg(
     svg_bytes: &[u8],
     ink_hex: &str,
@@ -1209,6 +1211,15 @@ fn write_labels(
     out.push_str("</g>");
 }
 
+/// Returns `true` for scalar values forbidden in XML 1.0 §2.2 documents (even as
+/// character references): C0 controls other than `\t`, `\n`, `\r`, plus the UTF-8
+/// noncharacters `U+FFFE` and `U+FFFF`.
+#[inline]
+fn is_xml_1_0_illegal(ch: char) -> bool {
+    let cp = ch as u32;
+    (cp < 0x20 && cp != 0x09 && cp != 0x0A && cp != 0x0D) || cp == 0xFFFE || cp == 0xFFFF
+}
+
 fn push_xml_escaped(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
@@ -1220,6 +1231,7 @@ fn push_xml_escaped(out: &mut String, text: &str) {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            _ if is_xml_1_0_illegal(ch) => out.push('\u{FFFD}'),
             _ => out.push(ch),
         }
     }
@@ -1585,5 +1597,171 @@ mod tests {
             prop_assert_eq!(&out_fwd_1.svg, &out_fwd_2.svg);
             prop_assert_eq!(&out_fwd_1.svg, &out_rev.svg);
         }
+    }
+
+    fn is_valid_xml_amp(rest: &str) -> bool {
+        ["&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#39;"]
+            .iter()
+            .any(|ent| rest.starts_with(ent))
+    }
+
+    fn assert_well_formed_xml_1_0(xml: &str) {
+        assert!(
+            !xml.chars().any(is_xml_1_0_illegal),
+            "SVG contains XML 1.0 illegal character"
+        );
+        let bytes = xml.as_bytes();
+        let mut i = 0;
+        let mut stack: Vec<&str> = Vec::new();
+        let mut saw_root = false;
+
+        while i < bytes.len() {
+            if bytes[i] == b'<' {
+                let mut quote: Option<u8> = None;
+                let mut end = None;
+                let mut j = i + 1;
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if let Some(q) = quote {
+                        if b == q {
+                            quote = None;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        quote = Some(b);
+                    } else if b == b'>' {
+                        end = Some(j);
+                        break;
+                    }
+                    j += 1;
+                }
+                let end = end.expect("unclosed '<' tag in SVG");
+                let raw_tag = xml[i + 1..end].trim();
+                assert!(!raw_tag.is_empty(), "empty XML tag");
+                if let Some(closing) = raw_tag.strip_prefix('/') {
+                    let name = closing.trim();
+                    assert_eq!(stack.pop(), Some(name), "mismatched closing tag </{name}>");
+                } else {
+                    let self_closing = raw_tag.ends_with('/');
+                    let tag_body = raw_tag.strip_suffix('/').unwrap_or(raw_tag).trim_end();
+                    let name_end = tag_body
+                        .find(|c: char| c.is_ascii_whitespace())
+                        .unwrap_or(tag_body.len());
+                    let name = &tag_body[..name_end];
+                    assert!(!name.is_empty(), "missing XML tag name");
+                    let mut attrs = tag_body[name_end..].trim_start();
+                    while !attrs.is_empty() {
+                        let eq = attrs.find('=').expect("attribute missing '='");
+                        let after_eq = attrs[eq + 1..].trim_start();
+                        let q = after_eq
+                            .bytes()
+                            .next()
+                            .filter(|&b| b == b'"' || b == b'\'')
+                            .expect("attribute value must be quoted");
+                        let val_start = 1;
+                        let val_end = after_eq[val_start..]
+                            .find(q as char)
+                            .expect("unclosed attribute quote");
+                        let val = &after_eq[val_start..val_start + val_end];
+                        assert!(!val.contains('<'), "raw '<' inside attribute: {val}");
+                        for (idx, _) in val.match_indices('&') {
+                            assert!(
+                                is_valid_xml_amp(&val[idx..]),
+                                "unescaped '&' inside attribute: {val}"
+                            );
+                        }
+                        attrs = after_eq[val_start + val_end + 1..].trim_start();
+                    }
+                    saw_root = true;
+                    if !self_closing {
+                        stack.push(name);
+                    }
+                }
+                i = end + 1;
+            } else {
+                let next_lt = bytes[i..]
+                    .iter()
+                    .position(|&b| b == b'<')
+                    .map_or(bytes.len(), |p| i + p);
+                let text = &xml[i..next_lt];
+                assert!(!text.contains('>'), "raw '>' inside text node: {text}");
+                for (idx, _) in text.match_indices('&') {
+                    assert!(
+                        is_valid_xml_amp(&text[idx..]),
+                        "unescaped '&' inside text node: {text}"
+                    );
+                }
+                i = next_lt;
+            }
+        }
+        assert!(saw_root, "empty SVG document");
+        assert!(stack.is_empty(), "unclosed XML tags: {stack:?}");
+    }
+
+    #[test]
+    fn a2_4_xml_illegal_control_chars_are_sanitized_to_well_formed_xml() {
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+        let doc_id = new_doc(&mut svc, session);
+
+        let ops = vec![
+            EditOp::PlacePart {
+                symbol: "Resistor-IEEE-Standard".into(),
+                at: Point(Pt { x: 0, y: 0 }),
+                orient: OrientName(Orient::IDENTITY),
+                designator: "R\u{0}1\u{1}\u{8}\u{b}\u{c}\u{1f}\u{fffe}\u{ffff}\t&<>".into(),
+                value: "10k\u{0}\n\r\u{1}".into(),
+            },
+            EditOp::AddLabel {
+                at: Point(Pt { x: 4 * G, y: 0 }),
+                text: "NET\u{0}\u{1}\u{b}\u{fffe}\u{ffff}\tA&B\nC".into(),
+            },
+        ];
+        let apply_req = Request::new(
+            Operation::Apply(crate::schema::ApplyArgs {
+                doc_id,
+                expected_revision: 0,
+                operations: ops,
+                preview_id: None,
+            }),
+            None,
+        )
+        .unwrap();
+        assert!(svc.handle(session, &apply_req).outcome().is_ok());
+
+        for theme in [ThemeName::Graphite, ThemeName::Gray] {
+            let r1 = call(
+                &mut svc,
+                session,
+                Operation::RenderSvg(RenderSvgArgs {
+                    doc_id,
+                    area: None,
+                    theme,
+                }),
+            );
+            let r2 = call(
+                &mut svc,
+                session,
+                Operation::RenderSvg(RenderSvgArgs {
+                    doc_id,
+                    area: None,
+                    theme,
+                }),
+            );
+            assert_eq!(r1.to_json(), r2.to_json());
+            let Ok(Output::RenderSvg(out)) = r1.outcome() else {
+                panic!("expected RenderSvg");
+            };
+            assert_well_formed_xml_1_0(&out.svg);
+            assert!(
+                out.svg
+                    .contains("R\u{FFFD}1\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\t&amp;&lt;&gt;")
+            );
+            assert!(out.svg.contains("10k\u{FFFD}\\n\\r\u{FFFD}"));
+            assert!(
+                out.svg
+                    .contains("NET\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\tA&amp;B\\nC")
+            );
+        }
+        assert_eq!(flattened_char_len("A\u{1}B\nC"), 6);
     }
 }
