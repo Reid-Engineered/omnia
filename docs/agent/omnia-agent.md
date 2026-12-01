@@ -102,8 +102,8 @@ request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 | `place_part` | `PlacePart` | `symbol`, `at`, `orient`, `designator`, `value` | `implemented and tested` |
 | `add_wires` | `AddWires` | `wires: [[a, b], ...]` | `implemented and tested` |
 | `add_label` | `AddLabel` | `at`, `text` | `implemented and tested` |
-| `move` | `Move` | `items`, `delta` (uses session `WiringPrefs` default follow policy; `invert_follow` is planned for A2.2) | `implemented and tested` |
-| `reorient` | `Reorient` | `items`, `pivot`, `by` (uses session `WiringPrefs` default follow policy; `invert_follow` is planned for A2.2) | `implemented and tested` |
+| `move` | `Move` | `items`, `delta`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
+| `reorient` | `Reorient` | `items`, `pivot`, `by`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
 | `delete` | `Delete` | `items` (uses session `WiringPrefs::delete_wires_with_part`, default `false`; `with_wires` is planned for A2.3) | `implemented and tested` |
 | `set_text` | `SetText` | `item`, `field` (`designator` \| `value` \| `label`), `text` | `implemented and tested` |
 
@@ -178,7 +178,6 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
-| `invert_follow` field on move and reorient | A2.2 | `planned` |
 | `with_wires` field on delete | A2.3 | `planned` |
 | `omnia_render_svg` | A2.4 | `planned` |
 | `omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`, progress notifications | A3.1–A3.3 | `planned` |
@@ -196,10 +195,10 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **Session-default wiring flags only.** `omnia-doc` already implements wire follow (`W2.2`)
-   and delete-with-wires (`W3.5` doc half), and `omnia-agent` applies the session's `WiringPrefs`
-   defaults (`WK10`: `follow_policy(false)` on `move`/`reorient`; `delete_wires_with_part = false`
-   on `delete`). Per-request `invert_follow` and `with_wires` schema fields arrive in A2.2 and
+4. **Session-default `delete` `with_wires` flag only.** `omnia-doc` already implements wire
+   follow (`W2.2`) and delete-with-wires (`W3.5` doc half). `move` and `reorient` expose
+   per-request `invert_follow` over the session's `WiringPrefs` defaults (`WK10`), while
+   `delete` still uses `delete_wires_with_part = false` until per-request `with_wires` arrives in
    A2.3.
 5. **No SVG render, jobs, or circuit context yet.** `omnia_render_svg`, `omnia_job_status`,
    `omnia_job_cancel`, and `omnia_context` are not yet available.
