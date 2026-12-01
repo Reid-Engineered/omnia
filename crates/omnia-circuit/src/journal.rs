@@ -604,7 +604,7 @@ pub enum Since {
 }
 
 /// Borrowed result of [`Journal::since_with`] / [`Journal::interval_with`] backed by a reusable
-/// [`SinceScratch`] so warm queries allocate nothing (`CINV6`).
+/// [`SinceScratch`] to reuse output and index vectors across queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SinceView<'a> {
     Delta {
@@ -624,7 +624,12 @@ pub enum SinceView<'a> {
     },
 }
 
-/// Reusable scratch buffers for zero-allocation warm `since` queries (`CB4`, `CINV6`).
+/// Reusable scratch buffers for [`Journal::since_with`] and [`Journal::interval_with`] (`CB4`).
+///
+/// Reuses retained `Vec` capacities (`facts`, `events`, `touched_*`, `merge_heads`) across
+/// queries; `BinaryHeap` merge state, `BTreeMap`/`BTreeSet` reconstruction maps, and
+/// `classify_events` working buffers still allocate here and await `C1.7`'s `CINV6` allocation
+/// proof pass.
 #[derive(Debug, Default)]
 pub struct SinceScratch {
     facts: Vec<SignedFact>,
@@ -2207,7 +2212,8 @@ impl Journal {
         Ok(self.since(revision))
     }
 
-    /// Zero-allocation warm path for [`Journal::since`] (`CB4`, `CINV6`).
+    /// Scratch-backed path for [`Journal::since`] (`CB4`), reusing `scratch`'s retained `Vec`
+    /// storage.
     pub fn since_with<'s>(&self, revision: u64, scratch: &'s mut SinceScratch) -> SinceView<'s> {
         self.interval_with(revision, self.revision, scratch)
     }
@@ -2237,7 +2243,8 @@ impl Journal {
         }
     }
 
-    /// Zero-allocation warm path for [`Journal::interval`] (`CD6`, `CINV4`, `CINV6`).
+    /// Scratch-backed path for [`Journal::interval`] (`CD6`, `CINV4`), reusing `scratch`'s
+    /// retained `Vec` storage.
     pub fn interval_with<'s>(
         &self,
         r0: u64,
@@ -2266,7 +2273,7 @@ impl Journal {
         if r0 > r1 {
             return SinceView::UnknownRevision {
                 requested: r0,
-                current: r1,
+                current: self.revision,
             };
         }
 
@@ -3498,52 +3505,429 @@ mod tests {
         out
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum OracleMember {
+        Pin(u32, u32),
+        Label(u32),
+    }
+
+    fn oracle_endpoint(key: &CircuitKey, net: &ReconNet) -> Option<NetEndpoint> {
+        Some(NetEndpoint {
+            key: key.clone(),
+            name: Arc::clone(net.name.as_ref()?),
+        })
+    }
+
+    fn oracle_net_members(net: &ReconNet) -> Vec<OracleMember> {
+        let mut members = Vec::with_capacity(net.pins.len() + net.labels.len());
+        for &(part, pin) in &net.pins {
+            members.push(OracleMember::Pin(part, pin));
+        }
+        for &label in &net.labels {
+            members.push(OracleMember::Label(label));
+        }
+        members
+    }
+
     /// Independent CINV4 event-classification oracle over two complete [`EndpointSnapshot`]s.
+    ///
+    /// Applies the `CD6` classification rules directly to the full before/after endpoint
+    /// memberships, part fields, and labels without sharing `classify_events`.
     fn oracle_classify_events(
         before: &EndpointSnapshot,
         after: &EndpointSnapshot,
     ) -> Vec<JournalEvent> {
-        let diff = oracle_fact_diff(before, after);
-        if diff.is_empty() {
-            return Vec::new();
+        let mut before_owner: BTreeMap<OracleMember, CircuitKey> = BTreeMap::new();
+        for (key, net) in &before.nets {
+            for member in oracle_net_members(net) {
+                before_owner.insert(member, key.clone());
+            }
         }
-        let mut touched_parts: Vec<PartId> = before
-            .parts
-            .keys()
-            .chain(after.parts.keys())
-            .map(|&id| PartId(id))
-            .collect();
-        touched_parts.sort_unstable_by_key(|p| p.0);
-        touched_parts.dedup_by_key(|p| p.0);
-        let mut touched_labels: Vec<LabelId> = before
-            .labels
-            .keys()
-            .chain(after.labels.keys())
-            .map(|&id| LabelId(id))
-            .collect();
-        touched_labels.sort_unstable_by_key(|l| l.0);
-        touched_labels.dedup_by_key(|l| l.0);
+        let mut after_owner: BTreeMap<OracleMember, CircuitKey> = BTreeMap::new();
+        for (key, net) in &after.nets {
+            for member in oracle_net_members(net) {
+                after_owner.insert(member, key.clone());
+            }
+        }
 
-        let mut work = ClassifyWork::default();
-        let mut events = Vec::new();
-        let views = EndpointViews {
-            r0_nets: &before.nets,
-            r1_nets: &after.nets,
-            r0_parts: &before.parts,
-            r1_parts: &after.parts,
-            r0_labels: &before.labels,
-            r1_labels: &after.labels,
-        };
-        classify_events(
-            &diff,
-            &touched_parts,
-            &touched_labels,
-            &views,
-            |part, pin| after.pin_numbers.get(&(part.0, pin)).and_then(Clone::clone),
-            &mut work,
-            &mut events,
-        );
-        events
+        let mut consumed: BTreeSet<OracleMember> = BTreeSet::new();
+        let mut out: Vec<JournalEvent> = Vec::new();
+
+        // Rule 1 (`CD6`): split when one before-net's surviving members land in >= 2 after-nets,
+        // each holding >= 2 of its members or remaining on the original key.
+        let mut splits: Vec<JournalEvent> = Vec::new();
+        for (k_before, net0) in &before.nets {
+            let members0 = oracle_net_members(net0);
+            if members0.is_empty() {
+                continue;
+            }
+            let mut by_after: BTreeMap<CircuitKey, Vec<OracleMember>> = BTreeMap::new();
+            for member in members0 {
+                if let Some(k_after) = after_owner.get(&member) {
+                    by_after.entry(k_after.clone()).or_default().push(member);
+                }
+            }
+            let mut branches: Vec<(NetEndpoint, Vec<OracleMember>)> = Vec::new();
+            for (k_after, group) in by_after {
+                let qualifies = group.len() >= 2 || (&k_after == k_before && !group.is_empty());
+                if qualifies
+                    && let Some(ep) = after
+                        .nets
+                        .get(&k_after)
+                        .and_then(|n| oracle_endpoint(&k_after, n))
+                {
+                    branches.push((ep, group));
+                }
+            }
+            if branches.len() >= 2
+                && let Some(from_ep) = oracle_endpoint(k_before, net0)
+            {
+                branches.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut to_eps = Vec::with_capacity(branches.len());
+                for (ep, group) in branches {
+                    consumed.extend(group);
+                    to_eps.push(ep);
+                }
+                splits.push(JournalEvent::Split {
+                    from: from_ep,
+                    to: to_eps,
+                });
+            }
+        }
+        splits.sort_by(|a, b| match (a, b) {
+            (JournalEvent::Split { from: fa, .. }, JournalEvent::Split { from: fb, .. }) => {
+                fa.cmp(fb)
+            }
+            _ => unreachable!(),
+        });
+        out.extend(splits);
+
+        // Rule 2 (`CD6`): merge when >= 2 before-nets each contribute >= 2 unused members to one
+        // after-net.
+        let mut merges: Vec<JournalEvent> = Vec::new();
+        for (k_after, net1) in &after.nets {
+            let members1 = oracle_net_members(net1);
+            if members1.is_empty() {
+                continue;
+            }
+            let mut by_before: BTreeMap<CircuitKey, Vec<OracleMember>> = BTreeMap::new();
+            for member in members1 {
+                if !consumed.contains(&member)
+                    && let Some(k_before) = before_owner.get(&member)
+                {
+                    by_before.entry(k_before.clone()).or_default().push(member);
+                }
+            }
+            let mut sources: Vec<(NetEndpoint, Vec<OracleMember>)> = Vec::new();
+            for (k_before, group) in by_before {
+                if group.len() >= 2
+                    && let Some(ep) = before
+                        .nets
+                        .get(&k_before)
+                        .and_then(|n| oracle_endpoint(&k_before, n))
+                {
+                    sources.push((ep, group));
+                }
+            }
+            if sources.len() >= 2
+                && let Some(to_ep) = oracle_endpoint(k_after, net1)
+            {
+                sources.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut from_eps = Vec::with_capacity(sources.len());
+                for (ep, group) in sources {
+                    consumed.extend(group);
+                    from_eps.push(ep);
+                }
+                merges.push(JournalEvent::Merge {
+                    from: from_eps,
+                    to: to_ep,
+                });
+            }
+        }
+        merges.sort_by(|a, b| match (a, b) {
+            (JournalEvent::Merge { to: ta, .. }, JournalEvent::Merge { to: tb, .. }) => ta.cmp(tb),
+            _ => unreachable!(),
+        });
+        out.extend(merges);
+
+        // Rule 3 (`CD6`): rename when a before-net keeps identical members and changes key or
+        // display endpoint, provided key swaps don't steal from surviving keys.
+        let mut renames: Vec<JournalEvent> = Vec::new();
+        for (k_before, net0) in &before.nets {
+            let members0 = oracle_net_members(net0);
+            if members0.is_empty() || members0.iter().any(|m| consumed.contains(m)) {
+                continue;
+            }
+            let Some(k_after) = after_owner.get(&members0[0]) else {
+                continue;
+            };
+            let Some(net1) = after.nets.get(k_after) else {
+                continue;
+            };
+            if net0.pins != net1.pins || net0.labels != net1.labels {
+                continue;
+            }
+            if k_before != k_after {
+                let k_before_vacated = after
+                    .nets
+                    .get(k_before)
+                    .is_none_or(|n| n.pins.is_empty() && n.labels.is_empty());
+                let k_after_fresh = before
+                    .nets
+                    .get(k_after)
+                    .is_none_or(|n| n.pins.is_empty() && n.labels.is_empty());
+                if !(k_before_vacated && k_after_fresh) {
+                    continue;
+                }
+            }
+            if let (Some(from_ep), Some(to_ep)) = (
+                oracle_endpoint(k_before, net0),
+                oracle_endpoint(k_after, net1),
+            ) && from_ep != to_ep
+            {
+                consumed.extend(members0);
+                renames.push(JournalEvent::Rename {
+                    from: from_ep,
+                    to: to_ep,
+                });
+            }
+        }
+        renames.sort_by(|a, b| match (a, b) {
+            (
+                JournalEvent::Rename { from: fa, to: ta },
+                JournalEvent::Rename { from: fb, to: tb },
+            ) => fa.cmp(fb).then_with(|| ta.cmp(tb)),
+            _ => unreachable!(),
+        });
+        out.extend(renames);
+
+        // Rule 4 (`CD6`): remaining unconsumed surviving members whose net key changed are moves.
+        let mut moves: Vec<(MemberDisplay, NetEndpoint, NetEndpoint)> = Vec::new();
+        for (&member, k_before) in &before_owner {
+            if consumed.contains(&member) {
+                continue;
+            }
+            let Some(k_after) = after_owner.get(&member) else {
+                continue;
+            };
+            if k_before == k_after {
+                continue;
+            }
+            let Some(from_ep) = before
+                .nets
+                .get(k_before)
+                .and_then(|n| oracle_endpoint(k_before, n))
+            else {
+                continue;
+            };
+            let Some(to_ep) = after
+                .nets
+                .get(k_after)
+                .and_then(|n| oracle_endpoint(k_after, n))
+            else {
+                continue;
+            };
+            let display = match member {
+                OracleMember::Pin(part, pin) => {
+                    let designator = after
+                        .parts
+                        .get(&part)
+                        .and_then(|p| p.designator.as_ref())
+                        .or_else(|| before.parts.get(&part).and_then(|p| p.designator.as_ref()))
+                        .cloned()
+                        .unwrap_or_else(|| Arc::from(""));
+                    let pin_number = after.pin_numbers.get(&(part, pin)).and_then(Clone::clone);
+                    MemberDisplay::Pin {
+                        part: PartId(part),
+                        pin,
+                        designator,
+                        pin_number,
+                    }
+                }
+                OracleMember::Label(id) => {
+                    let text = after
+                        .labels
+                        .get(&id)
+                        .and_then(|l| l.text.as_ref())
+                        .or_else(|| before.labels.get(&id).and_then(|l| l.text.as_ref()))
+                        .cloned()
+                        .unwrap_or_else(|| Arc::from(""));
+                    MemberDisplay::Label {
+                        id: LabelId(id),
+                        text,
+                    }
+                }
+            };
+            moves.push((display, from_ep, to_ep));
+        }
+        moves.sort_by(|a, b| a.0.cmp(&b.0));
+        for (member, from, to) in moves {
+            out.push(JournalEvent::Move { member, from, to });
+        }
+
+        // Rule 5 (`CD6`): part field/lifecycle, label text/lifecycle, and findings.
+        let mut all_parts: BTreeSet<u32> = before.parts.keys().copied().collect();
+        all_parts.extend(after.parts.keys().copied());
+        let mut value_events = Vec::new();
+        let mut param_events = Vec::new();
+        let mut def_events = Vec::new();
+        let mut designator_events = Vec::new();
+        let mut add_part_events = Vec::new();
+        let mut remove_part_events = Vec::new();
+
+        for part_raw in all_parts {
+            let part = PartId(part_raw);
+            let p0 = before.parts.get(&part_raw).filter(|p| p.is_present());
+            let p1 = after.parts.get(&part_raw).filter(|p| p.is_present());
+            match (p0, p1) {
+                (None, Some(rp1)) => {
+                    add_part_events.push(JournalEvent::AddPart {
+                        part,
+                        designator: rp1.designator.clone().unwrap_or_else(|| Arc::from("")),
+                        value: rp1.value.clone().unwrap_or_else(|| Arc::from("")),
+                    });
+                }
+                (Some(rp0), None) => {
+                    remove_part_events.push(JournalEvent::RemovePart {
+                        part,
+                        designator: rp0.designator.clone().unwrap_or_else(|| Arc::from("")),
+                        value: rp0.value.clone().unwrap_or_else(|| Arc::from("")),
+                    });
+                }
+                (Some(rp0), Some(rp1)) => {
+                    let des0 = rp0.designator.clone().unwrap_or_else(|| Arc::from(""));
+                    let des1 = rp1.designator.clone().unwrap_or_else(|| Arc::from(""));
+                    if rp0.value != rp1.value {
+                        value_events.push(JournalEvent::Value {
+                            part,
+                            designator: Arc::clone(&des1),
+                            from: rp0.value.clone().unwrap_or_else(|| Arc::from("")),
+                            to: rp1.value.clone().unwrap_or_else(|| Arc::from("")),
+                        });
+                    }
+                    if rp0.params != rp1.params {
+                        let mut names: BTreeSet<&Arc<str>> = rp0.params.keys().collect();
+                        names.extend(rp1.params.keys());
+                        let mut sorted_names: Vec<&Arc<str>> = names.into_iter().collect();
+                        sorted_names.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+                        for name in sorted_names {
+                            let v0 = rp0.params.get(name);
+                            let v1 = rp1.params.get(name);
+                            if v0 != v1 {
+                                param_events.push(JournalEvent::Param {
+                                    part,
+                                    designator: Arc::clone(&des1),
+                                    name: Arc::clone(name),
+                                    from: v0.cloned(),
+                                    to: v1.cloned(),
+                                });
+                            }
+                        }
+                    }
+                    if rp0.def != rp1.def
+                        && let (Some((s0, h0)), Some((s1, h1))) = (&rp0.def, &rp1.def)
+                    {
+                        def_events.push(JournalEvent::Def {
+                            part,
+                            designator: Arc::clone(&des1),
+                            from_source_id: Arc::clone(s0),
+                            from_hash: *h0,
+                            to_source_id: Arc::clone(s1),
+                            to_hash: *h1,
+                        });
+                    }
+                    if des0 != des1 {
+                        designator_events.push(JournalEvent::Designator {
+                            part,
+                            from: des0,
+                            to: des1,
+                        });
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+
+        let mut all_labels: BTreeSet<u32> = before.labels.keys().copied().collect();
+        all_labels.extend(after.labels.keys().copied());
+        let mut label_events = Vec::new();
+        let mut add_label_events = Vec::new();
+        let mut remove_label_events = Vec::new();
+        for label_raw in all_labels {
+            let label = LabelId(label_raw);
+            let l0 = before.labels.get(&label_raw).filter(|l| l.text.is_some());
+            let l1 = after.labels.get(&label_raw).filter(|l| l.text.is_some());
+            match (l0, l1) {
+                (None, Some(rl1)) => {
+                    let net = rl1
+                        .key
+                        .as_ref()
+                        .and_then(|k| after.nets.get(k).and_then(|n| oracle_endpoint(k, n)));
+                    add_label_events.push(JournalEvent::AddLabel {
+                        label,
+                        text: rl1.text.clone().unwrap_or_else(|| Arc::from("")),
+                        net,
+                    });
+                }
+                (Some(rl0), None) => {
+                    let net = rl0
+                        .key
+                        .as_ref()
+                        .and_then(|k| before.nets.get(k).and_then(|n| oracle_endpoint(k, n)));
+                    remove_label_events.push(JournalEvent::RemoveLabel {
+                        label,
+                        text: rl0.text.clone().unwrap_or_else(|| Arc::from("")),
+                        net,
+                    });
+                }
+                (Some(rl0), Some(rl1)) => {
+                    if rl0.text != rl1.text {
+                        label_events.push(JournalEvent::Label {
+                            label,
+                            from: rl0.text.clone().unwrap_or_else(|| Arc::from("")),
+                            to: rl1.text.clone().unwrap_or_else(|| Arc::from("")),
+                        });
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+
+        let mut finding_diffs: Vec<(&Fact, bool)> = Vec::new();
+        for fact in before.facts.difference(&after.facts) {
+            if matches!(fact, Fact::Finding { .. }) {
+                finding_diffs.push((fact, false));
+            }
+        }
+        for fact in after.facts.difference(&before.facts) {
+            if matches!(fact, Fact::Finding { .. }) {
+                finding_diffs.push((fact, true));
+            }
+        }
+        finding_diffs.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+        let finding_events: Vec<JournalEvent> = finding_diffs
+            .into_iter()
+            .map(|(fact, added)| match fact {
+                Fact::Finding { id, handles } => JournalEvent::Finding {
+                    added,
+                    id: Arc::clone(id),
+                    handles: handles.clone(),
+                },
+                _ => unreachable!(),
+            })
+            .collect();
+
+        out.extend(value_events);
+        out.extend(param_events);
+        out.extend(def_events);
+        out.extend(designator_events);
+        out.extend(label_events);
+        out.extend(add_part_events);
+        out.extend(add_label_events);
+        out.extend(remove_part_events);
+        out.extend(remove_label_events);
+        out.extend(finding_events);
+        out
     }
 
     fn current_facts_of(journal: &Journal) -> Vec<Fact> {
@@ -4313,17 +4697,7 @@ mod tests {
 
     #[test]
     fn ctc_since_06_oversized_edit_over_262144_pin_facts_answers_alone_and_evicts_next() {
-        // Place > 131,073 2-pin parts (> 262,146 pins) in a single Batch edit? Placing 131,073
-        // parts in Doc would be slow in debug builds (~131k spatial index inserts), so we test
-        // BOTH:
-        // 1. Real 262,144+ capacity check with 132,000 parts? Let's measure how fast 132,000 parts
-        //    is or test with a 262,145-fact batch in `Journal::open` (full 262,144 capacity!).
-        // Wait: 131,073 parts * 2 pins = 262,146 `PinOnNet` facts, plus `PartField`/`PartDef`/
-        // `NetName`/`NetKind` — actually just 38,000 2-pin parts * 7 facts each = 266,000 facts
-        // (> 262,144)! Wait: `CTC-since-06` specifically says "more than 262,144 pin facts" (> 131,073
-        // 2-pin parts, OR a custom unmodelled part with 262,145 pins on one sheet? Wait: MAX_PINS is
-        // 256 per part, so 1,025 unmodelled parts with 256 pins each = 262,400 pins!).
-        // 1,025 parts * 256 pins = 262,400 pin facts in ONE Batch — super fast (< 0.5 s in debug)!
+        // Use 1,025 unmodelled 256-pin parts (`262,400 > 262,144` pin facts) in one `Batch`.
         let symbols = SymbolLibrary::builtin();
         let sym_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
         // 16×16 local pin grid (256 pins) fits inside 15×15 lattice steps; 33×33 parts spaced by
@@ -5245,19 +5619,36 @@ mod tests {
             "R1",
             "10k",
         );
-        let circuit = Circuit::build(&doc, &symbols);
-        let journal = Journal::open(&circuit, &doc);
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
         assert!(journal.since_checked(&doc, doc.revision()).is_ok());
 
         let fork = doc.fork();
         assert!(journal.since_checked(&fork, fork.revision()).is_err());
 
-        doc.apply(Command::AddLabel(Label {
-            at: lpt(0, 0),
-            text: Arc::from("VCC"),
-        }))
-        .unwrap();
+        let ch1 = doc
+            .apply(Command::AddLabel(Label {
+                at: lpt(0, 0),
+                text: Arc::from("VCC"),
+            }))
+            .unwrap();
         assert!(journal.since_checked(&doc, 0).is_err());
+
+        journal.update(&mut circuit, &doc, &symbols, &ch1);
+        let ch2 = doc
+            .apply(Command::AddLabel(Label {
+                at: lpt(4, 0),
+                text: Arc::from("GND"),
+            }))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &ch2);
+        assert_eq!(
+            journal.interval(2, 1),
+            Since::UnknownRevision {
+                requested: 2,
+                current: journal.revision(),
+            }
+        );
     }
 
     #[test]
