@@ -141,12 +141,21 @@ pub enum EditOp {
     /// `AddLabel`.
     AddLabel { at: Point, text: String },
     /// `Move`.
-    Move { items: Vec<ItemRef>, delta: Point },
+    Move {
+        items: Vec<ItemRef>,
+        delta: Point,
+        /// Inverts the session's follow policy for this operation (`WK3`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        invert_follow: bool,
+    },
     /// `Reorient`.
     Reorient {
         items: Vec<ItemRef>,
         pivot: Point,
         by: OrientName,
+        /// Inverts the session's follow policy for this operation (`WK3`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        invert_follow: bool,
     },
     /// `Delete`.
     Delete { items: Vec<ItemRef> },

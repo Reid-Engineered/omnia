@@ -106,10 +106,38 @@ mod tests {
                 &ops,
                 &WiringPrefs::new(true, 10, SelectMode::Intersecting, true).unwrap(),
             ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Move {
+                    items: vec![],
+                    delta: Point(Pt::ZERO),
+                    invert_follow: true,
+                }],
+                &prefs,
+            ),
         ];
         for other in others {
             assert_ne!(other, id);
         }
+        assert_eq!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Move {
+                    items: vec![],
+                    delta: Point(Pt::ZERO),
+                    invert_follow: false,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[serde_json::from_str(r#"{"op":"move","items":[],"delta":[0,0]}"#).unwrap()],
+                &prefs,
+            ),
+        );
     }
 
     #[test]
