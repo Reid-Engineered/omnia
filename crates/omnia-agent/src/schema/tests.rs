@@ -46,6 +46,14 @@ fn k1() -> impl Strategy<Value = i32> {
     -omnia_doc::SHEET_LIMIT_NM..=omnia_doc::SHEET_LIMIT_NM
 }
 
+fn sheet_point() -> impl Strategy<Value = Point> {
+    (k1(), k1()).prop_map(|(x, y)| Point(Pt { x, y }))
+}
+
+fn axis_name() -> impl Strategy<Value = AxisName> {
+    select(vec![AxisName::Horizontal, AxisName::Vertical])
+}
+
 fn bounds() -> impl Strategy<Value = Bounds> {
     (k1(), k1(), k1(), k1()).prop_map(|(x0, y0, x1, y1)| {
         let min = Pt {
@@ -267,6 +275,40 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
         OpName::RequestStatus => text()
             .prop_map(|idempotency_key| Operation::RequestStatus(KeyArgs { idempotency_key }))
             .boxed(),
+        OpName::Route => (doc_id(), point(), point(), option::of(axis_name()))
+            .prop_map(|(doc_id, from, to, first_leg)| {
+                Operation::Route(RouteArgs {
+                    doc_id,
+                    from,
+                    to,
+                    first_leg,
+                })
+            })
+            .boxed(),
+        OpName::Snap => (
+            doc_id(),
+            sheet_point(),
+            0i32..=i32::MAX,
+            option::of(1i32..=i32::MAX),
+        )
+            .prop_map(|(doc_id, at, radius, grid)| {
+                Operation::Snap(SnapArgs {
+                    doc_id,
+                    at,
+                    radius,
+                    grid,
+                })
+            })
+            .boxed(),
+        OpName::Hit => (doc_id(), sheet_point(), 0i32..=i32::MAX)
+            .prop_map(|(doc_id, at, tolerance)| {
+                Operation::Hit(HitArgs {
+                    doc_id,
+                    at,
+                    tolerance,
+                })
+            })
+            .boxed(),
         OpName::JobStatus => job_args().prop_map(Operation::JobStatus).boxed(),
         OpName::JobCancel => job_args().prop_map(Operation::JobCancel).boxed(),
     }
@@ -299,7 +341,7 @@ fn request() -> impl Strategy<Value = Request> {
 /// unavailable operation. Whatever [`Request::new`] accepts must round-trip.
 fn loose_request() -> impl Strategy<Value = (Operation, Option<String>)> {
     let op = select(OpName::ALL.to_vec()).prop_flat_map(operation_for);
-    (op, option::of(text()), 0u8..8).prop_map(|(mut op, key, bend)| {
+    (op, option::of(text()), 0u8..12).prop_map(|(mut op, key, bend)| {
         match (&mut op, bend) {
             (Operation::Inspect(a), 0) => a.include.clear(),
             (Operation::Inspect(a), 1) => {
@@ -314,6 +356,21 @@ fn loose_request() -> impl Strategy<Value = (Operation, Option<String>)> {
             }
             (Operation::Validate(a) | Operation::Preview(a), 5) => a.operations.clear(),
             (Operation::Apply(a), 5) => a.operations.clear(),
+            (Operation::Snap(a), 6) => a.radius = -1,
+            (Operation::Snap(a), 7) => a.grid = Some(0),
+            (Operation::Snap(a), 8) => {
+                a.at = Point(Pt {
+                    x: omnia_doc::SHEET_LIMIT_NM + 1,
+                    y: 0,
+                });
+            }
+            (Operation::Hit(a), 9) => a.tolerance = -1,
+            (Operation::Hit(a), 10) => {
+                a.at = Point(Pt {
+                    x: 0,
+                    y: -omnia_doc::SHEET_LIMIT_NM - 1,
+                });
+            }
             _ => {}
         }
         (op, key)
@@ -658,6 +715,27 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
             })
             .boxed(),
         OpName::RequestStatus => status.prop_map(Output::RequestStatus).boxed(),
+        OpName::Route => prop_oneof![
+            vec(wire_body(), 0..4).prop_map(|wires| Output::Route(RouteResult::Routed { wires })),
+            blocker().prop_map(|blocker| Output::Route(RouteResult::Blocked { blocker })),
+        ]
+        .boxed(),
+        OpName::Snap => prop_oneof![
+            (part_ref(), any::<u32>(), point())
+                .prop_map(|(part, pin, at)| Output::Snap(SnapResult::Pin { part, pin, at })),
+            (wire_ref(), point())
+                .prop_map(|(wire, at)| Output::Snap(SnapResult::WireEnd { wire, at })),
+            point().prop_map(|at| Output::Snap(SnapResult::Junction { at })),
+            (wire_ref(), point())
+                .prop_map(|(wire, at)| Output::Snap(SnapResult::WireBody { wire, at })),
+            point().prop_map(|at| Output::Snap(SnapResult::Grid { at })),
+        ]
+        .boxed(),
+        OpName::Hit => {
+            option::of((item_ref(), point()).prop_map(|(item, at)| HitTarget { item, at }))
+                .prop_map(|hit| Output::Hit(HitResult { hit }))
+                .boxed()
+        }
         OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
     }
 }

@@ -239,11 +239,14 @@ Candidates for a run from `a` (a moved end) to `b`, tried in this order:
 A candidate is **valid** when all of these hold:
 
 - Every vertex is on the wire lattice (WK1) and inside the sheet (K1).
-- No segment's interior contains a foreign wire end or a foreign pin. Foreign means not one
-  of the run's own two ends. The run's corners are part of its interior: a corner on a
-  foreign pin, a foreign wire end or a foreign wire's interior fails this rule too
-  (`Blocker::WireBody` for the last), because adding the run there would connect it
-  (clarified at W1.5, 2026-11-16, for review by the owner; it also gives TC-move-08).
+- No segment's interior contains a foreign wire end, a foreign pin or a foreign label. Foreign
+  means not one of the run's own two ends (and not a label riding the run being planned). The
+  run's corners are part of its interior: a corner on a foreign pin, a foreign wire end, a foreign
+  wire's interior or a foreign label fails this rule too (`Blocker::WireBody` for a foreign wire's
+  interior, `Blocker::Label` for a foreign label), because adding the run there would split at
+  that point and electrically connect it (clarified at W1.5, 2026-11-16, for `WireBody`; extended
+  to foreign labels on 2026-11-30 so auto-routing cannot short unrelated nets through floating
+  labels under WD9/WINV1).
 - No segment lies along a foreign wire with a shared stretch of non-zero length.
 
 `Blocker::Overlap` applies to router, follow and segment-drag output, not user
@@ -405,7 +408,7 @@ Each has a test; the roadmap task that adds it is in brackets.
 | WINV7 | `snap` returns the highest class with a target in the radius; inside a class the nearest, then the lowest id; a non-grid result lies within the radius of the cursor; snapping the result again returns it unless a higher-class target lies within the radius of the result, and then the second snap is of a higher class (INV9 as reworded by the owner decision of 2026-11-16, "radius wins"). [W1.3] |
 | WINV8 | Each affected run appears in a plan exactly once. [W2.1] |
 | WINV9 | After a follow, every label that sat on an affected run still sits on a wire end or pin of the net it was on, with its text unchanged. [W3.6] |
-| WINV10 | No wire added by the planner, a segment drag or the router has a foreign end or pin in its interior, or shares a stretch with a foreign wire. [W1.5] |
+| WINV10 | No wire added by the planner, a segment drag or the router has a foreign end, pin or label in its interior, or shares a stretch with a foreign wire. [W1.5] |
 | WINV11 | Planning and previewing change neither the document revision (INV5) nor `SheetView`'s paint count beyond drag start and end (INV11). [W2.3] |
 
 ## 8. Scenarios
@@ -553,12 +556,13 @@ impl Doc {
 }
 pub enum Axis { Horizontal, Vertical }
 pub enum Blocker { Pin { part: PartId, pin: usize }, WireEnd(WireId), WireBody(WireId),
-                   Overlap(WireId), Sheet }
+                   Label(LabelId), Overlap(WireId), Sheet }
 // Sheet also covers off-lattice/malformed candidates; pins use Doc::pins indices.
 // WireBody (W1.5): a corner (a vertex that is not an own end) in a foreign wire's interior.
+// Label (2026-11-30): a foreign label on a segment's interior or corner (WD9/WINV1).
 // Rules have priority across the whole candidate, then segment order from a.
 // Within a segment: nearest along traversal, geometry, then lowest item id;
-// coincident pins precede wire ends, then wire bodies, then lowest pin index.
+// coincident pins precede wire ends, then wire bodies, then labels, then lowest pin index.
 pub fn check_new_wires(doc: &Doc, wires: &[Wire], own_ends: [Pt; 2]) -> Result<(), Blocker>;
 pub fn check_new_wires_in(doc: &Doc, wires: &[Wire], own_ends: [Pt; 2],
                           scratch: &mut Vec<ItemId>) -> Result<(), Blocker>; // no allocation warm

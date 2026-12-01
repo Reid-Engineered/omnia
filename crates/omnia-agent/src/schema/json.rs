@@ -442,6 +442,57 @@ fn key_args(_: &mut Gen) -> Value {
     obj(vec![("idempotency_key", string())], &["idempotency_key"])
 }
 
+fn axis(_: &mut Gen) -> Value {
+    described(
+        enum_of(["horizontal", "vertical"]),
+        "Preferred first-leg orientation for L-routes (WD4).",
+    )
+}
+
+fn non_neg_i32() -> Value {
+    json!({ "type": "integer", "minimum": 0, "maximum": i32::MAX })
+}
+
+fn pos_i32() -> Value {
+    json!({ "type": "integer", "minimum": 1, "maximum": i32::MAX })
+}
+
+fn route_args(g: &mut Gen) -> Value {
+    let p = g.r("Point", point);
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("from", p.clone()),
+            ("to", p),
+            ("first_leg", g.r("Axis", axis)),
+        ],
+        &["doc_id", "from", "to"],
+    )
+}
+
+fn snap_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("at", g.r("SheetPoint", sheet_point)),
+            ("radius", non_neg_i32()),
+            ("grid", pos_i32()),
+        ],
+        &["doc_id", "at", "radius"],
+    )
+}
+
+fn hit_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("at", g.r("SheetPoint", sheet_point)),
+            ("tolerance", non_neg_i32()),
+        ],
+        &["doc_id", "at", "tolerance"],
+    )
+}
+
 fn job_args(g: &mut Gen) -> Value {
     obj(vec![("job_id", g.r("JobId", job_id))], &["job_id"])
 }
@@ -460,6 +511,9 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::Undo | OpName::Redo => ("RevArgs", rev_args),
         OpName::Save => ("SaveArgs", save_args),
         OpName::RequestStatus => ("KeyArgs", key_args),
+        OpName::Route => ("RouteArgs", route_args),
+        OpName::Snap => ("SnapArgs", snap_args),
+        OpName::Hit => ("HitArgs", hit_args),
         OpName::JobStatus | OpName::JobCancel => ("JobArgs", job_args),
     }
 }
@@ -496,6 +550,11 @@ fn blocker(g: &mut Gen) -> Value {
             ),
             ("wire_end", vec![("wire", w.clone())], &["wire"]),
             ("wire_body", vec![("wire", w.clone())], &["wire"]),
+            (
+                "label",
+                vec![("label", g.r("LabelRef", label_ref))],
+                &["label"],
+            ),
             ("overlap", vec![("wire", w)], &["wire"]),
             ("sheet", vec![], &[]),
         ],
@@ -1004,6 +1063,75 @@ fn catalog(g: &mut Gen) -> Value {
     )
 }
 
+fn route_result(g: &mut Gen) -> Value {
+    described(
+        tagged(
+            "status",
+            vec![
+                (
+                    "routed",
+                    vec![("wires", array(g.r("WireBody", wire_body)))],
+                    &["wires"],
+                ),
+                (
+                    "blocked",
+                    vec![("blocker", g.r("Blocker", blocker))],
+                    &["blocker"],
+                ),
+            ],
+        ),
+        "The planned orthogonal route segments, or the first obstruction on the best candidate (WD4, WINV10).",
+    )
+}
+
+fn snap_result(g: &mut Gen) -> Value {
+    let p = g.r("Point", point);
+    let w = g.r("WireRef", wire_ref);
+    described(
+        tagged(
+            "kind",
+            vec![
+                (
+                    "pin",
+                    vec![
+                        ("part", g.r("PartRef", part_ref)),
+                        ("pin", u32_()),
+                        ("at", p.clone()),
+                    ],
+                    &["part", "pin", "at"],
+                ),
+                (
+                    "wire_end",
+                    vec![("wire", w.clone()), ("at", p.clone())],
+                    &["wire", "at"],
+                ),
+                ("junction", vec![("at", p.clone())], &["at"]),
+                (
+                    "wire_body",
+                    vec![("wire", w), ("at", p.clone())],
+                    &["wire", "at"],
+                ),
+                ("grid", vec![("at", p)], &["at"]),
+            ],
+        ),
+        "Priority snap target in world nanometres (WD5).",
+    )
+}
+
+fn hit_target(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("item", g.r("ItemRef", item_ref)),
+            ("at", g.r("Point", point)),
+        ],
+        &["item", "at"],
+    )
+}
+
+fn hit_result(g: &mut Gen) -> Value {
+    obj(vec![("hit", g.r("HitTarget", hit_target))], &[])
+}
+
 /// The result definition of `op`. Exhaustive, with no wildcard arm.
 const fn result_def(op: OpName) -> (&'static str, Build) {
     match op {
@@ -1019,6 +1147,9 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::Undo | OpName::Redo => ("ChangeResult", change_result),
         OpName::Save => ("SaveResult", save_result),
         OpName::RequestStatus => ("RequestStatus", request_status),
+        OpName::Route => ("RouteResult", route_result),
+        OpName::Snap => ("SnapResult", snap_result),
+        OpName::Hit => ("HitResult", hit_result),
         OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
     }
 }
@@ -1104,6 +1235,9 @@ const fn success_def(op: OpName) -> Option<(&'static str, Build)> {
         | OpName::Validate
         | OpName::Preview
         | OpName::RequestStatus
+        | OpName::Route
+        | OpName::Snap
+        | OpName::Hit
         | OpName::JobStatus
         | OpName::JobCancel => None,
     }
