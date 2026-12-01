@@ -7,8 +7,7 @@
 //! here is the symbol name of `place_part`, which only the library can resolve (`unknown_symbol`).
 //!
 //! The session's wiring preferences supply `WiringPrefs` (WK10): `move` and `reorient` build
-//! their `FollowPolicy` from `prefs.follow_policy(invert_follow)` (WK3), while `delete`'s
-//! `with_wires` still comes from `prefs.delete_wires_with_part` until A2.3 adds the field.
+//! their `FollowPolicy` from `prefs.follow_policy(invert_follow)` (WK3).
 
 use std::sync::Arc;
 
@@ -81,9 +80,9 @@ pub fn edit_command(
             by: by.0,
             follow: prefs.follow_policy(*invert_follow),
         },
-        EditOp::Delete { items } => Command::Delete {
+        EditOp::Delete { items, with_wires } => Command::Delete {
             items: ids(items),
-            with_wires: prefs.delete_wires_with_part,
+            with_wires: *with_wires,
         },
         EditOp::SetText { item, field, text } => Command::SetText {
             item: item.0,
@@ -193,7 +192,10 @@ mod tests {
                 },
             ),
             (
-                EditOp::Delete { items: vec![wire] },
+                EditOp::Delete {
+                    items: vec![wire],
+                    with_wires: false,
+                },
                 Command::Delete {
                     items: vec![wire.0],
                     with_wires: false,
@@ -276,6 +278,26 @@ mod tests {
                 follow: prefs.follow_policy(true),
             }
         );
+    }
+
+    #[test]
+    fn with_wires_maps_to_delete_command() {
+        let symbols = SymbolLibrary::builtin();
+        let prefs = WiringPrefs::default();
+        let part = ItemRef(ItemId::Part(PartId(1)));
+        for with_wires in [false, true] {
+            let op = EditOp::Delete {
+                items: vec![part],
+                with_wires,
+            };
+            assert_eq!(
+                edit_command(0, &op, &symbols, &prefs).unwrap(),
+                Command::Delete {
+                    items: vec![part.0],
+                    with_wires,
+                }
+            );
+        }
     }
 
     #[test]
