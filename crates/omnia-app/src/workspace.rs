@@ -121,7 +121,7 @@ impl Global for WindowStatePath {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
     FileError(FileErrorReport),
-    FileErrorDismissed,
+    FileErrorDismissed(u64),
     CloseDirty(Entity<Document>),
     CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
@@ -130,6 +130,7 @@ pub enum WorkspaceEvent {
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 struct PendingError {
+    id: u64,
     report: FileErrorReport,
     retry_doc: Option<Entity<Document>>,
 }
@@ -170,6 +171,7 @@ struct Sheet {
     active: Option<usize>,
     next_untitled: u32,
     pending_paths: Vec<PathBuf>,
+    next_error_id: u64,
     pending_errors: VecDeque<PendingError>,
     pending_close_dirty: Option<Entity<Document>>,
     pending_close_flow: Option<PendingCloseFlow>,
@@ -301,6 +303,7 @@ impl Workspace {
             active,
             next_untitled,
             pending_paths,
+            next_error_id: 1,
             pending_errors: VecDeque::new(),
             pending_close_dirty: None,
             pending_close_flow: None,
@@ -1086,7 +1089,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(sheet) = &mut self.sheet {
+            let id = sheet.next_error_id;
+            sheet.next_error_id = sheet.next_error_id.wrapping_add(1).max(1);
             sheet.pending_errors.push_back(PendingError {
+                id,
                 report: report.clone(),
                 retry_doc,
             });
@@ -1094,11 +1100,16 @@ impl Workspace {
         cx.emit(WorkspaceEvent::FileError(report));
     }
 
-    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
-    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+    /// Front pending file error together with its queue id (`U2.4`).
+    pub fn front_file_error(&self) -> Option<(u64, &FileErrorReport)> {
         self.sheet
             .as_ref()
-            .and_then(|sheet| sheet.pending_errors.front().map(|e| &e.report))
+            .and_then(|sheet| sheet.pending_errors.front().map(|e| (e.id, &e.report)))
+    }
+
+    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
+    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+        self.front_file_error().map(|(_, report)| report)
     }
 
     /// Clears the surfaced file error.
@@ -1123,7 +1134,7 @@ impl Workspace {
         else {
             return;
         };
-        cx.emit(WorkspaceEvent::FileErrorDismissed);
+        cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
         match action {
             ErrorAction::Cancel => {}
             ErrorAction::RemoveFromRecent => {

@@ -945,7 +945,7 @@ pub struct RecentFilesPath(pub PathBuf);
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
 pub enum WorkspaceEvent {
-    FileError(FileErrorReport), FileErrorDismissed,
+    FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
 }
@@ -969,6 +969,7 @@ impl Workspace {
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn force_close_document(&mut self, doc: &Entity<Document>, window: &mut Window, cx: &mut Context<Self>);
+    pub fn front_file_error(&self) -> Option<(u64, &FileErrorReport)>;
     pub fn last_file_error(&self) -> Option<&FileErrorReport>;
     pub fn dismiss_file_error(&mut self);
     pub fn resolve_file_error(&mut self, action: ErrorAction, window: &mut Window, cx: &mut Context<Self>);
