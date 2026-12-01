@@ -50,20 +50,23 @@ impl Circuit {
         let doc_lineage = doc.lineage();
         let doc_revision = doc.revision();
 
-        // CD18: validated no-op leaves the circuit completely untouched.
+        // CD18: any lineage mismatch between circuit, change, and document triggers a full rebuild,
+        // even on a validated no-op or equal-revision cross-fork change.
+        if self.lineage != doc_lineage || change.lineage != doc_lineage {
+            *self = Self::build(doc, symbols);
+            return UpdateOutcome::Rebuilt;
+        }
+
+        // CD18: validated same-lineage no-op leaves the circuit completely untouched.
         if change.dirty.is_none()
-            && self.lineage == doc_lineage
             && change.revision == doc_revision
             && doc_revision == self.revision
         {
             return UpdateOutcome::NoOp;
         }
 
-        // CD18: require same lineage and exact next revision; otherwise rebuild.
-        if self.lineage != doc_lineage
-            || change.revision != doc_revision
-            || Some(doc_revision) != self.revision.checked_add(1)
-        {
+        // CD18: require exact next revision; otherwise rebuild.
+        if change.revision != doc_revision || Some(doc_revision) != self.revision.checked_add(1) {
             *self = Self::build(doc, symbols);
             return UpdateOutcome::Rebuilt;
         }
@@ -1574,6 +1577,193 @@ mod tests {
     }
 
     #[test]
+    fn cross_fork_change_with_matching_revision_forces_rebuild_for_both_incremental_and_noop() {
+        let symbols = SymbolLibrary::builtin();
+
+        // 1. Equal-revision cross-fork incremental Change: `doc` and `fork` both advance from r to
+        //    r+1 with different edits; passing `fork_change` to `circuit.update(&doc, ...)` must
+        //    rebuild from `doc` instead of applying `fork`'s delta to `doc`.
+        let mut doc = Doc::new();
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(12, 0),
+            Orient::IDENTITY,
+            "R2",
+            "10k",
+        );
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut fork = doc.fork();
+
+        let _doc_c = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Designator,
+                text: Arc::from("R1_DOC"),
+            })
+            .unwrap();
+        let fork_c = fork
+            .apply(Command::SetText {
+                item: ItemId::Part(r2),
+                field: TextField::Designator,
+                text: Arc::from("R2_FORK"),
+            })
+            .unwrap();
+        assert_eq!(doc.revision(), fork.revision());
+        assert_ne!(fork_c.lineage, doc.lineage());
+
+        assert_eq!(
+            circuit.update_inner(&doc, &symbols, &fork_c),
+            UpdateOutcome::Rebuilt
+        );
+        assert_eq!(
+            circuit.part_designator(circuit.part_row(r1).unwrap()),
+            "R1_DOC"
+        );
+        assert_eq!(circuit.part_designator(circuit.part_row(r2).unwrap()), "R2");
+        assert!(circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+
+        // 2. Same-revision cross-fork no-op Change: passing a no-op Change from `fork` with
+        //    `change.revision == doc.revision()` and `change.lineage != doc.lineage()` must
+        //    rebuild (`Rebuilt`), NOT return `NoOp`.
+        let fork_noop = fork
+            .apply(Command::Move {
+                items: vec![ItemId::Part(r1)],
+                delta: Pt::ZERO,
+                follow: follow_policy(false),
+            })
+            .unwrap();
+        assert!(fork_noop.dirty.is_none());
+        assert_eq!(fork_noop.revision, doc.revision());
+        assert_ne!(fork_noop.lineage, doc.lineage());
+        assert_eq!(
+            circuit.update_inner(&doc, &symbols, &fork_noop),
+            UpdateOutcome::Rebuilt
+        );
+        assert!(circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+    }
+
+    #[test]
+    fn refused_batch_rollback_preserves_bindings_noop_and_subsequent_edits() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+
+        let r1 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(0, 0),
+            Orient::IDENTITY,
+            "R1",
+            "10k",
+        );
+        let r2 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(12, 0),
+            Orient::IDENTITY,
+            "R2",
+            "10k",
+        );
+        let r3 = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(24, 0),
+            Orient::IDENTITY,
+            "R3",
+            "10k",
+        );
+        let r1_p2 = doc.pins(r1).unwrap()[1];
+        let r2_p1 = doc.pins(r2).unwrap()[0];
+        let r2_p2 = doc.pins(r2).unwrap()[1];
+        let r3_p1 = doc.pins(r3).unwrap()[0];
+        let w12 = add_wire(&mut doc, r1_p2, r2_p1);
+        let _w23 = add_wire(&mut doc, r2_p2, r3_p1);
+        // Delete & re-add a label so `free_nets` has recycled slots prior to the batch.
+        let tmp_lbl = add_label(&mut doc, lpt(0, 6), "TMP");
+        doc.apply(Command::Delete {
+            items: vec![ItemId::Label(tmp_lbl)],
+            with_wires: false,
+        })
+        .unwrap();
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let rev_before = doc.revision();
+
+        // Refused Batch: adds a label, deletes `w12` (splits net), adds a wire merging with R1.1,
+        // then fails on an invalid diagonal wire.
+        let r1_p1 = doc.pins(r1).unwrap()[0];
+        let refused = doc.apply(Command::Batch(vec![
+            Command::AddLabel(Label {
+                at: lpt(0, 8),
+                text: Arc::from("ROLLBACK"),
+            }),
+            Command::Delete {
+                items: vec![ItemId::Wire(w12)],
+                with_wires: false,
+            },
+            Command::AddWires(vec![Wire {
+                a: r1_p1,
+                b: pt(r1_p1.x, r1_p1.y + 4 * STEP),
+            }]),
+            Command::AddWires(vec![Wire {
+                a: pt(0, 0),
+                b: pt(STEP, STEP),
+            }]),
+        ]));
+        assert!(refused.is_err());
+        assert_eq!(doc.revision(), rev_before);
+
+        // Bindings still hold and match a fresh build without calling `update`.
+        assert!(circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+
+        // Followed by a same-revision no-op -> `NoOp`.
+        let noop = doc
+            .apply(Command::Move {
+                items: vec![ItemId::Part(r1)],
+                delta: Pt::ZERO,
+                follow: follow_policy(false),
+            })
+            .unwrap();
+        assert_eq!(
+            circuit.update_inner(&doc, &symbols, &noop),
+            UpdateOutcome::NoOp
+        );
+        assert!(circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+
+        // Followed by a subsequent successful edit -> `Incremental`.
+        let next = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(r2),
+                field: TextField::Designator,
+                text: Arc::from("R20"),
+            })
+            .unwrap();
+        assert_eq!(
+            circuit.update_inner(&doc, &symbols, &next),
+            UpdateOutcome::Incremental
+        );
+        assert!(circuit.bindings(&doc).is_ok());
+        assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
+    }
+
+    #[test]
     fn ctc_bind_01_advances_incrementally_and_preserves_backdated_stamps() {
         let symbols = SymbolLibrary::builtin();
         let mut doc = Doc::new();
@@ -2775,7 +2965,6 @@ mod tests {
                             GenStep::Undo | GenStep::Redo => unreachable!(),
                         };
 
-                        let is_batch = matches!(cmd, Command::Batch(_));
                         match doc.apply(cmd) {
                             Ok(change) => {
                                 check_change(&mut circuit, &doc, &change);
@@ -2787,12 +2976,10 @@ mod tests {
                                 }
                             }
                             Err(_) => {
-                                // Refused Batch rollbacks can renumber NetIds in-place via
-                                // `free_nets` without changing `doc.revision()` or issuing a
-                                // `Change` (C1.1); rebuild to re-sync transient NetIds.
-                                if is_batch {
-                                    circuit = Circuit::build(&doc, &symbols);
-                                }
+                                // Refused commands and refused batches preserve exact `NetId`s and
+                                // bindings without requiring a rebuild (PR #195).
+                                assert!(circuit.bindings(&doc).is_ok());
+                                assert_circuit_eq_rebuild(&circuit, &doc, &symbols);
                             }
                         }
                     }

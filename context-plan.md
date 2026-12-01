@@ -551,7 +551,9 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   state. A `Circuit` records the pair it was built or updated from. `bindings` and every view
   (CINV5) refuse a read unless both fields match the requested document state.
 - **Update transition.** The caller supplies the `Change` just returned by that document's
-  `apply`, `undo` or `redo`. Incremental update requires the same lineage and
+  `apply`, `undo` or `redo`, including validated no-ops. Each `Change` carries
+  `lineage: DocLineage`. Incremental update requires
+  `change.lineage == doc.lineage() == circuit.lineage` and
   `change.revision == doc.revision() == circuit.revision + 1`. Apply the delta and then
   record the new revision. A validated no-op (`dirty: None`) leaves the circuit unchanged
   when the lineage matches and all three revisions are equal. For any other transition,
@@ -653,7 +655,7 @@ Each has a test; the roadmap task that adds it is in brackets.
 | CINV9 | For arbitrary label, designator and value text, the line form parses back to the same records, and no text can produce a line that is not its own record. [C1.5] |
 | CINV10 | No output depends on hash-map iteration order: enforced by the crate's `clippy.toml` and checked by CINV3. [C1.2] |
 | CINV11 | Fully serialized channels, including envelopes, escaped fragments and errors, stay within CB11 and the effective CK10 budget for context and opted-in edits. [C2.1, C2.2, C2.3] |
-| CINV12 | After every `apply`, `undo` and `redo`, `net_delta` applied to the previous logical partition of pins, wires and labels, with `NetId`s remapped through `renumbered`, reproduces the partition and the `NetId`s `Doc` reports. Among items that retain their ids, `modified` lists exactly the parts whose `def` or `params` changed (parts PD8), `edited_parts` the parts whose designator, value, position or orientation changed, `modified_wires` the wires whose endpoints changed, and `modified_labels` the labels whose position or text changed. A position-only edit to a surviving part puts that part only in `edited_parts`. `!net_delta.is_empty() ⇒ nets_changed`. [C1.1] |
+| CINV12 | After every `apply`, `undo` and `redo`, `net_delta` applied to the previous logical partition of pins, wires and labels, with `NetId`s remapped through `renumbered`, reproduces the partition and the `NetId`s `Doc` reports. A refused batch preserves the exact partition, net handles and revision. Among items that retain their ids, `modified` lists exactly the parts whose `def` or `params` changed (parts PD8), `edited_parts` the parts whose designator, value, position or orientation changed, `modified_wires` the wires whose endpoints changed, and `modified_labels` the labels whose position or text changed. A position-only edit to a surviving part puts that part only in `edited_parts`. `!net_delta.is_empty() ⇒ nets_changed`. [C1.1] |
 | CINV13 | An alias that matches more than one entity is refused with `ambiguous_handle` with the exact count and the bounded sorted prefix from CK13, even if no complete handle fits. [C1.5] |
 | CINV14 | `Circuit::bindings` answers only when the circuit's (lineage, revision) pair equals the document's (CD18), and carries both; two forks at the same revision with different edits are told apart. Every pin of every live part appears exactly once, on the net connectivity reports for it; the ground evidence is exactly the declared set of CK4 and is unchanged by any name or topology heuristic; the result equals the one a fresh `Circuit::build` gives, and is identical across insertion orders after the id mapping (CINV3), with pins and nets in CD18's order. [C1.9] |
 
@@ -986,6 +988,7 @@ impl Doc { pub fn lineage(&self) -> DocLineage; }
 
 // ---- omnia-doc (C1.1) ----
 pub struct Change { /* existing fields */
+    pub lineage: DocLineage,           // identity of the emitting document (CD18)
     pub modified: Vec<PartId>,          // parts P2.2: surviving parts whose def or params changed (PD8)
     pub edited_parts: Vec<PartId>,      // C1.1: surviving parts whose designator, value, position or orientation changed
     pub modified_wires: Vec<WireId>,    // C1.1: surviving wires whose endpoints changed

@@ -462,4 +462,58 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn lookup_map_remove_handles_wrapped_probe_chain() {
+        let mut map: LookupMap<u32, u32> = LookupMap::with_capacity(5);
+        assert_eq!(map.slots.len(), 8);
+        let mask = map.slots.len() - 1;
+
+        // Collect five distinct keys that all hash to slot 6 so insertion wraps across slot 0.
+        let mut keys = Vec::with_capacity(5);
+        for candidate in 0u32.. {
+            if (LookupMap::<u32, u32>::hash_key(&candidate) & mask) == 6 {
+                keys.push(candidate);
+                if keys.len() == 5 {
+                    break;
+                }
+            }
+        }
+        let [k0, k1, k2, k3, k4] = [keys[0], keys[1], keys[2], keys[3], keys[4]];
+
+        for (i, &k) in keys.iter().enumerate() {
+            assert_eq!(map.insert(k, (i as u32 + 1) * 10), None);
+        }
+        assert_eq!(map.slots.len(), 8);
+        assert_eq!(map.slots[6].as_ref().map(|(k, _)| *k), Some(k0));
+        assert_eq!(map.slots[7].as_ref().map(|(k, _)| *k), Some(k1));
+        assert_eq!(map.slots[0].as_ref().map(|(k, _)| *k), Some(k2));
+        assert_eq!(map.slots[1].as_ref().map(|(k, _)| *k), Some(k3));
+        assert_eq!(map.slots[2].as_ref().map(|(k, _)| *k), Some(k4));
+
+        // Delete `k1` from the middle of the wrapped chain (slot 7): entries at slots 0..=2 must
+        // shift back across the wrap boundary without breaking lookup of before- or after-wrap keys.
+        assert_eq!(map.remove(&k1), Some(20));
+        assert_eq!(map.get(&k1), None);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k3), Some(&40));
+        assert_eq!(map.get(&k4), Some(&50));
+
+        // Delete `k3` from the post-wrap portion as well, then cleanly reinsert both removed keys.
+        assert_eq!(map.remove(&k3), Some(40));
+        assert_eq!(map.get(&k3), None);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k4), Some(&50));
+
+        assert_eq!(map.insert(k1, 200), None);
+        assert_eq!(map.insert(k3, 400), None);
+        assert_eq!(map.slots.len(), 8);
+        assert_eq!(map.get(&k0), Some(&10));
+        assert_eq!(map.get(&k1), Some(&200));
+        assert_eq!(map.get(&k2), Some(&30));
+        assert_eq!(map.get(&k3), Some(&400));
+        assert_eq!(map.get(&k4), Some(&50));
+    }
 }

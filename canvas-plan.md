@@ -539,7 +539,7 @@ pub struct NetDelta { pub retired: Vec<NetId>, pub created: Vec<NetId>,
                       pub mapping: Vec<NetMapping>, pub moved: Vec<MovedMember>,
                       pub labels: Vec<LabelId>, pub renumbered: Vec<NetRenumber> }
 impl NetDelta { pub fn is_empty(&self) -> bool; }
-pub struct Change { pub revision: u64, pub dirty: Option<Rect>,
+pub struct Change { pub lineage: DocLineage, pub revision: u64, pub dirty: Option<Rect>,
                     pub added: Vec<ItemId>, pub removed: Vec<ItemId>,
                     pub modified: Vec<PartId>, pub edited_parts: Vec<PartId>,
                     pub modified_wires: Vec<WireId>, pub modified_labels: Vec<LabelId>,
