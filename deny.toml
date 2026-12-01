@@ -26,8 +26,9 @@ private = { ignore = true }
 
 [sources]
 # Git sources are limited to the pinned Zed checkout for gpui/gpui_platform
-# (canvas-plan.md section 10) and the git sources that checkout itself pins
-# in Cargo.lock. Any other git or unknown source is denied.
+# (canvas-plan.md section 10), the git sources that checkout itself pins in
+# Cargo.lock, and the pinned Reid-Engineered/RIS-C checkout for omnia-sim-risc
+# (sim-plan.md SD6, SQ4). Any other git or unknown source is denied.
 allow-git = [
     "https://github.com/zed-industries/zed",
     "https://github.com/zed-industries/font-kit",
@@ -35,6 +36,7 @@ allow-git = [
     "https://github.com/zed-industries/scap",
     "https://github.com/zed-industries/wasm_thread",
     "https://github.com/gfx-rs/wgpu",
+    "https://github.com/Reid-Engineered/RIS-C",
 ]
 
 [advisories]
@@ -50,4 +52,8 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; via pinned GPUI" },
     # Owner decision 2026-11-17: same policy for chrono (no safe upgrade exists).
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; via pinned GPUI" },
+    # Owner decision 2026-12-01: same policy for paste (unmaintained; reached only
+    # transitively through pinned risc-c via faer/gemm/pulp/peroxide; re-check on
+    # the next risc-c upgrade).
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; via pinned risc-c" },
 ]
