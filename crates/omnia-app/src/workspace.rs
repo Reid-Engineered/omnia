@@ -20,6 +20,7 @@ use crate::{
     },
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    readout::{READOUTS_WIDTH, Readouts},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme,
     widgets::splitter::{Splitter, SplitterDragEvent},
@@ -99,6 +100,7 @@ struct Sheet {
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
+    readouts: Entity<Readouts>,
     docks: DockLayout,
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
@@ -160,7 +162,8 @@ impl Workspace {
             }])
         });
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
-        let status_bar = cx.new(|cx| StatusBar::new(&canvas, theme, cx));
+        let status_bar = cx.new(|_| StatusBar::new(theme));
+        let readouts = cx.new(|cx| Readouts::new(&canvas, theme, cx));
         self.sheet = Some(Sheet {
             state,
             title_bar,
@@ -171,6 +174,7 @@ impl Workspace {
             tab_strip,
             panels,
             status_bar,
+            readouts,
             docks: DockLayout::default(),
             area: (0.0, 0.0),
         });
@@ -251,6 +255,10 @@ impl Workspace {
 
     pub fn status_bar(&self) -> Option<&Entity<StatusBar>> {
         self.sheet.as_ref().map(|sheet| &sheet.status_bar)
+    }
+
+    pub fn readouts(&self) -> Option<&Entity<Readouts>> {
+        self.sheet.as_ref().map(|sheet| &sheet.readouts)
     }
 
     pub fn menu_bar(&self) -> Option<&Entity<MenuBar>> {
@@ -510,13 +518,33 @@ impl Render for Workspace {
                             .cached(StyleRefinement::default().size_full()),
                     ),
             )
+            // UD18/US3: the static StatusBar and the dynamic Readouts are sibling
+            // `.cached()` views in the bottom row, never nested: a status update then
+            // re-renders only Readouts (mark_view_dirty walks ancestor views).
             .child(
-                sheet.status_bar.clone().cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(px(STATUS_BAR_HEIGHT))
-                        .flex_none(),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .h(px(STATUS_BAR_HEIGHT))
+                    .flex_none()
+                    .bg(theme::color(active.bg_panel))
+                    .border_t_1()
+                    .border_color(theme::color(active.rule))
+                    .child(
+                        sheet
+                            .status_bar
+                            .clone()
+                            .cached(StyleRefinement::default().flex_1().min_w_0().h_full()),
+                    )
+                    .child(
+                        sheet.readouts.clone().cached(
+                            StyleRefinement::default()
+                                .w(px(READOUTS_WIDTH))
+                                .h_full()
+                                .flex_none(),
+                        ),
+                    ),
             )
     }
 }
