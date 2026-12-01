@@ -128,25 +128,16 @@ fn decimal_digits_len(mut n: usize) -> usize {
 /// (`CK15`, `CTC-view-03`, `CTC-view-05`).
 pub(crate) fn fit_document_string(
     raw: &str,
-    target: Option<TextTarget>,
+    target: TextTarget,
     max_channel_bytes: usize,
 ) -> (String, Option<TextTruncation>) {
     let full_ck9_json = ck9_field_json_escaped_len(raw);
     let full_raw_json = json_encoded_string_len(raw);
     let full_worst = full_ck9_json.max(full_raw_json);
 
-    if (target.is_none() && max_channel_bytes == usize::MAX)
-        || (raw.len() <= STRING_TRUNCATE_THRESHOLD && full_worst <= max_channel_bytes)
-    {
+    if raw.len() <= STRING_TRUNCATE_THRESHOLD && full_worst <= max_channel_bytes {
         return (raw.to_owned(), None);
     }
-
-    let Some(target) = target else {
-        // Without a text handle (e.g. a removed historical string), cap to a valid UTF-8 prefix
-        // fitting the bounded channel budget.
-        let end = longest_utf8_prefix_fitting(raw, STRING_PREVIEW_MAX_BYTES, max_channel_bytes, 0);
-        return (raw[..end].to_owned(), None);
-    };
 
     let handle = target.format_handle();
     // Overhead of `+<omitted>(text:<handle>)` in lines/1 (and JSON truncation metadata).

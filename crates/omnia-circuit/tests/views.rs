@@ -4276,3 +4276,688 @@ fn net_aliases_long_strings_emit_valid_text_handles_both_formats() {
         nr.text_handles
     );
 }
+
+fn render_all_since_lines_via_circuit_render(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    journal: &Journal,
+    from_rev: u64,
+    budget: RenderBudget,
+) -> (Vec<String>, usize) {
+    let mut lines = Vec::new();
+    let mut pages = 0usize;
+    let mut next = Some(ViewSpec::Since { revision: from_rev });
+    let mut buf = Vec::new();
+    while let Some(spec) = next.take() {
+        pages += 1;
+        assert!(pages < 200);
+        buf.clear();
+        let meta = circuit
+            .render(
+                doc,
+                symbols,
+                journal,
+                &ViewRequest {
+                    views: vec![spec],
+                    budget,
+                    format: Format::Lines,
+                },
+                &mut buf,
+            )
+            .expect("Circuit::render lines must succeed");
+        if let RenderBudget::Bytes(b) = budget {
+            let cap = b.max(MIN_BUDGET_BYTES);
+            assert!(meta.bytes <= cap, "lines bytes {} > {cap}", meta.bytes);
+            assert!(
+                meta.json_channel_bytes <= cap,
+                "json channel {} > {cap}",
+                meta.json_channel_bytes
+            );
+            assert!(buf.len() <= cap, "out len {} > {cap}", buf.len());
+        }
+        let text = std::str::from_utf8(&buf).unwrap();
+        let parsed = parse_lines(text).expect("since lines/1 page must parse");
+        for l in text.lines() {
+            if let RenderBudget::Bytes(_) = budget
+                && (l.starts_with("E ") || l.starts_with("+ "))
+            {
+                assert!(l.len() <= 512, "since line > 512 bytes: {}", l.len());
+            }
+            lines.push(l.to_owned());
+        }
+        for pl in parsed {
+            if let ParsedLine::Elision {
+                cursor: Some(c), ..
+            } = pl
+            {
+                assert!(
+                    c.len() <= 64
+                        && c.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                    "invalid/oversized cursor: {c}"
+                );
+                next = Some(ViewSpec::Cursor { cursor: c });
+            }
+        }
+    }
+    (lines, pages)
+}
+
+fn render_all_since_json_via_circuit_render(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    journal: &Journal,
+    from_rev: u64,
+    budget: RenderBudget,
+) -> (Vec<omnia_circuit::view::since::SinceRowJson>, usize) {
+    let mut rows = Vec::new();
+    let mut pages = 0usize;
+    let mut next = Some(ViewSpec::Since { revision: from_rev });
+    let mut buf = Vec::new();
+    while let Some(spec) = next.take() {
+        pages += 1;
+        assert!(pages < 200);
+        buf.clear();
+        let meta = circuit
+            .render(
+                doc,
+                symbols,
+                journal,
+                &ViewRequest {
+                    views: vec![spec],
+                    budget,
+                    format: Format::Json,
+                },
+                &mut buf,
+            )
+            .expect("Circuit::render json must succeed");
+        if let RenderBudget::Bytes(b) = budget {
+            let cap = b.max(MIN_BUDGET_BYTES);
+            assert!(meta.bytes <= cap, "bytes {} > {cap}", meta.bytes);
+            assert!(buf.len() <= cap, "buf len {} > {cap}", buf.len());
+        }
+        let doc_json: RenderedDocument = serde_json::from_slice(&buf).unwrap();
+        let rv = &doc_json.views[0];
+        if let Some(view_rows) = &rv.rows {
+            for r in view_rows {
+                if let ViewRowJson::Since(sr) = r {
+                    rows.push(sr.clone());
+                }
+            }
+        }
+        if let Some(elided) = &rv.elided {
+            let c = &elided.next;
+            assert!(
+                c.len() <= 64
+                    && c.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "invalid/oversized cursor: {c}"
+            );
+            next = Some(ViewSpec::Cursor { cursor: c.clone() });
+        }
+    }
+    (rows, pages)
+}
+
+fn reassemble_since_lines_events(lines: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut frag_buf = String::new();
+
+    for pl in parse_lines(&lines.join("\n")).expect("re-parsing all since lines") {
+        match pl {
+            ParsedLine::Event { kind, tokens } => {
+                // Re-parse each CK9 token on `E` line via `parse_lines` (`F <tok> info exact`) so
+                // `\"...\"` unescaping and `+part(k/tot)` fragment markers decode identically.
+                out.push((kind.clone(), Vec::new()));
+                let cur = out.last_mut().unwrap();
+                for tok in tokens {
+                    if tok == "->"
+                        || tok.starts_with("label:")
+                        || tok.starts_with("part:")
+                        || tok.starts_with("N(")
+                    {
+                        assert!(frag_buf.is_empty());
+                        cur.1.push(tok);
+                        continue;
+                    }
+                    let probe = format!("F {} info exact", tok);
+                    let parsed = parse_lines(&probe).expect("valid E token");
+                    let [ParsedLine::Finding { id, .. }] = parsed.as_slice() else {
+                        panic!("expected Finding probe parse");
+                    };
+                    match id {
+                        ParsedField::Text(s) => cur.1.push(s.clone()),
+                        ParsedField::Fragment { text, part, of, .. } => {
+                            frag_buf.push_str(text);
+                            if part == of {
+                                cur.1.push(std::mem::take(&mut frag_buf));
+                            }
+                        }
+                        other => panic!("unexpected E token field: {other:?}"),
+                    }
+                }
+            }
+            ParsedLine::ContinuationFields(fields) => {
+                let cur = out.last_mut().expect("continuation follows E line");
+                for f in fields {
+                    match f {
+                        ParsedField::Text(s) => {
+                            assert!(frag_buf.is_empty());
+                            cur.1.push(s);
+                        }
+                        ParsedField::Fragment { text, part, of, .. } => {
+                            frag_buf.push_str(&text);
+                            if part == of {
+                                cur.1.push(std::mem::take(&mut frag_buf));
+                            }
+                        }
+                        other => panic!("unexpected + token field: {other:?}"),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(frag_buf.is_empty(), "dangling partial token across pages");
+    out
+}
+
+fn merge_since_json_rows(
+    rows: &[omnia_circuit::view::since::SinceRowJson],
+) -> Vec<(String, Vec<String>)> {
+    use omnia_circuit::view::since::SinceRowJson;
+    #[derive(Default)]
+    struct Acc {
+        kind: String,
+        f0: String,
+        f1: String,
+        f2: String,
+        f3: String,
+    }
+    let mut out: Vec<Acc> = Vec::new();
+    let mut active_key: Option<String> = None;
+
+    for r in rows {
+        let key_opt = match r {
+            SinceRowJson::Value { key, .. }
+            | SinceRowJson::Param { key, .. }
+            | SinceRowJson::Designator { key, .. }
+            | SinceRowJson::Label { key, .. }
+            | SinceRowJson::Rename { key, .. }
+            | SinceRowJson::AddLabel { key, .. }
+            | SinceRowJson::RemoveLabel { key, .. } => key.clone(),
+            _ => None,
+        };
+        let same = matches!((&active_key, &key_opt), (Some(a), Some(b)) if a == b);
+        if !same {
+            active_key = key_opt;
+            out.push(Acc::default());
+        }
+        let acc = out.last_mut().unwrap();
+        match r {
+            SinceRowJson::Value {
+                designator,
+                designator_part,
+                from,
+                from_part,
+                to,
+                to_part,
+                ..
+            } => {
+                acc.kind = "value".to_owned();
+                if designator_part.is_some() || (!designator.is_empty() && acc.f0.is_empty()) {
+                    if designator_part.is_some() {
+                        acc.f0.push_str(designator);
+                    } else {
+                        acc.f0 = designator.clone();
+                    }
+                }
+                if from_part.is_some() || (!from.is_empty() && acc.f1.is_empty()) {
+                    if from_part.is_some() {
+                        acc.f1.push_str(from);
+                    } else {
+                        acc.f1 = from.clone();
+                    }
+                }
+                if to_part.is_some() || (!to.is_empty() && acc.f2.is_empty()) {
+                    if to_part.is_some() {
+                        acc.f2.push_str(to);
+                    } else {
+                        acc.f2 = to.clone();
+                    }
+                }
+            }
+            SinceRowJson::Designator {
+                from,
+                from_part,
+                to,
+                to_part,
+                ..
+            } => {
+                acc.kind = "designator".to_owned();
+                if from_part.is_some() || (!from.is_empty() && acc.f0.is_empty()) {
+                    if from_part.is_some() {
+                        acc.f0.push_str(from);
+                    } else {
+                        acc.f0 = from.clone();
+                    }
+                }
+                if to_part.is_some() || (!to.is_empty() && acc.f1.is_empty()) {
+                    if to_part.is_some() {
+                        acc.f1.push_str(to);
+                    } else {
+                        acc.f1 = to.clone();
+                    }
+                }
+            }
+            SinceRowJson::Label {
+                from,
+                from_part,
+                to,
+                to_part,
+                ..
+            } => {
+                acc.kind = "label".to_owned();
+                if from_part.is_some() || (!from.is_empty() && acc.f0.is_empty()) {
+                    if from_part.is_some() {
+                        acc.f0.push_str(from);
+                    } else {
+                        acc.f0 = from.clone();
+                    }
+                }
+                if to_part.is_some() || (!to.is_empty() && acc.f1.is_empty()) {
+                    if to_part.is_some() {
+                        acc.f1.push_str(to);
+                    } else {
+                        acc.f1 = to.clone();
+                    }
+                }
+            }
+            SinceRowJson::Param {
+                designator,
+                name,
+                name_part,
+                from,
+                from_part,
+                to,
+                to_part,
+                ..
+            } => {
+                acc.kind = "param".to_owned();
+                if !designator.is_empty() && acc.f0.is_empty() {
+                    acc.f0 = designator.clone();
+                }
+                if name_part.is_some() || (!name.is_empty() && acc.f1.is_empty()) {
+                    if name_part.is_some() {
+                        acc.f1.push_str(name);
+                    } else {
+                        acc.f1 = name.clone();
+                    }
+                }
+                if let Some(f) = from
+                    && (from_part.is_some() || (!f.is_empty() && acc.f2.is_empty()))
+                {
+                    if from_part.is_some() {
+                        acc.f2.push_str(f);
+                    } else {
+                        acc.f2 = f.clone();
+                    }
+                }
+                if let Some(t) = to
+                    && (to_part.is_some() || (!t.is_empty() && acc.f3.is_empty()))
+                {
+                    if to_part.is_some() {
+                        acc.f3.push_str(t);
+                    } else {
+                        acc.f3 = t.clone();
+                    }
+                }
+            }
+            SinceRowJson::Rename { from, to, .. } => {
+                acc.kind = "rename".to_owned();
+                if from.name_part.is_some() || (!from.name.is_empty() && acc.f0.is_empty()) {
+                    if from.name_part.is_some() {
+                        acc.f0.push_str(&from.name);
+                    } else {
+                        acc.f0 = from.name.clone();
+                    }
+                }
+                if to.name_part.is_some() || (!to.name.is_empty() && acc.f1.is_empty()) {
+                    if to.name_part.is_some() {
+                        acc.f1.push_str(&to.name);
+                    } else {
+                        acc.f1 = to.name.clone();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.into_iter()
+        .map(|a| (a.kind, vec![a.f0, a.f1, a.f2, a.f3]))
+        .collect()
+}
+
+/// Exact reviewer reproducer (`CINV7`, `CK15`): setting `R0` value to `"é"×1000` (2,000 bytes),
+/// then `"1k"`, and rendering `since` via `Circuit::render` under BOTH `Unlimited` and `Bytes(4096)`
+/// in BOTH `lines/1` and JSON reconstructs the full 2,000-byte `from` value losslessly.
+#[test]
+fn since_historical_value_2000_bytes_reproducer_lossless_via_circuit_render() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r0 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R0",
+        "10k",
+    );
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut journal = Journal::open(&circuit, &doc);
+
+    let big_e = "é".repeat(1_000);
+    assert_eq!(big_e.len(), 2_000);
+    let c1 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r0),
+            field: TextField::Value,
+            text: Arc::from(big_e.as_str()),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c1);
+    let rev_after_big_e = doc.revision();
+
+    let c2 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r0),
+            field: TextField::Value,
+            text: Arc::from("1k"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c2);
+
+    // 1. `since` from `rev_after_big_e`: single `Value { R0, "é"×1000 -> "1k" }` event.
+    let (unb_l, unb_l_p) = render_all_since_lines_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_after_big_e,
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_l_p, 1);
+    let (paged_l, paged_l_p) = render_all_since_lines_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_after_big_e,
+        RenderBudget::Bytes(4096),
+    );
+    assert!(
+        paged_l_p >= 2,
+        "6KB escaped CK9 string must paginate across >=2 4KB pages"
+    );
+    let unb_ev_l = reassemble_since_lines_events(&unb_l);
+    let paged_ev_l = reassemble_since_lines_events(&paged_l);
+    assert_eq!(paged_ev_l, unb_ev_l);
+    assert_eq!(
+        paged_ev_l,
+        vec![(
+            "value".to_owned(),
+            vec![
+                "R0".to_owned(),
+                big_e.clone(),
+                "->".to_owned(),
+                "1k".to_owned(),
+            ],
+        )]
+    );
+
+    let (unb_j, unb_j_p) = render_all_since_json_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_after_big_e,
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_j_p, 1);
+    let (paged_j, _) = render_all_since_json_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_after_big_e,
+        RenderBudget::Bytes(4096),
+    );
+    assert_eq!(
+        merge_since_json_rows(&paged_j),
+        merge_since_json_rows(&unb_j)
+    );
+    assert_eq!(merge_since_json_rows(&paged_j)[0].1[1], big_e);
+}
+
+/// Covers multibyte historical `Designator`/`Label` `from`, `Param` (`from`/`to`), non-live
+/// `NetEndpoint`, and `> 4,500`-byte `Value.from` forcing JSON fragmentation via `Circuit::render`.
+#[test]
+fn since_long_historical_designator_label_param_endpoint_multibyte_via_circuit_render() {
+    let symbols = SymbolLibrary::builtin();
+    let res_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let res_def = symbols.get(res_sym);
+    let mut doc = Doc::new();
+
+    let note_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("test:note_res"),
+        content_hash: None,
+        name: Arc::from("NoteRes"),
+        category: Arc::from("Passives"),
+        description: Arc::from(""),
+        designator_prefix: Arc::from("R"),
+        symbol: res_sym,
+        local_pins: res_def.pins.iter().map(|p| p.at).collect(),
+        local_bounds: res_def.bounds,
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("1"),
+                role: PinRole::Passive,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("2"),
+                role: PinRole::Passive,
+            },
+        ],
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("note"),
+            label: Arc::from("Note"),
+            kind: ParamKind::Text,
+            default: ParamValue::Text(Arc::from("init")),
+            optional: false,
+        }],
+        primary_param: None,
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let long_des = "Δ".repeat(1_200);
+    let long_val = "€".repeat(1_600);
+    let long_lbl = "λ".repeat(1_200);
+    let param_from = "€".repeat(85); // 255 UTF-8 bytes <= 256B limit, 765 CK9 bytes > 320B cap!
+    let param_to = "π".repeat(85); // 170 UTF-8 bytes, 510 CK9 bytes > 320B cap!
+
+    let p_res = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: res_sym,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: Arc::from(long_des.as_str()),
+                value: Arc::from(long_val.as_str()),
+            },
+            local_pins: res_def.pins.iter().map(|p| p.at).collect(),
+            local_bounds: res_def.bounds,
+            def: PlaceDef::Embed(note_def),
+            params: Params::new(),
+        })
+        .unwrap();
+    let ItemId::Part(r1) = p_res.added[0] else {
+        panic!();
+    };
+    let r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(8, 0),
+        Orient::IDENTITY,
+        "R2",
+        "1k",
+    );
+    let p0 = doc.pins(r1).unwrap()[0];
+    let p1 = doc.pins(r1).unwrap()[1];
+    let r2_p0 = doc.pins(r2).unwrap()[0];
+    add_wire(&mut doc, p1, r2_p0);
+    let c_lbl = doc
+        .apply(Command::AddLabel(Label {
+            at: p0,
+            text: Arc::from(long_lbl.as_str()),
+        }))
+        .unwrap();
+    let ItemId::Label(lid) = c_lbl.added[0] else {
+        panic!();
+    };
+    let ep_long = "Ω".repeat(1_200);
+    let c_ep_lbl = doc
+        .apply(Command::AddLabel(Label {
+            at: p1,
+            text: Arc::from(ep_long.as_str()),
+        }))
+        .unwrap();
+    let ItemId::Label(ep_lid) = c_ep_lbl.added[0] else {
+        panic!();
+    };
+    doc.apply(Command::SetParam {
+        part: r1,
+        name: Arc::from("note"),
+        value: Some(ParamValue::Text(Arc::from(param_from.as_str()))),
+    })
+    .unwrap();
+
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut journal = Journal::open(&circuit, &doc);
+    let rev_base = doc.revision();
+
+    // Overwrite EVERY field so all previous multibyte strings become historical (no live `TextTarget`):
+    let c1 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r1),
+            field: TextField::Designator,
+            text: Arc::from("R9"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c1);
+
+    let c2 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r1),
+            field: TextField::Value,
+            text: Arc::from("10k"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c2);
+
+    let c3 = doc
+        .apply(Command::SetText {
+            item: ItemId::Label(lid),
+            field: TextField::Label,
+            text: Arc::from("NET_NEW"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c3);
+
+    let c4 = doc
+        .apply(Command::SetText {
+            item: ItemId::Label(ep_lid),
+            field: TextField::Label,
+            text: Arc::from("NET_END"),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c4);
+
+    let c5 = doc
+        .apply(Command::SetParam {
+            part: r1,
+            name: Arc::from("note"),
+            value: Some(ParamValue::Text(Arc::from(param_to.as_str()))),
+        })
+        .unwrap();
+    journal.update(&mut circuit, &doc, &symbols, &c5);
+
+    let (unb_l, unb_l_p) = render_all_since_lines_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_base,
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_l_p, 1);
+    let (paged_l, paged_l_p) = render_all_since_lines_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_base,
+        RenderBudget::Bytes(4096),
+    );
+    assert!(paged_l_p >= 6);
+    assert_eq!(
+        reassemble_since_lines_events(&paged_l),
+        reassemble_since_lines_events(&unb_l)
+    );
+
+    let (unb_j, unb_j_p) = render_all_since_json_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_base,
+        RenderBudget::Unlimited,
+    );
+    assert_eq!(unb_j_p, 1);
+    let (paged_j, paged_j_p) = render_all_since_json_via_circuit_render(
+        &circuit,
+        &doc,
+        &symbols,
+        &journal,
+        rev_base,
+        RenderBudget::Bytes(4096),
+    );
+    assert!(paged_j_p >= 4);
+    assert_eq!(
+        merge_since_json_rows(&paged_j),
+        merge_since_json_rows(&unb_j)
+    );
+    let merged = merge_since_json_rows(&paged_j);
+    let des_entry = merged.iter().find(|(k, _)| k == "designator").unwrap();
+    assert_eq!(des_entry.1[0], long_des);
+    let val_entry = merged.iter().find(|(k, _)| k == "value").unwrap();
+    assert_eq!(val_entry.1[1], long_val);
+    let param_entry = merged.iter().find(|(k, _)| k == "param").unwrap();
+    assert_eq!(param_entry.1[2], param_from);
+    assert_eq!(param_entry.1[3], param_to);
+    let lbl_entry = merged
+        .iter()
+        .find(|(k, f)| k == "label" && f[1] == "NET_NEW")
+        .unwrap();
+    assert_eq!(lbl_entry.1[0], long_lbl);
+    let ep_entry = merged
+        .iter()
+        .find(|(k, f)| k == "rename" && f[1] == "NET_END")
+        .unwrap();
+    assert_eq!(ep_entry.1[0], ep_long);
+}

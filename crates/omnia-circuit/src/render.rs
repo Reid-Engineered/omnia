@@ -38,7 +38,7 @@ use super::view::{
     },
     path::{GraphNode, PathStepJson, resolve_path_endpoint, shortest_non_hub_path},
     since::{
-        SinceRowJson, event_to_json, format_since_event_line, push_endpoint_budgeted,
+        SinceRowJson, build_since_json_frags, build_since_line_tokens, event_to_json,
         query_since_with,
     },
     summary::{SummaryData, SummaryRowJson, collect_summary},
@@ -977,7 +977,7 @@ fn compute_field_budget(view_budget: usize, divisor: usize) -> usize {
 /// Partitions `all_items` into contiguous `[start..end)` fragments whose serialized JSON row fits
 /// within `first_cap` (fragment 0) and `subsequent_cap` (later fragments), advancing at least
 /// one element per fragment (`CK15`).
-fn partition_slice_fragments<T: Clone, R: Serialize>(
+pub(crate) fn partition_slice_fragments<T: Clone, R: Serialize>(
     all_items: &[T],
     first_cap: usize,
     subsequent_cap: usize,
@@ -1977,9 +1977,9 @@ fn build_budgeted_part_header(
     let val = circuit.part_value(row);
 
     let (des_text, des_trunc) =
-        fit_document_string(des, Some(TextTarget::PartDesignator(part_id)), field_budget);
+        fit_document_string(des, TextTarget::PartDesignator(part_id), field_budget);
     let (val_text, val_trunc) =
-        fit_document_string(val, Some(TextTarget::PartValue(part_id)), field_budget);
+        fit_document_string(val, TextTarget::PartValue(part_id), field_budget);
 
     out.push_str("P ");
     write_ck9_possibly_truncated(out, &des_text, des_trunc.as_ref());
@@ -2019,12 +2019,12 @@ fn build_part_row_json(
 
     let mut text_handles = Vec::new();
     let (des_text, des_trunc) =
-        fit_document_string(des, Some(TextTarget::PartDesignator(part_id)), field_budget);
+        fit_document_string(des, TextTarget::PartDesignator(part_id), field_budget);
     if let Some(t) = des_trunc {
         text_handles.push(TextTruncationJson::from_trunc("designator", &t));
     }
     let (val_text, val_trunc) =
-        fit_document_string(val, Some(TextTarget::PartValue(part_id)), field_budget);
+        fit_document_string(val, TextTarget::PartValue(part_id), field_budget);
     if let Some(t) = val_trunc {
         text_handles.push(TextTruncationJson::from_trunc("value", &t));
     }
@@ -2075,41 +2075,39 @@ fn fit_net_display_for_json(
     field_budget: usize,
 ) -> (String, Option<TextTruncation>) {
     let raw = circuit.net_display_name(net_row);
-    let target = match circuit.net_key(net_row) {
-        CircuitKey::Label(_) => circuit
-            .net_labels(net_row)
-            .first()
-            .copied()
-            .map(TextTarget::LabelText),
-        CircuitKey::Pin { part, .. } => {
-            if raw.len() > STRING_TRUNCATE_THRESHOLD || json_encoded_string_len(raw) > field_budget
-            {
-                Some(TextTarget::PartDesignator(*part))
+    match circuit.net_key(net_row) {
+        CircuitKey::Label(_) => {
+            if let Some(lid) = circuit.net_labels(net_row).first().copied() {
+                fit_document_string(raw, TextTarget::LabelText(lid), field_budget)
             } else {
-                None
+                (raw.to_owned(), None)
             }
         }
-        CircuitKey::Wire(_) => None,
-    };
-    if let (CircuitKey::Pin { part, pin }, Some(_)) = (circuit.net_key(net_row), target)
-        && let Some(part_row) = circuit.part_row(*part)
-    {
-        let des = circuit.part_designator(part_row);
-        let (des_text, trunc) = fit_document_string(
-            des,
-            Some(TextTarget::PartDesignator(*part)),
-            field_budget.saturating_sub(16),
-        );
-        let pin_suffix = if let Some(pin_row) = circuit.pin_row(*part, *pin)
-            && let Some(num) = circuit.pin_number(pin_row)
-        {
-            format!(".{num}")
-        } else {
-            format!("#{pin}")
-        };
-        return (format!("N({des_text}{pin_suffix})"), trunc);
+        CircuitKey::Pin { part, pin } => {
+            if (raw.len() > STRING_TRUNCATE_THRESHOLD
+                || json_encoded_string_len(raw) > field_budget)
+                && let Some(part_row) = circuit.part_row(*part)
+            {
+                let des = circuit.part_designator(part_row);
+                let (des_text, trunc) = fit_document_string(
+                    des,
+                    TextTarget::PartDesignator(*part),
+                    field_budget.saturating_sub(16),
+                );
+                let pin_suffix = if let Some(pin_row) = circuit.pin_row(*part, *pin)
+                    && let Some(num) = circuit.pin_number(pin_row)
+                {
+                    format!(".{num}")
+                } else {
+                    format!("#{pin}")
+                };
+                (format!("N({des_text}{pin_suffix})"), trunc)
+            } else {
+                (raw.to_owned(), None)
+            }
+        }
+        CircuitKey::Wire(_) => (raw.to_owned(), None),
     }
-    fit_document_string(raw, target, field_budget)
 }
 
 use super::view::text::TextTruncation;
@@ -2168,8 +2166,13 @@ fn render_net_view(
                 acc.push(n_line);
 
                 for cand in circuit.net_candidate_names(net_row) {
-                    let target = resolve_alias_text_target(circuit, doc, net_row, cand);
-                    let (c_text, c_trunc) = fit_document_string(cand, target, field_budget);
+                    let (c_text, c_trunc) = if let Some(target) =
+                        resolve_alias_text_target(circuit, doc, net_row, cand)
+                    {
+                        fit_document_string(cand, target, field_budget)
+                    } else {
+                        (cand.to_owned(), None)
+                    };
                     let mut a_line = String::from("A ");
                     write_ck9_possibly_truncated(&mut a_line, &c_text, c_trunc.as_ref());
                     if acc.fits_with_reserve(&a_line, ELISION_LINE_RESERVE, view_budget) {
@@ -2266,8 +2269,13 @@ fn render_net_view(
                 circuit
                     .net_candidate_names(net_row)
                     .map(|c| {
-                        let target = resolve_alias_text_target(circuit, doc, net_row, c);
-                        let (s, t) = fit_document_string(c, target, field_budget);
+                        let (s, t) = if let Some(target) =
+                            resolve_alias_text_target(circuit, doc, net_row, c)
+                        {
+                            fit_document_string(c, target, field_budget)
+                        } else {
+                            (c.to_owned(), None)
+                        };
                         if let Some(tr) = t {
                             text_handles.push(TextTruncationJson::from_trunc("alias", &tr));
                         }
@@ -2653,8 +2661,13 @@ fn render_focus_view(
                             circuit
                                 .net_candidate_names(nr)
                                 .map(|c| {
-                                    let target = resolve_alias_text_target(circuit, doc, nr, c);
-                                    let (s, t) = fit_document_string(c, target, field_budget);
+                                    let (s, t) = if let Some(target) =
+                                        resolve_alias_text_target(circuit, doc, nr, c)
+                                    {
+                                        fit_document_string(c, target, field_budget)
+                                    } else {
+                                        (c.to_owned(), None)
+                                    };
                                     if let Some(tr) = t {
                                         text_handles
                                             .push(TextTruncationJson::from_trunc("alias", &tr));
@@ -3000,161 +3013,107 @@ fn render_since_truncated(
     }
 }
 
-fn since_event_list_len(event: &JournalEvent) -> Option<usize> {
-    match event {
-        JournalEvent::Split { to, .. } => Some(to.len()),
-        JournalEvent::Merge { from, .. } => Some(from.len()),
-        JournalEvent::Finding { handles, .. } => Some(handles.len()),
-        _ => None,
-    }
-}
-
 fn emit_since_event_lines(
     circuit: &Circuit,
-    event: &JournalEvent,
+    events: &[JournalEvent],
+    event_idx: usize,
     start_sub: usize,
-    field_budget: usize,
     view_budget: usize,
     acc: &mut LinesAccumulator,
 ) -> (bool, Option<usize>) {
-    if let JournalEvent::Finding { added, id, handles } = event {
-        let pieces = build_finding_line_pieces(id, handles, view_budget);
-        let prefix = if *added {
-            "E finding added "
-        } else {
-            "E finding cleared "
-        };
-        return emit_finding_lines_common(prefix, "", &pieces, start_sub, view_budget, acc);
-    }
-
+    let field_budget = compute_field_budget(view_budget, 6);
+    let (tokens, min_prefix) =
+        build_since_line_tokens(circuit, events, event_idx, field_budget, view_budget);
+    let total = tokens.len();
     let mut line_buf = String::with_capacity(128);
-    if start_sub == 0 {
-        format_since_event_line(circuit, event, field_budget, &mut line_buf);
-        let fits_line = view_budget == usize::MAX || line_buf.len() <= 512;
-        if fits_line && acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
+    let mut cur_sub = start_sub;
+    let mut started = false;
+
+    if cur_sub == 0 {
+        for (i, tok) in tokens.iter().enumerate() {
+            if i > 0 {
+                line_buf.push(' ');
+            }
+            tok.write_ck9(&mut line_buf);
+            if view_budget != usize::MAX && line_buf.len() > 512 {
+                break;
+            }
+        }
+        let whole_len_ok = view_budget == usize::MAX || line_buf.len() <= 512;
+        if whole_len_ok && acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
             acc.push(line_buf);
             return (true, None);
         }
-        let fresh_fits = (view_budget == usize::MAX
-            || VIEW_WRAPPER_RESERVE
-                + 180
-                + ELISION_LINE_RESERVE
-                + line_buf.len().max(json_encoded_string_len(&line_buf))
-                <= view_budget)
-            && fits_line;
+        let fresh_fits = whole_len_ok
+            && (view_budget == usize::MAX
+                || VIEW_WRAPPER_RESERVE
+                    + 180
+                    + ELISION_LINE_RESERVE
+                    + line_buf.len().max(json_encoded_string_len(&line_buf))
+                    <= view_budget);
         if acc.lines.len() > 2 && fresh_fits {
             return (false, Some(0));
         }
-        if since_event_list_len(event).is_none() {
-            if acc.lines.len() == 2
-                || acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-            {
-                acc.push(line_buf);
-                return (true, None);
+
+        // First line: mandatory prefix `E <kind> <first_arg...>` plus as many trailing tokens fit.
+        line_buf.clear();
+        let prefix_end = min_prefix.min(total);
+        for (i, tok) in tokens[..prefix_end].iter().enumerate() {
+            if i > 0 {
+                line_buf.push(' ');
             }
+            tok.write_ck9(&mut line_buf);
+        }
+        cur_sub = prefix_end;
+        while cur_sub < total {
+            let before = line_buf.len();
+            line_buf.push(' ');
+            tokens[cur_sub].write_ck9(&mut line_buf);
+            let over = view_budget != usize::MAX && line_buf.len() > 512;
+            if over || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) {
+                line_buf.truncate(before);
+                break;
+            }
+            cur_sub += 1;
+        }
+        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            || acc.lines.len() == 2
+        {
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
             return (false, Some(0));
         }
     }
 
-    let mut cur_sub = start_sub;
-    let mut started = false;
-    match event {
-        JournalEvent::Split { from, to } => {
-            if to.is_empty() {
-                format_since_event_line(circuit, event, field_budget, &mut line_buf);
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf);
-                    return (true, None);
-                }
-                return (false, Some(0));
+    while cur_sub < total {
+        line_buf.clear();
+        line_buf.push('+');
+        let line_start = cur_sub;
+        while cur_sub < total {
+            let before = line_buf.len();
+            line_buf.push(' ');
+            tokens[cur_sub].write_ck9(&mut line_buf);
+            let over = view_budget != usize::MAX && line_buf.len() > 512;
+            if cur_sub > line_start
+                && (over || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
+            {
+                line_buf.truncate(before);
+                break;
             }
-            while cur_sub < to.len() {
-                line_buf.clear();
-                if cur_sub == 0 && start_sub == 0 && !started {
-                    line_buf.push_str("E split ");
-                    push_endpoint_budgeted(circuit, from, field_budget, &mut line_buf);
-                    line_buf.push_str(" ->");
-                } else {
-                    line_buf.push('+');
-                }
-                let s = cur_sub;
-                while cur_sub < to.len() {
-                    let before = line_buf.len();
-                    line_buf.push(' ');
-                    push_endpoint_budgeted(circuit, &to[cur_sub], field_budget, &mut line_buf);
-                    let over = view_budget != usize::MAX && line_buf.len() > 512;
-                    if cur_sub > s
-                        && (over
-                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
-                    {
-                        line_buf.truncate(before);
-                        break;
-                    }
-                    cur_sub += 1;
-                }
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf.clone());
-                    started = true;
-                } else {
-                    return (started, Some(s));
-                }
-            }
-            (started, None)
+            cur_sub += 1;
         }
-        JournalEvent::Merge { from, to } => {
-            if from.is_empty() {
-                format_since_event_line(circuit, event, field_budget, &mut line_buf);
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf);
-                    return (true, None);
-                }
-                return (false, Some(0));
-            }
-            while cur_sub < from.len() {
-                line_buf.clear();
-                if cur_sub == 0 && start_sub == 0 && !started {
-                    line_buf.push_str("E merge");
-                } else {
-                    line_buf.push('+');
-                }
-                let s = cur_sub;
-                while cur_sub < from.len() {
-                    let before = line_buf.len();
-                    line_buf.push(' ');
-                    push_endpoint_budgeted(circuit, &from[cur_sub], field_budget, &mut line_buf);
-                    if cur_sub + 1 == from.len() {
-                        line_buf.push_str(" -> ");
-                        push_endpoint_budgeted(circuit, to, field_budget, &mut line_buf);
-                    }
-                    let over = view_budget != usize::MAX && line_buf.len() > 512;
-                    if cur_sub > s
-                        && (over
-                            || !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget))
-                    {
-                        line_buf.truncate(before);
-                        break;
-                    }
-                    cur_sub += 1;
-                }
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
-                    || acc.lines.len() == 2
-                {
-                    acc.push(line_buf.clone());
-                    started = true;
-                } else {
-                    return (started, Some(s));
-                }
-            }
-            (started, None)
+        if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            || acc.lines.len() == 2
+        {
+            acc.push(line_buf.clone());
+            started = true;
+        } else {
+            return (started, Some(line_start));
         }
-        _ => (false, Some(start_sub)),
     }
+
+    (started, None)
 }
 
 fn render_since_delta(
@@ -3190,14 +3149,8 @@ fn render_since_delta(
             let mut next_cursor: Option<(usize, usize)> = None;
 
             while cur < total_events {
-                let (started, stop_sub) = emit_since_event_lines(
-                    circuit,
-                    &events[cur],
-                    cur_sub,
-                    field_budget,
-                    view_budget,
-                    &mut acc,
-                );
+                let (started, stop_sub) =
+                    emit_since_event_lines(circuit, events, cur, cur_sub, view_budget, &mut acc);
                 if started {
                     shown += 1;
                 }
@@ -3258,7 +3211,7 @@ fn render_since_delta(
             let mut next_cursor: Option<(usize, usize)> = None;
 
             while cur < total_events {
-                let row = event_to_json(circuit, &events[cur], field_budget);
+                let row = event_to_json(circuit, events, cur, field_budget);
                 let full_sz = measure_json_row(&row, args.row_scratch);
                 let sep = usize::from(!rows.is_empty());
                 if cur_sub == 0
@@ -3279,119 +3232,8 @@ fn render_since_delta(
                     break;
                 }
 
-                // Fragment list-bearing events (`Split`, `Merge`, `Finding`).
-                let sub_cap =
-                    view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
                 let key_str = format!("since:{from}:{cur}");
                 match row {
-                    SinceRowJson::Split {
-                        from: ep_from,
-                        to: ep_to,
-                        text_handles,
-                        ..
-                    } if !ep_to.is_empty() => {
-                        let frags = partition_slice_fragments(
-                            &ep_to,
-                            sub_cap,
-                            sub_cap,
-                            args.row_scratch,
-                            |items, tot, _| SinceRowJson::Split {
-                                key: Some(key_str.clone()),
-                                part: Some(1),
-                                of: Some(tot as u32),
-                                from: ep_from.clone(),
-                                to: items,
-                                text_handles: text_handles.clone(),
-                            },
-                        );
-                        let frag_idx = frags
-                            .iter()
-                            .position(|&(s, _)| s == cur_sub)
-                            .unwrap_or_else(|| {
-                                frags
-                                    .iter()
-                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
-                                    .unwrap_or(0)
-                            });
-                        let (_, end) = frags[frag_idx];
-                        let frag_row = SinceRowJson::Split {
-                            key: Some(key_str),
-                            part: Some((frag_idx + 1) as u32),
-                            of: Some(frags.len() as u32),
-                            from: ep_from,
-                            to: ep_to[cur_sub..end].to_vec(),
-                            text_handles,
-                        };
-                        let sz = measure_json_row(&frag_row, args.row_scratch);
-                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
-                        {
-                            used += sep + sz;
-                            rows.push(ViewRowJson::Since(frag_row));
-                            if end < ep_to.len() {
-                                next_cursor = Some((cur, end));
-                                break;
-                            }
-                            cur += 1;
-                            cur_sub = 0;
-                        } else {
-                            next_cursor = Some((cur, cur_sub));
-                            break;
-                        }
-                    }
-                    SinceRowJson::Merge {
-                        from: ep_from,
-                        to: ep_to,
-                        text_handles,
-                        ..
-                    } if !ep_from.is_empty() => {
-                        let frags = partition_slice_fragments(
-                            &ep_from,
-                            sub_cap,
-                            sub_cap,
-                            args.row_scratch,
-                            |items, tot, _| SinceRowJson::Merge {
-                                key: Some(key_str.clone()),
-                                part: Some(1),
-                                of: Some(tot as u32),
-                                from: items,
-                                to: ep_to.clone(),
-                                text_handles: text_handles.clone(),
-                            },
-                        );
-                        let frag_idx = frags
-                            .iter()
-                            .position(|&(s, _)| s == cur_sub)
-                            .unwrap_or_else(|| {
-                                frags
-                                    .iter()
-                                    .position(|&(s, e)| cur_sub >= s && cur_sub < e)
-                                    .unwrap_or(0)
-                            });
-                        let (_, end) = frags[frag_idx];
-                        let frag_row = SinceRowJson::Merge {
-                            key: Some(key_str),
-                            part: Some((frag_idx + 1) as u32),
-                            of: Some(frags.len() as u32),
-                            from: ep_from[cur_sub..end].to_vec(),
-                            to: ep_to,
-                            text_handles,
-                        };
-                        let sz = measure_json_row(&frag_row, args.row_scratch);
-                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
-                        {
-                            used += sep + sz;
-                            rows.push(ViewRowJson::Since(frag_row));
-                            if end < ep_from.len() {
-                                next_cursor = Some((cur, end));
-                                break;
-                            }
-                            cur += 1;
-                            cur_sub = 0;
-                        } else {
-                            next_cursor = Some((cur, cur_sub));
-                            break;
-                        }
-                    }
                     SinceRowJson::Finding {
                         added, id, handles, ..
                     } => {
@@ -3442,13 +3284,21 @@ fn render_since_delta(
                         }
                     }
                     other => {
-                        if rows.is_empty() {
-                            used += full_sz;
-                            rows.push(ViewRowJson::Since(other));
+                        let frags = build_since_json_frags(other, &key_str, args.row_scratch);
+                        let frag_row = frags[cur_sub.min(frags.len().saturating_sub(1))].clone();
+                        let sz = measure_json_row(&frag_row, args.row_scratch);
+                        if rows.is_empty() || used + sep + sz + JSON_ELISION_RESERVE <= view_budget
+                        {
+                            used += sep + sz;
+                            rows.push(ViewRowJson::Since(frag_row));
+                            if cur_sub + 1 < frags.len() {
+                                next_cursor = Some((cur, cur_sub + 1));
+                                break;
+                            }
                             cur += 1;
                             cur_sub = 0;
                         } else {
-                            next_cursor = Some((cur, 0));
+                            next_cursor = Some((cur, cur_sub));
                             break;
                         }
                     }
