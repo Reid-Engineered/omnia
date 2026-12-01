@@ -9,7 +9,7 @@ use std::{borrow::Cow, cmp::Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{graph::EvidenceTier, keys::push_ck9_field};
+use crate::graph::EvidenceTier;
 
 use super::{
     Entity,
@@ -74,19 +74,9 @@ impl FindingItem {
             })
             .then_with(|| self.handles.cmp(&other.handles))
     }
-
-    pub(crate) fn format_ck9_prefix(&self, out: &mut String) {
-        out.clear();
-        out.push_str("F ");
-        push_ck9_field(out, &self.id);
-        out.push(' ');
-        out.push_str(self.severity.as_str());
-        out.push(' ');
-        out.push_str(evidence_tier_str(self.evidence));
-    }
 }
 
-/// JSON row for the `findings` view (supports `CK15` fragment splitting across `handles`).
+/// JSON row for the `findings` view (supports `CK15` fragment splitting across `id` and `handles`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingRowJson {
     pub kind: Cow<'static, str>,
@@ -97,10 +87,18 @@ pub struct FindingRowJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<u32>,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_part: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_of: Option<u32>,
     pub tier: u8,
     pub severity: FindingSeverity,
     pub evidence: String,
     pub handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_part: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_of: Option<u32>,
 }
 
 /// Tier breakdown for `summary` and `findings` headers.

@@ -204,12 +204,11 @@ pub(crate) fn shortest_non_hub_path(
                 }
             }
         }
-        neighbors.sort_unstable();
-        neighbors.dedup();
         neighbors.sort_unstable_by_key(|&node| match node {
             GraphNode::Part(pr) => (0u8, part_ranks[pr.index()]),
             GraphNode::Net(nr) => (1u8, net_ranks[nr.index()]),
         });
+        neighbors.dedup();
 
         for v_node in neighbors {
             let v_idx = to_idx(v_node);

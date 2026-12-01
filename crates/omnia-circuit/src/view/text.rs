@@ -135,12 +135,15 @@ pub(crate) fn fit_document_string(
     let full_raw_json = json_encoded_string_len(raw);
     let full_worst = full_ck9_json.max(full_raw_json);
 
-    if raw.len() <= STRING_TRUNCATE_THRESHOLD && full_worst <= max_channel_bytes {
+    if (target.is_none() && max_channel_bytes == usize::MAX)
+        || (raw.len() <= STRING_TRUNCATE_THRESHOLD && full_worst <= max_channel_bytes)
+    {
         return (raw.to_owned(), None);
     }
 
     let Some(target) = target else {
-        // Without a text handle (e.g. a synthetic string), still cap to a valid UTF-8 prefix.
+        // Without a text handle (e.g. a removed historical string), cap to a valid UTF-8 prefix
+        // fitting the bounded channel budget.
         let end = longest_utf8_prefix_fitting(raw, STRING_PREVIEW_MAX_BYTES, max_channel_bytes, 0);
         return (raw[..end].to_owned(), None);
     };
@@ -223,6 +226,23 @@ pub(crate) fn longest_utf8_prefix_fitting(
         best = next_end;
     }
     best
+}
+
+/// Splits `raw` into non-empty UTF-8 scalar boundary slices, each fitting inside
+/// `max_channel_bytes` under both worst-case CK9-JSON and raw-JSON encoding (`CK15`).
+pub(crate) fn split_utf8_chunks(raw: &str, max_channel_bytes: usize) -> Vec<&str> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let mut chunks = Vec::new();
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let rem = &raw[offset..];
+        let taken = longest_utf8_prefix_fitting(rem, rem.len(), max_channel_bytes, 1);
+        chunks.push(&raw[offset..offset + taken]);
+        offset += taken;
+    }
+    chunks
 }
 
 /// Computes the slice `text[offset..end]` and optional continuation cursor for one page of the

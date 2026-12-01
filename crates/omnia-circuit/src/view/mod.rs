@@ -270,9 +270,11 @@ impl ViewError {
         }
     }
 
-    /// Serializes an [`Self::AmbiguousHandle`] or [`Self::UnknownHandle`] into a bounded JSON
-    /// error payload (`CK13`, `CINV13`, `CTC-handle-02`), trimming `candidates` / `suggestions`
-    /// to the longest sorted prefix that fits within `max_bytes`.
+    /// Serializes a [`ViewError`] into a bounded JSON error payload (`CK13`, `CINV13`,
+    /// `CTC-handle-02`), trimming `candidates` / `suggestions` down to 0 so the serialized JSON
+    /// never exceeds `max_bytes` whenever `max_bytes` is at least the zero-candidate envelope
+    /// length (guaranteed for all valid request budgets `>= MIN_BUDGET_BYTES`). When `max_bytes`
+    /// is below that zero-candidate floor, returns the most compact zero-candidate envelope.
     pub fn to_bounded_error_json(&self, doc_id: &str, revision: u64, max_bytes: usize) -> Vec<u8> {
         #[derive(Serialize)]
         struct BoundedAmbiguousDetails<'a> {
