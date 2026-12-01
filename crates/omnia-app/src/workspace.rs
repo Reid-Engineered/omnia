@@ -761,9 +761,25 @@ mod tests {
         modality_switches += switches;
         assert_eq!(switches, 1);
         let dock_before = rect(bounds(cx, "dock-spreadsheet")).3;
+        // Already in mouse modality: hovering the splitter and pressing it change no viewport,
+        // so each is measured on its own and paints the sheet 0 times.
+        assert!(!keyboard_modality(cx));
+        let before = h.sheet_paints(cx);
         cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "moving onto the splitter: 0 sheet paints"
+        );
+        let before = h.sheet_paints(cx);
         cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "pressing the splitter: 0 sheet paints"
+        );
         let mut at = splitter;
         for frame in 0..20 {
             let before = h.sheet_paints(cx);
@@ -778,8 +794,15 @@ mod tests {
                 "frame {frame}: sheet {sheet:?}"
             );
         }
+        let before = h.sheet_paints(cx);
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "releasing the splitter: 0 sheet paints"
+        );
+        assert!(!keyboard_modality(cx), "no modality switch during the drag");
         assert_eq!(
             rect(bounds(cx, "dock-spreadsheet")).3,
             dock_before + 100.0,

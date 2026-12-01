@@ -376,6 +376,8 @@ mod tests {
         let start = h.sheet_paints(cx);
         let renders = menu_renders(cx);
         keys(cx, "f10");
+        // Credit the switch only because the modality really changed (UQ15).
+        assert!(keyboard_modality(cx), "F10 switched to keyboard modality");
         let modality_switches = 1;
         let modality_paints = h.sheet_paints(cx) - start;
         assert!(modality_paints <= 1, "F10: at most one modality paint");
