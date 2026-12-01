@@ -9,7 +9,9 @@ pub mod graph;
 pub mod intern;
 pub mod journal;
 pub mod keys;
+pub mod render;
 pub mod update;
+pub mod view;
 
 pub use bindings::{Bindings, BoundNet, Stale};
 pub use graph::{
@@ -22,3 +24,16 @@ pub use journal::{
     NetEndpoint, PartFieldKind, SignedFact, Since, SinceScratch, SinceView,
 };
 pub use keys::{CircuitKey, cmp_natural, write_ck9_quoted};
+pub use render::{
+    ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef,
+    RenderedDocument, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson, parse_lines,
+};
+pub use view::{
+    CheckQuery, CursorEntity, CursorPayload, CursorTarget, DEFAULT_BUDGET_BYTES, Entity,
+    EntityKinds, FindingItem, FindingSeverity, FindingTierCounts, Format, INLINE_MEMBER_LIMIT,
+    MAX_BUDGET_BYTES, MAX_FOCUS_DEPTH, MAX_VIEWS_PER_REQUEST, MIN_BUDGET_BYTES,
+    MIN_VIEW_SHARE_BYTES, OutlineCache, PartRowJson, PinNetJson, RenderBudget, Rendered,
+    Resolution, STRING_PREVIEW_MAX_BYTES, STRING_TRUNCATE_THRESHOLD, TextTarget,
+    TextTruncationJson, ViewContext, ViewError, ViewRequest, ViewSpec,
+    bound_handles_for_json_budget,
+};

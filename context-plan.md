@@ -945,15 +945,80 @@ impl Circuit {
     pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
-    pub fn resolve(&self, handle: &str, allowed: Kinds) -> Resolution<'_>;        // CB3, CK13
-                                         // Resolution::{One(Entity), Many(&[Entity]), None(near)}
-    pub fn render(&self, req: &ViewRequest, budget: usize, format: Format,
-                  out: &mut Vec<u8>) -> Rendered;                                 // CB4, CB5, C1.5 (takes &Journal or folded in graph/update)
+    pub fn resolve(&self, handle: &str, allowed: EntityKinds) -> Resolution;      // CB3, CK13
+    pub fn resolve_with_doc(&self, doc: &Doc, handle: &str, allowed: EntityKinds) -> Resolution; // CK13 (PinRef fallback)
+    pub fn render(&self, doc: &Doc, symbols: &SymbolLibrary, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // C1.5
+    pub fn render_with_context(ctx: &mut ViewContext<'_>, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>;     // CB4, CB5, CINV5
+    pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
+    pub fn render_since(&self, journal: &Journal, since_rev: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
                                          // the state this circuit was built or updated from
 }
+
+// Views, budgets, handles, cursors, outline cache and CK9 rendering (C1.5).
+pub struct ViewRequest { pub views: Vec<ViewSpec>, pub budget: RenderBudget, pub format: Format }
+pub enum ViewSpec {
+    Outline { limit: Option<usize> },
+    Net { name: String },
+    Focus { at: String, depth: Option<u8> },
+    Since { rev: u64 },
+    Findings { tier: Option<u8>, handle: Option<String> },
+    Path { from: String, to: String },
+    Check(CheckQuery),
+    Text { of: String, cursor: Option<String> },
+    Cursor { cursor: String },
+}
+pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) clamps [0, 32_768], raising < 4_096 to 4_096
+pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
+pub struct ViewContext<'a> {
+    pub circuit: &'a Circuit, pub doc: &'a Doc, pub symbols: &'a SymbolLibrary,
+    pub journal: Option<&'a Journal>, pub findings: &'a [FindingItem],
+    pub outline_cache: Option<&'a mut OutlineCache>,
+}
+impl<'a> ViewContext<'a> {
+    pub fn new(circuit: &'a Circuit, doc: &'a Doc, symbols: &'a SymbolLibrary) -> Self;
+    pub fn with_journal(self, journal: &'a Journal) -> Self;
+    pub fn with_findings(self, findings: &'a [FindingItem]) -> Self;
+    pub fn with_outline_cache(self, cache: &'a mut OutlineCache) -> Self;
+    pub fn check_fresh(&self) -> Result<(), ViewError>;                           // CINV5
+}
+pub struct OutlineCache { /* CD7, CB6: lineage, revision, byte arena, part ranges, ordered_parts */ }
+impl OutlineCache {
+    pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self;
+    pub fn sync(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: Option<&Change>, outcome: Option<&UpdateOutcome>);
+    pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, outcome: &UpdateOutcome);
+    pub fn lineage(&self) -> DocLineage;
+    pub fn revision(&self) -> u64;
+    pub fn part_count(&self) -> usize;
+    pub fn ordered_parts(&self) -> &[PartRow];
+    pub fn cached_line(&self, part_row: PartRow) -> Option<&str>;
+    pub fn matches_circuit(&self, circuit: &Circuit) -> bool;
+}
+pub struct EntityKinds(u8); // PART, PIN, NET, WIRE, LABEL, ALL (bitflags)
+pub enum Entity { Part(PartRow), Pin(PinRow), Net(NetRow), Wire(WireId), Label(LabelId), PinRef(PartId, u32) }
+pub enum Resolution { One(Entity), Many { candidate_count: usize, candidates: Vec<String> }, None { suggestions: Vec<String> } }
+pub enum FindingSeverity { Error, Warning, Info }
+pub struct FindingItem { pub rule_id: Cow<'static, str>, pub severity: FindingSeverity, pub tier: u8, pub handles: Vec<String>, pub summary: String }
+pub struct FindingTierCounts { pub tier0: usize, pub tier1: usize, pub tier2: usize, pub tier3: usize }
+pub enum ViewError {
+    Stale(Stale), StaleCursor { expected_rev: u64, got_rev: u64 }, InvalidCursor,
+    UnknownHandle { query: String, suggestions: Vec<String> },
+    AmbiguousHandle { query: String, candidate_count: usize, candidates: Vec<String> },
+    UnknownRevision { requested: u64, current: u64 }, MissingJournal,
+    BudgetExceeded { requested: usize, max: usize }, TooManyViews { count: usize, max: usize },
+    InvalidDepth { depth: u8, max: u8 }, InvalidTextOffset { offset: usize, total_bytes: usize },
+    CrossViewCursorNotSupported,
+}
+impl ViewError {
+    pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5
+    pub fn to_bounded_error_json(&self, doc_id: &str, revision: u64, max_bytes: usize) -> Vec<u8>; // CK13, CINV13
+}
+pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize, pub json_channel_bytes: usize }
+pub struct RenderedDocument { pub views: Vec<RenderedView> }
+pub struct RenderedView { pub view: String, pub revision: u64, pub counts: ViewCountsJson, pub elided: Option<ElidedInfo>, pub lines: Option<Vec<String>>, pub rows: Option<Vec<ViewRowJson>> }
+pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLinesError>;    // CK9, CINV9
 
 // Standalone revision journal beside Circuit (C1.4). C1.5 takes `(&Circuit, &Journal)` for
 // view rendering and owns cursor paging over `since` (including oversized CK8 / CTC-since-06
@@ -1009,7 +1074,6 @@ pub enum GroundEvidence { GroundSymbol(PartId), ZeroLabel(LabelId) }
 
 pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
 pub enum Format { Lines, Json }
-pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize }
 
 // ---- omnia-doc (C1.9) ----
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
