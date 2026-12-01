@@ -248,7 +248,7 @@ own in turn.
 - Done when: output is byte-identical across runs; a golden SVG test passes in both themes; a
   colour-literal scan of `render.rs` finds none.
 
-### A2.5 Gate: milestone A2 · needs-human
+### A2.5 Gate: milestone A2 · done
 - Lane: bench · Depends: A2.1, A2.2, A2.3, A2.4 · Read: A1.10; AB1, AB2, AINV1–AINV12; canvas plan §2.1
 - Owns: `docs/measurements/A2.5.md`, `docs/measurements/A2.5/`
 - Do: the A1.10 table again; every AINV test at 10× the default case count.
@@ -903,3 +903,5 @@ compile GPUI shaders without `metal`. No timing or heap samples were taken. Next
 plan §2.1 before deciding the gate. See `docs/measurements/A2.5.md`.
 
 2026-12-01 A2.5 needs-human — updated from main with the A3.1 log retained. The reviewed runner now verifies the reference CPU and DMI product before building, records tracked source hashes and build overrides, and handles an unavailable power-profile daemon. The invariant runner clears ambient property-test overrides. The reported 10× results remain evidence for the earlier revision; Orion certification is pending.
+
+2026-12-01 A2.5 done — owner accepted the Orion campaign at `4db5783`. AB1 median run p99 was 0.153051 ms (0.092508–0.223181 ms); AB2 was 4.301479 ms (3.193685–4.884109 ms), with 3,170,004 B peak extra heap recorded against B9. Both latency thresholds and the 10× invariant suite passed. All 40 snapshots show AC and four performance governors. Raw evidence and replayable summary are retained under `docs/measurements/A2.5/attempt-VsQwDOI2/`.
