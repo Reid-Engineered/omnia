@@ -16,7 +16,7 @@ use omnia_circuit::{
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
     ItemId, Label, LabelId, NetId, Orient, ParamKind, ParamValue, Params, Part, PartId, PinRole,
-    PlaceDef, PrimitiveKind, Pt, Rect, TextField, Wire, parse_value,
+    PlaceDef, PrimitiveKind, Pt, Rect, TextField, Wire, parse_value, prefs::FollowPolicy,
 };
 use omnia_symbols::SymbolLibrary;
 use proptest::prelude::*;
@@ -152,7 +152,8 @@ fn oracle_is_blank_des(s: &str) -> bool {
 
 fn oracle_legacy_units(sym_name: &str) -> Option<&'static [Option<&'static str>]> {
     match sym_name {
-        "Resistor-IEEE-Standard" | "Resistor-IEEE-Potentiometer" => Some(&[Some("ohm"), None]),
+        "Resistor-IEEE-Standard" => Some(&[Some("ohm")]),
+        "Resistor-IEEE-Potentiometer" => Some(&[Some("ohm"), Some("ratio")]),
         "Capacitor-IEEE-NonPolarized" => Some(&[Some("F")]),
         "Inductor-COM-Air" => Some(&[Some("H")]),
         "Source-COM-DC" | "Source-COM-AC" | "Source-COM-Square" => Some(&[Some("V")]),
@@ -228,7 +229,6 @@ fn oracle_tier0_findings(
             .is_some_and(|def| def.is_unmodelled());
         if sym_class == SymbolClass::Component
             && is_unmodelled
-            && !part.value.trim().is_empty()
             && let Some(sym) = symbols.try_get(part.symbol)
             && let Some(units) = oracle_legacy_units(sym.name)
             && !units.iter().any(|&u| parse_value(&part.value, u).is_ok())
@@ -616,17 +616,30 @@ fn ctc_find_01_r4_both_pins_unconnected_reported_once_and_views_agree() {
     }
 }
 
+/// `CTC-find-03` (`context-plan.md` §10): Parts R1 and R2 -> rename R2 to R1 with `SetText`,
+/// then undo -> place third part R1 and delete it. Asserts `designator.duplicate` names EVERY
+/// part in the group (including unedited R1), is absent after undo and after delete, and
+/// incremental matches fresh rebuild (`Circuit::build`) at every step.
 #[test]
 fn ctc_find_03_duplicate_designators_across_sheet_and_edits() {
     let symbols = SymbolLibrary::builtin();
     let mut doc = Doc::new();
-    let p0 = place_symbol(
+    let p_r1 = place_symbol(
         &mut doc,
         &symbols,
         "Resistor-IEEE-Standard",
         pt(0, 0),
         Orient::IDENTITY,
-        "R3",
+        "R1",
+        "10k",
+    );
+    let p_r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 4),
+        Orient::IDENTITY,
+        "R2",
         "10k",
     );
     let _gnd = place_symbol(
@@ -639,24 +652,30 @@ fn ctc_find_03_duplicate_designators_across_sheet_and_edits() {
         "",
     );
     let mut circuit = Circuit::build(&doc, &symbols);
+    assert_eq!(
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
+    );
+    assert!(
+        circuit
+            .tier0_findings()
+            .iter()
+            .all(|f| f.id != "designator.duplicate")
+    );
 
-    // Add second part with case-differing duplicate "r3".
-    let sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    // 1. Rename R2 -> R1 with SetText: `designator.duplicate` names BOTH parts (including unedited R1).
     let ch = doc
-        .apply(symbols.place_command(
-            sym,
-            pt(0, 4),
-            Orient::IDENTITY,
-            Arc::from("r3"),
-            Arc::from("4k7"),
-        ))
+        .apply(Command::SetText {
+            item: ItemId::Part(p_r2),
+            field: TextField::Designator,
+            text: Arc::from("R1"),
+        })
         .unwrap();
-    let p1 = match ch.added[..] {
-        [ItemId::Part(id)] => id,
-        ref other => panic!("expected part: {other:?}"),
-    };
     circuit.update(&doc, &symbols, &ch);
-
+    assert_eq!(
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
+    );
     let dups: Vec<_> = circuit
         .tier0_findings()
         .iter()
@@ -667,73 +686,53 @@ fn ctc_find_03_duplicate_designators_across_sheet_and_edits() {
     assert_eq!(dups[0].evidence, EvidenceTier::Declared);
     assert_eq!(
         dups[0].handles,
-        vec![format!("part:{}", p0.0), format!("part:{}", p1.0)]
+        vec![format!("part:{}", p_r1.0), format!("part:{}", p_r2.0)]
     );
 
-    // Add third matching part "R3" at lower Y coordinate -> canonical order includes all three.
-    let ch = doc
-        .apply(symbols.place_command(
-            sym,
-            pt(0, -4),
-            Orient::IDENTITY,
-            Arc::from("R3"),
-            Arc::from("1k"),
-        ))
-        .unwrap();
-    let p2 = match ch.added[..] {
-        [ItemId::Part(id)] => id,
-        ref other => panic!("expected part: {other:?}"),
-    };
-    circuit.update(&doc, &symbols, &ch);
-
-    let dups: Vec<_> = circuit
-        .tier0_findings()
-        .iter()
-        .filter(|f| f.id == "designator.duplicate")
-        .collect();
-    assert_eq!(dups.len(), 1);
-    // Canonical outline order: "R3" (10k) < "R3" (1k) < "r3" (4k7).
+    // 2. Undo rename: `designator.duplicate` is gone.
+    let undo_ch = doc.undo().unwrap();
+    circuit.update(&doc, &symbols, &undo_ch);
     assert_eq!(
-        dups[0].handles,
-        vec![
-            format!("part:{}", p0.0),
-            format!("part:{}", p2.0),
-            format!("part:{}", p1.0)
-        ]
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
     );
-
-    // Undo and SetText/Delete lifecycle per `CTC-find-03`: deleting third R3 leaves two;
-    // renaming p0 to R99 clears designator.duplicate; undo brings it back cleanly.
-    let ch = doc
-        .apply(Command::Delete {
-            items: vec![ItemId::Part(p2)],
-            with_wires: false,
-        })
-        .unwrap();
-    circuit.update(&doc, &symbols, &ch);
-    let ch = doc
-        .apply(Command::SetText {
-            item: ItemId::Part(p0),
-            field: TextField::Designator,
-            text: Arc::from("R99"),
-        })
-        .unwrap();
-    circuit.update(&doc, &symbols, &ch);
     assert!(
         circuit
             .tier0_findings()
             .iter()
             .all(|f| f.id != "designator.duplicate")
     );
-    let undo_ch = doc.undo().unwrap();
-    circuit.update(&doc, &symbols, &undo_ch);
+
+    // 3. Place third part with designator "R1": `designator.duplicate` groups original unedited R1 + third R1.
+    let sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let ch = doc
+        .apply(symbols.place_command(
+            sym,
+            pt(0, -4),
+            Orient::IDENTITY,
+            Arc::from("R1"),
+            Arc::from("1k"),
+        ))
+        .unwrap();
+    let p_third = match ch.added[..] {
+        [ItemId::Part(id)] => id,
+        ref other => panic!("expected part: {other:?}"),
+    };
+    circuit.update(&doc, &symbols, &ch);
     assert_eq!(
-        circuit
-            .tier0_findings()
-            .iter()
-            .filter(|f| f.id == "designator.duplicate")
-            .count(),
-        1
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
+    );
+    let dups: Vec<_> = circuit
+        .tier0_findings()
+        .iter()
+        .filter(|f| f.id == "designator.duplicate")
+        .collect();
+    assert_eq!(dups.len(), 1);
+    // Canonical outline order: "R1" ("10k") < "R1" ("1k") because '0' < 'k'.
+    assert_eq!(
+        dups[0].handles,
+        vec![format!("part:{}", p_r1.0), format!("part:{}", p_third.0)]
     );
 
     let mut ctx = ViewContext::new(&circuit, &doc, &symbols);
@@ -742,7 +741,7 @@ fn ctc_find_03_duplicate_designators_across_sheet_and_edits() {
         &ViewRequest {
             views: vec![ViewSpec::Findings {
                 tier: Some(0),
-                handle: Some(format!("part:{}", p0.0)),
+                handle: Some(format!("part:{}", p_r1.0)),
             }],
             budget: RenderBudget::Unlimited,
             format: Format::Json,
@@ -754,10 +753,120 @@ fn ctc_find_03_duplicate_designators_across_sheet_and_edits() {
         rows.iter()
             .any(|r| matches!(r, ViewRowJson::Finding(f) if f.id == "designator.duplicate"))
     );
+
+    // 4. Delete third R1: `designator.duplicate` is gone again and matches fresh rebuild.
+    let ch = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Part(p_third)],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert_eq!(
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
+    );
+    assert!(
+        circuit
+            .tier0_findings()
+            .iter()
+            .all(|f| f.id != "designator.duplicate")
+    );
 }
 
+/// `CTC-find-04` (`context-plan.md` §10): Parts `r1` and `R1`, two `Ground` parts and one
+/// `PowerRail` part with blank designators, and one resistor with designator `"  "`.
 #[test]
-fn ctc_find_04_value_unparsed_and_set_param_update_part_def() {
+fn ctc_find_04_case_folding_duplicate_and_blank_designator_exemptions() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let p_lower = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "r1",
+        "10k",
+    );
+    let p_upper = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 4),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let _g1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Ground-COM-General",
+        pt(6, 0),
+        Orient::IDENTITY,
+        "",
+        "",
+    );
+    let _g2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Ground-COM-General",
+        pt(6, 4),
+        Orient::IDENTITY,
+        "  ",
+        "",
+    );
+    let _pwr = place_symbol(
+        &mut doc,
+        &symbols,
+        "Power-Omnia-RailPos",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "\t",
+        "",
+    );
+    let blank_r = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(14, 0),
+        Orient::IDENTITY,
+        "  ",
+        "4k7",
+    );
+
+    let circuit = Circuit::build(&doc, &symbols);
+    assert_eq!(
+        oracle_tier0_findings(&doc, &symbols, &circuit),
+        items_to_oracle_set(circuit.tier0_findings())
+    );
+
+    let dups: Vec<_> = circuit
+        .tier0_findings()
+        .iter()
+        .filter(|f| f.id == "designator.duplicate")
+        .collect();
+    assert_eq!(dups.len(), 1);
+    // "R1" sorts before "r1" in canonical natural/byte order; neither blank part joins duplicates.
+    assert_eq!(
+        dups[0].handles,
+        vec![format!("part:{}", p_upper.0), format!("part:{}", p_lower.0)]
+    );
+
+    let blanks: Vec<_> = circuit
+        .tier0_findings()
+        .iter()
+        .filter(|f| f.id == "designator.blank")
+        .collect();
+    assert_eq!(blanks.len(), 1);
+    assert_eq!(blanks[0].handles, vec![format!("part:{}", blank_r.0)]);
+}
+
+/// `section 9.4` + `XD6`: `value.unparsed` matches `omnia-sim` `ERC003` identically (including
+/// empty/whitespace legacy unmodelled values), clears when fixed, and never triggers on modelled
+/// parts (`PlaceDef::Embed`, `SetParam`, `UpdatePartDef`) or non-numeric components.
+#[test]
+fn section_9_4_value_unparsed_erc003_parity_and_modelled_parts() {
     let symbols = SymbolLibrary::builtin();
     let mut doc = Doc::new();
     let r1 = place_symbol(
@@ -856,7 +965,8 @@ fn ctc_find_04_value_unparsed_and_set_param_update_part_def() {
             .all(|f| f.id != "value.unparsed")
     );
 
-    // Empty value or non-numeric component ("IC-COM-OpAmp" with "LM358") never raises value.unparsed.
+    // Empty and whitespace legacy unmodelled resistor values MUST emit `value.unparsed` (`XD6` /
+    // `omnia-sim` `ERC003` parity).
     let r_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
     let ch1 = doc
         .apply(symbols.place_command(
@@ -867,7 +977,27 @@ fn ctc_find_04_value_unparsed_and_set_param_update_part_def() {
             Arc::from("   "),
         ))
         .unwrap();
+    let r3 = match ch1.added[..] {
+        [ItemId::Part(id)] => id,
+        ref other => panic!("expected part: {other:?}"),
+    };
     circuit.update(&doc, &symbols, &ch1);
+    let ch1b = doc
+        .apply(symbols.place_command(
+            r_sym,
+            pt(0, 14),
+            Orient::IDENTITY,
+            Arc::from("R4"),
+            Arc::from(""),
+        ))
+        .unwrap();
+    let r4 = match ch1b.added[..] {
+        [ItemId::Part(id)] => id,
+        ref other => panic!("expected part: {other:?}"),
+    };
+    circuit.update(&doc, &symbols, &ch1b);
+
+    // Non-numeric component ("IC-COM-OpAmp" with "LM358") never raises `value.unparsed`.
     let op_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
     let ch2 = doc
         .apply(symbols.place_command(
@@ -878,12 +1008,79 @@ fn ctc_find_04_value_unparsed_and_set_param_update_part_def() {
             Arc::from("LM358"),
         ))
         .unwrap();
+    let u1 = match ch2.added[..] {
+        [ItemId::Part(id)] => id,
+        ref other => panic!("expected part: {other:?}"),
+    };
     circuit.update(&doc, &symbols, &ch2);
+
+    let unparsed_handles: BTreeSet<&str> = circuit
+        .tier0_findings()
+        .iter()
+        .filter(|f| f.id == "value.unparsed")
+        .map(|f| f.handles[0].as_str())
+        .collect();
+    assert_eq!(
+        unparsed_handles,
+        [format!("part:{}", r3.0), format!("part:{}", r4.0)]
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+    );
+    assert!(!unparsed_handles.contains(format!("part:{}", u1.0).as_str()));
+}
+
+/// `CTC-name-01` (`context-plan.md` §10): Labels `VCC` and `V3V3` shorted by a wire produce one
+/// net with key `net:"V3V3"`, display name `V3V3`, candidate `VCC`, and finding `names.multiple`
+/// naming both labels; rename and undo restore cleanly.
+#[test]
+fn ctc_name_01_shorted_vcc_v3v3_and_names_multiple() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    add_wire(&mut doc, pt(0, 0), pt(6, 0));
+    let l_vcc = add_label(&mut doc, pt(0, 0), "VCC");
+    let l_v3v3 = add_label(&mut doc, pt(6, 0), "V3V3");
+
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let net_row = circuit
+        .net_row_by_doc_id(doc.net_at(pt(0, 0)).unwrap())
+        .unwrap();
+    assert_eq!(circuit.net_key(net_row).to_string(), "net:\"V3V3\"");
+    assert_eq!(circuit.net_display_name(net_row), "V3V3");
+    let cands: Vec<&str> = circuit.net_candidate_names(net_row).collect();
+    assert_eq!(cands, vec!["VCC"]);
+
+    let mult: Vec<_> = circuit
+        .tier0_findings()
+        .iter()
+        .filter(|f| f.id == "names.multiple")
+        .collect();
+    assert_eq!(mult.len(), 1);
+    assert_eq!(
+        mult[0].handles,
+        vec![format!("label:{}", l_v3v3.0), format!("label:{}", l_vcc.0)]
+    );
+
+    // Rename V3V3 -> VCC collapses distinct names so `names.multiple` clears; undo restores it.
+    let ch = doc
+        .apply(Command::SetText {
+            item: ItemId::Label(l_v3v3),
+            field: TextField::Label,
+            text: Arc::from("VCC"),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
     assert!(
         circuit
             .tier0_findings()
             .iter()
-            .all(|f| f.id != "value.unparsed")
+            .all(|f| f.id != "names.multiple")
+    );
+    let undo_ch = doc.undo().unwrap();
+    circuit.update(&doc, &symbols, &undo_ch);
+    assert_eq!(
+        circuit.tier0_findings(),
+        Circuit::build(&doc, &symbols).tier0_findings()
     );
 }
 
@@ -1253,6 +1450,97 @@ fn section_9_4_ground_missing_transitions_and_tier_selector() {
     assert!(circuit.findings(Tier::Tier3).is_empty());
 }
 
+#[test]
+fn cinv2_multi_delete_names_case_and_designator_duplicate_reproducers() {
+    let symbols = SymbolLibrary::builtin();
+
+    // 1. `names.case` multi-delete reproducer: QA qa RA rA ra SA sA sa TA ta, then one
+    // multi-item Delete of RA and SA (must match fresh rebuild in both findings and views).
+    let mut doc = Doc::new();
+    let mut label_ids = Vec::new();
+    for (idx, txt) in ["QA", "qa", "RA", "rA", "ra", "SA", "sA", "sa", "TA", "ta"]
+        .into_iter()
+        .enumerate()
+    {
+        let gx = i32::try_from(idx).unwrap() * 2;
+        label_ids.push(add_label(&mut doc, pt(gx, 0), txt));
+    }
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let ra_id = label_ids[2];
+    let sa_id = label_ids[5];
+    let ch = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Label(ra_id), ItemId::Label(sa_id)],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier0_findings(), fresh.tier0_findings());
+    assert_eq!(circuit.finding_tier_counts(), fresh.finding_tier_counts());
+    assert_eq!(
+        oracle_tier0_findings(&doc, &symbols, &fresh),
+        items_to_oracle_set(circuit.tier0_findings())
+    );
+
+    // 2. `designator.duplicate` multi-part Delete across varied relative coordinates/layouts.
+    for rev in [false, true] {
+        let mut pdoc = Doc::new();
+        let mut specs: Vec<(&str, i32, i32)> = vec![
+            ("Q1", 0, 0),
+            ("q1", 0, 4),
+            ("R1", 4, 0),
+            ("r1", 4, 4),
+            ("R1", 4, 8),
+            ("S1", 8, 0),
+            ("s1", 8, 4),
+            ("S1", 8, 8),
+            ("T1", 12, 0),
+            ("t1", 12, 4),
+        ];
+        if rev {
+            specs.reverse();
+        }
+        let mut pids = Vec::new();
+        for (des, gx, gy) in specs {
+            pids.push(place_symbol(
+                &mut pdoc,
+                &symbols,
+                "Resistor-IEEE-Standard",
+                pt(gx, gy),
+                Orient::IDENTITY,
+                des,
+                "10k",
+            ));
+        }
+        let mut pcirc = Circuit::build(&pdoc, &symbols);
+        let del_r = pids
+            .iter()
+            .copied()
+            .find(|&p| pdoc.part(p).unwrap().designator.as_ref() == "R1")
+            .unwrap();
+        let del_s = pids
+            .iter()
+            .copied()
+            .find(|&p| pdoc.part(p).unwrap().designator.as_ref() == "S1")
+            .unwrap();
+        let ch = pdoc
+            .apply(Command::Delete {
+                items: vec![ItemId::Part(del_r), ItemId::Part(del_s)],
+                with_wires: false,
+            })
+            .unwrap();
+        pcirc.update(&pdoc, &symbols, &ch);
+        let pfresh = Circuit::build(&pdoc, &symbols);
+        assert_eq!(pcirc.tier0_findings(), pfresh.tier0_findings());
+        assert_eq!(pcirc.finding_tier_counts(), pfresh.finding_tier_counts());
+        assert_eq!(
+            oracle_tier0_findings(&pdoc, &symbols, &pfresh),
+            items_to_oracle_set(pcirc.tier0_findings())
+        );
+    }
+}
+
 #[derive(Debug, Clone)]
 enum GenOp {
     PlacePart {
@@ -1261,6 +1549,12 @@ enum GenOp {
         gy: i32,
         des_idx: usize,
         val_idx: usize,
+    },
+    PlaceModelled {
+        gx: i32,
+        gy: i32,
+        des_idx: usize,
+        param_idx: usize,
     },
     AddWire {
         x0: i32,
@@ -1281,19 +1575,35 @@ enum GenOp {
         pick: usize,
         val_idx: usize,
     },
+    SetParam {
+        pick: usize,
+        param_idx: Option<usize>,
+    },
+    UpdatePartDef {
+        pick: usize,
+        param_idx: usize,
+    },
     RenameLabel {
         pick: usize,
         txt_idx: usize,
     },
-    DeletePart {
+    Move {
+        p_pick: usize,
+        l_pick: usize,
+        dx: i32,
+        dy: i32,
+    },
+    Reorient {
         pick: usize,
+        orient_idx: usize,
+    },
+    DeleteMulti {
+        p1: usize,
+        p2: usize,
+        l1: usize,
+        l2: usize,
+        w1: usize,
         with_wires: bool,
-    },
-    DeleteWire {
-        pick: usize,
-    },
-    DeleteLabel {
-        pick: usize,
     },
     Undo,
     Redo,
@@ -1301,7 +1611,7 @@ enum GenOp {
 
 fn gen_op_strategy() -> impl Strategy<Value = GenOp> {
     prop_oneof![
-        4 => (0usize..6, -3i32..=3, -3i32..=3, 0usize..9, 0usize..6).prop_map(
+        3 => (0usize..6, -3i32..=3, -3i32..=3, 0usize..9, 0usize..6).prop_map(
             |(sym_idx, gx, gy, des_idx, val_idx)| GenOp::PlacePart {
                 sym_idx,
                 gx: gx * 4,
@@ -1310,7 +1620,15 @@ fn gen_op_strategy() -> impl Strategy<Value = GenOp> {
                 val_idx,
             }
         ),
-        3 => (-6i32..=6, -6i32..=6, any::<bool>(), 1i32..=6).prop_map(
+        2 => (-3i32..=3, -3i32..=3, 0usize..9, 0usize..4).prop_map(
+            |(gx, gy, des_idx, param_idx)| GenOp::PlaceModelled {
+                gx: gx * 4,
+                gy: gy * 3,
+                des_idx,
+                param_idx,
+            }
+        ),
+        2 => (-6i32..=6, -6i32..=6, any::<bool>(), 1i32..=6).prop_map(
             |(x0, y0, horiz, len)| GenOp::AddWire { x0, y0, horiz, len }
         ),
         3 => (-6i32..=6, -6i32..=6, 0usize..9).prop_map(|(gx, gy, txt_idx)| GenOp::AddLabel {
@@ -1320,13 +1638,34 @@ fn gen_op_strategy() -> impl Strategy<Value = GenOp> {
         }),
         2 => (0usize..32, 0usize..9).prop_map(|(pick, des_idx)| GenOp::RenamePart { pick, des_idx }),
         2 => (0usize..32, 0usize..6).prop_map(|(pick, val_idx)| GenOp::ChangeValue { pick, val_idx }),
-        2 => (0usize..32, 0usize..9).prop_map(|(pick, txt_idx)| GenOp::RenameLabel { pick, txt_idx }),
-        2 => (0usize..32, any::<bool>()).prop_map(|(pick, with_wires)| GenOp::DeletePart {
+        2 => (0usize..32, prop::option::of(0usize..4)).prop_map(|(pick, param_idx)| GenOp::SetParam {
             pick,
-            with_wires
+            param_idx
         }),
-        2 => (0usize..32).prop_map(|pick| GenOp::DeleteWire { pick }),
-        2 => (0usize..32).prop_map(|pick| GenOp::DeleteLabel { pick }),
+        1 => (0usize..32, 0usize..4).prop_map(|(pick, param_idx)| GenOp::UpdatePartDef {
+            pick,
+            param_idx
+        }),
+        2 => (0usize..32, 0usize..9).prop_map(|(pick, txt_idx)| GenOp::RenameLabel { pick, txt_idx }),
+        2 => (0usize..32, 0usize..32, -2i32..=2, -2i32..=2).prop_map(
+            |(p_pick, l_pick, dx, dy)| GenOp::Move {
+                p_pick,
+                l_pick,
+                dx,
+                dy
+            }
+        ),
+        2 => (0usize..32, 0usize..4).prop_map(|(pick, orient_idx)| GenOp::Reorient { pick, orient_idx }),
+        3 => (0usize..32, 0usize..32, 0usize..32, 0usize..32, 0usize..32, any::<bool>()).prop_map(
+            |(p1, p2, l1, l2, w1, with_wires)| GenOp::DeleteMulti {
+                p1,
+                p2,
+                l1,
+                l2,
+                w1,
+                with_wires,
+            }
+        ),
         1 => Just(GenOp::Undo),
         1 => Just(GenOp::Redo),
     ]
@@ -1345,10 +1684,18 @@ fn cinv8_random_edit_sequences_match_independent_oracle_and_rebuild_proptest() {
     ];
     let designators = ["R1", "r1", "R2", "", "  ", "\t", "U1", "GND", "\u{00A0}"];
     let values = ["10k", "4.7uF", "bogus_val", "", "  ", "LM358"];
+    let param_values = ["1k", "10k", "47k", "100k"];
     let label_texts = ["GND", "gnd", "agnd", "VCC", "vcc", "0", "IN", " gnd", "É"];
+    let orients = [
+        Orient::ROT_90,
+        Orient::ROT_180,
+        Orient::ROT_270,
+        Orient::FLIP_X,
+    ];
+    let follow = FollowPolicy::new(false, 2, false).unwrap();
 
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(40));
-    let strat = prop::collection::vec(gen_op_strategy(), 1..=28);
+    let strat = prop::collection::vec(gen_op_strategy(), 1..=30);
     runner
         .run(&strat, |ops| {
             let mut doc = Doc::new();
@@ -1372,6 +1719,29 @@ fn cinv8_random_edit_sequences_match_independent_oracle_and_rebuild_proptest() {
                             Arc::from(values[val_idx]),
                         );
                         doc.apply(cmd).ok()
+                    }
+                    GenOp::PlaceModelled {
+                        gx,
+                        gy,
+                        des_idx,
+                        param_idx,
+                    } => {
+                        let raw = param_values[param_idx];
+                        let def = modelled_resistor_def(&symbols, raw);
+                        doc.apply(Command::PlacePart {
+                            part: Part {
+                                symbol: def.symbol,
+                                at: pt(gx, gy),
+                                orient: Orient::IDENTITY,
+                                designator: Arc::from(designators[des_idx]),
+                                value: Arc::from(raw),
+                            },
+                            local_pins: def.local_pins.clone(),
+                            local_bounds: def.local_bounds,
+                            def: PlaceDef::Embed(Arc::clone(&def)),
+                            params: Params::default(),
+                        })
+                        .ok()
                     }
                     GenOp::AddWire { x0, y0, horiz, len } => {
                         let a = pt(x0, y0);
@@ -1416,6 +1786,46 @@ fn cinv8_random_edit_sequences_match_independent_oracle_and_rebuild_proptest() {
                             .ok()
                         }
                     }
+                    GenOp::SetParam { pick, param_idx } => {
+                        let modelled: Vec<PartId> = doc
+                            .parts()
+                            .filter(|&(pid, _)| {
+                                doc.part_def_id(pid)
+                                    .and_then(|d| doc.part_def(d))
+                                    .is_some_and(|d| !d.is_unmodelled())
+                            })
+                            .map(|(pid, _)| pid)
+                            .collect();
+                        if modelled.is_empty() {
+                            None
+                        } else {
+                            let pid = modelled[pick % modelled.len()];
+                            let val = param_idx.map(|pi| real_param(param_values[pi], Some("ohm")));
+                            doc.apply(Command::SetParam {
+                                part: pid,
+                                name: Arc::from("resistance"),
+                                value: val,
+                            })
+                            .ok()
+                        }
+                    }
+                    GenOp::UpdatePartDef { pick, param_idx } => {
+                        let def_ids: Vec<_> = doc
+                            .parts()
+                            .filter_map(|(pid, _)| {
+                                doc.part_def_id(pid).filter(|&d| {
+                                    doc.part_def(d).is_some_and(|def| !def.is_unmodelled())
+                                })
+                            })
+                            .collect();
+                        if def_ids.is_empty() {
+                            None
+                        } else {
+                            let from = def_ids[pick % def_ids.len()];
+                            let to = modelled_resistor_def(&symbols, param_values[param_idx]);
+                            doc.apply(Command::UpdatePartDef { from, to }).ok()
+                        }
+                    }
                     GenOp::RenameLabel { pick, txt_idx } => {
                         let lids: Vec<LabelId> = doc.labels().map(|(id, _)| id).collect();
                         if lids.is_empty() {
@@ -1430,43 +1840,83 @@ fn cinv8_random_edit_sequences_match_independent_oracle_and_rebuild_proptest() {
                             .ok()
                         }
                     }
-                    GenOp::DeletePart { pick, with_wires } => {
+                    GenOp::Move {
+                        p_pick,
+                        l_pick,
+                        dx,
+                        dy,
+                    } => {
+                        let pids: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+                        let lids: Vec<LabelId> = doc.labels().map(|(id, _)| id).collect();
+                        let mut items = Vec::new();
+                        if !pids.is_empty() {
+                            items.push(ItemId::Part(pids[p_pick % pids.len()]));
+                        }
+                        if !lids.is_empty() {
+                            items.push(ItemId::Label(lids[l_pick % lids.len()]));
+                        }
+                        if items.is_empty() || (dx == 0 && dy == 0) {
+                            None
+                        } else {
+                            doc.apply(Command::Move {
+                                items,
+                                delta: pt(dx, dy),
+                                follow,
+                            })
+                            .ok()
+                        }
+                    }
+                    GenOp::Reorient { pick, orient_idx } => {
                         let pids: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
                         if pids.is_empty() {
                             None
                         } else {
                             let pid = pids[pick % pids.len()];
-                            doc.apply(Command::Delete {
+                            let pivot = doc.part(pid).unwrap().at;
+                            doc.apply(Command::Reorient {
                                 items: vec![ItemId::Part(pid)],
-                                with_wires,
+                                pivot,
+                                by: orients[orient_idx],
+                                follow,
                             })
                             .ok()
                         }
                     }
-                    GenOp::DeleteWire { pick } => {
-                        let wids: Vec<_> = doc.wires().map(|(id, _)| id).collect();
-                        if wids.is_empty() {
-                            None
-                        } else {
-                            let wid = wids[pick % wids.len()];
-                            doc.apply(Command::Delete {
-                                items: vec![ItemId::Wire(wid)],
-                                with_wires: false,
-                            })
-                            .ok()
-                        }
-                    }
-                    GenOp::DeleteLabel { pick } => {
+                    GenOp::DeleteMulti {
+                        p1,
+                        p2,
+                        l1,
+                        l2,
+                        w1,
+                        with_wires,
+                    } => {
+                        let pids: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
                         let lids: Vec<LabelId> = doc.labels().map(|(id, _)| id).collect();
-                        if lids.is_empty() {
+                        let wids: Vec<_> = doc.wires().map(|(id, _)| id).collect();
+                        let mut items = Vec::new();
+                        if !pids.is_empty() {
+                            let a = pids[p1 % pids.len()];
+                            items.push(ItemId::Part(a));
+                            let b = pids[p2 % pids.len()];
+                            if b != a {
+                                items.push(ItemId::Part(b));
+                            }
+                        }
+                        if !lids.is_empty() {
+                            let a = lids[l1 % lids.len()];
+                            items.push(ItemId::Label(a));
+                            let b = lids[l2 % lids.len()];
+                            if b != a {
+                                items.push(ItemId::Label(b));
+                            }
+                        }
+                        if !wids.is_empty() {
+                            items.push(ItemId::Wire(wids[w1 % wids.len()]));
+                        }
+                        if items.is_empty() {
                             None
                         } else {
-                            let lid = lids[pick % lids.len()];
-                            doc.apply(Command::Delete {
-                                items: vec![ItemId::Label(lid)],
-                                with_wires: false,
-                            })
-                            .ok()
+                            doc.apply(Command::Delete { items, with_wires }).ok()
                         }
                     }
                     GenOp::Undo => doc.undo(),

@@ -286,6 +286,8 @@ impl OutlineCache {
         if need_reorder {
             self.ordered_parts
                 .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+            // Same-batch delete+add can reuse a `PartRow` that stayed live across step 1's retain
+            // check and was also pushed in step 2; collapse any reused slot duplicate after sort.
             self.ordered_parts.dedup();
         }
 

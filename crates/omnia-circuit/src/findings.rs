@@ -1003,6 +1003,8 @@ impl Circuit {
         }
 
         // 3. Reconcile dirty designator.duplicate groups.
+        // Clear all dirty groups from active findings BEFORE inserting any rebuilt group so
+        // `partition_point` never compares against stale/mutated members in another dirty group.
         self.tier0.dirty_dup_slots.sort_unstable();
         self.tier0.dirty_dup_slots.dedup();
         for di in 0..self.tier0.dirty_dup_slots.len() {
@@ -1014,6 +1016,9 @@ impl Circuit {
                     entity: slot,
                 });
             }
+        }
+        for di in 0..self.tier0.dirty_dup_slots.len() {
+            let slot = self.tier0.dirty_dup_slots[di];
             if self.tier0.dup_groups[slot as usize].members.is_empty() {
                 let key = self.tier0.dup_groups[slot as usize].key;
                 self.tier0.dup_map.remove(&key);
@@ -1050,6 +1055,8 @@ impl Circuit {
         }
 
         // 4. Reconcile dirty names.case groups.
+        // Clear all dirty groups BEFORE inserting any rebuilt group for the same `partition_point`
+        // invariant as step 3.
         self.tier0.dirty_case_slots.sort_unstable();
         self.tier0.dirty_case_slots.dedup();
         for di in 0..self.tier0.dirty_case_slots.len() {
@@ -1061,6 +1068,9 @@ impl Circuit {
                     entity: slot,
                 });
             }
+        }
+        for di in 0..self.tier0.dirty_case_slots.len() {
+            let slot = self.tier0.dirty_case_slots[di];
             if self.tier0.case_groups[slot as usize].members.is_empty() {
                 let key = self.tier0.case_groups[slot as usize].key;
                 self.tier0.case_map.remove(&key);
@@ -1343,8 +1353,9 @@ pub(crate) fn legacy_numeric_units(symbol_name: &str) -> Option<&'static [Option
     }
 }
 
-/// `value.unparsed` predicate (`§9.4`, `XD2`, `XD6`): legacy unmodelled `Component` with
-/// non-empty value text on a numeric-value symbol that fails the shared `PK4` parser.
+/// `value.unparsed` predicate (`§9.4`, `XD2`, `XD6`): legacy unmodelled `Component` on a
+/// numeric-value symbol whose value fails the shared `PK4` parser (matching `omnia-sim` `ERC003`,
+/// including empty/whitespace strings).
 pub(crate) fn is_value_unparsed(
     doc: &Doc,
     symbols: &SymbolLibrary,
@@ -1352,7 +1363,7 @@ pub(crate) fn is_value_unparsed(
     sym_class: SymbolClass,
     value: &str,
 ) -> bool {
-    if sym_class != SymbolClass::Component || value.trim().is_empty() {
+    if sym_class != SymbolClass::Component {
         return false;
     }
     let Some(part) = doc.part(part_id) else {

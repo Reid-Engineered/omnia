@@ -3397,7 +3397,9 @@ fn render_findings_view(
     let (start_pos, start_sub) = pos;
     let view_budget = args.view_budget;
     let rev = circuit.revision();
-    let filtered = collect_filtered_findings(circuit, doc, symbols, findings, tier, handle);
+    let pre_sorted = std::ptr::eq(findings, circuit.tier0_findings());
+    let filtered =
+        collect_filtered_findings(circuit, doc, symbols, findings, pre_sorted, tier, handle);
     let total = filtered.len();
 
     match args.format {
