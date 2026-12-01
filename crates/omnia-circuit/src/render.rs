@@ -717,7 +717,7 @@ pub(crate) fn render_since_standalone_inner(
     let view = render_since_view(
         circuit,
         journal,
-        &[],
+        circuit.tier0_findings(),
         (from_rev, event_pos, sub_pos),
         &mut args,
     )?;
@@ -894,6 +894,8 @@ fn render_single_view(
             sub_pos,
         } => Ok(render_findings_view(
             ctx.circuit,
+            ctx.doc,
+            ctx.symbols,
             ctx.findings,
             (*tier, *handle),
             (*finding_pos, *sub_pos),
@@ -3384,6 +3386,8 @@ fn render_since_delta(
 
 fn render_findings_view(
     circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
     findings: &[FindingItem],
     filter: (Option<u8>, Option<Entity>),
     pos: (usize, usize),
@@ -3393,7 +3397,9 @@ fn render_findings_view(
     let (start_pos, start_sub) = pos;
     let view_budget = args.view_budget;
     let rev = circuit.revision();
-    let filtered = collect_filtered_findings(circuit, findings, tier, handle);
+    let pre_sorted = std::ptr::eq(findings, circuit.tier0_findings());
+    let filtered =
+        collect_filtered_findings(circuit, doc, symbols, findings, pre_sorted, tier, handle);
     let total = filtered.len();
 
     match args.format {
