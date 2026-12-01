@@ -6,9 +6,9 @@
 //! request is refused with exactly the `CommandError` the commit would give. The one check made
 //! here is the symbol name of `place_part`, which only the library can resolve (`unknown_symbol`).
 //!
-//! The session's wiring preferences supply what the schema does not carry yet: the follow policy
-//! of `move` and `reorient` (WK10, with the modifier released until `invert_follow` arrives with
-//! A2.2) and `delete`'s `with_wires` (WK10 `delete_wires_with_part`, until A2.3 adds the field).
+//! The session's wiring preferences supply `WiringPrefs` (WK10): `move` and `reorient` build
+//! their `FollowPolicy` from `prefs.follow_policy(invert_follow)` (WK3), while `delete`'s
+//! `with_wires` still comes from `prefs.delete_wires_with_part` until A2.3 adds the field.
 
 use std::sync::Arc;
 
@@ -31,7 +31,6 @@ pub fn edit_command(
     symbols: &SymbolLibrary,
     prefs: &WiringPrefs,
 ) -> Result<Command, AgentError> {
-    let follow = prefs.follow_policy(false);
     Ok(match op {
         EditOp::PlacePart {
             symbol,
@@ -62,16 +61,25 @@ pub fn edit_command(
             at: at.0,
             text: Arc::from(text.as_str()),
         }),
-        EditOp::Move { items, delta } => Command::Move {
+        EditOp::Move {
+            items,
+            delta,
+            invert_follow,
+        } => Command::Move {
             items: ids(items),
             delta: delta.0,
-            follow,
+            follow: prefs.follow_policy(*invert_follow),
         },
-        EditOp::Reorient { items, pivot, by } => Command::Reorient {
+        EditOp::Reorient {
+            items,
+            pivot,
+            by,
+            invert_follow,
+        } => Command::Reorient {
             items: ids(items),
             pivot: pivot.0,
             by: by.0,
-            follow,
+            follow: prefs.follow_policy(*invert_follow),
         },
         EditOp::Delete { items } => Command::Delete {
             items: ids(items),
@@ -162,6 +170,7 @@ mod tests {
                 EditOp::Move {
                     items: vec![part, wire],
                     delta: p(2, 0),
+                    invert_follow: false,
                 },
                 Command::Move {
                     items: vec![part.0, wire.0],
@@ -174,6 +183,7 @@ mod tests {
                     items: vec![part],
                     pivot: p(0, 0),
                     by: OrientName(Orient::FLIP_X),
+                    invert_follow: false,
                 },
                 Command::Reorient {
                     items: vec![part.0],
@@ -229,6 +239,41 @@ mod tests {
                 orient: Orient::ROT_90,
                 designator: "R1".into(),
                 value: "10k".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn invert_follow_builds_inverted_follow_policy_for_move_and_reorient() {
+        let symbols = SymbolLibrary::builtin();
+        let prefs = WiringPrefs::default();
+        let part = ItemRef(ItemId::Part(PartId(1)));
+        let move_op = EditOp::Move {
+            items: vec![part],
+            delta: p(1, 0),
+            invert_follow: true,
+        };
+        assert_eq!(
+            edit_command(0, &move_op, &symbols, &prefs).unwrap(),
+            Command::Move {
+                items: vec![part.0],
+                delta: p(1, 0).0,
+                follow: prefs.follow_policy(true),
+            }
+        );
+        let reorient_op = EditOp::Reorient {
+            items: vec![part],
+            pivot: p(0, 0),
+            by: OrientName(Orient::ROT_90),
+            invert_follow: true,
+        };
+        assert_eq!(
+            edit_command(0, &reorient_op, &symbols, &prefs).unwrap(),
+            Command::Reorient {
+                items: vec![part.0],
+                pivot: p(0, 0).0,
+                by: Orient::ROT_90,
+                follow: prefs.follow_policy(true),
             }
         );
     }
