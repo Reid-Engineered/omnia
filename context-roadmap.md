@@ -711,16 +711,19 @@ in `findings` or `since` under either `Unlimited` or bounded budgets via UTF-8 `
 `TextTarget` (eliminating the `None` 256-byte drop branch at compile time) and added lossless
 `+part(k/m)` / `*_part`/`*_of` UTF-8 splitting & cursor pagination across all historical, removed,
 param, and non-live endpoint fields in `since`, documented `ViewError::to_bounded_error_json`'s
-zero-candidate envelope floor in §12 and the non-live splitting tags/fields in `CK15`, restored
-full `160..=1024` + `4096..=32768` `CINV13` checks, and hardened tests (`CINV2` recycled `NetRow`
-slot regression & all-9-view rebuild/shuffled property tests, unconditional `CINV13`, `<=64`-char
-ASCII cursor check across all views, §9.1 `path` tie-break test, long finding ID/handle and long
-multibyte `since` historical/param/endpoint `Unlimited` vs `Bytes(4096)` reconstruction tests via
-`Circuit::render`, and overflow/pagination reproducers across all views in both formats). Verified
-`cargo test -p omnia-circuit` (`37` unit + `8` bindings + `10` graph + `3` invariants + `23` views
-covering `CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`, `CTC-order-01`,
-`CTC-view-01`..`05`, `CTC-hub-01`, `CTC-handle-01`..`02`, `CTC-inj-01`, `CTC-since-06`, §9.1,
-long finding/`since` lossless splitting, and overflow pagination + `4` doctests), `cargo fmt --all
+zero-candidate envelope floor in §12 and the non-live splitting tags/fields + alias pagination
+in `CK15`, added `alias_pos` pagination & fragment slicing for net aliases across `net`
+(`lines/1` `A` cursors and JSON `part`/`of`) and `focus` (JSON `part`/`of`, including hub nets),
+restored full `160..=1024` + `4096..=32768` `CINV13` checks, and hardened tests (`CINV2` recycled
+`NetRow` slot regression & all-9-view rebuild/shuffled property tests, unconditional `CINV13`,
+`<=64`-char ASCII cursor check across all views, §9.1 `path` tie-break test, long finding
+ID/handle, 40-label/39-alias `net`/`focus` pagination, and long multibyte `since`
+historical/param/endpoint `Unlimited` vs `Bytes(4096)` reconstruction tests via `Circuit::render`,
+and overflow/pagination reproducers across all views in both formats). Verified `cargo test -p
+omnia-circuit` (`37` unit + `8` bindings + `10` graph + `3` invariants + `24` views covering
+`CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`, `CTC-order-01`, `CTC-view-01`..`05`,
+`CTC-hub-01`, `CTC-handle-01`..`02`, `CTC-inj-01`, `CTC-since-06`, §9.1, long
+finding/`since`/alias lossless splitting, and overflow pagination + `4` doctests), `cargo fmt --all
 --check`, `cargo deny check`, `cargo clippy` across all 11 non-GPUI crates (`omnia-circuit`, `omnia-doc`, `omnia-symbols`,
 `omnia-parts`, `omnia-agent`, `omnia-cli`, `omnia-sim`, `omnia-sim-risc`, `omnia-theme`,
 `omnia-plugin`, `xtask`) `--all-targets -- -D warnings`,

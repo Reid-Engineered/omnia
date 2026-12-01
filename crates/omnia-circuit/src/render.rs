@@ -171,6 +171,7 @@ enum PreparedView {
     },
     Net {
         net_row: NetRow,
+        alias_pos: usize,
         member_pos: usize,
         include_header: bool,
     },
@@ -238,10 +239,12 @@ impl PreparedView {
             },
             Self::Net {
                 net_row,
+                alias_pos,
                 member_pos,
                 include_header,
             } => CursorTarget::Net {
                 net_rank: net_cd18_rank(circuit, *net_row),
+                alias_pos: *alias_pos as u32,
                 member_pos: *member_pos as u32,
                 include_header: *include_header,
             },
@@ -324,6 +327,7 @@ fn prepare_view(ctx: &ViewContext<'_>, spec: &ViewSpec) -> Result<PreparedView, 
             let net_row = resolve_net_handle(circuit, name)?;
             Ok(PreparedView::Net {
                 net_row,
+                alias_pos: 0,
                 member_pos: 0,
                 include_header: true,
             })
@@ -420,6 +424,7 @@ fn prepared_from_cursor(
         }),
         CursorTarget::Net {
             net_rank,
+            alias_pos,
             member_pos,
             include_header,
         } => {
@@ -428,6 +433,7 @@ fn prepared_from_cursor(
             })?;
             Ok(PreparedView::Net {
                 net_row,
+                alias_pos: alias_pos as usize,
                 member_pos: member_pos as usize,
                 include_header,
             })
@@ -845,11 +851,13 @@ fn render_single_view(
         )),
         PreparedView::Net {
             net_row,
+            alias_pos,
             member_pos,
             include_header,
         } => Ok(render_net_view(
             ctx,
             *net_row,
+            *alias_pos,
             *member_pos,
             *include_header,
             &mut args,
@@ -2116,9 +2124,30 @@ use super::view::text::TextTruncation;
 // 2. `net` view
 // ---------------------------------------------------------------------------
 
+fn collect_net_aliases(
+    circuit: &Circuit,
+    doc: &Doc,
+    net_row: NetRow,
+    field_budget: usize,
+) -> (Vec<String>, Vec<Option<TextTruncation>>) {
+    let mut texts = Vec::new();
+    let mut truncs = Vec::new();
+    for c in circuit.net_candidate_names(net_row) {
+        let (s, t) = if let Some(target) = resolve_alias_text_target(circuit, doc, net_row, c) {
+            fit_document_string(c, target, field_budget)
+        } else {
+            (c.to_owned(), None)
+        };
+        texts.push(s);
+        truncs.push(t);
+    }
+    (texts, truncs)
+}
+
 fn render_net_view(
     ctx: &ViewContext<'_>,
     net_row: NetRow,
+    start_alias_pos: usize,
     start_member_pos: usize,
     include_header: bool,
     args: &mut RenderArgs<'_>,
@@ -2164,8 +2193,12 @@ fn render_net_view(
                     n_line.push_str(" hub");
                 }
                 acc.push(n_line);
+            }
 
-                for cand in circuit.net_candidate_names(net_row) {
+            let mut cur_alias = start_alias_pos.min(alias_count);
+            let mut stop_at_alias = false;
+            if cur_alias < alias_count {
+                for cand in circuit.net_candidate_names(net_row).skip(cur_alias) {
                     let (c_text, c_trunc) = if let Some(target) =
                         resolve_alias_text_target(circuit, doc, net_row, cand)
                     {
@@ -2175,8 +2208,14 @@ fn render_net_view(
                     };
                     let mut a_line = String::from("A ");
                     write_ck9_possibly_truncated(&mut a_line, &c_text, c_trunc.as_ref());
-                    if acc.fits_with_reserve(&a_line, ELISION_LINE_RESERVE, view_budget) {
+                    if acc.fits_with_reserve(&a_line, ELISION_LINE_RESERVE, view_budget)
+                        || (acc.lines.len() == 2 && cur_alias == start_alias_pos)
+                    {
                         acc.push(a_line);
+                        cur_alias += 1;
+                    } else {
+                        stop_at_alias = true;
+                        break;
                     }
                 }
             }
@@ -2185,30 +2224,38 @@ fn render_net_view(
             let mut shown_members = 0usize;
             let mut line_buf = String::with_capacity(128);
 
-            while cur < total_pins {
-                line_buf.clear();
-                line_buf.push('M');
-                let line_start = cur;
-                while cur < total_pins && (cur - line_start) < INLINE_MEMBER_LIMIT {
-                    let before_len = line_buf.len();
-                    line_buf.push(' ');
-                    format_member_pin_token(circuit, pin_rows[cur], field_budget, &mut line_buf);
-                    if cur > line_start
-                        && !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+            if !stop_at_alias {
+                while cur < total_pins {
+                    line_buf.clear();
+                    line_buf.push('M');
+                    let line_start = cur;
+                    while cur < total_pins && (cur - line_start) < INLINE_MEMBER_LIMIT {
+                        let before_len = line_buf.len();
+                        line_buf.push(' ');
+                        format_member_pin_token(
+                            circuit,
+                            pin_rows[cur],
+                            field_budget,
+                            &mut line_buf,
+                        );
+                        if cur > line_start
+                            && !acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                        {
+                            line_buf.truncate(before_len);
+                            break;
+                        }
+                        cur += 1;
+                    }
+                    let must_emit = shown_members == 0 && cur > line_start && acc.lines.len() == 2;
+                    if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget)
+                        || must_emit
                     {
-                        line_buf.truncate(before_len);
+                        shown_members += cur - line_start;
+                        acc.push(line_buf.clone());
+                    } else {
+                        cur = line_start;
                         break;
                     }
-                    cur += 1;
-                }
-                let must_emit = shown_members == 0 && cur > line_start;
-                if acc.fits_with_reserve(&line_buf, ELISION_LINE_RESERVE, view_budget) || must_emit
-                {
-                    shown_members += cur - line_start;
-                    acc.push(line_buf.clone());
-                } else {
-                    cur = line_start;
-                    break;
                 }
             }
 
@@ -2220,20 +2267,29 @@ fn render_net_view(
             acc.json_bytes = (acc.json_bytes as isize + diff) as usize;
             acc.lines[header_idx] = updated_header;
 
-            let elided = if cur < total_pins {
-                let remaining = total_pins - cur;
+            let rem_aliases = alias_count.saturating_sub(cur_alias);
+            let rem_members = total_pins.saturating_sub(cur);
+            let remaining = rem_aliases + rem_members;
+            let elided = if remaining > 0 {
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Net {
                         net_rank: net_cd18_rank(circuit, net_row),
+                        alias_pos: cur_alias as u32,
                         member_pos: cur as u32,
                         include_header: false,
                     },
                 )
                 .encode();
-                acc.push(format!(
-                    ". {remaining} more members; next net cursor={cursor}"
-                ));
+                if rem_aliases > 0 {
+                    acc.push(format!(
+                        ". {remaining} more items ({rem_aliases} aliases, {rem_members} members); next net cursor={cursor}"
+                    ));
+                } else {
+                    acc.push(format!(
+                        ". {rem_members} more members; next net cursor={cursor}"
+                    ));
+                }
                 Some(ElidedInfo {
                     count: remaining,
                     next: cursor,
@@ -2256,40 +2312,38 @@ fn render_net_view(
             }
         }
         Format::Json => {
-            let mut text_handles = Vec::new();
+            let mut base_handles = Vec::new();
             let (key_str, key_trunc) = format_net_key_bounded(circuit, net_row, field_budget);
             if let Some(t) = key_trunc {
-                text_handles.push(TextTruncationJson::from_trunc("key", &t));
+                base_handles.push(TextTruncationJson::from_trunc("key", &t));
             }
             let (name_str, name_trunc) = fit_net_display_for_json(circuit, net_row, field_budget);
             if let Some(t) = name_trunc {
-                text_handles.push(TextTruncationJson::from_trunc("name", &t));
+                base_handles.push(TextTruncationJson::from_trunc("name", &t));
             }
-            let aliases: Vec<String> = if include_header {
-                circuit
-                    .net_candidate_names(net_row)
-                    .map(|c| {
-                        let (s, t) = if let Some(target) =
-                            resolve_alias_text_target(circuit, doc, net_row, c)
-                        {
-                            fit_document_string(c, target, field_budget)
-                        } else {
-                            (c.to_owned(), None)
-                        };
-                        if let Some(tr) = t {
-                            text_handles.push(TextTruncationJson::from_trunc("alias", &tr));
-                        }
-                        s
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
+            let (all_aliases, alias_truncs) =
+                collect_net_aliases(circuit, doc, net_row, field_budget);
             let all_members: Vec<NetMemberJson> = pin_rows
                 .iter()
                 .map(|&pr| build_member_json(circuit, pr, field_budget))
                 .collect();
+
+            let a_len = all_aliases.len();
+            let m_len = all_members.len();
+            let total_items = a_len + m_len;
+            let start_pos = start_alias_pos.min(a_len) + start_member_pos.min(m_len);
+
+            let slice_handles = |s: usize, e: usize| -> Vec<TextTruncationJson> {
+                let mut h = if s == 0 {
+                    base_handles.clone()
+                } else {
+                    Vec::new()
+                };
+                for tr in alias_truncs[s.min(a_len)..e.min(a_len)].iter().flatten() {
+                    h.push(TextTruncationJson::from_trunc("alias", tr));
+                }
+                h
+            };
 
             let base_cap = if view_budget == usize::MAX {
                 usize::MAX
@@ -2297,51 +2351,52 @@ fn render_net_view(
                 view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE)
             };
 
-            let (slice_end, part_num, of_num) = if total_pins == 0 {
+            let (slice_end, part_num, of_num) = if total_items == 0 {
                 (0, None, None)
             } else if view_budget == usize::MAX {
-                (total_pins, None, None)
+                (total_items, None, None)
             } else {
+                let item_indices: Vec<usize> = (0..total_items).collect();
                 let mut probe_base = NetRowJson {
                     kind: Cow::Borrowed("net"),
                     key: key_str.clone(),
                     part: Some(1),
-                    of: Some(total_pins as u32),
+                    of: Some(total_items as u32),
                     name: name_str.clone(),
                     net_kind: Cow::Borrowed(kind_str),
                     pins: total_pins,
                     hub: is_hub,
                     ground_reference: is_ground_ref,
-                    aliases: aliases.clone(),
+                    aliases: Vec::new(),
                     members: Vec::new(),
-                    text_handles: text_handles.clone(),
+                    text_handles: Vec::new(),
                 };
                 let frags = partition_slice_fragments(
-                    &all_members,
+                    &item_indices,
                     base_cap,
                     base_cap,
                     args.row_scratch,
-                    |items, total, is_first| {
+                    |slice, total, _| {
+                        let s = slice.first().copied().unwrap_or(0);
+                        let e = slice.last().map_or(s, |&x| x + 1);
                         probe_base.of = Some(total as u32);
-                        if !is_first {
-                            probe_base.aliases.clear();
-                        } else {
-                            probe_base.aliases = aliases.clone();
-                        }
-                        probe_base.members = items;
+                        probe_base.aliases = all_aliases[s.min(a_len)..e.min(a_len)].to_vec();
+                        probe_base.members =
+                            all_members[s.saturating_sub(a_len)..e.saturating_sub(a_len)].to_vec();
+                        probe_base.text_handles = slice_handles(s, e);
                         probe_base.clone()
                     },
                 );
-                if frags.len() <= 1 && start_member_pos == 0 {
-                    (total_pins, None, None)
+                if frags.len() <= 1 && start_pos == 0 {
+                    (total_items, None, None)
                 } else {
                     let frag_idx = frags
                         .iter()
-                        .position(|&(s, _)| s == start_member_pos)
+                        .position(|&(s, _)| s == start_pos)
                         .unwrap_or_else(|| {
                             frags
                                 .iter()
-                                .position(|&(s, e)| start_member_pos >= s && start_member_pos < e)
+                                .position(|&(s, e)| start_pos >= s && start_pos < e)
                                 .unwrap_or(0)
                         });
                     let (_, end) = frags[frag_idx];
@@ -2349,12 +2404,18 @@ fn render_net_view(
                 }
             };
 
-            let members_slice = if start_member_pos < total_pins {
-                all_members[start_member_pos..slice_end].to_vec()
+            let aliases_slice = if start_pos < a_len {
+                all_aliases[start_pos..slice_end.min(a_len)].to_vec()
+            } else {
+                Vec::new()
+            };
+            let members_slice = if slice_end > a_len {
+                all_members[start_pos.saturating_sub(a_len)..slice_end - a_len].to_vec()
             } else {
                 Vec::new()
             };
             let shown_members = members_slice.len();
+            let text_handles = slice_handles(start_pos, slice_end);
 
             let row = NetRowJson {
                 kind: Cow::Borrowed("net"),
@@ -2366,18 +2427,19 @@ fn render_net_view(
                 pins: total_pins,
                 hub: is_hub,
                 ground_reference: is_ground_ref,
-                aliases,
+                aliases: aliases_slice,
                 members: members_slice,
                 text_handles,
             };
 
-            let elided = if slice_end < total_pins {
-                let remaining = total_pins - slice_end;
+            let elided = if slice_end < total_items {
+                let remaining = total_items - slice_end;
                 let cursor = CursorPayload::new(
                     circuit,
                     CursorTarget::Net {
                         net_rank: net_cd18_rank(circuit, net_row),
-                        member_pos: slice_end as u32,
+                        alias_pos: slice_end.min(a_len) as u32,
+                        member_pos: slice_end.saturating_sub(a_len) as u32,
                         include_header: false,
                     },
                 )
@@ -2648,36 +2710,17 @@ fn render_focus_view(
                         let is_hub = circuit.net_is_hub(nr);
                         let is_ground_ref = circuit.net_is_ground_reference(nr);
                         let kind_str = net_kind_str(circuit.net_kind(nr));
-                        let mut text_handles = Vec::new();
+                        let mut base_handles = Vec::new();
                         let (key_str, kt) = format_net_key_bounded(circuit, nr, field_budget);
                         if let Some(t) = kt {
-                            text_handles.push(TextTruncationJson::from_trunc("key", &t));
+                            base_handles.push(TextTruncationJson::from_trunc("key", &t));
                         }
                         let (name_str, nt) = fit_net_display_for_json(circuit, nr, field_budget);
                         if let Some(t) = nt {
-                            text_handles.push(TextTruncationJson::from_trunc("name", &t));
+                            base_handles.push(TextTruncationJson::from_trunc("name", &t));
                         }
-                        let aliases: Vec<String> = if cur_sub == 0 {
-                            circuit
-                                .net_candidate_names(nr)
-                                .map(|c| {
-                                    let (s, t) = if let Some(target) =
-                                        resolve_alias_text_target(circuit, doc, nr, c)
-                                    {
-                                        fit_document_string(c, target, field_budget)
-                                    } else {
-                                        (c.to_owned(), None)
-                                    };
-                                    if let Some(tr) = t {
-                                        text_handles
-                                            .push(TextTruncationJson::from_trunc("alias", &tr));
-                                    }
-                                    s
-                                })
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
+                        let (all_aliases, alias_truncs) =
+                            collect_net_aliases(circuit, doc, nr, field_budget);
                         let (all_members, members_truncated) = if is_hub {
                             (Vec::new(), pin_count > 0)
                         } else {
@@ -2689,7 +2732,20 @@ fn render_focus_view(
                             (list, pin_count > INLINE_MEMBER_LIMIT)
                         };
                         let summary = format!("{name_str} ({pin_count} pins)");
+                        let a_len = all_aliases.len();
                         let total_m = all_members.len();
+                        let total_items = a_len + total_m;
+                        let slice_handles = |s: usize, e: usize| -> Vec<TextTruncationJson> {
+                            let mut h = if s == 0 {
+                                base_handles.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            for tr in alias_truncs[s.min(a_len)..e.min(a_len)].iter().flatten() {
+                                h.push(TextTruncationJson::from_trunc("alias", tr));
+                            }
+                            h
+                        };
                         let unsplit = FocusRowJson::Net {
                             kind: Cow::Borrowed("net"),
                             key: key_str.clone(),
@@ -2701,10 +2757,10 @@ fn render_focus_view(
                             hub: is_hub,
                             ground_reference: is_ground_ref,
                             summary: summary.clone(),
-                            aliases: aliases.clone(),
+                            aliases: all_aliases.clone(),
                             members: all_members.clone(),
                             members_truncated,
-                            text_handles: text_handles.clone(),
+                            text_handles: slice_handles(0, total_items),
                         };
                         let full_sz = measure_json_row(&unsplit, args.row_scratch);
                         let sep = usize::from(!rows.is_empty());
@@ -2726,7 +2782,7 @@ fn render_focus_view(
                             next_cursor = Some((cur, 0));
                             break;
                         }
-                        if total_m == 0 {
+                        if total_items == 0 {
                             if rows.is_empty() {
                                 used += full_sz;
                                 rows.push(ViewRowJson::Focus(unsplit));
@@ -2738,34 +2794,35 @@ fn render_focus_view(
                             break;
                         }
 
-                        let first_cap =
-                            view_budget.saturating_sub(used + sep + JSON_ELISION_RESERVE);
                         let sub_cap =
                             view_budget.saturating_sub(VIEW_WRAPPER_RESERVE + JSON_ELISION_RESERVE);
+                        let item_indices: Vec<usize> = (0..total_items).collect();
                         let frags = partition_slice_fragments(
-                            &all_members,
+                            &item_indices,
                             sub_cap,
                             sub_cap,
                             args.row_scratch,
-                            |items, tot, is_first| FocusRowJson::Net {
-                                kind: Cow::Borrowed("net"),
-                                key: key_str.clone(),
-                                part: Some(1),
-                                of: Some(tot as u32),
-                                name: name_str.clone(),
-                                net_kind: Cow::Borrowed(kind_str),
-                                pins: pin_count,
-                                hub: is_hub,
-                                ground_reference: is_ground_ref,
-                                summary: summary.clone(),
-                                aliases: if is_first {
-                                    aliases.clone()
-                                } else {
-                                    Vec::new()
-                                },
-                                members: items,
-                                members_truncated,
-                                text_handles: text_handles.clone(),
+                            |slice, tot, _| {
+                                let s = slice.first().copied().unwrap_or(0);
+                                let e = slice.last().map_or(s, |&x| x + 1);
+                                FocusRowJson::Net {
+                                    kind: Cow::Borrowed("net"),
+                                    key: key_str.clone(),
+                                    part: Some(1),
+                                    of: Some(tot as u32),
+                                    name: name_str.clone(),
+                                    net_kind: Cow::Borrowed(kind_str),
+                                    pins: pin_count,
+                                    hub: is_hub,
+                                    ground_reference: is_ground_ref,
+                                    summary: summary.clone(),
+                                    aliases: all_aliases[s.min(a_len)..e.min(a_len)].to_vec(),
+                                    members: all_members
+                                        [s.saturating_sub(a_len)..e.saturating_sub(a_len)]
+                                        .to_vec(),
+                                    members_truncated,
+                                    text_handles: slice_handles(s, e),
+                                }
                             },
                         );
                         let frag_idx = frags
@@ -2778,6 +2835,16 @@ fn render_focus_view(
                                     .unwrap_or(0)
                             });
                         let (_, frag_end) = frags[frag_idx];
+                        let frag_aliases = if cur_sub < a_len {
+                            all_aliases[cur_sub..frag_end.min(a_len)].to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                        let frag_members = if frag_end > a_len {
+                            all_members[cur_sub.saturating_sub(a_len)..frag_end - a_len].to_vec()
+                        } else {
+                            Vec::new()
+                        };
                         let frag_row = FocusRowJson::Net {
                             kind: Cow::Borrowed("net"),
                             key: key_str,
@@ -2789,19 +2856,18 @@ fn render_focus_view(
                             hub: is_hub,
                             ground_reference: is_ground_ref,
                             summary,
-                            aliases: if cur_sub == 0 { aliases } else { Vec::new() },
-                            members: all_members[cur_sub..frag_end].to_vec(),
+                            aliases: frag_aliases,
+                            members: frag_members,
                             members_truncated,
-                            text_handles,
+                            text_handles: slice_handles(cur_sub, frag_end),
                         };
                         let frag_sz = measure_json_row(&frag_row, args.row_scratch);
-                        let _ = first_cap;
                         if rows.is_empty()
                             || used + sep + frag_sz + JSON_ELISION_RESERVE <= view_budget
                         {
                             used += sep + frag_sz;
                             rows.push(ViewRowJson::Focus(frag_row));
-                            if frag_end < total_m {
+                            if frag_end < total_items {
                                 next_cursor = Some((cur, frag_end));
                                 break;
                             }
