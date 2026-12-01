@@ -136,7 +136,19 @@ struct PendingError {
 
 enum PendingCloseFlow {
     CloseTabAfterSave(Entity<Document>),
-    QuitAfterSaveAll(VecDeque<Entity<Document>>),
+    QuitAfterSaveAll {
+        current_doc: Option<Entity<Document>>,
+        queue: VecDeque<Entity<Document>>,
+    },
+}
+
+impl PendingCloseFlow {
+    fn targets(&self, doc_handle: &Entity<Document>) -> bool {
+        match self {
+            Self::CloseTabAfterSave(target) => target == doc_handle,
+            Self::QuitAfterSaveAll { current_doc, .. } => current_doc.as_ref() == Some(doc_handle),
+        }
+    }
 }
 
 struct SaveOutcome {
@@ -158,7 +170,7 @@ struct Sheet {
     active: Option<usize>,
     next_untitled: u32,
     pending_paths: Vec<PathBuf>,
-    last_error: Option<PendingError>,
+    pending_errors: VecDeque<PendingError>,
     pending_close_dirty: Option<Entity<Document>>,
     pending_close_flow: Option<PendingCloseFlow>,
     pending_quit: bool,
@@ -289,7 +301,7 @@ impl Workspace {
             active,
             next_untitled,
             pending_paths,
-            last_error: None,
+            pending_errors: VecDeque::new(),
             pending_close_dirty: None,
             pending_close_flow: None,
             pending_quit: false,
@@ -752,10 +764,10 @@ impl Workspace {
                     ws.save_as_chosen(doc_handle, target, window, cx);
                 }
                 Ok(None) => {
-                    ws.cancel_pending_close_flow();
+                    ws.cancel_pending_close_flow_for(&doc_handle);
                 }
                 Err(err) => {
-                    ws.cancel_pending_close_flow();
+                    ws.cancel_pending_close_flow_for(&doc_handle);
                     ws.surface_file_error(
                         FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
                         None,
@@ -798,11 +810,11 @@ impl Workspace {
         if !sheet.documents.iter().any(|d| d == &doc_handle)
             || doc_handle.read(cx).state() != DocState::Ready
         {
-            self.cancel_pending_close_flow();
+            self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
         if self.is_path_open_elsewhere(&doc_handle, &target, cx) {
-            self.cancel_pending_close_flow();
+            self.cancel_pending_close_flow_for(&doc_handle);
             self.surface_file_error(
                 FileErrorReport::for_save(&target, FileError::AlreadyOpen(target.clone())),
                 Some(doc_handle),
@@ -827,7 +839,7 @@ impl Workspace {
         if !sheet.documents.iter().any(|d| d == &doc_handle)
             || doc_handle.read(cx).state() != DocState::Ready
         {
-            self.cancel_pending_close_flow();
+            self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
         let serialized = {
@@ -838,7 +850,7 @@ impl Workspace {
         let (bytes, cursor) = match serialized {
             Ok(pair) => pair,
             Err(err) => {
-                self.cancel_pending_close_flow();
+                self.cancel_pending_close_flow_for(&doc_handle);
                 doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
                 self.surface_file_error(
                     FileErrorReport::for_save(&target, err),
@@ -893,7 +905,7 @@ impl Workspace {
         match result {
             Ok(()) => {
                 if !is_open {
-                    self.cancel_pending_close_flow();
+                    self.cancel_pending_close_flow_for(doc_handle);
                     return;
                 }
                 doc_handle.update(cx, |doc, cx| {
@@ -910,22 +922,32 @@ impl Workspace {
                         bar.show_message(format!("Saved {file_name}"), cx);
                     });
                 }
+                let targets_this_doc = self
+                    .sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.pending_close_flow.as_ref())
+                    .is_some_and(|flow| flow.targets(doc_handle));
+                if !targets_this_doc {
+                    return;
+                }
                 let flow = self
                     .sheet
                     .as_mut()
                     .and_then(|sheet| sheet.pending_close_flow.take());
                 match flow {
-                    Some(PendingCloseFlow::CloseTabAfterSave(target_doc))
-                        if &target_doc == doc_handle && !doc_handle.read(cx).is_modified(cx) =>
+                    Some(PendingCloseFlow::CloseTabAfterSave(_))
+                        if !doc_handle.read(cx).is_modified(cx) =>
                     {
                         self.force_close_document(doc_handle, window, cx);
                     }
-                    Some(PendingCloseFlow::QuitAfterSaveAll(queue))
+                    Some(PendingCloseFlow::QuitAfterSaveAll { queue, .. })
                         if !doc_handle.read(cx).is_modified(cx) =>
                     {
                         if let Some(sheet) = &mut self.sheet {
-                            sheet.pending_close_flow =
-                                Some(PendingCloseFlow::QuitAfterSaveAll(queue));
+                            sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                                current_doc: None,
+                                queue,
+                            });
                         }
                         self.advance_save_all(window, cx);
                     }
@@ -933,7 +955,7 @@ impl Workspace {
                 }
             }
             Err(err) => {
-                self.cancel_pending_close_flow();
+                self.cancel_pending_close_flow_for(doc_handle);
                 if is_open {
                     doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
                 }
@@ -1064,7 +1086,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(sheet) = &mut self.sheet {
-            sheet.last_error = Some(PendingError {
+            sheet.pending_errors.push_back(PendingError {
                 report: report.clone(),
                 retry_doc,
             });
@@ -1076,13 +1098,13 @@ impl Workspace {
     pub fn last_file_error(&self) -> Option<&FileErrorReport> {
         self.sheet
             .as_ref()
-            .and_then(|sheet| sheet.last_error.as_ref().map(|e| &e.report))
+            .and_then(|sheet| sheet.pending_errors.front().map(|e| &e.report))
     }
 
     /// Clears the surfaced file error.
     pub fn dismiss_file_error(&mut self) {
         if let Some(sheet) = &mut self.sheet {
-            sheet.last_error = None;
+            let _ = sheet.pending_errors.pop_front();
         }
     }
 
@@ -1097,7 +1119,7 @@ impl Workspace {
         let Some(pending) = self
             .sheet
             .as_mut()
-            .and_then(|sheet| sheet.last_error.take())
+            .and_then(|sheet| sheet.pending_errors.pop_front())
         else {
             return;
         };
@@ -1225,21 +1247,35 @@ impl Workspace {
             return;
         };
         match choice {
-            UnsavedChoice::Cancel => {}
-            UnsavedChoice::DontSave => self.force_close_document(&doc_handle, window, cx),
+            UnsavedChoice::Cancel => self.cancel_pending_close_flow_for(&doc_handle),
+            UnsavedChoice::DontSave => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                self.force_close_document(&doc_handle, window, cx);
+            }
             UnsavedChoice::Save => {
-                let ready = self.sheet.as_ref().is_some_and(|sheet| {
-                    sheet.documents.iter().any(|d| d == &doc_handle)
-                        && doc_handle.read(cx).state() == DocState::Ready
+                let state = self.sheet.as_ref().and_then(|sheet| {
+                    sheet
+                        .documents
+                        .iter()
+                        .any(|d| d == &doc_handle)
+                        .then(|| doc_handle.read(cx).state())
                 });
-                if !ready {
-                    return;
+                match state {
+                    Some(DocState::Ready) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle.clone()));
+                        }
+                        self.save_document_for_close(doc_handle, window, cx);
+                    }
+                    Some(DocState::Saving) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle));
+                        }
+                    }
+                    _ => {}
                 }
-                if let Some(sheet) = &mut self.sheet {
-                    sheet.pending_close_flow =
-                        Some(PendingCloseFlow::CloseTabAfterSave(doc_handle.clone()));
-                }
-                self.save_document_for_close(doc_handle, window, cx);
             }
         }
     }
@@ -1280,7 +1316,10 @@ impl Workspace {
                     }
                 }
                 if let Some(sheet) = &mut self.sheet {
-                    sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll(queue));
+                    sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                        current_doc: None,
+                        queue,
+                    });
                 }
                 self.advance_save_all(window, cx);
             }
@@ -1289,6 +1328,17 @@ impl Workspace {
 
     fn cancel_pending_close_flow(&mut self) {
         if let Some(sheet) = &mut self.sheet {
+            sheet.pending_close_flow = None;
+        }
+    }
+
+    fn cancel_pending_close_flow_for(&mut self, doc_handle: &Entity<Document>) {
+        if let Some(sheet) = &mut self.sheet
+            && sheet
+                .pending_close_flow
+                .as_ref()
+                .is_some_and(|flow| flow.targets(doc_handle))
+        {
             sheet.pending_close_flow = None;
         }
     }
@@ -1320,7 +1370,10 @@ impl Workspace {
                 .as_mut()
                 .and_then(|sheet| sheet.pending_close_flow.as_mut())
             {
-                Some(PendingCloseFlow::QuitAfterSaveAll(queue)) => queue.pop_front(),
+                Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, queue }) => {
+                    *current_doc = None;
+                    queue.pop_front()
+                }
                 _ => return,
             };
             let Some(doc_handle) = next else {
@@ -1330,14 +1383,32 @@ impl Workspace {
                 }
                 return;
             };
-            let still_dirty = self.sheet.as_ref().is_some_and(|sheet| {
-                sheet.documents.iter().any(|d| d == &doc_handle)
-                    && doc_handle.read(cx).state() == DocState::Ready
-                    && doc_handle.read(cx).is_modified(cx)
+            let doc_state = self.sheet.as_ref().and_then(|sheet| {
+                (sheet.documents.iter().any(|d| d == &doc_handle)
+                    && doc_handle.read(cx).is_modified(cx))
+                .then(|| doc_handle.read(cx).state())
             });
-            if still_dirty {
-                self.save_document_for_close(doc_handle, window, cx);
-                return;
+            match doc_state {
+                Some(DocState::Ready) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle.clone());
+                    }
+                    self.save_document_for_close(doc_handle, window, cx);
+                    return;
+                }
+                Some(DocState::Saving) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle);
+                    }
+                    return;
+                }
+                _ => {}
             }
         }
     }
@@ -3553,6 +3624,9 @@ mod tests {
                 let name = bad.file_name().unwrap().to_string_lossy().into_owned();
                 assert!(err.file_name.contains(&name), "file_name={}", err.file_name);
                 check_error(err);
+            });
+            cx.update(|_, cx| {
+                ws.update(cx, |ws, _| ws.dismiss_file_error());
             });
         }
 
