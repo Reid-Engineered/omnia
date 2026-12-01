@@ -54,6 +54,10 @@ fn axis_name() -> impl Strategy<Value = AxisName> {
     select(vec![AxisName::Horizontal, AxisName::Vertical])
 }
 
+fn theme_name() -> impl Strategy<Value = ThemeName> {
+    select(vec![ThemeName::Graphite, ThemeName::Gray])
+}
+
 fn bounds() -> impl Strategy<Value = Bounds> {
     (k1(), k1(), k1(), k1()).prop_map(|(x0, y0, x1, y1)| {
         let min = Pt {
@@ -315,6 +319,15 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
                     doc_id,
                     at,
                     tolerance,
+                })
+            })
+            .boxed(),
+        OpName::RenderSvg => (doc_id(), option::of(bounds()), theme_name())
+            .prop_map(|(doc_id, area, theme)| {
+                Operation::RenderSvg(RenderSvgArgs {
+                    doc_id,
+                    area,
+                    theme,
                 })
             })
             .boxed(),
@@ -746,6 +759,9 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
                 .prop_map(|hit| Output::Hit(HitResult { hit }))
                 .boxed()
         }
+        OpName::RenderSvg => text()
+            .prop_map(|svg| Output::RenderSvg(RenderSvgResult { svg }))
+            .boxed(),
         OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
     }
 }

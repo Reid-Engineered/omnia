@@ -1059,6 +1059,7 @@
         "route",
         "snap",
         "hit",
+        "render_svg",
         "job_status",
         "job_cancel"
       ],

@@ -88,6 +88,7 @@ names! {
         Route => "route",
         Snap => "snap",
         Hit => "hit",
+        RenderSvg => "render_svg",
         JobStatus => "job_status",
         JobCancel => "job_cancel",
     }
@@ -186,7 +187,8 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Save
         | OpName::Route
         | OpName::Snap
-        | OpName::Hit => true,
+        | OpName::Hit
+        | OpName::RenderSvg => true,
         OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
             false
         }
@@ -327,6 +329,13 @@ pub const fn spec(op: OpName) -> OpSpec {
             &[0],
             READ,
             "Find the nearest item within an inclusive Euclidean tolerance of a sheet point.",
+        ),
+        OpName::RenderSvg => row(
+            op,
+            "omnia_render_svg",
+            &[0],
+            READ,
+            "Render a document or area to a deterministic themed SVG.",
         ),
         // A3.1 makes these available.
         OpName::JobStatus => later(row(

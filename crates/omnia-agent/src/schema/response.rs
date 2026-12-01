@@ -514,6 +514,13 @@ pub struct HitResult {
     pub hit: Option<HitTarget>,
 }
 
+/// The result of `render_svg` (A2.4, INV6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderSvgResult {
+    pub svg: String,
+}
+
 /// The result of a successful request. Which variant answers which operation is fixed by
 /// [`Output::decode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -533,6 +540,7 @@ pub enum Output {
     Route(RouteResult),
     Snap(SnapResult),
     Hit(HitResult),
+    RenderSvg(RenderSvgResult),
     Job(JobState),
 }
 
@@ -559,6 +567,7 @@ impl Output {
             OpName::Route => Self::Route(result_of(value)?),
             OpName::Snap => Self::Snap(result_of(value)?),
             OpName::Hit => Self::Hit(result_of(value)?),
+            OpName::RenderSvg => Self::RenderSvg(result_of(value)?),
             OpName::JobStatus | OpName::JobCancel => Self::Job(result_of(value)?),
         })
     }
@@ -579,7 +588,8 @@ impl Output {
             | Self::Saved(_)
             | Self::Route(_)
             | Self::Snap(_)
-            | Self::Hit(_) => true,
+            | Self::Hit(_)
+            | Self::RenderSvg(_) => true,
             Self::Capabilities(_) | Self::RequestStatus(_) | Self::Job(_) => false,
         }
     }
@@ -603,6 +613,7 @@ impl Output {
                 | (Self::Route(_), OpName::Route)
                 | (Self::Snap(_), OpName::Snap)
                 | (Self::Hit(_), OpName::Hit)
+                | (Self::RenderSvg(_), OpName::RenderSvg)
                 | (Self::Job(_), OpName::JobStatus | OpName::JobCancel)
         )
     }
@@ -626,6 +637,7 @@ impl Serialize for Output {
             Self::Route(v) => v.serialize(s),
             Self::Snap(v) => v.serialize(s),
             Self::Hit(v) => v.serialize(s),
+            Self::RenderSvg(v) => v.serialize(s),
             Self::Job(v) => v.serialize(s),
         }
     }
