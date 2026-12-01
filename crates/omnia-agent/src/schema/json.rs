@@ -374,7 +374,11 @@ fn edit_op(g: &mut Gen) -> Value {
                     ],
                     &["items", "pivot", "by"],
                 ),
-                EditOpName::Delete => (op.as_str(), vec![("items", items.clone())], &["items"]),
+                EditOpName::Delete => (
+                    op.as_str(),
+                    vec![("items", items.clone()), ("with_wires", boolean())],
+                    &["items"],
+                ),
                 EditOpName::SetText => (
                     op.as_str(),
                     vec![
