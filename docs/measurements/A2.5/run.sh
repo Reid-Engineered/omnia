@@ -9,6 +9,7 @@
 #   - planned order written before timing; binaries and HEAD hashed before and verified after
 #   - mandatory post-timing 10x property checks with Milestone A2 coverage
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/../../.."
 
 for arg in "$@"; do
@@ -35,10 +36,15 @@ phase=Preflight
 fail() { printf '%s refused: %s\n' "$phase" "$*" >&2; exit 1; }
 
 # All refusal checks precede creation of any evidence directory.
+command -v uname >/dev/null || fail 'missing tool: uname'
 [[ $(uname -s) == Linux ]] || fail 'requires Linux on Orion'
-for tool in date cat ps lscpu free rustc cargo sha256sum git find sort xargs timeout python3 tar mktemp mkdir; do
+for tool in date cat grep ps lscpu free rustc cargo sha256sum git xargs timeout python3 tar mktemp mkdir; do
     command -v "$tool" >/dev/null || fail "missing tool: $tool"
 done
+
+grep -q 'i5-7300U' /proc/cpuinfo &&
+    [[ $(cat /sys/class/dmi/id/product_name 2>/dev/null) == 20HES0Y906 ]] ||
+    fail 'requires Orion reference hardware (expected i5-7300U and DMI product 20HES0Y906)'
 
 shopt -s nullglob
 supplies=(/sys/class/power_supply/*)
@@ -131,11 +137,7 @@ conditions() {
         [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
     done
     cat "${governors[@]}"
-    if command -v powerprofilesctl >/dev/null; then
-        powerprofilesctl get
-    else
-        printf 'power profile: unavailable\n'
-    fi
+    powerprofilesctl get 2>/dev/null || printf 'power profile: unavailable\n'
     cat /proc/loadavg
     ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
 }
@@ -154,8 +156,20 @@ mem_bin_sha_before=$(sha256sum "$mem_binary")
     printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_before"
     printf 'HEAD=%s\n' "$head_before"
     git status --short -- . ':!docs/measurements/A2.5/attempt-*'
-    find crates/omnia-doc crates/omnia-symbols crates/omnia-agent -type f -print0 | sort -z | xargs -0 sha256sum
+    printf '\nBuild and test environment overrides:\n'
+    while IFS= read -r name; do
+        case "$name" in
+            RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|\
+            CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|\
+            CARGO_TARGET_DIR|CARGO_INCREMENTAL|CARGO_PROFILE_*|PROPTEST_*)
+                printf '%s=%q\n' "$name" "${!name}"
+                ;;
+        esac
+    done < <(compgen -e)
+    printf '\nSource hashes:\n'
+    git ls-files -z -- crates/omnia-{doc,symbols,agent,theme,cli} xtask | xargs -0 sha256sum
     sha256sum \
+        Cargo.toml Cargo.lock rust-toolchain.toml \
         crates/omnia-bench/Cargo.toml \
         crates/omnia-bench/src/generate.rs \
         crates/omnia-bench/benches/agent.rs \
