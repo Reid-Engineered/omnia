@@ -52,4 +52,8 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; via pinned GPUI" },
     # Owner decision 2026-11-17: same policy for chrono (no safe upgrade exists).
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; via pinned GPUI" },
+    # Owner decision 2026-12-01: same policy for paste (unmaintained; reached only
+    # transitively through pinned risc-c via faer/gemm/pulp/peroxide; re-check on
+    # the next risc-c upgrade).
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; via pinned risc-c" },
 ]
