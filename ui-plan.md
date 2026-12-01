@@ -973,7 +973,7 @@ names and recovery ids use the process id, time and a counter instead of a UUID 
 | Shortcut conflicts appear as canvas and stage 3 add keys | UINV4 test over the whole keymap, run in CI | U1.4 |
 | The file-chooser portal is missing on a Linux desktop | `FileError::PickerUnavailable` dialog naming the missing service; files can still be opened by drop or command line | US1 machine check |
 | Users lose work to a crash between saves | UD9 recovery copies every 60 s of unsaved work | UTC-recovery |
-| GPUI churn changes action, focus or overlay APIs | Facts UG1 to UG17 re-checked at each upgrade (canvas plan section 10, step 2) | Upgrade routine |
+| GPUI churn changes action, focus or overlay APIs | Facts UG1 to UG19 re-checked at each upgrade (UG19: a cached view's re-render still re-renders the cached views inside it) (canvas plan section 10, step 2) | Upgrade routine |
 | Shell work starts before canvas editing exists, then has to change | Shell calls only the canvas methods in section 10; `CanvasEdits` flags enable menu items as each canvas task lands (U5.x) | U2.5 tests with flags off and on |
 
 ## 13. Open questions

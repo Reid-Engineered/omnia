@@ -318,6 +318,9 @@ impl TabStrip {
     }
 }
 
+// Follow-up (UD12): once U2.2 and U2.3 allow several tabs, U4.3 (which owns this file's
+// scrolling) makes the tab list scroll horizontally with chevrons when it overflows. Until
+// then there is one tab and nothing overflows.
 impl Render for TabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
