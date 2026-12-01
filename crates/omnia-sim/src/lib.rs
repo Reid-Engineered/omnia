@@ -258,3 +258,14 @@ impl ProbeSpec {
         }
     }
 }
+
+pub mod engine;
+pub mod error;
+pub mod measure;
+pub mod results;
+pub mod ring;
+
+pub use engine::{EngineKind, SimEngine, SimRunHandle, SimState};
+pub use error::{SimError, SimNodeDiagnostic, SimPhase};
+pub use results::{AcSample, SimResult, Trace, TraceKind};
+pub use ring::{Sample, SampleRing, SampleRingConsumer, SampleRingProducer};
