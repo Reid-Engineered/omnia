@@ -9,9 +9,10 @@
 
 use crate::{
     actions::{
-        self, CloseTab, CommandState, InstrumentKind, NewDocument, NextTab, Open, OpenRecent,
-        PreviousTab, Save, SaveAs, ScreenKind, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
-        ToggleToolbox, ZoomFit, ZoomIn, ZoomOut,
+        self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
+        NextTab, Open, OpenRecent, Paste, PreviousTab, Redo, Save, SaveAs, ScreenKind, SelectAll,
+        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit, ZoomIn,
+        ZoomOut,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar,
@@ -279,6 +280,7 @@ impl Workspace {
             has_document,
             tab_count: documents.len(),
             untitled,
+            canvas_edits: CanvasEdits::workspace(),
             ..CommandState::default()
         });
         let menu_bar = cx.new(|cx| MenuBar::new(state.clone(), library.clone(), cx));
@@ -1716,7 +1718,128 @@ impl Workspace {
         }
     }
 
-    fn place_instrument(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn action_enabled(&self, id: &str, cx: &App) -> bool {
+        let Some(sheet) = &self.sheet else {
+            return false;
+        };
+        let state = *sheet.state.read(cx);
+        actions::action_spec(id).is_some_and(|spec| (spec.enabled)(&state))
+    }
+
+    /// Undoes one edit on the active document through [`Doc::undo`] (`U2.5`, `UINV5`, `UINV6`).
+    pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_step(false, window, cx);
+    }
+
+    /// Redoes one edit on the active document through [`Doc::redo`] (`U2.5`, `UINV5`, `UINV6`).
+    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_step(true, window, cx);
+    }
+
+    fn history_step(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let action_id = if redo { "edit.redo" } else { "edit.undo" };
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if !matches!(
+            doc_handle.read(cx).state(),
+            DocState::Ready | DocState::Saving
+        ) {
+            return;
+        }
+        let (doc_entity, canvas) = {
+            let d = doc_handle.read(cx);
+            (d.doc().clone(), d.canvas().clone())
+        };
+        let change = doc_entity.update(cx, |doc, cx| {
+            let change = if redo { doc.redo() } else { doc.undo() };
+            if change.is_some() {
+                cx.notify();
+            }
+            change
+        });
+        let Some(change) = change else {
+            return;
+        };
+        if let Some(overlay) = canvas.read(cx).overlay() {
+            overlay.update(cx, |o, cx| o.on_doc_change(&change, cx));
+        }
+        canvas.update(cx, |_, cx| cx.notify());
+        doc_handle.update(cx, |doc, cx| doc.sync(cx));
+        if let Some(sheet) = &self.sheet
+            && let Some(index) = sheet.active
+        {
+            let tab_info = doc_handle.read(cx).tab_info(cx);
+            sheet
+                .tab_strip
+                .update(cx, |strip, cx| strip.set_tab(index, tab_info, cx));
+        }
+        self.sync_active_metadata(Some(window), true, cx);
+    }
+
+    /// Cuts the active selection when `edit.cut` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn cut(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.cut", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.cut(cx));
+        }
+    }
+
+    /// Copies the active selection when `edit.copy` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.copy", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.copy(cx));
+        }
+    }
+
+    /// Pastes clipboard items when `edit.paste` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.paste", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.paste(window, cx));
+        }
+    }
+
+    /// Deletes the active selection when `edit.delete` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.delete", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.delete_selection(window, cx));
+        }
+    }
+
+    /// Selects all items on the active sheet when `edit.select_all` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.select_all", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.select_all(cx));
+        }
+    }
+
+    fn place_instrument(
+        &self,
+        action_id: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
         let Some(symbol) = omnia_symbols::SymbolLibrary::builtin().by_name(name) else {
             return;
         };
@@ -1737,6 +1860,9 @@ impl Workspace {
     }
 
     fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if !self.action_enabled(panel.action_id(), cx) {
+            return;
+        }
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -1769,8 +1895,25 @@ impl Workspace {
     }
 
     fn zoom(&self, steps: i32, window: &mut Window, cx: &mut App) {
+        let action_id = if steps >= 0 {
+            "view.zoom_in"
+        } else {
+            "view.zoom_out"
+        };
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
         if let Some(canvas) = self.canvas() {
             canvas.update(cx, |canvas, cx| canvas.zoom_step(steps, window, cx));
+        }
+    }
+
+    fn zoom_fit(&self, window: &mut Window, cx: &mut App) {
+        if !self.action_enabled("view.zoom_fit", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas() {
+            canvas.update(cx, |canvas, cx| canvas.fit_sheet(window, cx));
         }
     }
 
@@ -2135,14 +2278,35 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.previous_tab(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                this.undo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                this.redo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| {
+                this.cut(cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::Copy, _, cx| {
+                this.copy(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                this.paste(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Delete, window, cx| {
+                this.delete_selection(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                this.select_all(cx);
+            }))
             .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
-                let Some(&(_, name, _)) = SHEET_INSTRUMENTS
+                let Some(&(_, name, action_id)) = SHEET_INSTRUMENTS
                     .iter()
                     .find(|entry| entry.0 == action.kind)
                 else {
                     return;
                 };
-                this.place_instrument(name, window, cx);
+                this.place_instrument(action_id, name, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleToolbox, _, cx| {
                 this.toggle_panel(Panel::Toolbox, cx);
@@ -2155,11 +2319,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomFit, window, cx| {
-                if let Some(canvas) = this.canvas() {
-                    canvas.update(cx, |canvas, cx| canvas.fit_sheet(window, cx));
-                }
-            }))
+            .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_fit(window, cx)))
             .child(
                 sheet.title_bar.clone().cached(
                     StyleRefinement::default()
@@ -4134,5 +4294,810 @@ mod tests {
             let err = ws_ref.last_file_error().expect("missing CLI path reported");
             assert!(err.file_name.contains("nope.omnia"), "{}", err.file_name);
         });
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum RustToken {
+        Ident(String),
+        ColonColon,
+        Hash,
+        LBracket,
+        RBracket,
+        LBrace,
+        RBrace,
+        LParen,
+        RParen,
+        Dot,
+        Semi,
+        Other,
+    }
+
+    fn tokenize_rust(src: &str) -> Vec<(usize, RustToken)> {
+        let bytes = src.as_bytes();
+        let mut tokens = Vec::new();
+        let mut i = 0;
+        let mut line = 1usize;
+
+        let is_ident_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
+        let is_ident_cont = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\n' {
+                line += 1;
+                i += 1;
+                continue;
+            }
+            if b.is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if bytes[i..].starts_with(b"//") {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i..].starts_with(b"/*") {
+                i += 2;
+                let mut depth = 1usize;
+                while i < bytes.len() && depth > 0 {
+                    if bytes[i..].starts_with(b"/*") {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i..].starts_with(b"*/") {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        if bytes[i] == b'\n' {
+                            line += 1;
+                        }
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            let raw_prefix = if bytes[i..].starts_with(b"br") || bytes[i..].starts_with(b"cr") {
+                Some(2)
+            } else if b == b'r' {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(plen) = raw_prefix {
+                let mut j = i + plen;
+                let mut hashes = 0usize;
+                while j < bytes.len() && bytes[j] == b'#' {
+                    hashes += 1;
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'"' {
+                    j += 1;
+                    while j < bytes.len() {
+                        if bytes[j] == b'\n' {
+                            line += 1;
+                        }
+                        if bytes[j] == b'"'
+                            && j + 1 + hashes <= bytes.len()
+                            && bytes[j + 1..j + 1 + hashes].iter().all(|&c| c == b'#')
+                        {
+                            j += 1 + hashes;
+                            break;
+                        }
+                        j += 1;
+                    }
+                    tokens.push((line, RustToken::Other));
+                    i = j;
+                    continue;
+                }
+            }
+            if bytes[i..].starts_with(b"r#") && i + 2 < bytes.len() && is_ident_start(bytes[i + 2])
+            {
+                let start = i + 2;
+                let mut j = start + 1;
+                while j < bytes.len() && is_ident_cont(bytes[j]) {
+                    j += 1;
+                }
+                tokens.push((line, RustToken::Ident(src[start..j].to_owned())));
+                i = j;
+                continue;
+            }
+            let str_prefix = if bytes[i..].starts_with(b"b\"") || bytes[i..].starts_with(b"c\"") {
+                Some(2)
+            } else if b == b'"' {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(plen) = str_prefix {
+                let mut j = i + plen;
+                while j < bytes.len() {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    if bytes[j] == b'\\' {
+                        if j + 1 < bytes.len() && bytes[j + 1] == b'\n' {
+                            line += 1;
+                        }
+                        j = (j + 2).min(bytes.len());
+                        continue;
+                    }
+                    if bytes[j] == b'"' {
+                        j += 1;
+                        break;
+                    }
+                    j += 1;
+                }
+                tokens.push((line, RustToken::Other));
+                i = j;
+                continue;
+            }
+            if bytes[i..].starts_with(b"b'") || b == b'\'' {
+                let quote_at = if b == b'b' { i + 1 } else { i };
+                let after = quote_at + 1;
+                if after < bytes.len() {
+                    if bytes[after] == b'\\' {
+                        let mut j = (after + 2).min(bytes.len());
+                        while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b'\'' {
+                            j += 1;
+                        }
+                        tokens.push((line, RustToken::Other));
+                        i = j;
+                        continue;
+                    }
+                    if let Some(ch) = src[after..].chars().next() {
+                        let next = after + ch.len_utf8();
+                        if next < bytes.len() && bytes[next] == b'\'' && ch != '\'' {
+                            tokens.push((line, RustToken::Other));
+                            i = next + 1;
+                            continue;
+                        }
+                    }
+                }
+                let mut j = after;
+                if j < bytes.len() && is_ident_start(bytes[j]) {
+                    while j < bytes.len() && is_ident_cont(bytes[j]) {
+                        j += 1;
+                    }
+                }
+                tokens.push((line, RustToken::Other));
+                i = j;
+                continue;
+            }
+            if is_ident_start(b) {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && is_ident_cont(bytes[i]) {
+                    i += 1;
+                }
+                tokens.push((line, RustToken::Ident(src[start..i].to_owned())));
+                continue;
+            }
+            if bytes[i..].starts_with(b"::") {
+                tokens.push((line, RustToken::ColonColon));
+                i += 2;
+                continue;
+            }
+            let tok = match b {
+                b'#' => RustToken::Hash,
+                b'[' => RustToken::LBracket,
+                b']' => RustToken::RBracket,
+                b'{' => RustToken::LBrace,
+                b'}' => RustToken::RBrace,
+                b'(' => RustToken::LParen,
+                b')' => RustToken::RParen,
+                b'.' => RustToken::Dot,
+                b';' => RustToken::Semi,
+                _ => RustToken::Other,
+            };
+            tokens.push((line, tok));
+            i += 1;
+        }
+        tokens
+    }
+
+    fn is_test_attr(attr: &[RustToken]) -> bool {
+        if matches!(attr, [RustToken::Ident(name)] if name == "test") {
+            return true;
+        }
+        if matches!(
+            attr,
+            [RustToken::Ident(ns), RustToken::ColonColon, RustToken::Ident(name)]
+                if ns == "gpui" && name == "test"
+        ) {
+            return true;
+        }
+        if !matches!(attr.first(), Some(RustToken::Ident(name)) if name == "cfg")
+            || !matches!(attr.get(1), Some(RustToken::LParen))
+        {
+            return false;
+        }
+        let mut paren_depth = 0usize;
+        let mut skip_depth: Option<usize> = None;
+        for (idx, tok) in attr.iter().enumerate() {
+            match tok {
+                RustToken::LParen => {
+                    paren_depth += 1;
+                    if skip_depth.is_none()
+                        && matches!(
+                            idx.checked_sub(1).and_then(|prev| attr.get(prev)),
+                            Some(RustToken::Ident(name)) if name == "not" || name == "any"
+                        )
+                    {
+                        skip_depth = Some(paren_depth);
+                    }
+                }
+                RustToken::RParen => {
+                    if skip_depth == Some(paren_depth) {
+                        skip_depth = None;
+                    }
+                    paren_depth = paren_depth.saturating_sub(1);
+                }
+                RustToken::Ident(name) if skip_depth.is_none() && name == "test" => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn doc_apply_calls_in_non_test_code(src: &str) -> Vec<(usize, &'static str)> {
+        let tokens = tokenize_rust(src);
+        let mut found = Vec::new();
+        let mut brace_depth = 0usize;
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut pending_test_item = false;
+        let mut test_depth: Option<usize> = None;
+        let mut idx = 0usize;
+
+        while idx < tokens.len() {
+            let (line, ref tok) = tokens[idx];
+            if test_depth.is_none()
+                && paren_depth == 0
+                && bracket_depth == 0
+                && *tok == RustToken::Hash
+                && matches!(tokens.get(idx + 1), Some((_, RustToken::LBracket)))
+            {
+                let mut end = idx + 2;
+                let mut inner_brackets = 1usize;
+                while end < tokens.len() && inner_brackets > 0 {
+                    match tokens[end].1 {
+                        RustToken::LBracket => inner_brackets += 1,
+                        RustToken::RBracket => inner_brackets -= 1,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                let attr_end = if inner_brackets == 0 { end - 1 } else { end };
+                let attr_tokens: Vec<RustToken> = tokens[idx + 2..attr_end]
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                if is_test_attr(&attr_tokens) {
+                    pending_test_item = true;
+                }
+                idx = end;
+                continue;
+            }
+
+            match tok {
+                RustToken::LBrace => {
+                    brace_depth += 1;
+                    if pending_test_item && test_depth.is_none() {
+                        test_depth = Some(brace_depth);
+                        pending_test_item = false;
+                    }
+                }
+                RustToken::RBrace => {
+                    if test_depth == Some(brace_depth) {
+                        test_depth = None;
+                    }
+                    brace_depth = brace_depth.saturating_sub(1);
+                }
+                RustToken::LParen => paren_depth += 1,
+                RustToken::RParen => paren_depth = paren_depth.saturating_sub(1),
+                RustToken::LBracket => bracket_depth += 1,
+                RustToken::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                RustToken::Semi if paren_depth == 0 && bracket_depth == 0 => {
+                    pending_test_item = false;
+                }
+                _ => {}
+            }
+
+            if test_depth.is_none() && !pending_test_item {
+                if let (
+                    Some((_, RustToken::Ident(ty))),
+                    Some((_, RustToken::ColonColon)),
+                    Some((_, RustToken::Ident(method))),
+                ) = (tokens.get(idx), tokens.get(idx + 1), tokens.get(idx + 2))
+                    && ty == "Doc"
+                    && method == "apply"
+                {
+                    found.push((line, "Doc::apply"));
+                }
+                if let (
+                    Some((_, RustToken::Dot)),
+                    Some((_, RustToken::Ident(method))),
+                    Some((_, RustToken::LParen)),
+                ) = (tokens.get(idx), tokens.get(idx + 1), tokens.get(idx + 2))
+                    && method == "apply"
+                {
+                    found.push((line, ".apply("));
+                }
+            }
+            idx += 1;
+        }
+        found
+    }
+
+    fn scan_non_test_doc_apply(dir: &Path, hits: &mut Vec<String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+            .map(|entry| entry.expect("directory entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                scan_non_test_doc_apply(&path, hits);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                for (line, kind) in doc_apply_calls_in_non_test_code(&text) {
+                    hits.push(format!("{}:{line}: {kind}", path.display()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uinv14_omnia_app_has_no_doc_apply_outside_tests() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(src.is_dir(), "{} is missing", src.display());
+        let mut hits = Vec::new();
+        scan_non_test_doc_apply(&src, &mut hits);
+        assert!(
+            hits.is_empty(),
+            "UINV14: non-test code in omnia-app must not call Doc::apply:\n{}",
+            hits.join("\n")
+        );
+    }
+
+    #[test]
+    fn uinv14_scanner_catches_planted_calls_and_respects_test_scopes() {
+        let planted_static = format!(
+            "fn prod(doc: &mut Doc) {{ let _ = {}::apply(doc, cmd); }}",
+            "Doc"
+        );
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&planted_static),
+            vec![(1, "Doc::apply")]
+        );
+
+        let planted_method = format!("fn prod(doc: &mut Doc) {{ doc.{}(cmd); }}", "apply");
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&planted_method),
+            vec![(1, ".apply(")]
+        );
+
+        let after_cfg_test = format!(
+            "#[cfg(test)]\nmod tests {{ fn t() {{ doc.{}(cmd); }} }}\nfn prod() {{ {}::apply(doc, cmd); }}",
+            "apply", "Doc"
+        );
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&after_cfg_test),
+            vec![(3, "Doc::apply")]
+        );
+
+        let cfg_not_test = format!("#[cfg(not(test))]\nfn prod() {{ doc.{}(cmd); }}", "apply");
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&cfg_not_test),
+            vec![(2, ".apply(")]
+        );
+
+        let allowed = format!(
+            "#[cfg(test)]\nmod tests {{ fn t() {{ doc.{}(cmd); {}::apply(doc, cmd); }} }}\n#[gpui::test]\nfn g() {{ doc.{}(cmd); }}\nfn prod() {{ let s = \"{}::apply\"; /* doc.{}(cmd); */ self.apply_active_index(); }}",
+            "apply", "Doc", "apply", "Doc", "apply"
+        );
+        assert!(doc_apply_calls_in_non_test_code(&allowed).is_empty());
+    }
+
+    #[gpui::test]
+    fn utc_disabled_edit_actions_with_no_selection_change_nothing(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let menu_bar = cx.update(|_, cx| h.workspace.read(cx).menu_bar().unwrap().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_unchanged = |cx: &mut VisualTestContext,
+                                expected_rev: u64,
+                                expected_cursor: u64,
+                                expected_state: CommandState| {
+            cx.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                assert_eq!(d.revision(), expected_rev);
+                assert_eq!(d.history_cursor(), expected_cursor);
+                assert_eq!(d.part_count(), 1);
+                assert_eq!(*state_entity.read(cx), expected_state);
+                assert!(!SheetCanvas::has_clip(cx));
+            });
+        };
+
+        // Check both with CanvasEdits flags off (U2.5 default) and with flags on + no selection/clip.
+        for enable_flags in [false, true] {
+            if enable_flags {
+                cx.update(|_, cx| {
+                    state_entity.update(cx, |s, cx| {
+                        s.canvas_edits.delete = true;
+                        s.canvas_edits.clipboard = true;
+                        cx.notify();
+                    });
+                });
+                cx.run_until_parked();
+            }
+
+            let (rev, cursor, state_snapshot) = cx.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                let s = *state_entity.read(cx);
+                assert!(!s.has_selection);
+                assert!(!s.has_clip);
+                for id in ["edit.delete", "edit.cut", "edit.copy", "edit.paste"] {
+                    assert!(
+                        !(actions::action_spec(id).unwrap().enabled)(&s),
+                        "{id} must be disabled (enable_flags={enable_flags})"
+                    );
+                }
+                (d.revision(), d.history_cursor(), s)
+            });
+
+            for key in ["delete", "ctrl-x", "ctrl-c", "ctrl-v"] {
+                keys(cx, key);
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+
+            keys(cx, "alt-e");
+            let entries = crate::chrome::menu_bar::menu_entries(
+                actions::TopMenu::Edit,
+                &SymbolLibrary::builtin(),
+                &[],
+            );
+            for _ in 0..entries.len() {
+                let highlighted = cx.update(|_, cx| menu_bar.read(cx).highlighted());
+                if let Some(row) = highlighted[0]
+                    && let crate::chrome::menu_bar::MenuEntry::Action(spec) = &entries[row]
+                {
+                    assert!(
+                        !["edit.delete", "edit.cut", "edit.copy", "edit.paste"].contains(&spec.id),
+                        "disabled {} must be skipped in Edit menu (enable_flags={enable_flags})",
+                        spec.id
+                    );
+                }
+                keys(cx, "down");
+            }
+            let activations_before = cx.update(|_, cx| menu_bar.read(cx).activation_count());
+            for selector in [
+                "menu-item-edit.delete",
+                "menu-item-edit.cut",
+                "menu-item-edit.copy",
+                "menu-item-edit.paste",
+            ] {
+                click_on(cx, selector);
+                assert_eq!(
+                    cx.update(|_, cx| menu_bar.read(cx).mode()),
+                    crate::chrome::menu_bar::MenuBarMode::Open(actions::TopMenu::Edit),
+                    "clicking disabled {selector} keeps Edit menu open"
+                );
+                assert_eq!(
+                    cx.update(|_, cx| menu_bar.read(cx).activation_count()),
+                    activations_before
+                );
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+            keys(cx, "escape");
+            assert_eq!(
+                cx.update(|_, cx| menu_bar.read(cx).mode()),
+                crate::chrome::menu_bar::MenuBarMode::Closed
+            );
+
+            for selector in [
+                "toolbar-edit.cut",
+                "toolbar-edit.copy",
+                "toolbar-edit.paste",
+            ] {
+                assert!(cx.debug_bounds(selector).is_some());
+                click_on(cx, selector);
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn u2_5_undo_and_redo_via_menu_keys_and_toolbar_update_modified_state(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        // Initially Undo and Redo are disabled and invoking them changes nothing (UINV5).
+        let (rev0, cur0) = cx.update(|_, cx| {
+            let d = raw_doc.read(cx);
+            let s = *state_entity.read(cx);
+            assert!(s.canvas_edits.undo);
+            assert!(!s.can_undo && !s.can_redo);
+            assert!(!(actions::action_spec("edit.undo").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.redo").unwrap().enabled)(&s));
+            (d.revision(), d.history_cursor())
+        });
+        for key in ["ctrl-z", "ctrl-y", "ctrl-shift-z"] {
+            keys(cx, key);
+        }
+        click_on(cx, "toolbar-edit.undo");
+        click_on(cx, "toolbar-edit.redo");
+        cx.update(|_, cx| {
+            let d = raw_doc.read(cx);
+            assert_eq!(d.revision(), rev0);
+            assert_eq!(d.history_cursor(), cur0);
+        });
+
+        // Apply R1 and mark saved (save point = 1 part); then apply R2, R3, R4 (4 parts).
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+            doc_handle.update(cx, |d, cx| d.mark_saved(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                for (des, x) in [("R2", 6), ("R3", 12), ("R4", 18)] {
+                    doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", des, x))
+                        .unwrap();
+                }
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_state = |cx: &mut VisualTestContext,
+                            parts: usize,
+                            modified: bool,
+                            can_undo: bool,
+                            can_redo: bool| {
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                let doc = doc_handle.read(cx);
+                assert_eq!(doc.counts(cx), (parts, parts * 2));
+                assert_eq!(doc.is_modified(cx), modified);
+                assert_eq!(doc.can_undo(cx), can_undo);
+                assert_eq!(doc.can_redo(cx), can_redo);
+                let state = state_entity.read(cx);
+                assert_eq!(state.modified, modified);
+                assert_eq!(state.can_undo, can_undo);
+                assert_eq!(state.can_redo, can_redo);
+                let tab = &ws.tab_strip().unwrap().read(cx).tabs()[0];
+                assert_eq!(tab.modified, modified);
+            });
+            if modified {
+                assert!(cx.debug_bounds("tab-0-modified").is_some());
+                assert_eq!(active_title(&h, cx), "Untitled 1 \u{2022} \u{2014} Omnia");
+            } else {
+                assert!(cx.debug_bounds("tab-0-modified").is_none());
+                assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+            }
+        };
+
+        assert_state(cx, 4, true, true, false);
+
+        // 1. Undo via Menu item (4 -> 3), notifying SheetCanvas.
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.undo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 3, true, true, true);
+
+        // 2. Undo via Ctrl+Z (3 -> 2).
+        let paints_before = h.sheet_paints(cx);
+        keys(cx, "ctrl-z");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 2, true, true, true);
+
+        // 3. Undo via Toolbar button (2 -> 1, back at save point -> unmodified per UINV6).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "toolbar-edit.undo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 1, false, true, true);
+
+        // 4. Redo via Menu item (1 -> 2, leaves save point -> modified).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.redo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 2, true, true, true);
+
+        // 5. Redo via Ctrl+Y (2 -> 3).
+        let paints_before = h.sheet_paints(cx);
+        keys(cx, "ctrl-y");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 3, true, true, true);
+
+        // 6. Redo via Toolbar button (3 -> 4).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "toolbar-edit.redo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 4, true, true, false);
+
+        // 7. Undo via Workspace::undo directly and verify same-frame update before run_until_parked,
+        //    then Redo via Ctrl+Shift+Z (3 -> 4).
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.undo(window, cx));
+            let ws = h.workspace.read(cx);
+            let s = ws.command_state().unwrap().read(cx);
+            assert!(s.modified);
+            assert!(s.can_undo);
+            assert!(s.can_redo);
+            assert!(ws.tab_strip().unwrap().read(cx).tabs()[0].modified);
+            assert_eq!(
+                ws.title_bar().unwrap().read(cx).title().as_ref(),
+                "Untitled 1 \u{2022} \u{2014} Omnia"
+            );
+        });
+        cx.run_until_parked();
+        assert_state(cx, 3, true, true, true);
+
+        keys(cx, "ctrl-shift-z");
+        assert_state(cx, 4, true, true, false);
+
+        // 8. Undo past the save point (4 -> 0 -> stays modified) and redo back to save point (0 -> 1).
+        for _ in 0..4 {
+            keys(cx, "ctrl-z");
+        }
+        assert_state(cx, 0, true, false, true);
+        keys(cx, "ctrl-y");
+        assert_state(cx, 1, false, true, true);
+    }
+
+    #[gpui::test]
+    fn uinv5_every_disabled_action_in_registry_changes_nothing(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("uinv5_all");
+        let path = dir.file("clean.omnia");
+        write_omnia_with_parts(&path, 1);
+
+        let disk_snapshot = |root: &Path| -> Vec<(PathBuf, Vec<u8>)> {
+            let mut files = Vec::new();
+            for entry in std::fs::read_dir(root).unwrap() {
+                let p = entry.unwrap().path();
+                let bytes = std::fs::read(&p).unwrap();
+                files.push((p, bytes));
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            files
+        };
+
+        let (ws, cx) = open_with_workspace(cx, move |cx| {
+            Workspace::new(None).with_paths(vec![path.clone()], cx)
+        });
+        let state_entity = cx.update(|_, cx| ws.read(cx).command_state().unwrap().clone());
+        let mut tested_disabled = std::collections::BTreeSet::new();
+
+        // Phase A: saved clean single-tab workspace; Phase B: FirstBoot screen gating.
+        for screen in [ScreenKind::Workspace, ScreenKind::FirstBoot] {
+            cx.update(|_, cx| {
+                state_entity.update(cx, |s, cx| {
+                    s.screen = screen;
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+
+            let (rev, cursor, counts, state_snap, docks, cam_zoom, cam_origin, disk_snap) = cx
+                .update(|_, cx| {
+                    let ws_ref = ws.read(cx);
+                    let doc = ws_ref.active_document().unwrap().read(cx);
+                    let raw = doc.doc().read(cx);
+                    let cam = doc.canvas().read(cx).camera();
+                    (
+                        raw.revision(),
+                        raw.history_cursor(),
+                        (raw.part_count(), raw.net_count()),
+                        *state_entity.read(cx),
+                        ws_ref.docks(),
+                        cam.zoom(),
+                        cam.world_to_screen(Pt::ZERO),
+                        disk_snapshot(&dir.path),
+                    )
+                });
+
+            for spec in actions::ACTIONS {
+                if (spec.enabled)(&state_snap) {
+                    continue;
+                }
+                tested_disabled.insert(spec.id);
+                cx.update(|window, cx| window.dispatch_action((spec.build)(), cx));
+                cx.run_until_parked();
+
+                assert!(!cx.did_prompt_for_paths(), "{}", spec.id);
+                assert!(!cx.did_prompt_for_new_path(), "{}", spec.id);
+                assert!(cx.debug_bounds("modal-scrim").is_none(), "{}", spec.id);
+                assert_eq!(disk_snapshot(&dir.path), disk_snap, "{}", spec.id);
+                cx.update(|_, cx| {
+                    let ws_ref = ws.read(cx);
+                    assert_eq!(ws_ref.documents().len(), 1, "{}", spec.id);
+                    assert!(ws_ref.last_file_error().is_none(), "{}", spec.id);
+                    assert_eq!(ws_ref.docks(), docks, "{}", spec.id);
+                    assert_eq!(*state_entity.read(cx), state_snap, "{}", spec.id);
+                    let doc = ws_ref.active_document().unwrap().read(cx);
+                    let raw = doc.doc().read(cx);
+                    assert_eq!(raw.revision(), rev, "{}", spec.id);
+                    assert_eq!(raw.history_cursor(), cursor, "{}", spec.id);
+                    assert_eq!((raw.part_count(), raw.net_count()), counts, "{}", spec.id);
+                    let cam = doc.canvas().read(cx).camera();
+                    assert_eq!(cam.zoom(), cam_zoom, "{}", spec.id);
+                    assert_eq!(cam.world_to_screen(Pt::ZERO), cam_origin, "{}", spec.id);
+                });
+            }
+        }
+
+        // Restore Workspace screen and close the clean tab to test the 0-document state (Phase C).
+        cx.update(|_, cx| {
+            state_entity.update(cx, |s, cx| {
+                s.screen = ScreenKind::Workspace;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        let (empty_state, disk_snap) = cx.update(|_, cx| {
+            assert!(ws.read(cx).documents().is_empty());
+            (*state_entity.read(cx), disk_snapshot(&dir.path))
+        });
+
+        for spec in actions::ACTIONS {
+            if (spec.enabled)(&empty_state) {
+                continue;
+            }
+            tested_disabled.insert(spec.id);
+            cx.update(|window, cx| window.dispatch_action((spec.build)(), cx));
+            cx.run_until_parked();
+
+            assert!(!cx.did_prompt_for_paths(), "{}", spec.id);
+            assert!(!cx.did_prompt_for_new_path(), "{}", spec.id);
+            assert!(cx.debug_bounds("modal-scrim").is_none(), "{}", spec.id);
+            assert_eq!(disk_snapshot(&dir.path), disk_snap, "{}", spec.id);
+            cx.update(|_, cx| {
+                let ws_ref = ws.read(cx);
+                assert!(ws_ref.documents().is_empty(), "{}", spec.id);
+                assert!(ws_ref.last_file_error().is_none(), "{}", spec.id);
+                assert_eq!(*state_entity.read(cx), empty_state, "{}", spec.id);
+            });
+        }
+
+        for spec in actions::ACTIONS {
+            if matches!(spec.id, "file.quit" | "view.fullscreen") {
+                continue;
+            }
+            assert!(
+                tested_disabled.contains(spec.id),
+                "UINV5 test missed disabled coverage for {}",
+                spec.id
+            );
+        }
     }
 }
