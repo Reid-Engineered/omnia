@@ -9,9 +9,9 @@
 
 use crate::{
     actions::{
-        self, CommandState, InstrumentKind, NewDocument, NextTab, PreviousTab, ScreenKind,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ZoomFit, ZoomIn,
-        ZoomOut,
+        self, CloseTab, CommandState, InstrumentKind, NewDocument, NextTab, Open, OpenRecent,
+        PreviousTab, Save, SaveAs, ScreenKind, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
+        ToggleToolbox, ZoomFit, ZoomIn, ZoomOut,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar,
@@ -20,22 +20,30 @@ use crate::{
         toolbar::TOOLBAR_HEIGHT,
     },
     document::{DocState, Document, DocumentEvent},
+    files::{self, ErrorAction, FileError, FileErrorReport},
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    persist::{RecentEntry, RecentFiles},
     readout::{READOUTS_WIDTH, Readouts},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme,
     widgets::splitter::{Splitter, SplitterDragEvent},
 };
 use gpui::{
-    App, Context, Entity, FontWeight, SharedString, StyleRefinement, Subscription, Window, div,
-    prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, FontWeight, Global,
+    PathPromptOptions, SharedString, StyleRefinement, Subscription, Window, div, point, prelude::*,
+    px,
 };
-use omnia_canvas::{SheetCanvas, tool::Tool};
-use omnia_doc::Doc;
+use omnia_canvas::{Camera, SheetCanvas, tool::Tool};
+use omnia_doc::{Doc, Pt};
 use omnia_symbols::SymbolLibrary;
-use std::{num::NonZeroU64, path::PathBuf, sync::Arc};
+use std::{
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
 
 /// The sheet's offset below the toolbar (UK4).
 pub const SHEET_TOP_GAP: f32 = 6.0;
@@ -87,6 +95,33 @@ pub const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
     ),
 ];
 
+/// Optional disk path for persisting [`RecentFiles`] outside isolated tests (`UD7`, `UD10`).
+#[derive(Clone, Debug)]
+pub struct RecentFilesPath(pub PathBuf);
+
+impl Global for RecentFilesPath {}
+
+/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`: error dialog and dirty-tab prompt).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceEvent {
+    FileError(FileErrorReport),
+    CloseDirty(Entity<Document>),
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
+
+struct PendingError {
+    report: FileErrorReport,
+    retry_doc: Option<Entity<Document>>,
+}
+
+struct SaveOutcome {
+    target: PathBuf,
+    update_path: bool,
+    cursor: u64,
+    result: Result<(), FileError>,
+}
+
 pub struct Workspace {
     frames_remaining: Option<NonZeroU64>,
     sheet: Option<Sheet>,
@@ -98,6 +133,9 @@ struct Sheet {
     documents: Vec<Entity<Document>>,
     active: Option<usize>,
     next_untitled: u32,
+    pending_paths: Vec<PathBuf>,
+    last_error: Option<PendingError>,
+    pending_close_dirty: Option<Entity<Document>>,
     library: Arc<SymbolLibrary>,
     state: Entity<CommandState>,
     title_bar: Entity<TitleBar>,
@@ -114,6 +152,7 @@ struct Sheet {
     area: (f32, f32),
     /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
     active_counts: (usize, usize),
+    focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
     tab_strip_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
@@ -132,41 +171,104 @@ impl Workspace {
     /// Adds the full workspace around one untitled document: the sheet starting at 100%
     /// centred on the sheet origin, with pan and zoom (T1.5), the chrome, the strip, the docks
     /// (closed) and the status bar.
-    pub fn with_sheet(mut self, cx: &mut Context<Self>) -> Self {
+    pub fn with_sheet(self, cx: &mut Context<Self>) -> Self {
+        self.build_sheet(None, Vec::new(), cx)
+    }
+
+    /// Adds the full workspace with no initial untitled tab, opening `paths` once the window
+    /// mounts (`UD7`, `UD15`).
+    pub fn with_paths(self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+        self.build_sheet(None, paths, cx)
+    }
+
+    /// Adds the full workspace with no documents open (for tests and path-based launch).
+    pub fn with_empty_sheet(self, cx: &mut Context<Self>) -> Self {
+        let theme = theme::theme(cx);
+        let fallback_canvas =
+            cx.new(|cx| SheetCanvas::new(Camera::new(Pt::ZERO, 1.0, Bounds::default()), theme, cx));
+        self.build_sheet_with(Vec::new(), None, 1, Vec::new(), fallback_canvas, cx)
+    }
+
+    fn build_sheet(
+        self,
+        _unused: Option<()>,
+        pending_paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let theme = theme::theme(cx);
+        if pending_paths.is_empty() {
+            let doc = cx.new(|cx| Document::untitled(1, theme, cx));
+            let canvas = doc.read(cx).canvas().clone();
+            self.build_sheet_with(vec![doc], Some(0), 2, Vec::new(), canvas, cx)
+        } else {
+            let fallback_canvas = cx.new(|cx| {
+                SheetCanvas::new(Camera::new(Pt::ZERO, 1.0, Bounds::default()), theme, cx)
+            });
+            self.build_sheet_with(Vec::new(), None, 1, pending_paths, fallback_canvas, cx)
+        }
+    }
+
+    fn build_sheet_with(
+        mut self,
+        documents: Vec<Entity<Document>>,
+        active: Option<usize>,
+        next_untitled: u32,
+        pending_paths: Vec<PathBuf>,
+        readout_canvas: Entity<SheetCanvas>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let theme = theme::theme(cx);
         let library = SymbolLibrary::builtin();
-        let doc = cx.new(|cx| Document::untitled(1, theme, cx));
-        let canvas = doc.read(cx).canvas().clone();
-        let tab_info = doc.read(cx).tab_info(cx);
-        let counts = doc.read(cx).counts(cx);
+        let tabs: Vec<TabInfo> = documents.iter().map(|d| d.read(cx).tab_info(cx)).collect();
+        let active_doc = active.and_then(|i| documents.get(i));
+        let (has_document, untitled, counts, canvas) = match active_doc {
+            Some(doc) => {
+                let d = doc.read(cx);
+                (
+                    true,
+                    d.is_untitled(),
+                    d.counts(cx),
+                    Some(d.canvas().clone()),
+                )
+            }
+            None => (false, false, (0, 0), None),
+        };
         let state = cx.new(|_| CommandState {
             screen: ScreenKind::Workspace,
-            has_document: true,
-            tab_count: 1,
-            untitled: true,
+            has_document,
+            tab_count: documents.len(),
+            untitled,
             ..CommandState::default()
         });
         let menu_bar = cx.new(|cx| MenuBar::new(state.clone(), library.clone(), cx));
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
         let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
         let strip = cx.new(|_| InstrumentStrip::new());
-        let tab_strip = cx.new(|_| TabStrip::new(vec![tab_info]));
+        let tab_strip = cx.new(|_| TabStrip::new(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
-        let readouts = cx.new(|cx| Readouts::new(&canvas, theme, cx));
-        let doc_sub = cx.subscribe(&doc, |this, emitter, event: &DocumentEvent, cx| {
-            this.on_document_event(&emitter, event, None, cx);
-        });
+        let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
+        let doc_subscriptions = documents
+            .iter()
+            .map(|doc| {
+                cx.subscribe(doc, |this, emitter, event: &DocumentEvent, cx| {
+                    this.on_document_event(&emitter, event, None, cx);
+                })
+            })
+            .collect();
         self.sheet = Some(Sheet {
-            documents: vec![doc],
-            active: Some(0),
-            next_untitled: 2,
+            documents,
+            active,
+            next_untitled,
+            pending_paths,
+            last_error: None,
+            pending_close_dirty: None,
             library,
             state,
             title_bar,
             menu_bar,
             toolbar,
-            canvas: Some(canvas),
+            canvas,
             strip,
             tab_strip,
             panels,
@@ -175,18 +277,28 @@ impl Workspace {
             docks: DockLayout::default(),
             area: (0.0, 0.0),
             active_counts: counts,
-            doc_subscriptions: vec![doc_sub],
+            focus_handle: cx.focus_handle(),
+            doc_subscriptions,
             tab_strip_subscription: None,
             window_subscriptions_bound: false,
         });
         self
     }
 
-    /// Shows the document name in the drawn and the window title (UD1); `Shell` calls this
-    /// once the window exists.
+    /// Shows the document name in the drawn and the window title (UD1) and opens any pending
+    /// CLI paths; `Shell` calls this once the window exists.
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.bind_window_subscriptions(window, cx);
-        self.sync_active_ui(Some(window), cx);
+        let pending = self
+            .sheet
+            .as_mut()
+            .map(|sheet| std::mem::take(&mut sheet.pending_paths))
+            .unwrap_or_default();
+        if pending.is_empty() {
+            self.sync_active_ui(Some(window), cx);
+        } else {
+            self.open_paths(pending, window, cx);
+        }
     }
 
     fn bind_window_subscriptions(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -212,9 +324,9 @@ impl Workspace {
         sheet.tab_strip_subscription = Some(cx.subscribe_in(
             &sheet.tab_strip,
             window,
-            |this, _, event: &TabStripEvent, window, cx| {
-                let TabStripEvent::Activate(index) = *event;
-                this.activate(index, window, cx);
+            |this, _, event: &TabStripEvent, window, cx| match *event {
+                TabStripEvent::Activate(index) => this.activate(index, window, cx),
+                TabStripEvent::Close(index) => this.close_tab(index, window, cx),
             },
         ));
         sheet.window_subscriptions_bound = true;
@@ -284,43 +396,746 @@ impl Workspace {
     /// and undo history (UD4, UINV8).
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.bind_window_subscriptions(window, cx);
-        let Some(sheet) = &mut self.sheet else {
+        let Some(sheet) = &self.sheet else {
             return;
         };
         if index >= sheet.documents.len() || sheet.active == Some(index) {
             return;
         }
+        self.apply_active_index(Some(index), window, cx);
+    }
+
+    fn apply_active_index(
+        &mut self,
+        next_active: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
         let old_canvas = sheet.canvas.clone();
-        sheet.active = Some(index);
-        let new_canvas = sheet.documents[index].read(cx).canvas().clone();
-        sheet.canvas = Some(new_canvas.clone());
-        // U1.8: the status views follow the incoming canvas instead of being rebuilt
-        // (StatusBar resets message/hint; Readouts replaces its status subscription).
-        sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
-        sheet
-            .readouts
-            .update(cx, |readouts, cx| readouts.follow(&new_canvas, cx));
+        let workspace_focus = sheet.focus_handle.clone();
+        sheet.active = next_active;
 
-        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
-            let weak = new_canvas.downgrade();
-            router.update(cx, |router, _| {
-                router.set_sheet_cancel(move |window, cx| {
-                    let _ = weak.update(cx, |canvas, cx| canvas.cancel(window, cx));
-                });
-            });
-        }
-
+        let new_canvas = next_active.and_then(|index| {
+            let doc = sheet.documents.get(index)?.read(cx);
+            (doc.state() != DocState::Loading).then(|| doc.canvas().clone())
+        });
+        sheet.canvas = new_canvas.clone();
         let should_focus = old_canvas
             .as_ref()
             .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
+            || workspace_focus.is_focused(window)
             || window.focused(cx).is_none();
-        if should_focus {
-            let focus = new_canvas.read(cx).focus_handle().clone();
-            window.focus(&focus, cx);
+
+        // U1.8: the status views follow the incoming canvas instead of being rebuilt
+        // (StatusBar resets message/hint; Readouts replaces its status subscription).
+        sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
+        if let Some(new_canvas) = &new_canvas {
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.follow(new_canvas, cx));
+            if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+                let weak = new_canvas.downgrade();
+                router.update(cx, |router, _| {
+                    router.set_sheet_cancel(move |window, cx| {
+                        let _ = weak.update(cx, |canvas, cx| canvas.cancel(window, cx));
+                    });
+                });
+            }
+            if should_focus {
+                let focus = new_canvas.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+        } else {
+            if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+                router.update(cx, |router, _| {
+                    router.set_sheet_cancel(|_, _| {});
+                });
+            }
+            if should_focus {
+                window.focus(&workspace_focus, cx);
+            }
         }
 
         self.sync_active_ui(Some(window), cx);
         cx.notify();
+    }
+
+    /// Prompts for one or more `.omnia` files and opens them in background tasks (`UD7`, `UG4`).
+    pub fn open_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.open").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Open Schematic".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(Some(paths)) => ws.open_paths(paths, window, cx),
+                Ok(None) => {}
+                Err(err) => {
+                    ws.surface_file_error(
+                        FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
+                        None,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens `paths` through the loading-tab background pipeline (`UD7`, `D8`, `PD8`).
+    ///
+    /// Already-open paths activate their existing tab (`UTC-open-twice`). Non-`.omnia` files are
+    /// rejected without opening tabs (`UTC-open-drop`, `UG4`).
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(paths, false, window, cx);
+    }
+
+    /// Opens a recent-file `path`; if missing on disk, the surfaced error offers
+    /// [`ErrorAction::RemoveFromRecent`] (`UTC-open-bad`, `UD7`).
+    pub fn open_recent_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(vec![path], true, window, cx);
+    }
+
+    /// Opens entry `index` from [`RecentFiles`] (`OpenRecent`).
+    pub fn open_recent_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::open_recent_enabled(&state) {
+            return;
+        }
+        let path = cx
+            .try_global::<RecentFiles>()
+            .and_then(|recent| recent.entries().get(index))
+            .map(|entry| entry.path.clone());
+        if let Some(path) = path {
+            self.open_recent_path(path, window, cx);
+        }
+    }
+
+    fn handle_drop(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(paths.to_vec(), false, window, cx);
+    }
+
+    fn open_paths_inner(
+        &mut self,
+        paths: Vec<PathBuf>,
+        from_recent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        if self.sheet.is_none() {
+            return;
+        }
+        let theme = theme::theme(cx);
+        let mut rejected = Vec::new();
+        for raw_path in paths {
+            if !files::has_omnia_extension(&raw_path) {
+                rejected.push(raw_path);
+                continue;
+            }
+            let path = files::absolutize_path(raw_path);
+            let existing = self.sheet.as_ref().and_then(|sheet| {
+                sheet.documents.iter().position(|doc| {
+                    doc.read(cx)
+                        .path()
+                        .is_some_and(|open| files::paths_match(open, &path))
+                })
+            });
+            if let Some(idx) = existing {
+                self.activate(idx, window, cx);
+                continue;
+            }
+
+            let library = self.sheet.as_ref().expect("checked above").library.clone();
+            let placeholder = cx.new(|cx| Document::loading(path.clone(), theme, cx));
+            self.add_document(placeholder.clone(), window, cx);
+
+            let load_path = path.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { files::load_doc(&load_path, &library) })
+                    .await;
+                let _ = this.update_in(cx, |ws, window, cx| {
+                    ws.finish_open_result(&placeholder, path, from_recent, result, window, cx);
+                });
+            })
+            .detach();
+        }
+        if !rejected.is_empty() {
+            self.surface_file_error(FileErrorReport::for_rejected_drop(rejected), None, cx);
+        }
+    }
+
+    fn finish_open_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        path: PathBuf,
+        from_recent: bool,
+        result: Result<Doc, FileError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        else {
+            // Loading tab was closed before the background task finished.
+            return;
+        };
+
+        match result {
+            Ok(loaded_doc) => {
+                let camera = cx
+                    .try_global::<RecentFiles>()
+                    .and_then(|recent| find_recent_entry(recent, &path))
+                    .and_then(|entry| entry.camera(Bounds::default()).ok())
+                    .unwrap_or_else(|| Camera::new(Pt::ZERO, 1.0, Bounds::default()));
+                let theme = theme::theme(cx);
+                let doc_entity = cx.new(|_| loaded_doc);
+                doc_handle.update(cx, |doc, cx| {
+                    doc.finish_loading(doc_entity, path, camera, theme, cx);
+                });
+                let is_active = self
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.active == Some(idx));
+                if is_active {
+                    self.apply_active_index(Some(idx), window, cx);
+                } else {
+                    self.sync_active_ui(Some(window), cx);
+                }
+                self.record_recent_for_doc(doc_handle, cx);
+            }
+            Err(err) => {
+                let offer_remove_recent = from_recent
+                    || cx
+                        .try_global::<RecentFiles>()
+                        .is_some_and(|recent| find_recent_entry(recent, &path).is_some());
+                doc_handle.update(cx, |doc, cx| doc.fail_loading(err.clone(), cx));
+                self.remove_document_at(idx, window, cx);
+                self.surface_file_error(
+                    FileErrorReport::for_open(&path, err, offer_remove_recent),
+                    None,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Saves the active document (`Ctrl+S`), routing untitled documents to Save As (`UD7`).
+    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.save").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        if let Some(path) = doc_handle.read(cx).path().map(Path::to_path_buf) {
+            self.write_document_to_path(doc_handle, path, false, window, cx);
+        } else {
+            self.save_as_document(doc_handle, window, cx);
+        }
+    }
+
+    /// Prompts for a destination path and saves the active document (`Ctrl+Shift+S`, `UD7`).
+    pub fn save_active_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.save_as").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        self.save_as_document(doc_handle, window, cx);
+    }
+
+    fn save_as_document(
+        &mut self,
+        doc_handle: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        let (directory, suggested_name) = {
+            let doc = doc_handle.read(cx);
+            match doc.path() {
+                Some(path) => (
+                    path.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| {
+                            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                        }),
+                    path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                ),
+                None => (
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                    Some(format!("{}.{}", doc.name(), files::OMNIA_EXTENSION)),
+                ),
+            }
+        };
+        let rx = cx.prompt_for_new_path(&directory, suggested_name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(Some(chosen)) => {
+                    let target = files::ensure_extension(files::absolutize_path(chosen));
+                    ws.save_as_chosen(doc_handle, target, window, cx);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    ws.surface_file_error(
+                        FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
+                        None,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save_as_chosen(
+        &mut self,
+        doc_handle: Entity<Document>,
+        target: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.documents.iter().any(|d| d == &doc_handle)
+            || doc_handle.read(cx).state() != DocState::Ready
+        {
+            return;
+        }
+        let open_elsewhere = sheet.documents.iter().any(|other| {
+            other != &doc_handle
+                && other
+                    .read(cx)
+                    .path()
+                    .is_some_and(|p| files::paths_match(p, &target))
+        });
+        if open_elsewhere {
+            self.surface_file_error(
+                FileErrorReport::for_save(&target, FileError::AlreadyOpen(target.clone())),
+                Some(doc_handle),
+                cx,
+            );
+            return;
+        }
+        self.write_document_to_path(doc_handle, target, true, window, cx);
+    }
+
+    fn write_document_to_path(
+        &mut self,
+        doc_handle: Entity<Document>,
+        target: PathBuf,
+        update_path: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.documents.iter().any(|d| d == &doc_handle)
+            || doc_handle.read(cx).state() != DocState::Ready
+        {
+            return;
+        }
+        let serialized = {
+            let doc_entity = doc_handle.read(cx).doc().clone();
+            let doc_ref = doc_entity.read(cx);
+            files::serialize_doc(doc_ref)
+        };
+        let (bytes, cursor) = match serialized {
+            Ok(pair) => pair,
+            Err(err) => {
+                doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
+                self.surface_file_error(
+                    FileErrorReport::for_save(&target, err),
+                    Some(doc_handle),
+                    cx,
+                );
+                return;
+            }
+        };
+        doc_handle.update(cx, |doc, cx| doc.set_state(DocState::Saving, cx));
+
+        let write_target = target.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { files::save_bytes(&write_target, &bytes) })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.finish_save_result(
+                    &doc_handle,
+                    SaveOutcome {
+                        target,
+                        update_path,
+                        cursor,
+                        result,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    fn finish_save_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        outcome: SaveOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let SaveOutcome {
+            target,
+            update_path,
+            cursor,
+            result,
+        } = outcome;
+        let is_open = sheet.documents.iter().any(|d| d == doc_handle);
+        match result {
+            Ok(()) => {
+                if !is_open {
+                    return;
+                }
+                doc_handle.update(cx, |doc, cx| {
+                    if update_path {
+                        doc.set_path(target.clone(), cx);
+                    }
+                    doc.mark_saved_at(cursor, cx);
+                });
+                self.sync_active_ui(Some(window), cx);
+                self.record_recent_for_doc(doc_handle, cx);
+                let file_name = files::display_file_name(&target);
+                if let Some(sheet) = &self.sheet {
+                    sheet.status_bar.update(cx, |bar, cx| {
+                        bar.show_message(format!("Saved {file_name}"), cx);
+                    });
+                }
+            }
+            Err(err) => {
+                if is_open {
+                    doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
+                }
+                self.surface_file_error(
+                    FileErrorReport::for_save(&target, err),
+                    is_open.then(|| doc_handle.clone()),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Closes the active tab (`Ctrl+W`, File > Close Tab). Dirty documents are never discarded
+    /// silently (`UINV7`).
+    pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.close_tab").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        if let Some(active) = sheet.active {
+            self.close_tab(active, window, cx);
+        }
+    }
+
+    /// Closes tab `index` if clean or loading; otherwise records a dirty-close hook for `U2.4`
+    /// without discarding edits (`UINV7`).
+    pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc_handle) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let dirty = {
+            let doc = doc_handle.read(cx);
+            doc.state() != DocState::Loading && doc.is_modified(cx)
+        };
+        if dirty {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.pending_close_dirty = Some(doc_handle.clone());
+            }
+            cx.emit(WorkspaceEvent::CloseDirty(doc_handle));
+            return;
+        }
+        self.remove_document_at(index, window, cx);
+    }
+
+    /// Closes `doc_handle` unconditionally (called by `U2.4`'s unsaved-changes dialog on Don't
+    /// Save or after Save).
+    pub fn force_close_document(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet
+            && sheet.pending_close_dirty.as_ref() == Some(doc_handle)
+        {
+            sheet.pending_close_dirty = None;
+        }
+        if let Some(index) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        {
+            self.remove_document_at(index, window, cx);
+        }
+    }
+
+    fn remove_document_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let doc_handle = {
+            let Some(sheet) = &self.sheet else {
+                return;
+            };
+            let Some(doc) = sheet.documents.get(index).cloned() else {
+                return;
+            };
+            doc
+        };
+        self.update_recent_camera_if_present(&doc_handle, cx);
+
+        let next_active = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            sheet.documents.remove(index);
+            let _ = sheet.doc_subscriptions.remove(index);
+            if sheet.documents.is_empty() {
+                None
+            } else {
+                match sheet.active {
+                    Some(active) if active == index => Some(index.min(sheet.documents.len() - 1)),
+                    Some(active) if index < active => Some(active - 1),
+                    other => other,
+                }
+            }
+        };
+        let was_active_removed = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.active == Some(index) || sheet.documents.is_empty());
+        if was_active_removed {
+            self.apply_active_index(next_active, window, cx);
+        } else {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.active = next_active;
+            }
+            self.sync_active_ui(Some(window), cx);
+            cx.notify();
+        }
+    }
+
+    fn surface_file_error(
+        &mut self,
+        report: FileErrorReport,
+        retry_doc: Option<Entity<Document>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.last_error = Some(PendingError {
+                report: report.clone(),
+                retry_doc,
+            });
+        }
+        cx.emit(WorkspaceEvent::FileError(report));
+    }
+
+    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
+    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.last_error.as_ref().map(|e| &e.report))
+    }
+
+    /// Clears the surfaced file error.
+    pub fn dismiss_file_error(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.last_error = None;
+        }
+    }
+
+    /// Handles a user response to the surfaced file error (`Retry`, `SaveAs`, `RemoveFromRecent`,
+    /// `Cancel`).
+    pub fn resolve_file_error(
+        &mut self,
+        action: ErrorAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.last_error.take())
+        else {
+            return;
+        };
+        match action {
+            ErrorAction::Cancel => {}
+            ErrorAction::RemoveFromRecent => {
+                if let Some(path) = pending.report.path {
+                    self.remove_from_recent(&path, cx);
+                }
+            }
+            ErrorAction::Retry => {
+                if let (Some(doc), Some(path)) = (pending.retry_doc, pending.report.path) {
+                    let update_path = doc
+                        .read(cx)
+                        .path()
+                        .is_none_or(|existing| !files::paths_match(existing, &path));
+                    self.write_document_to_path(doc, path, update_path, window, cx);
+                }
+            }
+            ErrorAction::SaveAs => {
+                if let Some(doc) = pending.retry_doc {
+                    self.save_as_document(doc, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Dirty document awaiting an unsaved-changes dialog decision (`U2.4`).
+    pub fn pending_close_dirty(&self) -> Option<&Entity<Document>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.pending_close_dirty.as_ref())
+    }
+
+    /// Clears the pending dirty-close state (for example on dialog Cancel).
+    pub fn clear_pending_close_dirty(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_close_dirty = None;
+        }
+    }
+
+    fn record_recent_for_doc(&self, doc_handle: &Entity<Document>, cx: &mut Context<Self>) {
+        let doc = doc_handle.read(cx);
+        let Some(path) = doc.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
+        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let entry = RecentEntry {
+            path: path.clone(),
+            opened: SystemTime::now(),
+            center: (center.x, center.y),
+            zoom,
+            parts,
+        };
+        let recent = cx.default_global::<RecentFiles>();
+        // Remove any symlink/relative alias before recording the latest entry at index 0.
+        let alias: Option<PathBuf> = recent
+            .entries()
+            .iter()
+            .find(|existing| existing.path != path && files::paths_match(&existing.path, &path))
+            .map(|existing| existing.path.clone());
+        if let Some(alias) = alias {
+            recent.remove(&alias);
+        }
+        recent.record(entry);
+        persist_recent_if_configured(cx);
+    }
+
+    fn update_recent_camera_if_present(
+        &self,
+        doc_handle: &Entity<Document>,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = doc_handle.read(cx);
+        if doc.state() != DocState::Ready {
+            return;
+        }
+        let Some(path) = doc.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
+        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let Some(recent) = cx.try_global::<RecentFiles>() else {
+            return;
+        };
+        let Some(existing) = find_recent_entry(recent, &path) else {
+            return;
+        };
+        let mut updated = existing.clone();
+        updated.center = (center.x, center.y);
+        updated.zoom = zoom;
+        updated.parts = parts;
+        let target_path = updated.path.clone();
+        let entries_mut = cx.global_mut::<RecentFiles>();
+        // Keep the entry's position/timestamp unchanged; only refresh its camera and part count.
+        let mut rebuilt = entries_mut.entries().to_vec();
+        if let Some(slot) = rebuilt.iter_mut().find(|e| e.path == target_path) {
+            *slot = updated;
+        }
+        *entries_mut = RecentFiles::new();
+        for e in rebuilt.into_iter().rev() {
+            entries_mut.record(e);
+        }
+        persist_recent_if_configured(cx);
+    }
+
+    fn remove_from_recent(&self, path: &Path, cx: &mut Context<Self>) {
+        let Some(recent) = cx.try_global::<RecentFiles>() else {
+            return;
+        };
+        let matched = find_recent_entry(recent, path).map(|e| e.path.clone());
+        let target = matched.as_deref().unwrap_or(path);
+        if cx.global_mut::<RecentFiles>().remove(target) {
+            persist_recent_if_configured(cx);
+        }
     }
 
     /// Activates the next tab, wrapping around (Window > Next Tab, Ctrl+Tab).
@@ -654,6 +1469,42 @@ impl Workspace {
     }
 }
 
+fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
+    recent.get(path).or_else(|| {
+        recent
+            .entries()
+            .iter()
+            .find(|e| files::paths_match(&e.path, path))
+    })
+}
+
+fn capture_camera_state(canvas: &SheetCanvas) -> (Pt, f64) {
+    let camera = canvas.camera();
+    let viewport = canvas.viewport();
+    let center_px = point(
+        f64::from(viewport.origin.x) + f64::from(viewport.size.width) / 2.0,
+        f64::from(viewport.origin.y) + f64::from(viewport.size.height) / 2.0,
+    );
+    (camera.screen_to_world(center_px), camera.zoom())
+}
+
+fn persist_recent_if_configured(cx: &mut App) {
+    let Some(path) = cx
+        .try_global::<RecentFilesPath>()
+        .map(|store| store.0.clone())
+    else {
+        return;
+    };
+    let Some(snapshot) = cx.try_global::<RecentFiles>().cloned() else {
+        return;
+    };
+    cx.background_executor()
+        .spawn(async move {
+            let _ = snapshot.save(&path);
+        })
+        .detach();
+}
+
 fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
     let (id, label) = match panel {
         Panel::Toolbox => ("splitter-toolbox", "Toolbox splitter"),
@@ -717,6 +1568,10 @@ impl Render for Workspace {
         ));
         let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
 
+        let loading_name = sheet.active.and_then(|idx| {
+            let doc = sheet.documents.get(idx)?.read(cx);
+            (doc.state() == DocState::Loading).then(|| doc.name().clone())
+        });
         let sheet_area = div()
             .id("sheet-area")
             .debug_selector(|| "sheet-area".to_owned())
@@ -725,6 +1580,21 @@ impl Render for Workspace {
             .h_full()
             .rounded(px(SHEET_RADIUS))
             .overflow_hidden()
+            .when_some(loading_name, |area, name| {
+                area.bg(theme::color(active.stage_paper))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("sheet-loading")
+                            .debug_selector(|| "sheet-loading".to_owned())
+                            .font_family("Inter")
+                            .text_size(px(14.0))
+                            .text_color(theme::color(active.stage_ink))
+                            .child(format!("Loading {name}\u{2026}")),
+                    )
+            })
             .when_some(sheet.canvas.clone(), |area, canvas| {
                 area.child(canvas.cached(StyleRefinement::default().size_full()))
             });
@@ -789,9 +1659,29 @@ impl Render for Workspace {
                 ),
             );
 
-        root.key_context(actions::KeyContext::Workspace.as_str())
+        let workspace_focus = sheet.focus_handle.clone();
+        root.track_focus(&workspace_focus)
+            .key_context(actions::KeyContext::Workspace.as_str())
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.handle_drop(paths.paths(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NewDocument, window, cx| {
                 this.new_document(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Open, window, cx| {
+                this.open_prompt(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
+                this.open_recent_index(action.index, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.save_active(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveAs, window, cx| {
+                this.save_active_as(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.close_active_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.next_tab(window, cx);
@@ -2043,5 +2933,755 @@ mod tests {
 
             app.quit();
         }
+    }
+
+    struct TestTempDir {
+        path: PathBuf,
+        protected: Vec<(PathBuf, std::fs::Permissions)>,
+    }
+
+    impl TestTempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("omnia_u2_3_{tag}_{}_{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self {
+                path,
+                protected: Vec::new(),
+            }
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+
+        fn restore_on_drop(&mut self, path: PathBuf, original: std::fs::Permissions) {
+            self.protected.push((path, original));
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            for (path, orig) in self.protected.iter().rev() {
+                let _ = std::fs::set_permissions(path, orig.clone());
+            }
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_omnia_with_parts(path: &Path, count: usize) -> Vec<u8> {
+        let lib = SymbolLibrary::builtin();
+        let symbol = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        for i in 0..count {
+            let des = format!("R{}", i + 1);
+            let gx = (i % 10) as i32 * 8;
+            let gy = (i / 10) as i32 * 8;
+            doc.apply(lib.place_command(
+                symbol,
+                omnia_doc::Pt {
+                    x: gx * omnia_doc::GRID_NM,
+                    y: gy * omnia_doc::GRID_NM,
+                },
+                omnia_doc::Orient::default(),
+                des.into(),
+                "1k".into(),
+            ))
+            .unwrap();
+        }
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    fn open_with_workspace(
+        cx: &mut TestAppContext,
+        make: impl FnOnce(&mut Context<Workspace>) -> Workspace + 'static,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::theme::ActiveTheme::install(cx);
+            let bindings = crate::keymap::default_bindings();
+            assert!(crate::keymap::conflicts(&bindings).is_empty(), "UINV4");
+            cx.bind_keys(bindings);
+            cx.set_global(RecentFiles::default());
+        });
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(make);
+            crate::shell::Shell::new(ws, window, cx)
+        });
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let ws = cx.update(|_, cx| shell.read(cx).workspace().unwrap().clone());
+        (ws, cx)
+    }
+
+    #[gpui::test]
+    fn utc_open_loads_100_parts_via_picker_shows_loading_tab_and_records_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_open");
+        let a_path = dir.file("a.omnia");
+        write_omnia_with_parts(&a_path, 100);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+
+        // Same-frame loading state check when open_paths starts.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![a_path.clone()], window, cx);
+            });
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            let loading_doc = ws.documents()[1].read(cx);
+            assert_eq!(loading_doc.state(), DocState::Loading);
+            assert_eq!(loading_doc.name().as_ref(), "a");
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_index(), Some(1));
+            assert_eq!(ws.active_counts(), Some((100, 200)));
+            let active_doc = ws.active_document().unwrap().read(cx);
+            assert_eq!(active_doc.state(), DocState::Ready);
+            assert_eq!(active_doc.part_count(cx), 100);
+            let readouts = ws.readouts().unwrap().read(cx);
+            assert_eq!(readouts.counts(), Some((100, 200)));
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &a_path));
+        });
+        assert_eq!(active_title(&h, cx), "a \u{2014} Omnia");
+
+        // Verify Ctrl+O picker flow opens another file as well.
+        let b_path = dir.file("b.omnia");
+        write_omnia_with_parts(&b_path, 2);
+        keys(cx, "ctrl-o");
+        assert!(cx.did_prompt_for_paths());
+        let chosen = b_path.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3);
+            assert_eq!(ws.active_index(), Some(2));
+            assert_eq!(ws.active_counts(), Some((2, 4)));
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &b_path));
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_twice_activates_existing_tab_without_duplicating(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_open_twice");
+        let a_path = dir.file("a.omnia");
+        let b_path = dir.file("b.omnia");
+        write_omnia_with_parts(&a_path, 1);
+        write_omnia_with_parts(&b_path, 2);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![a_path.clone(), b_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).documents().len(), 3);
+            assert_eq!(h.workspace.read(cx).active_index(), Some(2));
+        });
+
+        keys(cx, "ctrl-o");
+        let chosen = a_path.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3, "no duplicate tab");
+            assert_eq!(ws.active_index(), Some(1), "existing tab activated");
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_bad_closes_placeholder_leaves_no_empty_tab_and_offers_remove_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_open_bad");
+        let future_path = dir.file("future.omnia");
+        std::fs::write(
+            &future_path,
+            "(version: 4, revision: 0, part_defs: [], parts: [], wires: [], labels: [])",
+        )
+        .unwrap();
+        let corrupt_path = dir.file("corrupt.omnia");
+        std::fs::write(&corrupt_path, "(version: 3, parts: [").unwrap();
+        let unknown_sym_path = dir.file("unknown.omnia");
+        let bad_part = omnia_doc::Part {
+            symbol: omnia_doc::SymbolId(999),
+            at: Pt::ZERO,
+            orient: omnia_doc::Orient::IDENTITY,
+            designator: "U1".into(),
+            value: "BAD".into(),
+        };
+        let sym_doc = omnia_doc::Doc::from_items(
+            [(
+                bad_part,
+                vec![Pt::ZERO],
+                omnia_doc::Rect::new(Pt::ZERO, Pt::ZERO).unwrap(),
+            )],
+            [],
+            [],
+        )
+        .unwrap();
+        let (sym_bytes, _) = files::serialize_doc(&sym_doc).unwrap();
+        std::fs::write(&unknown_sym_path, sym_bytes).unwrap();
+        let missing_path = dir.file("missing.omnia");
+
+        type ErrorCheck = fn(&FileErrorReport);
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_empty_sheet(cx));
+        let cases: [(&Path, ErrorCheck); 3] = [
+            (&future_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('4')),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&corrupt_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(_)),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(
+                    err.reason.as_ref(),
+                    "The file is not a valid Omnia schematic."
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&unknown_sym_path, |err| {
+                assert_eq!(
+                    err.error,
+                    FileError::UnknownSymbol(omnia_symbols::UnknownSymbol {
+                        symbol: omnia_doc::SymbolId(999)
+                    })
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+        ];
+        for (bad, check_error) in cases {
+            cx.update(|window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.open_paths(vec![bad.to_path_buf()], window, cx)
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let ws_ref = ws.read(cx);
+                assert!(
+                    ws_ref.documents().is_empty(),
+                    "no placeholder/empty tab remains"
+                );
+                let err = ws_ref.last_file_error().expect("error surfaced");
+                let name = bad.file_name().unwrap().to_string_lossy().into_owned();
+                assert!(err.file_name.contains(&name), "file_name={}", err.file_name);
+                check_error(err);
+            });
+        }
+
+        // Missing file opened from RecentFiles offers Remove from Recent and honors it.
+        cx.update(|window, cx| {
+            let mut recent = RecentFiles::default();
+            recent.record(crate::persist::RecentEntry {
+                path: missing_path.clone(),
+                center: (0, 0),
+                zoom: 1.0,
+                opened: SystemTime::now(),
+                parts: 3,
+            });
+            cx.set_global(recent);
+            ws.update(cx, |ws, cx| ws.open_recent_index(0, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            {
+                let ws_ref = ws.read(cx);
+                assert!(ws_ref.documents().is_empty());
+                let err = ws_ref.last_file_error().expect("missing recent error");
+                assert!(err.file_name.contains("missing.omnia"));
+                assert!(err.error.is_missing());
+                assert_eq!(err.reason.as_ref(), "The file could not be found.");
+                assert_eq!(
+                    err.actions,
+                    vec![ErrorAction::RemoveFromRecent, ErrorAction::Cancel]
+                );
+            }
+            ws.update(cx, |ws, cx| {
+                ws.resolve_file_error(ErrorAction::RemoveFromRecent, window, cx);
+            });
+            assert!(cx.global::<RecentFiles>().is_empty());
+            assert!(ws.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_drop_opens_valid_files_and_rejects_non_omnia(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_open_drop");
+        let a_path = dir.file("one.omnia");
+        let b_path = dir.file("two.omnia");
+        let txt_path = dir.file("notes.txt");
+        write_omnia_with_parts(&a_path, 1);
+        write_omnia_with_parts(&b_path, 2);
+        std::fs::write(&txt_path, b"not a schematic").unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        let dropped = gpui::ExternalPaths(vec![a_path, txt_path, b_path].into());
+        cx.update(|window, cx| {
+            let _ = window.dispatch_event(
+                gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+                    position: SHEET_POINT,
+                    paths: dropped,
+                }),
+                cx,
+            );
+            let _ = window.dispatch_event(
+                gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Submit {
+                    position: SHEET_POINT,
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3, "Untitled 1 + two dropped .omnia");
+            let err = ws.last_file_error().expect("rejected non-omnia report");
+            assert!(err.file_name.contains("notes.txt"), "{}", err.file_name);
+        });
+    }
+
+    #[gpui::test]
+    fn utc_save_untitled_writes_file_clears_modified_and_updates_status_and_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_save_untitled");
+        let target_no_ext = dir.file("b");
+        let target_omnia = dir.file("b.omnia");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFiles::default());
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        assert!(cx.did_prompt_for_new_path());
+        let chosen = target_no_ext.clone();
+        cx.simulate_new_path_selection(move |_| Some(chosen));
+        cx.run_until_parked();
+
+        assert!(target_omnia.exists());
+        let disk = files::load_doc(&target_omnia, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(disk.parts().count(), 1);
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert_eq!(doc.name().as_ref(), "b");
+            assert!(!doc.is_modified(cx));
+            assert_eq!(ws.status_bar().unwrap().read(cx).message(), "Saved b.omnia");
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &target_omnia));
+        });
+        assert_eq!(active_title(&h, cx), "b \u{2014} Omnia");
+    }
+
+    #[gpui::test]
+    fn utc_save_cancel_writes_nothing_keeps_modified_and_raises_no_error(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_save_cancel");
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+
+        assert_eq!(std::fs::read_dir(&dir.path).unwrap().count(), 0);
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            assert!(doc.path().is_none());
+            assert!(ws.last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn utc_save_fail_keeps_existing_file_modified_state_and_no_temp_files(cx: &mut TestAppContext) {
+        let mut dir = TestTempDir::new("utc_save_fail");
+        let locked = dir.file("locked.omnia");
+        let original = write_omnia_with_parts(&locked, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![locked.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        let orig_locked_perms = std::fs::metadata(&locked).unwrap().permissions();
+        let mut perm = orig_locked_perms.clone();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&locked, perm).unwrap();
+        dir.restore_on_drop(locked.clone(), orig_locked_perms);
+
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 20))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        cx.run_until_parked();
+
+        assert_eq!(std::fs::read(&locked).unwrap(), original);
+        for entry in std::fs::read_dir(&dir.path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "stray temp file {name}");
+        }
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            let err = ws.last_file_error().expect("save error surfaced");
+            assert!(err.file_name.contains("locked.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
+            assert_eq!(
+                err.actions,
+                vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+            );
+        });
+
+        // Cross-platform unwritable parent path (regular file blocking directory creation).
+        let file_blocker = dir.file("file_blocker");
+        std::fs::write(&file_blocker, b"blocker").unwrap();
+        let bad_parent_target = file_blocker.join("child.omnia");
+        cx.update(|_, cx| {
+            h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
+        });
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(move |_| Some(bad_parent_target));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file_blocker).unwrap(), b"blocker");
+        for entry in std::fs::read_dir(&dir.path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "stray temp file {name}");
+        }
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            let err = ws
+                .last_file_error()
+                .expect("unwritable parent error surfaced");
+            assert!(err.file_name.contains("child.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
+            assert_eq!(
+                err.actions,
+                vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+            );
+        });
+
+        // Unix 0o555 read-only directory save failure in the app flow.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let ro_dir = dir.file("ro_dir");
+            std::fs::create_dir_all(&ro_dir).unwrap();
+            let orig_dir_perms = std::fs::metadata(&ro_dir).unwrap().permissions();
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            dir.restore_on_drop(ro_dir.clone(), orig_dir_perms);
+
+            let ro_dir_target = ro_dir.join("in_ro.omnia");
+            cx.update(|_, cx| {
+                h.workspace.update(cx, |ws, _| ws.dismiss_file_error());
+            });
+            keys(cx, "ctrl-shift-s");
+            assert!(cx.did_prompt_for_new_path());
+            let target_pick = ro_dir_target.clone();
+            cx.simulate_new_path_selection(move |_| Some(target_pick));
+            cx.run_until_parked();
+            assert!(!ro_dir_target.exists());
+            for entry in std::fs::read_dir(&ro_dir).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                assert!(!name.contains(".tmp"), "stray temp file {name}");
+            }
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                let doc = ws.active_document().unwrap().read(cx);
+                assert!(doc.is_modified(cx));
+                let err = ws.last_file_error().expect("ro_dir save error surfaced");
+                assert!(err.file_name.contains("in_ro.omnia"));
+                assert_eq!(
+                    err.actions,
+                    vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+                );
+            });
+        }
+
+        // Save As over a path open in another tab is refused without overwriting.
+        let other = dir.file("other.omnia");
+        write_omnia_with_parts(&other, 3);
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![other.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        let dup_target = locked.clone();
+        cx.simulate_new_path_selection(move |_| Some(dup_target));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let err = ws.last_file_error().expect("already-open save refused");
+            assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+        });
+    }
+
+    #[gpui::test]
+    fn ud7_edit_during_save_keeps_modified_and_reopen_restores_camera(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("ud7_camera_edit");
+        let path = dir.file("cam.omnia");
+        write_omnia_with_parts(&path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        // Zoom/pan away from origin and verify save + edit-before-completion.
+        cx.update(|window, cx| {
+            let canvas = h.workspace.read(cx).canvas().unwrap().clone();
+            canvas.update(cx, |canvas, cx| {
+                canvas.zoom_step(2, window, cx);
+            });
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 12))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .state(),
+                DocState::Saving
+            );
+            // Concurrent Save / Save As while a save is already in flight is a no-op.
+            h.workspace.update(cx, |ws, cx| {
+                ws.save_active(window, cx);
+                ws.save_active_as(window, cx);
+            });
+            // Apply an edit while the background save is in flight.
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R3", 24))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(!cx.did_prompt_for_new_path());
+
+        let disk = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(disk.parts().count(), 2, "file contains pre-edit snapshot");
+        let expected_zoom = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(
+                doc.is_modified(cx),
+                "later edit keeps document modified after in-flight save succeeds (UINV7)"
+            );
+            doc.canvas().read(cx).camera().zoom()
+        });
+
+        // Clean save so close proceeds directly, then reopen and verify camera restore.
+        keys(cx, "ctrl-s");
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let zoom = h
+                .workspace
+                .read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .camera()
+                .zoom();
+            assert!((zoom - expected_zoom).abs() < 1e-6);
+        });
+    }
+
+    #[gpui::test]
+    fn close_tab_handles_ctrl_w_middle_click_hover_x_and_dirty_guard(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        keys(cx, "ctrl-n ctrl-n");
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 3));
+
+        // Close clean active tab via Ctrl+W.
+        keys(cx, "ctrl-w");
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 2));
+
+        // Close clean tab 0 via middle-click.
+        let tab0 = rect(bounds(cx, &tab_selector(0)));
+        let mid = point(px(tab0.0 + tab0.2 * 0.5), px(tab0.1 + tab0.3 * 0.5));
+        cx.simulate_mouse_down(mid, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(mid, MouseButton::Middle, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 1));
+
+        // Dirty tab refuses silent close and records hook for U2.4.
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        cx.update(|_, cx| {
+            let doc = h.workspace.read(cx).active_document().unwrap().clone();
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+            assert_eq!(h.workspace.read(cx).pending_close_dirty(), Some(&doc));
+            h.workspace
+                .update(cx, |ws, _cx| ws.clear_pending_close_dirty());
+        });
+
+        let tab0 = rect(bounds(cx, &tab_selector(0)));
+        cx.simulate_mouse_move(
+            point(px(tab0.0 + tab0.2 * 0.5), px(tab0.1 + tab0.3 * 0.5)),
+            None,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        click_on(cx, "tab-0-close");
+        cx.update(|window, cx| {
+            let doc = h.workspace.read(cx).active_document().unwrap().clone();
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+            assert_eq!(h.workspace.read(cx).pending_close_dirty(), Some(&doc));
+            h.workspace
+                .update(cx, |ws, cx| ws.force_close_document(&doc, window, cx));
+            assert!(h.workspace.read(cx).documents().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn cli_paths_open_documents_and_surface_missing_path(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("cli_paths");
+        let valid = dir.file("cli.omnia");
+        let missing = dir.file("nope.omnia");
+        write_omnia_with_parts(&valid, 4);
+
+        let (ws, cx) = open_with_workspace(cx, move |cx| {
+            Workspace::new(None).with_paths(vec![valid.clone(), missing.clone()], cx)
+        });
+        cx.update(|_, cx| {
+            let ws_ref = ws.read(cx);
+            assert_eq!(ws_ref.documents().len(), 1);
+            assert_eq!(ws_ref.active_counts(), Some((4, 8)));
+            let err = ws_ref.last_file_error().expect("missing CLI path reported");
+            assert!(err.file_name.contains("nope.omnia"), "{}", err.file_name);
+        });
     }
 }

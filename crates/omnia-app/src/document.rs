@@ -5,7 +5,7 @@
 //! and undo history are preserved (UINV8). Dirty tracking compares [`Doc::history_cursor`]
 //! against the cursor captured at the last save ([`HistoryMark::Cursor`], U2.1, UINV6).
 
-use crate::chrome::tab_strip::TabInfo;
+use crate::{chrome::tab_strip::TabInfo, files::FileError};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, SharedString, Subscription,
 };
@@ -32,7 +32,7 @@ pub enum HistoryMark {
     Cursor(u64),
 }
 
-/// Events emitted by [`Document`] when its modified flag, history, counts or name change.
+/// Events emitted by [`Document`] when its modified flag, history, counts, name or file state change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentEvent {
     Modified(bool),
@@ -43,6 +43,7 @@ pub enum DocumentEvent {
     Renamed,
     Saved,
     Loaded,
+    Failed(FileError),
 }
 
 /// An open document and its canvas (UD4, UD6).
@@ -63,6 +64,16 @@ pub struct Document {
 }
 
 impl EventEmitter<DocumentEvent> for Document {}
+
+struct MountedCanvas {
+    canvas: Entity<SheetCanvas>,
+    cursor: u64,
+    can_undo: bool,
+    can_redo: bool,
+    counts: (usize, usize),
+    has_selection: bool,
+    subscriptions: Vec<Subscription>,
+}
 
 impl Document {
     /// Display name of the `n`-th untitled document in a session (UK14).
@@ -86,8 +97,31 @@ impl Document {
         Self::from_doc(doc, None, Self::untitled_name(n), theme, cx)
     }
 
+    /// Creates a loading placeholder document for `path` (`UD7`, `D8`).
+    pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self {
+        let name = Self::name_for_path(&path);
+        let doc = cx.new(|_| Doc::new());
+        let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+        let canvas = cx.new(|cx| SheetCanvas::new(camera, theme, cx));
+        Self {
+            doc,
+            canvas,
+            path: Some(path),
+            name,
+            saved: HistoryMark::Cursor(0),
+            state: DocState::Loading,
+            last_cursor: 0,
+            last_modified: false,
+            last_can_undo: false,
+            last_can_redo: false,
+            last_counts: (0, 0),
+            last_has_selection: false,
+            _subscriptions: Vec::new(),
+        }
+    }
+
     /// Wraps an existing `Doc` entity in a ready [`Document`] with its own [`SheetCanvas`] and
-    /// [`OverlayView`], starting unmodified at `doc`'s current history cursor.
+    /// [`OverlayView`], starting unmodified at `doc`'s current history cursor and default camera.
     pub fn from_doc(
         doc: Entity<Doc>,
         path: Option<PathBuf>,
@@ -95,7 +129,49 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+        Self::from_doc_with_camera(
+            doc,
+            path,
+            name,
+            Camera::new(Pt::ZERO, 1.0, Bounds::default()),
+            theme,
+            cx,
+        )
+    }
+
+    /// Wraps an existing `Doc` entity in a ready [`Document`] with the given initial `camera`.
+    pub fn from_doc_with_camera(
+        doc: Entity<Doc>,
+        path: Option<PathBuf>,
+        name: SharedString,
+        camera: Camera,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mounted = Self::build_canvas_and_subscriptions(&doc, camera, theme, cx);
+        Self {
+            doc,
+            canvas: mounted.canvas,
+            path,
+            name,
+            saved: HistoryMark::Cursor(mounted.cursor),
+            state: DocState::Ready,
+            last_cursor: mounted.cursor,
+            last_modified: false,
+            last_can_undo: mounted.can_undo,
+            last_can_redo: mounted.can_redo,
+            last_counts: mounted.counts,
+            last_has_selection: mounted.has_selection,
+            _subscriptions: mounted.subscriptions,
+        }
+    }
+
+    fn build_canvas_and_subscriptions(
+        doc: &Entity<Doc>,
+        camera: Camera,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> MountedCanvas {
         let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
         let canvas = cx.new(|cx| {
             let mut canvas = SheetCanvas::new(camera, theme, cx);
@@ -131,7 +207,7 @@ impl Document {
         let history_sub = SheetCanvas::subscribe_history(&canvas, cx, |this, _history, cx| {
             this.sync(cx);
         });
-        let doc_sub = cx.observe(&doc, |this, _doc, cx| {
+        let doc_sub = cx.observe(doc, |this, _doc, cx| {
             this.sync(cx);
         });
         let selection_sub = cx.subscribe(&overlay, |this, overlay, event: &OverlayEvent, cx| {
@@ -142,20 +218,14 @@ impl Document {
                 cx.emit(DocumentEvent::SelectionChanged(has_selection));
             }
         });
-        Self {
-            doc,
+        MountedCanvas {
             canvas,
-            path,
-            name,
-            saved: HistoryMark::Cursor(cursor),
-            state: DocState::Ready,
-            last_cursor: cursor,
-            last_modified: false,
-            last_can_undo: can_undo,
-            last_can_redo: can_redo,
-            last_counts: (parts, nets),
-            last_has_selection: has_selection,
-            _subscriptions: vec![history_sub, doc_sub, selection_sub],
+            cursor,
+            can_undo,
+            can_redo,
+            counts: (parts, nets),
+            has_selection,
+            subscriptions: vec![history_sub, doc_sub, selection_sub],
         }
     }
 
@@ -189,6 +259,9 @@ impl Document {
 
     /// Whether the document differs from its last saved state (`UD6`, `UINV6`).
     pub fn is_modified(&self, cx: &App) -> bool {
+        if self.state == DocState::Loading {
+            return false;
+        }
         match self.saved {
             HistoryMark::Cursor(saved) => self.doc.read(cx).history_cursor() != saved,
         }
@@ -230,12 +303,70 @@ impl Document {
         }
     }
 
+    /// Completes a background load by mounting the parsed `doc`, `camera`, and canvas (`UD7`, `D8`).
+    pub fn finish_loading(
+        &mut self,
+        doc: Entity<Doc>,
+        path: PathBuf,
+        camera: Camera,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) {
+        let mounted = Self::build_canvas_and_subscriptions(&doc, camera, theme, cx);
+        self.doc = doc;
+        self.canvas = mounted.canvas;
+        self.path = Some(path.clone());
+        self.name = Self::name_for_path(&path);
+        self.saved = HistoryMark::Cursor(mounted.cursor);
+        self.state = DocState::Ready;
+        self.last_cursor = mounted.cursor;
+        self.last_modified = false;
+        self.last_can_undo = mounted.can_undo;
+        self.last_can_redo = mounted.can_redo;
+        self.last_counts = mounted.counts;
+        self.last_has_selection = mounted.has_selection;
+        self._subscriptions = mounted.subscriptions;
+        cx.emit(DocumentEvent::Loaded);
+        cx.notify();
+    }
+
+    /// Transitions a loading document to `Failed` and emits [`DocumentEvent::Failed`].
+    pub fn fail_loading(&mut self, error: FileError, cx: &mut Context<Self>) {
+        self.state = DocState::Failed;
+        cx.emit(DocumentEvent::Failed(error));
+        cx.notify();
+    }
+
+    /// Updates the lifecycle state (for example `Ready` -> `Saving` -> `Ready`).
+    pub fn set_state(&mut self, state: DocState, cx: &mut Context<Self>) {
+        if self.state != state {
+            self.state = state;
+            cx.notify();
+        }
+    }
+
     /// Records the current history cursor as the saved point and emits [`DocumentEvent::Saved`]
     /// (plus [`DocumentEvent::Modified`] if the modified state changed).
     pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
-        self.saved = HistoryMark::Cursor(self.doc.read(cx).history_cursor());
+        let cursor = self.doc.read(cx).history_cursor();
+        self.mark_saved_at(cursor, cx);
+    }
+
+    /// Records `cursor` (captured before an async write) as the saved point (`UD7`, `UINV7`).
+    /// Any edits committed while the write was in flight advance the live cursor past `cursor`,
+    /// keeping the document modified.
+    pub fn mark_saved_at(&mut self, cursor: u64, cx: &mut Context<Self>) {
+        self.state = DocState::Ready;
+        self.saved = HistoryMark::Cursor(cursor);
         self.sync(cx);
         cx.emit(DocumentEvent::Saved);
+    }
+
+    /// Restores ready state after a failed save without moving the save point (`UD7`, `UINV7`).
+    pub fn fail_saving(&mut self, error: FileError, cx: &mut Context<Self>) {
+        self.state = DocState::Ready;
+        cx.emit(DocumentEvent::Failed(error));
+        cx.notify();
     }
 
     /// Binds a file path, updates the tab label to its stem (UQ4), and emits
