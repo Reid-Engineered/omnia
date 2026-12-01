@@ -780,8 +780,8 @@ mod tests {
     };
 
     use omnia_doc::{
-        Command, ItemId, Label, LabelId, Orient, PIN_LATTICE_NM, PartId, Pt, Rect, TextField,
-        WireId,
+        Command, ItemId, Label, LabelId, Orient, PIN_LATTICE_NM, Params, Part, PartId, PlaceDef,
+        Pt, Rect, TextField, Wire, WireId,
     };
     use proptest::{collection::vec, prelude::*};
     use serde_json::{Value, json};
@@ -789,6 +789,7 @@ mod tests {
     use super::*;
     use crate::{
         ErrorCode,
+        error::BlockerDto,
         schema::{
             Bounds, ChangeDto, EditOp, Include, InspectArgs, ItemRef, NetKey, NetsArgs, NoArgs,
             OrientName, PartRef, PinRef, Point, PreviewId, QueryArgs, QueryMode, TextFieldName,
@@ -1138,6 +1139,7 @@ mod tests {
             EditOp::Move {
                 items: vec![ItemRef(ItemId::Part(PartId(99)))],
                 delta: p(1, 0),
+                invert_follow: false,
             },
         ];
         let r = send(&mut svc, s, &apply_req(d, 1, &ops, None, None));
@@ -1983,6 +1985,7 @@ mod tests {
             EditOp::Move {
                 items: vec![ItemRef(ItemId::Part(PartId(1)))],
                 delta: p(0, 2),
+                invert_follow: false,
             },
         ];
         let run = |preview: &Request| {
@@ -2017,6 +2020,424 @@ mod tests {
         assert_ne!(text, typed.to_json());
         let decoded = Request::from_slice(text.as_bytes()).unwrap();
         assert_eq!(run(&typed), run(&decoded));
+    }
+
+    // ---- A2.2: follow on move and reorient -------------------------------------------------
+
+    fn grid_pt(x: i32, y: i32) -> Pt {
+        Pt {
+            x: x * omnia_doc::GRID_NM,
+            y: y * omnia_doc::GRID_NM,
+        }
+    }
+
+    fn grid_point(x: i32, y: i32) -> Point {
+        Point(grid_pt(x, y))
+    }
+
+    fn place_unmodelled(designator: &str, local_pins: Vec<Pt>) -> Command {
+        Command::PlacePart {
+            part: Part {
+                symbol: omnia_doc::SymbolId(0),
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: designator.into(),
+                value: "".into(),
+            },
+            local_pins,
+            local_bounds: Rect::from_points(Pt::ZERO, Pt::ZERO).unwrap(),
+            def: PlaceDef::Unmodelled,
+            params: Params::new(),
+        }
+    }
+
+    /// Mirrors `omnia_doc::follow::tests::fan` using `SymbolId(0)` so `diff::diff` resolves it.
+    fn fan_doc(n: i32) -> (Doc, PartId, Vec<(Pt, Pt)>) {
+        let mut doc = Doc::new();
+        let pins: Vec<Pt> = (0..n).map(|y| grid_pt(0, y * 4)).collect();
+        let main_change = doc.apply(place_unmodelled("U1", pins.clone())).unwrap();
+        let ItemId::Part(main_id) = main_change.added[0] else {
+            panic!("expected placed part");
+        };
+        let mut pairs = Vec::with_capacity(pins.len());
+        let mut setup = Vec::new();
+        for (i, &a) in pins.iter().enumerate() {
+            let b = Pt {
+                x: a.x - 6 * omnia_doc::GRID_NM,
+                ..a
+            };
+            pairs.push((a, b));
+            setup.push(place_unmodelled(&format!("J{i}"), vec![b]));
+            setup.push(Command::AddWires(vec![Wire { a, b }]));
+        }
+        if !setup.is_empty() {
+            doc.apply(Command::Batch(setup)).unwrap();
+        }
+        (doc, main_id, pairs)
+    }
+
+    #[test]
+    fn a2_2_tc_move_01_to_05_follow_and_invert_follow_match_omnia_doc() {
+        // TC-move-01 and TC-move-05: real built-in Resistor-IEEE-Standard wired at both pins.
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        let d = new_doc(&mut svc, s);
+        let symbols = svc.symbols().clone();
+        let res_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+
+        let place_ops = [
+            place(RESISTOR, grid_point(-12, -4), Orient::IDENTITY, "R_L"),
+            place(RESISTOR, grid_point(0, 0), Orient::ROT_90, "R_M"),
+            place(RESISTOR, grid_point(-12, 4), Orient::IDENTITY, "R_R"),
+        ];
+        send(&mut svc, s, &apply_req(d, 0, &place_ops, None, None));
+
+        let mut direct_doc = Doc::new();
+        direct_doc
+            .apply(Command::Batch(vec![
+                symbols.place_command(
+                    res_id,
+                    grid_pt(-12, -4),
+                    Orient::IDENTITY,
+                    "R_L".into(),
+                    "10k".into(),
+                ),
+                symbols.place_command(
+                    res_id,
+                    grid_pt(0, 0),
+                    Orient::ROT_90,
+                    "R_M".into(),
+                    "10k".into(),
+                ),
+                symbols.place_command(
+                    res_id,
+                    grid_pt(-12, 4),
+                    Orient::IDENTITY,
+                    "R_R".into(),
+                    "10k".into(),
+                ),
+            ]))
+            .unwrap();
+
+        let (l_pin, m_top, m_bottom, r_pin) = {
+            let live = doc(&svc, s, d);
+            let left = live.pins(PartId(0)).unwrap()[1];
+            let mid = live.pins(PartId(1)).unwrap();
+            let right = live.pins(PartId(2)).unwrap()[1];
+            (left, mid[0], mid[1], right)
+        };
+        let corner_l = Pt {
+            x: l_pin.x,
+            y: m_top.y,
+        };
+        let corner_r = Pt {
+            x: r_pin.x,
+            y: m_bottom.y,
+        };
+        let wire_ops = [EditOp::AddWires {
+            wires: vec![
+                [Point(l_pin), Point(corner_l)],
+                [Point(corner_l), Point(m_top)],
+                [Point(r_pin), Point(corner_r)],
+                [Point(corner_r), Point(m_bottom)],
+            ],
+        }];
+        send(&mut svc, s, &apply_req(d, 1, &wire_ops, None, None));
+        direct_doc
+            .apply(Command::AddWires(vec![
+                Wire {
+                    a: l_pin,
+                    b: corner_l,
+                },
+                Wire {
+                    a: corner_l,
+                    b: m_top,
+                },
+                Wire {
+                    a: r_pin,
+                    b: corner_r,
+                },
+                Wire {
+                    a: corner_r,
+                    b: m_bottom,
+                },
+            ]))
+            .unwrap();
+        assert!(doc(&svc, s, d).content_eq(&direct_doc));
+
+        // TC-move-01: move R_M one grid step right with `invert_follow` omitted (defaults to false).
+        let pre_move_snapshot = snapshot(doc(&svc, s, d));
+        let omitted_json = json!({
+            "op": "preview",
+            "params": {
+                "doc_id": d.to_string(),
+                "expected_revision": 2,
+                "operations": [{
+                    "op": "move",
+                    "items": ["part:1"],
+                    "delta": [omnia_doc::GRID_NM, 0]
+                }]
+            }
+        });
+        let pv_follow = call(&mut svc, s, omitted_json);
+        let Output::Preview(pv_follow_res) = result(&pv_follow).clone() else {
+            panic!("expected preview result");
+        };
+        let move_default = [EditOp::Move {
+            items: vec![ItemRef(ItemId::Part(PartId(1)))],
+            delta: grid_point(1, 0),
+            invert_follow: false,
+        }];
+        send(
+            &mut svc,
+            s,
+            &apply_req(d, 2, &move_default, Some(pv_follow_res.preview_id), None),
+        );
+        let mut direct_follow = direct_doc.fork();
+        direct_follow
+            .apply(Command::Move {
+                items: vec![ItemId::Part(PartId(1))],
+                delta: grid_pt(1, 0),
+                follow: WiringPrefs::default().follow_policy(false),
+            })
+            .unwrap();
+        assert!(doc(&svc, s, d).content_eq(&direct_follow));
+        assert_eq!(doc(&svc, s, d), &direct_follow);
+        // Both runs re-routed, nets unchanged.
+        let moved_pins = doc(&svc, s, d).pins(PartId(1)).unwrap();
+        assert_eq!(
+            doc(&svc, s, d).net_at(moved_pins[0]),
+            doc(&svc, s, d).net_at(l_pin)
+        );
+        assert_eq!(
+            doc(&svc, s, d).net_at(moved_pins[1]),
+            doc(&svc, s, d).net_at(r_pin)
+        );
+        // One undo step restores the pre-move document.
+        send(&mut svc, s, &step_req(Step::Undo, d, 3, None));
+        assert!(doc(&svc, s, d).content_eq(&pre_move_snapshot.doc));
+
+        // TC-move-05: same move with `invert_follow: true` (Alt held) -> both runs detach.
+        let (d_alt, rev_alt) = svc.adopt(s, direct_doc.fork(), None).unwrap();
+        let move_inverted = [EditOp::Move {
+            items: vec![ItemRef(ItemId::Part(PartId(1)))],
+            delta: grid_point(1, 0),
+            invert_follow: true,
+        }];
+        let pv_detach = send(&mut svc, s, &preview_req(d_alt, rev_alt, &move_inverted));
+        let Output::Preview(pv_detach_res) = result(&pv_detach).clone() else {
+            panic!("expected preview result");
+        };
+        assert_ne!(pv_detach_res.preview_id, pv_follow_res.preview_id);
+        send(
+            &mut svc,
+            s,
+            &apply_req(
+                d_alt,
+                rev_alt,
+                &move_inverted,
+                Some(pv_detach_res.preview_id),
+                None,
+            ),
+        );
+        let mut direct_detach = direct_doc.fork();
+        direct_detach
+            .apply(Command::Move {
+                items: vec![ItemId::Part(PartId(1))],
+                delta: grid_pt(1, 0),
+                follow: WiringPrefs::default().follow_policy(true),
+            })
+            .unwrap();
+        assert!(doc(&svc, s, d_alt).content_eq(&direct_detach));
+        assert_eq!(doc(&svc, s, d_alt), &direct_detach);
+        let moved_pins = doc(&svc, s, d_alt).pins(PartId(1)).unwrap();
+        assert_ne!(
+            doc(&svc, s, d_alt).net_at(moved_pins[0]),
+            doc(&svc, s, d_alt).net_at(l_pin)
+        );
+        assert_ne!(
+            doc(&svc, s, d_alt).net_at(moved_pins[1]),
+            doc(&svc, s, d_alt).net_at(r_pin)
+        );
+
+        // TC-move-02, TC-move-03, TC-move-04: 9-pin follow, 10-pin detach, 10-pin + invert_follow.
+        for (n, invert_follow, expect_followed) in
+            [(9, false, true), (10, false, false), (10, true, true)]
+        {
+            let (base_doc, main_id, pairs) = fan_doc(n);
+            let mut direct = base_doc.fork();
+            let (doc_id, rev) = svc.adopt(s, base_doc, None).unwrap();
+            let ops = [EditOp::Move {
+                items: vec![ItemRef(ItemId::Part(main_id))],
+                delta: grid_point(1, 0),
+                invert_follow,
+            }];
+            let pv = send(&mut svc, s, &preview_req(doc_id, rev, &ops));
+            let Output::Preview(pv_res) = result(&pv).clone() else {
+                panic!("expected preview result");
+            };
+            send(
+                &mut svc,
+                s,
+                &apply_req(doc_id, rev, &ops, Some(pv_res.preview_id), None),
+            );
+            direct
+                .apply(Command::Move {
+                    items: vec![ItemId::Part(main_id)],
+                    delta: grid_pt(1, 0),
+                    follow: WiringPrefs::default().follow_policy(invert_follow),
+                })
+                .unwrap();
+            let after = doc(&svc, s, doc_id);
+            assert!(
+                after.content_eq(&direct),
+                "n={n}, invert_follow={invert_follow}"
+            );
+            assert_eq!(after, &direct);
+            for (old_pin, anchor_pin) in pairs {
+                let moved_pin = Pt {
+                    x: old_pin.x + omnia_doc::GRID_NM,
+                    y: old_pin.y,
+                };
+                if expect_followed {
+                    assert_eq!(after.net_at(moved_pin), after.net_at(anchor_pin));
+                } else {
+                    assert_ne!(after.net_at(moved_pin), after.net_at(anchor_pin));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a2_2_reorient_invert_follow_matches_omnia_doc() {
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        for (n, invert_follow, expect_followed) in [
+            (2, false, true),
+            (2, true, false),
+            (10, false, false),
+            (10, true, true),
+        ] {
+            let (base_doc, main_id, pairs) = fan_doc(n);
+            let mut direct = base_doc.fork();
+            let (doc_id, rev) = svc.adopt(s, base_doc, None).unwrap();
+            let pivot = grid_pt(1, 2);
+            let ops = [EditOp::Reorient {
+                items: vec![ItemRef(ItemId::Part(main_id))],
+                pivot: Point(pivot),
+                by: OrientName(Orient::ROT_90),
+                invert_follow,
+            }];
+            let pv = send(&mut svc, s, &preview_req(doc_id, rev, &ops));
+            let Output::Preview(pv_res) = result(&pv).clone() else {
+                panic!("expected preview result");
+            };
+            send(
+                &mut svc,
+                s,
+                &apply_req(doc_id, rev, &ops, Some(pv_res.preview_id), None),
+            );
+            direct
+                .apply(Command::Reorient {
+                    items: vec![ItemId::Part(main_id)],
+                    pivot,
+                    by: Orient::ROT_90,
+                    follow: WiringPrefs::default().follow_policy(invert_follow),
+                })
+                .unwrap();
+            let after = doc(&svc, s, doc_id);
+            assert!(
+                after.content_eq(&direct),
+                "reorient n={n}, invert_follow={invert_follow}"
+            );
+            assert_eq!(after, &direct);
+            let rotated_pins = after.pins(main_id).unwrap();
+            for (idx, &(_, anchor_pin)) in pairs.iter().enumerate() {
+                if expect_followed {
+                    assert_eq!(after.net_at(rotated_pins[idx]), after.net_at(anchor_pin));
+                } else {
+                    assert_ne!(after.net_at(rotated_pins[idx]), after.net_at(anchor_pin));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a2_2_follow_no_route_round_trips_typed_blockers_without_mutating() {
+        let assert_follow_refusal = |setup_doc: Doc, main_id: PartId, is_label: bool| {
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let (d, rev) = svc.adopt(s, setup_doc, None).unwrap();
+            let before = snapshot(doc(&svc, s, d));
+
+            let ops = [EditOp::Move {
+                items: vec![ItemRef(ItemId::Part(main_id))],
+                delta: grid_point(2, 0),
+                invert_follow: false,
+            }];
+
+            for req in [
+                validate_req(d, rev, &ops),
+                preview_req(d, rev, &ops),
+                apply_req(d, rev, &ops, None, None),
+            ] {
+                let op_name = req.op().name();
+                let resp = svc.handle_in(s, &req, Form::Arguments);
+                checked(op_name, &resp);
+                let err = error(&resp);
+                assert_eq!(err.code(), ErrorCode::FollowNoRoute);
+                match &err.kind {
+                    ErrorKind::FollowNoRoute { from, to, blocker } => {
+                        assert_eq!(from.0, grid_pt(0, 0));
+                        assert_eq!(to.0, grid_pt(-6, 0));
+                        if is_label {
+                            assert!(matches!(blocker, BlockerDto::Label { .. }), "{blocker:?}");
+                        } else {
+                            assert!(matches!(blocker, BlockerDto::Pin { .. }), "{blocker:?}");
+                        }
+                    }
+                    other => panic!("expected FollowNoRoute, got {other:?}"),
+                }
+                assert_eq!(resp.revision(), Some(rev));
+                assert_unchanged(doc(&svc, s, d), &before);
+            }
+
+            // `invert_follow: true` detaches instead of following, so the same move succeeds.
+            let detach_ops = [EditOp::Move {
+                items: vec![ItemRef(ItemId::Part(main_id))],
+                delta: grid_point(2, 0),
+                invert_follow: true,
+            }];
+            let ok = send(&mut svc, s, &apply_req(d, rev, &detach_ops, None, None));
+            assert_eq!(ok.revision(), Some(rev + 1));
+        };
+
+        // BlockerDto::Pin (TC-move-13): box in destination pin (2, 0) with foreign pins.
+        let (mut pin_doc, main_pin_id, _) = fan_doc(1);
+        let pin_blockers: Vec<Command> =
+            [grid_pt(1, 0), grid_pt(3, 0), grid_pt(2, 1), grid_pt(2, -1)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, at)| place_unmodelled(&format!("B{i}"), vec![at]))
+                .collect();
+        pin_doc.apply(Command::Batch(pin_blockers)).unwrap();
+        assert_follow_refusal(pin_doc, main_pin_id, false);
+
+        // BlockerDto::Label: box in destination pin (2, 0) with foreign floating labels.
+        let (mut label_doc, main_label_id, _) = fan_doc(1);
+        let label_blockers: Vec<Command> =
+            [grid_pt(1, 0), grid_pt(3, 0), grid_pt(2, 1), grid_pt(2, -1)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, at)| {
+                    Command::AddLabel(Label {
+                        at,
+                        text: format!("BLK{i}").into(),
+                    })
+                })
+                .collect();
+        label_doc.apply(Command::Batch(label_blockers)).unwrap();
+        assert_follow_refusal(label_doc, main_label_id, true);
     }
 
     // ---- AINV1: commands only ----
@@ -2274,12 +2695,14 @@ mod tests {
             dx: i32,
             dy: i32,
             off_lattice: bool,
+            invert_follow: bool,
         },
         Reorient {
             picks: Vec<u32>,
             px: i32,
             py: i32,
             orient: usize,
+            invert_follow: bool,
         },
         Delete {
             picks: Vec<u32>,
@@ -2319,22 +2742,29 @@ mod tests {
                 }
             }),
             (coord(), coord(), 0usize..3).prop_map(|(x, y, text)| Raw::Label { x, y, text }),
-            (picks(), -4i32..=4, -4i32..=4, prop::bool::weighted(0.15)).prop_map(
-                |(picks, dx, dy, off_lattice)| Raw::Move {
+            (
+                picks(),
+                -4i32..=4,
+                -4i32..=4,
+                prop::bool::weighted(0.15),
+                any::<bool>(),
+            )
+                .prop_map(|(picks, dx, dy, off_lattice, invert_follow)| Raw::Move {
                     picks,
                     dx,
                     dy,
                     off_lattice,
-                }
-            ),
-            (picks(), coord(), coord(), 0usize..8).prop_map(|(picks, px, py, orient)| {
-                Raw::Reorient {
+                    invert_follow,
+                },),
+            (picks(), coord(), coord(), 0usize..8, any::<bool>()).prop_map(
+                |(picks, px, py, orient, invert_follow)| Raw::Reorient {
                     picks,
                     px,
                     py,
                     orient,
-                }
-            }),
+                    invert_follow,
+                },
+            ),
             picks().prop_map(|picks| Raw::Delete { picks }),
             (
                 any::<u32>(),
@@ -2416,22 +2846,26 @@ mod tests {
                     dx,
                     dy,
                     off_lattice,
+                    invert_follow,
                 } => EditOp::Move {
                     items: picked(&items, picks),
                     delta: Point(Pt {
                         x: dx * L + if *off_lattice { L / 2 } else { 0 },
                         y: dy * L,
                     }),
+                    invert_follow: *invert_follow,
                 },
                 Raw::Reorient {
                     picks,
                     px,
                     py,
                     orient,
+                    invert_follow,
                 } => EditOp::Reorient {
                     items: picked(&items, picks),
                     pivot: p(*px, *py),
                     by: OrientName(Orient::ALL[*orient]),
+                    invert_follow: *invert_follow,
                 },
                 Raw::Delete { picks } => EditOp::Delete {
                     items: picked(&items, picks),

@@ -211,6 +211,9 @@
             "delta": {
               "$ref": "#/$defs/Point"
             },
+            "invert_follow": {
+              "type": "boolean"
+            },
             "items": {
               "items": {
                 "$ref": "#/$defs/ItemRef"
@@ -233,6 +236,9 @@
           "properties": {
             "by": {
               "$ref": "#/$defs/Orient"
+            },
+            "invert_follow": {
+              "type": "boolean"
             },
             "items": {
               "items": {

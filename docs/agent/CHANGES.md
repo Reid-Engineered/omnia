@@ -8,10 +8,16 @@ a new schema version string.
 
 - **2026-11-30 (`A2.4`):** Added read-only SVG rendering operation `render_svg`
   (`omnia_render_svg {doc_id, area?, theme}`) in `crates/omnia-agent/src/render.rs` using
-  `SymbolArt::write_svg`, wires, junctions, XML-escaped labels, and `omnia-theme` colour tokens
-  only (`INV6`, `K5`–`K8`). Added 3 committed JSON Schema 2020-12 files under
+  `SymbolArt::write_svg`, wires, junctions, XML-escaped/XML-1.0-sanitized labels, and `omnia-theme`
+  colour tokens only (`INV6`, `K5`–`K8`). Added 3 committed JSON Schema 2020-12 files under
   `crates/omnia-agent/schema/` (56 total), golden SVG fixtures in both themes, an automated
   colour-literal scan test, and updated the contract and exact MCP transcripts.
+- **2026-11-30 (`A2.2`):** Added optional `invert_follow: bool` (default `false`) to `move` and
+  `reorient` edit operations, building `FollowPolicy` from the session's `WiringPrefs` (`WK10`,
+  `WK3`) in `crates/omnia-agent/src/ops.rs`, and verified `TC-move-01`–`TC-move-05` parity and
+  typed `follow_no_route` blocker round-trips without mutating live documents (`AINV4`). Updated
+  the committed `validate`, `preview`, `apply`, and `request` JSON Schemas and the `tools/list`
+  MCP transcript fixture.
 - **2026-11-30 (`A2.1`):** Added read-only planner query operations `route` (`omnia_route`),
   `snap` (`omnia_snap`), and `hit` (`omnia_hit`) in `crates/omnia-agent/src/plan_tools.rs`
   backing `omnia_doc::route::route`, `omnia_doc::snap`, and `omnia_doc::hit_test` (`WD4`, `WD5`,

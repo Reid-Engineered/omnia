@@ -139,11 +139,20 @@ fn edit_op_for(name: EditOpName) -> BoxedStrategy<EditOp> {
         EditOpName::AddLabel => (point(), text())
             .prop_map(|(at, text)| EditOp::AddLabel { at, text })
             .boxed(),
-        EditOpName::Move => (vec(item_ref(), 0..3), point())
-            .prop_map(|(items, delta)| EditOp::Move { items, delta })
+        EditOpName::Move => (vec(item_ref(), 0..3), point(), any::<bool>())
+            .prop_map(|(items, delta, invert_follow)| EditOp::Move {
+                items,
+                delta,
+                invert_follow,
+            })
             .boxed(),
-        EditOpName::Reorient => (vec(item_ref(), 0..3), point(), orient())
-            .prop_map(|(items, pivot, by)| EditOp::Reorient { items, pivot, by })
+        EditOpName::Reorient => (vec(item_ref(), 0..3), point(), orient(), any::<bool>())
+            .prop_map(|(items, pivot, by, invert_follow)| EditOp::Reorient {
+                items,
+                pivot,
+                by,
+                invert_follow,
+            })
             .boxed(),
         EditOpName::Delete => vec(item_ref(), 0..3)
             .prop_map(|items| EditOp::Delete { items })
@@ -395,6 +404,7 @@ fn blocker() -> impl Strategy<Value = BlockerDto> {
         (part_ref(), any::<u32>()).prop_map(|(part, pin)| BlockerDto::Pin { part, pin }),
         wire_ref().prop_map(|wire| BlockerDto::WireEnd { wire }),
         wire_ref().prop_map(|wire| BlockerDto::WireBody { wire }),
+        label_ref().prop_map(|label| BlockerDto::Label { label }),
         wire_ref().prop_map(|wire| BlockerDto::Overlap { wire }),
         Just(BlockerDto::Sheet),
     ]
@@ -2194,4 +2204,74 @@ fn misplaced_keys_are_refused_as_such() {
         .parse()
         .unwrap();
     assert_eq!(ok.idempotency_key(), None);
+}
+
+#[test]
+fn a2_2_invert_follow_is_optional_and_defaults_to_false() {
+    for (op_name, omitted, explicit_false, explicit_true, bad_type) in [
+        (
+            "move",
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0]}]}}"#,
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":false}]}}"#,
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":true}]}}"#,
+            r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":1}]}}"#,
+        ),
+        (
+            "reorient",
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90"}]}}"#,
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":false}]}}"#,
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":true}]}}"#,
+            r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":"true"}]}}"#,
+        ),
+    ] {
+        // Test through `apply` (which wraps EditOp).
+        let _ = op_name;
+        let apply_omitted = omitted.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+        let apply_false =
+            explicit_false.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+        let apply_true =
+            explicit_true.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+
+        let r_omitted: Request = apply_omitted.parse().unwrap();
+        let r_false: Request = apply_false.parse().unwrap();
+        let r_true: Request = apply_true.parse().unwrap();
+        assert_eq!(r_omitted, r_false);
+        assert_ne!(r_omitted, r_true);
+        assert!(!r_omitted.to_json().contains("invert_follow"));
+        assert!(!r_false.to_json().contains("invert_follow"));
+        assert!(r_true.to_json().contains(r#""invert_follow":true"#));
+        assert_eq!(
+            r_true.to_json().parse::<Request>().unwrap(),
+            r_true,
+            "explicit invert_follow:true round-trips"
+        );
+        // Arguments form parity.
+        let args_true = r_true.to_arguments();
+        assert_eq!(
+            Request::from_arguments(OpName::Apply, args_true.as_bytes()).unwrap(),
+            r_true
+        );
+        // Schema and decoder both refuse non-boolean `invert_follow`.
+        assert_eq!(violation_at(bad_type), "/params/operations/0/invert_follow");
+        assert!(!conforms(
+            "request",
+            &serde_json::from_str::<Value>(bad_type).unwrap()
+        ));
+    }
+
+    // `follow_no_route` with `BlockerDto::Label` validates against `apply.response` and round-trips.
+    let err = AgentError::new(ErrorKind::FollowNoRoute {
+        from: Point(Pt { x: 0, y: 0 }),
+        to: Point(Pt { x: 2540000, y: 0 }),
+        blocker: BlockerDto::Label { label: LabelRef(4) },
+    });
+    let resp = Response::new(Some(DocId(1)), Some(3), Err(err)).unwrap();
+    let json = resp.to_json();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    check("apply.response", &value);
+    check("response", &value);
+    assert_eq!(
+        Response::from_slice(OpName::Apply, json.as_bytes()).unwrap(),
+        resp
+    );
 }
