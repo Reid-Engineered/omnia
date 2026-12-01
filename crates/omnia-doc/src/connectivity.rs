@@ -535,7 +535,10 @@ impl Connectivity {
             if let Some(after) = after.filter(|_| before != NET_NONE) {
                 let before = NetId(before);
                 let old = original_ids.insert(after, before);
-                debug_assert!(old.is_none_or(|old| old == before));
+                assert!(
+                    old.is_none_or(|old| old == before),
+                    "conflicting original net handles"
+                );
             }
         }
 
@@ -553,7 +556,7 @@ impl Connectivity {
                 *self.label_nets.get_mut(text).unwrap() = before;
             }
             let slot = &mut self.nets[before.0 as usize];
-            debug_assert!(slot.is_none());
+            assert!(slot.is_none(), "original net slot is occupied");
             *slot = Some(net);
         }
 
