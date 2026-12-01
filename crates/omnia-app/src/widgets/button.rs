@@ -1,4 +1,11 @@
 //! Shell button and button-group widgets (UK3, UK7, UK12, UD20, UINV1, UQ1).
+//!
+//! Pointer input on a chrome button never moves GPUI focus and never refreshes the window
+//! (UQ14): `Window::focus` and `Div::on_click` both call `refresh()`, which re-renders every
+//! cached view, the sheet included (UG15, UG16). So a button suppresses GPUI's mouse-down
+//! focus in the capture phase ([`no_pointer_focus`]) and activates from its own mouse-down
+//! and mouse-up listeners, with the pressed state kept in element state that notifies
+//! nothing. Enter and Space on a Tab-focused button activate it from its key-down listener.
 
 use super::{
     icon::{DEFAULT_ICON_SIZE, Icon},
@@ -6,10 +13,12 @@ use super::{
 };
 use crate::theme;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, ParentElement,
-    Pixels, RenderOnce, Role, SharedString, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, MouseClickEvent, MouseDownEvent,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Toggled, Window, div,
+    prelude::*, px,
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 /// Toolbar button group height (UK3).
 pub const BUTTON_GROUP_HEIGHT: f32 = 34.0;
@@ -36,6 +45,75 @@ pub const TEXT_BUTTON_ICON_SIZE: f32 = 14.0;
 pub const FOCUS_RING_WIDTH: f32 = 2.0;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Suppresses GPUI's automatic mouse-down focus (and any pressed-state refresh) for presses
+/// on `element`, in the capture phase, before any bubble listener runs (UG15, UQ14).
+///
+/// `window.prevent_default()` is what GPUI's focus-on-press and `.active()` listeners check;
+/// running it in the capture phase means no ancestor and no descendant of `element` takes
+/// focus or refreshes the window for this press either.
+pub fn no_pointer_focus<E: InteractiveElement>(element: E) -> E {
+    element.capture_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
+/// Wires pointer and keyboard activation onto a chrome button without `on_click` (UG16) and
+/// without mouse-down focus (UG15): the press is recorded on mouse-down, the click fires on a
+/// mouse-up over the button, and Enter or Space on the focused button fire it too. The pressed
+/// state lives in element state keyed by `id`, which notifies no view.
+fn activation(
+    base: Stateful<Div>,
+    id: &ElementId,
+    handler: Option<ClickHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let base = no_pointer_focus(base);
+    let Some(handler) = handler else {
+        return base;
+    };
+    let pressed = window.use_keyed_state(
+        ElementId::NamedChild(Arc::new(id.clone()), "press".into()),
+        cx,
+        |_, _| None::<MouseDownEvent>,
+    );
+    let down = pressed.clone();
+    let up = pressed.clone();
+    let out = pressed;
+    let on_up = handler.clone();
+    let on_key = handler;
+    base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+        down.update(cx, |pressed, _| *pressed = Some(event.clone()));
+    })
+    .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+        if let Some(down) = up.update(cx, |pressed, _| pressed.take()) {
+            let click = ClickEvent::Mouse(MouseClickEvent {
+                down,
+                up: event.clone(),
+            });
+            on_up(&click, window, cx);
+        }
+    })
+    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+        out.update(cx, |pressed, _| *pressed = None);
+    })
+    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+        let stroke = &event.keystroke;
+        let button = match stroke.key.as_str() {
+            "enter" => KeyboardButton::Enter,
+            "space" => KeyboardButton::Space,
+            _ => return,
+        };
+        if event.is_held || stroke.modifiers.modified() {
+            return;
+        }
+        cx.stop_propagation();
+        let click = ClickEvent::Keyboard(KeyboardClickEvent {
+            button,
+            bounds: Bounds::default(),
+        });
+        on_key(&click, window, cx);
+    })
+}
 
 /// Visual emphasis for a [`TextButton`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -251,6 +329,9 @@ impl IconButton {
         self
     }
 
+    /// Runs `handler` on a left press and release over the button, or on Enter or Space while
+    /// it has keyboard focus. Not `Div::on_click`: no press moves focus or refreshes the window
+    /// (UG15, UG16, UQ14).
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -261,9 +342,10 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let active_theme = theme::theme(cx);
         let debug_id = self.id.to_string();
+        let element_id = self.id.clone();
         let icon_color = if self.disabled {
             active_theme.text_muted
         } else if self.active {
@@ -317,11 +399,10 @@ impl RenderOnce for IconButton {
             base = base
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::color(active_theme.bg_raised)))
-                .focus_visible(|style| style.border_color(theme::color(active_theme.focus_ring)))
-                .when_some(self.on_click, |this, handler| {
-                    this.on_click(move |event, window, cx| handler(event, window, cx))
-                });
+                .focus_visible(|style| style.border_color(theme::color(active_theme.focus_ring)));
         }
+        let handler = if self.disabled { None } else { self.on_click };
+        base = activation(base, &element_id, handler, window, cx);
 
         if let Some((label, shortcut)) = self.tooltip {
             base = base
@@ -494,6 +575,9 @@ impl TextButton {
         self
     }
 
+    /// Runs `handler` on a left press and release over the button, or on Enter or Space while
+    /// it has keyboard focus. Not `Div::on_click`: no press moves focus or refreshes the window
+    /// (UG15, UG16, UQ14).
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -504,9 +588,10 @@ impl TextButton {
 }
 
 impl RenderOnce for TextButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let active_theme = theme::theme(cx);
         let debug_id = self.id.to_string();
+        let element_id = self.id.clone();
         let (bg, fg, shortcut_fg) = if self.disabled {
             (
                 active_theme.bg_inset,
@@ -580,11 +665,10 @@ impl RenderOnce for TextButton {
                     ButtonVariant::Primary => style.opacity(0.9),
                     ButtonVariant::Plain => style.opacity(0.86),
                 })
-                .focus_visible(|style| style.border_color(theme::color(active_theme.focus_ring)))
-                .when_some(self.on_click, |this, handler| {
-                    this.on_click(move |event, window, cx| handler(event, window, cx))
-                });
+                .focus_visible(|style| style.border_color(theme::color(active_theme.focus_ring)));
         }
+        let handler = if self.disabled { None } else { self.on_click };
+        base = activation(base, &element_id, handler, window, cx);
 
         if let Some((label, shortcut)) = self.tooltip {
             base = base
@@ -620,8 +704,8 @@ mod tests {
     use super::*;
     use crate::theme::ActiveTheme;
     use gpui::{
-        AppContext, Context, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Render,
-        StyleRefinement, TestAppContext, VisualTestContext, point,
+        AppContext, Context, Entity, KeyUpEvent, Keystroke, Modifiers, Render, StyleRefinement,
+        TestAppContext, VisualTestContext, point,
     };
 
     struct SiblingView {
@@ -977,6 +1061,82 @@ mod tests {
             let b = buttons.read(cx);
             assert_eq!(b.primary_clicks.get(), 1);
             assert_eq!(b.plain_clicks.get(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn pointer_press_and_release_keep_focus_and_refresh_nothing(cx: &mut TestAppContext) {
+        // UQ14, UG15, UG16: a chrome button activates from its own press and release; neither
+        // moves GPUI focus off another control nor refreshes the window, so the cached
+        // sibling (the sheet stand-in) is replayed, not re-rendered.
+        cx.update(ActiveTheme::install);
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let buttons = cx.new(ButtonHostView::new);
+            let sibling = cx.new(|_| SiblingView { renders: 0 });
+            RootView {
+                renders: 0,
+                buttons,
+                sibling,
+            }
+        });
+        let (buttons, sibling) = cx.update(|_, cx| {
+            let r = root.read(cx);
+            (r.buttons.clone(), r.sibling.clone())
+        });
+        let plain_focus = cx.update(|_, cx| buttons.read(cx).plain_focus.clone());
+        cx.update(|window, cx| window.focus(&plain_focus, cx));
+        cx.run_until_parked();
+
+        let new_center = cx.debug_bounds("btn-new").unwrap().center();
+        let run_center = cx.debug_bounds("btn-run").unwrap().center();
+        // Hover first (mouse modality; the button view's hover notify is its own).
+        cx.simulate_mouse_move(new_center, None, Modifiers::none());
+        cx.run_until_parked();
+        let sibling_before = cx.update(|_, cx| sibling.read(cx).renders);
+        let root_before = cx.update(|_, cx| root.read(cx).renders);
+        let buttons_before = cx.update(|_, cx| buttons.read(cx).renders);
+
+        cx.simulate_mouse_down(new_center, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            buttons.read_with(cx, |b, _| b.first_clicks.get()),
+            0,
+            "press alone"
+        );
+        cx.simulate_mouse_up(new_center, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            buttons.read_with(cx, |b, _| b.first_clicks.get()),
+            1,
+            "release clicks"
+        );
+        cx.update(|window, cx| {
+            assert!(plain_focus.is_focused(window), "focus unchanged");
+            assert_eq!(sibling.read(cx).renders, sibling_before, "no refresh");
+            assert_eq!(root.read(cx).renders, root_before, "root not re-rendered");
+            assert_eq!(
+                buttons.read(cx).renders,
+                buttons_before,
+                "press renders nothing"
+            );
+        });
+
+        // A press that is released outside the button does not click.
+        cx.simulate_mouse_down(run_center, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(
+            point(px(900.0), px(300.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(buttons.read_with(cx, |b, _| b.primary_clicks.get()), 0);
+        // A release over the button without a press on it does not click either.
+        cx.simulate_mouse_up(run_center, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(buttons.read_with(cx, |b, _| b.primary_clicks.get()), 0);
+        cx.update(|window, cx| {
+            assert!(plain_focus.is_focused(window));
+            assert_eq!(sibling.read(cx).renders, sibling_before);
         });
     }
 }

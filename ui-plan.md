@@ -152,8 +152,9 @@ fact no longer matches, stop and log it.
 | UG13 | GPUI has no text-field element. `examples/input.rs` builds one from `EntityInputHandler` and `ElementInputHandler`. | `gpui/examples/input.rs` | UD16. |
 | UG14 | `Application::with_assets(impl AssetSource)` serves bytes to `svg()`; SVGs rasterise once per size into the atlas (G4). | `app.rs` `with_assets`; `assets.rs` | Icons (UD17). |
 | UG15 | `Window::focus` calls `refresh()`, and a refreshing window re-renders every cached view (`!window.refreshing` in the cache check). A mouse-down on a focusable element focuses it. | `window.rs` `focus`; `view.rs`; `elements/div.rs` (mouse-down focus, which a handler can suppress) | Pointer input in the chrome must not move focus (UQ14). Found by U4.2. |
-| UG16 | `Div::on_click` records the press with `window.refresh()` on mouse-down and refreshes again when the release over the hitbox completes the click. | `elements/div.rs` (click listeners, mouse-down and mouse-up handlers) | Chrome controls activate from their own `on_mouse_down`/`on_mouse_up` handlers with pressed state in the owning view, never `on_click` (UQ14). Found by the UH0 review. |
+| UG16 | `Div::on_click` records the press with `window.refresh()` on mouse-down and refreshes again when the release over the hitbox completes the click. | `elements/div.rs` (click listeners, mouse-down and mouse-up handlers) | Chrome controls activate from their own `on_mouse_down`/`on_mouse_up` handlers with pressed state that notifies no view (U1.5 keeps it in element state, `Window::use_keyed_state`), never `on_click` (UQ14). Found by the UH0 review. |
 | UG17 | `Window::dispatch_event` tracks input modality (keyboard, mouse, touch) and calls `refresh()` whenever it changes, before any handler runs. A refreshing window re-renders every cached view (UG15), so the first key after mouse input, or the first mouse move or press after a key, repaints `SheetView` once. Headless `simulate_keystrokes` uses the same dispatcher. | `window.rs` `dispatch_event`; `view.rs` cache check | No chrome code can avoid it; UQ15. Found by the UH0 review. |
+| UG18 | `Window::dispatch_action` dispatches from the focused element; with nothing focused it dispatches on the dispatch tree's root node only, which is above the root view's own element, so that element's `on_action` handlers never see it. `capture_action` runs root first and stops at `stop_propagation`; a bubble `on_action` stops propagation unless it calls `cx.propagate()`, and a propagating key action then reaches the focused element's key-down listeners. | `window.rs` `dispatch_action`, `focus_node_id_in_rendered_frame`, `dispatch_action_on_node`, `dispatch_key_event` | A toolbar or menu command needs GPUI focus inside the window root (the sheet, U1.7); the `KeyTarget` router captures `Nav*` and propagates the keys it leaves to a focused control (UD3). Found by U1.5. |
 
 Not settled by reading, so measured in section 9: whether a `deferred` child of a `.cached()` view
 replays and occludes correctly (US2); what our render code allocates for a view whose only child
@@ -252,7 +253,13 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   moving GPUI focus; Alt+underlined letter opens a menu the same way; arrows move, Enter
   activates, Esc closes one level and returns the key target to where it was. There is no bare-Alt
   activation: Alt held at commit is the wiring follow modifier (WK3), and releasing it after a
-  drag must not open a menu.
+  drag must not open a menu. The access letter is each label's first letter (F, E, V, P, S, T,
+  R, W, H, all distinct), underlined while the bar is driven by keyboard. Esc closes an open
+  submenu; from the top level it closes the menu and returns the key target (U1.5).
+- Pointer: a press on a label opens its menu, a second press closes it, and hovering another
+  label with a menu open switches to it; an item runs on release over it. A press outside the
+  labels and the open panels closes the menu; one that lands below the bar is consumed, so the
+  sheet (or any control) under it neither acts nor takes focus from it (UQ14, U1.5).
 - Opening a menu, moving between items and hovering notify `MenuBar` only. US2 (2026-11-17,
   Windows) confirmed that a `deferred` popover with `.occlude()` inside a `.cached()` `MenuBar`
   replays on ancestor redraws without re-rendering or re-prepainting, occludes sheet input in
@@ -724,6 +731,7 @@ crates/omnia-app/src/
   files.rs             open/save tasks, atomic write, FileError                      (U2.3)
   persist.rs           directories, Prefs, RecentFiles, WindowState                  (U2.6)
   recovery.rs          autosave timer, recovery files                                (U2.7)
+  key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5)
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
@@ -797,6 +805,25 @@ pub fn default_bindings() -> Vec<gpui::KeyBinding>;        // each ACTIONS bindi
                                                            // Nav* and FocusMenuBar bindings UD3 keeps beside
                                                            // them; nothing from omnia_canvas::keymap
 pub fn conflicts(bindings: &[gpui::KeyBinding]) -> Vec<(String, String, String)>; // UINV4
+gpui::actions!(omnia, [NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavCancel, NavNext, NavPrev]);
+#[derive(Clone, PartialEq, gpui::Action)] pub struct OpenMenu { pub menu: TopMenu } // Alt+letter (UD2)
+pub const NAV_KEYS: [&str; 8];          // up down left right enter escape tab shift-tab, in Shell
+
+// ---- key_target.rs (U1.5) ----
+pub enum KeyTarget { Sheet, Menu, Popover(PopoverId), Instrument(InstrumentId) }
+pub enum Nav { Up, Down, Left, Right, Confirm, Cancel, Next, Prev }
+pub type NavHandler = Rc<dyn Fn(Nav, &mut Window, &mut App)>;
+impl KeyTargetRouter {                   // a plain entity; changing the target notifies nothing
+    pub fn install(window: &mut Window, cx: &mut App) -> Entity<Self>;   // one per window
+    pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Self>>;
+    pub fn overlay_active(window: &Window, cx: &App) -> bool;            // TextField yields keys
+    pub fn target(&self) -> KeyTarget;
+    pub fn open(&mut self, target: KeyTarget, owner: impl Into<AnyWeakEntity>,
+                handler: NavHandler);    // overlays stack; a dropped owner's layer is skipped
+    pub fn close(&mut self, target: KeyTarget) -> bool;
+    pub fn set_sheet_cancel(&mut self, hook: impl Fn(&mut Window, &mut App) + 'static); // T5.2
+    pub fn attach(router: &Entity<Self>, root: Div) -> Div;              // capture + bubble Nav*
+}
 
 // ---- document.rs ----
 pub struct Document { /* doc: Entity<Doc>, canvas: Entity<SheetCanvas>, path: Option<PathBuf>,

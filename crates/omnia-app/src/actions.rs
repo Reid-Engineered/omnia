@@ -161,14 +161,16 @@ impl TopMenu {
 }
 
 /// Key contexts in the shell hierarchy (UD3).
+///
+/// Menus, popovers and instrument frames are not focused contexts: they are key targets held
+/// by the `Shell` root's [`crate::key_target::KeyTargetRouter`] (UQ14), so there is no `Menu`
+/// or `Instrument` variant (removed by U1.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyContext {
     Shell,
     Workspace,
     Sheet,
     Panel,
-    Instrument,
-    Menu,
     Dialog,
     Home,
     FirstBoot,
@@ -182,8 +184,6 @@ impl KeyContext {
             Self::Workspace => "Workspace",
             Self::Sheet => "Sheet",
             Self::Panel => "Panel",
-            Self::Instrument => "Instrument",
-            Self::Menu => "Menu",
             Self::Dialog => "Dialog",
             Self::Home => "Home",
             Self::FirstBoot => "FirstBoot",

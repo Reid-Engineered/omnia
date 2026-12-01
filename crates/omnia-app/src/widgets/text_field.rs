@@ -1,7 +1,10 @@
 //! Single-line input for Home search, part filters, and Preferences (UD16).
 //! The GPUI input-handler and element wiring is adapted from its input example.
 
-use crate::{actions::KeyContext, theme, widgets::button::FOCUS_RING_WIDTH};
+use crate::{
+    actions::KeyContext, key_target::KeyTargetRouter, keymap::NAV_KEYS, theme,
+    widgets::button::FOCUS_RING_WIDTH,
+};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
@@ -53,6 +56,14 @@ impl TextField {
                     || !focus
                         .upgrade()
                         .is_some_and(|focus| focus.is_focused(window))
+                {
+                    return;
+                }
+                // While a menu or popover is the key target, the navigation keys belong to it
+                // (UD3, UQ14): let them resolve to `Nav*` for the router. With the sheet as the
+                // key target they keep their editing meaning (UTC-type-r).
+                if is_navigation_key(&event.keystroke)
+                    && KeyTargetRouter::overlay_active(window, cx)
                 {
                     return;
                 }
@@ -278,6 +289,14 @@ impl TextField {
             cx.notify();
         }
     }
+}
+
+/// Whether `keystroke` is one of the navigation keys `Shell` binds to `Nav*` (UD3).
+fn is_navigation_key(keystroke: &Keystroke) -> bool {
+    NAV_KEYS.iter().any(|keys| {
+        Keystroke::parse(keys)
+            .is_ok_and(|nav| nav.key == keystroke.key && nav.modifiers == keystroke.modifiers)
+    })
 }
 
 fn utf16_to_byte(text: &str, offset: usize) -> usize {
@@ -822,6 +841,113 @@ mod tests {
                 [TextFieldEvent::Changed, TextFieldEvent::Changed]
             );
         });
+    }
+
+    struct RoutedHost {
+        router: Entity<KeyTargetRouter>,
+        field: Entity<TextField>,
+        events: Vec<TextFieldEvent>,
+    }
+
+    impl Render for RoutedHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            KeyTargetRouter::attach(&self.router, div().key_context("Shell")).child(
+                div()
+                    .key_context("Workspace")
+                    .child(div().key_context("Dialog").child(self.field.clone())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn utc_type_r_field_keeps_editing_keys_with_sheet_target_and_yields_to_an_overlay(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::key_target::{KeyTarget, Nav};
+        use std::{cell::RefCell, rc::Rc};
+        cx.update(|cx| cx.bind_keys(keymap::default_bindings()));
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| TextField::new("Threshold", "", cx));
+            cx.subscribe(&field, |host: &mut RoutedHost, _, event, _| {
+                host.events.push(*event)
+            })
+            .detach();
+            RoutedHost {
+                router: KeyTargetRouter::install(window, cx),
+                field,
+                events: Vec::new(),
+            }
+        });
+        let (router, field) = cx.update(|_, cx| {
+            let host = host.read(cx);
+            (host.router.clone(), host.field.clone())
+        });
+        cx.update(|window, cx| window.focus(&field.read(cx).focus_handle(cx), cx));
+        cx.simulate_keystrokes("a b c");
+
+        // Key target `Sheet`: arrows, Enter and Esc keep their editing meaning (UTC-type-r).
+        cx.simulate_keystrokes("left left");
+        cx.update(|_, cx| assert_eq!(field.read(cx).selection(), 1..1));
+        cx.simulate_keystrokes("right enter escape");
+        cx.update(|_, cx| {
+            assert_eq!(field.read(cx).selection(), 2..2);
+            assert!(
+                host.read(cx)
+                    .events
+                    .ends_with(&[TextFieldEvent::Submit, TextFieldEvent::Cancel])
+            );
+        });
+
+        // An overlay is the key target: the same keys yield to it.
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = received.clone();
+        let owner = router.downgrade();
+        cx.update(|_, cx| {
+            router.update(cx, |router, _| {
+                router.open(
+                    KeyTarget::Menu,
+                    owner,
+                    Rc::new(move |nav, _, _| sink.borrow_mut().push(nav)),
+                )
+            })
+        });
+        let events_before = cx.update(|_, cx| host.read(cx).events.len());
+        cx.simulate_keystrokes("left right up down enter escape tab");
+        assert_eq!(
+            *received.borrow(),
+            [
+                Nav::Left,
+                Nav::Right,
+                Nav::Up,
+                Nav::Down,
+                Nav::Confirm,
+                Nav::Cancel,
+                Nav::Next
+            ]
+        );
+        cx.update(|window, cx| {
+            let field_view = field.read(cx);
+            assert_eq!(field_view.text(), "abc");
+            assert_eq!(field_view.selection(), 2..2, "caret did not move");
+            assert_eq!(
+                host.read(cx).events.len(),
+                events_before,
+                "no Submit or Cancel"
+            );
+            assert!(
+                field_view.focus.is_focused(window),
+                "focus stayed in the field"
+            );
+        });
+        // Typing still reaches the field while the overlay holds the navigation keys.
+        cx.simulate_keystrokes("d");
+        cx.update(|_, cx| assert_eq!(field.read(cx).text(), "abdc"));
+
+        // Closing the overlay gives the keys back.
+        cx.update(|_, cx| router.update(cx, |router, _| router.close(KeyTarget::Menu)));
+        cx.simulate_keystrokes("left");
+        cx.update(|_, cx| assert_eq!(field.read(cx).selection(), 2..2));
+        assert_eq!(received.borrow().len(), 7);
     }
 
     #[gpui::test]
