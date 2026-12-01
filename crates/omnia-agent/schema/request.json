@@ -46,6 +46,14 @@
       ],
       "type": "object"
     },
+    "Axis": {
+      "description": "Preferred first-leg orientation for L-routes (WD4).",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ],
+      "type": "string"
+    },
     "Bounds": {
       "additionalProperties": false,
       "description": "An axis-aligned rectangle inside the sheet limits. The decoder also requires min <= max on both axes (mcp-plan.md section 9.1).",
@@ -297,6 +305,28 @@
         }
       ]
     },
+    "HitArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/SheetPoint"
+        },
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "tolerance": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_id",
+        "at",
+        "tolerance"
+      ],
+      "type": "object"
+    },
     "InspectArgs": {
       "additionalProperties": false,
       "properties": {
@@ -481,6 +511,29 @@
       ],
       "type": "object"
     },
+    "RouteArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "first_leg": {
+          "$ref": "#/$defs/Axis"
+        },
+        "from": {
+          "$ref": "#/$defs/Point"
+        },
+        "to": {
+          "$ref": "#/$defs/Point"
+        }
+      },
+      "required": [
+        "doc_id",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "SaveArgs": {
       "additionalProperties": false,
       "properties": {
@@ -517,6 +570,33 @@
         }
       ],
       "type": "array"
+    },
+    "SnapArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/SheetPoint"
+        },
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "grid": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "radius": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_id",
+        "at",
+        "radius"
+      ],
+      "type": "object"
     },
     "WireRef": {
       "description": "A wire id, 0-based (AQ5).",
@@ -754,6 +834,54 @@
         },
         "params": {
           "$ref": "#/$defs/KeyArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "route"
+        },
+        "params": {
+          "$ref": "#/$defs/RouteArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "snap"
+        },
+        "params": {
+          "$ref": "#/$defs/SnapArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "hit"
+        },
+        "params": {
+          "$ref": "#/$defs/HitArgs"
         }
       },
       "required": [

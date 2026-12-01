@@ -3864,18 +3864,35 @@ mod tests {
                 }
             }
         }
+        let kept_label_net = |pt: Pt| -> Option<crate::NetId> {
+            base.connectivity
+                .labels_at(pt)
+                .iter()
+                .any(|lid| {
+                    !selected.contains(&ItemId::Label(*lid))
+                        && !plan.labels.iter().any(|(pl, _)| pl == lid)
+                })
+                .then(|| base.net_at(pt))
+                .flatten()
+        };
         for (i, &(part, old)) in pins.iter().enumerate() {
             if !selected.contains(&part) {
                 continue;
             }
             let at = t.apply(old).unwrap();
+            let landed_label_net = kept_label_net(at);
             for (j, &(other, p)) in pins.iter().enumerate() {
                 let p = if selected.contains(&other) {
                     t.apply(p).unwrap()
                 } else {
                     p
                 };
+                let label_contact = landed_label_net.is_some_and(|net| {
+                    (base.net_at(pins[j].1) == Some(net) && (follow || !selected.contains(&other)))
+                        || (selected.contains(&other) && kept_label_net(p) == Some(net))
+                });
                 let contact = at == p
+                    || label_contact
                     || base.wires().any(|(id, &w)| {
                         !plan.remove.contains(&id)
                             && contains(w, at)
@@ -6721,6 +6738,68 @@ mod tests {
             })
             .unwrap();
         assert_v3_pinv4(&embedded);
+    }
+
+    #[test]
+    fn winv1_follow_avoids_floating_labels_and_never_shorts_nets() {
+        let mut doc = Doc::new();
+        // Two separate nets wired to a two-pin part, plus two floating labels with the
+        // same name sitting directly on the straight/L reroute paths.
+        let moved = doc
+            .apply(Command::PlacePart {
+                part: make_part(del_point(0, 0), Orient::IDENTITY, "U1", ""),
+                local_pins: vec![del_point(0, 0), del_point(0, 4)],
+                local_bounds: rect(-1_270_000, -1_270_000, 1_270_000, 1_270_000),
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            })
+            .unwrap()
+            .added[0];
+        let far_a = del_part(&mut doc, del_point(8, 0));
+        let far_b = del_part(&mut doc, del_point(8, 4));
+        doc.apply(Command::AddWires(vec![
+            del_wire(del_point(0, 0), del_point(8, 0)),
+            del_wire(del_point(0, 4), del_point(8, 4)),
+        ]))
+        .unwrap();
+        // Floating labels `"N"` placed on the straight horizontal paths between the moved
+        // pins and their far anchors (after moving `U1` left by 4 grid units).
+        doc.apply(Command::AddLabel(Label {
+            at: del_point(-2, 0),
+            text: "N".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(Label {
+            at: del_point(-2, 4),
+            text: "N".into(),
+        }))
+        .unwrap();
+        let ItemId::Part(far_a_id) = far_a else {
+            unreachable!();
+        };
+        let ItemId::Part(far_b_id) = far_b else {
+            unreachable!();
+        };
+        assert_ne!(
+            doc.net_at(doc.pins(far_a_id).unwrap()[0]),
+            doc.net_at(doc.pins(far_b_id).unwrap()[0]),
+        );
+
+        follow_roundtrip(
+            &mut doc,
+            Command::Move {
+                items: vec![moved],
+                delta: del_point(-4, 0),
+                follow: follow_policy(true),
+            },
+        )
+        .unwrap();
+        doc.assert_normal_form();
+        assert_ne!(
+            doc.net_at(doc.pins(far_a_id).unwrap()[0]),
+            doc.net_at(doc.pins(far_b_id).unwrap()[0]),
+            "WINV1: follow-routed runs must not capture floating labels and short unrelated nets"
+        );
     }
 
     /// Covers `SetText(Value)` sync for `Int`, `Bool`, `Enum` and `Text` primary parameters,
