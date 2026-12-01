@@ -219,7 +219,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: wire toolbar analysis picker (`Transient`, `AC Sweep`, `DC Sweep`, `DC OP`), Run / Pause / Stop buttons, engine switcher (`ngspice` / `RIS-C preview`), live sim-time pill, and debounced (`150 ms`) background ERC indicator in the status bar with click-to-jump diagnostics; handle schematic edits while running per `SQ7`.
 - Done when: simulated-input tests cover Run → Pause → Resume → Stop, ERC error blocking Run, and stale invalidation (`SD11`, `XD7`), including replacing the live document with another at the same revision, a `SetParam`-only edit, and an `UpdatePartDef` with unchanged topology and text; `UB3` holds (0 `SheetView` paints on toolbar/sim-time updates).
 
-### S3.2 On-sheet probes, supply rails, and instrument blocks (`XSC1`, `XMM1`, `XBP1`) · todo
+### S3.2 On-sheet probes, supply rails, and instrument blocks (`XSC1`, `XMM1`, `XBP1`) · done
 - Lane: sim-ui, assets · Depends: S1.1, S1.3, T4.3, T5.3 · Read: `sim-plan.md` SD8 (`ERC005`), SD10, SQ5, STC-erc-02, XD5; `canvas-plan.md` Q2; `design/build-omnia.mjs:188-235`
 - Owns: `crates/omnia-symbols/` (instrument art; the third `pins.toml` editor after parts `P1.4` and S1.1, `XD5`), instrument part definitions under `library/` (`XD3`), regenerated `crates/omnia-parts/src/generated.rs`, `crates/omnia-sim/src/erc.rs` (`ERC005` only, after S1.3), `crates/omnia-canvas/src/sheet/instruments.rs`, `tests/golden/sim/` (rail & instrument sheet goldens; leaves T3.3's `tests/golden/wien-oscillator-*.png` unchanged)
 - Do: render `+12V`/`-12V` supply rail pills (`stage/tag-bg`, `stage/tag-text`), on-sheet `XSC1`/`XMM1`/`XBP1` instrument blocks (`stage/instrument-body`), and channel A/B probe wires/dots (`probe/a`, `probe/b`); add the instrument part definitions (input impedance per `SQ5`) and regenerate the parts catalog. In `erc.rs`, add `ERC005` for unwired instrument ports to document ERC, attributed to the instrument `PartId` and port (S1.3 already validates headless `ProbeSpec`s). Wire instruments strip placement into `Tool::Place`.
@@ -672,4 +672,26 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `transresistance`, `gain`) fallback chains and non-real required parameters.
                        Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
                        warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
+2026-11-30 S3.2 done — Added catalog-backed XSC1, XMM1 and XBP1 symbols and strip placement
+                       (SD10, XD3, XD5). Input loads default to 10 MΩ to ground and support
+                       ideal open (SQ5). Document ERC reports an unwired channel by instrument
+                       and stored port (SD8, STC-erc-02). The Wien sheet goldens cover rail
+                       pills and coloured probe leads in both themes at three scale factors.
+                       The full instrument-sheet warm paint test counted zero Omnia allocations
+                       across 20 frames (B10, Windows). Sheet colours come from theme tokens
+                       (INV6). The T3.3 image files match the base byte for byte.
+                       Outside the ownership list, `sim-plan.md` and this roadmap record the
+                       contract and result. `Cargo.lock`, `crates/omnia-app/Cargo.toml` and
+                       `crates/omnia-app/src/lib.rs` install the catalog placement provider
+                       and instrument strip. In `crates/omnia-canvas/`, `src/sheet.rs` and
+                       `src/sheet/text.rs` connect the paint and cached labels, `src/tool/place.rs`
+                       assigns instrument designators, and `tests/sheet_text_alloc.rs` checks B10.
+                       `crates/omnia-parts/src/catalog.rs` checks the expanded catalog.
+                       `crates/omnia-sim/src/ir.rs` and `crates/omnia-sim/tests/lowering.rs`
+                       apply and test the input loads. `tests/golden/tests/sheet.rs` runs the
+                       added fixture and supports a simulation-only baseline update.
+                       Windows checks covered catalog freshness, formatting, both Clippy commands,
+                       symbols/parts/sim/canvas tests, sheet goldens and their headless skip,
+                       dependency policy, wiki unit tests and diff whitespace. Workspace-wide
+                       tests left to CI.
 ```

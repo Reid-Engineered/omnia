@@ -200,6 +200,7 @@ struct EmitCtx<'a> {
     scale_factor: f32,
     ink: Hsla,
     ink_secondary: Hsla,
+    theme: &'static omnia_theme::Theme,
 }
 
 #[derive(Debug, Default)]
@@ -283,6 +284,7 @@ pub(super) struct TextFrame<'a> {
     pub(super) scale_factor: f32,
     pub(super) ink: Hsla,
     pub(super) ink_secondary: Hsla,
+    pub(super) theme: &'static omnia_theme::Theme,
 }
 
 /// Persistent per-sheet shaped-line cache and reusable candidate buffer (D6, B10).
@@ -792,6 +794,7 @@ impl TextCache {
             scale_factor: target.scale_factor,
             ink: target.sheet_ink,
             ink_secondary: target.stationary_ink,
+            theme: &omnia_theme::GRAPHITE,
         };
         let mut emitted = 0usize;
         for &candidate in &self.overlay_candidates {
@@ -873,6 +876,7 @@ impl TextCache {
             scale_factor: 1.0,
             ink: inks.0,
             ink_secondary: inks.1,
+            theme: &omnia_theme::GRAPHITE,
         };
         self.paint(&frame, window, &());
         self.sheet_painted_labels
@@ -1425,6 +1429,7 @@ impl TextCache {
             scale_factor: frame.scale_factor,
             ink: frame.ink,
             ink_secondary: frame.ink_secondary,
+            theme: frame.theme,
         };
         let mut emitted = 0usize;
         for &c in &self.candidates {
@@ -1448,6 +1453,7 @@ impl TextCache {
         let v_top = f32::from(ctx.viewport.top());
         let v_bottom = f32::from(ctx.viewport.bottom());
 
+        let mut rail = false;
         let (line, color, left_x, baseline_y) = match c.kind {
             LabelKind::Designator | LabelKind::Value => {
                 let Some(part) = ctx.doc.part(PartId(c.id)) else {
@@ -1484,7 +1490,13 @@ impl TextCache {
                     block_w,
                 };
                 let (left_x, baseline_y) = part_label_origin(part, def, layout, m, ctx.camera);
-                (line, ctx.ink, left_x, baseline_y)
+                rail = layout.is_value && def.class == omnia_symbols::SymbolClass::PowerRail;
+                let color = if rail {
+                    super::gpui_color(ctx.theme.stage_tag_text)
+                } else {
+                    ctx.ink
+                };
+                (line, color, left_x, baseline_y)
             }
             LabelKind::NetLabel => {
                 let Some(label) = ctx.doc.label(LabelId(c.id)) else {
@@ -1517,7 +1529,16 @@ impl TextCache {
                     metrics_from_shaped(line, c.bucket),
                     ctx.camera,
                 );
-                (line, ctx.ink_secondary, left_x, baseline_y)
+                let ink = if def.class == omnia_symbols::SymbolClass::Instrument {
+                    super::gpui_color(if pin_idx == 0 {
+                        ctx.theme.probe_a
+                    } else {
+                        ctx.theme.probe_b
+                    })
+                } else {
+                    ctx.ink_secondary
+                };
+                (line, ink, left_x, baseline_y)
             }
         };
 
@@ -1533,6 +1554,21 @@ impl TextCache {
         let right_x = origin_x + f32::from(line.width) * scale;
         if right_x < v_left || origin_x > v_right || bottom_y < v_top || top_y > v_bottom {
             return false;
+        }
+
+        if rail {
+            let margin = 4.0 * zoom as f32;
+            let bounds = Bounds::from_corners(
+                point(px(origin_x - margin), px(top_y - margin * 0.5)),
+                point(px(right_x + margin), px(bottom_y + margin * 0.5)),
+            );
+            scope.gpui(|| {
+                window.paint_quad(super::instruments::rounded(
+                    bounds,
+                    px(margin),
+                    super::gpui_color(ctx.theme.stage_tag_bg),
+                ))
+            });
         }
 
         for run in &line.runs {
@@ -1984,6 +2020,10 @@ fn placement_world_rect(
 
 /// Computes horizontal screen `(left_x, baseline_y)` for a part's designator or value (D6).
 /// Stacked designator + value lines share one `left_x` (`build-omnia.mjs:170`).
+pub(super) fn part_labels_visible(camera: &Camera) -> bool {
+    FontBucket::from_logical(PART_LABEL_PX * camera.zoom()).is_some()
+}
+
 fn part_label_origin(
     part: &Part,
     def: &SymbolDef,
@@ -1992,6 +2032,20 @@ fn part_label_origin(
     camera: &Camera,
 ) -> (f64, f64) {
     let zoom = camera.zoom();
+    if def.class == omnia_symbols::SymbolClass::PowerRail && layout.is_value {
+        let anchor = camera.world_to_screen(part.at);
+        return (
+            anchor.x + 12.0 * zoom,
+            anchor.y - 4.0 * zoom + (m.ascent - m.descent) * 0.5,
+        );
+    }
+    if def.class == omnia_symbols::SymbolClass::Instrument && !layout.is_value {
+        let body = super::instruments::body_bounds(part, def, camera);
+        return (
+            f64::from(body.left()) - m.width - 12.0 * zoom,
+            f64::from(body.center().y) + (m.ascent - m.descent) * 0.5,
+        );
+    }
     let scale = camera.scale();
     let anchor = camera.world_to_screen(part.at);
     let (min_x, max_x, min_y, max_y) = oriented_part_bounds_nm(part, def);
@@ -2034,6 +2088,11 @@ fn pin_number_origin(
 ) -> (f64, f64) {
     let zoom = camera.zoom();
     let pin_local = part.orient.apply(local_pin);
+    if def.class == omnia_symbols::SymbolClass::Instrument {
+        let offset = part.orient.apply(Pt { x: 0, y: 1_270_000 });
+        let p = camera.world_to_screen(part.at + pin_local + offset);
+        return (p.x - m.width * 0.5, p.y + (m.ascent - m.descent) * 0.5);
+    }
     let mid_local = part.orient.apply(Pt {
         x: def.bounds.min.x.midpoint(def.bounds.max.x),
         y: def.bounds.min.y.midpoint(def.bounds.max.y),
@@ -2227,6 +2286,7 @@ mod tests {
             scale_factor: 1.0,
             ink,
             ink_secondary,
+            theme: &omnia_theme::GRAPHITE,
         };
         let mut cache = TextCache::new();
         cache.sync(&doc);
@@ -2420,6 +2480,7 @@ mod tests {
                 scale_factor: 1.0,
                 ink,
                 ink_secondary: ink2,
+                theme: &omnia_theme::GRAPHITE,
             };
             cache.collect_from_query_buf(&frame0, buckets, window, &());
             cache.shape_missing(&frame0, window, &());
@@ -2474,6 +2535,7 @@ mod tests {
                 scale_factor: 1.0,
                 ink,
                 ink_secondary: ink2,
+                theme: &omnia_theme::GRAPHITE,
             };
             cache.collect_from_query_buf(&frame, buckets, window, &());
             assert!(
@@ -2517,6 +2579,7 @@ mod tests {
                 scale_factor: 1.0,
                 ink,
                 ink_secondary: ink2,
+                theme: &omnia_theme::GRAPHITE,
             };
             cache.collect_from_query_buf(&frame2, buckets, window, &());
             assert!(
@@ -2594,6 +2657,7 @@ mod tests {
                     scale_factor: sf,
                     ink,
                     ink_secondary: ink2,
+                    theme: &omnia_theme::GRAPHITE,
                 };
                 let buckets = Buckets {
                     part: FontBucket::from_logical(PART_LABEL_PX * cam.zoom()),

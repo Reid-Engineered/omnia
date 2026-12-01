@@ -10,7 +10,8 @@ use std::{
 
 use omnia_circuit::{Bindings, BoundNet};
 use omnia_doc::{
-    Doc, DocLineage, EmbeddedSimBinding, FiniteF64, NetId, PartId, PrimitiveKind, Pt, SymbolId,
+    Doc, DocLineage, EmbeddedSimBinding, FiniteF64, NetId, ParamValue, PartId, PrimitiveKind, Pt,
+    SymbolId,
 };
 use omnia_symbols::{SymbolClass, SymbolLibrary};
 use smallvec::SmallVec;
@@ -19,8 +20,8 @@ use crate::{
     AcSweep, Analysis, EmitError, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget,
     SolverOptions, StaleBindings,
     binding::{
-        ExpandedDevice, SourceSpec, SyntheticSourceRole, expand_component_part, fold_ascii_name,
-        required_real,
+        ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole, expand_component_part,
+        fold_ascii_name, required_real,
     },
 };
 
@@ -793,11 +794,12 @@ impl CircuitIr {
                     reason: "part definition id not found in document table".into(),
                 })?;
 
-            // SD10: dispatch Instrument and Probe by symbol class; everything else by binding.
-            // No built-in Instrument or Probe symbols exist in S1.1/S1.2 yet; on-sheet
-            // instrument/probe lowering (SQ5 10 MOhm input impedance / zero-volt ammeter) joins
-            // in S3.2 when those symbols and part definitions are added.
-            if matches!(sym.class, SymbolClass::Instrument | SymbolClass::Probe) {
+            // SD10 instruments contribute input loads independently of the SPICE binding.
+            if sym.class == SymbolClass::Instrument {
+                component_parts.push(part_id);
+                continue;
+            }
+            if sym.class == SymbolClass::Probe {
                 continue;
             }
 
@@ -1011,27 +1013,53 @@ impl CircuitIr {
                 .expect("part_def_id verified above");
             let def = doc.part_def(def_id).expect("part_def verified above");
 
-            // Resolve terminal nodes strictly in embedded `terminals` order (PD5).
-            let mut terminal_nodes = Vec::with_capacity(def.sim.terminals().len());
-            for &pin_u16 in def.sim.terminals() {
-                let pin_idx = u32::from(pin_u16);
-                let bnet =
-                    bindings
-                        .net_of_pin(part_id, pin_idx)
-                        .ok_or(LowerError::MissingPinBinding {
-                            part: part_id,
-                            pin: pin_idx,
-                        })?;
-                let node = *net_node
-                    .get(&bnet.net)
+            let node_for_pin = |pin_idx| {
+                bindings
+                    .net_of_pin(part_id, pin_idx)
+                    .and_then(|net| net_node.get(&net.net).copied())
                     .ok_or(LowerError::MissingPinBinding {
                         part: part_id,
                         pin: pin_idx,
-                    })?;
-                terminal_nodes.push(node);
-            }
+                    })
+            };
 
-            let expansion = expand_component_part(doc, bindings, part_id, def, &terminal_nodes)?;
+            let expansion = if symbols.get(part.symbol).class == SymbolClass::Instrument {
+                let mut devices = Vec::new();
+                if !matches!(
+                    doc.resolved_param(part_id, "ideal_open"),
+                    Some(ParamValue::Bool(true))
+                ) {
+                    let resistance = required_real(doc, part_id, "input_resistance")?;
+                    for pin in 0..def.pins.len() as u32 {
+                        let node = node_for_pin(pin)?;
+                        if node != NodeId::GROUND {
+                            devices.push((
+                                pin,
+                                ExpandedDevice::Resistor {
+                                    pos: node,
+                                    neg: NodeId::GROUND,
+                                    resistance,
+                                    tc1: None,
+                                    name_suffix: None,
+                                },
+                            ));
+                        }
+                    }
+                }
+                PartExpansion {
+                    devices,
+                    used_implicit_supply: false,
+                }
+            } else {
+                // Resolve terminal nodes strictly in embedded terminals order (PD5).
+                let terminal_nodes = def
+                    .sim
+                    .terminals()
+                    .iter()
+                    .map(|&pin| node_for_pin(u32::from(pin)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                expand_component_part(doc, bindings, part_id, def, &terminal_nodes)?
+            };
             if expansion.used_implicit_supply {
                 implicit_supply_set.insert(part_id.0);
             }

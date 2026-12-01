@@ -78,6 +78,54 @@ static PART_BJT_HPNP_HGP_PINS: &[BuiltinPin] = &[
 
 static PART_BJT_HPNP_HGP_PARAMS: &[BuiltinParamSpec] = &[];
 
+static PART_BODE_HPLOTTER_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 3_810_000,
+        y: -2_540_000,
+    },
+    Pt {
+        x: -3_810_000,
+        y: -2_540_000,
+    },
+];
+
+static PART_BODE_HPLOTTER_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "IN",
+        name: "IN",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "OUT",
+        name: "OUT",
+        role: PinRole::Input,
+    },
+];
+
+static PART_BODE_HPLOTTER_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ideal_open",
+        label: "Ideal open input",
+        kind: BuiltinParamKind::Bool,
+        default: BuiltinParamValue::Bool(false),
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "input_resistance",
+        label: "Input resistance",
+        kind: BuiltinParamKind::Real {
+            unit: Some("Ohm"),
+            min_bits: Some(0x3d719799812dea11),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "10M",
+            value_bits: 0x416312d000000000,
+        },
+        optional: false,
+    },
+];
+
 static PART_CAPACITOR_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -5_080_000,
@@ -498,6 +546,54 @@ static PART_MOSFET_HPMOS_HENH_PINS: &[BuiltinPin] = &[
 
 static PART_MOSFET_HPMOS_HENH_PARAMS: &[BuiltinParamSpec] = &[];
 
+static PART_MULTIMETER_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 3_810_000,
+        y: -2_540_000,
+    },
+    Pt {
+        x: -3_810_000,
+        y: -2_540_000,
+    },
+];
+
+static PART_MULTIMETER_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "+",
+        name: "+",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "-",
+        name: "-",
+        role: PinRole::Input,
+    },
+];
+
+static PART_MULTIMETER_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ideal_open",
+        label: "Ideal open input",
+        kind: BuiltinParamKind::Bool,
+        default: BuiltinParamValue::Bool(false),
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "input_resistance",
+        label: "Input resistance",
+        kind: BuiltinParamKind::Real {
+            unit: Some("Ohm"),
+            min_bits: Some(0x3d719799812dea11),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "10M",
+            value_bits: 0x416312d000000000,
+        },
+        optional: false,
+    },
+];
+
 static PART_OPAMP_HGENERIC_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -11_430_000,
@@ -656,6 +752,54 @@ static PART_OPAMP_HJFET_PINS: &[BuiltinPin] = &[
 ];
 
 static PART_OPAMP_HJFET_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_OSCILLOSCOPE_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 3_810_000,
+        y: -2_540_000,
+    },
+    Pt {
+        x: -3_810_000,
+        y: -2_540_000,
+    },
+];
+
+static PART_OSCILLOSCOPE_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "A",
+        name: "A",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "B",
+        name: "B",
+        role: PinRole::Input,
+    },
+];
+
+static PART_OSCILLOSCOPE_PARAMS: &[BuiltinParamSpec] = &[
+    BuiltinParamSpec {
+        name: "ideal_open",
+        label: "Ideal open input",
+        kind: BuiltinParamKind::Bool,
+        default: BuiltinParamValue::Bool(false),
+        optional: false,
+    },
+    BuiltinParamSpec {
+        name: "input_resistance",
+        label: "Input resistance",
+        kind: BuiltinParamKind::Real {
+            unit: Some("Ohm"),
+            min_bits: Some(0x3d719799812dea11),
+            max_bits: None,
+        },
+        default: BuiltinParamValue::Real {
+            raw: "10M",
+            value_bits: 0x416312d000000000,
+        },
+        optional: false,
+    },
+];
 
 static PART_POTENTIOMETER_LOCAL_PINS: &[Pt] = &[
     Pt {
@@ -1767,6 +1911,39 @@ pub static BUILTINS: &[BuiltinPart] = &[
         }),
     },
     BuiltinPart {
+        id: "bode-plotter",
+        source_id: "omnia:bode-plotter",
+        content_hash: [
+            0x63, 0x98, 0x67, 0x8d, 0x10, 0x94, 0x2b, 0x29, 0xd5, 0xe7, 0x67, 0xd0, 0xdc, 0xea,
+            0x26, 0xa8, 0x71, 0xe0, 0x1f, 0xcd, 0x93, 0x97, 0xbf, 0x55, 0x2d, 0x63, 0xc4, 0xb1,
+            0xe4, 0x93, 0x94, 0x2c,
+        ],
+        name: "Bode plotter",
+        category: "Instruments",
+        description: "On-sheet bode plotter",
+        tags: &[],
+        datasheet: None,
+        designator_prefix: "XBP",
+        symbol: SymbolId(21),
+        symbol_default: false,
+        local_pins: PART_BODE_HPLOTTER_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: PART_BODE_HPLOTTER_PINS,
+        params: PART_BODE_HPLOTTER_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::None,
+        license: None,
+    },
+    BuiltinPart {
         id: "capacitor",
         source_id: "omnia:capacitor",
         content_hash: [
@@ -2035,6 +2212,39 @@ pub static BUILTINS: &[BuiltinPart] = &[
         }),
     },
     BuiltinPart {
+        id: "multimeter",
+        source_id: "omnia:multimeter",
+        content_hash: [
+            0x1c, 0xd1, 0xc7, 0xee, 0x06, 0xb6, 0x0d, 0x51, 0xf2, 0xf8, 0x07, 0xeb, 0x8e, 0x40,
+            0xf5, 0x14, 0xad, 0xaf, 0xea, 0xcb, 0x6a, 0x44, 0x8d, 0x0a, 0xaa, 0xc7, 0xb0, 0x9a,
+            0x2c, 0x87, 0x59, 0x61,
+        ],
+        name: "Multimeter",
+        category: "Instruments",
+        description: "On-sheet multimeter",
+        tags: &[],
+        datasheet: None,
+        designator_prefix: "XMM",
+        symbol: SymbolId(20),
+        symbol_default: false,
+        local_pins: PART_MULTIMETER_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: PART_MULTIMETER_PINS,
+        params: PART_MULTIMETER_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::None,
+        license: None,
+    },
+    BuiltinPart {
         id: "opamp-generic",
         source_id: "omnia:opamp-generic",
         content_hash: [
@@ -2168,6 +2378,39 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spdx: "CC0-1.0",
             source: Some("models/opamps/opamp-jfet.lib"),
         }),
+    },
+    BuiltinPart {
+        id: "oscilloscope",
+        source_id: "omnia:oscilloscope",
+        content_hash: [
+            0xe2, 0x5b, 0xee, 0x84, 0x0d, 0xc3, 0x2e, 0x42, 0x4f, 0x42, 0xbb, 0xee, 0xb9, 0xc4,
+            0xfe, 0xea, 0x08, 0x3b, 0x93, 0x4f, 0x9e, 0x7a, 0x47, 0xb4, 0x98, 0xd8, 0x5c, 0x56,
+            0x7c, 0xbf, 0xee, 0x18,
+        ],
+        name: "Oscilloscope",
+        category: "Instruments",
+        description: "On-sheet oscilloscope",
+        tags: &[],
+        datasheet: None,
+        designator_prefix: "XSC",
+        symbol: SymbolId(19),
+        symbol_default: false,
+        local_pins: PART_OSCILLOSCOPE_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: PART_OSCILLOSCOPE_PINS,
+        params: PART_OSCILLOSCOPE_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::None,
+        license: None,
     },
     BuiltinPart {
         id: "potentiometer",

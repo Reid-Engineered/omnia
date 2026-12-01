@@ -17,6 +17,7 @@
 //! The grid walks the lattice directly. Document paint reuses its query and paint buffers
 //! and uses prebuilt raster keys and SVG bytes (B10, INV7).
 
+mod instruments;
 pub(crate) mod lod;
 pub(crate) mod symbols;
 pub(crate) mod text;
@@ -219,6 +220,7 @@ struct DocumentCache {
     masks: symbols::Masks,
     text: RefCell<text::TextCache>,
     scratch: RefCell<Scratch>,
+    probe_query: RefCell<Vec<ItemId>>,
 }
 
 impl Default for DocumentCache {
@@ -227,6 +229,7 @@ impl Default for DocumentCache {
             masks: symbols::Masks::new(),
             text: RefCell::new(text::TextCache::new()),
             scratch: RefCell::default(),
+            probe_query: RefCell::default(),
         }
     }
 }
@@ -341,7 +344,20 @@ impl DocumentCache {
         let (parts_end, wires_end) = (*parts_end, *wires_end);
         let part_shapes = || {
             items[..parts_end].iter().filter_map(|id| match *id {
-                ItemId::Part(id) => self.masks.symbol(doc.part(id)?, camera, sf),
+                ItemId::Part(id) => {
+                    let part = doc.part(id)?;
+                    let class = self.masks.symbol_def(part.symbol)?.class;
+                    if class == omnia_symbols::SymbolClass::PowerRail
+                        && !part.value.is_empty()
+                        && text::part_labels_visible(camera)
+                    {
+                        return None;
+                    }
+                    if class == omnia_symbols::SymbolClass::Instrument && diameter.is_some() {
+                        return None;
+                    }
+                    self.masks.symbol(part, camera, sf)
+                }
                 _ => None,
             })
         };
@@ -529,6 +545,26 @@ impl SheetView {
                                 });
                             });
                         let scratch = document.cache.scratch.borrow();
+                        scope.gpui(|| {
+                            window.paint_layer(|window| {
+                                scope.omnia(|| {
+                                    instruments::paint(
+                                        &instruments::Frame {
+                                            doc,
+                                            parts: &scratch.items[..scratch.parts_end],
+                                            hidden,
+                                            camera: &camera,
+                                            theme: self.theme,
+                                            masks: &document.cache.masks,
+                                        },
+                                        &mut document.cache.probe_query.borrow_mut(),
+                                        window,
+                                        cx,
+                                        scope,
+                                    );
+                                });
+                            });
+                        });
                         let text_frame = text::TextFrame {
                             doc,
                             parts: &scratch.items[..scratch.parts_end],
@@ -540,6 +576,7 @@ impl SheetView {
                             scale_factor,
                             ink,
                             ink_secondary,
+                            theme: self.theme,
                         };
                         document
                             .cache

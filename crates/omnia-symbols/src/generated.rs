@@ -863,6 +863,114 @@ static POWER_OMNIA_RAILNEG_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const POWER_OMNIA_RAILNEG: SymbolId = SymbolId(18);
 
+static INSTRUMENT_OMNIA_XSC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 3_810_000,
+            y: -2_540_000,
+        },
+        number: "A",
+    },
+    Pin {
+        at: Pt {
+            x: -3_810_000,
+            y: -2_540_000,
+        },
+        number: "B",
+    },
+];
+
+static INSTRUMENT_OMNIA_XSC_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 45 55 L 45 57 M 105 55 L 105 57 M 31 57 L 119 57 Q 126 57 126 64 L 126 93 Q 126 100 119 100 L 31 100 Q 24 100 24 93 L 24 64 Q 24 57 31 57 Z M 58 66 L 92 66 L 92 90 L 58 90 Z M 61 81 L 68 73 L 75 85 L 82 75 L 89 80",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 4.0,
+}];
+
+static INSTRUMENT_OMNIA_XSC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 3.0,
+    paths: INSTRUMENT_OMNIA_XSC_PATHS,
+};
+
+/// `Instrument-Omnia-XSC` (`SymbolId(19)`).
+#[allow(dead_code)]
+pub const INSTRUMENT_OMNIA_XSC: SymbolId = SymbolId(19);
+
+static INSTRUMENT_OMNIA_XMM_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 3_810_000,
+            y: -2_540_000,
+        },
+        number: "+",
+    },
+    Pin {
+        at: Pt {
+            x: -3_810_000,
+            y: -2_540_000,
+        },
+        number: "-",
+    },
+];
+
+static INSTRUMENT_OMNIA_XMM_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 45 55 L 45 57 M 105 55 L 105 57 M 31 57 L 119 57 Q 126 57 126 64 L 126 93 Q 126 100 119 100 L 31 100 Q 24 100 24 93 L 24 64 Q 24 57 31 57 Z M 49 65 L 101 65 L 101 81 L 49 81 Z M 55 91 L 64 91 M 71 91 L 80 91 M 87 91 L 96 91",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 4.0,
+}];
+
+static INSTRUMENT_OMNIA_XMM_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 3.0,
+    paths: INSTRUMENT_OMNIA_XMM_PATHS,
+};
+
+/// `Instrument-Omnia-XMM` (`SymbolId(20)`).
+#[allow(dead_code)]
+pub const INSTRUMENT_OMNIA_XMM: SymbolId = SymbolId(20);
+
+static INSTRUMENT_OMNIA_XBP_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 3_810_000,
+            y: -2_540_000,
+        },
+        number: "IN",
+    },
+    Pin {
+        at: Pt {
+            x: -3_810_000,
+            y: -2_540_000,
+        },
+        number: "OUT",
+    },
+];
+
+static INSTRUMENT_OMNIA_XBP_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 45 55 L 45 57 M 105 55 L 105 57 M 31 57 L 119 57 Q 126 57 126 64 L 126 93 Q 126 100 119 100 L 31 100 Q 24 100 24 93 L 24 64 Q 24 57 31 57 Z M 58 66 L 92 66 L 92 90 L 58 90 Z M 61 72 L 73 72 L 89 85",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 4.0,
+}];
+
+static INSTRUMENT_OMNIA_XBP_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 3.0,
+    paths: INSTRUMENT_OMNIA_XBP_PATHS,
+};
+
+/// `Instrument-Omnia-XBP` (`SymbolId(21)`).
+#[allow(dead_code)]
+pub const INSTRUMENT_OMNIA_XBP: SymbolId = SymbolId(21);
+
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
         id: SymbolId(0),
@@ -1183,5 +1291,56 @@ pub static SYMBOLS: &[SymbolDef] = &[
         },
         pins: POWER_OMNIA_RAILNEG_PINS,
         art: &POWER_OMNIA_RAILNEG_ART,
+    },
+    SymbolDef {
+        id: SymbolId(19),
+        name: "Instrument-Omnia-XSC",
+        class: SymbolClass::Instrument,
+        bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: INSTRUMENT_OMNIA_XSC_PINS,
+        art: &INSTRUMENT_OMNIA_XSC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(20),
+        name: "Instrument-Omnia-XMM",
+        class: SymbolClass::Instrument,
+        bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: INSTRUMENT_OMNIA_XMM_PINS,
+        art: &INSTRUMENT_OMNIA_XMM_ART,
+    },
+    SymbolDef {
+        id: SymbolId(21),
+        name: "Instrument-Omnia-XBP",
+        class: SymbolClass::Instrument,
+        bounds: Rect {
+            min: Pt {
+                x: -9_525_000,
+                y: -9_525_000,
+            },
+            max: Pt {
+                x: 9_525_000,
+                y: 9_525_000,
+            },
+        },
+        pins: INSTRUMENT_OMNIA_XBP_PINS,
+        art: &INSTRUMENT_OMNIA_XBP_ART,
     },
 ];

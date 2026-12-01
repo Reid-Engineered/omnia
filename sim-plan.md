@@ -418,8 +418,9 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   class whose pins wire onto the sheet like any other component (`XSC1` channels A/B wired in
   `design/build-omnia.mjs:229-234`); `CircuitIr` treats instrument voltage inputs as high-Z
   probes (`10 MΩ` default or ideal open, configurable per `SQ5` through typed parameters of the
-  instrument's definition, named by S3.2) and current inputs as zero-volt ammeters (`V = 0`
-  branch current sense).
+  instrument's definition). S3.2 voltage inputs declare `input_resistance` (default `10M` ohms)
+  and `ideal_open` (default `false`). Current inputs use zero-volt ammeters (`V = 0` branch
+  current sense) when current measurement is selected by an instrument.
 - Ground is read from `omnia-circuit`'s declared ground evidence (`SK10`, `XD4`).
 
 ### SD11 Live streaming & UI threading. DECIDED (extends canvas-plan.md D8; live-edit policy per SQ7, default kept at HS1 2026-11-23; stale rule per XD7)
