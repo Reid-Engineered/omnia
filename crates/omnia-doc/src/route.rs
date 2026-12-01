@@ -1258,7 +1258,7 @@ fn assess_local_for_valid<S: RouteSheet>(
                 }
             }
             // 1b. Foreign labels along `w`.
-            if local.labels_yx_sorted && local.labels_yx.len() > LOCAL_SORT_THRESHOLD {
+            if local.labels_yx_sorted {
                 let lo = local
                     .labels_yx
                     .partition_point(|&(p, _)| (p.y, p.x) < (y, x0));
@@ -1563,7 +1563,7 @@ fn assess_local<S: RouteSheet>(
                         }
                     }
                 }
-                if local.labels_yx_sorted && local.labels_yx.len() > LOCAL_SORT_THRESHOLD {
+                if local.labels_yx_sorted {
                     let lo = local
                         .labels_yx
                         .partition_point(|&(p, _)| (p.y, p.x) < (y, x0));
@@ -4668,6 +4668,78 @@ mod tests {
                 [lp(0, 0), lp(4, 0)]
             ),
             Err(Blocker::Label(lid))
+        );
+
+        // Sorted local-obstacle label path (> LOCAL_SORT_THRESHOLD = 24 labels in reach box),
+        // exercising both horizontal (`labels_yx_sorted`) and vertical (`labels_xy_sorted`)
+        // binary-search branches in `assess_local_for_valid` and `assess_local`.
+        let mut dense = Doc::new();
+        for i in 0..32 {
+            let y = i * 2 - 30;
+            if y == 4 {
+                continue; // leave one gap for a valid V-H-V dogleg at y = 4
+            }
+            dense
+                .insert_label(Label {
+                    at: lp(2, y),
+                    text: "L".into(),
+                })
+                .unwrap();
+        }
+        let mut scratch = RouteScratch::new();
+        let mut out = Vec::new();
+        route(
+            &dense,
+            lp(0, 0),
+            lp(4, 0),
+            Axis::Horizontal,
+            &mut scratch,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            out[1],
+            Wire {
+                a: lp(0, 4),
+                b: lp(4, 4)
+            }
+        );
+        assert_eq!(check_new_wires(&dense, &out, [lp(0, 0), lp(4, 0)]), Ok(()));
+        // Wall of >24 labels surrounding lp(0, 0) on both axes forces sorted refusal path.
+        let mut walled = Doc::new();
+        for x in -15..=15 {
+            for y in [-2, 2] {
+                walled
+                    .insert_label(Label {
+                        at: lp(x * 2, y),
+                        text: "W".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        for y in -15..=15 {
+            for x in [-2, 2] {
+                walled
+                    .insert_label(Label {
+                        at: lp(x, y * 2),
+                        text: "W".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        let err = route(
+            &walled,
+            lp(0, 0),
+            lp(8, 0),
+            Axis::Horizontal,
+            &mut scratch,
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, Blocker::Label(_)),
+            "expected Label blocker, got {err:?}"
         );
     }
 }

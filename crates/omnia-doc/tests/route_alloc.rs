@@ -66,10 +66,12 @@ fn lp(x: i32, y: i32) -> Pt {
 }
 
 /// A 12 x 12 block of parts (bodies 4 x 4 lattice units, a pin on the left edge of each), a
-/// horizontal wire leaving every pin, and a vertical wire between every column.
+/// horizontal wire leaving every pin, a vertical wire between every column, and floating labels
+/// (> LOCAL_SORT_THRESHOLD in reach boxes) so warm label obstacle paths are covered too.
 fn sheet() -> Doc {
     let mut parts = Vec::new();
     let mut wires = Vec::new();
+    let mut labels = Vec::new();
     for row in 0..12 {
         for col in 0..12 {
             let (x, y) = (col * 12, row * 12);
@@ -88,13 +90,17 @@ fn sheet() -> Doc {
                 a: lp(x - 4, y + 2),
                 b: lp(x, y + 2),
             });
+            labels.push(Label {
+                at: lp(x + 6, y + 6),
+                text: "N".into(),
+            });
         }
         wires.push(Wire {
             a: lp(row * 12 + 8, -6),
             b: lp(row * 12 + 8, 150),
         });
     }
-    Doc::from_items(parts, wires, std::iter::empty::<Label>()).unwrap()
+    Doc::from_items(parts, wires, labels).unwrap()
 }
 
 #[test]

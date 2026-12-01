@@ -533,8 +533,8 @@ holds. `nothing_to_redo` is added for `omnia_redo`. `limit` is one of `request_b
 `file_bytes`, `operations`, `page_size`, `open_documents`; `effect` one of `edit`,
 `write_file`, `overwrite_file`, `discard_unsaved`. A `blocker` is
 `{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
-`{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`. `retryable` is fixed per code:
-true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
+`{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`.
+`retryable` is fixed per code: true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
 schema pins it per code and the decoder refuses an error whose flag contradicts its code.
 
 ### 9.5 Schema files
