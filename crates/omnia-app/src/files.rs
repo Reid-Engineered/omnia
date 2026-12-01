@@ -351,7 +351,7 @@ mod tests {
 
     struct TempDir {
         path: PathBuf,
-        protected: Vec<PathBuf>,
+        protected: Vec<(PathBuf, fs::Permissions)>,
     }
 
     impl TempDir {
@@ -374,28 +374,15 @@ mod tests {
             &self.path
         }
 
-        fn restore_writable(&mut self, p: PathBuf) {
-            self.protected.push(p);
+        fn restore_on_drop(&mut self, p: PathBuf, original: fs::Permissions) {
+            self.protected.push((p, original));
         }
     }
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            for p in &self.protected {
-                if let Ok(meta) = fs::metadata(p) {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        let mode = if meta.is_dir() { 0o755 } else { 0o644 };
-                        let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        let mut perms = meta.permissions();
-                        perms.set_readonly(false);
-                        let _ = fs::set_permissions(p, perms);
-                    }
-                }
+            for (p, orig) in self.protected.iter().rev() {
+                let _ = fs::set_permissions(p, orig.clone());
             }
             let _ = fs::remove_dir_all(&self.path);
         }
@@ -496,16 +483,17 @@ mod tests {
     }
 
     #[test]
-    fn write_atomic_refuses_read_only_file_and_dir_without_leaving_temp_files() {
+    fn write_atomic_refuses_read_only_file_and_unwritable_parent_without_leaving_temp_files() {
         let mut dir = TempDir::new("save-fail");
 
         // 1. Read-only existing file: bytes unchanged, no temp file left.
         let ro_file = dir.path().join("readonly.omnia");
         save_bytes(&ro_file, b"original-bytes").unwrap();
-        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        let orig_file_perms = fs::metadata(&ro_file).unwrap().permissions();
+        let mut perms = orig_file_perms.clone();
         perms.set_readonly(true);
         fs::set_permissions(&ro_file, perms).unwrap();
-        dir.restore_writable(ro_file.clone());
+        dir.restore_on_drop(ro_file.clone(), orig_file_perms);
 
         let err = save_bytes(&ro_file, b"new-bytes").unwrap_err();
         assert!(matches!(
@@ -518,17 +506,37 @@ mod tests {
         assert_eq!(fs::read(&ro_file).unwrap(), b"original-bytes");
         assert!(temp_files_in(dir.path()).is_empty());
 
-        // 2. Read-only directory: fails without leaving any temp file.
-        let ro_dir = dir.path().join("ro_dir");
-        fs::create_dir_all(&ro_dir).unwrap();
-        let mut dperms = fs::metadata(&ro_dir).unwrap().permissions();
-        dperms.set_readonly(true);
-        fs::set_permissions(&ro_dir, dperms).unwrap();
-        dir.restore_writable(ro_dir.clone());
+        // 2. Unix 0o555 directory: fails without leaving any temp file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let ro_dir = dir.path().join("ro_dir");
+            fs::create_dir_all(&ro_dir).unwrap();
+            let orig_dir_perms = fs::metadata(&ro_dir).unwrap().permissions();
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+            dir.restore_on_drop(ro_dir.clone(), orig_dir_perms);
 
-        let target_in_ro_dir = ro_dir.join("out.omnia");
-        let err = save_bytes(&target_in_ro_dir, b"data").unwrap_err();
+            let target_in_ro_dir = ro_dir.join("out.omnia");
+            let err = save_bytes(&target_in_ro_dir, b"data").unwrap_err();
+            assert!(matches!(err, FileError::Write { .. }));
+            assert!(!target_in_ro_dir.exists());
+            assert!(temp_files_in(&ro_dir).is_empty());
+        }
+
+        // 3. Cross-platform unwritable parent (regular file blocking directory creation/temp file).
+        let file_parent = dir.path().join("not_a_dir");
+        fs::write(&file_parent, b"blocker").unwrap();
+        let target_under_file = file_parent.join("out.omnia");
+        let err = save_bytes(&target_under_file, b"data").unwrap_err();
         assert!(matches!(err, FileError::Write { .. }));
-        assert!(!target_in_ro_dir.exists());
+        assert_eq!(fs::read(&file_parent).unwrap(), b"blocker");
+        assert!(temp_files_in(dir.path()).is_empty());
+
+        // 4. Existing directory as target path: rename failure cleans up any temp file.
+        let dir_target = dir.path().join("existing_dir");
+        fs::create_dir_all(dir_target.join("child")).unwrap();
+        let err = save_bytes(&dir_target, b"data").unwrap_err();
+        assert!(matches!(err, FileError::Write { .. }));
+        assert!(temp_files_in(dir.path()).is_empty());
     }
 }
