@@ -383,6 +383,13 @@ impl PartPicker {
         cx.notify();
     }
 
+    /// Closes any open popover and returns the key target (used when a modal opens).
+    pub fn close_popover(&mut self, cx: &mut Context<Self>) {
+        if self.open.is_some() {
+            self.dismiss(cx);
+        }
+    }
+
     /// Closes the open popover and returns the key target to where it was.
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.open = None;
