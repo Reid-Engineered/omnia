@@ -21,6 +21,7 @@ pub mod error;
 pub mod files;
 pub mod host;
 pub mod ops;
+pub mod plan_tools;
 pub mod preview;
 pub mod read;
 pub mod schema;
