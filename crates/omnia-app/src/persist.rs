@@ -23,7 +23,7 @@ use omnia_doc::Pt;
 use omnia_doc::prefs::{InvalidFollowThreshold, SelectMode, WiringPrefs};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -161,8 +161,8 @@ impl Dirs {
     }
 
     fn from_env_windows(get: &mut dyn FnMut(&str) -> Option<OsString>) -> Option<Self> {
-        let appdata = non_empty_env(get("APPDATA"))?;
-        let local_appdata = non_empty_env(get("LOCALAPPDATA"))?;
+        let appdata = abs_windows_env(get("APPDATA"))?;
+        let local_appdata = abs_windows_env(get("LOCALAPPDATA"))?;
         Some(Self {
             config: PathBuf::from(appdata).join(APP_DIR_WINDOWS),
             state: PathBuf::from(local_appdata).join(APP_DIR_WINDOWS),
@@ -170,13 +170,13 @@ impl Dirs {
     }
 
     fn from_env_unix(get: &mut dyn FnMut(&str) -> Option<OsString>) -> Option<Self> {
-        let config_base = match non_empty_env(get("XDG_CONFIG_HOME")) {
+        let config_base = match abs_unix_env(get("XDG_CONFIG_HOME")) {
             Some(dir) => PathBuf::from(dir),
-            None => PathBuf::from(non_empty_env(get("HOME"))?).join(".config"),
+            None => PathBuf::from(abs_unix_env(get("HOME"))?).join(".config"),
         };
-        let state_base = match non_empty_env(get("XDG_STATE_HOME")) {
+        let state_base = match abs_unix_env(get("XDG_STATE_HOME")) {
             Some(dir) => PathBuf::from(dir),
-            None => PathBuf::from(non_empty_env(get("HOME"))?)
+            None => PathBuf::from(abs_unix_env(get("HOME"))?)
                 .join(".local")
                 .join("state"),
         };
@@ -207,8 +207,26 @@ impl Dirs {
     }
 }
 
-fn non_empty_env(value: Option<OsString>) -> Option<OsString> {
-    value.filter(|v| !v.is_empty())
+fn abs_windows_env(value: Option<OsString>) -> Option<OsString> {
+    value.filter(|v| is_windows_absolute(v))
+}
+
+fn abs_unix_env(value: Option<OsString>) -> Option<OsString> {
+    value.filter(|v| is_unix_absolute(v))
+}
+
+fn is_windows_absolute(path: &OsStr) -> bool {
+    let bytes = path.as_encoded_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let unc = bytes.starts_with(b"\\\\") || bytes.starts_with(b"//");
+    drive || unc
+}
+
+fn is_unix_absolute(path: &OsStr) -> bool {
+    path.as_encoded_bytes().starts_with(b"/")
 }
 
 /// Writes `bytes` to `path` via an exclusive temporary file in the same directory, flushing and
@@ -707,8 +725,11 @@ impl WindowState {
     /// Resolves restored [`WindowBounds`] and target [`DisplayId`] against the current displays
     /// (`UD10`, `UK1`).
     ///
-    /// Restored position is ignored on Wayland (`UD10`). Size is clamped to [`MIN_WINDOW_SIZE`]
-    /// and to the target display bounds when available.
+    /// When `window.ron` is [`LoadOutcome::Missing`], callers should use
+    /// [`crate::chrome::title_bar::default_window_bounds`] (`UK1` 90% display-clamped rule)
+    /// instead of resolving [`WindowState::default()`]. This method clamps a saved state against
+    /// the target display bounds and [`MIN_WINDOW_SIZE`], and ignores restored position on Wayland
+    /// (`UD10`).
     pub fn resolve(&self, cx: &App) -> (WindowBounds, Option<DisplayId>) {
         let displays = cx.displays();
         let matched = self.display.as_ref().and_then(|saved_uuid| {
@@ -932,12 +953,31 @@ mod tests {
     }
 
     #[test]
-    fn dirs_windows_missing_or_empty_returns_none() {
+    fn dirs_windows_missing_empty_or_relative_returns_none() {
         let mut vars = BTreeMap::new();
         vars.insert("APPDATA", r"C:\Users\alice\AppData\Roaming");
         assert!(Dirs::from_env_for_platform(true, &mut lookup_from(&vars)).is_none());
         vars.insert("LOCALAPPDATA", "");
         assert!(Dirs::from_env_for_platform(true, &mut lookup_from(&vars)).is_none());
+
+        for relative in ["relative\\dir", ".\\appdata", r"\no_drive", "C:no_slash"] {
+            vars.insert("LOCALAPPDATA", relative);
+            assert!(
+                Dirs::from_env_for_platform(true, &mut lookup_from(&vars)).is_none(),
+                "relative LOCALAPPDATA must be rejected: {relative}"
+            );
+        }
+
+        vars.insert("LOCALAPPDATA", r"C:\Users\alice\AppData\Local");
+        vars.insert("APPDATA", r"relative\roaming");
+        assert!(Dirs::from_env_for_platform(true, &mut lookup_from(&vars)).is_none());
+
+        vars.insert("APPDATA", r"\\server\share\roaming");
+        let unc = Dirs::from_env_for_platform(true, &mut lookup_from(&vars)).unwrap();
+        assert_eq!(
+            unc.config,
+            PathBuf::from(r"\\server\share\roaming").join("Omnia")
+        );
     }
 
     #[test]
@@ -951,11 +991,22 @@ mod tests {
             PathBuf::from("/home/alice/.local/state/omnia")
         );
 
+        // Relative XDG_*_HOME values are ignored per the XDG Base Directory spec, falling back to HOME.
+        vars.insert("XDG_CONFIG_HOME", "relative/cfg");
+        vars.insert("XDG_STATE_HOME", "./relative/st");
+        let ignored_rel = Dirs::from_env_for_platform(false, &mut lookup_from(&vars)).unwrap();
+        assert_eq!(ignored_rel, fallback);
+
         vars.insert("XDG_CONFIG_HOME", "/tmp/cfg");
         vars.insert("XDG_STATE_HOME", "/tmp/st");
         let custom = Dirs::from_env_for_platform(false, &mut lookup_from(&vars)).unwrap();
         assert_eq!(custom.config, PathBuf::from("/tmp/cfg/omnia"));
         assert_eq!(custom.state, PathBuf::from("/tmp/st/omnia"));
+
+        // Relative HOME cannot serve as fallback.
+        vars.clear();
+        vars.insert("HOME", "home/alice");
+        assert!(Dirs::from_env_for_platform(false, &mut lookup_from(&vars)).is_none());
 
         vars.clear();
         assert!(Dirs::from_env_for_platform(false, &mut lookup_from(&vars)).is_none());
