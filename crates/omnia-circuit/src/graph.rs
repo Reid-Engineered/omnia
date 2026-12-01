@@ -11,6 +11,7 @@ use smallvec::SmallVec;
 pub use omnia_symbols::SymbolClass;
 
 use crate::{
+    findings::Tier0State,
     intern::{Interner, LookupMap, StrId},
     keys::{
         CircuitKey, LabelSortKey, PinSortKey, WireSortKey, format_pin_net_name,
@@ -337,6 +338,9 @@ pub struct Circuit {
 
     // ---- Reusable incremental-update scratch (CB9) ----
     pub(crate) scratch: UpdateScratch,
+
+    // ---- Tier 0 findings store and incremental tracking (CD11, C1.6) ----
+    pub(crate) tier0: Tier0State,
 }
 
 struct TempNet {
@@ -546,6 +550,7 @@ impl Circuit {
         let mut scratch_ground: Vec<GroundEvidence> = Vec::new();
         let mut scratch_name = String::with_capacity(64);
         let mut seen_ground_parts: SmallVec<[PartId; 4]> = SmallVec::new();
+        let mut net_ground_name_hint: Vec<bool> = Vec::with_capacity(net_count);
 
         for (row_idx, &temp_idx) in net_order.iter().enumerate() {
             let net_row = NetRow(u32::try_from(row_idx).expect("net row overflow"));
@@ -624,6 +629,7 @@ impl Circuit {
             net_kind_evidence.push(derived.evidence);
             net_flags.push(derived.flags);
             net_changed_at.push(revision);
+            net_ground_name_hint.push(derived.has_ground_name_hint);
         }
 
         let part_rows_ordered = (0..part_ids.len())
@@ -633,7 +639,7 @@ impl Circuit {
             .map(|i| NetRow(u32::try_from(i).expect("net row overflow")))
             .collect();
 
-        Self {
+        let mut circuit = Self {
             lineage,
             revision,
             interner,
@@ -683,7 +689,13 @@ impl Circuit {
             key_to_net,
             name_to_nets,
             scratch: UpdateScratch::default(),
-        }
+            tier0: Tier0State {
+                net_ground_name_hint,
+                ..Tier0State::default()
+            },
+        };
+        circuit.build_tier0_findings(doc, symbols);
+        circuit
     }
 
     /// Document lineage this circuit was built or last updated from (`CD18`, `C1.9`).
@@ -1045,6 +1057,7 @@ pub(crate) struct NetDerived {
     pub(crate) kind: NetKind,
     pub(crate) evidence: EvidenceTier,
     pub(crate) flags: NetFlags,
+    pub(crate) has_ground_name_hint: bool,
 }
 
 /// Computes derived net metadata (CK1 key, CK2 display name & candidates, CK4 ground evidence &
@@ -1163,6 +1176,7 @@ pub(crate) fn compute_net_derived(
         kind,
         evidence,
         flags: NetFlags::new(is_ground_reference, is_hub),
+        has_ground_name_hint,
     }
 }
 
@@ -1212,5 +1226,69 @@ fn net_group_from_slices(pins: &[PinRow], labels: &[LabelId]) -> u8 {
         1
     } else {
         2
+    }
+}
+
+impl Circuit {
+    #[inline]
+    pub(crate) fn pin_key_cols<'a>(&'a self, doc: &'a Doc) -> PinKeyCols<'a> {
+        PinKeyCols {
+            doc,
+            interner: &self.interner,
+            part_ids: &self.part_ids,
+            part_designators: &self.part_designators,
+            part_values: &self.part_values,
+            part_symbols: &self.part_symbols,
+            part_bodies: &self.part_bodies,
+            part_pin_ranges: &self.part_pin_ranges,
+            pin_part_rows: &self.pin_part_rows,
+            pin_indices: &self.pin_indices,
+            pin_numbers: &self.pin_numbers,
+            pin_positions: &self.pin_positions,
+        }
+    }
+
+    pub(crate) fn cmp_cd18_pin_rows(&self, doc: &Doc, a: PinRow, b: PinRow) -> Ordering {
+        if a == b {
+            return Ordering::Equal;
+        }
+        let key_cols = self.pin_key_cols(doc);
+        key_cols.pin_key(a).cmp_cd18(&key_cols.pin_key(b))
+    }
+
+    pub(crate) fn cmp_cd18_net_rows(&self, doc: &Doc, a: NetRow, b: NetRow) -> Ordering {
+        if a == b {
+            return Ordering::Equal;
+        }
+        let ra = a.index();
+        let rb = b.index();
+        let pins_a = &self.csr_pin_rows[self.net_pin_ranges[ra].as_usize_range()];
+        let pins_b = &self.csr_pin_rows[self.net_pin_ranges[rb].as_usize_range()];
+        let labels_a = &self.csr_labels[self.net_label_ranges[ra].as_usize_range()];
+        let labels_b = &self.csr_labels[self.net_label_ranges[rb].as_usize_range()];
+        let wire_a = if pins_a.is_empty() && labels_a.is_empty() {
+            if let CircuitKey::Wire(wire_id) = self.net_keys[ra] {
+                let wire = *doc.wire(wire_id).expect("live anchor wire exists");
+                Some(WireSortKey::from_wire(wire_id, wire))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let wire_b = if pins_b.is_empty() && labels_b.is_empty() {
+            if let CircuitKey::Wire(wire_id) = self.net_keys[rb] {
+                let wire = *doc.wire(wire_id).expect("live anchor wire exists");
+                Some(WireSortKey::from_wire(wire_id, wire))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let key_cols = self.pin_key_cols(doc);
+        cmp_cd18_net_repr(
+            pins_a, labels_a, wire_a, pins_b, labels_b, wire_b, &key_cols,
+        )
     }
 }
