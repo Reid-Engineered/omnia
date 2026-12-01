@@ -732,8 +732,8 @@ crates/omnia-app/src/
   shell.rs             Shell root, Screen, ModalLayer                                (U1.7)
   workspace.rs         Workspace, layout, docks, action handlers                     (U1.7, U2.2)
   document.rs          Document, DocumentEvent, dirty tracking                       (U2.2)
-  files.rs             open/save tasks, atomic write, FileError                      (U2.3)
-  persist.rs           directories, Prefs, RecentFiles, WindowState                  (U2.6)
+  files.rs             open/save tasks (uses persist::write_atomic), FileError         (U2.3)
+  persist.rs           directories, write_atomic, Prefs, RecentFiles, WindowState    (U2.6)
   recovery.rs          autosave timer, recovery files                                (U2.7)
   key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5)
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
@@ -831,49 +831,99 @@ impl KeyTargetRouter {                   // a plain entity; changing the target 
 
 // ---- document.rs ----
 pub struct Document { /* doc: Entity<Doc>, canvas: Entity<SheetCanvas>, path: Option<PathBuf>,
-                         name: SharedString, saved: HistoryMark, state: DocState, recovery: Option<RecoveryId> */ }
+                         name: SharedString, saved: HistoryMark, state: DocState */ }
 pub enum DocState { Loading, Ready, Saving, Failed }
-pub enum HistoryMark { Cursor(u64), Revision(u64) }        // Revision until U2.1 (UD6)
-pub enum DocumentEvent { Modified(bool), Renamed, Saved, Loaded, Failed(FileError) }
+pub enum HistoryMark { Cursor(u64) }
+pub enum DocumentEvent {
+    Modified(bool), HistoryChanged { can_undo: bool, can_redo: bool },
+    CountsChanged { parts: usize, nets: usize }, SelectionChanged(bool),
+    Changed, Renamed, Saved, Loaded, // Failed(FileError) arrives with U2.3
+}
 impl Document {
-    pub fn untitled(n: u32, theme: &'static Theme, window: &mut Window, cx: &mut Context<Self>) -> Self;
-    pub fn open(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self;  // background load
-    pub fn is_modified(&self, cx: &App) -> bool;
-    pub fn save(&mut self, cx: &mut Context<Self>) -> Task<Result<(), FileError>>;
-    pub fn save_as(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Result<(), FileError>>;
-    pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
+    pub fn untitled_name(n: u32) -> SharedString;
+    pub fn name_for_path(path: &Path) -> SharedString;
+    pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn from_doc(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                    theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
+    pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
+    pub fn path(&self) -> Option<&Path>;
+    pub fn name(&self) -> &SharedString;
+    pub fn state(&self) -> DocState;
+    pub fn saved_mark(&self) -> HistoryMark;
+    pub fn is_untitled(&self) -> bool;
+    pub fn is_modified(&self, cx: &App) -> bool;
+    pub fn can_undo(&self, cx: &App) -> bool;
+    pub fn can_redo(&self, cx: &App) -> bool;
+    pub fn part_count(&self, cx: &App) -> usize;
+    pub fn net_count(&self, cx: &App) -> usize;
+    pub fn counts(&self, cx: &App) -> (usize, usize);
+    pub fn has_selection(&self, cx: &App) -> bool;
+    pub fn tab_info(&self, cx: &App) -> TabInfo;
+    pub fn mark_saved(&mut self, cx: &mut Context<Self>);
+    pub fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>);
+    pub fn sync(&mut self, cx: &mut Context<Self>);
+    // open, save, save_as arrive with U2.3
 }
 impl EventEmitter<DocumentEvent> for Document {}
+
+// ---- chrome/tab_strip.rs ----
+pub enum TabStripEvent { Activate(usize) }
+impl EventEmitter<TabStripEvent> for TabStrip {}
+impl TabStrip {
+    pub fn set_tabs(&mut self, tabs: Vec<TabInfo>, active: usize, cx: &mut Context<Self>);
+    pub fn set_active(&mut self, active: usize, cx: &mut Context<Self>);
+    pub fn set_tab(&mut self, index: usize, info: TabInfo, cx: &mut Context<Self>);
+    pub fn set_tab_modified(&mut self, index: usize, modified: bool, cx: &mut Context<Self>);
+}
 
 // ---- files.rs ----
 pub enum FileError { Read(io::Error), Invalid(String), NotOmnia, Write(io::Error),
                      PickerUnavailable(String), AlreadyOpen(PathBuf) }
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()>;   // temp in same dir, flush, rename
 pub fn ensure_extension(path: PathBuf) -> PathBuf;                  // ".omnia"
+// Uses persist::write_atomic rather than duplicating it.
 
 // ---- persist.rs ----
+pub enum PersistError { Io(io::Error), Format(String),
+                        InvalidWiring(omnia_doc::prefs::InvalidFollowThreshold),
+                        InvalidRecent(String), InvalidWindow(String) }
+pub enum LoadOutcome<T> { Loaded(T), Missing(T), Unreadable { fallback: T, error: PersistError } }
 pub struct Dirs { pub config: PathBuf, pub state: PathBuf }
 impl Dirs { pub fn from_env() -> Option<Self>; }                     // UD10
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()>;   // temp in same dir, flush/sync, rename (reused by files.rs)
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SymbolStyle { #[default] Ieee, Iec }
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub enum SelectModeFile { Enclosed, Intersecting }
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Prefs { pub theme: ThemeChoice, pub symbols: SymbolStyle, pub autosave: bool,
                    pub wiring: WiringPrefsFile }
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct WiringPrefsFile { pub follow_on_move: bool, pub follow_pin_threshold: u16,
                              pub select_mode: SelectModeFile, pub delete_wires_with_part: bool }
-impl WiringPrefsFile { pub fn to_prefs(&self) -> Result<omnia_doc::WiringPrefs, omnia_doc::PrefsError>; }
+impl WiringPrefsFile { pub fn to_prefs(&self) -> Result<omnia_doc::prefs::WiringPrefs, omnia_doc::prefs::InvalidFollowThreshold>; }
 pub struct RecentFiles { /* Vec<RecentEntry>, cap UK13 */ }
 pub struct RecentEntry { pub path: PathBuf, pub opened: SystemTime, pub center: (i32, i32),
                          pub zoom: f64, pub parts: u32 }
+pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pub y: Option<f32>,
+                         pub maximized: bool, pub display: Option<String> }
 
 // ---- workspace.rs ----
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
                           docks: DockLayout, command_state: Entity<CommandState> */ }
 impl Workspace {
-    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>);
+    pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
+    pub fn open_doc(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                    window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
-    pub fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Task<bool>;
-    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool>;
+    pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn documents(&self) -> &[Entity<Document>];
+    pub fn active_index(&self) -> Option<usize>;
+    pub fn active_document(&self) -> Option<&Entity<Document>>;
+    pub fn active_counts(&self) -> Option<(usize, usize)>;
+    // open_paths, close, request_quit arrive with U2.3 / U2.4
 }
 
 // ---- instruments/layer.rs ----
