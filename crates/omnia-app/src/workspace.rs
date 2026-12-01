@@ -23,6 +23,7 @@ use crate::{
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    readout::{READOUTS_WIDTH, Readouts},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme,
     widgets::splitter::{Splitter, SplitterDragEvent},
@@ -107,6 +108,7 @@ struct Sheet {
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
+    readouts: Entity<Readouts>,
     docks: DockLayout,
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
@@ -150,7 +152,8 @@ impl Workspace {
         let strip = cx.new(|_| InstrumentStrip::new());
         let tab_strip = cx.new(|_| TabStrip::new(vec![tab_info]));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
-        let status_bar = cx.new(|cx| StatusBar::new(&canvas, theme, cx));
+        let status_bar = cx.new(|_| StatusBar::new(theme));
+        let readouts = cx.new(|cx| Readouts::new(&canvas, theme, cx));
         let doc_sub = cx.subscribe(&doc, |this, emitter, event: &DocumentEvent, cx| {
             this.on_document_event(&emitter, event, None, cx);
         });
@@ -168,6 +171,7 @@ impl Workspace {
             tab_strip,
             panels,
             status_bar,
+            readouts,
             docks: DockLayout::default(),
             area: (0.0, 0.0),
             active_counts: counts,
@@ -290,9 +294,12 @@ impl Workspace {
         sheet.active = Some(index);
         let new_canvas = sheet.documents[index].read(cx).canvas().clone();
         sheet.canvas = Some(new_canvas.clone());
-        // Rebuild StatusBar for the incoming canvas until U1.8 adds StatusBar::follow.
-        let theme = theme::theme(cx);
-        sheet.status_bar = cx.new(|cx| StatusBar::new(&new_canvas, theme, cx));
+        // U1.8: the status views follow the incoming canvas instead of being rebuilt
+        // (StatusBar resets message/hint; Readouts replaces its status subscription).
+        sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
+        sheet
+            .readouts
+            .update(cx, |readouts, cx| readouts.follow(&new_canvas, cx));
 
         if let Some(router) = KeyTargetRouter::for_window(window, cx) {
             let weak = new_canvas.downgrade();
@@ -455,6 +462,10 @@ impl Workspace {
         });
         if let Some((_, modified, _, _, _, _, counts, name, doc_entity)) = snapshot {
             sheet.active_counts = counts;
+            // U1.8 wires U2.2's counts into the readouts (UD18).
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.set_counts(counts, cx));
             if let Some(window) = window {
                 sheet.title_bar.update(cx, |bar, cx| {
                     bar.set_document(Some(name.as_ref()), modified, window, cx)
@@ -476,6 +487,9 @@ impl Workspace {
             }
         } else {
             sheet.active_counts = (0, 0);
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.set_counts((0, 0), cx));
             if let Some(window) = window {
                 sheet
                     .title_bar
@@ -571,6 +585,10 @@ impl Workspace {
 
     pub fn status_bar(&self) -> Option<&Entity<StatusBar>> {
         self.sheet.as_ref().map(|sheet| &sheet.status_bar)
+    }
+
+    pub fn readouts(&self) -> Option<&Entity<Readouts>> {
+        self.sheet.as_ref().map(|sheet| &sheet.readouts)
     }
 
     pub fn menu_bar(&self) -> Option<&Entity<MenuBar>> {
@@ -838,13 +856,33 @@ impl Render for Workspace {
                             .cached(StyleRefinement::default().size_full()),
                     ),
             )
+            // UD18/US3: the static StatusBar and the dynamic Readouts are sibling
+            // `.cached()` views in the bottom row, never nested: a status update then
+            // re-renders only Readouts (mark_view_dirty walks ancestor views).
             .child(
-                sheet.status_bar.clone().cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(px(STATUS_BAR_HEIGHT))
-                        .flex_none(),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .h(px(STATUS_BAR_HEIGHT))
+                    .flex_none()
+                    .bg(theme::color(active.bg_panel))
+                    .border_t_1()
+                    .border_color(theme::color(active.rule))
+                    .child(
+                        sheet
+                            .status_bar
+                            .clone()
+                            .cached(StyleRefinement::default().flex_1().min_w_0().h_full()),
+                    )
+                    .child(
+                        sheet.readouts.clone().cached(
+                            StyleRefinement::default()
+                                .w(px(READOUTS_WIDTH))
+                                .h_full()
+                                .flex_none(),
+                        ),
+                    ),
             )
     }
 }
@@ -919,6 +957,30 @@ mod tests {
                 STRIP_ITEM_SIZE
             ),
             "probe (mockup: 10 below the last slot)"
+        );
+    }
+
+    /// UK6 status slots (U1.8): message at x = 14, hint at x = 220, ERC ending at the
+    /// readouts at 1440x900; at the 960 minimum the hint shrinks and ERC stays in the bar.
+    #[gpui::test]
+    fn uk6_status_slots_at_1440x900_and_at_minimum_width(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        let message = rect(bounds(cx, "status-message"));
+        let hint = rect(bounds(cx, "status-hint"));
+        let erc = rect(bounds(cx, "status-erc"));
+        assert_eq!(message.0, 14.0, "message at x = 14 (UK6)");
+        assert_eq!(hint.0, 220.0, "hint at x = 220 (UK6)");
+        assert!(
+            (740.0..=800.0).contains(&erc.0) && erc.0 + erc.2 <= 840.0,
+            "ERC ends at the readouts, got {erc:?}"
+        );
+
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        cx.run_until_parked();
+        let erc = rect(bounds(cx, "status-erc"));
+        assert!(
+            erc.0 >= 220.0 && erc.0 + erc.2 <= 360.0,
+            "ERC stays inside the 360 px bar at minimum width, got {erc:?}"
         );
     }
 
@@ -1377,7 +1439,7 @@ mod tests {
             (f64::from(cx.update(|_, cx| {
                 h.workspace
                     .read(cx)
-                    .status_bar()
+                    .readouts()
                     .unwrap()
                     .read(cx)
                     .status()
@@ -1385,7 +1447,7 @@ mod tests {
             })) - zoom_a)
                 .abs()
                 < 1e-4,
-            "StatusBar follows A's zoom on switch"
+            "Readouts follows A's zoom on switch (U1.8 follow)"
         );
         for _ in 0..10 {
             keys(cx, "ctrl-tab");
@@ -1397,7 +1459,7 @@ mod tests {
                 cx.update(|_, cx| h
                     .workspace
                     .read(cx)
-                    .status_bar()
+                    .readouts()
                     .unwrap()
                     .read(cx)
                     .status()

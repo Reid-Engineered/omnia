@@ -757,7 +757,7 @@ fn text_field_paint<T>(paint: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         actions::{Copy, Cut, Delete, Paste, Redo, Rotate, SelectAll, Undo},
@@ -1061,13 +1061,33 @@ mod tests {
         static ALLOCS: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(super) struct PaintScope(bool);
+    // `pub(crate)` so `readout.rs`'s UB5 test (U1.8) shares this one counting
+    // allocator: the unit-test executable may install only one global allocator.
+    pub(crate) struct PaintScope(bool);
 
     impl PaintScope {
-        pub(super) fn enter() -> Self {
+        pub(crate) fn enter() -> Self {
             VISITS.with(|n| n.set(n.get() + 1));
             Self(IN_PAINT.with(|active| active.replace(true)))
         }
+    }
+
+    /// Runs `body` inside the counting scope (shared with `readout.rs`, U1.8).
+    pub(crate) fn with_paint_scope<T>(body: impl FnOnce() -> T) -> T {
+        let _scope = PaintScope::enter();
+        body()
+    }
+
+    pub(crate) fn alloc_count() -> usize {
+        ALLOCS.with(|n| n.get())
+    }
+
+    pub(crate) fn reset_alloc_count() {
+        ALLOCS.with(|n| n.set(0));
+    }
+
+    pub(crate) fn visit_count() -> usize {
+        VISITS.with(|n| n.get())
     }
 
     impl Drop for PaintScope {
