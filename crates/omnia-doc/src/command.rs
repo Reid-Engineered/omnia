@@ -6,9 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
-    DefError, Doc, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError, Isometry,
-    ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part, PartDefId,
-    PartId, Pt, Rect, StoreError, Wire, WireId,
+    DefError, Doc, DocLineage, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError,
+    Isometry, ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part,
+    PartDefId, PartId, Pt, Rect, StoreError, Wire, WireId,
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
     prefs::FollowPolicy,
@@ -197,6 +197,8 @@ impl From<GeomError> for CommandError {
 /// "nothing changed"; `dirty: None` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    /// Identity of the document that emitted this change (CD18).
+    pub lineage: DocLineage,
     pub revision: u64,
     /// No region for a validated no-op; callers must not repaint in that case.
     pub dirty: Option<Rect>,
@@ -220,6 +222,36 @@ pub struct Change {
     pub nets_changed: bool,
     /// CD2/CINV12/C1.1: transaction-level logical connectivity delta.
     pub net_delta: NetDelta,
+}
+
+impl Change {
+    /// Compares the full change payload across a preview fork and a live document (AINV2).
+    #[must_use]
+    pub fn same_effect(&self, other: &Self) -> bool {
+        let Self {
+            lineage: _,
+            revision,
+            dirty,
+            added,
+            removed,
+            modified,
+            edited_parts,
+            modified_wires,
+            modified_labels,
+            nets_changed,
+            net_delta,
+        } = self;
+        *revision == other.revision
+            && *dirty == other.dirty
+            && *added == other.added
+            && *removed == other.removed
+            && *modified == other.modified
+            && *edited_parts == other.edited_parts
+            && *modified_wires == other.modified_wires
+            && *modified_labels == other.modified_labels
+            && *nets_changed == other.nets_changed
+            && *net_delta == other.net_delta
+    }
 }
 
 struct PartBefore {
@@ -461,6 +493,7 @@ impl ChangeAcc {
         );
 
         Change {
+            lineage: doc.lineage(),
             revision,
             dirty: self.dirty,
             added: self.added,
@@ -481,7 +514,7 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     let defs_len = doc.part_defs.len();
     doc.connectivity.begin_tx();
     let undo_op = apply_inner(doc, cmd, &mut acc).inspect_err(|_| {
-        doc.connectivity.abort_tx();
+        doc.connectivity.rollback_tx();
         doc.part_defs.truncate(defs_len);
     })?;
     if acc.dirty.is_some() {
@@ -1528,7 +1561,6 @@ fn apply_batch(
         match apply_inner(doc, cmd, acc) {
             Ok(op) => undo_ops.push(op),
             Err(err) => {
-                doc.connectivity.abort_tx();
                 let mut scratch = ChangeAcc::default();
                 for op in undo_ops.into_iter().rev() {
                     undo::apply_undo_op(doc, op, &mut scratch);
@@ -2625,7 +2657,10 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        assert_eq!(ca, cb);
+        assert_eq!(cb.lineage, b.lineage());
+        assert_eq!(ca.lineage, a.lineage());
+        assert_ne!(ca.lineage, cb.lineage);
+        assert!(ca.same_effect(&cb));
         assert!(a.content_eq(&b));
 
         let mut c = del_snapshot(&a);
@@ -2646,7 +2681,10 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        assert_eq!(cc, cd);
+        assert_eq!(cd.lineage, c.lineage());
+        assert_eq!(cc.lineage, a.lineage());
+        assert_ne!(cc.lineage, cd.lineage);
+        assert!(cc.same_effect(&cd));
         assert!(a.content_eq(&c));
     }
 

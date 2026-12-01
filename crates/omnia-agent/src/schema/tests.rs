@@ -1662,6 +1662,7 @@ fn ak2_to_ak4_limits_are_refused_not_truncated() {
 #[test]
 fn section_9_3_example_shapes() {
     let change = omnia_doc::Change {
+        lineage: omnia_doc::Doc::new().lineage(),
         revision: 13,
         dirty: Some(
             Rect::new(
