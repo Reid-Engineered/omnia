@@ -18,6 +18,7 @@ omnia-theme = { path = "../omnia-theme" }
 # TestAppContext, VisualTestContext and #[gpui::test] for the simulated-input test (T1.5).
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+proptest = "1"
 
 [[test]]
 name = "fonts"

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod assets;
 pub mod chrome;
+pub mod document;
 pub mod instruments;
 pub mod key_target;
 pub mod keymap;
