@@ -163,7 +163,15 @@ fn collect_all_lines_pages(
     initial: ViewSpec,
     budget: RenderBudget,
 ) -> (Vec<String>, usize) {
-    collect_all_lines_pages_with_findings(circuit, doc, symbols, journal, &[], initial, budget)
+    collect_all_lines_pages_with_findings(
+        circuit,
+        doc,
+        symbols,
+        journal,
+        circuit.tier0_findings(),
+        initial,
+        budget,
+    )
 }
 
 fn collect_all_lines_pages_with_findings(
@@ -235,7 +243,15 @@ fn collect_all_json_pages(
     initial: ViewSpec,
     budget: RenderBudget,
 ) -> (Vec<ViewRowJson>, usize) {
-    collect_all_json_pages_with_findings(circuit, doc, symbols, journal, &[], initial, budget)
+    collect_all_json_pages_with_findings(
+        circuit,
+        doc,
+        symbols,
+        journal,
+        circuit.tier0_findings(),
+        initial,
+        budget,
+    )
 }
 
 fn collect_all_json_pages_with_findings(
@@ -2296,26 +2312,37 @@ fn cinv2_views_and_outline_cache_match_rebuild_proptest() {
                                 budget,
                                 format: fmt,
                             };
-                            let mut inc_out = Vec::new();
-                            let mut fresh_out = Vec::new();
-                            {
-                                let mut inc_ctx = ViewContext::new(&inc_circuit, &doc, &symbols)
-                                    .with_journal(&journal)
-                                    .with_findings(&findings)
-                                    .with_outline_cache(&mut inc_cache);
-                                Circuit::render_with_context(&mut inc_ctx, &req, &mut inc_out)
+                            for use_live in [true, false] {
+                                let mut inc_out = Vec::new();
+                                let mut fresh_out = Vec::new();
+                                {
+                                    let mut inc_ctx =
+                                        ViewContext::new(&inc_circuit, &doc, &symbols)
+                                            .with_journal(&journal)
+                                            .with_outline_cache(&mut inc_cache);
+                                    if !use_live {
+                                        inc_ctx = inc_ctx.with_findings(&findings);
+                                    }
+                                    Circuit::render_with_context(&mut inc_ctx, &req, &mut inc_out)
+                                        .unwrap();
+                                }
+                                {
+                                    let mut fresh_ctx =
+                                        ViewContext::new(&fresh_circuit, &doc, &symbols)
+                                            .with_journal(&journal)
+                                            .with_outline_cache(&mut fresh_cache);
+                                    if !use_live {
+                                        fresh_ctx = fresh_ctx.with_findings(&findings);
+                                    }
+                                    Circuit::render_with_context(
+                                        &mut fresh_ctx,
+                                        &req,
+                                        &mut fresh_out,
+                                    )
                                     .unwrap();
+                                }
+                                prop_assert_eq!(inc_out, fresh_out);
                             }
-                            {
-                                let mut fresh_ctx =
-                                    ViewContext::new(&fresh_circuit, &doc, &symbols)
-                                        .with_journal(&journal)
-                                        .with_findings(&findings)
-                                        .with_outline_cache(&mut fresh_cache);
-                                Circuit::render_with_context(&mut fresh_ctx, &req, &mut fresh_out)
-                                    .unwrap();
-                            }
-                            prop_assert_eq!(inc_out, fresh_out);
                         }
                     }
                 }
@@ -2556,6 +2583,43 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
         })
         .collect();
 
+    let b_live_lines_norm: Vec<String> = b_batches
+        .iter()
+        .map(|views| {
+            let mut ctx = ViewContext::new(&b_circ, &b_doc, &symbols).with_journal(&b_jour);
+            let mut out = Vec::new();
+            Circuit::render_with_context(
+                &mut ctx,
+                &ViewRequest {
+                    views: views.clone(),
+                    budget: RenderBudget::Unlimited,
+                    format: Format::Lines,
+                },
+                &mut out,
+            )
+            .unwrap();
+            normalize(&String::from_utf8(out).unwrap(), &bp, &bw, &bl)
+        })
+        .collect();
+    let b_live_json_norm: Vec<String> = b_batches
+        .iter()
+        .map(|views| {
+            let mut ctx = ViewContext::new(&b_circ, &b_doc, &symbols).with_journal(&b_jour);
+            let mut out = Vec::new();
+            Circuit::render_with_context(
+                &mut ctx,
+                &ViewRequest {
+                    views: views.clone(),
+                    budget: RenderBudget::Unlimited,
+                    format: Format::Json,
+                },
+                &mut out,
+            )
+            .unwrap();
+            normalize(&String::from_utf8(out).unwrap(), &bp, &bw, &bl)
+        })
+        .collect();
+
     // Also check decoded cursor bindings under a small budgeted outline page.
     let (_, b_cursor_doc) = render_lines_vec(
         &b_circ,
@@ -2584,6 +2648,44 @@ fn cinv3_all_views_and_cursors_insertion_order_independent_proptest() {
             let f_list = make_findings(&pm);
             let batches = make_views(&circ, since_rev, &pm);
             for (idx, views) in batches.into_iter().enumerate() {
+                let mut live_l_out = Vec::new();
+                {
+                    let mut ctx = ViewContext::new(&circ, &doc, &symbols).with_journal(&jour);
+                    Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views: views.clone(),
+                            budget: RenderBudget::Unlimited,
+                            format: Format::Lines,
+                        },
+                        &mut live_l_out,
+                    )
+                    .unwrap();
+                }
+                prop_assert_eq!(
+                    normalize(&String::from_utf8(live_l_out).unwrap(), &pm, &wm, &lm),
+                    b_live_lines_norm[idx].as_str()
+                );
+
+                let mut live_j_out = Vec::new();
+                {
+                    let mut ctx = ViewContext::new(&circ, &doc, &symbols).with_journal(&jour);
+                    Circuit::render_with_context(
+                        &mut ctx,
+                        &ViewRequest {
+                            views: views.clone(),
+                            budget: RenderBudget::Unlimited,
+                            format: Format::Json,
+                        },
+                        &mut live_j_out,
+                    )
+                    .unwrap();
+                }
+                prop_assert_eq!(
+                    normalize(&String::from_utf8(live_j_out).unwrap(), &pm, &wm, &lm),
+                    b_live_json_norm[idx].as_str()
+                );
+
                 let mut l_out = Vec::new();
                 {
                     let mut ctx = ViewContext::new(&circ, &doc, &symbols)

@@ -7,6 +7,8 @@
 
 use std::{borrow::Cow, cmp::Ordering};
 
+use omnia_doc::Doc;
+use omnia_symbols::SymbolLibrary;
 use serde::{Deserialize, Serialize};
 
 use crate::graph::EvidenceTier;
@@ -132,9 +134,16 @@ impl FindingTierCounts {
 }
 
 /// Filters and sorts `findings` in section 9.1 order (`severity`, `id`, `first handle`).
+///
+/// When `pre_sorted` is `true` (used for the circuit's live `tier0_findings()`), canonical
+/// `CINV2`/`CINV3` order is preserved without re-sorting; external slices (`pre_sorted = false`)
+/// are sorted with circuit/doc canonical entity tie-breakers when handles resolve.
 pub(crate) fn collect_filtered_findings<'a>(
     circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
     findings: &'a [FindingItem],
+    pre_sorted: bool,
     tier: Option<u8>,
     handle_filter: Option<Entity>,
 ) -> Vec<&'a FindingItem> {
@@ -148,7 +157,11 @@ pub(crate) fn collect_filtered_findings<'a>(
                 .is_none_or(|th| f.handles.iter().any(|h| h == th))
         })
         .collect();
-    filtered.sort_unstable_by(|a, b| a.cmp_canonical(b));
+    if !pre_sorted {
+        filtered.sort_unstable_by(|a, b| {
+            crate::findings::cmp_finding_items_with_circuit(circuit, doc, symbols, a, b)
+        });
+    }
     filtered
 }
 
