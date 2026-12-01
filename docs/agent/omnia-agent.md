@@ -105,7 +105,7 @@ request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 | `add_label` | `AddLabel` | `at`, `text` | `implemented and tested` |
 | `move` | `Move` | `items`, `delta`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
 | `reorient` | `Reorient` | `items`, `pivot`, `by`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
-| `delete` | `Delete` | `items` (uses session `WiringPrefs::delete_wires_with_part`, default `false`; `with_wires` is planned for A2.3) | `implemented and tested` |
+| `delete` | `Delete` | `items`, `with_wires?` (boolean, default `false`; removes runs from selected parts' pins to far anchors, `WD10`) | `implemented and tested` |
 | `set_text` | `SetText` | `item`, `field` (`designator` \| `value` \| `label`), `text` | `implemented and tested` |
 
 ### Error codes
@@ -179,7 +179,6 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
-| `with_wires` field on delete | A2.3 | `planned` |
 | `omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`, progress notifications | A3.1–A3.3 | `planned` |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
 | `omnia_context`, `omnia://doc/{doc_id}/context`, optional `circuit` delta on preview and apply | Context C2.1–C2.3 | `planned` |
@@ -195,14 +194,9 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **Session-default `delete` `with_wires` flag only.** `omnia-doc` already implements wire
-   follow (`W2.2`) and delete-with-wires (`W3.5` doc half). `move` and `reorient` expose
-   per-request `invert_follow` over the session's `WiringPrefs` defaults (`WK10`), while
-   `delete` still uses `delete_wires_with_part = false` until per-request `with_wires` arrives in
-   A2.3.
-5. **No jobs or circuit context yet.** `omnia_job_status`, `omnia_job_cancel`, and
+4. **No jobs or circuit context yet.** `omnia_job_status`, `omnia_job_cancel`, and
    `omnia_context` are not yet available.
-6. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
+5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.
 

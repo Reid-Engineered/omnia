@@ -154,8 +154,8 @@ fn edit_op_for(name: EditOpName) -> BoxedStrategy<EditOp> {
                 invert_follow,
             })
             .boxed(),
-        EditOpName::Delete => vec(item_ref(), 0..3)
-            .prop_map(|items| EditOp::Delete { items })
+        EditOpName::Delete => (vec(item_ref(), 0..3), any::<bool>())
+            .prop_map(|(items, with_wires)| EditOp::Delete { items, with_wires })
             .boxed(),
         EditOpName::SetText => (item_ref(), text_field(), text())
             .prop_map(|(item, field, text)| EditOp::SetText { item, field, text })
@@ -1353,10 +1353,9 @@ fn section_9_1_objects_reject_unknown_fields() {
     );
     assert_eq!(
         violation_at(&format!(
-            r#"{{"op":"preview","params":{{{doc},"expected_revision":0,"operations":[{{"op":"delete","items":[]}},{{"op":"delete","items":[],"with_wires":true}}]}}}}"#
+            r#"{{"op":"preview","params":{{{doc},"expected_revision":0,"operations":[{{"op":"delete","items":[]}},{{"op":"delete","items":[],"extra":true}}]}}}}"#
         )),
-        "/params/operations/1/with_wires",
-        "with_wires arrives with A2.3"
+        "/params/operations/1/extra"
     );
     assert_eq!(
         violation_at(&format!(
@@ -1369,7 +1368,7 @@ fn section_9_1_objects_reject_unknown_fields() {
     refuse(
         "preview.params",
         &json!({ "doc_id": "d1", "expected_revision": 0,
-            "operations": [{ "op": "delete", "items": [], "with_wires": true }] }),
+            "operations": [{ "op": "delete", "items": [], "extra": true }] }),
     );
 }
 
@@ -2273,5 +2272,73 @@ fn a2_2_invert_follow_is_optional_and_defaults_to_false() {
     assert_eq!(
         Response::from_slice(OpName::Apply, json.as_bytes()).unwrap(),
         resp
+    );
+}
+
+#[test]
+fn a2_3_with_wires_is_optional_and_defaults_to_false() {
+    for op in [OpName::Validate, OpName::Preview, OpName::Apply] {
+        let op_str = op.as_str();
+        let omitted = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"]}}]}}}}"#
+        );
+        let explicit_false = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"],"with_wires":false}}]}}}}"#
+        );
+        let explicit_true = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"],"with_wires":true}}]}}}}"#
+        );
+
+        let r_omitted: Request = omitted.parse().unwrap();
+        let r_false: Request = explicit_false.parse().unwrap();
+        let r_true: Request = explicit_true.parse().unwrap();
+        assert_eq!(r_omitted, r_false);
+        assert_ne!(r_omitted, r_true);
+        assert!(!r_omitted.to_json().contains("with_wires"));
+        assert!(!r_false.to_json().contains("with_wires"));
+        assert!(r_true.to_json().contains(r#""with_wires":true"#));
+        assert_eq!(
+            r_true.to_json().parse::<Request>().unwrap(),
+            r_true,
+            "explicit with_wires:true round-trips"
+        );
+
+        // Arguments form parity for omitted, explicit false, and explicit true.
+        let args_omitted = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"]}]}"#;
+        let args_false = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"],"with_wires":false}]}"#;
+        let args_true = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"],"with_wires":true}]}"#;
+        assert_eq!(
+            Request::from_arguments(op, args_omitted.as_bytes()).unwrap(),
+            r_omitted
+        );
+        assert_eq!(
+            Request::from_arguments(op, args_false.as_bytes()).unwrap(),
+            r_false
+        );
+        assert_eq!(
+            Request::from_arguments(op, args_true.as_bytes()).unwrap(),
+            r_true
+        );
+    }
+
+    // Schema and decoder both refuse non-boolean `with_wires` in Envelope and Arguments forms.
+    for bad in [
+        r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":1}]}}"#,
+        r#"{"op":"preview","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":"true"}]}}"#,
+    ] {
+        assert_eq!(violation_at(bad), "/params/operations/0/with_wires");
+        assert!(!conforms(
+            "request",
+            &serde_json::from_str::<Value>(bad).unwrap()
+        ));
+    }
+    let bad_args = br#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":"true"}]}"#;
+    let err = Request::from_arguments(OpName::Apply, bad_args).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::SchemaViolation);
+    assert_eq!(
+        err.kind,
+        ErrorKind::SchemaViolation {
+            path: "/operations/0/with_wires".into()
+        }
     );
 }
