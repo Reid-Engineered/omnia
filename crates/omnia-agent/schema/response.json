@@ -1532,6 +1532,7 @@
         "route",
         "snap",
         "hit",
+        "render_svg",
         "job_status",
         "job_cancel"
       ],
@@ -1682,6 +1683,19 @@
         "revision",
         "result",
         "warnings"
+      ],
+      "type": "object"
+    },
+    "RenderSvgResult": {
+      "additionalProperties": false,
+      "properties": {
+        "svg": {
+          "description": "Rendered SVG markup (A2.4, INV6).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "svg"
       ],
       "type": "object"
     },
@@ -2199,6 +2213,9 @@
             },
             {
               "$ref": "#/$defs/HitResult"
+            },
+            {
+              "$ref": "#/$defs/RenderSvgResult"
             }
           ]
         }

@@ -499,6 +499,25 @@
       ],
       "type": "object"
     },
+    "RenderSvgArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/Bounds"
+        },
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "theme": {
+          "$ref": "#/$defs/ThemeName"
+        }
+      },
+      "required": [
+        "doc_id",
+        "theme"
+      ],
+      "type": "object"
+    },
     "RevArgs": {
       "additionalProperties": false,
       "properties": {
@@ -603,6 +622,14 @@
         "radius"
       ],
       "type": "object"
+    },
+    "ThemeName": {
+      "description": "Theme name for SVG rendering (A2.4, INV6).",
+      "enum": [
+        "graphite",
+        "gray"
+      ],
+      "type": "string"
     },
     "WireRef": {
       "description": "A wire id, 0-based (AQ5).",
@@ -888,6 +915,22 @@
         },
         "params": {
           "$ref": "#/$defs/HitArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "render_svg"
+        },
+        "params": {
+          "$ref": "#/$defs/RenderSvgArgs"
         }
       },
       "required": [
