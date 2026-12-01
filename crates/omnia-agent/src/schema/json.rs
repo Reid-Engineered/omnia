@@ -357,7 +357,11 @@ fn edit_op(g: &mut Gen) -> Value {
                 ),
                 EditOpName::Move => (
                     op.as_str(),
-                    vec![("items", items.clone()), ("delta", p.clone())],
+                    vec![
+                        ("items", items.clone()),
+                        ("delta", p.clone()),
+                        ("invert_follow", boolean()),
+                    ],
                     &["items", "delta"],
                 ),
                 EditOpName::Reorient => (
@@ -366,6 +370,7 @@ fn edit_op(g: &mut Gen) -> Value {
                         ("items", items.clone()),
                         ("pivot", p.clone()),
                         ("by", o.clone()),
+                        ("invert_follow", boolean()),
                     ],
                     &["items", "pivot", "by"],
                 ),
