@@ -3538,6 +3538,8 @@ dependencies = [
  "omnia-symbols",
  "omnia-theme",
  "proptest",
+ "ron",
+ "serde",
 ]
 
 [[package]]
