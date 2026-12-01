@@ -6,6 +6,7 @@ pub mod key_target;
 pub mod keymap;
 pub mod panels;
 pub mod parts;
+pub mod persist;
 pub mod shell;
 pub mod status_bar;
 pub mod theme;
