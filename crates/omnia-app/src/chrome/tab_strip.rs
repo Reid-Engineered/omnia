@@ -54,10 +54,11 @@ pub struct TabInfo {
     pub modified: bool,
 }
 
-/// Events emitted by [`TabStrip`] when the user clicks a tab.
+/// Events emitted by [`TabStrip`] when the user clicks or closes a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabStripEvent {
     Activate(usize),
+    Close(usize),
 }
 
 /// The strip's selector for tab `index`.
@@ -122,6 +123,7 @@ fn current_os() -> OperatingSystem {
 pub struct TabStrip {
     tabs: Vec<TabInfo>,
     active: usize,
+    hovered_tab: Option<usize>,
     open_panels: [bool; 3],
     renders: u64,
 }
@@ -133,6 +135,7 @@ impl TabStrip {
         Self {
             tabs,
             active: 0,
+            hovered_tab: None,
             open_panels: [false; 3],
             renders: 0,
         }
@@ -151,6 +154,9 @@ impl TabStrip {
         if self.tabs != tabs || self.active != active {
             self.tabs = tabs;
             self.active = active;
+            if self.hovered_tab.is_some_and(|i| i >= self.tabs.len()) {
+                self.hovered_tab = None;
+            }
             cx.notify();
         }
     }
@@ -207,20 +213,38 @@ impl TabStrip {
         tab: &TabInfo,
         strip: WeakEntity<Self>,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_theme = theme::theme(cx);
         let active = index == self.active;
+        let hovered = self.hovered_tab == Some(index);
         let selector = tab_selector(index);
         let label_selector = format!("{selector}-label");
         let id = ElementId::Name(selector.clone().into());
         // An inactive tab's stroke is inside its UK5 width. A modified tab is the label, 14
         // before it, 12 to the dot, the 6 px dot and 12 to the edge: label + 32 + 12.
+        // Hovering shows the close "x" in place of the dot (or in the right padding when
+        // unmodified) without altering the tab's width.
         let border = if active { 0.0 } else { TAB_BORDER };
-        let dot_slot = if tab.modified {
-            TAB_MODIFIED_EXTRA - MODIFIED_DOT_SIZE
+        let close_size = 14.0;
+        let (trailing_gap, pr) = if hovered {
+            if tab.modified {
+                let pad = (TAB_MODIFIED_EXTRA * 2.0 + MODIFIED_DOT_SIZE - close_size) / 2.0;
+                (pad, pad - border)
+            } else {
+                let pad = (TAB_EXTRA_WIDTH - TAB_PADDING_LEFT - close_size) / 2.0;
+                (pad, pad - border)
+            }
+        } else if tab.modified {
+            (
+                TAB_MODIFIED_EXTRA,
+                TAB_EXTRA_WIDTH
+                    - TAB_PADDING_LEFT
+                    - border
+                    - (TAB_MODIFIED_EXTRA - MODIFIED_DOT_SIZE),
+            )
         } else {
-            0.0
+            (0.0, TAB_EXTRA_WIDTH - TAB_PADDING_LEFT - border)
         };
         let base = div()
             .id(id.clone())
@@ -234,7 +258,7 @@ impl TabStrip {
             .items_center()
             .h(px(TAB_ROW_HEIGHT))
             .pl(px(TAB_PADDING_LEFT - border))
-            .pr(px(TAB_EXTRA_WIDTH - TAB_PADDING_LEFT - border - dot_slot))
+            .pr(px(pr))
             .rounded(px(TAB_RADIUS))
             .when(active, |tab| tab.bg(theme::color(active_theme.bg_panel)))
             .when(!active, |tab| {
@@ -242,6 +266,19 @@ impl TabStrip {
                     .border_color(theme::color(active_theme.rule))
                     .hover(|style| style.bg(theme::color(active_theme.bg_inset)))
             })
+            .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                let next = if *is_hovered {
+                    Some(index)
+                } else if this.hovered_tab == Some(index) {
+                    None
+                } else {
+                    return;
+                };
+                if this.hovered_tab != next {
+                    this.hovered_tab = next;
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .id(ElementId::Name(label_selector.clone().into()))
@@ -261,7 +298,59 @@ impl TabStrip {
                     }))
                     .child(tab.title.clone()),
             )
-            .when(tab.modified, |row| {
+            .when(hovered, |row| {
+                let close_id = ElementId::Name(format!("tab-{index}-close").into());
+                let close_press = window.use_keyed_state(
+                    ElementId::NamedChild(Arc::new(close_id.clone()), "press".into()),
+                    cx,
+                    |_, _| false,
+                );
+                let (c_down, c_up, c_out) = (close_press.clone(), close_press.clone(), close_press);
+                let strip_close = strip.clone();
+                row.child(
+                    no_pointer_focus(
+                        div()
+                            .id(close_id)
+                            .debug_selector(move || format!("tab-{index}-close"))
+                            .role(Role::Button)
+                            .aria_label("Close tab"),
+                    )
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .ml(px(trailing_gap))
+                    .size(px(close_size))
+                    .rounded(px(4.0))
+                    .hover(|style| {
+                        style.bg(theme::color(if active {
+                            active_theme.bg_inset
+                        } else {
+                            active_theme.bg_raised
+                        }))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        c_down.update(cx, |pressed, _| *pressed = true);
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        if c_up.update(cx, |pressed, _| std::mem::take(pressed)) {
+                            let _ = strip_close
+                                .update(cx, |_, cx| cx.emit(TabStripEvent::Close(index)));
+                        }
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                        c_out.update(cx, |pressed, _| *pressed = false);
+                    })
+                    .child(
+                        Icon::new("x")
+                            .size(px(12.0))
+                            .color(active_theme.text_secondary),
+                    ),
+                )
+            })
+            .when(!hovered && tab.modified, |row| {
                 row.child(
                     div()
                         .id(ElementId::Name(format!("tab-{index}-modified").into()))
@@ -273,6 +362,27 @@ impl TabStrip {
                         .bg(theme::color(active_theme.text_secondary)),
                 )
             });
+
+        let mid_press = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(id.clone()), "middle-press".into()),
+            cx,
+            |_, _| false,
+        );
+        let (m_down, m_up, m_out) = (mid_press.clone(), mid_press.clone(), mid_press);
+        let strip_mid = strip.clone();
+        let base = base
+            .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
+                m_down.update(cx, |pressed, _| *pressed = true);
+            })
+            .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+                if m_up.update(cx, |pressed, _| std::mem::take(pressed)) {
+                    let _ = strip_mid.update(cx, |_, cx| cx.emit(TabStripEvent::Close(index)));
+                }
+            })
+            .on_mouse_up_out(MouseButton::Middle, move |_, _, cx| {
+                m_out.update(cx, |pressed, _| *pressed = false);
+            });
+
         pressable(
             base,
             &id,
@@ -460,9 +570,10 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| strip.read(cx).render_count()), renders);
 
-        // Clicking tab 1 emits Activate(1).
+        // Clicking tab 1 emits Activate(1); move pointer away afterwards so hover resets.
         let target = cx.debug_bounds("tab-1").expect("tab-1 drawn").center();
         cx.simulate_click(target, Modifiers::none());
+        cx.simulate_mouse_move(gpui::Point::default(), None, Modifiers::none());
         cx.run_until_parked();
         assert_eq!(events.borrow().as_slice(), &[TabStripEvent::Activate(1)]);
 
@@ -477,5 +588,29 @@ mod tests {
         assert_eq!(cx.update(|_, cx| strip.read(cx).active()), 1);
         assert!(cx.update(|_, cx| strip.read(cx).tabs()[1].modified));
         assert!(cx.debug_bounds("tab-1-modified").is_some());
+
+        // Middle-clicking a tab emits Close(index).
+        events.borrow_mut().clear();
+        let tab0 = cx.debug_bounds("tab-0").expect("tab-0 drawn").center();
+        cx.simulate_mouse_down(tab0, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(tab0, MouseButton::Middle, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(events.borrow().as_slice(), &[TabStripEvent::Close(0)]);
+
+        // Hovering a modified tab replaces the dot with "x" without widening the tab,
+        // and clicking "x" emits Close(index) without emitting Activate.
+        events.borrow_mut().clear();
+        let tab1_bounds = cx.debug_bounds("tab-1").expect("tab-1 drawn");
+        cx.simulate_mouse_move(tab1_bounds.center(), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-1-modified").is_none());
+        let close_bounds = cx.debug_bounds("tab-1-close").expect("hover x drawn");
+        assert_eq!(
+            cx.debug_bounds("tab-1").unwrap().size.width,
+            tab1_bounds.size.width
+        );
+        cx.simulate_click(close_bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(events.borrow().as_slice(), &[TabStripEvent::Close(1)]);
     }
 }

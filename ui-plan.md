@@ -676,7 +676,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-new | Ctrl+N twice | Tabs "Untitled 1", "Untitled 2", second active, neither modified; title "Untitled 2 — Omnia". Headless. |
 | UTC-open | Ctrl+O, pick `a.omnia` (100 parts) | A loading tab appears in the same frame; then the sheet shows, status counts read "100 parts · …", `a.omnia` heads Recent. Headless. |
 | UTC-open-twice | Open `a.omnia`, open it again | One tab; it becomes active. Headless. |
-| UTC-open-bad | Open a file with `version:3`; then a truncated file; then a missing recent entry | Each: no tab remains; an error dialog names the file and the reason; for the missing entry the dialog offers "Remove from Recent". Headless. |
+| UTC-open-bad | Open a file with `version:4`; then a truncated file; then a missing recent entry | Each: no tab remains; an error dialog names the file and the reason; for the missing entry the dialog offers "Remove from Recent". Headless. |
 | UTC-open-drop | Drop two `.omnia` files and one `.txt` on the window | Two tabs open; one dialog lists the `.txt` as not an Omnia file. Headless. |
 | UTC-save-untitled | Edit an untitled document, Ctrl+S, pick `b` | File `b.omnia` written; tab "b", not modified; status "Saved b.omnia". Headless. |
 | UTC-save-cancel | Edit an untitled document, Ctrl+S, cancel the picker | Nothing written; still modified; no dialog. Headless. |
