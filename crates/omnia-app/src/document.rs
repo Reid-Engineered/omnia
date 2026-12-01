@@ -1,0 +1,453 @@
+//! Open schematic documents: one [`Doc`], one [`SheetCanvas`], save point and metadata (UD4, UD6).
+//!
+//! Each tab in [`crate::Workspace`] owns one [`Document`] entity. Its [`SheetCanvas`] (and
+//! attached [`OverlayView`]) stays alive across tab switches so camera, selection, tool state
+//! and undo history are preserved (UINV8). Dirty tracking compares [`Doc::history_cursor`]
+//! against the cursor captured at the last save ([`HistoryMark::Cursor`], U2.1, UINV6).
+
+use crate::chrome::tab_strip::TabInfo;
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, SharedString, Subscription,
+};
+use omnia_canvas::{Camera, OverlayEvent, OverlayView, SheetCanvas};
+use omnia_doc::{Doc, Pt};
+use omnia_theme::Theme;
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+/// Lifecycle state of an open document (UD7, section 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocState {
+    Loading,
+    Ready,
+    Saving,
+    Failed,
+}
+
+/// Save point in the document's undo history (UD6, U2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryMark {
+    Cursor(u64),
+}
+
+/// Events emitted by [`Document`] when its modified flag, history, counts or name change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentEvent {
+    Modified(bool),
+    HistoryChanged { can_undo: bool, can_redo: bool },
+    CountsChanged { parts: usize, nets: usize },
+    SelectionChanged(bool),
+    Changed,
+    Renamed,
+    Saved,
+    Loaded,
+}
+
+/// An open document and its canvas (UD4, UD6).
+pub struct Document {
+    doc: Entity<Doc>,
+    canvas: Entity<SheetCanvas>,
+    path: Option<PathBuf>,
+    name: SharedString,
+    saved: HistoryMark,
+    state: DocState,
+    last_cursor: u64,
+    last_modified: bool,
+    last_can_undo: bool,
+    last_can_redo: bool,
+    last_counts: (usize, usize),
+    last_has_selection: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<DocumentEvent> for Document {}
+
+impl Document {
+    /// Display name of the `n`-th untitled document in a session (UK14).
+    pub fn untitled_name(n: u32) -> SharedString {
+        format!("Untitled {n}").into()
+    }
+
+    /// Display name of a file path: file name without extension (UQ4).
+    pub fn name_for_path(path: &Path) -> SharedString {
+        path.file_stem()
+            .or_else(|| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Untitled".to_owned())
+            .into()
+    }
+
+    /// Creates a new untitled document `"Untitled {n}"` with camera at origin and 100% zoom (UD7).
+    pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self {
+        let doc = cx.new(|_| Doc::new());
+        Self::from_doc(doc, None, Self::untitled_name(n), theme, cx)
+    }
+
+    /// Wraps an existing `Doc` entity in a ready [`Document`] with its own [`SheetCanvas`] and
+    /// [`OverlayView`], starting unmodified at `doc`'s current history cursor.
+    pub fn from_doc(
+        doc: Entity<Doc>,
+        path: Option<PathBuf>,
+        name: SharedString,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+        let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
+        let canvas = cx.new(|cx| {
+            let mut canvas = SheetCanvas::new(camera, theme, cx);
+            canvas.set_doc(Some(doc.clone()), cx);
+            canvas.set_overlay(Some(overlay.clone()), cx);
+            canvas.set_place_provider(
+                Some(Rc::new(|request| {
+                    omnia_parts::Catalog::builtin()
+                        .place_symbol(
+                            request.symbol,
+                            request.at,
+                            request.orient,
+                            request.designator,
+                            None,
+                        )
+                        .ok()
+                })),
+                cx,
+            );
+            canvas
+        });
+        let (cursor, can_undo, can_redo, parts, nets) = {
+            let doc_ref = doc.read(cx);
+            (
+                doc_ref.history_cursor(),
+                doc_ref.can_undo(),
+                doc_ref.can_redo(),
+                doc_ref.part_count(),
+                doc_ref.net_count(),
+            )
+        };
+        let has_selection = !overlay.read(cx).selection().is_empty();
+        let history_sub = SheetCanvas::subscribe_history(&canvas, cx, |this, _history, cx| {
+            this.sync(cx);
+        });
+        let doc_sub = cx.observe(&doc, |this, _doc, cx| {
+            this.sync(cx);
+        });
+        let selection_sub = cx.subscribe(&overlay, |this, overlay, event: &OverlayEvent, cx| {
+            let OverlayEvent::SelectionChanged = event;
+            let has_selection = !overlay.read(cx).selection().is_empty();
+            if has_selection != this.last_has_selection {
+                this.last_has_selection = has_selection;
+                cx.emit(DocumentEvent::SelectionChanged(has_selection));
+            }
+        });
+        Self {
+            doc,
+            canvas,
+            path,
+            name,
+            saved: HistoryMark::Cursor(cursor),
+            state: DocState::Ready,
+            last_cursor: cursor,
+            last_modified: false,
+            last_can_undo: can_undo,
+            last_can_redo: can_redo,
+            last_counts: (parts, nets),
+            last_has_selection: has_selection,
+            _subscriptions: vec![history_sub, doc_sub, selection_sub],
+        }
+    }
+
+    pub fn doc(&self) -> &Entity<Doc> {
+        &self.doc
+    }
+
+    pub fn canvas(&self) -> &Entity<SheetCanvas> {
+        &self.canvas
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
+    pub fn state(&self) -> DocState {
+        self.state
+    }
+
+    pub fn saved_mark(&self) -> HistoryMark {
+        self.saved
+    }
+
+    pub fn is_untitled(&self) -> bool {
+        self.path.is_none()
+    }
+
+    /// Whether the document differs from its last saved state (`UD6`, `UINV6`).
+    pub fn is_modified(&self, cx: &App) -> bool {
+        match self.saved {
+            HistoryMark::Cursor(saved) => self.doc.read(cx).history_cursor() != saved,
+        }
+    }
+
+    pub fn can_undo(&self, cx: &App) -> bool {
+        self.doc.read(cx).can_undo()
+    }
+
+    pub fn can_redo(&self, cx: &App) -> bool {
+        self.doc.read(cx).can_redo()
+    }
+
+    pub fn part_count(&self, cx: &App) -> usize {
+        self.doc.read(cx).part_count()
+    }
+
+    pub fn net_count(&self, cx: &App) -> usize {
+        self.doc.read(cx).net_count()
+    }
+
+    /// `(part_count, net_count)` of this document (U2.1).
+    pub fn counts(&self, cx: &App) -> (usize, usize) {
+        let doc = self.doc.read(cx);
+        (doc.part_count(), doc.net_count())
+    }
+
+    pub fn has_selection(&self, cx: &App) -> bool {
+        self.canvas
+            .read(cx)
+            .overlay()
+            .is_some_and(|overlay| !overlay.read(cx).selection().is_empty())
+    }
+
+    pub fn tab_info(&self, cx: &App) -> TabInfo {
+        TabInfo {
+            title: self.name.clone(),
+            modified: self.is_modified(cx),
+        }
+    }
+
+    /// Records the current history cursor as the saved point and emits [`DocumentEvent::Saved`]
+    /// (plus [`DocumentEvent::Modified`] if the modified state changed).
+    pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
+        self.saved = HistoryMark::Cursor(self.doc.read(cx).history_cursor());
+        self.sync(cx);
+        cx.emit(DocumentEvent::Saved);
+    }
+
+    /// Binds a file path, updates the tab label to its stem (UQ4), and emits
+    /// [`DocumentEvent::Renamed`] if the label changed.
+    pub fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let next_name = Self::name_for_path(&path);
+        let renamed = next_name != self.name;
+        self.path = Some(path);
+        if renamed {
+            self.name = next_name;
+            cx.emit(DocumentEvent::Renamed);
+        }
+    }
+
+    /// Synchronizes cached modified, history and count snapshots with the underlying [`Doc`],
+    /// emitting events for any values that changed.
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
+        let (cursor, can_undo, can_redo, parts, nets) = {
+            let doc = self.doc.read(cx);
+            (
+                doc.history_cursor(),
+                doc.can_undo(),
+                doc.can_redo(),
+                doc.part_count(),
+                doc.net_count(),
+            )
+        };
+        let modified = match self.saved {
+            HistoryMark::Cursor(saved) => cursor != saved,
+        };
+        let doc_changed = cursor != self.last_cursor || (parts, nets) != self.last_counts;
+        self.last_cursor = cursor;
+
+        if modified != self.last_modified {
+            self.last_modified = modified;
+            cx.emit(DocumentEvent::Modified(modified));
+        }
+        if can_undo != self.last_can_undo || can_redo != self.last_can_redo {
+            self.last_can_undo = can_undo;
+            self.last_can_redo = can_redo;
+            cx.emit(DocumentEvent::HistoryChanged { can_undo, can_redo });
+        }
+        if (parts, nets) != self.last_counts {
+            self.last_counts = (parts, nets);
+            cx.emit(DocumentEvent::CountsChanged { parts, nets });
+        }
+        if doc_changed {
+            cx.emit(DocumentEvent::Changed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use omnia_doc::{Command, GRID_NM, Orient, Pt};
+    use omnia_symbols::SymbolLibrary;
+    use omnia_theme::GRAPHITE;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn place_resistor_cmd(designator: &str, x: i32) -> Command {
+        let lib = SymbolLibrary::builtin();
+        let symbol = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        lib.place_command(
+            symbol,
+            Pt {
+                x: x * GRID_NM,
+                y: 0,
+            },
+            Orient::default(),
+            designator.into(),
+            "1k".into(),
+        )
+    }
+
+    #[gpui::test]
+    fn ud6_history_cursor_tracks_saved_point_and_branches(cx: &mut TestAppContext) {
+        let document = cx.new(|cx| Document::untitled(1, &GRAPHITE, cx));
+        let events: Rc<RefCell<Vec<DocumentEvent>>> = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&document, move |_, event: &DocumentEvent, _| {
+                log.borrow_mut().push(event.clone());
+            })
+            .detach();
+        });
+
+        let doc_entity = cx.read(|cx| document.read(cx).doc().clone());
+        assert!(!cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.read(|cx| document.read(cx).counts(cx)), (0, 0));
+
+        // Apply A -> modified, 1 part (2 pins = 2 nets), can_undo.
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.read(|cx| document.read(cx).counts(cx)), (1, 2));
+        assert!(cx.read(|cx| document.read(cx).can_undo(cx)));
+        assert!(!cx.read(|cx| document.read(cx).can_redo(cx)));
+        assert!(events.borrow().contains(&DocumentEvent::Modified(true)));
+
+        // Save at A -> unmodified.
+        cx.update(|cx| document.update(cx, |d, cx| d.mark_saved(cx)));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| document.read(cx).is_modified(cx)));
+
+        // Apply B -> modified, then undo B -> back at saved point (unmodified).
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(place_resistor_cmd("R2", 6)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.read(|cx| document.read(cx).counts(cx)), (2, 4));
+
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.read(|cx| document.read(cx).counts(cx)), (1, 2));
+
+        // Undo A -> modified; apply C (discarding A's saved branch); undo C -> still modified.
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(place_resistor_cmd("R3", 12)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+    }
+
+    #[gpui::test]
+    fn sheet_canvas_undo_and_redo_drive_document_events(cx: &mut TestAppContext) {
+        use gpui::{AppContext as _, IntoElement, Render, Window};
+
+        struct CanvasHost(Entity<SheetCanvas>);
+        impl Render for CanvasHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.clone()
+            }
+        }
+
+        let document = cx.new(|cx| Document::untitled(1, &GRAPHITE, cx));
+        let (doc_entity, canvas) = cx.read(|cx| {
+            let d = document.read(cx);
+            (d.doc().clone(), d.canvas().clone())
+        });
+        let (_host, cx) = cx.add_window_view(|_, _| CanvasHost(canvas.clone()));
+        let events: Rc<RefCell<Vec<DocumentEvent>>> = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&document, move |_, event: &DocumentEvent, _| {
+                log.borrow_mut().push(event.clone());
+            })
+            .detach();
+        });
+        cx.update(|_, cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        events.borrow_mut().clear();
+
+        // Undo and redo through SheetCanvas (no cx.notify on doc_entity): CanvasHistoryEvent
+        // drives Document::sync and emits DocumentEvent.
+        cx.update(|window, cx| {
+            canvas.update(cx, |c, cx| c.undo(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.update(|_, cx| document.read(cx).counts(cx)), (0, 0));
+        assert!(events.borrow().contains(&DocumentEvent::Modified(false)));
+
+        events.borrow_mut().clear();
+        cx.update(|window, cx| {
+            canvas.update(cx, |c, cx| c.redo(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| document.read(cx).is_modified(cx)));
+        assert_eq!(cx.update(|_, cx| document.read(cx).counts(cx)), (1, 2));
+        assert!(events.borrow().contains(&DocumentEvent::Modified(true)));
+    }
+}
