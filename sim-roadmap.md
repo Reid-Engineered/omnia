@@ -782,4 +782,33 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        discover -s .github/wiki` (35 tests), `git diff --check`, and Hard Rule 1
                        scan all passed. Full `--workspace` and `omnia-bench` clippy/tests left
                        to CI.
+2026-12-01 S0.3 needs-human — Completed the headless CPU-only Orion Linux (`i5-7300U`, Arch Linux
+                              `7.2.7-arch1-1`, AC `Mains online=1`, `performance` governors across
+                              all 4 CPUs, `balooctl6` suspended) reference campaign under canvas
+                              plan §2.1 via SSH. Run 1 (`orion-20261201T171810`) caught upstream
+                              `ngspice-47` `./configure` auto-detecting system `libsndfile.so.1`
+                              (LGPLv2.1+, pulling `libmpg123`/`libmp3lame`/`libogg`/`libvorbis`/
+                              `libFLAC`/`libopus`) and `libsamplerate.so.0` on Arch Linux; hardened
+                              `docs/measurements/S0.3/run-orion.sh` (`19dceea`) with Autoconf cache
+                              overrides (`ac_cv_header_{sndfile,samplerate}_h=no`,
+                              `ac_cv_lib_sndfile_sf_command=no`,
+                              `ac_cv_lib_samplerate_src_process=no`), `stat -L`, and an extended
+                              forbidden-lib `ldd` audit guard, retaining Run 1's raw artifacts per
+                              `AGENTS.md`. Clean rebuilt Run 2 (`orion-20261201T172510`,
+                              `libngspice.so` `8,505,488` bytes, `NEEDED` = `libm.so.6`,
+                              `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so.6` only — zero
+                              third-party GPL/LGPL dynamic libraries, all 11 release spike tests
+                              passed) measured (10 reps, 256-pt batch): `worker-cold-wien-first`
+                              **3.465 ms** median run p99 (range 3.330–3.697 ms vs `SB3 < 150 ms`),
+                              `worker-cold-op` 3.048 ms, `worker-warm-wien-first` 0.692 ms,
+                              `inproc-wien-first` 0.486 ms; `worker-stream-tran` **511,532 pts/s /
+                              1,023,064 ch-S/s** (197.664 ms vs >= 100 kS/s);
+                              `worker-cancel-coop-kill` **11.677 ms** median run p99 (range
+                              11.655–11.741 ms, **50/50** cooperative stops, 0 hard-kill
+                              fallbacks, **0 orphan processes**), `worker-cancel-hard-kill`
+                              **0.445 ms** (0.414–0.641 ms vs `SB4 < 100 ms`),
+                              `inproc-cancel-bghalt` 10.289 ms. Remains `needs-human` (`SD5` stays
+                              `HYPOTHESIS`) solely awaiting the owner's `src/frontend/numparam`
+                              LGPLv2+ static-source decision (`SD12`/`SINV11`) in
+                              `docs/measurements/S0.3.md`.
 ```
