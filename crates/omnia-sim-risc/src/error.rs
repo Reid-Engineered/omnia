@@ -60,7 +60,9 @@ pub fn map_core_error(
         risc_c::Error::Convergence { .. } => SimError::NoConvergence {
             phase,
             step_t,
-            nodes: collect_node_diagnostics(None, ir, probes, source_map, false),
+            // `risc_c::Error::Convergence` carries only `{ iterations, residual }` with no node
+            // location; leave `nodes` empty rather than attributing unrelated circuit nodes.
+            nodes: Vec::new(),
         },
         risc_c::Error::NonFinite(msg) => SimError::NoConvergence {
             phase,
@@ -118,21 +120,6 @@ fn collect_node_diagnostics(
 
     if target_nodes.is_empty() && check_dc_floating {
         target_nodes.extend(dc_unreachable_nodes(ir, &node_devices));
-    }
-
-    if target_nodes.is_empty() {
-        for &node in node_devices.keys() {
-            if !node.is_ground() {
-                target_nodes.insert(node);
-            }
-        }
-        if let Some(sm) = source_map {
-            for (_, node) in sm.net_mappings() {
-                if !node.is_ground() {
-                    target_nodes.insert(node);
-                }
-            }
-        }
     }
 
     let mut diagnostics = Vec::new();

@@ -930,6 +930,49 @@ fn sinv7_missing_signal_returns_error_never_zero() {
             name: "v_orphan".into()
         }
     );
+
+    // Case 4 (B1): reusing an existing IR probe name with a mismatched target must error,
+    // never silently return the IR probe's waveform.
+    let mixed_probes = vec![ProbeSpec::net_voltage("Vout", "out")];
+    let (ir_mixed, map_mixed) =
+        CircuitIr::lower(&doc, &bindings, &Analysis::Op, &mixed_probes).unwrap();
+    let ir_mixed = Arc::new(ir_mixed);
+    let map_mixed = Arc::new(map_mixed);
+
+    for mismatched in [
+        ProbeSpec::branch_current("Vout", v1),
+        ProbeSpec::diff_voltage("vout", "out", "0"),
+        ProbeSpec::net_voltage("Vout", "0"),
+    ] {
+        let mismatch_err = engine
+            .start_with_source_map(
+                Arc::clone(&ir_mixed),
+                Arc::clone(&map_mixed),
+                Analysis::Op,
+                vec![mismatched],
+                Vec::new(),
+            )
+            .err()
+            .expect("mismatched target for existing probe name must error");
+        assert!(matches!(mismatch_err, SimError::InvalidRequest(_)));
+    }
+
+    // Case 5 (B1): ASCII case-insensitive probe name matching uses the caller's casing in `SimResult`.
+    let lower_res = engine
+        .start_with_source_map(
+            Arc::clone(&ir_mixed),
+            Arc::clone(&map_mixed),
+            Analysis::Op,
+            vec![ProbeSpec::net_voltage("vout", "out")],
+            Vec::new(),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+    let Trace::Real(_, lower_samples) = lower_res.trace("vout").unwrap() else {
+        panic!("expected real trace");
+    };
+    assert_sk4_close(lower_samples[0].y, 5.0, "case-folded probe vout");
 }
 
 /// `SD13`: Solver failures map through `SourceMap` to typed `SimError` with attributed `NetId`s
@@ -1030,7 +1073,25 @@ fn sd13_maps_risc_errors_through_source_map() {
         other => panic!("expected SingularMatrix, got {other:?}"),
     }
 
-    // Verify direct `map_run_error` variants cleanly.
+    // Verify `map_run_error` treats probe names consistently (ASCII case-insensitive).
+    let upper_probes = vec![ProbeSpec::net_voltage("V_FLOAT", "floating_cap")];
+    let singular_err = risc_c::RunError::Analysis {
+        index: 0,
+        kind: "op",
+        source: risc_c::Error::Singular("empty equation".into()),
+    };
+    match map_run_error(&singular_err, &ir, &upper_probes, Some(&source_map)) {
+        SimError::SingularMatrix { nodes } => {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n.nets.iter().any(|name| name == "floating_cap"))
+            );
+        }
+        other => panic!("expected SingularMatrix, got {other:?}"),
+    }
+
+    // Verify direct `map_run_error` variants cleanly (`NoConvergence` leaves `nodes` empty).
     let conv_err = risc_c::RunError::Analysis {
         index: 0,
         kind: "dc",
@@ -1039,13 +1100,14 @@ fn sd13_maps_risc_errors_through_source_map() {
             residual: 1e-2,
         },
     };
-    assert!(matches!(
+    assert_eq!(
         map_run_error(&conv_err, &ir, &probes, Some(&source_map)),
         SimError::NoConvergence {
             phase: SimPhase::Dc,
-            ..
+            step_t: None,
+            nodes: Vec::new(),
         }
-    ));
+    );
 
     let tstep_err = risc_c::RunError::Analysis {
         index: 0,
@@ -1135,8 +1197,41 @@ fn engine_metadata_drop_cleanup_and_analysis_override() {
     let circuit = Circuit::build(&doc, &symbols);
     let bindings = circuit.bindings(&doc).unwrap();
     let probes = vec![ProbeSpec::net_voltage("vout", "out")];
-    let (ir, _) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
+    let (ir, source_map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
     let ir = Arc::new(ir);
+    let source_map = Arc::new(source_map);
+
+    // Non-transient (`Op`) runs reject `pause()` without switching to `SimState::Paused`.
+    let op_handle = engine
+        .start(Arc::clone(&ir), Analysis::Op, probes.clone(), Vec::new())
+        .unwrap();
+    if let Err(err) = op_handle.pause() {
+        assert!(matches!(err, SimError::InvalidRequest(_)));
+        assert!(!matches!(op_handle.state(), SimState::Paused { .. }));
+    } else {
+        panic!("pause() on non-transient OP run must be rejected");
+    }
+    assert!(op_handle.wait().is_ok());
+
+    // Override lowered `Op` with `Dc` via shared `CircuitIr::resolve_analysis`.
+    let dc = Analysis::Dc {
+        source: v1,
+        start: 1.0,
+        stop: 3.0,
+        step: 1.0,
+    };
+    let dc_res = engine
+        .start_with_source_map(
+            Arc::clone(&ir),
+            Arc::clone(&source_map),
+            dc,
+            probes.clone(),
+            Vec::new(),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert!(matches!(dc_res.trace("vout").unwrap(), Trace::Real(_, s) if s.len() == 3));
 
     // Override lowered `Op` with `Ac` on the same `Arc<CircuitIr>`.
     let ac = Analysis::Ac {

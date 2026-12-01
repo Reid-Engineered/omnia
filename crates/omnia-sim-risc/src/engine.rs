@@ -6,10 +6,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use omnia_sim::{
-    AcSample, AcSweep, Analysis, CircuitIr, DeviceKind, DeviceOrigin, EngineKind,
-    LoweredAnalysisKind, MAX_PROBES, NodeId, ProbeSpec, ProbeTarget, ResolvedProbe,
-    ResolvedProbeTarget, Sample, SampleRingProducer, SimEngine, SimError, SimPhase, SimResult,
-    SimRunHandle, SimState, SolverOptions, SourceMap, TraceKind,
+    AcSample, AcSweep, Analysis, CircuitIr, DeviceKind, EngineKind, LoweredAnalysisKind,
+    MAX_PROBES, NodeId, ProbeSpec, ProbeTarget, ResolvedProbe, ResolvedProbeTarget, Sample,
+    SampleRingProducer, SimEngine, SimError, SimPhase, SimResult, SimRunHandle, SimState,
+    SolverOptions, SourceMap, TraceKind, emit_netlist_with,
 };
 use risc_c::{CompiledCircuit, Complex64, FrequencyGrid, TransientOptions, netlist};
 
@@ -80,13 +80,31 @@ impl RiscEngine {
 
         let resolved_probes = resolve_probes(&ir, &probes, source_map.as_deref())?;
 
-        let deck = ir
-            .emit_netlist_with_options(&self.options)
-            .map_err(|_| SimError::InvalidRequest("invalid solver options or lowered analysis"))?;
+        let deck = if let Some(sm) = source_map.as_deref() {
+            let lowered_analysis = ir
+                .resolve_analysis(&analysis, sm)
+                .map_err(|_| SimError::InvalidRequest("invalid analysis parameters or source"))?;
+            emit_netlist_with(&ir, &lowered_analysis, &self.options).map_err(|_| {
+                SimError::InvalidRequest("invalid solver options or lowered analysis")
+            })?
+        } else {
+            ir.emit_netlist_with_options(&self.options).map_err(|_| {
+                SimError::InvalidRequest("invalid solver options or lowered analysis")
+            })?
+        };
 
         let parsed = netlist::parse_str(&deck)
             .map_err(|e| map_run_error(&e.into(), &ir, &probes, source_map.as_deref()))?;
-        let risc_analysis = resolve_risc_analysis(&ir, &parsed, &analysis, source_map.as_deref())?;
+        let risc_analysis = if source_map.is_some() {
+            parsed
+                .analyses
+                .first()
+                .cloned()
+                .ok_or(SimError::InvalidRequest("no analysis declared"))?
+        } else {
+            resolve_non_dc_or_matching_analysis(&ir, &parsed, &analysis)?
+        };
+        let supports_pause = matches!(risc_analysis, netlist::Analysis::Transient { .. });
 
         let compiled = parsed.circuit.compile().map_err(|e| {
             map_run_error(
@@ -106,6 +124,7 @@ impl RiscEngine {
                     sim_time_s: 0.0,
                     progress: None,
                 },
+                supports_pause,
                 paused: false,
                 cancelled: false,
             }),
@@ -114,8 +133,10 @@ impl RiscEngine {
 
         let mut solver_options = parsed.solver_options;
         if self.options.reltol < 1e-3 {
-            // Match `RIS-C` `SolverOptions::precise()` scaling so tightened `SK2` options
-            // tighten transient LTE control as well as Newton tolerances.
+            // `risc_c::netlist::parse_str` maps `.options reltol` to Newton `reltol` and leaves
+            // `transient_reltol` at `1e-3`. Scale `transient_reltol` down (`100 * reltol`, clamped
+            // to `[1e-5, 1e-3]`, yielding `1e-4` at `SolverOptions::DIFFERENTIAL` `reltol = 1e-6`)
+            // so tightened `SK2` runs also tighten transient LTE control.
             solver_options.transient_reltol = (self.options.reltol * 100.0).clamp(1e-5, 1e-3);
         }
 
@@ -188,6 +209,7 @@ impl RunControl {
 
 struct ControlState {
     sim_state: SimState,
+    supports_pause: bool,
     paused: bool,
     cancelled: bool,
 }
@@ -209,6 +231,11 @@ impl SimRunHandle for RiscRunHandle {
 
     fn pause(&self) -> Result<(), SimError> {
         let mut guard = self.control.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.supports_pause {
+            return Err(SimError::InvalidRequest(
+                "pause is only supported for transient simulations",
+            ));
+        }
         match &guard.sim_state {
             SimState::Running { sim_time_s, .. } => {
                 let t = *sim_time_s;
@@ -341,8 +368,20 @@ fn resolve_probes(
             return Err(SimError::InvalidRequest("duplicate probe name"));
         }
 
-        if let Some(found) = ir.probes().iter().find(|rp| rp.name == probe.name) {
-            resolved.push(found.clone());
+        if let Some(found) = ir
+            .probes()
+            .iter()
+            .find(|rp| rp.name.eq_ignore_ascii_case(&probe.name))
+        {
+            if !probe_matches_resolved(&probe.target, &found.target, source_map) {
+                return Err(SimError::InvalidRequest(
+                    "probe target does not match lowered CircuitIr probe",
+                ));
+            }
+            resolved.push(ResolvedProbe {
+                name: probe.name.clone(),
+                target: found.target.clone(),
+            });
             continue;
         }
 
@@ -403,6 +442,33 @@ fn resolve_probes(
     Ok(resolved)
 }
 
+fn probe_matches_resolved(
+    spec: &ProbeTarget,
+    resolved: &ResolvedProbeTarget,
+    source_map: Option<&SourceMap>,
+) -> bool {
+    match (spec, resolved) {
+        (ProbeTarget::NetVoltage { net }, ResolvedProbeTarget::NodeVoltage(node)) => {
+            net != "0" || node.is_ground()
+        }
+        (
+            ProbeTarget::DiffVoltage { pos, neg },
+            ResolvedProbeTarget::DiffVoltage {
+                pos: p_node,
+                neg: n_node,
+            },
+        ) => (pos != "0" || p_node.is_ground()) && (neg != "0" || n_node.is_ground()),
+        (ProbeTarget::NetIdVoltage { net }, ResolvedProbeTarget::NodeVoltage(node)) => {
+            source_map.is_none_or(|sm| sm.node_of_net(*net) == Some(*node))
+        }
+        (
+            ProbeTarget::BranchCurrent { part },
+            ResolvedProbeTarget::BranchCurrent { device, .. },
+        ) => source_map.is_none_or(|sm| sm.devices_of_part(*part).contains(device)),
+        _ => false,
+    }
+}
+
 fn bind_signals(
     compiled: &CompiledCircuit,
     probes: &[ResolvedProbe],
@@ -454,11 +520,10 @@ fn bind_signal_name(
         })
 }
 
-fn resolve_risc_analysis(
+fn resolve_non_dc_or_matching_analysis(
     ir: &CircuitIr,
     parsed: &netlist::ParsedNetlist,
     analysis: &Analysis,
-    source_map: Option<&SourceMap>,
 ) -> Result<netlist::Analysis, SimError> {
     let lowered = ir.analysis().kind();
     let matches_lowered = match (analysis, lowered) {
@@ -599,57 +664,9 @@ fn resolve_risc_analysis(
                 .map_err(|_| SimError::InvalidRequest("invalid AC frequency grid"))?;
             Ok(netlist::Analysis::Ac(grid))
         }
-        Analysis::Dc {
-            source,
-            start,
-            stop,
-            step,
-        } => {
-            if !start.is_finite()
-                || !stop.is_finite()
-                || !step.is_finite()
-                || step == 0.0
-                || (stop - start) * step < 0.0
-            {
-                return Err(SimError::InvalidRequest("invalid DC sweep parameters"));
-            }
-            let source_name = if let LoweredAnalysisKind::Dc {
-                source_part,
-                source_name,
-                ..
-            } = lowered
-                && *source_part == source
-            {
-                source_name.clone()
-            } else if let Some(sm) = source_map {
-                sm.devices_of_part(source)
-                    .iter()
-                    .find_map(|&dev_idx| {
-                        let dev = ir.device(dev_idx)?;
-                        let is_primary = match dev.kind {
-                            DeviceKind::VSource { .. } => {
-                                matches!(dev.origin, DeviceOrigin::Component | DeviceOrigin::Rail)
-                            }
-                            DeviceKind::ISource { .. } => true,
-                            _ => false,
-                        };
-                        is_primary.then(|| dev.spice_name.clone())
-                    })
-                    .ok_or(SimError::InvalidRequest(
-                        "DC sweep source is not a primary independent source",
-                    ))?
-            } else {
-                return Err(SimError::InvalidRequest(
-                    "DC sweep source was not lowered in CircuitIr",
-                ));
-            };
-            Ok(netlist::Analysis::Dc {
-                source: source_name,
-                start,
-                stop,
-                step,
-            })
-        }
+        Analysis::Dc { .. } => Err(SimError::InvalidRequest(
+            "DC sweep analysis override requires SourceMap or pre-lowered DC analysis",
+        )),
     }
 }
 
@@ -797,6 +814,9 @@ fn execute_run(mut ctx: RunContext) -> Result<SimResult, SimError> {
                 return Err(err);
             }
             run_res.map_err(|e| {
+                // `risc_c::Error::Convergence` / `NonFinite` do not report the failing internal
+                // solver step time, so `step_t` records the last observed transient output-sample
+                // time (`None` if no transient sample was emitted yet or after `op`).
                 let step_t =
                     ctx.control
                         .state

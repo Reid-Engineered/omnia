@@ -741,4 +741,20 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        no safe upgrade available, reached transitively from `risc-c-core` via
                        `faer v0.24.4` -> `gemm`/`pulp` and `peroxide v0.43.1`). Per Hard Rule 2,
                        `deny.toml` was not weakened without an owner decision.
+2026-11-30 S1.5 review fixes — Addressed PR #197 review findings (keeping `deny.toml`
+                       `[advisories]` untouched and status `blocked`): (1) `B1` — enforced
+                       target compatibility (`probe_matches_resolved`) and uniform ASCII
+                       case-insensitive probe name matching across `resolve_probes` and
+                       `index_probe_names`; (2) delegated analysis resolution to
+                       `CircuitIr::resolve_analysis` + `emit_netlist_with` when `SourceMap`
+                       is provided (removing duplicated DC source lookup); (3) left
+                       `NoConvergence.nodes` empty on `risc_c::Error::Convergence` instead of
+                       attributing unrelated circuit nodes; (4) aligned `sim-plan.md` `SK2`
+                       and the `transient_reltol` scaling comment; (5) rejected `pause()` on
+                       non-transient (`OP`/`DC`/`AC`) runs without switching to `Paused`;
+                       (6) documented `NoConvergence.step_t` (last transient output-sample time)
+                       and `RIS-C` `24710ea` callback granularity (`OP`/`DC`/`AC` and initial
+                       transient OP check cancel on return). Re-ran Windows checks (`fmt`,
+                       clippy, 65 `omnia-sim` + 8 `omnia-sim-risc` tests, wiki unittests,
+                       `git diff --check`, Hard Rule 1 scan).
 ```
