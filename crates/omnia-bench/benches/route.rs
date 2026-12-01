@@ -45,7 +45,7 @@ fn bench(c: &mut Criterion) {
         for &(a, b, leg) in &cases {
             let _ = route(&doc, a, b, leg, &mut scratch, &mut out);
         }
-        let mut kinds = [0usize; 6]; // ok, pin, end, body, overlap, sheet
+        let mut kinds = [0usize; 7]; // ok, pin, end, body, label, overlap, sheet
         let mut segments = [0usize; 4];
         let mut samples: Vec<Duration> = cases
             .iter()
@@ -65,8 +65,9 @@ fn bench(c: &mut Criterion) {
                     Err(Blocker::Pin { .. }) => 1,
                     Err(Blocker::WireEnd(_)) => 2,
                     Err(Blocker::WireBody(_)) => 3,
-                    Err(Blocker::Overlap(_)) => 4,
-                    Err(Blocker::Sheet) => 5,
+                    Err(Blocker::Label(_)) => 4,
+                    Err(Blocker::Overlap(_)) => 5,
+                    Err(Blocker::Sheet) => 6,
                 }] += 1;
                 segments[out.len()] += 1;
                 black_box(&out);
@@ -76,7 +77,7 @@ fn bench(c: &mut Criterion) {
         samples.sort();
         let n = samples.len();
         println!(
-            "observations {name}: routes={n} ok={} refused(pin/end/body/overlap/sheet)={:?} \
+            "observations {name}: routes={n} ok={} refused(pin/end/body/label/overlap/sheet)={:?} \
              ok_segments(1/2/3)={:?} p50_us={:.3} p99_us={:.3} max_us={:.3}",
             kinds[0],
             &kinds[1..],

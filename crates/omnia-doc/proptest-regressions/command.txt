@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc dae1b82d5d34f1d02ba2bcda1a47ce1f00f4e52248b37876868dc371ce42afcd # shrinks to counts = [2], pick = 0, dx = 0, dy = 0, orientation = 5, rotate = true
+cc d3e4ca049d8f1f5601b1f030eb3672a52f8ffc11748a1a2abf71cd98a16ab51f # t5_5_transform_geometry_follow_inv4_inv10 pin pair 28

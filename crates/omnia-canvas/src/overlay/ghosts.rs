@@ -571,6 +571,20 @@ pub(super) fn blocker_dev_rect(
             )
             .map(|rect| (rect, None))
         }
+        Blocker::Label(id) => {
+            let at = params.doc.label(id)?.at;
+            if !params.visible_padded.contains(at) {
+                return None;
+            }
+            label_rect_dev(
+                at,
+                BLOCKER_PIN_HALF_PX,
+                params.camera,
+                params.sf,
+                params.clip,
+            )
+            .map(|rect| (rect, Some(at)))
+        }
         Blocker::Sheet => None,
     }
 }
@@ -2008,6 +2022,7 @@ mod tests {
             }),
             Some(Blocker::WireEnd(WireId(0))),
             Some(Blocker::WireBody(WireId(0))),
+            Some(Blocker::Label(LabelId(0))),
             Some(Blocker::Overlap(WireId(0))),
             Some(Blocker::Sheet),
         ] {
