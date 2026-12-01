@@ -1053,14 +1053,11 @@ impl ToastLayer {
 }
 
 // ---- instruments/layer.rs ----
-pub enum InstrumentKind { Multimeter, FunctionGenerator, Wattmeter, Oscilloscope, FourChannelScope,
-    BodePlotter, FrequencyCounter, WordGenerator, LogicAnalyzer, LogicConverter, IvAnalyzer,
-    DistortionAnalyzer, SpectrumAnalyzer, NetworkAnalyzer, Probe }
-pub struct InstrumentLayer { /* frames: Vec<Frame> in z-order */ }
-pub struct Frame { pub kind: InstrumentKind, pub rect: Bounds<Pixels>, pub content: AnyView }
+pub struct InstrumentLayer { /* cached frames in z-order; positions relative to sheet */ }
 impl InstrumentLayer {
-    pub fn open(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
-    pub fn raise(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
+    pub fn new(strip: &Entity<InstrumentStrip>) -> Self;
+    pub fn open(&mut self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>);
+    pub fn set_content(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
     pub fn clamp_to(&mut self, area: Bounds<Pixels>, cx: &mut Context<Self>);
 }
 
