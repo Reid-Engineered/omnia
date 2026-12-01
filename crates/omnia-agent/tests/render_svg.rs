@@ -199,6 +199,14 @@ fn colour_literals(text: &str) -> Vec<(usize, String)> {
                     found.push((line_of(i), format!("{call}(")));
                 }
             }
+            if let Some(rest) = bytes[i..].strip_prefix(b"Rgba") {
+                let trimmed = rest.trim_ascii_start();
+                let is_return_ty =
+                    trimmed.starts_with(b"{") && bytes[..i].trim_ascii_end().ends_with(b"->");
+                if !is_return_ty && (trimmed.starts_with(b"::") || trimmed.starts_with(b"{")) {
+                    found.push((line_of(i), "Rgba".to_owned()));
+                }
+            }
         }
     }
 
@@ -268,6 +276,8 @@ fn a2_4_inv6_detector_catches_planted_literals_and_ignores_lookalikes() {
         r#"let c = "red";"#,
         r#"let c = "black";"#,
         r#"let c = "White";"#,
+        r#"let c = Rgba::new(1, 2, 3, 4);"#,
+        r#"let c = Rgba { r: 1, g: 2, b: 3, a: 4 };"#,
     ];
     for sample in planted {
         assert_eq!(colour_literals(sample).len(), 1, "missed: {sample}");
