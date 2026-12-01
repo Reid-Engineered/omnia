@@ -224,6 +224,36 @@ pub struct Change {
     pub net_delta: NetDelta,
 }
 
+impl Change {
+    /// Compares the full change payload across a preview fork and a live document (AINV2).
+    #[must_use]
+    pub fn same_effect(&self, other: &Self) -> bool {
+        let Self {
+            lineage: _,
+            revision,
+            dirty,
+            added,
+            removed,
+            modified,
+            edited_parts,
+            modified_wires,
+            modified_labels,
+            nets_changed,
+            net_delta,
+        } = self;
+        *revision == other.revision
+            && *dirty == other.dirty
+            && *added == other.added
+            && *removed == other.removed
+            && *modified == other.modified
+            && *edited_parts == other.edited_parts
+            && *modified_wires == other.modified_wires
+            && *modified_labels == other.modified_labels
+            && *nets_changed == other.nets_changed
+            && *net_delta == other.net_delta
+    }
+}
+
 struct PartBefore {
     id: PartId,
     at: Pt,
@@ -2618,7 +2648,7 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        let mut cb = b
+        let cb = b
             .apply(Command::Transform {
                 items: vec![p_a],
                 delta: del_point(2, 2),
@@ -2628,8 +2658,9 @@ mod tests {
             })
             .unwrap();
         assert_eq!(cb.lineage, b.lineage());
-        cb.lineage = a.lineage();
-        assert_eq!(ca, cb);
+        assert_eq!(ca.lineage, a.lineage());
+        assert_ne!(ca.lineage, cb.lineage);
+        assert!(ca.same_effect(&cb));
         assert!(a.content_eq(&b));
 
         let mut c = del_snapshot(&a);
@@ -2641,7 +2672,7 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        let mut cd = c
+        let cd = c
             .apply(Command::Transform {
                 items: vec![p_a],
                 delta: Pt::ZERO,
@@ -2651,8 +2682,9 @@ mod tests {
             })
             .unwrap();
         assert_eq!(cd.lineage, c.lineage());
-        cd.lineage = a.lineage();
-        assert_eq!(cc, cd);
+        assert_eq!(cc.lineage, a.lineage());
+        assert_ne!(cc.lineage, cd.lineage);
+        assert!(cc.same_effect(&cd));
         assert!(a.content_eq(&c));
     }
 

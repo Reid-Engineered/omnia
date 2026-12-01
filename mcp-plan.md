@@ -181,7 +181,8 @@ AD below was kept as written, except where an amendment names its date.
 - `fork` copies every reserved arena slot and the revision via internal copy-on-write storage
   (`Arc`-shared pages, spatial cells, and point-map shards), so a commit at the same revision
   allocates the same ids and returns equivalent change data with the preview fork's lineage
-  (AINV2, CD18). Single-owner mutations
+  (AINV2, CD18). `Change::same_effect` compares every field except lineage, while full
+  equality includes lineage. Single-owner mutations
   (`strong_count == 1`) stay allocation-free on warm paths (INV7); forks live off the paint
   path and are dropped before live commits.
 - The live document is never touched by a preview: preview takes `&Doc` (AINV3).

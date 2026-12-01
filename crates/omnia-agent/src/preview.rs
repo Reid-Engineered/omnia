@@ -198,7 +198,12 @@ mod tests {
         let before = doc.fork();
         let (fork, change) = run(&doc, cmd.clone()).unwrap();
         assert!(doc == before && doc.can_undo());
-        assert_eq!(doc.apply(cmd).unwrap(), change);
+        let committed = doc.apply(cmd).unwrap();
+        assert_eq!(committed.lineage, doc.lineage());
+        assert_eq!(change.lineage, fork.lineage());
+        assert_ne!(committed.lineage, change.lineage);
+        assert_ne!(committed, change);
+        assert!(committed.same_effect(&change));
         assert!(doc == fork);
     }
 }

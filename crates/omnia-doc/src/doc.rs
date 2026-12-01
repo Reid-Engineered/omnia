@@ -1665,11 +1665,12 @@ mod tests {
         );
 
         // AD3: a commit at the same revision allocates the same ids in both.
-        let mut on_fork = fork.apply(place(20)).unwrap();
+        let on_fork = fork.apply(place(20)).unwrap();
         let on_doc = doc.apply(place(20)).unwrap();
         assert_eq!(on_fork.lineage, fork.lineage());
-        on_fork.lineage = doc.lineage();
-        assert_eq!(on_fork, on_doc);
+        assert_eq!(on_doc.lineage, doc.lineage());
+        assert_ne!(on_fork.lineage, on_doc.lineage);
+        assert!(on_fork.same_effect(&on_doc));
         assert_eq!(on_fork.added, vec![ItemId::Part(PartId(2))]);
         assert_eq!(fork, doc);
     }
@@ -2075,13 +2076,17 @@ mod tests {
                     }
                     step => {
                         let cmd = step_command(&doc, step);
-                        let on_fork = fork.apply(cmd.clone()).map(|mut change| {
-                            assert_eq!(change.lineage, fork.lineage());
-                            change.lineage = doc.lineage();
-                            change
-                        });
+                        let on_fork = fork.apply(cmd.clone());
                         let on_doc = doc.apply(cmd);
-                        prop_assert_eq!(&on_fork, &on_doc);
+                        match (&on_fork, &on_doc) {
+                            (Ok(preview), Ok(commit)) => {
+                                prop_assert_eq!(preview.lineage, fork.lineage());
+                                prop_assert_eq!(commit.lineage, doc.lineage());
+                                prop_assert_ne!(preview.lineage, commit.lineage);
+                                prop_assert!(preview.same_effect(commit));
+                            }
+                            _ => prop_assert_eq!(&on_fork, &on_doc),
+                        }
                         prop_assert_eq!(&fork, &doc);
                         assert_same_derived(&fork, &doc);
                         assert_inv10(&fork);
