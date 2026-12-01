@@ -76,6 +76,11 @@ impl UnsavedDialog {
         &self.cancel_focus
     }
 
+    #[cfg(test)]
+    pub(crate) fn button_focus_handles(&self) -> [&FocusHandle; 3] {
+        [&self.dont_save_focus, &self.save_focus, &self.cancel_focus]
+    }
+
     /// Whether the dialog is in multi-document quit/close-window mode.
     pub fn is_multi(&self) -> bool {
         self.multi

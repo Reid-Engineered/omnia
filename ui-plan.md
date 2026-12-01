@@ -976,6 +976,8 @@ impl Workspace {
     pub fn clear_pending_close_dirty(&mut self);
     pub fn dirty_documents(&self, cx: &App) -> Vec<Entity<Document>>;
     pub fn unsaved_items(&self, docs: &[Entity<Document>], cx: &App) -> Vec<UnsavedItem>;
+    pub fn pending_quit(&self) -> bool;
+    pub fn clear_pending_quit(&mut self);
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>);
     pub fn resolve_close_dirty(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
@@ -984,7 +986,8 @@ impl Workspace {
     pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
-    pub fn close_overlays(&self, cx: &mut App);
+    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
+    pub fn focus_handle(&self) -> Option<&FocusHandle>;
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -1007,7 +1010,9 @@ impl ModalLayer {
     pub fn is_open(&self) -> bool;
 }
 
-// ---- dialogs/unsaved.rs & dialogs/error.rs ----
+// ---- dialogs/mod.rs, dialogs/unsaved.rs & dialogs/error.rs ----
+pub const DIALOG_WIDTH: f32 = 440.0;
+pub const DIALOG_RADIUS: f32 = 12.0;
 pub struct UnsavedItem { pub name: SharedString, pub path: Option<PathBuf> }
 pub enum UnsavedChoice { Save, DontSave, Cancel }
 pub struct UnsavedDialogEvent { pub choice: UnsavedChoice }
@@ -1015,12 +1020,15 @@ impl UnsavedDialog {
     pub fn single(item: UnsavedItem, cx: &mut Context<Self>) -> Self;
     pub fn multiple(items: Vec<UnsavedItem>, cx: &mut Context<Self>) -> Self;
     pub fn default_focus(&self) -> &FocusHandle;
+    pub fn is_multi(&self) -> bool;
+    pub fn items(&self) -> &[UnsavedItem];
     pub fn cancel(&mut self, cx: &mut Context<Self>);
 }
 impl EventEmitter<UnsavedDialogEvent> for UnsavedDialog {}
 pub struct ErrorDialogEvent { pub action: ErrorAction }
 impl ErrorDialog {
     pub fn new(report: FileErrorReport, cx: &mut Context<Self>) -> Self;
+    pub fn report(&self) -> &FileErrorReport;
     pub fn default_focus(&self) -> &FocusHandle;
     pub fn cancel(&mut self, cx: &mut Context<Self>);
 }
@@ -1029,6 +1037,8 @@ impl EventEmitter<ErrorDialogEvent> for ErrorDialog {}
 // ---- toast.rs ----
 pub const MAX_TOASTS: usize = 3;
 pub const TOAST_LIFETIME: Duration = Duration::from_secs(8);
+pub const TOAST_WIDTH: f32 = 320.0;
+pub const TOAST_RADIUS: f32 = 8.0;
 pub enum ToastKind { Info, Warning }
 pub struct Toast { pub id: u64, pub kind: ToastKind, pub title: SharedString,
                    pub detail: Option<SharedString>, pub expires_at: Instant }
