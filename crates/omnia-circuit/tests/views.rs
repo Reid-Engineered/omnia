@@ -5155,7 +5155,9 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
         assert_eq!(extract_net_json(&paged_nj), (expected_aliases.clone(), 2));
     }
 
-    // 2. `ViewSpec::Focus` focused BOTH on the net AND on connected part `R1`, across JSON & lines.
+    // 2. `ViewSpec::Focus` focused BOTH on the net AND on connected part `R1`, across JSON & lines:
+    //    `focus` carries NO `aliases` in either format (`N` + `M` only per §9.1 / CK15) and carries
+    //    identical net/member/part content across `lines/1` and JSON.
     for focus_at in [primary_name.as_str(), "R1"] {
         let focus_spec = ViewSpec::Focus {
             at: focus_at.to_owned(),
@@ -5171,28 +5173,82 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
         );
         assert_eq!(unb_fj_pages, 1);
 
-        let extract_focus_json = |rows: &[ViewRowJson]| -> (Vec<String>, usize) {
-            let mut aliases = Vec::new();
-            let mut mems = 0usize;
+        let extract_focus_json_net = |rows: &[ViewRowJson]| -> (usize, bool, Vec<String>) {
+            let mut pins = 0usize;
+            let mut hub = false;
+            let mut members = Vec::new();
             for r in rows {
                 if let ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
                     name,
-                    aliases: a,
+                    pins: p,
+                    hub: h,
                     members: m,
                     ..
                 }) = r
                     && name == primary_name
                 {
-                    aliases.extend(a.clone());
-                    mems += m.len();
+                    pins = *p;
+                    hub = *h;
+                    members.extend(m.iter().map(|mm| format!("{}.{}", mm.designator, mm.pin)));
                 }
             }
-            (aliases, mems)
+            (pins, hub, members)
         };
-        assert_eq!(extract_focus_json(&unb_fj), (expected_aliases.clone(), 2));
+        let expected_members = vec!["R1.1".to_owned(), "R2.2".to_owned()];
+        assert_eq!(
+            extract_focus_json_net(&unb_fj),
+            (2, false, expected_members.clone())
+        );
+
+        let extract_focus_lines_net = |lines: &[String]| -> (usize, bool, Vec<String>) {
+            let parsed = parse_lines(&lines.join("\n")).expect("focus lines/1 must parse");
+            let mut pins = 0usize;
+            let mut hub = false;
+            let mut members = Vec::new();
+            let mut in_target = false;
+            for pl in parsed {
+                match pl {
+                    ParsedLine::Alias(_) => {
+                        panic!("focus lines/1 must never emit A alias lines");
+                    }
+                    ParsedLine::Net {
+                        name: ParsedField::Text(n),
+                        pins: p,
+                        hub: h,
+                        ..
+                    } => {
+                        in_target = n == *primary_name;
+                        if in_target {
+                            pins = p;
+                            hub = h;
+                        }
+                    }
+                    ParsedLine::Members(ms) if in_target => {
+                        for m in ms {
+                            match m {
+                                ParsedPinRef::Number {
+                                    designator: ParsedField::Text(d),
+                                    number: ParsedField::Text(n),
+                                } => members.push(format!("{d}.{n}")),
+                                ParsedPinRef::Index {
+                                    designator: ParsedField::Text(d),
+                                    index,
+                                } => members.push(format!("{d}#{index}")),
+                                _ => panic!("unexpected truncated member pin ref"),
+                            }
+                        }
+                    }
+                    ParsedLine::Part { .. } => {
+                        in_target = false;
+                    }
+                    _ => {}
+                }
+            }
+            (pins, hub, members)
+        };
 
         for b in [4096usize, 5000usize] {
-            let (paged_fj, fj_pages) = collect_all_json_pages(
+            let (paged_fj, _) = collect_all_json_pages(
                 &circuit,
                 &doc,
                 &symbols,
@@ -5200,11 +5256,15 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
                 focus_spec.clone(),
                 RenderBudget::Bytes(b),
             );
+            let serialized = serde_json::to_string(&paged_fj).unwrap();
             assert!(
-                fj_pages >= 2,
-                "focus({focus_at}) JSON must paginate aliases at {b}B"
+                !serialized.contains("\"aliases\""),
+                "focus JSON must not carry aliases: {serialized}"
             );
-            assert_eq!(extract_focus_json(&paged_fj), (expected_aliases.clone(), 2));
+            assert_eq!(
+                extract_focus_json_net(&paged_fj),
+                (2, false, expected_members.clone())
+            );
 
             let (paged_fl, _) = collect_all_lines_pages(
                 &circuit,
@@ -5214,12 +5274,15 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
                 focus_spec.clone(),
                 RenderBudget::Bytes(b),
             );
-            let _ = parse_lines(&paged_fl.join("\n")).expect("focus lines/1 must parse");
+            assert_eq!(
+                extract_focus_lines_net(&paged_fl),
+                (2, false, expected_members.clone())
+            );
         }
     }
 
-    // 3. Also verify a 35-pin hub net (`all_members == []`, `aliases == 39`) fragments cleanly in
-    //    `Focus` JSON (covering the `total_m == 0 && aliases > 0` hub case).
+    // 3. Also verify a 35-pin hub net (`members == []`, `members_truncated == true`) matches
+    //    between `Focus` JSON and `Focus` `lines/1` (neither emits aliases).
     for i in 0..34usize {
         let rp = place_symbol(
             &mut doc,
@@ -5235,7 +5298,7 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
     }
     let hub_circuit = Circuit::build(&doc, &symbols);
     let hub_journal = Journal::open(&hub_circuit, &doc);
-    let (hub_fj, hub_pages) = collect_all_json_pages(
+    let (hub_fj, _) = collect_all_json_pages(
         &hub_circuit,
         &doc,
         &symbols,
@@ -5246,22 +5309,283 @@ fn net_and_focus_40_aliases_paginate_losslessly_both_formats() {
         },
         RenderBudget::Bytes(4096),
     );
-    assert!(hub_pages >= 2);
-    let mut hub_aliases = Vec::new();
-    for r in hub_fj {
+    let serialized_hub = serde_json::to_string(&hub_fj).unwrap();
+    assert!(!serialized_hub.contains("\"aliases\""));
+    for r in &hub_fj {
         if let ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
             hub,
-            aliases,
             members,
             members_truncated,
+            pins,
             ..
         }) = r
         {
-            assert!(hub);
+            assert!(*hub);
+            assert_eq!(*pins, 36);
             assert!(members.is_empty());
-            assert!(members_truncated);
-            hub_aliases.extend(aliases);
+            assert!(*members_truncated);
         }
     }
-    assert_eq!(hub_aliases, expected_aliases);
+    let (hub_fl, _) = collect_all_lines_pages(
+        &hub_circuit,
+        &doc,
+        &symbols,
+        &hub_journal,
+        ViewSpec::Focus {
+            at: primary_name.clone(),
+            depth: Some(1),
+        },
+        RenderBudget::Bytes(4096),
+    );
+    let parsed_hub_fl = parse_lines(&hub_fl.join("\n")).expect("hub focus lines/1 parses");
+    assert!(
+        !parsed_hub_fl
+            .iter()
+            .any(|l| matches!(l, ParsedLine::Alias(_) | ParsedLine::Members(_))),
+        "hub focus lines/1 must emit neither aliases nor inline members"
+    );
+}
+
+/// Blocker regression (§9.1, `CK15`, `CINV7`): `focus` carries identical net/member/part content
+/// in BOTH `lines/1` and JSON (with no `A` / `aliases` in either), AND a continuation cursor emitted
+/// mid-net or mid-part in either format resumes cleanly in the OTHER format without skipping or
+/// duplicating members or parts.
+#[test]
+fn focus_lines_and_json_format_parity_and_cross_format_cursors() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let pad = "P".repeat(235);
+    let mut first_pin = None;
+    for i in 0..16usize {
+        let des = format!("PART_{i:02}_{pad}");
+        let rp = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            pt(0, i as i32 * 8),
+            Orient::IDENTITY,
+            &des,
+            "1k",
+        );
+        let p0 = doc.pins(rp).unwrap()[0];
+        if let Some(prev) = first_pin {
+            add_wire(&mut doc, prev, p0);
+        } else {
+            first_pin = Some(p0);
+        }
+    }
+    // Attach aliases too so any regression that leaks aliases into `focus` is caught immediately.
+    let anchor = first_pin.unwrap();
+    add_label(&mut doc, anchor, "NET_16");
+    add_label(&mut doc, anchor, "Z_ALIAS_ALPHA");
+    add_label(&mut doc, anchor, "Z_ALIAS_BETA");
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let journal = Journal::open(&circuit, &doc);
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    struct MergedFocus {
+        parts: Vec<(String, Vec<(String, String)>)>,
+        nets: Vec<(String, usize, bool, Vec<String>)>,
+    }
+
+    fn push_json_rows(out: &mut MergedFocus, rows: &[ViewRowJson]) {
+        for r in rows {
+            match r {
+                ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Part(p)) => {
+                    let pins = p
+                        .pins
+                        .iter()
+                        .map(|pin| (pin.pin.clone(), pin.net.clone()))
+                        .collect::<Vec<_>>();
+                    if let Some(last) = out.parts.last_mut()
+                        && last.0 == p.designator
+                    {
+                        last.1.extend(pins);
+                    } else {
+                        out.parts.push((p.designator.clone(), pins));
+                    }
+                }
+                ViewRowJson::Focus(omnia_circuit::view::focus::FocusRowJson::Net {
+                    name,
+                    pins,
+                    hub,
+                    members,
+                    ..
+                }) => {
+                    let mems = members
+                        .iter()
+                        .map(|m| format!("{}.{}", m.designator, m.pin))
+                        .collect::<Vec<_>>();
+                    if let Some(last) = out.nets.last_mut()
+                        && last.0 == *name
+                    {
+                        last.3.extend(mems);
+                    } else {
+                        out.nets.push((name.clone(), *pins, *hub, mems));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn field_text(f: &ParsedField) -> String {
+        match f {
+            ParsedField::Text(s) => s.clone(),
+            _ => panic!("unexpected truncated field: {f:?}"),
+        }
+    }
+
+    fn pin_ref_text(r: &ParsedPinRef) -> String {
+        match r {
+            ParsedPinRef::Number { designator, number } => {
+                format!("{}.{}", field_text(designator), field_text(number))
+            }
+            ParsedPinRef::Index { designator, index } => {
+                format!("{}#{index}", field_text(designator))
+            }
+        }
+    }
+
+    fn push_lines_records(out: &mut MergedFocus, raw_lines: &[String]) {
+        let parsed = parse_lines(&raw_lines.join("\n")).expect("focus lines/1 parses");
+        for pl in parsed {
+            match pl {
+                ParsedLine::Alias(_) => panic!("focus lines/1 must never emit A alias lines"),
+                ParsedLine::Part {
+                    designator, pins, ..
+                } => {
+                    let p_pairs = pins
+                        .iter()
+                        .map(|pn| (field_text(&pn.pin), field_text(&pn.net)))
+                        .collect();
+                    out.parts.push((field_text(&designator), p_pairs));
+                }
+                ParsedLine::Continuation(pins) => {
+                    let p_pairs = pins
+                        .iter()
+                        .map(|pn| (field_text(&pn.pin), field_text(&pn.net)))
+                        .collect::<Vec<_>>();
+                    out.parts.last_mut().expect("part for +").1.extend(p_pairs);
+                }
+                ParsedLine::Net {
+                    name, pins, hub, ..
+                } => {
+                    out.nets.push((field_text(&name), pins, hub, Vec::new()));
+                }
+                ParsedLine::Members(mems) => {
+                    let ms = mems.iter().map(pin_ref_text).collect::<Vec<_>>();
+                    out.nets.last_mut().expect("net for M").3.extend(ms);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for focus_at in ["NET_16", &format!("PART_00_{pad}")] {
+        let spec = ViewSpec::Focus {
+            at: focus_at.to_owned(),
+            depth: Some(1),
+        };
+        let (unb_j, _) = collect_all_json_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            spec.clone(),
+            RenderBudget::Unlimited,
+        );
+        let (unb_l, _) = collect_all_lines_pages(
+            &circuit,
+            &doc,
+            &symbols,
+            &journal,
+            spec.clone(),
+            RenderBudget::Unlimited,
+        );
+        let mut exp_j = MergedFocus::default();
+        push_json_rows(&mut exp_j, &unb_j);
+        let mut exp_l = MergedFocus::default();
+        push_lines_records(&mut exp_l, &unb_l);
+        assert_eq!(exp_j, exp_l, "Unlimited JSON vs lines/1 mismatch");
+        let target_net = exp_j
+            .nets
+            .iter()
+            .find(|n| n.0 == "NET_16")
+            .expect("NET_16 present");
+        assert_eq!(target_net.3.len(), 16);
+
+        // Run alternating formats starting with JSON (`Json -> Lines -> Json -> ...`) AND
+        // starting with `lines/1` (`Lines -> Json -> Lines -> ...`) at `Bytes(4096)` so cursors
+        // created mid-net and mid-part in BOTH directions are verified end-to-end.
+        for start_with_json in [true, false] {
+            let mut merged = MergedFocus::default();
+            let mut current = spec.clone();
+            let mut page = 0usize;
+            let mut saw_mid_net_switch = false;
+            loop {
+                let use_json = page.is_multiple_of(2) == start_with_json;
+                let req = ViewRequest {
+                    views: vec![current],
+                    budget: RenderBudget::Bytes(4096),
+                    format: if use_json {
+                        Format::Json
+                    } else {
+                        Format::Lines
+                    },
+                };
+                let mut ctx = ViewContext::new(&circuit, &doc, &symbols).with_journal(&journal);
+                let mut out = Vec::new();
+                let rendered = Circuit::render_with_context(&mut ctx, &req, &mut out).unwrap();
+                assert!(rendered.bytes <= 4096);
+                assert!(rendered.json_channel_bytes <= 4096);
+                let doc_res = Circuit::render_structured(&mut ctx, &req).unwrap();
+                let view_res = &doc_res.views[0];
+                if use_json {
+                    let s = String::from_utf8(out).unwrap();
+                    assert!(!s.contains("\"aliases\""));
+                    if let Some(rows) = &view_res.rows {
+                        push_json_rows(&mut merged, rows);
+                    }
+                } else {
+                    let s = String::from_utf8(out).unwrap();
+                    let lines: Vec<String> = s.lines().map(str::to_owned).collect();
+                    push_lines_records(&mut merged, &lines);
+                }
+                if merged
+                    .nets
+                    .iter()
+                    .any(|n| n.0 == "NET_16" && !n.3.is_empty() && n.3.len() < 16)
+                {
+                    saw_mid_net_switch = true;
+                }
+                page += 1;
+                assert!(page < 200);
+                match &view_res.elided {
+                    Some(el) => {
+                        assert!(
+                            el.next.len() <= 64
+                                && el
+                                    .next
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        );
+                        current = ViewSpec::Cursor {
+                            cursor: el.next.clone(),
+                        };
+                    }
+                    None => break,
+                }
+            }
+            assert!(
+                saw_mid_net_switch,
+                "expected mid-net cursor cross-format handoff for {focus_at} (start_with_json={start_with_json})"
+            );
+            assert_eq!(
+                merged, exp_j,
+                "cross-format focus cursor mismatch for {focus_at} (start_with_json={start_with_json})"
+            );
+        }
+    }
 }

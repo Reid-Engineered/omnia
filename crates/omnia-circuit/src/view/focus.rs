@@ -42,8 +42,6 @@ pub enum FocusRowJson {
         ground_reference: bool,
         summary: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        aliases: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         members: Vec<NetMemberJson>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         members_truncated: bool,
