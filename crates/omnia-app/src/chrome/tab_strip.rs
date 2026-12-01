@@ -14,8 +14,9 @@ use crate::{
     widgets::{Icon, button::no_pointer_focus},
 };
 use gpui::{
-    Action, App, Context, Div, ElementId, FontWeight, IntoElement, MouseButton, OperatingSystem,
-    Render, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    Action, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, MouseButton,
+    OperatingSystem, Render, Role, SharedString, Stateful, Toggled, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -51,6 +52,12 @@ pub const TOGGLE_PADDING_RIGHT: f32 = 10.0;
 pub struct TabInfo {
     pub title: SharedString,
     pub modified: bool,
+}
+
+/// Events emitted by [`TabStrip`] when the user clicks a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabStripEvent {
+    Activate(usize),
 }
 
 /// The strip's selector for tab `index`.
@@ -119,6 +126,8 @@ pub struct TabStrip {
     renders: u64,
 }
 
+impl EventEmitter<TabStripEvent> for TabStrip {}
+
 impl TabStrip {
     pub fn new(tabs: Vec<TabInfo>) -> Self {
         Self {
@@ -146,6 +155,34 @@ impl TabStrip {
         }
     }
 
+    /// Sets the active tab index; notifies only on a change.
+    pub fn set_active(&mut self, active: usize, cx: &mut Context<Self>) {
+        if self.active != active && active < self.tabs.len() {
+            self.active = active;
+            cx.notify();
+        }
+    }
+
+    /// Updates one tab's title and modified state; notifies only on a change.
+    pub fn set_tab(&mut self, index: usize, info: TabInfo, cx: &mut Context<Self>) {
+        if let Some(slot) = self.tabs.get_mut(index)
+            && *slot != info
+        {
+            *slot = info;
+            cx.notify();
+        }
+    }
+
+    /// Updates one tab's modified dot; notifies only on a change.
+    pub fn set_tab_modified(&mut self, index: usize, modified: bool, cx: &mut Context<Self>) {
+        if let Some(slot) = self.tabs.get_mut(index)
+            && slot.modified != modified
+        {
+            slot.modified = modified;
+            cx.notify();
+        }
+    }
+
     /// Shows whether `panel` is open on its toggle; notifies only on a change.
     pub fn set_panel_open(&mut self, panel: Panel, open: bool, cx: &mut Context<Self>) {
         let slot = &mut self.open_panels[panel as usize];
@@ -164,7 +201,14 @@ impl TabStrip {
         self.renders
     }
 
-    fn tab(&self, index: usize, tab: &TabInfo, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    fn tab(
+        &self,
+        index: usize,
+        tab: &TabInfo,
+        strip: WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
         let active_theme = theme::theme(cx);
         let active = index == self.active;
         let selector = tab_selector(index);
@@ -229,8 +273,15 @@ impl TabStrip {
                         .bg(theme::color(active_theme.text_secondary)),
                 )
             });
-        // Switching tabs arrives with U2.2; until then a press on a tab does nothing.
-        pressable(base, &id, Rc::new(|_, _| {}), window, cx)
+        pressable(
+            base,
+            &id,
+            Rc::new(move |_, cx| {
+                let _ = strip.update(cx, |_, cx| cx.emit(TabStripEvent::Activate(index)));
+            }),
+            window,
+            cx,
+        )
     }
 
     fn new_tab(window: &mut Window, cx: &mut App) -> Stateful<Div> {
@@ -319,11 +370,11 @@ impl TabStrip {
 }
 
 // Follow-up (UD12): once U2.2 and U2.3 allow several tabs, U4.3 (which owns this file's
-// scrolling) makes the tab list scroll horizontally with chevrons when it overflows. Until
-// then there is one tab and nothing overflows.
+// scrolling) makes the tab list scroll horizontally with chevrons when it overflows.
 impl Render for TabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        let strip = cx.weak_entity();
         let mut tabs = div()
             .id("tab-list")
             .role(Role::TabList)
@@ -334,7 +385,7 @@ impl Render for TabStrip {
             .gap(px(TAB_GAP))
             .items_center();
         for (index, tab) in self.tabs.iter().enumerate() {
-            tabs = tabs.child(self.tab(index, tab, window, cx));
+            tabs = tabs.child(self.tab(index, tab, strip.clone(), window, cx));
         }
         tabs = tabs.child(Self::new_tab(window, cx));
         let mut toggles = div()
@@ -357,5 +408,74 @@ impl Render for TabStrip {
             .gap(px(TAB_GAP))
             .child(tabs)
             .child(toggles)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Entity, Modifiers, TestAppContext};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[gpui::test]
+    fn clicking_a_tab_emits_activate_and_setters_notify_only_on_change(cx: &mut TestAppContext) {
+        let strip = cx.new(|_| {
+            TabStrip::new(vec![
+                TabInfo {
+                    title: "Untitled 1".into(),
+                    modified: false,
+                },
+                TabInfo {
+                    title: "Untitled 2".into(),
+                    modified: false,
+                },
+            ])
+        });
+        let events: Rc<RefCell<Vec<TabStripEvent>>> = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&strip, move |_, event: &TabStripEvent, _| {
+                log.borrow_mut().push(*event);
+            })
+            .detach();
+        });
+
+        struct Host(Entity<TabStrip>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.clone()
+            }
+        }
+        let (_view, cx) = cx.add_window_view(|_, _| Host(strip.clone()));
+        cx.run_until_parked();
+        let renders = cx.update(|_, cx| strip.read(cx).render_count());
+
+        // No-op setters do not notify.
+        cx.update(|_, cx| {
+            strip.update(cx, |s, cx| {
+                s.set_active(0, cx);
+                s.set_tab_modified(0, false, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| strip.read(cx).render_count()), renders);
+
+        // Clicking tab 1 emits Activate(1).
+        let target = cx.debug_bounds("tab-1").expect("tab-1 drawn").center();
+        cx.simulate_click(target, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(events.borrow().as_slice(), &[TabStripEvent::Activate(1)]);
+
+        // set_active and set_tab_modified notify once on real changes.
+        cx.update(|_, cx| {
+            strip.update(cx, |s, cx| {
+                s.set_active(1, cx);
+                s.set_tab_modified(1, true, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| strip.read(cx).active()), 1);
+        assert!(cx.update(|_, cx| strip.read(cx).tabs()[1].modified));
+        assert!(cx.debug_bounds("tab-1-modified").is_some());
     }
 }
