@@ -126,8 +126,8 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
 | `SK3` | Default temperature | `TNOM = 27.0 °C` (`300.15 K`), thermal voltage `V_T = k T / q ≈ 25.86492 mV` (`25.865 mV`). |
 | `SK4` | Linear differential tolerance | `|a - b| <= 1e-7 * max(|a|, |b|) + 1e-12` (exact MNA match modulo floating-point ordering). |
 | `SK5` | Nonlinear differential tolerance | `|a - b| <= 1e-4 * max(|a|, |b|) + 1e-6` for voltages (V) and currents (A); AC `<= 0.05 dB` magnitude, `<= 0.5°` phase; Wien transient `<= 0.5%` frequency, `<= 1.0%` Vpp. |
-| `SK6` | Ring-buffer capacity | `SampleRing` holds `65,536` `(t: f64, y: f64)` samples per channel (`1 MiB` per channel, power-of-two lock-free SPSC ring). Producer overwrites oldest or drops with a monotonic `dropped_count` counter if UI stalls — never blocks the solver thread or grows heap. |
-| `SK7` | Stored run result cap | At most `2,000,000` sample points per trace (`32 MiB` per trace) and `128 MiB` total stored result memory per run (oldest points decimated or run halts cleanly with typed `ResultCapReached` diagnostic). |
+| `SK6` | Ring-buffer capacity | `SampleRing` holds `65,536` `(t: f64, y: f64)` samples per channel (`1 MiB` per channel, power-of-two lock-free SPSC ring). A full channel drops the incoming sample and increments its monotonic `dropped_count`. Push and pop complete without waiting or allocating. |
+| `SK7` | Stored run result cap | At most `2,000,000` sample points and `32 MiB` of samples per trace, and `128 MiB` total stored result memory per run. Real samples use two scalars. AC samples use frequency, linear magnitude and unwrapped phase, so the byte limit applies first. A run halts cleanly with `ResultCapReached` when inserting or growing a trace would exceed a limit. Reserved trace capacity counts toward both byte limits. |
 | `SK8` | Instrument redraw cadence | Default `30 Hz` (`33.3 ms` timer) for live oscilloscope updates, promotable to `60 Hz` only if `SS2` (S0.4) proves `B3` holds on Orion (canvas plan §11 risk row). |
 | `SK9` | ERC debounce | `K13 = 150 ms` after the last `Doc::revision()` change (D8). |
 | `SK10` | Reference ground node | SPICE node `"0"` (`NodeId(0)`). A net maps to `NodeId(0)` exactly when it carries declared ground evidence as context `CK4` defines it, which is `SQ3`'s default: a part whose symbol class is `Ground`, or a label whose text is exactly `0`. Lowering reads that evidence from `Circuit::bindings` (context `C1.9`, `XD4`). A `ground`-role pin (parts `PD5`) does not set the reference, and a name such as `GND` or `AGND` never does: it gets the `ERC001` hint, shared with context `ground.name_only`. Context `CD13` name/topology heuristics feed context findings only, never solver connectivity. |
@@ -427,7 +427,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 
 - Simulation never runs on the GPUI UI thread (`SINV1`, `D8`).
 - Live `TRAN` streams `(t, v_0, v_1, ...)` into lock-free SPSC `SampleRing`s (one per probe
-  channel, `SK6`).
+  channel, SK6). Ring indices match probe indices. A run without live streaming passes an
+  empty ring list.
 - The floating `XSC1` oscilloscope view drains available samples into its pre-allocated display
   buffer on its `SK8` cadence (`30 Hz` default) and notifies **only** itself — `SheetView` stays
   `.cached()` with 0 repaints (`SB5`, `UB3`, `INV11`).
@@ -459,7 +460,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - Raw SPICE stderr is never dumped raw as the only user message. `omnia-sim` parses failures from
   both `ngspice` and `risc_c::RunError` into typed `SimError` variants (`ErcFailed`,
   `SingularMatrix { nodes }`, `NoConvergence { phase, step_t, nodes }`, `TimestepTooSmall { t }`,
-  `WorkerCrashed`, `Cancelled`, `ResultCapReached`, `EngineUnavailable`), mapped through
+  `WorkerCrashed`, `Cancelled`, `ResultCapReached`, `EngineUnavailable`, `MissingSignal`,
+  `InvalidRequest`), mapped through
   `SourceMap` to net names and `PartId`s with actionable fix hints (e.g., "Check for floating
   node on net `N3` or add a DC path to ground").
 - Because the source map is many-to-many (`SD7`, `XD4`), a diagnostic on a solver node names

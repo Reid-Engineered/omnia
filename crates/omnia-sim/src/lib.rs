@@ -14,14 +14,21 @@ use std::fmt;
 use omnia_doc::{DocLineage, NetId, PartId};
 
 pub mod binding;
+pub mod engine;
 pub mod erc;
+pub mod error;
 pub mod ir;
+pub mod measure;
 pub mod netlist;
+pub mod results;
+pub mod ring;
 
 pub use binding::{
     SourceAc, SourceSpec, SourceWaveform, SupplyStatus, classify_supply_status, fold_ascii_name,
 };
+pub use engine::{EngineKind, SimEngine, SimRunHandle, SimState};
 pub use erc::{ErcCode, ErcDiagnostic, ErcSeverity, blocks_run, run_erc, validate_probes};
+pub use error::{SimError, SimNodeDiagnostic, SimPhase};
 pub use ir::{
     CircuitIr, DeckSymbolKind, Device, DeviceIdx, DeviceKind, DeviceOrigin, EmbeddedDeck,
     LowerError, LoweredAnalysis, LoweredAnalysisKind, NodeId, ResolvedProbe, ResolvedProbeTarget,
@@ -30,6 +37,8 @@ pub use ir::{
 pub use netlist::{
     EmitError, emit_netlist, emit_netlist_with, format_finite_number, format_spice_number,
 };
+pub use results::{AcSample, SimResult, Trace, TraceKind};
+pub use ring::{Sample, SampleRing, SampleRingConsumer, SampleRingProducer};
 
 /// `SK3`: default SPICE nominal and operating temperature (`27.0 °C`, `300.15 K`).
 pub const DEFAULT_TEMP_C: f64 = 27.0;
