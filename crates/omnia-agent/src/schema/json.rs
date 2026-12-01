@@ -550,6 +550,11 @@ fn blocker(g: &mut Gen) -> Value {
             ),
             ("wire_end", vec![("wire", w.clone())], &["wire"]),
             ("wire_body", vec![("wire", w.clone())], &["wire"]),
+            (
+                "label",
+                vec![("label", g.r("LabelRef", label_ref))],
+                &["label"],
+            ),
             ("overlap", vec![("wire", w)], &["wire"]),
             ("sheet", vec![], &[]),
         ],

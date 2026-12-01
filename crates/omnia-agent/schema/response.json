@@ -93,6 +93,22 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
+              "const": "label"
+            },
+            "label": {
+              "$ref": "#/$defs/LabelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
               "const": "overlap"
             },
             "wire": {
