@@ -375,8 +375,9 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 
 - App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10).
 - The status bar follows the active tab: on a tab switch `Workspace` calls
-  `StatusBar::follow(&canvas)`, which replaces its `CanvasEvent` subscription (T1.5's view keeps
-  its D7 rule: it never reads the canvas while rendering).
+  `Readouts::follow(&canvas)`, which replaces its `CanvasEvent` subscription, and
+  `StatusBar::follow`, which resets the message and hint (U1.8 split T1.5's combined view;
+  both keep D7: neither reads the canvas while rendering).
 - Inactive documents keep their `SheetCanvas` entity alive and out of the element tree. Their
   camera, selection, tool state and overlay live in that entity, and their history lives in
   their `Doc`, so a switch only changes which cached view is the sheet area's child (UD6, UB6).
