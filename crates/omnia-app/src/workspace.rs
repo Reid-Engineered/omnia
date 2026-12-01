@@ -1754,6 +1754,10 @@ impl Workspace {
             let d = doc_handle.read(cx);
             (d.doc().clone(), d.canvas().clone())
         };
+        // A live canvas gesture holds previews/hidden items against the pre-step document (C4).
+        canvas.update(cx, |canvas, cx| {
+            canvas.cancel(window, cx);
+        });
         let change = doc_entity.update(cx, |doc, cx| {
             let change = if redo { doc.redo() } else { doc.undo() };
             if change.is_some() {
@@ -4972,6 +4976,98 @@ mod tests {
         assert_state(cx, 0, true, false, true);
         keys(cx, "ctrl-y");
         assert_state(cx, 1, false, true, true);
+    }
+
+    #[gpui::test]
+    fn u2_5_undo_cancels_active_canvas_gesture_before_stepping_history(cx: &mut TestAppContext) {
+        use omnia_canvas::tool::ToolState;
+
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let canvas = cx.update(|_, cx| doc_handle.read(cx).canvas().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        // Start a live placement gesture on the sheet, then press Ctrl+Z:
+        // the gesture cancels cleanly before the undo commits (C4, UINV6).
+        click_on(cx, &item_selector(InstrumentKind::Oscilloscope));
+        assert!(matches!(
+            cx.update(|_, cx| canvas.read(cx).tool(cx)),
+            Tool::Place(_)
+        ));
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            assert_eq!(canvas.read(cx).tool(cx), Tool::Select);
+            assert!(matches!(canvas.read(cx).tool_state(cx), ToolState::Idle));
+            let doc = doc_handle.read(cx);
+            assert_eq!(doc.counts(cx), (0, 0));
+            assert!(!doc.is_modified(cx));
+            let state = state_entity.read(cx);
+            assert!(!state.modified);
+            assert!(!state.can_undo);
+            assert!(state.can_redo);
+        });
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+
+        // Re-apply R1, start a live drag gesture on R1 via OverlayView::set_move_preview,
+        // then press Ctrl+Z: the drag cancels cleanly (back to ToolState::Idle) and R1 is undone.
+        let r1_id = cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                let change = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+                change.added[0]
+            })
+        });
+        cx.run_until_parked();
+
+        let started = cx.update(|_, cx| {
+            let overlay = canvas.read(cx).overlay().unwrap();
+            overlay.update(cx, |o, cx| {
+                o.set_move_preview(
+                    [r1_id],
+                    Pt {
+                        x: omnia_doc::GRID_NM,
+                        y: 0,
+                    },
+                    omnia_doc::Orient::IDENTITY,
+                    false,
+                    cx,
+                )
+            })
+        });
+        assert!(started, "set_move_preview should activate drag gesture");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| matches!(canvas.read(cx).tool_state(cx), ToolState::Dragging(_))),
+            "drag gesture should be active before Ctrl+Z"
+        );
+
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            assert_eq!(canvas.read(cx).tool(cx), Tool::Select);
+            assert!(matches!(canvas.read(cx).tool_state(cx), ToolState::Idle));
+            let doc = doc_handle.read(cx);
+            assert_eq!(doc.counts(cx), (0, 0));
+            assert!(!doc.is_modified(cx));
+            let state = state_entity.read(cx);
+            assert!(!state.modified);
+            assert!(!state.can_undo);
+            assert!(state.can_redo);
+        });
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
     }
 
     #[gpui::test]
