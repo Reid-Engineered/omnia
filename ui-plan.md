@@ -159,7 +159,8 @@ Not settled by reading, so measured in section 9: whether a `deferred` child of 
 replays and occludes correctly (US2); what our render code allocates for a view whose only child
 is a custom element (US3); whether KDE on Wayland grants client decorations and how resize edges
 behave (US1); `Doc::save` and `Doc::load` time at `10k` on Orion (US4); whether `render_to_image`
-captures deferred layers and the title bar (US5).
+captures deferred layers and the title bar (US5). All five spikes are complete; see section 9 and
+[docs/measurements/U0-results.md](docs/measurements/U0-results.md).
 
 ## 5. Architecture
 
@@ -181,7 +182,7 @@ captures deferred layers and the title bar (US5).
  │   └── InstrumentsStrip ·cached·
  ├── Dock(Spreadsheet | Results) ·cached·, optional
  ├── TabStrip ·cached·        tabs, modified dots, panel toggles
- ├── StatusBar ·cached·       message, hint, ERC, Readout elements (UD18)
+ ├── StatusBar ·cached· + Readouts ·cached·   message, hint, ERC | Readout elements (UD18, US3)
  └── ModalLayer (deferred)    dialogs; blocks input beneath (UINV13)
 
  Workspace ── Vec<Entity<Document>> ── Document { Entity<Doc>, Entity<SheetCanvas>, path,
@@ -216,7 +217,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 
 ## 6. Decisions
 
-### UD1 Window chrome: one client-drawn bar with title, menus and controls. DECIDED (Linux part HYPOTHESIS until US1)
+### UD1 Window chrome: one client-drawn bar with title, menus and controls. DECIDED
 
 - The mockup draws the title, the menu bar and the window controls in one 36 px row (UK2). The
   shell draws it on both platforms; there is no system title bar above it.
@@ -224,10 +225,12 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   `window_control_area(Drag)` and the three buttons are `Min`, `Max`, `Close`, so the system
   handles dragging, double-click maximise and snap layouts (UG5).
 - Linux: request `WindowDecorations::Client`. Drag with `start_window_move`, buttons call
-  `minimize_window`, `zoom_window` and the close path in UD7, and the window edge gets resize
-  handles through `set_client_inset` and `start_window_resize`. If the compositor answers
-  `Decorations::Server`, the shell hides its three buttons and keeps the row as a menu bar under
-  the system title bar.
+  `minimize_window`, `zoom_window` and the close path in UD7, and the window edge gets a 6 px
+  resize border through `set_client_inset` and `start_window_resize` with no added shadow.
+  US1 (UH1, 2026-11-29) confirmed `Client` decorations with live `Tiling` flags and every gesture
+  on Orion KDE Plasma Wayland; the owner kept the client-drawn 36 px bar. If another compositor
+  answers `Decorations::Server`, the shell hides its three buttons and keeps the row as a menu bar
+  under the system title bar.
 - The window title (`set_window_title`) mirrors the drawn title so the task switcher shows it:
   `<file name> — Omnia`, with the modified dot after the file name when modified, `Omnia` on Home.
 - First boot uses the same window with only the controls drawn (UK9).
@@ -250,9 +253,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   activates, Esc closes one level and returns the key target to where it was. There is no bare-Alt
   activation: Alt held at commit is the wiring follow modifier (WK3), and releasing it after a
   drag must not open a menu.
-- Opening a menu, moving between items and hovering notify `MenuBar` only. US2 confirms that a
-  deferred popover inside a cached view replays and occludes correctly; if it does not, the
-  popover moves to the `ModalLayer`'s deferred slot, which is notified instead.
+- Opening a menu, moving between items and hovering notify `MenuBar` only. US2 (2026-11-17,
+  Windows) confirmed that a `deferred` popover with `.occlude()` inside a `.cached()` `MenuBar`
+  replays on ancestor redraws without re-rendering or re-prepainting, occludes sheet input in
+  fresh and replayed frames, and leaves `SheetView` paints at 0; popovers stay inside `MenuBar`
+  rather than moving to `ModalLayer`.
 - Menu contents for stage 2, by menu: File (New, Open, Open Recent ▸, Save, Save As, Close
   Tab, Home, Preferences, Quit); Edit (Undo, Redo, Cut, Copy, Paste, Delete, Select All, Rotate,
   Mirror Horizontal, Mirror Vertical); View (Zoom In, Zoom Out, Zoom Area, Fit, Full Screen,
@@ -352,7 +357,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 | `TitleBar`, `MenuBar` | title text; open menu, highlighted item | title or modified change; its own input |
 | `Toolbar` | picker open state | `CommandState` flips it shows; its own input |
 | `TabStrip` | scroll offset, hover | document list, modified flags, active index, dock toggles |
-| `StatusBar` | message, hint, ERC state; `Readout` state cells | message/hint/ERC change, active tab change |
+| `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
 | `ToastLayer` | queue of at most 3 toasts | push, dismiss, expiry |
 | `HomeScreen`, `FirstBootScreen`, dialogs | their own state | their own input |
@@ -577,10 +582,13 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Readouts that change during a gesture (cursor, zoom, grid, simulation time, counts) are drawn
   by `Readout`, a custom element that paints each character from a cached shaped glyph line in
   Source Code Pro. The face is monospaced, so each character is at a fixed advance and nothing is
-  reshaped or allocated per frame (UB5). The readouts live in a small `Readouts` view notified by
-  `CanvasEvent::Status`; the rest of the status bar re-renders only when a message, hint, ERC
-  state or the active tab changes. US3 confirms the zero-allocation claim; if our render path
-  allocates, the readout state moves into a shared cell painted by the element without a render.
+  reshaped or allocated per frame (UB5). The readouts live in a small `.cached()` `Readouts` view
+  notified by `CanvasEvent::Status`, placed as a sibling of the static `.cached()` `StatusBar` in
+  the bottom row (not nested inside it, because GPUI's `mark_view_dirty` walks ancestor views and
+  would otherwise re-render `StatusBar` on every status update); `StatusBar` then re-renders only
+  when a message, hint, ERC state or the active tab changes. US3 (2026-11-17, Windows) confirmed 0
+  allocations per frame of our code across subscribe, render, layout, prepaint and paint with
+  `status_bar_renders = 0` in the sibling layout; the shared-cell paint fallback is not needed.
 - Counts need `Doc::part_count` and `Doc::net_count` (section 14).
 
 ### UD19 Simulation placeholders. DECIDED
@@ -686,15 +694,16 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 ## 9. Spikes
 
 Each is small, runs before the work it de-risks, and writes `docs/measurements/U0.x.md`. Spikes
-on Orion follow section 2.1 when they time something.
+on Orion follow section 2.1 when they time something. All five spikes are complete; full summary
+in [docs/measurements/U0-results.md](docs/measurements/U0-results.md).
 
-| ID | Question | Method | Decides |
-| --- | --- | --- | --- |
-| US1 | Client-drawn chrome. Windows: do drag, double-click, snap layouts and the three buttons work through `window_control_area`? Orion (KDE, Wayland): is `Client` granted; do `start_window_move` and `start_window_resize` work; what inset and shadow are needed? | A bare window with the 36 px bar and resize edges on both machines; the owner tries each gesture once. | UD1's Linux half; if `Client` is refused, the fallback in UD1. |
-| US2 | Does a `deferred` popover inside a `.cached()` view replay and occlude correctly, and does opening it leave the sheet's paint count at 0? | `MenuBar` prototype over the `empty` sheet with paint counters; hover across labels for 300 frames. | Where popovers live (UD2). |
-| US3 | What does our code allocate when a cached view with one custom child element re-renders, and does `Readout` paint without allocation once warm? | Counting allocator scope around render and paint of the status bar during the `pan` script. | UD18's design; UB5 feasibility. |
-| US4 | `Doc::save` into memory and `Doc::load` at `1k` and `10k` on Orion; size of the file. | Criterion bench in `omnia-bench` over T2.4's generator. | Whether UB10 holds with UI-thread serialisation, or `omnia-doc` needs a snapshot (D8's `DocSnapshot`). |
-| US5 | Does `render_to_image` capture deferred layers and the client title bar on Windows? | Golden of a window with an open menu. | Whether shell goldens cover menus and dialogs or need a separate in-tree render. |
+| ID | Question | Method | Decides | Outcome |
+| --- | --- | --- | --- | --- |
+| US1 | Client-drawn chrome. Windows: do drag, double-click, snap layouts and the three buttons work through `window_control_area`? Orion (KDE, Wayland): is `Client` granted; do `start_window_move` and `start_window_resize` work; what inset and shadow are needed? | A bare window with the 36 px bar and resize edges on both machines; the owner tries each gesture once. | UD1's Linux half; if `Client` is refused, the fallback in UD1. | **Pass** (`U0.3`, `UH1` signed 2026-11-29). Orion granted `Client` with live `Tiling` flags; 6 px resize border, move, unmaximize, snaps, min/max, menu and close all passed; Windows native `Server` gestures passed. `UD1` Linux half set to `DECIDED` (keep 36 px bar, 6 px inset, no added shadow). |
+| US2 | Does a `deferred` popover inside a `.cached()` view replay and occlude correctly, and does opening it leave the sheet's paint count at 0? | `MenuBar` prototype over the `empty` sheet with paint counters; hover across labels for 300 frames. | Where popovers live (UD2). | **Confirmed** (`U0.4`, 2026-11-17, Windows non-reference). `sheet_paints = 0` over 300 hover frames; `deferred(anchored()...occlude())` replayed without re-render/re-prepaint and occluded sheet input. Popovers stay in `.cached()` `MenuBar` (no move to `ModalLayer`). |
+| US3 | What does our code allocate when a cached view with one custom child element re-renders, and does `Readout` paint without allocation once warm? | Counting allocator scope around render and paint of the status bar during the `pan` script. | UD18's design; UB5 feasibility. | **Confirmed with sibling layout** (`U0.4`, 2026-11-17, Windows non-reference). `0` `ours` allocs/frame across subscribe/render/layout/prepaint/paint; no shared-cell fallback needed. Place `Readouts` as a **sibling** `.cached()` view of `StatusBar` so `status_bar_renders = 0`. |
+| US4 | `Doc::save` into memory and `Doc::load` at `1k` and `10k` on Orion; size of the file. | Criterion bench in `omnia-bench` over T2.4's generator. | Whether UB10 holds with UI-thread serialisation, or `omnia-doc` needs a snapshot (D8's `DocSnapshot`). | **Pass** (`U0.5`, 2026-11-23, Orion §2.1). `save_10k` (`4,934,135 B`) median p99 `27.314 ms` < `33.3 ms` (`UB10` met); `load_10k` `111.379 ms` stays on background executor (`UD7`). No `DocSnapshot` request needed. |
+| US5 | Does `render_to_image` capture deferred layers and the client title bar on Windows? | Golden of a window with an open menu. | Whether shell goldens cover menus and dialogs or need a separate in-tree render. | **Pass** (`U0.3`, 2026-11-17, Windows non-reference, 125%). Captured 36 px bar, controls and open deferred File menu. Capture via window handle without leasing the root entity (`U1.9`). |
 
 ## 10. Crates and APIs
 
