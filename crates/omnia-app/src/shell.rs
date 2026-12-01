@@ -1990,7 +1990,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let dir = TempDir::new("queued_multi_errors");
-        let active_error_file = |h: &H, cx: &mut VisualTestContext| -> String {
+        let active_error_state = |h: &H, cx: &mut VisualTestContext| -> (u64, String) {
             assert!(cx.debug_bounds("dialog-error").is_some());
             cx.update(|_, cx| {
                 let dialog = h
@@ -2004,13 +2004,13 @@ mod tests {
                     .downcast::<crate::dialogs::ErrorDialog>()
                     .expect("ErrorDialog active");
                 let shown = dialog.read(cx).report();
-                let front = h
+                let (id, front) = h
                     .workspace
                     .read(cx)
-                    .last_file_error()
+                    .front_file_error()
                     .expect("workspace front matches active ErrorDialog");
                 assert_eq!(shown, front);
-                shown.file_name.to_string()
+                (id, shown.file_name.to_string())
             })
         };
 
@@ -2024,9 +2024,12 @@ mod tests {
         });
         cx2.run_until_parked();
         let mut seen2 = std::collections::BTreeSet::new();
-        seen2.insert(active_error_file(&h2, cx2));
+        let (id2_1, f2_1) = active_error_state(&h2, cx2);
+        seen2.insert(f2_1);
         click_on(cx2, "dialog-error-cancel");
-        seen2.insert(active_error_file(&h2, cx2));
+        let (id2_2, f2_2) = active_error_state(&h2, cx2);
+        assert!(id2_2 > id2_1, "error ids strictly advance in FIFO order");
+        seen2.insert(f2_2);
         keys(cx2, "escape");
         assert!(cx2.debug_bounds("dialog-error").is_none());
         assert!(cx2.debug_bounds("modal-scrim").is_none());
@@ -2052,11 +2055,16 @@ mod tests {
         });
         cx3.run_until_parked();
         let mut seen3 = std::collections::BTreeSet::new();
-        seen3.insert(active_error_file(&h3, cx3));
+        let (id3_1, f3_1) = active_error_state(&h3, cx3);
+        seen3.insert(f3_1);
         click_on(cx3, "dialog-error-cancel");
-        seen3.insert(active_error_file(&h3, cx3));
+        let (id3_2, f3_2) = active_error_state(&h3, cx3);
+        assert!(id3_2 > id3_1);
+        seen3.insert(f3_2);
         keys(cx3, "escape");
-        seen3.insert(active_error_file(&h3, cx3));
+        let (id3_3, f3_3) = active_error_state(&h3, cx3);
+        assert!(id3_3 > id3_2);
+        seen3.insert(f3_3);
         click_on(cx3, "dialog-error-cancel");
         assert!(cx3.debug_bounds("dialog-error").is_none());
         assert!(cx3.debug_bounds("modal-scrim").is_none());
@@ -2069,6 +2077,39 @@ mod tests {
         );
         cx3.update(|_, cx| {
             assert!(h3.workspace.read(cx).last_file_error().is_none());
+        });
+
+        // Case 3: programmatic `Workspace::dismiss_file_error(cx)` emits `FileErrorDismissed(id)`
+        // and advances `Shell` cleanly to the next queued error without leaving a stale modal.
+        let (h4, cx4) = open(cx);
+        let d1 = dir.file("prog_1.omnia");
+        let d2 = dir.file("prog_2.omnia");
+        cx4.update(|window, cx| {
+            h4.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![d1, d2], window, cx));
+        });
+        cx4.run_until_parked();
+        let mut seen4 = std::collections::BTreeSet::new();
+        let (id4_1, f4_1) = active_error_state(&h4, cx4);
+        seen4.insert(f4_1);
+        cx4.update(|_, cx| h4.workspace.update(cx, |ws, cx| ws.dismiss_file_error(cx)));
+        cx4.run_until_parked();
+        let (id4_2, f4_2) = active_error_state(&h4, cx4);
+        assert!(id4_2 > id4_1);
+        seen4.insert(f4_2);
+        cx4.update(|_, cx| h4.workspace.update(cx, |ws, cx| ws.dismiss_file_error(cx)));
+        cx4.run_until_parked();
+        assert!(cx4.debug_bounds("dialog-error").is_none());
+        assert!(cx4.debug_bounds("modal-scrim").is_none());
+        assert_eq!(
+            seen4,
+            ["prog_1.omnia", "prog_2.omnia"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+        cx4.update(|_, cx| {
+            assert!(h4.workspace.read(cx).last_file_error().is_none());
         });
     }
 

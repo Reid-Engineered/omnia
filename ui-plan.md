@@ -971,7 +971,7 @@ impl Workspace {
     pub fn force_close_document(&mut self, doc: &Entity<Document>, window: &mut Window, cx: &mut Context<Self>);
     pub fn front_file_error(&self) -> Option<(u64, &FileErrorReport)>;
     pub fn last_file_error(&self) -> Option<&FileErrorReport>;
-    pub fn dismiss_file_error(&mut self);
+    pub fn dismiss_file_error(&mut self, cx: &mut Context<Self>);
     pub fn resolve_file_error(&mut self, action: ErrorAction, window: &mut Window, cx: &mut Context<Self>);
     pub fn pending_close_dirty(&self) -> Option<&Entity<Document>>;
     pub fn clear_pending_close_dirty(&mut self);

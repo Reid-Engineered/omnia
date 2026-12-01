@@ -1112,10 +1112,14 @@ impl Workspace {
         self.front_file_error().map(|(_, report)| report)
     }
 
-    /// Clears the surfaced file error.
-    pub fn dismiss_file_error(&mut self) {
-        if let Some(sheet) = &mut self.sheet {
-            let _ = sheet.pending_errors.pop_front();
+    /// Clears the surfaced file error and emits [`WorkspaceEvent::FileErrorDismissed`].
+    pub fn dismiss_file_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_errors.pop_front())
+        {
+            cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
         }
     }
 
@@ -3637,7 +3641,7 @@ mod tests {
                 check_error(err);
             });
             cx.update(|_, cx| {
-                ws.update(cx, |ws, _| ws.dismiss_file_error());
+                ws.update(cx, |ws, cx| ws.dismiss_file_error(cx));
             });
         }
 
