@@ -305,13 +305,13 @@ fn window_control(control: WindowControl, cx: &App) -> Stateful<Div> {
         );
     if cfg!(target_os = "linux") {
         // Client decorations: the controls ask the compositor (UG5). Close goes through the
-        // close path; until U2.4 completes it, that closes the window.
+        // close path (`UD7`, `U2.4`).
         element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             match control {
                 WindowControl::Minimize => window.minimize_window(),
                 WindowControl::Maximize => window.zoom_window(),
-                WindowControl::Close => window.remove_window(),
+                WindowControl::Close => window.dispatch_action(Box::new(crate::actions::Quit), cx),
             }
         })
     } else {
