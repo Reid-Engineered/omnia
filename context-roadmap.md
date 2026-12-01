@@ -215,7 +215,7 @@ journal and the views, so that sim S1.2 can start.
   CTC-since-01 to 06 pass, including the base-revision boundaries after open, rebuild and
   eviction.
 
-### C1.5 Views and rendering · todo
+### C1.5 Views and rendering · done
 - Lane: circuit · Depends: C1.4 · Read: section 9; CD8, CD17, CK7, CK9, CK10, CK13 to CK15,
   CINV3, CINV7, CINV9, CINV13
 - Owns: `crates/omnia-circuit/src/view/`, `src/render.rs`
@@ -681,3 +681,55 @@ CQ1 counters, `CTC-key-01`, `CTC-key-02`, `CTC-key-06`, `CTC-key-07`, and `CTC-s
 `cargo fmt --all --check`, `cargo clippy -p omnia-circuit --all-targets -- -D warnings`, `cargo
 deny check`, `python -m unittest discover -s .github/wiki`, and `git diff --check` pass on Windows
 (certifies no budgets; full `--workspace` and `omnia-bench` checks left to CI); rule-1 scan clean.
+
+2026-12-01 C1.5 done — implemented budgeted circuit views, cursors, handle resolution,
+`OutlineCache`, `lines/1` and JSON rendering, and strict `CK9` escaping/parser in
+`crates/omnia-circuit/src/view/` (`mod.rs`, `handle.rs`, `cursor.rs`, `text.rs`,
+`findings.rs`, `outline.rs`, `net.rs`, `focus.rs`, `path.rs`, `check.rs`, `since.rs`,
+`summary.rs`) and `crates/omnia-circuit/src/render.rs` (plus `crates/omnia-circuit/Cargo.toml`
+for workspace `serde`/`serde_json`, `pub mod view; pub mod render;` and re-exports in
+`crates/omnia-circuit/src/lib.rs`, and `crates/omnia-circuit/tests/views.rs`). Implemented all
+views (`summary`, `outline`, `net`, `focus`, `since` over `(&Circuit, &Journal)` including
+oversized `CK8` / `CTC-since-06` cursor paging, `findings` tier/handle filter hook for C1.6,
+`path`, `check`, and `text`) with `CK10`/`CK15` budget sharing, unused-share carry-forward,
+4,096–32,768 clamping, 2,048 minimum view share elision, intact record-boundary pagination plus
+single-record `P`/`+` and `key`/`part`/`of` splitting, `>1,024`-byte / expanded-escape
+`<=256`-byte UTF-8 boundary previews + `text` paging, `CK7` hub capping, `CK13`/`CINV13`
+bounded sorted prefix errors, `CD18`/`CK14` `(lineage, revision)`-checked `<=64`-char
+cursors (`StaleCursor`/`InvalidCursor`), `CINV5` freshness enforcement (`ViewContext::check_fresh`),
+and `CD7`/`CB6`/`CD5` `OutlineCache`. Added `serde` and `serde_json` (both MIT OR Apache-2.0,
+already in `Cargo.lock` and §13) to `crates/omnia-circuit/Cargo.toml` and synced §12 and §13 in
+`context-plan.md`. Review fixes: removed all `#[allow]` attributes (introducing `RenderArgs` and
+shared partitioning helpers), completed sub-item splitting (`+` continuations and `part`/`of` JSON
+fragments with `sub_pos`/`step_pos`/`item_pos` cursors) across `focus`, `since`, `findings`,
+`path`, `check`, and `summary`, replaced raw `NetRow` ordering/cursor fields with `CD18`-rank
+indices (`CursorEntity::NetRank`, `cd18_net_ranks`), fixed `path` §9.1 3-pass tie-breaking and
+deduplication on rank-sorted slices, eliminated every `fit_document_string(..., None, ...)` call in
+`render.rs` (resolving real `LabelText` targets for net aliases, never truncating finding IDs/handles
+in `findings` or `since` under either `Unlimited` or bounded budgets via UTF-8 `+id`/`+part` and
+`id_part`/`handle_part` fragment pagination), changed `fit_document_string` to require a live
+`TextTarget` (eliminating the `None` 256-byte drop branch at compile time) and added lossless
+`+part(k/m)` / `*_part`/`*_of` UTF-8 splitting & cursor pagination across all historical, removed,
+param, and non-live endpoint fields in `since`, documented `ViewError::to_bounded_error_json`'s
+zero-candidate envelope floor in §12 and the non-live splitting tags/fields + alias pagination
+in `CK15`, added `alias_pos` pagination & fragment slicing for net aliases in `net` (`lines/1` `A`/`M`
+cursors and JSON `part`/`of`), removed `aliases` from `focus` JSON (`FocusRowJson::Net`) and
+aligned `focus` `sub_pos` cursor indexing (`0` = step start, `k >= 1` = member `k - 1`) across
+`lines/1` and JSON for format parity (`N` + `M` only), restored full `160..=1024` + `4096..=32768`
+`CINV13` checks, and hardened tests (`CINV2` recycled `NetRow` slot regression & all-9-view
+rebuild/shuffled property tests, unconditional `CINV13`, `<=64`-char ASCII cursor check across
+all views, §9.1 `path` tie-break test, long finding ID/handle, 40-label/39-alias `net` & `focus`
+format parity + cross-format `focus` cursor resumption (`focus_lines_and_json_format_parity_and_cross_format_cursors`),
+and long multibyte `since` historical/param/endpoint `Unlimited` vs `Bytes(4096)` reconstruction
+tests via `Circuit::render`, and overflow/pagination reproducers across all views in both formats).
+Verified `cargo test -p omnia-circuit` (`37` unit + `8` bindings + `10` graph + `3` invariants +
+`25` views covering `CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`, `CTC-order-01`,
+`CTC-view-01`..`05`, `CTC-hub-01`, `CTC-handle-01`..`02`, `CTC-inj-01`, `CTC-since-06`, §9.1,
+long finding/`since`/alias lossless splitting, `focus` format parity & cross-format cursors, and
+overflow pagination + `4` doctests), `cargo fmt --all --check`, `cargo deny check`,
+`cargo clippy` across all 11 non-GPUI crates (`omnia-circuit`, `omnia-doc`, `omnia-symbols`,
+`omnia-parts`, `omnia-agent`, `omnia-cli`, `omnia-sim`, `omnia-sim-risc`, `omnia-theme`,
+`omnia-plugin`, `xtask`) `--all-targets -- -D warnings`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check` on macOS (arm64)
+(the platform shader compiler is unavailable locally, so `omnia-canvas`, `omnia-app`,
+`omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets); rule-1 scan clean.

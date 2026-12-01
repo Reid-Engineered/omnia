@@ -1,0 +1,578 @@
+//! `outline` view and per-part arena [`OutlineCache`] (`CD5`, `CD7`, `CB6`, `CINV2`, `CINV3`,
+//! `CTC-order-01`, `CTC-view-02`, section 9.1, section 11.2).
+
+use std::{borrow::Cow, cmp::Ordering, fmt::Write as _};
+
+use omnia_doc::{Change, Doc, DocLineage, ItemId, Pt};
+use omnia_symbols::SymbolLibrary;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    graph::{Circuit, NetRow, PartRow, PinRow},
+    intern::StrId,
+    keys::{CircuitKey, cmp_natural},
+};
+
+use super::{
+    STRING_TRUNCATE_THRESHOLD,
+    cursor::TextTarget,
+    text::{TextTruncation, fit_document_string, write_ck9_possibly_truncated},
+};
+
+/// JSON representation of a truncated field inside a JSON row (`CK15`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextTruncationJson {
+    pub field: String,
+    pub handle: String,
+    pub total_bytes: usize,
+    pub preview_bytes: usize,
+    pub omitted_bytes: usize,
+}
+
+impl TextTruncationJson {
+    pub(crate) fn from_trunc(field: impl Into<String>, trunc: &TextTruncation) -> Self {
+        Self {
+            field: field.into(),
+            handle: trunc.handle.clone(),
+            total_bytes: trunc.total_bytes,
+            preview_bytes: trunc.preview_bytes,
+            omitted_bytes: trunc.omitted_bytes,
+        }
+    }
+}
+
+/// JSON pin entry inside an `outline` or `focus` part row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinNetJson {
+    pub pin: String,
+    pub index: u32,
+    pub net: String,
+    pub net_key: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_handles: Vec<TextTruncationJson>,
+}
+
+/// JSON part row for `outline`, `focus`, and `path` (`CK15`, section 9.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartRowJson {
+    pub kind: Cow<'static, str>,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
+    pub designator: String,
+    pub symbol: String,
+    pub value: String,
+    pub pins: Vec<PinNetJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_handles: Vec<TextTruncationJson>,
+}
+
+/// Cached per-part outline line arena and section 9.1 sorted part order (`CD7`, `CB6`, `CINV2`,
+/// section 11.2).
+///
+/// Tracks `(lineage, revision)` so stale cache entries are never reused across revisions or
+/// document lineages.
+#[derive(Debug, Clone)]
+pub struct OutlineCache {
+    lineage: DocLineage,
+    revision: u64,
+    arena: Vec<u8>,
+    /// Byte `(start, end)` in `arena` per `PartRow`; `None` when removed or dirty.
+    part_ranges: Vec<Option<(u32, u32)>>,
+    /// Per `PartRow` flag indicating whether the part has a >1,024-byte field or special CK15
+    /// handling that requires budgeted preview formatting instead of direct arena copy.
+    part_has_long_field: Vec<bool>,
+    /// All live `PartRow`s in section 9.1 outline order.
+    ordered_parts: Vec<PartRow>,
+    /// Last seen display name `StrId` per `NetRow` so display-name renames mark attached parts
+    /// dirty (`CD5`, `CTC-key-04`).
+    net_display_names: Vec<StrId>,
+    dead_bytes: usize,
+}
+
+impl OutlineCache {
+    /// Builds a fresh [`OutlineCache`] for `(circuit, doc, symbols)`.
+    pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self {
+        let mut cache = Self {
+            lineage: circuit.lineage(),
+            revision: circuit.revision(),
+            arena: Vec::with_capacity(circuit.part_count() * 48),
+            part_ranges: Vec::new(),
+            part_has_long_field: Vec::new(),
+            ordered_parts: Vec::with_capacity(circuit.part_count()),
+            net_display_names: Vec::new(),
+            dead_bytes: 0,
+        };
+        cache.rebuild_inner(circuit, doc, symbols);
+        cache
+    }
+
+    /// Returns the document lineage this cache matches.
+    #[inline]
+    pub const fn lineage(&self) -> DocLineage {
+        self.lineage
+    }
+
+    /// Returns the document revision this cache matches.
+    #[inline]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Live parts in section 9.1 outline order.
+    #[inline]
+    pub fn ordered_parts(&self) -> &[PartRow] {
+        &self.ordered_parts
+    }
+
+    /// Returns the cached `P ...` line bytes for `part_row` if clean and present.
+    #[inline]
+    pub fn cached_line(&self, part_row: PartRow) -> Option<&str> {
+        let (start, end) = (*self.part_ranges.get(part_row.index())?)?;
+        let slice = &self.arena[start as usize..end as usize];
+        std::str::from_utf8(slice).ok()
+    }
+
+    /// Returns `true` iff `part_row` contains any string > 1,024 bytes requiring `CK15` preview.
+    #[inline]
+    pub fn part_has_long_field(&self, part_row: PartRow) -> bool {
+        self.part_has_long_field
+            .get(part_row.index())
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Ensures the cache matches `(circuit.lineage(), circuit.revision())`, rebuilding on mismatch
+    /// so stale cache entries are never served (`CINV5`, `CD18`).
+    pub fn sync(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) {
+        if self.lineage != circuit.lineage() || self.revision != circuit.revision() {
+            self.rebuild_inner(circuit, doc, symbols);
+        }
+    }
+
+    /// Incrementally updates the cache for `change` after `Circuit::update`, rebuilding on
+    /// lineage mismatch or skipped revisions (`CD5`, `CD7`, `CINV2`).
+    pub fn update(
+        &mut self,
+        circuit: &Circuit,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        change: &Change,
+    ) {
+        if self.lineage != circuit.lineage() || change.lineage != circuit.lineage() {
+            self.rebuild_inner(circuit, doc, symbols);
+            return;
+        }
+        if change.dirty.is_none()
+            && change.revision == circuit.revision()
+            && self.revision == circuit.revision()
+        {
+            return;
+        }
+        if change.revision != circuit.revision()
+            || Some(circuit.revision()) != self.revision.checked_add(1)
+        {
+            self.rebuild_inner(circuit, doc, symbols);
+            return;
+        }
+
+        let max_part_slots = circuit.part_ids.len();
+        if self.part_ranges.len() < max_part_slots {
+            self.part_ranges.resize(max_part_slots, None);
+            self.part_has_long_field.resize(max_part_slots, false);
+        }
+
+        let mut dirty_parts: Vec<PartRow> = Vec::new();
+        let mut need_reorder = false;
+
+        // 1. Removed parts.
+        for &item in &change.removed {
+            if let ItemId::Part(_) = item {
+                need_reorder = true;
+            }
+        }
+        // Clear any slots no longer live in `ordered_parts`.
+        self.ordered_parts.retain(|&row| {
+            let pid = circuit.part_id(row);
+            let live = circuit.part_row(pid) == Some(row);
+            if !live && let Some((s, e)) = self.part_ranges[row.index()].take() {
+                self.dead_bytes += (e - s) as usize;
+                self.part_has_long_field[row.index()] = false;
+            }
+            live
+        });
+
+        // 2. Added parts.
+        for &item in &change.added {
+            if let ItemId::Part(pid) = item
+                && let Some(row) = circuit.part_row(pid)
+            {
+                self.mark_part_dirty(row, &mut dirty_parts);
+                self.ordered_parts.push(row);
+                need_reorder = true;
+            }
+        }
+
+        // 3. Edited / modified parts (`CD5`).
+        for &pid in change.edited_parts.iter().chain(change.modified.iter()) {
+            if let Some(row) = circuit.part_row(pid) {
+                self.mark_part_dirty(row, &mut dirty_parts);
+                need_reorder = true;
+            }
+        }
+
+        // 4. Pins whose net changed or whose net's display name changed (`CD5`, `CTC-key-04`).
+        for &moved in &change.net_delta.moved {
+            if let omnia_doc::NetMember::Pin { part, .. } = moved.member
+                && let Some(row) = circuit.part_row(part)
+            {
+                self.mark_part_dirty(row, &mut dirty_parts);
+            }
+        }
+
+        let net_cap = circuit.net_ids.len();
+        if self.net_display_names.len() < net_cap {
+            self.net_display_names.resize(net_cap, StrId::PLACEHOLDER);
+        }
+        let rev = circuit.revision();
+        for net_row in circuit.net_rows() {
+            let nr = net_row.index();
+            let cur_name_id = circuit.net_display_name_id(net_row);
+            if circuit.net_changed_at(net_row) == rev || self.net_display_names[nr] != cur_name_id {
+                let name_changed = self.net_display_names[nr] != cur_name_id;
+                self.net_display_names[nr] = cur_name_id;
+                if name_changed {
+                    for &pin_row in circuit.net_pin_rows(net_row) {
+                        let part_row = circuit.pin_part_row(pin_row);
+                        self.mark_part_dirty(part_row, &mut dirty_parts);
+                    }
+                } else {
+                    // Display name unchanged (e.g. a pin joined/left a labelled net); still ensure
+                    // any newly attached pins' parts were marked above, and check any net whose key
+                    // stayed the same while display name changed.
+                }
+            }
+        }
+        // Also clear cached net display names on retired nets so slot reuse always detects change.
+        for &net_id in &change.net_delta.retired {
+            let _ = net_id; // Handled via `net_changed_at == rev` on newly created/reused slots.
+        }
+        for net_row in circuit.net_rows() {
+            if circuit.net_changed_at(net_row) == rev {
+                self.net_display_names[net_row.index()] = circuit.net_display_name_id(net_row);
+            }
+        }
+
+        // Reformat dirty parts.
+        let mut line_buf = String::with_capacity(128);
+        for row in dirty_parts {
+            let pr = row.index();
+            if let Some((s, e)) = self.part_ranges[pr].take() {
+                self.dead_bytes += (e - s) as usize;
+            }
+            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut line_buf);
+            let start = u32::try_from(self.arena.len()).expect("outline arena overflow");
+            self.arena.extend_from_slice(line_buf.as_bytes());
+            let end = u32::try_from(self.arena.len()).expect("outline arena overflow");
+            self.part_ranges[pr] = Some((start, end));
+            self.part_has_long_field[pr] = has_long;
+        }
+
+        if need_reorder {
+            self.ordered_parts
+                .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+        }
+
+        // Compact arena when dead space exceeds half the buffer (`CD7` idle compaction).
+        if self.dead_bytes > 4096 && self.dead_bytes * 2 > self.arena.len() {
+            self.compact_arena();
+        }
+
+        self.revision = circuit.revision();
+    }
+
+    fn mark_part_dirty(&mut self, row: PartRow, dirty: &mut Vec<PartRow>) {
+        let pr = row.index();
+        if self.part_ranges[pr].is_some() {
+            if let Some((s, e)) = self.part_ranges[pr].take() {
+                self.dead_bytes += (e - s) as usize;
+            }
+            dirty.push(row);
+        } else if !dirty.contains(&row) {
+            dirty.push(row);
+        }
+    }
+
+    fn compact_arena(&mut self) {
+        let mut new_arena = Vec::with_capacity(self.arena.len().saturating_sub(self.dead_bytes));
+        for &row in &self.ordered_parts {
+            let pr = row.index();
+            if let Some((s, e)) = self.part_ranges[pr] {
+                let start = u32::try_from(new_arena.len()).expect("outline arena overflow");
+                new_arena.extend_from_slice(&self.arena[s as usize..e as usize]);
+                let end = u32::try_from(new_arena.len()).expect("outline arena overflow");
+                self.part_ranges[pr] = Some((start, end));
+            }
+        }
+        self.arena = new_arena;
+        self.dead_bytes = 0;
+    }
+
+    fn rebuild_inner(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) {
+        self.lineage = circuit.lineage();
+        self.revision = circuit.revision();
+        self.arena.clear();
+        self.dead_bytes = 0;
+        self.ordered_parts.clear();
+        self.ordered_parts.extend(circuit.part_rows());
+        self.ordered_parts
+            .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+
+        let part_slots = circuit.part_ids.len();
+        self.part_ranges.clear();
+        self.part_ranges.resize(part_slots, None);
+        self.part_has_long_field.clear();
+        self.part_has_long_field.resize(part_slots, false);
+
+        let net_slots = circuit.net_ids.len();
+        self.net_display_names.clear();
+        self.net_display_names.resize(net_slots, StrId::PLACEHOLDER);
+        for net_row in circuit.net_rows() {
+            self.net_display_names[net_row.index()] = circuit.net_display_name_id(net_row);
+        }
+
+        let mut line_buf = String::with_capacity(128);
+        for &row in &self.ordered_parts {
+            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut line_buf);
+            let start = u32::try_from(self.arena.len()).expect("outline arena overflow");
+            self.arena.extend_from_slice(line_buf.as_bytes());
+            let end = u32::try_from(self.arena.len()).expect("outline arena overflow");
+            self.part_ranges[row.index()] = Some((start, end));
+            self.part_has_long_field[row.index()] = has_long;
+        }
+    }
+}
+
+/// Section 9.1 `outline` part order:
+/// designator natural order (`R2` before `R10`), then value, symbol name, position `(x, y)`,
+/// then `PartId` (`CTC-order-01`, `CINV3`).
+pub(crate) fn cmp_part_outline_order(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    a: PartRow,
+    b: PartRow,
+) -> Ordering {
+    let des_a = circuit.part_designator(a);
+    let des_b = circuit.part_designator(b);
+    cmp_natural(des_a, des_b)
+        .then_with(|| {
+            circuit
+                .part_value(a)
+                .as_bytes()
+                .cmp(circuit.part_value(b).as_bytes())
+        })
+        .then_with(|| {
+            let sym_a = part_symbol_name(circuit, symbols, a);
+            let sym_b = part_symbol_name(circuit, symbols, b);
+            sym_a.as_bytes().cmp(sym_b.as_bytes()).then_with(|| {
+                circuit
+                    .part_symbol(a)
+                    .raw()
+                    .cmp(&circuit.part_symbol(b).raw())
+            })
+        })
+        .then_with(|| {
+            let pos_a = part_position(circuit, doc, a);
+            let pos_b = part_position(circuit, doc, b);
+            (pos_a.x, pos_a.y).cmp(&(pos_b.x, pos_b.y))
+        })
+        .then_with(|| circuit.part_id(a).0.cmp(&circuit.part_id(b).0))
+}
+
+#[inline]
+pub(crate) fn part_position(circuit: &Circuit, doc: &Doc, row: PartRow) -> Pt {
+    let part_id = circuit.part_id(row);
+    doc.part(part_id)
+        .map_or_else(|| circuit.part_bodies[row.index()].min, |p| p.at)
+}
+
+#[inline]
+pub(crate) fn part_symbol_name<'a>(
+    circuit: &Circuit,
+    symbols: &'a SymbolLibrary,
+    row: PartRow,
+) -> &'a str {
+    let sym = circuit.part_symbol(row);
+    symbols.try_get(sym).map_or("unknown", |def| def.name)
+}
+
+/// Computes ordered `PartRow`s for `outline` without mutating an [`OutlineCache`].
+pub(crate) fn ordered_part_rows(
+    circuit: &Circuit,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+) -> Vec<PartRow> {
+    let mut rows: Vec<PartRow> = circuit.part_rows().collect();
+    rows.sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+    rows
+}
+
+/// Formats one unbudgeted `P ...` line into `out` and returns `true` if any field exceeds 1,024
+/// bytes (`CK15`).
+pub(crate) fn format_part_outline_line(
+    circuit: &Circuit,
+    _doc: &Doc,
+    symbols: &SymbolLibrary,
+    row: PartRow,
+    out: &mut String,
+) -> bool {
+    out.clear();
+    let des = circuit.part_designator(row);
+    let sym = part_symbol_name(circuit, symbols, row);
+    let val = circuit.part_value(row);
+    let mut has_long =
+        des.len() > STRING_TRUNCATE_THRESHOLD || val.len() > STRING_TRUNCATE_THRESHOLD;
+
+    out.push_str("P ");
+    crate::keys::push_ck9_field(out, des);
+    out.push(' ');
+    crate::keys::push_ck9_field(out, sym);
+    out.push(' ');
+    crate::keys::push_ck9_field(out, val);
+
+    let pins: Vec<PinRow> = circuit.part_pin_rows(row).collect();
+    if !pins.is_empty() {
+        out.push_str(" |");
+        for pin_row in pins {
+            out.push(' ');
+            has_long |= push_pin_net_pair(circuit, pin_row, out);
+        }
+    }
+    has_long
+}
+
+/// Appends `<pin>:<net>` in CK9 `lines/1` form (`CK9`, `CK13`, section 9.2). Returns `true` if
+/// the net name or pin number exceeds 1,024 bytes.
+pub(crate) fn push_pin_net_pair(circuit: &Circuit, pin_row: PinRow, out: &mut String) -> bool {
+    let mut long = false;
+    match circuit.pin_number(pin_row) {
+        Some(num) => {
+            long |= num.len() > STRING_TRUNCATE_THRESHOLD;
+            crate::keys::push_ck9_field(out, num);
+        }
+        None => {
+            let _ = write!(out, "#{}", circuit.pin_index(pin_row));
+        }
+    }
+    out.push(':');
+    let net_row = circuit.pin_net_row(pin_row);
+    let net_name = circuit.net_display_name(net_row);
+    long |= net_name.len() > STRING_TRUNCATE_THRESHOLD;
+    push_net_display_name(circuit, net_row, out);
+    long
+}
+
+/// Appends a net's display name in CK9 `lines/1` form: label nets are CK9-quoted if needed, while
+/// generated `N(...)` names stay bare (`CK2`, `CK9`).
+#[inline]
+pub(crate) fn push_net_display_name(circuit: &Circuit, net_row: NetRow, out: &mut String) {
+    let name = circuit.net_display_name(net_row);
+    match circuit.net_key(net_row) {
+        CircuitKey::Label(_) => crate::keys::push_ck9_field(out, name),
+        CircuitKey::Pin { .. } | CircuitKey::Wire(_) => out.push_str(name),
+    }
+}
+
+/// Formats a net's display name for `lines/1`, applying `CK15` truncation if the net's label text
+/// or anchor designator exceeds `max_channel_bytes` or 1,024 bytes (`CTC-view-05`).
+pub(crate) fn format_net_name_budgeted(
+    circuit: &Circuit,
+    net_row: NetRow,
+    max_channel_bytes: usize,
+    out: &mut String,
+) -> Option<(String, TextTruncation)> {
+    let name = circuit.net_display_name(net_row);
+    match circuit.net_key(net_row) {
+        CircuitKey::Label(_) => {
+            if let Some(lid) = circuit.net_labels(net_row).first().copied() {
+                let (text, trunc) =
+                    fit_document_string(name, TextTarget::LabelText(lid), max_channel_bytes);
+                write_ck9_possibly_truncated(out, &text, trunc.as_ref());
+                trunc.map(|t| (text, t))
+            } else {
+                crate::keys::push_ck9_field(out, name);
+                None
+            }
+        }
+        CircuitKey::Pin { part, pin } => {
+            if name.len() <= STRING_TRUNCATE_THRESHOLD
+                && super::text::ck9_field_json_escaped_len(name) <= max_channel_bytes
+                && super::handle::json_encoded_string_len(name) <= max_channel_bytes
+            {
+                out.push_str(name);
+                None
+            } else if let Some(part_row) = circuit.part_row(*part) {
+                let des = circuit.part_designator(part_row);
+                let inner_budget = max_channel_bytes.saturating_sub(16);
+                let (des_text, trunc) =
+                    fit_document_string(des, TextTarget::PartDesignator(*part), inner_budget);
+                out.push_str("N(");
+                write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
+                if let Some(pin_row) = circuit.pin_row(*part, *pin)
+                    && let Some(num) = circuit.pin_number(pin_row)
+                {
+                    out.push('.');
+                    crate::keys::push_ck9_field(out, num);
+                } else {
+                    let _ = write!(out, "#{pin}");
+                }
+                out.push(')');
+                trunc.map(|t| (des_text, t))
+            } else {
+                out.push_str(name);
+                None
+            }
+        }
+        CircuitKey::Wire(_) => {
+            out.push_str(name);
+            None
+        }
+    }
+}
+
+/// Formats a bounded net key for `lines/1` and JSON (`CK15`: uses `net:label:<id>` when a
+/// label key is too large to fit inside `max_channel_bytes`).
+pub(crate) fn format_net_key_bounded(
+    circuit: &Circuit,
+    net_row: NetRow,
+    max_channel_bytes: usize,
+) -> (String, Option<TextTruncation>) {
+    let key = circuit.net_key(net_row);
+    let full = key.to_string();
+    if full.len() <= STRING_TRUNCATE_THRESHOLD
+        && super::text::ck9_field_json_escaped_len(&full) <= max_channel_bytes
+        && super::handle::json_encoded_string_len(&full) <= max_channel_bytes
+    {
+        return (full, None);
+    }
+    if let CircuitKey::Label(text) = key
+        && let Some(&label_id) = circuit.net_labels(net_row).first()
+    {
+        let target = TextTarget::LabelText(label_id);
+        let handle = target.format_handle();
+        let trunc = TextTruncation {
+            handle,
+            total_bytes: text.len(),
+            preview_bytes: 0,
+            omitted_bytes: text.len(),
+        };
+        return (format!("net:label:{}", label_id.0), Some(trunc));
+    }
+    (full, None)
+}
