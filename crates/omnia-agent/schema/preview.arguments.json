@@ -156,6 +156,9 @@
             },
             "op": {
               "const": "delete"
+            },
+            "with_wires": {
+              "type": "boolean"
             }
           },
           "required": [
