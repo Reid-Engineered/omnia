@@ -1,4 +1,4 @@
-﻿//! The workspace screen (UD4, UD12, UK2 to UK6, UK11): title and menu bar, toolbar, the sheet
+//! The workspace screen (UD4, UD12, UK2 to UK6, UK11): title and menu bar, toolbar, the sheet
 //! with the instruments strip, the Toolbox and bottom docks, the tab row and the status bar.
 //!
 //! Every region is its own entity embedded with `.cached(..)` (UD4, D7): a hover, a menu, a
@@ -296,9 +296,7 @@ impl Workspace {
         sheet.canvas = Some(new_canvas.clone());
         // U1.8: the status views follow the incoming canvas instead of being rebuilt
         // (StatusBar resets message/hint; Readouts replaces its status subscription).
-        sheet
-            .status_bar
-            .update(cx, |bar, cx| bar.follow(cx));
+        sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
         sheet
             .readouts
             .update(cx, |readouts, cx| readouts.follow(&new_canvas, cx));
