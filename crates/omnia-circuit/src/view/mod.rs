@@ -420,7 +420,7 @@ impl<'a> ViewContext<'a> {
             doc,
             symbols,
             journal: None,
-            findings: &[],
+            findings: circuit.tier0_findings(),
             outline_cache: None,
         }
     }

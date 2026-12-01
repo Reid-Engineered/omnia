@@ -286,6 +286,7 @@ impl OutlineCache {
         if need_reorder {
             self.ordered_parts
                 .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+            self.ordered_parts.dedup();
         }
 
         // Compact arena when dead space exceeds half the buffer (`CD7` idle compaction).

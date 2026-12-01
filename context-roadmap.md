@@ -226,7 +226,7 @@ journal and the views, so that sim S1.2 can start.
   CTC-order-01, CTC-view-01 to 04, CTC-hub-01, CTC-handle-01 and CTC-inj-01 pass, in both
   formats.
 
-### C1.6 Tier 0 findings · todo
+### C1.6 Tier 0 findings · done
 - Lane: circuit · Depends: C1.3, C1.5 · Read: CD11, CK5, section 9.4, CINV8
 - Owns: `crates/omnia-circuit/src/findings.rs`; the `findings` view
 - Do: the tier 0 rows of section 9.4, maintained in `update`.
@@ -733,3 +733,34 @@ overflow pagination + `4` doctests), `cargo fmt --all --check`, `cargo deny chec
 `python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check` on macOS (arm64)
 (the platform shader compiler is unavailable locally, so `omnia-canvas`, `omnia-app`,
 `omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets); rule-1 scan clean.
+
+2026-12-01 C1.6 done — implemented all 11 Tier 0 findings of §9.4 (`pin.unconnected`,
+`net.single_pin`, `label.dangling`, `net.no_pins`, `names.multiple`, `names.case`,
+`designator.duplicate`, `designator.blank`, `value.unparsed`, `ground.name_only`, and
+`ground.missing`) in `crates/omnia-circuit/src/findings.rs` and wired `Circuit::tier0_findings`,
+`Circuit::finding_tier_counts`, `Circuit::findings(Tier)`, `Tier`, and `Findings` across
+`crates/omnia-circuit/src/lib.rs`, `crates/omnia-circuit/src/graph.rs`,
+`crates/omnia-circuit/src/update.rs`, `crates/omnia-circuit/src/view/mod.rs`,
+`crates/omnia-circuit/src/view/findings.rs`, and `crates/omnia-circuit/src/render.rs`, with
+sync of §12 in `context-plan.md` and tests in `crates/omnia-circuit/tests/findings.rs` and
+`crates/omnia-circuit/tests/views.rs`. Preserved `CINV2` and `CINV3` determinism in both
+`lines/1` and JSON by sorting active findings by `(severity, rule_id, canonical CD18/outline
+handles)` and updating `collect_filtered_findings` (`view/findings.rs`), `ViewContext::new`
+(`view/mod.rs`), and `render_since_standalone_inner` / `render_findings_view` (`render.rs`) to
+default to live `circuit.tier0_findings()`. Fixed an existing `OutlineCache::update` `CINV2`
+duplicate-`PartRow` bug on same-batch delete+add slot reuse (`self.ordered_parts.dedup()` in
+`crates/omnia-circuit/src/view/outline.rs`) surfaced by the C1.6 slot-reuse view tests.
+Implemented `CD11`, `CK4`, `CK5`, `CK6`, `XD2`, `XD4`, `XD6`, `CINV2`, `CINV3`, and `CINV8`;
+verified `cargo test -p omnia-circuit` (`37` unit including `assert_circuit_eq_rebuild` on
+`tier0_findings`/`finding_tier_counts` + `8` bindings + `9` findings including `CINV8` oracle
+proptest, `CTC-key-04`, `CTC-key-05`, `CTC-name-01`, `CTC-find-01`, `CTC-find-03`,
+`CTC-find-04`, `CTC-gnd-01`, §9.4 ASCII case-folding/blank-designator/ground/unparsed edges,
+slot-reuse deletions, and `CINV2`/`CINV3` views + `10` graph + `3` invariants + `25` views
+updated to verify live `tier0_findings` pagination and `CINV2`/`CINV3` in both formats + `4`
+doctests), `cargo fmt --all --check`, `cargo deny check`, `cargo clippy` across all 11
+non-GPUI crates (`omnia-circuit`, `omnia-doc`, `omnia-symbols`, `omnia-parts`, `omnia-agent`,
+`omnia-cli`, `omnia-sim`, `omnia-sim-risc`, `omnia-theme`, `omnia-plugin`, `xtask`)
+`--all-targets -- -D warnings`, `python3 -m unittest discover -s .github/wiki` (`35` tests),
+and `git diff --check` on macOS (arm64) (the platform shader compiler is unavailable locally, so
+`omnia-canvas`, `omnia-app`, `omnia-bench`, and workspace GPUI crates are left to CI; certifies
+no budgets); rule-1 scan and zero `#[allow]`/`#[expect]` scan clean.

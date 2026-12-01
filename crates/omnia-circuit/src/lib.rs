@@ -5,6 +5,7 @@
 //! (CK3) and ground evidence (CK4). Never mutates a document (CD1, CINV1).
 
 pub mod bindings;
+pub mod findings;
 pub mod graph;
 pub mod intern;
 pub mod journal;
@@ -14,6 +15,7 @@ pub mod update;
 pub mod view;
 
 pub use bindings::{Bindings, BoundNet, Stale};
+pub use findings::{Findings, Tier};
 pub use graph::{
     Circuit, EvidenceTier, GroundEvidence, HUB_PIN_THRESHOLD, NetFlags, NetKind, NetRef, NetRow,
     PartRow, PinRole, PinRow, SymbolClass,
