@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     EditOpName, ErrorCode, MAX_OPERATIONS, MAX_PAGE_SIZE, OpName, SCHEMA,
     catalog::spec,
-    schema::{ORIENT_NAMES, TEXT_FIELD_NAMES, validate::decimal_up_to},
+    schema::{ORIENT_NAMES, TEXT_FIELD_NAMES, THEME_NAMES, validate::decimal_up_to},
 };
 
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -498,6 +498,24 @@ fn hit_args(g: &mut Gen) -> Value {
     )
 }
 
+fn theme_name(_: &mut Gen) -> Value {
+    described(
+        enum_of(THEME_NAMES),
+        "Theme name for SVG rendering (A2.4, INV6).",
+    )
+}
+
+fn render_svg_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("area", g.r("Bounds", bounds)),
+            ("theme", g.r("ThemeName", theme_name)),
+        ],
+        &["doc_id", "theme"],
+    )
+}
+
 fn job_args(g: &mut Gen) -> Value {
     obj(vec![("job_id", g.r("JobId", job_id))], &["job_id"])
 }
@@ -519,6 +537,7 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::Route => ("RouteArgs", route_args),
         OpName::Snap => ("SnapArgs", snap_args),
         OpName::Hit => ("HitArgs", hit_args),
+        OpName::RenderSvg => ("RenderSvgArgs", render_svg_args),
         OpName::JobStatus | OpName::JobCancel => ("JobArgs", job_args),
     }
 }
@@ -1137,6 +1156,16 @@ fn hit_result(g: &mut Gen) -> Value {
     obj(vec![("hit", g.r("HitTarget", hit_target))], &[])
 }
 
+fn render_svg_result(_: &mut Gen) -> Value {
+    obj(
+        vec![(
+            "svg",
+            described(string(), "Rendered SVG markup (A2.4, INV6)."),
+        )],
+        &["svg"],
+    )
+}
+
 /// The result definition of `op`. Exhaustive, with no wildcard arm.
 const fn result_def(op: OpName) -> (&'static str, Build) {
     match op {
@@ -1155,6 +1184,7 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::Route => ("RouteResult", route_result),
         OpName::Snap => ("SnapResult", snap_result),
         OpName::Hit => ("HitResult", hit_result),
+        OpName::RenderSvg => ("RenderSvgResult", render_svg_result),
         OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
     }
 }
@@ -1243,6 +1273,7 @@ const fn success_def(op: OpName) -> Option<(&'static str, Build)> {
         | OpName::Route
         | OpName::Snap
         | OpName::Hit
+        | OpName::RenderSvg
         | OpName::JobStatus
         | OpName::JobCancel => None,
     }

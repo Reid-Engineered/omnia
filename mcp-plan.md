@@ -498,6 +498,14 @@ Planner query results as built at A2.1 (`src/plan_tools.rs`, 2026-11-30):
 - `hit {doc_id, at, tolerance}` calls `omnia_doc::hit_test` (`at` inside K1, `tolerance >= 0`).
   It returns `{"hit": {"item", "at"}}`, or `{}` when nothing lies within `tolerance`.
 
+SVG render result as built at A2.4 (`src/render.rs`, 2026-11-30):
+
+- `render_svg {doc_id, area?, theme}` renders the document (or optional K1-validated `area`) to a
+  deterministic SVG string `{"svg": "..."}` using `SymbolArt::write_svg`, wires, junctions
+  (`Doc::junctions`), and XML-escaped labels with colours exclusively from `omnia-theme` tokens
+  (`graphite` / `gray`, `INV6`, `K5`–`K8`). When `area` is omitted, the viewBox fits all content
+  plus a deterministic margin (or a default empty-sheet viewBox).
+
 ### 9.4 Errors
 
 ```json
@@ -1010,7 +1018,8 @@ impl Request {
 pub enum Operation { Capabilities, New, Open(OpenArgs), Close(CloseArgs), Inspect(InspectArgs),
                      Query(QueryArgs), Nets(NetsArgs), Validate(EditArgs), Preview(EditArgs),
                      Apply(ApplyArgs), Undo(RevArgs), Redo(RevArgs), Save(SaveArgs),
-                     RequestStatus(KeyArgs), JobStatus(JobArgs), JobCancel(JobArgs) }
+                     RequestStatus(KeyArgs), Route(RouteArgs), Snap(SnapArgs), Hit(HitArgs),
+                     RenderSvg(RenderSvgArgs), JobStatus(JobArgs), JobCancel(JobArgs) }
 pub struct Response { /* private: schema, doc_id, revision, outcome, warnings */ }
 impl Response {
     pub fn new(doc_id: Option<DocId>, revision: Option<u64>,

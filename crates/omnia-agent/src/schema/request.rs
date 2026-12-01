@@ -292,6 +292,37 @@ pub struct HitArgs {
     pub tolerance: i32,
 }
 
+/// Wire names of the themes accepted by `render_svg` (`A2.4`, `INV6`).
+pub const THEME_NAMES: [&str; 2] = ["graphite", "gray"];
+
+/// Colour theme for `render_svg` (`A2.4`, `INV6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeName {
+    Graphite,
+    Gray,
+}
+
+impl ThemeName {
+    /// Canonical wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Graphite => THEME_NAMES[0],
+            Self::Gray => THEME_NAMES[1],
+        }
+    }
+}
+
+/// `render_svg {doc_id, area?, theme}` (A2.4, INV6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderSvgArgs {
+    pub doc_id: DocId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Bounds>,
+    pub theme: ThemeName,
+}
+
 /// `job_status` and `job_cancel {job_id}` (section 11.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -319,6 +350,7 @@ pub enum Operation {
     Route(RouteArgs),
     Snap(SnapArgs),
     Hit(HitArgs),
+    RenderSvg(RenderSvgArgs),
     JobStatus(JobArgs),
     JobCancel(JobArgs),
 }
@@ -344,6 +376,7 @@ impl Operation {
             Self::Route(_) => OpName::Route,
             Self::Snap(_) => OpName::Snap,
             Self::Hit(_) => OpName::Hit,
+            Self::RenderSvg(_) => OpName::RenderSvg,
             Self::JobStatus(_) => OpName::JobStatus,
             Self::JobCancel(_) => OpName::JobCancel,
         }
@@ -372,6 +405,7 @@ impl Operation {
             OpName::Route => Self::Route(typed(params, base)?),
             OpName::Snap => Self::Snap(typed(params, base)?),
             OpName::Hit => Self::Hit(typed(params, base)?),
+            OpName::RenderSvg => Self::RenderSvg(typed(params, base)?),
             OpName::JobStatus => Self::JobStatus(typed(params, base)?),
             OpName::JobCancel => Self::JobCancel(typed(params, base)?),
         })
@@ -691,6 +725,7 @@ impl Serialize for Params<'_> {
             Operation::Route(a) => a.serialize(s),
             Operation::Snap(a) => a.serialize(s),
             Operation::Hit(a) => a.serialize(s),
+            Operation::RenderSvg(a) => a.serialize(s),
             Operation::JobStatus(a) | Operation::JobCancel(a) => a.serialize(s),
         }
     }

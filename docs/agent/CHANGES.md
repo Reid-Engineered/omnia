@@ -6,6 +6,12 @@ a new schema version string.
 
 ## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
 
+- **2026-11-30 (`A2.4`):** Added read-only SVG rendering operation `render_svg`
+  (`omnia_render_svg {doc_id, area?, theme}`) in `crates/omnia-agent/src/render.rs` using
+  `SymbolArt::write_svg`, wires, junctions, XML-escaped/XML-1.0-sanitized labels, and `omnia-theme`
+  colour tokens only (`INV6`, `K5`–`K8`). Added 3 committed JSON Schema 2020-12 files under
+  `crates/omnia-agent/schema/` (56 total), golden SVG fixtures in both themes, an automated
+  colour-literal scan test, and updated the contract and exact MCP transcripts.
 - **2026-11-30 (`A2.2`):** Added optional `invert_follow: bool` (default `false`) to `move` and
   `reorient` edit operations, building `FollowPolicy` from the session's `WiringPrefs` (`WK10`,
   `WK3`) in `crates/omnia-agent/src/ops.rs`, and verified `TC-move-01`–`TC-move-05` parity and
