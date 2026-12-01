@@ -174,7 +174,7 @@ fn check_bindings_fresh(doc: &Doc, bindings: &Bindings<'_>) -> Result<(), StaleB
 ///
 /// Covers `ERC001`–`ERC004`, `ERC006`, `ERC008`, `ERC009`, and `ERC010` (never emitting retired
 /// `ERC007`). Headless probe validation (`ERC005`, `STC-erc-03`) lives in [`validate_probes`];
-/// on-sheet instrument-port `ERC005` (`STC-erc-02`) joins this function in S3.2.
+/// this function reports on-sheet instrument-port `ERC005` (`STC-erc-02`).
 pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>, StaleBindings> {
     check_bindings_fresh(doc, bindings)?;
 
@@ -470,6 +470,54 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     );
 
     // ---- ERC006: Floating pin or single-pin net (`no_connect` exempt) ----
+    // SD8: an isolated instrument port is a Run error even if it has a dangling wire.
+    for bnet in &bound_nets {
+        let [(part_id, pin)] = bnet.pins else {
+            continue;
+        };
+        if bnet.is_ground_reference() {
+            continue;
+        }
+        let Some(part) = doc.part(*part_id) else {
+            continue;
+        };
+        let Some(symbol) = symbols.try_get(part.symbol) else {
+            continue;
+        };
+        if symbol.class != SymbolClass::Instrument {
+            continue;
+        }
+        let port = doc
+            .part_def_id(*part_id)
+            .and_then(|id| doc.part_def(id))
+            .and_then(|definition| definition.pins.get(*pin as usize))
+            .map(|port| port.name.as_ref())
+            .or_else(|| symbol.pins.get(*pin as usize).map(|port| port.number))
+            .unwrap_or("?");
+        let position = doc
+            .pins(*part_id)
+            .and_then(|positions| positions.get(*pin as usize))
+            .copied()
+            .unwrap_or(part.at);
+        let name = part_display_name(part, Some(symbol.name));
+        push_diag(
+            &mut entries,
+            Some((position.y, position.x)),
+            (0, part_id.0),
+            ErcDiagnostic {
+                severity: ErcSeverity::Error,
+                code: ErcCode::Erc005,
+                parts: vec![*part_id],
+                pin: Some(*pin),
+                nets: vec![bnet.net],
+                probe: None,
+                requested_net: None,
+                message: format!("Unconnected port {port} on instrument {name}"),
+                hint: Some("Connect this port to a circuit node.".to_owned()),
+            },
+        );
+    }
+
     check_erc006_floating_pins(doc, &symbols, &bound_nets, total_ground_pins, &mut entries);
 
     // Final deterministic sort by (severity, code, geometry, content tie-breaks, item id).
@@ -2122,6 +2170,35 @@ mod tests {
         let circuit = Circuit::build(doc, &symbols);
         let bindings = circuit.bindings(doc).unwrap();
         run_erc(doc, &bindings).unwrap()
+    }
+
+    #[test]
+    fn stc_erc_02_unwired_scope_channel_blocks_run() {
+        let mut doc = Doc::new();
+        let catalog = Catalog::builtin();
+        let scope = place(
+            &mut doc,
+            &catalog,
+            "omnia:oscilloscope",
+            pt(0, 0),
+            "XSC1",
+            None,
+        );
+        let channel_a = doc.pins(scope).unwrap()[0];
+        add_label(&mut doc, channel_a, "0");
+        let diagnostics = erc_on(&doc);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == ErcSeverity::Error)
+            .collect();
+        let [error] = errors.as_slice() else {
+            panic!("expected one Run error: {errors:?}");
+        };
+        assert_eq!(error.code, ErcCode::Erc005);
+        assert_eq!(error.parts, [scope]);
+        assert_eq!(error.pin, Some(1));
+        assert_eq!(error.message, r#"Unconnected port B on instrument "XSC1""#);
+        assert!(blocks_run(&diagnostics));
     }
 
     /// Empty sheet raises nothing (`STC-erc-01`, `SD8`).

@@ -369,3 +369,37 @@ fn multiline_net_labels_zero_omnia_allocations_once_warm() {
         );
     }
 }
+
+#[test]
+fn b10_wien_instruments_full_warm_paint_allocates_nothing() {
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1366.0), px(718.0)));
+    let doc =
+        Doc::load(include_bytes!("../../../tests/golden/sim/wien-instruments.ron").as_slice())
+            .expect("load Wien instrument sheet");
+    let center = Pt {
+        x: -889_000,
+        y: -1_397_000,
+    };
+    let mut app = TestApp::new();
+    let document = SheetDocument::new(app.update(|cx| cx.new(|_| doc)));
+    let mut window = app.open_window_with_options(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        },
+        move |_, _| Host {
+            camera: Camera::new(center, 1.0, bounds),
+            document,
+        },
+    );
+    window.draw();
+    for frame in 0..20 {
+        window.update(|host, _, cx| {
+            host.camera.pan_by(point(0.25, -0.125));
+            cx.notify();
+        });
+        ALLOCS.with(|n| n.set(0));
+        window.draw();
+        assert_eq!(ALLOCS.with(Cell::get), 0, "instrument sheet frame {frame}");
+    }
+}

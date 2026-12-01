@@ -194,3 +194,33 @@ anchor = [75.0, 0.0]
 pins = [
   { number = "1", at = [75.0, 0.0] },
 ]
+
+[symbols.Instrument-Omnia-XSC]
+id = 19
+class = "instrument"
+svg = "crates/omnia-symbols/svg/Instrument-Omnia-XSC.svg"
+size_px = 150
+pins = [
+  { number = "A", at = [105.0, 55.0] },
+  { number = "B", at = [45.0, 55.0] },
+]
+
+[symbols.Instrument-Omnia-XMM]
+id = 20
+class = "instrument"
+svg = "crates/omnia-symbols/svg/Instrument-Omnia-XMM.svg"
+size_px = 150
+pins = [
+  { number = "+", at = [105.0, 55.0] },
+  { number = "-", at = [45.0, 55.0] },
+]
+
+[symbols.Instrument-Omnia-XBP]
+id = 21
+class = "instrument"
+svg = "crates/omnia-symbols/svg/Instrument-Omnia-XBP.svg"
+size_px = 150
+pins = [
+  { number = "IN", at = [105.0, 55.0] },
+  { number = "OUT", at = [45.0, 55.0] },
+]
