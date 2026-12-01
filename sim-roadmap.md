@@ -709,7 +709,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `sim-plan.md` and this roadmap record the clarifications.
 2026-11-30 S1.4 done — Added the immutable engine interface and typed diagnostics (SD13,
                        SINV3), per-channel rings with incoming-sample drops (SK6, SD11),
-                       and bounded results (SK7). SINV4 tests verified zero allocations,
+                       and bounded results (SK7), exported in `lib.rs`. SINV4 tests verified zero allocations,
                        concurrent FIFO order and exact drop counts. Analytic sine, square
                        and RC tests passed for all eight measurements.
 ```

@@ -20,7 +20,7 @@ fn bounds(samples: &[Sample]) -> Option<(f64, f64)> {
 }
 
 fn duration(samples: &[Sample]) -> Option<f64> {
-    if samples.windows(2).any(|pair| pair[0].t >= pair[1].t) {
+    if samples.windows(2).any(|pair| pair[0].t > pair[1].t) {
         return None;
     }
     let span = finite(samples.last()?.t - samples.first()?.t)?;
@@ -55,6 +55,10 @@ fn moment(samples: &[Sample], squared: bool) -> Option<f64> {
     }
     let mut total = 0.0;
     for pair in samples.windows(2) {
+        let dt = pair[1].t - pair[0].t;
+        if dt == 0.0 {
+            continue;
+        }
         let a = pair[0].y / scale;
         let b = pair[1].y / scale;
         let mean = if squared {
@@ -62,7 +66,7 @@ fn moment(samples: &[Sample], squared: bool) -> Option<f64> {
         } else {
             a.midpoint(b)
         };
-        total += (pair[1].t - pair[0].t) / span * mean;
+        total += dt / span * mean;
     }
     let normalized = if squared { total.sqrt() } else { total };
     finite(normalized.clamp(-1.0, 1.0) * scale)
@@ -178,16 +182,20 @@ fn gain_crossing(samples: &[AcSample], level: f64) -> Option<(AcSample, AcSample
 }
 
 /// First descending half-power point relative to the first sweep sample.
+/// This assumes a low-pass response whose sweep starts in the passband.
 pub fn bandwidth_3db(samples: &[AcSample]) -> Option<f64> {
     let level = samples.first()?.magnitude * std::f64::consts::FRAC_1_SQRT_2;
     let (a, b, weight) = gain_crossing(samples, level)?;
     finite((a.hz.ln() * (1.0 - weight) + b.hz.ln() * weight).exp())
 }
 
-/// Phase margin in degrees at the first descending unity-gain crossing.
+/// Phase margin in degrees in (-180, 180] at the first descending unity-gain crossing.
 pub fn phase_margin(samples: &[AcSample]) -> Option<f64> {
     let (a, b, weight) = gain_crossing(samples, 1.0)?;
-    finite(180.0 + a.phase_deg * (1.0 - weight) + b.phase_deg * weight)
+    let phase = finite(a.phase_deg * (1.0 - weight) + b.phase_deg * weight)?;
+    let margin = 180.0 - (-phase).rem_euclid(360.0);
+    // Rounding can yield exactly -180 at the open endpoint.
+    Some(if margin == -180.0 { 180.0 } else { margin })
 }
 
 #[cfg(test)]
@@ -278,6 +286,54 @@ mod tests {
             .collect();
         near(bandwidth_3db(&response), 1.0, 2e-8);
         near(phase_margin(&response), 135.0, 1e-10);
+        for offset in [-360.0, 360.0] {
+            let shifted: Vec<_> = response
+                .iter()
+                .map(|sample| AcSample {
+                    phase_deg: sample.phase_deg + offset,
+                    ..*sample
+                })
+                .collect();
+            near(phase_margin(&shifted), 135.0, 1e-10);
+        }
+        let inverting = [
+            AcSample {
+                hz: 1.0,
+                magnitude: 2.0,
+                phase_deg: 180.0,
+            },
+            AcSample {
+                hz: 2.0,
+                magnitude: 1.0,
+                phase_deg: 90.0,
+            },
+            AcSample {
+                hz: 4.0,
+                magnitude: 0.5,
+                phase_deg: 45.0,
+            },
+        ];
+        near(phase_margin(&inverting), -90.0, 1e-10);
+    }
+
+    #[test]
+    fn s1_4_duplicate_breakpoints() {
+        let samples = [
+            Sample { t: 0.0, y: 0.0 },
+            Sample { t: 1.0, y: 0.0 },
+            Sample { t: 1.0, y: 2.0 },
+            Sample { t: 2.0, y: 2.0 },
+            Sample { t: 2.0, y: 0.0 },
+            Sample { t: 3.0, y: 0.0 },
+            Sample { t: 3.0, y: 2.0 },
+            Sample { t: 4.0, y: 2.0 },
+        ];
+        near(vavg(&samples), 1.0, 1e-12);
+        near(vrms(&samples), 2.0_f64.sqrt(), 1e-12);
+        near(freq(&samples), 0.5, 1e-12);
+        near(duty(&samples), 0.5, 1e-12);
+        near(rise_time(&samples), 0.0, 1e-12);
+        assert_eq!(vavg(&samples[1..3]), None);
     }
 
     #[test]
