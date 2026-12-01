@@ -91,7 +91,7 @@ pub(crate) fn format_member_pin_token(
     let des = circuit.part_designator(part_row);
     let inner_budget = max_channel_bytes.saturating_sub(24);
     let (des_text, trunc) =
-        fit_document_string(des, Some(TextTarget::PartDesignator(part_id)), inner_budget);
+        fit_document_string(des, TextTarget::PartDesignator(part_id), inner_budget);
     write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
     match circuit.pin_number(pin_row) {
         Some(num) => {
@@ -118,7 +118,7 @@ pub(crate) fn build_member_json(
     let mut text_handles = Vec::new();
     let (des_text, trunc) = fit_document_string(
         des,
-        Some(TextTarget::PartDesignator(part_id)),
+        TextTarget::PartDesignator(part_id),
         max_channel_bytes.saturating_sub(64),
     );
     if let Some(t) = trunc {

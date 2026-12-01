@@ -500,14 +500,15 @@ pub(crate) fn format_net_name_budgeted(
     let name = circuit.net_display_name(net_row);
     match circuit.net_key(net_row) {
         CircuitKey::Label(_) => {
-            let target = circuit
-                .net_labels(net_row)
-                .first()
-                .copied()
-                .map(TextTarget::LabelText);
-            let (text, trunc) = fit_document_string(name, target, max_channel_bytes);
-            write_ck9_possibly_truncated(out, &text, trunc.as_ref());
-            trunc.map(|t| (text, t))
+            if let Some(lid) = circuit.net_labels(net_row).first().copied() {
+                let (text, trunc) =
+                    fit_document_string(name, TextTarget::LabelText(lid), max_channel_bytes);
+                write_ck9_possibly_truncated(out, &text, trunc.as_ref());
+                trunc.map(|t| (text, t))
+            } else {
+                crate::keys::push_ck9_field(out, name);
+                None
+            }
         }
         CircuitKey::Pin { part, pin } => {
             if name.len() <= STRING_TRUNCATE_THRESHOLD
@@ -520,7 +521,7 @@ pub(crate) fn format_net_name_budgeted(
                 let des = circuit.part_designator(part_row);
                 let inner_budget = max_channel_bytes.saturating_sub(16);
                 let (des_text, trunc) =
-                    fit_document_string(des, Some(TextTarget::PartDesignator(*part)), inner_budget);
+                    fit_document_string(des, TextTarget::PartDesignator(*part), inner_budget);
                 out.push_str("N(");
                 write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
                 if let Some(pin_row) = circuit.pin_row(*part, *pin)
