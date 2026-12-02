@@ -6,6 +6,7 @@ use omnia_bench::harness::{self, IdleConfig, RunConfig};
 use omnia_bench::scene::Sheet;
 use omnia_bench::spike::SpikeError;
 use omnia_bench::start::{self, StartConfig};
+use omnia_bench::ui::{self, SHELL_WINDOW, ShellIdleConfig, UiConfig, UiScript};
 use omnia_bench::{CountingAlloc, stats::round};
 use serde_json::Value;
 use std::process::ExitCode;
@@ -20,7 +21,10 @@ usage: bench <command> [options]
   run     [--sheet S] [--script pan|zoom|hover|drag-part|drag-segment|drag-wire] [--frames 600] [--warmup 60]
           [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--headless] [--json FILE]
   spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--runs 10] [--size 960x640] [--json FILE]
-  idle    [--sheet empty|t01|placeholder] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
+  idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
+          [--docs N] [--modified] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
+  ui      --script open|save|autosave|tabs [--sheet 1k|10k|embedded-10k|empty|...]
+          [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
   compare BASE.json NEW.json [--max-regression 10] [--metrics PREFIX[,PREFIX..]]
           [--json FILE]
@@ -126,6 +130,7 @@ fn main() -> ExitCode {
         "spike" => cmd_spike(args),
         "start" => cmd_start(args),
         "idle" => cmd_idle(args),
+        "ui" => cmd_ui(args),
         "compare" => cmd_compare(args),
         "hit" => cmd_hit(args),
         "start-child" => cmd_start_child(args),
@@ -254,9 +259,10 @@ fn cmd_start_child(args: impl Iterator<Item = String>) -> Result<(), Failure> {
 }
 
 fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
-    let args = usage(Args::parse(
+    let args = usage(Args::parse_with_flags(
         args,
-        &["sheet", "seconds", "settle-ms", "size", "json"],
+        &["sheet", "docs", "seconds", "settle-ms", "size", "json"],
+        &["shell", "modified"],
     ))?;
     usage(args.no_positionals())?;
     let seconds: f64 = usage(args.number("seconds", 10.0))?;
@@ -264,13 +270,76 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         return Err(Failure::Usage("--seconds must be in (0, 3600]".into()));
     }
     let settle_ms: u64 = usage(args.number("settle-ms", 1000))?;
+    let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?;
+    if args.flag("shell") {
+        let docs: usize = usage(args.number("docs", 1usize))?;
+        let size = match args.get("size") {
+            Some(text) => usage(parse_size(text))?,
+            None => SHELL_WINDOW,
+        };
+        let config = ShellIdleConfig {
+            sheet,
+            docs,
+            modified: args.flag("modified"),
+            size,
+            seconds,
+            settle: Duration::from_millis(settle_ms),
+        };
+        usage(config.validate())?;
+        let report = ui::idle_shell(config).map_err(Failure::Run)?;
+        return finish(&report, args.get("json"));
+    }
+    if args.get("docs").is_some() || args.flag("modified") {
+        return Err(Failure::Usage(
+            "--docs and --modified require --shell".into(),
+        ));
+    }
     let config = IdleConfig {
-        sheet: usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?,
+        sheet,
         size: usage(parse_size(args.get("size").unwrap_or("960x640")))?,
         seconds,
         settle: Duration::from_millis(settle_ms),
     };
     let report = harness::idle(config).map_err(Failure::Run)?;
+    finish(&report, args.get("json"))
+}
+
+fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
+    let args = usage(Args::parse(
+        args,
+        &[
+            "sheet",
+            "script",
+            "docs",
+            "iterations",
+            "warmup",
+            "size",
+            "json",
+        ],
+    ))?;
+    usage(args.no_positionals())?;
+    let script_name = args
+        .get("script")
+        .ok_or_else(|| Failure::Usage("ui requires --script open|save|autosave|tabs".into()))?;
+    let script = usage(UiScript::parse(script_name))?;
+    let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("1k")))?;
+    let docs: usize = usage(args.number("docs", script.default_docs()))?;
+    let iterations: u32 = usage(args.number("iterations", script.default_iterations()))?;
+    let warmup: u32 = usage(args.number("warmup", script.default_warmup()))?;
+    let size = match args.get("size") {
+        Some(text) => usage(parse_size(text))?,
+        None => SHELL_WINDOW,
+    };
+    let config = UiConfig {
+        sheet,
+        script,
+        docs,
+        iterations,
+        warmup,
+        size,
+    };
+    usage(config.validate())?;
+    let report = ui::run_ui(config).map_err(Failure::Run)?;
     finish(&report, args.get("json"))
 }
 

@@ -89,7 +89,8 @@ these are added.
 
 `bench` means `cargo run --release -p omnia-bench --`. `--shell` builds the full workspace
 (chrome, toolbar, tabs, strip, status bar, one untitled document) around the sheet instead of
-the bare sheet. `bench ui` is the new shell script runner (U1.10).
+the bare sheet. `bench ui` is the new shell script runner (`U2.8` creates `ui.rs` with `open`,
+`save`, `autosave`, `tabs` and `idle --shell` per owner decision 2026-12-01; `U1.10` extends it).
 
 | ID | Budget | Measured by |
 | --- | --- | --- |
@@ -761,7 +762,7 @@ crates/omnia-app/src/
   widgets/             button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
 crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows)
-crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for start, idle and run          (U1.10)
+crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for idle (U2.8), start/run (U1.10)
 xtask/src/golden.rs, tests/golden/shell/   golden harness and shell PNGs              (U1.9)
 ```
 
