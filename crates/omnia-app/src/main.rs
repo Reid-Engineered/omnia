@@ -46,7 +46,8 @@ fn main() -> ExitCode {
         }
     };
     let frames_remaining = cli.frames;
-    let paths = if cli.home && cli.paths.is_empty() {
+    let home = cli.home;
+    let paths = if home && cli.paths.is_empty() {
         Vec::new()
     } else {
         cli.paths
@@ -63,8 +64,7 @@ fn main() -> ExitCode {
         });
     }
     omnia_app::application().run(move |cx: &mut App| {
-        omnia_app::open_workspace_with_paths(cx, frames_remaining, paths)
-            .expect("open Omnia workspace window");
+        omnia_app::open_app(cx, frames_remaining, home, paths).expect("open Omnia window");
     });
     ExitCode::SUCCESS
 }
