@@ -135,7 +135,7 @@ def summarize(runs):
     return rows
 
 
-def collect(binary, output, reference):
+def collect(binary, output, reference, allow_remote=False):
     output.mkdir(parents=True)
     status = output / "status.txt"
     status.write_text("incomplete\n", encoding="utf-8")
@@ -152,6 +152,8 @@ def collect(binary, output, reference):
         )
         before["os"] = command("uname", "-a")
         before["session"] = os.environ["XDG_SESSION_TYPE"]
+        before["remote_ssh"] = bool(os.environ.get("SSH_CONNECTION"))
+        before["allow_remote_flag"] = bool(allow_remote)
     dump(output / "conditions-before.json", before)
     original_scale = before["panel"]["scale"] if reference else None
     env = {**os.environ, "OMNIA_BENCH_TRACE": "1"}
@@ -221,13 +223,18 @@ def main():
     parser.add_argument("mode", choices=("orion", "windows"))
     parser.add_argument("output", type=Path, help="new directory for raw reports")
     parser.add_argument("--binary", type=Path, help="use a prebuilt Windows diagnostic binary")
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="permit a disclosed remote SSH run on Orion (recorded in conditions-before.json)",
+    )
     args = parser.parse_args()
     reference = args.mode == "orion"
     if reference:
         if (
             platform.system() != "Linux"
             or os.environ.get("XDG_SESSION_TYPE") != "wayland"
-            or os.environ.get("SSH_CONNECTION")
+            or (os.environ.get("SSH_CONNECTION") and not args.allow_remote)
             or "i5-7300U" not in Path("/proc/cpuinfo").read_text()
         ):
             parser.error("run at Orion's desk in its local Wayland session")
@@ -248,7 +255,7 @@ def main():
         ))
         name = "omnia-bench" if reference else "omnia-bench.exe"
         binary = Path(metadata["target_directory"]) / "release" / name
-    collect(binary.resolve(strict=True), args.output.resolve(), reference)
+    collect(binary.resolve(strict=True), args.output.resolve(), reference, allow_remote=args.allow_remote)
 
 
 if __name__ == "__main__":

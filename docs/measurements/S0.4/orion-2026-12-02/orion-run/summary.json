@@ -1,0 +1,122 @@
+[
+  {
+    "scale_tag": "s100",
+    "hz": 30,
+    "runs": 10,
+    "frame_p99_median_ms": 1.1949999999999998,
+    "frame_p99_range_ms": [
+      1.1807,
+      1.2667
+    ],
+    "max_frame_ms": 1.7039,
+    "total_raw_misses": 0,
+    "b3_counted_misses": 0,
+    "unusable_traces": [],
+    "max_sheet_paints": 0,
+    "max_ours_allocs_per_frame": 0.0,
+    "median_total_allocs_per_frame": 236.5017,
+    "max_memory_mib": 92.5742,
+    "max_working_set_mib": 102.4844,
+    "stream_hz_range": [
+      29.9895,
+      29.9984
+    ],
+    "sample_rate_range": [
+      99982.4431,
+      100014.2938
+    ],
+    "total_dropped_pairs": 0,
+    "total_empty_updates": 0,
+    "unexpected_scope_paint_runs": 0
+  },
+  {
+    "scale_tag": "s100",
+    "hz": 60,
+    "runs": 10,
+    "frame_p99_median_ms": 1.2011500000000002,
+    "frame_p99_range_ms": [
+      1.1858,
+      1.2093
+    ],
+    "max_frame_ms": 1.5667,
+    "total_raw_misses": 0,
+    "b3_counted_misses": 0,
+    "unusable_traces": [],
+    "max_sheet_paints": 0,
+    "max_ours_allocs_per_frame": 0.0,
+    "median_total_allocs_per_frame": 237.0017,
+    "max_memory_mib": 92.5898,
+    "max_working_set_mib": 102.5313,
+    "stream_hz_range": [
+      59.9779,
+      59.997
+    ],
+    "sample_rate_range": [
+      99987.1737,
+      100016.7645
+    ],
+    "total_dropped_pairs": 0,
+    "total_empty_updates": 0,
+    "unexpected_scope_paint_runs": 0
+  },
+  {
+    "scale_tag": "s125",
+    "hz": 30,
+    "runs": 10,
+    "frame_p99_median_ms": 0.9252,
+    "frame_p99_range_ms": [
+      0.9037,
+      0.9411
+    ],
+    "max_frame_ms": 3.4345,
+    "total_raw_misses": 0,
+    "b3_counted_misses": 0,
+    "unusable_traces": [],
+    "max_sheet_paints": 0,
+    "max_ours_allocs_per_frame": 0.0,
+    "median_total_allocs_per_frame": 236.5017,
+    "max_memory_mib": 90.8984,
+    "max_working_set_mib": 100.7734,
+    "stream_hz_range": [
+      29.9914,
+      30.0004
+    ],
+    "sample_rate_range": [
+      99994.0961,
+      100019.2979
+    ],
+    "total_dropped_pairs": 0,
+    "total_empty_updates": 0,
+    "unexpected_scope_paint_runs": 0
+  },
+  {
+    "scale_tag": "s125",
+    "hz": 60,
+    "runs": 10,
+    "frame_p99_median_ms": 0.9339,
+    "frame_p99_range_ms": [
+      0.9119,
+      0.9866
+    ],
+    "max_frame_ms": 1.4479,
+    "total_raw_misses": 0,
+    "b3_counted_misses": 0,
+    "unusable_traces": [],
+    "max_sheet_paints": 0,
+    "max_ours_allocs_per_frame": 0.0,
+    "median_total_allocs_per_frame": 237.0017,
+    "max_memory_mib": 91.0508,
+    "max_working_set_mib": 100.8555,
+    "stream_hz_range": [
+      59.9798,
+      59.996
+    ],
+    "sample_rate_range": [
+      99981.455,
+      100016.4175
+    ],
+    "total_dropped_pairs": 0,
+    "total_empty_updates": 0,
+    "unexpected_scope_paint_runs": 0
+  }
+]
