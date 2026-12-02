@@ -316,8 +316,7 @@ pub fn load_doc(path: &Path, library: &SymbolLibrary) -> Result<Doc, FileError> 
 /// Serializes `doc` on the UI thread (`UB10`, `UD7`) and returns `(bytes, history_cursor)`.
 pub fn serialize_doc(doc: &Doc) -> Result<(Vec<u8>, u64), FileError> {
     let cursor = doc.history_cursor();
-    let mut bytes = Vec::new();
-    doc.save(&mut bytes).map_err(FileError::from_write_io)?;
+    let bytes = doc.save_to_bytes().map_err(FileError::from_write_io)?;
     Ok((bytes, cursor))
 }
 

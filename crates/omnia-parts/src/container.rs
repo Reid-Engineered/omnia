@@ -140,10 +140,19 @@ struct ZipEntry {
     compressed: u64,
 }
 
+#[derive(Clone, Debug)]
+struct SharedBytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 #[derive(Debug)]
 enum Source {
     Directory(PathBuf),
-    Archive(ZipArchive<Cursor<Arc<[u8]>>>),
+    Archive(ZipArchive<Cursor<SharedBytes>>),
 }
 
 /// Indexed directory or ZIP contents. Opening a source inspects metadata only. Model
@@ -185,7 +194,10 @@ impl LibrarySource {
             Some("olib") => "manifest.toml",
             _ => return Err(LibraryError::InvalidContainer("expected .opart or .olib")),
         };
-        let source = Self::from_zip(open_regular(&path, || checked_metadata(&path))?)?;
+        let source = Self::from_zip_with_hint(
+            open_regular(&path, || checked_metadata(&path))?,
+            Some(metadata.len()),
+        )?;
         if !source.files.contains_key(layout) {
             return Err(LibraryError::MissingEntry(layout.into()));
         }
@@ -220,7 +232,10 @@ impl LibrarySource {
         if !metadata.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some(extension) {
             return Err(LibraryError::InvalidContainer(error_msg));
         }
-        let source = Self::from_zip(open_regular(&path, || checked_metadata(&path))?)?;
+        let source = Self::from_zip_with_hint(
+            open_regular(&path, || checked_metadata(&path))?,
+            Some(metadata.len()),
+        )?;
         if !source.files.contains_key(layout) {
             return Err(LibraryError::MissingEntry(layout.into()));
         }
@@ -229,8 +244,16 @@ impl LibrarySource {
 
     /// Index a ZIP stream within the PK3 archive size limit, including in-memory inputs.
     pub fn from_zip(reader: impl Read) -> Result<Self, LibraryError> {
-        let bytes: Arc<[u8]> =
-            read_bounded(reader, MAX_ARCHIVE, || LibraryError::ArchiveTooLarge)?.into();
+        Self::from_zip_with_hint(reader, None)
+    }
+
+    fn from_zip_with_hint(reader: impl Read, size_hint: Option<u64>) -> Result<Self, LibraryError> {
+        let bytes = SharedBytes(Arc::new(read_bounded_with_hint(
+            reader,
+            MAX_ARCHIVE,
+            size_hint,
+            || LibraryError::ArchiveTooLarge,
+        )?));
         let cursor = Cursor::new(bytes);
         let mut headers = ZipIterable::try_new(cursor.clone(), Config::default())?;
         check_count(headers.len())?;
@@ -521,6 +544,22 @@ impl DeckSource for SourceDeck<'_> {
             }
         }
     }
+
+    fn read_bounded(&self, path: &str, max_bytes: u64) -> io::Result<Option<Vec<u8>>> {
+        let Some(entry) = self.library.files.get(path) else {
+            return Ok(None);
+        };
+        if entry.size > max_bytes {
+            return Ok(None);
+        }
+        match self.library.read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) => {
+                self.error.set(Some(error));
+                Err(io::Error::from(io::ErrorKind::InvalidData))
+            }
+        }
+    }
 }
 
 fn check_path(path: &str) -> Result<(), LibraryError> {
@@ -655,35 +694,73 @@ fn read_zip_entry(
 }
 
 fn read_entry(
-    reader: impl Read,
+    mut reader: impl Read,
     path: &str,
     size: u64,
     ratio_limit: u64,
 ) -> Result<Vec<u8>, LibraryError> {
-    // Accepted reads are at most their reservation in the checked 32 MiB index.
-    // Probe past that reservation without retaining the extra decoded byte.
-    let bytes = read_bounded(reader, size, || {
-        if size == MAX_ENTRY {
-            LibraryError::EntryTooLarge(path.into())
-        } else if size == ratio_limit {
-            LibraryError::ExpansionRatio(path.into())
-        } else {
-            LibraryError::SizeMismatch(path.into())
+    // Accepted reads are at most their reservation in the checked 32 MiB index (and at most
+    // MAX_ENTRY). Read directly into an exact-sized buffer, then probe one byte past `size`
+    // so both EOF CRC32 checks and oversized streams are enforced without retaining extra bytes.
+    let expected = usize::try_from(size).map_err(|_| LibraryError::EntryTooLarge(path.into()))?;
+    let mut bytes = vec![0u8; expected];
+    let mut filled = 0;
+    while filled < expected {
+        match reader.read(&mut bytes[filled..]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+            Ok(0) => return Err(LibraryError::SizeMismatch(path.into())),
+            Ok(count) => filled += count,
         }
-    })?;
-    if bytes.len() as u64 != size {
-        return Err(LibraryError::SizeMismatch(path.into()));
     }
-    Ok(bytes)
+    let mut probe = [0u8; 1];
+    loop {
+        match reader.read(&mut probe) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+            Ok(0) => return Ok(bytes),
+            Ok(_) => {
+                return Err(if size == MAX_ENTRY {
+                    LibraryError::EntryTooLarge(path.into())
+                } else if size == ratio_limit {
+                    LibraryError::ExpansionRatio(path.into())
+                } else {
+                    LibraryError::SizeMismatch(path.into())
+                });
+            }
+        }
+    }
 }
 
-fn read_bounded(
+fn read_bounded_with_hint(
     mut reader: impl Read,
     limit: u64,
+    size_hint: Option<u64>,
     overflow: impl FnOnce() -> LibraryError,
 ) -> Result<Vec<u8>, LibraryError> {
-    let mut bytes = Vec::new();
-    let mut chunk = [0; 8192];
+    let mut bytes = if let Some(hint) = size_hint
+        && hint > 0
+        && hint <= limit
+    {
+        let target = hint as usize;
+        let mut buf = vec![0u8; target];
+        let mut filled = 0;
+        while filled < target {
+            match reader.read(&mut buf[filled..]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+                Ok(0) => {
+                    buf.truncate(filled);
+                    return Ok(buf);
+                }
+                Ok(count) => filled += count,
+            }
+        }
+        buf
+    } else {
+        Vec::new()
+    };
+    let mut chunk = [0u8; 32768];
     loop {
         let request = chunk.len().min((limit - bytes.len() as u64 + 1) as usize);
         let count = match reader.read(&mut chunk[..request]) {

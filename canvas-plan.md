@@ -598,6 +598,7 @@ impl Doc {
     pub fn copy(&self, items: &[ItemId]) -> Clip;
     pub fn snapshot(&self) -> DocSnapshot;
     pub fn save(&self, w: impl io::Write) -> io::Result<()>;
+    pub fn save_to_bytes(&self) -> io::Result<Vec<u8>>;
     pub fn load(r: impl io::Read) -> io::Result<Self>;
     // Version 3 RON (P2.3, parts-plan.md PD3, PD8, PK9) writes the deduplicated part_defs table
     // indexed by PartDefId (None for retained/empty slots, trailing Nones kept) and per-part def/params

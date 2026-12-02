@@ -14,8 +14,9 @@ use std::{
 };
 
 use serde::{
-    Deserialize, Deserializer, Serialize,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{self, MapAccess, Visitor},
+    ser::{SerializeMap, SerializeSeq},
 };
 
 use crate::{
@@ -475,6 +476,7 @@ fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Er
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
+#[cfg(test)]
 fn encode_hash(hash: [u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
@@ -483,6 +485,21 @@ fn encode_hash(hash: [u8; 32]) -> String {
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
+}
+
+struct HexHash([u8; 32]);
+
+impl Serialize for HexHash {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut buf = [0u8; 64];
+        for (i, byte) in self.0.iter().copied().enumerate() {
+            buf[i * 2] = HEX[(byte >> 4) as usize];
+            buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        }
+        let s = std::str::from_utf8(&buf).expect("ASCII hex is valid UTF-8");
+        serializer.serialize_str(s)
+    }
 }
 
 fn decode_hash(text: &str) -> io::Result<[u8; 32]> {
@@ -573,6 +590,7 @@ impl From<PrimitiveKindRecord> for PrimitiveKind {
 }
 
 impl ParamValueRecord {
+    #[cfg(test)]
     fn from_value(value: &ParamValue) -> Self {
         match value {
             ParamValue::Real { raw, value } => Self::Real {
@@ -601,6 +619,7 @@ impl ParamValueRecord {
 }
 
 impl ParamKindRecord {
+    #[cfg(test)]
     fn from_kind(kind: &ParamKind) -> Self {
         match kind {
             ParamKind::Real { unit, min, max } => Self::Real {
@@ -636,6 +655,7 @@ impl ParamKindRecord {
 }
 
 impl SupplyDeclRecord {
+    #[cfg(test)]
     fn from_supply(supply: &SupplyDecl) -> Self {
         Self {
             pos: supply.pos,
@@ -661,6 +681,7 @@ impl SupplyDeclRecord {
 }
 
 impl EmbeddedSimBindingRecord {
+    #[cfg(test)]
     fn from_binding(sim: &EmbeddedSimBinding) -> Self {
         match sim {
             EmbeddedSimBinding::None => Self::None,
@@ -731,6 +752,7 @@ impl EmbeddedSimBindingRecord {
 }
 
 impl PartDefRecord {
+    #[cfg(test)]
     fn from_def(def: &EmbeddedPartDef) -> Self {
         Self {
             source_id: def.source_id.to_string(),
@@ -811,6 +833,346 @@ impl PartDefRecord {
     }
 }
 
+/// Zero-copy borrowed serialization views matching [`SheetV3`] byte-for-byte (`PB4`, `UB10`).
+#[derive(Serialize)]
+#[serde(rename = "Sheet")]
+struct SheetV3Ref<'a> {
+    version: u32,
+    revision: u64,
+    part_defs: PartDefsSeq<'a>,
+    parts: PartsSeq<'a>,
+    wires: WiresSeq<'a>,
+    labels: LabelsSeq<'a>,
+}
+
+struct PartDefsSeq<'a>(&'a DefArena);
+
+impl Serialize for PartDefsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let len = self.0.slots_for_save().count();
+        let mut seq = serializer.serialize_seq(Some(len))?;
+        for slot in self.0.slots_for_save() {
+            seq.serialize_element(&slot.map(PartDefRecordRef::from_def))?;
+        }
+        seq.end()
+    }
+}
+
+struct PartsSeq<'a>(&'a Arena<StoredPart>);
+
+impl Serialize for PartsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.slots.len()))?;
+        for slot in self.0.slots.iter() {
+            let entry = slot.as_ref().map(|s| PartRecordV3Ref {
+                symbol: s.part.symbol.raw(),
+                at: coords(s.part.at),
+                orient: s.part.orient.to_raw(),
+                designator: &s.part.designator,
+                value: &s.part.value,
+                def: s.def.0,
+                params: ParamsMapRef(&s.params),
+            });
+            seq.serialize_element(&entry)?;
+        }
+        seq.end()
+    }
+}
+
+struct WiresSeq<'a>(&'a Arena<Wire>);
+
+impl Serialize for WiresSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.slots.len()))?;
+        for slot in self.0.slots.iter() {
+            let entry = slot.map(|w| (coords(w.a), coords(w.b)));
+            seq.serialize_element(&entry)?;
+        }
+        seq.end()
+    }
+}
+
+struct LabelsSeq<'a>(&'a Arena<Label>);
+
+impl Serialize for LabelsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.slots.len()))?;
+        for slot in self.0.slots.iter() {
+            let entry = slot.as_ref().map(|l| (coords(l.at), l.text.as_ref()));
+            seq.serialize_element(&entry)?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct PartRecordV3Ref<'a> {
+    symbol: u16,
+    at: Coords,
+    orient: u8,
+    designator: &'a str,
+    value: &'a str,
+    def: u32,
+    params: ParamsMapRef<'a>,
+}
+
+struct ParamsMapRef<'a>(&'a Params);
+
+impl Serialize for ParamsMapRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (k, v) in self.0 {
+            map.serialize_entry(k.as_ref(), &ParamValueRecordRef::from_value(v))?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+enum ParamValueRecordRef<'a> {
+    Real { raw: &'a str, value: f64 },
+    Int(i64),
+    Bool(bool),
+    Enum(&'a str),
+    Text(&'a str),
+}
+
+impl<'a> ParamValueRecordRef<'a> {
+    fn from_value(value: &'a ParamValue) -> Self {
+        match value {
+            ParamValue::Real { raw, value } => Self::Real {
+                raw,
+                value: value.get(),
+            },
+            ParamValue::Int(v) => Self::Int(*v),
+            ParamValue::Bool(v) => Self::Bool(*v),
+            ParamValue::Enum(v) => Self::Enum(v),
+            ParamValue::Text(v) => Self::Text(v),
+        }
+    }
+}
+
+struct LocalPinsSeq<'a>(&'a [Pt]);
+
+impl Serialize for LocalPinsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for &p in self.0 {
+            seq.serialize_element(&coords(p))?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct EmbeddedPinRecordRef<'a> {
+    number: &'a str,
+    name: &'a str,
+    role: PinRoleRecord,
+}
+
+struct PinsSeq<'a>(&'a [EmbeddedPin]);
+
+impl Serialize for PinsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for p in self.0 {
+            seq.serialize_element(&EmbeddedPinRecordRef {
+                number: &p.number,
+                name: &p.name,
+                role: p.role.into(),
+            })?;
+        }
+        seq.end()
+    }
+}
+
+struct ArcStrSeq<'a>(&'a [Arc<str>]);
+
+impl Serialize for ArcStrSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for s in self.0 {
+            seq.serialize_element(s.as_ref())?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+enum ParamKindRecordRef<'a> {
+    Real {
+        unit: Option<&'a str>,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Int {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Bool,
+    Enum(ArcStrSeq<'a>),
+    Text,
+}
+
+impl<'a> ParamKindRecordRef<'a> {
+    fn from_kind(kind: &'a ParamKind) -> Self {
+        match kind {
+            ParamKind::Real { unit, min, max } => Self::Real {
+                unit: unit.as_deref(),
+                min: min.map(FiniteF64::get),
+                max: max.map(FiniteF64::get),
+            },
+            ParamKind::Int { min, max } => Self::Int {
+                min: *min,
+                max: *max,
+            },
+            ParamKind::Bool => Self::Bool,
+            ParamKind::Enum(variants) => Self::Enum(ArcStrSeq(variants)),
+            ParamKind::Text => Self::Text,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct EmbeddedParamSpecRecordRef<'a> {
+    name: &'a str,
+    label: &'a str,
+    kind: ParamKindRecordRef<'a>,
+    default: ParamValueRecordRef<'a>,
+    optional: bool,
+}
+
+struct ParamSpecsSeq<'a>(&'a [EmbeddedParamSpec]);
+
+impl Serialize for ParamSpecsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for spec in self.0 {
+            seq.serialize_element(&EmbeddedParamSpecRecordRef {
+                name: &spec.name,
+                label: &spec.label,
+                kind: ParamKindRecordRef::from_kind(&spec.kind),
+                default: ParamValueRecordRef::from_value(&spec.default),
+                optional: spec.optional,
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct SupplyDeclRecordRef {
+    pos: u16,
+    neg: u16,
+    implicit: Option<(f64, f64)>,
+}
+
+impl SupplyDeclRecordRef {
+    fn from_supply(supply: &SupplyDecl) -> Self {
+        Self {
+            pos: supply.pos,
+            neg: supply.neg,
+            implicit: supply.implicit.map(|(p, n)| (p.get(), n.get())),
+        }
+    }
+}
+
+#[derive(Serialize)]
+enum EmbeddedSimBindingRecordRef<'a> {
+    None,
+    Primitive {
+        kind: PrimitiveKindRecord,
+        terminals: &'a [u16],
+    },
+    Model {
+        spice_prefix: char,
+        entry: &'a str,
+        terminals: &'a [u16],
+        spice: &'a str,
+        supply: Option<SupplyDeclRecordRef>,
+    },
+    Subckt {
+        entry: &'a str,
+        terminals: &'a [u16],
+        spice: &'a str,
+        supply: Option<SupplyDeclRecordRef>,
+    },
+}
+
+impl<'a> EmbeddedSimBindingRecordRef<'a> {
+    fn from_binding(sim: &'a EmbeddedSimBinding) -> Self {
+        match sim {
+            EmbeddedSimBinding::None => Self::None,
+            EmbeddedSimBinding::Primitive { kind, terminals } => Self::Primitive {
+                kind: (*kind).into(),
+                terminals,
+            },
+            EmbeddedSimBinding::Model {
+                spice_prefix,
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => Self::Model {
+                spice_prefix: *spice_prefix,
+                entry,
+                terminals,
+                spice,
+                supply: supply.as_ref().map(SupplyDeclRecordRef::from_supply),
+            },
+            EmbeddedSimBinding::Subckt {
+                entry,
+                terminals,
+                spice,
+                supply,
+            } => Self::Subckt {
+                entry,
+                terminals,
+                spice,
+                supply: supply.as_ref().map(SupplyDeclRecordRef::from_supply),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct PartDefRecordRef<'a> {
+    source_id: &'a str,
+    content_hash: Option<HexHash>,
+    name: &'a str,
+    category: &'a str,
+    description: &'a str,
+    designator_prefix: &'a str,
+    symbol: u16,
+    local_pins: LocalPinsSeq<'a>,
+    local_bounds: (Coords, Coords),
+    pins: PinsSeq<'a>,
+    params: ParamSpecsSeq<'a>,
+    primary_param: Option<&'a str>,
+    sim: EmbeddedSimBindingRecordRef<'a>,
+}
+
+impl<'a> PartDefRecordRef<'a> {
+    fn from_def(def: &'a EmbeddedPartDef) -> Self {
+        Self {
+            source_id: &def.source_id,
+            content_hash: def.content_hash.map(HexHash),
+            name: &def.name,
+            category: &def.category,
+            description: &def.description,
+            designator_prefix: &def.designator_prefix,
+            symbol: def.symbol.raw(),
+            local_pins: LocalPinsSeq(&def.local_pins),
+            local_bounds: (coords(def.local_bounds.min), coords(def.local_bounds.max)),
+            pins: PinsSeq(&def.pins),
+            params: ParamSpecsSeq(&def.params),
+            primary_param: def.primary_param.as_deref(),
+            sim: EmbeddedSimBindingRecordRef::from_binding(&def.sim),
+        }
+    }
+}
+
 impl Doc {
     /// Builds a sheet atomically through the same validation as command insertion.
     /// Pins and bounds are symbol-local; callers obtain them from their symbol library.
@@ -840,6 +1202,7 @@ impl Doc {
         Ok(doc)
     }
 
+    #[cfg(test)]
     fn sheet_v3(&self) -> SheetV3 {
         SheetV3 {
             version: 3,
@@ -884,14 +1247,38 @@ impl Doc {
         }
     }
 
+    fn sheet_v3_ref(&self) -> SheetV3Ref<'_> {
+        SheetV3Ref {
+            version: 3,
+            revision: self.revision,
+            part_defs: PartDefsSeq(&self.part_defs),
+            parts: PartsSeq(&self.parts),
+            wires: WiresSeq(&self.wires),
+            labels: LabelsSeq(&self.labels),
+        }
+    }
+
+    /// Serializes version 3 RON (`PK9`, `PD8`) directly into a pre-sized byte buffer without
+    /// allocating an intermediate owned sheet snapshot (`PB4`, `UB10`).
+    pub fn save_to_bytes(&self) -> io::Result<Vec<u8>> {
+        let est = 4096usize
+            .saturating_add(self.parts.slots.len().saturating_mul(260))
+            .saturating_add(self.wires.slots.len().saturating_mul(64))
+            .saturating_add(self.labels.slots.len().saturating_mul(64));
+        let mut text = String::with_capacity(est);
+        let mut ser = ron::ser::Serializer::new(&mut text, Some(ron::ser::PrettyConfig::default()))
+            .map_err(invalid)?;
+        self.sheet_v3_ref().serialize(&mut ser).map_err(invalid)?;
+        Ok(text.into_bytes())
+    }
+
     /// Writes version 3 RON (`PK9`, `PD8`), including the deduplicated `part_defs` table (with
     /// `None` at retained or empty slots and trailing `None`s preserved so arena length and ids
     /// survive without renumbering), per-part `def` + `params`, reserved item slots and revision,
     /// in stable slot order.
     pub fn save(&self, mut w: impl Write) -> io::Result<()> {
-        let text = ron::ser::to_string_pretty(&self.sheet_v3(), ron::ser::PrettyConfig::default())
-            .map_err(invalid)?;
-        w.write_all(text.as_bytes())
+        let bytes = self.save_to_bytes()?;
+        w.write_all(&bytes)
     }
 
     /// Loads a self-contained RON test sheet (`PK9`, `PD8`), validating definitions, instances
@@ -2684,6 +3071,10 @@ mod tests {
 
             let mut bytes = Vec::new();
             doc.save(&mut bytes).unwrap();
+            let owned =
+                ron::ser::to_string_pretty(&doc.sheet_v3(), ron::ser::PrettyConfig::default())
+                    .unwrap();
+            prop_assert_eq!(bytes.as_slice(), owned.as_bytes());
             let loaded = Doc::load(bytes.as_slice()).unwrap();
             prop_assert_eq!(&loaded, &doc);
             prop_assert!(loaded.content_eq(&doc));
@@ -2693,6 +3084,89 @@ mod tests {
             loaded.save(&mut again).unwrap();
             prop_assert_eq!(again, bytes);
         }
+    }
+
+    #[test]
+    fn pb4_zero_copy_save_matches_owned_sheet_v3_byte_for_byte() {
+        let mut doc = Doc::new();
+        let res = resistor_def();
+        let diode = diode_def();
+        let opamp = opamp_def();
+
+        let mut params = Params::new();
+        params.insert("resistance".into(), real("4.7k", Some("ohm")));
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: res.symbol,
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "4.7k".into(),
+            },
+            local_pins: res.local_pins.clone(),
+            local_bounds: res.local_bounds,
+            def: PlaceDef::Embed(Arc::new(res)),
+            params,
+        })
+        .unwrap();
+
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: diode.symbol,
+                at: Pt { x: 20, y: 0 },
+                orient: Orient::ROT_90,
+                designator: "D1".into(),
+                value: "1N4148".into(),
+            },
+            local_pins: diode.local_pins.clone(),
+            local_bounds: diode.local_bounds,
+            def: PlaceDef::Embed(Arc::new(diode)),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        let mut op_params = Params::new();
+        op_params.insert("grade".into(), ParamValue::Enum("low-noise".into()));
+        op_params.insert("enabled".into(), ParamValue::Bool(false));
+        op_params.insert("stages".into(), ParamValue::Int(4));
+        op_params.insert("note".into(), ParamValue::Text("quoted \"text\"".into()));
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp.symbol,
+                at: Pt { x: 40, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "U1".into(),
+                value: "OPAMP".into(),
+            },
+            local_pins: opamp.local_pins.clone(),
+            local_bounds: opamp.local_bounds,
+            def: PlaceDef::Embed(Arc::new(opamp)),
+            params: op_params,
+        })
+        .unwrap();
+
+        // Add wire + label, then delete one part so reserved `None` slots exist.
+        doc.apply(Command::AddWires(vec![Wire {
+            a: Pt { x: 0, y: 10 },
+            b: Pt { x: 30, y: 10 },
+        }]))
+        .unwrap();
+        doc.apply(Command::AddLabel(Label {
+            at: Pt { x: 10, y: 10 },
+            text: "VIN".into(),
+        }))
+        .unwrap();
+        let second = doc.parts().nth(1).unwrap().0;
+        doc.apply(Command::Delete {
+            items: vec![ItemId::Part(second)],
+            with_wires: false,
+        })
+        .unwrap();
+
+        let streamed = doc.save_to_bytes().unwrap();
+        let expected =
+            ron::ser::to_string_pretty(&doc.sheet_v3(), ron::ser::PrettyConfig::default()).unwrap();
+        assert_eq!(streamed, expected.as_bytes());
     }
 
     #[test]

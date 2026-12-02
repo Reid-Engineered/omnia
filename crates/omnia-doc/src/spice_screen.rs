@@ -88,10 +88,110 @@ impl fmt::Display for ScreenError {
 
 impl std::error::Error for ScreenError {}
 
-/// Screens embedded SPICE text under the `PK10` embedded rules (`PD10`, `PINV9`).
-pub fn screen_embedded(spice: &str) -> Result<(), ScreenError> {
-    for (i, raw) in spice.split('\n').enumerate() {
-        let line = i + 1;
+/// Internal workspace fast-path helper for `omnia-parts`: SWAR scan for `\r`, `\0` or UTF-8 BOM
+/// lead byte (`0xEF`), checking 32 bytes per iteration. External callers should use
+/// [`screen_embedded`] or [`screen_embedded_line`].
+#[doc(hidden)]
+#[inline]
+pub fn has_ctrl_bytes(bytes: &[u8]) -> bool {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const CR: u64 = 0x0D0D_0D0D_0D0D_0D0D;
+    const EF: u64 = 0xEFEF_EFEF_EFEF_EFEF;
+    #[inline]
+    fn has_zero(x: u64) -> u64 {
+        x.wrapping_sub(LO) & !x & HI
+    }
+    let (chunks, rem) = bytes.as_chunks::<32>();
+    for chunk in chunks {
+        let mut acc = 0u64;
+        for word in chunk.as_chunks::<8>().0 {
+            let w = u64::from_ne_bytes(*word);
+            acc |= has_zero(w) | has_zero(w ^ CR) | has_zero(w ^ EF);
+        }
+        if acc != 0 {
+            return true;
+        }
+    }
+    rem.iter().any(|&b| b == b'\r' || b == 0 || b == 0xEF)
+}
+
+/// Internal workspace fast-path helper for `omnia-parts`: fast ASCII prefix check proving a token
+/// cannot match `FORBIDDEN` or `INCLUDES` (exact or dotted prefix). Returns `true` only when
+/// guaranteed safe; `false` falls through to the full parser/matcher.
+#[doc(hidden)]
+#[inline]
+pub fn ascii_prefix_definitely_safe(b: &[u8]) -> bool {
+    let Some(&b0) = b.first() else {
+        return true;
+    };
+    if b0 == b'*' {
+        return true;
+    }
+    if !b0.is_ascii_graphic() || matches!(b0, b'+' | b';' | b'$' | b'/' | b'"') {
+        return false;
+    }
+    let rest = if b0 == b'.' {
+        let mut i = 1;
+        while i < b.len() && b[i] == b'.' {
+            i += 1;
+        }
+        &b[i..]
+    } else {
+        b
+    };
+    let Some(&c0) = rest.first() else {
+        return true;
+    };
+    if !c0.is_ascii_graphic() || matches!(c0, b';' | b'"') {
+        return false;
+    }
+    let c0 = c0.to_ascii_lowercase();
+    let second_ok = |allowed: &[u8]| -> bool {
+        let Some(&c1) = rest.get(1) else {
+            return true;
+        };
+        if !c1.is_ascii_graphic() || matches!(c1, b';' | b'"') {
+            return false;
+        }
+        !allowed.contains(&c1.to_ascii_lowercase())
+    };
+    match c0 {
+        b'c' => second_ok(b"os"),
+        b'e' => {
+            if second_ok(b"n") {
+                return true;
+            }
+            rest.len() >= 4
+                && rest[1].eq_ignore_ascii_case(&b'n')
+                && rest[2].eq_ignore_ascii_case(&b'd')
+                && rest[3].is_ascii_graphic()
+                && !matches!(rest[3], b';' | b'"')
+                && !matches!(rest[3].to_ascii_lowercase(), b'c' | b'l')
+        }
+        b'i' => second_ok(b"n"),
+        b'l' => second_ok(b"i"),
+        b'o' => second_ok(b"s"),
+        b'p' => second_ok(b"r"),
+        b's' => second_ok(b"hy"),
+        _ => true,
+    }
+}
+
+/// Internal workspace fast-path helper for `omnia-parts`: screens one physical line under the
+/// `PK10` embedded rules (`PD10`, `PINV9`).
+///
+/// `line` is the 1-based physical line number reported in any [`ScreenError`]. When `check_ctrl`
+/// is `false`, the caller must already have verified `raw` contains no `\u{feff}`, `\r` or `\0`
+/// via [`has_ctrl_bytes`]. External callers should use [`screen_embedded_line`] instead.
+#[doc(hidden)]
+#[inline]
+pub fn screen_embedded_line_checked(
+    line: usize,
+    raw: &str,
+    check_ctrl: bool,
+) -> Result<(), ScreenError> {
+    if check_ctrl && has_ctrl_bytes(raw.as_bytes()) {
         if raw.contains('\u{feff}') {
             return Err(ScreenError::ByteOrderMark { line });
         }
@@ -101,24 +201,41 @@ pub fn screen_embedded(spice: &str) -> Result<(), ScreenError> {
         if raw.contains('\0') {
             return Err(ScreenError::Nul { line });
         }
-        let Some((first, continuation)) = screened_token(raw) else {
-            continue;
-        };
-        if continuation && !first.starts_with('.') {
-            continue;
-        }
-        if is_directive(first, &FORBIDDEN) {
-            return Err(ScreenError::Forbidden {
-                line,
-                directive: first.to_owned(),
-            });
-        }
-        if is_directive(first, &INCLUDES) {
-            return Err(ScreenError::Include {
-                line,
-                directive: first.to_owned(),
-            });
-        }
+    }
+    if ascii_prefix_definitely_safe(raw.as_bytes()) {
+        return Ok(());
+    }
+    let Some((first, continuation)) = screened_token(raw) else {
+        return Ok(());
+    };
+    if continuation && !first.starts_with('.') {
+        return Ok(());
+    }
+    if is_directive(first, &FORBIDDEN) {
+        return Err(ScreenError::Forbidden {
+            line,
+            directive: first.to_owned(),
+        });
+    }
+    if is_directive(first, &INCLUDES) {
+        return Err(ScreenError::Include {
+            line,
+            directive: first.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Screens one physical line under the `PK10` embedded rules (`PD10`, `PINV9`).
+pub fn screen_embedded_line(line: usize, raw: &str) -> Result<(), ScreenError> {
+    screen_embedded_line_checked(line, raw, true)
+}
+
+/// Screens embedded SPICE text under the `PK10` embedded rules (`PD10`, `PINV9`).
+pub fn screen_embedded(spice: &str) -> Result<(), ScreenError> {
+    let check_ctrl = has_ctrl_bytes(spice.as_bytes());
+    for (i, raw) in spice.split('\n').enumerate() {
+        screen_embedded_line_checked(i + 1, raw, check_ctrl)?;
     }
     Ok(())
 }
@@ -136,6 +253,26 @@ fn screened_token(raw: &str) -> Option<(&str, bool)> {
         Some(body) => (body, true),
         None => (t, false),
     };
+    let b = body.as_bytes();
+    if let Some(&first) = b.first()
+        && first.is_ascii_graphic()
+        && !matches!(first, b';' | b'$' | b'/' | b'"')
+    {
+        let mut i = 1;
+        while i < b.len() {
+            let c = b[i];
+            if c.is_ascii_whitespace() || c == b';' {
+                return Some((&body[..i], continuation));
+            }
+            if c == b'"' || !c.is_ascii_graphic() {
+                break;
+            }
+            i += 1;
+        }
+        if i == b.len() {
+            return Some((body, continuation));
+        }
+    }
     code_part(body)
         .split(char::is_whitespace)
         .find(|s| !s.is_empty())
@@ -146,13 +283,18 @@ fn screened_token(raw: &str) -> Option<(&str, bool)> {
 /// written with a leading dot, a prefix match.
 fn is_directive(token: &str, names: &[&str]) -> bool {
     let bare = token.trim_start_matches('.');
+    let Some(&first) = bare.as_bytes().first() else {
+        return false;
+    };
+    let first = first.to_ascii_lowercase();
     let dotted = bare.len() != token.len();
     names.iter().any(|name| {
-        bare.eq_ignore_ascii_case(name)
-            || (dotted
-                && bare.len() > name.len()
-                && bare.is_char_boundary(name.len())
-                && bare[..name.len()].eq_ignore_ascii_case(name))
+        name.as_bytes()[0] == first
+            && (bare.eq_ignore_ascii_case(name)
+                || (dotted
+                    && bare.len() > name.len()
+                    && bare.is_char_boundary(name.len())
+                    && bare[..name.len()].eq_ignore_ascii_case(name)))
     })
 }
 
@@ -460,5 +602,29 @@ mod tests {
                     .ends INNER\n";
         assert_eq!(subckt_ports(text, "inner"), Some(3));
         assert_eq!(subckt_ports(text, "outer"), Some(2));
+    }
+
+    #[test]
+    fn has_ctrl_bytes_matches_scalar_at_all_alignments() {
+        let mut clean = vec![b'A'; 96];
+        for len in 0..=96 {
+            assert!(!has_ctrl_bytes(&clean[..len]), "clean len={len}");
+        }
+        // Adjacent bytes that must not false-positive in SWAR lane arithmetic.
+        for b in [0x01u8, 0x0C, 0x0E, 0x80, 0xEE, 0xF0, 0xFF] {
+            clean.fill(b);
+            assert!(!has_ctrl_bytes(&clean), "clean byte={b:#x}");
+        }
+        for target in [0u8, b'\r', 0xEF] {
+            for pos in 0..72 {
+                let mut buf = vec![b'x'; 72];
+                buf[pos] = target;
+                assert!(has_ctrl_bytes(&buf), "target={target:#x} pos={pos}");
+                assert!(
+                    has_ctrl_bytes(&buf[..=pos]),
+                    "target={target:#x} tail pos={pos}"
+                );
+            }
+        }
     }
 }
