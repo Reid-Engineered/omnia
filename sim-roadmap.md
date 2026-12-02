@@ -34,8 +34,12 @@ Statuses: `todo`, `doing`, `done`, `blocked (reason)`, `needs-human`.
    and never copy internal solver equations into Omnia (`SD6`, `RIS-C` contract rule 8).
 3. **Zero GPUI in simulation crates.** `omnia-sim`, `omnia-sim-ngspice`, and `omnia-sim-risc`
    never depend on GPUI or `omnia-app` (`SINV1`).
-4. **Zero bundled or static GPL/LGPL.** Bundled `ngspice` uses strictly its BSD-3-Clause core
-   build (system C/compiler runtimes excepted; `SD12`, `SINV11`). `cargo deny check` stays green.
+4. **Licence hygiene (`SD12`, `SINV11`).** Zero GPL code anywhere; zero GPL/LGPL code in any
+   Rust crate or Omnia executable (`cargo deny check` stays green). Bundled `libngspice` disables
+   all optional GPL/LGPL/MPL modules, links zero third-party GPL/LGPL dynamic libraries (system
+   C/compiler runtimes excepted), and ships strictly as a user-replaceable shared library loaded
+   dynamically via `libloading` inside `omnia-ngspice-worker` (LGPLv2.1 §6 for upstream
+   `src/frontend/numparam`, owner decision 2026-12-02, PR #216).
 5. **Keep plans true.** Any change to a constant (`SK`), decision (`SD`), budget (`SB`) or
    signature updates `sim-plan.md` in the same pull request.
 
@@ -72,7 +76,7 @@ Notice that `sim-risc` and `sim-ngspice` own completely disjoint crates and run 
 | Milestone S1 | v1 analog symbols & symbol class, `omnia-sim` bindings/lowering/ERC/netlist/rings, contributed library definitions, full `OP`/`DC`/`AC`/`TRAN` adapters for both `RIS-C` and `ngspice` | S1.5 & S1.6 | `SINV1`–`SINV7`, `SINV12`, `STC-erc-01`/`STC-erc-03` |
 | Milestone S2 | Full dual-engine differential parity (`lin`, `nl`, `ac`, `tran`, `err`), modelled Wien bridge oscillator fixture (`723.4 Hz`), and Orion solver bench | S2.3 | `SB1`–`SB4`, `SB7`, `SINV8`, `SINV10`, S2.1 and S2.2 reference circuits, `STC-erc-01`/`STC-erc-03` |
 | Milestone S3 | Live ERC, toolbar Run controls, on-sheet probes/rails/instrument blocks, Oscilloscope (`XSC1`), Multimeter (`XMM1`), Bode Plotter (`XBP1`), Results dock | S3.6 | `SINV9`, `HS3` (plus non-reference `SB5`/`SB6`/`SB8` checks; Orion certification in `S4.4`) |
-| Milestone S4 | Agent/MCP simulation tools, BSD-3-Clause `ngspice` bundling, First-boot self-test, final Orion gate | S4.4 | `SINV11`, `HS2`, `HS4`, all `SB1`–`SB8` on Orion |
+| Milestone S4 | Agent/MCP simulation tools, `SD12` `ngspice` bundling, First-boot self-test, final Orion gate | S4.4 | `SINV11`, `HS2`, `HS4`, all `SB1`–`SB8` on Orion |
 
 ## Where each task fits (cross-roadmap dependencies)
 
@@ -115,7 +119,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 | ID | When | What the owner does |
 | --- | --- | --- |
 | `HS1` | S0.2 | Reviews `sim-plan.md`, answers `SQ1`–`SQ10` (including `SQ4` on `RIS-C` repo visibility/`deny.toml`), and approves `SD6`–`SD14`. Milestone S1 starts after `HS1`. **Signed 2026-11-23** by the coordinating agent under the owner's delegation of that date (answers in `sim-plan.md` section 14). |
-| `HS2` | S4.2 | Verifies the BSD-3-Clause `ngspice` build recipe, binary licence audit, and `THIRD_PARTY.md` entry on Windows and Linux. |
+| `HS2` | S4.2 | Verifies the `SD12` `ngspice` build recipe, binary licence audit (zero GPL, zero third-party GPL/LGPL dynamic libraries, replaceable `libngspice` for LGPLv2.1 §6 `numparam`), and `THIRD_PARTY.md` entry on Windows and Linux. |
 | `HS3` | S3.6 | Opens the Wien oscillator in Omnia, clicks Run on both `ngspice` and `RIS-C`, inspects `XSC1` live waveforms, `XMM1`, `XBP1`, and Results dock, and approves visual/functional feel. |
 | `HS4` | S4.4 | Runs the final Orion certification campaign (`SB1`–`SB8` + `B3`/`B4`/`UB3`/`UB4` with live simulation). |
 
@@ -135,10 +139,10 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: present `SQ1`–`SQ10` and `SD6`–`SD14` to the owner at `HS1`; record dated answers in `sim-plan.md` and turn all `PROPOSED` decisions into `DECIDED` (only `SD5` stays `HYPOTHESIS` until `SS1`); apply every cross-plan decision `XD1`–`XD9` that touches the simulation plan and roadmap.
 - Done when: `HS1` is signed off by the owner and no `PROPOSED` entries remain in `sim-plan.md`.
 
-### S0.3 Spike SS1: `ngspice` worker isolation & BSD-3-Clause build · needs-human
+### S0.3 Spike SS1: `ngspice` worker isolation & `SD12` build · done (Orion certified 2026-12-01; owner sign-off 2026-12-02)
 - Lane: sim-ngspice · Depends: S0.2 · Read: `sim-plan.md` SD5, SD12, SB3, SB4, SINV11, SQ1
 - Owns: `docs/measurements/S0.3.md`, spike harness in `docs/measurements/S0.3/`
-- Do: build BSD-3-Clause `libngspice` (no GPL/LGPL libraries bundled or statically linked; system C/compiler runtimes excepted) on Windows and Orion Linux; benchmark worker-process IPC vs in-process `libngspice` for startup latency (`SB3`), binary double streaming rate, and kill-on-cancel reliability (`SB4`); audit linked shared libs and record exact configure flags.
+- Do: build `SD12`-compliant `libngspice` (zero GPL, all optional GPL/LGPL/MPL modules disabled, zero third-party GPL/LGPL dynamic libraries, system C/compiler runtimes excepted) on Windows and Orion Linux; benchmark worker-process IPC vs in-process `libngspice` for startup latency (`SB3`), binary double streaming rate, and kill-on-cancel reliability (`SB4`); audit linked shared libs and upstream source licences, and record exact configure flags.
 - Done when: `docs/measurements/S0.3.md` records numbers and binary library audit on both Windows and Orion and flips `SD5` from `HYPOTHESIS` to `DECIDED`; if Orion measurements have not run yet, record Windows diagnostics and set `needs-human`.
 
 ### S0.4 Spike SS2: live oscilloscope ring-buffer overhead · needs-human
@@ -183,8 +187,8 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ### S1.6 `omnia-sim-ngspice`: worker IPC, `libngspice` backend, and CI artifact wiring (`OP`/`DC`/`AC`/`TRAN`) · todo
 - Lane: sim-ngspice · Depends: S0.3, S1.4 · Read: `sim-plan.md` SD1, SD2, SD5, SD12, SD13, SQ9, SINV1, SINV5, SINV7, SINV11
-- Owns: `crates/omnia-sim-ngspice/`, `crates/omnia-ngspice-worker/`, `scripts/build-ngspice.*`, `.github/workflows/ci.yml` (cached BSD-3-Clause `libngspice` CI artifact)
-- Do: implement `omnia-ngspice-worker` dynamically loading BSD-3-Clause `libngspice` and speaking binary framed IPC over stdio; implement `NgspiceEngine: SimEngine` for `OP`, `DC`, `AC`, and live-streaming `TRAN` (via `SendData` callback into `SampleRingProducer`), with `SK2` options, `pause`/`resume` (`bg_halt`/`bg_run`), `SourceMap`-mapped error parsing, and `SK11` cancel/kill cleanup; automate the checksum-pinned BSD-3-Clause `libngspice` CI artifact (`SQ9`, using `S0.3`'s verified configure flags) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` tests in CI.
+- Owns: `crates/omnia-sim-ngspice/`, `crates/omnia-ngspice-worker/`, `scripts/build-ngspice.*`, `.github/workflows/ci.yml` (cached `SD12` `libngspice` CI artifact)
+- Do: implement `omnia-ngspice-worker` dynamically loading replaceable `libngspice` (`SD12`) and speaking binary framed IPC over stdio; implement `NgspiceEngine: SimEngine` for `OP`, `DC`, `AC`, and live-streaming `TRAN` (via `SendData` callback into `SampleRingProducer`), with `SK2` options, `pause`/`resume` (`bg_halt`/`bg_run`), `SourceMap`-mapped error parsing, and `SK11` cancel/kill cleanup (killing the worker directly on Stop per `SD5`); automate the checksum-pinned `SD12` `libngspice` CI artifact (`SQ9`, using `S0.3`'s verified configure flags) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` tests in CI.
 - Done when: `STC-lin-01`, `STC-ac-01`, `STC-tran-01` pass on `ngspice` in CI; `SINV5` cancel test leaves 0 orphan worker processes; `SINV1`, `SINV7`, and `cargo deny check` pass.
 
 ---
@@ -262,7 +266,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 ### S4.2 Bundled `ngspice` distribution packaging & final licence audit · todo → HS2
 - Lane: sim-ngspice · Depends: S0.3, S2.3 · Read: `sim-plan.md` SD12, SINV11, SQ9
 - Owns: `scripts/build-ngspice.*` (release bundle packaging), `THIRD_PARTY.md`
-- Do: finalise reproducible BSD-3-Clause `libngspice` + `omnia-ngspice-worker` release bundles for Windows and Linux (building on `S1.6`'s CI build script; checksum-pinned, zero GPL/LGPL libraries bundled or statically linked, system C/compiler runtimes excepted) and record full `ngspice` + `RIS-C` attribution in `THIRD_PARTY.md`.
+- Do: finalise reproducible `SD12` replaceable `libngspice` + `omnia-ngspice-worker` release bundles for Windows and Linux (building on `S1.6`'s CI build script; checksum-pinned, zero GPL code, zero third-party GPL/LGPL dynamic libraries, system C/compiler runtimes excepted, LGPLv2.1 §6 compliant for upstream `src/frontend/numparam`) and record full `ngspice` (BSD-3-Clause + LGPLv2+ `numparam`) + `RIS-C` attribution in `THIRD_PARTY.md`.
 - Done when: release bundles pass on Windows and Linux and pass the linked-library audit; `HS2` signed off by owner.
 
 ### S4.3 First-boot self-test & Preferences simulator settings · todo
@@ -811,4 +815,19 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                               `HYPOTHESIS`) solely awaiting the owner's `src/frontend/numparam`
                               LGPLv2+ static-source decision (`SD12`/`SINV11`) in
                               `docs/measurements/S0.3.md`.
+2026-12-02 S0.3 done — Owner approved Option 1 in session on 2026-12-02 (recorded in PR #216)
+                       for `src/frontend/numparam` (LGPLv2+) in `docs/measurements/S0.3.md`:
+                       amended `SD12` and `SINV11` in `sim-plan.md` (and roadmap rule 4 / S4 row)
+                       to ship unmodified `libngspice` strictly as a user-replaceable shared
+                       library dynamically loaded via `libloading` inside the isolated
+                       `omnia-ngspice-worker` subprocess (satisfying LGPLv2.1 §6 while keeping
+                       zero GPL anywhere, zero LGPL in any Rust crate or Omnia executable, and
+                       zero third-party GPL/LGPL dynamic dependencies, with `THIRD_PARTY.md`
+                       recording tarball URL, SHA-256, build flags, and BSD-3-Clause + LGPLv2+
+                       `numparam` notices). Flipped `SD5` from `HYPOTHESIS` to `DECIDED`
+                       (`omnia-ngspice-worker`, direct worker kill on Stop, `bg_halt`/`bg_run`
+                       for Pause/Resume) based on Orion Run 2 (`orion-20261201T172510`:
+                       `worker-cold-wien-first` 3.465 ms vs `SB3 < 150 ms`, `511,532 pts/s`
+                       streaming, `worker-cancel-coop-kill` 11.677 ms / `hard-kill` 0.445 ms vs
+                       `SB4 < 100 ms`, 0 orphans). Marked `S0.3` `done`, unblocking `S1.6`.
 ```
