@@ -117,13 +117,17 @@ done
 base=docs/measurements/P3.1
 attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
 evidence=$attempt/raw
-mkdir -p "$evidence" "$attempt/criterion" "$attempt/tmp"
-export TMPDIR="$attempt/tmp"
+# Keep scratch fixtures and Criterion output outside $HOME so desktop file indexers (Baloo)
+# do not index temporary 500-part packs or 3.5 MiB save scratch files during timed runs.
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-p31-tmp.XXXXXXXX")
+criterion_dir=$tmp_root/criterion
+mkdir -p "$evidence" "$criterion_dir"
+export TMPDIR="$tmp_root"
 complete=0
 phase=Campaign
 cleanup() {
     kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
-    rm -rf "$attempt/tmp" >/dev/null 2>&1 || true
+    rm -rf "$tmp_root" >/dev/null 2>&1 || true
     if (( complete == 0 )); then
         conditions > "$attempt/conditions-exit.txt" 2>&1 || true
         printf "INCOMPLETE\n" > "$attempt/status.txt"
@@ -202,17 +206,17 @@ run_timed() { # $1 = tag, $2 = case
     printf '%s %s\n' "$(date -Is)" "$tag" >> "$attempt/order.txt"
     case $name in
         pb1_*|pb2_*|pb3_*)
-            OMNIA_PARTS_CASE="$name" OMNIA_PARTS_CSV="$evidence/$tag.csv" CRITERION_HOME="$attempt/criterion" \
+            OMNIA_PARTS_CASE="$name" OMNIA_PARTS_CSV="$evidence/$tag.csv" CRITERION_HOME="$criterion_dir" \
                 timeout --signal=TERM --kill-after=5s 300s "$parts_bin" --bench --exact "$name" --noplot \
                 --warm-up-time 0.5 --measurement-time 1 --sample-size 10 \
                 > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$? ;;
         pb4_*|pb5_*)
-            OMNIA_PARTS_DOC_CASE="$name" OMNIA_PARTS_DOC_CSV="$evidence/$tag.csv" CRITERION_HOME="$attempt/criterion" \
+            OMNIA_PARTS_DOC_CASE="$name" OMNIA_PARTS_DOC_CSV="$evidence/$tag.csv" CRITERION_HOME="$criterion_dir" \
                 timeout --signal=TERM --kill-after=5s 300s "$parts_doc_bin" --bench --exact "$name" --noplot \
                 --warm-up-time 0.5 --measurement-time 1 --sample-size 10 \
                 > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$? ;;
         preview_move_100_10k)
-            OMNIA_AGENT_CASE="$name" OMNIA_AGENT_CSV="$evidence/$tag.csv" CRITERION_HOME="$attempt/criterion" \
+            OMNIA_AGENT_CASE="$name" OMNIA_AGENT_CSV="$evidence/$tag.csv" CRITERION_HOME="$criterion_dir" \
                 timeout --signal=TERM --kill-after=5s 300s "$agent_bin" --bench --exact "$name" --noplot \
                 > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$? ;;
         *) fail "unknown case: $name" ;;
