@@ -23,7 +23,7 @@ use crate::{
     dialogs::{UnsavedChoice, UnsavedItem},
     document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
-    instruments::{InstrumentStrip, strip::STRIP_WIDTH},
+    instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
     persist::{RecentEntry, RecentFiles, WindowState},
@@ -89,7 +89,8 @@ pub fn dock_area(viewport: (f32, f32)) -> (f32, f32) {
 }
 
 /// Instruments with a sheet symbol, placed by the strip, Window > Instruments and
-/// [`ToggleInstrument`] (S3.2). The others have no symbol yet; floating frames arrive with U4.1.
+/// [`ToggleInstrument`] (S3.2) when no floating frame for that instrument is open yet; all other
+/// instruments (and already-open frames) open or raise in [`InstrumentLayer`] (U4.1).
 pub const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
     (
         InstrumentKind::Oscilloscope,
@@ -197,6 +198,7 @@ struct Sheet {
     toolbar: Entity<Toolbar>,
     canvas: Option<Entity<SheetCanvas>>,
     strip: Entity<InstrumentStrip>,
+    instruments: Entity<InstrumentLayer>,
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
@@ -210,6 +212,7 @@ struct Sheet {
     focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
     history_subscription: Option<Subscription>,
+    /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
     tab_strip_subscription: Option<Subscription>,
@@ -307,6 +310,7 @@ impl Workspace {
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
         let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
         let strip = cx.new(|_| InstrumentStrip::new());
+        let instruments = cx.new(|_| InstrumentLayer::new(&strip));
         let tab_strip = cx.new(|_| TabStrip::new(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
@@ -339,6 +343,7 @@ impl Workspace {
             toolbar,
             canvas,
             strip,
+            instruments,
             tab_strip,
             panels,
             status_bar,
@@ -1907,6 +1912,24 @@ impl Workspace {
         }
     }
 
+    fn toggle_instrument(&self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>) {
+        let action_id = crate::instruments::strip::spec_for(kind).id;
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if let Some(&(_, name, _)) = SHEET_INSTRUMENTS.iter().find(|entry| entry.0 == kind)
+            && !sheet.instruments.read(cx).is_open(kind)
+        {
+            self.place_instrument(action_id, name, window, cx);
+            return;
+        }
+        let instruments = sheet.instruments.clone();
+        instruments.update(cx, |layer, cx| layer.open(kind, window, cx));
+    }
+
     fn place_instrument(
         &self,
         action_id: &str,
@@ -2047,14 +2070,19 @@ impl Workspace {
 
     /// Closes any open menu or toolbar/part popover (called before opening a modal dialog, `UD3`).
     pub fn close_overlays(ws: &Entity<Self>, cx: &mut App) {
-        let (menu_bar, toolbar) = {
+        let (menu_bar, toolbar, instruments) = {
             let Some(sheet) = &ws.read(cx).sheet else {
                 return;
             };
-            (sheet.menu_bar.clone(), sheet.toolbar.clone())
+            (
+                sheet.menu_bar.clone(),
+                sheet.toolbar.clone(),
+                sheet.instruments.clone(),
+            )
         };
         menu_bar.update(cx, |bar, cx| bar.close(cx));
         toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+        instruments.update(cx, |layer, _| layer.cancel_drag());
     }
 
     pub fn focus_handle(&self) -> Option<&FocusHandle> {
@@ -2075,6 +2103,10 @@ impl Workspace {
 
     pub fn instrument_strip(&self) -> Option<&Entity<InstrumentStrip>> {
         self.sheet.as_ref().map(|sheet| &sheet.strip)
+    }
+
+    pub fn instrument_layer(&self) -> Option<&Entity<InstrumentLayer>> {
+        self.sheet.as_ref().map(|sheet| &sheet.instruments)
     }
 
     pub fn tab_strip(&self) -> Option<&Entity<TabStrip>> {
@@ -2688,6 +2720,14 @@ fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {
         .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
 }
 
+struct DispatchGuard(Rc<Cell<bool>>);
+
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 /// Guard the shared canvas actions on the workspace path (UINV5). A menu dispatch
 /// bubbles here when focus is in the chrome, so route it to the sheet's own listener.
 fn canvas_action<A: gpui::Action>(
@@ -2698,21 +2738,41 @@ fn canvas_action<A: gpui::Action>(
 ) -> gpui::Div {
     let enabled = actions::action_spec(id).unwrap().enabled;
     let state = sheet.state.clone();
-    let canvas = sheet.canvas.as_ref().map(Entity::downgrade);
+    let canvas_capture = sheet.canvas.as_ref().map(Entity::downgrade);
+    let canvas_bubble = sheet.canvas.as_ref().map(Entity::downgrade);
+    let dispatching = Rc::new(Cell::new(false));
     root.capture_action(move |_: &A, _, cx| {
-        if !enabled(state.read(cx)) {
+        let editing_label = canvas_capture
+            .as_ref()
+            .and_then(|canvas| canvas.upgrade())
+            .is_some_and(|canvas| canvas.read(cx).is_editing_label(cx));
+        if !enabled(state.read(cx)) || editing_label {
             cx.stop_propagation();
         }
     })
     .on_action(move |action: &A, window, cx| {
-        if let Some(canvas) = canvas.as_ref().and_then(|canvas| canvas.upgrade()) {
-            let focus = canvas.read(cx).focus_handle().clone();
-            // Starting a tool from the dock restores the sheet's single-key context (UQ14).
-            if focus_sheet {
-                window.focus(&focus, cx);
-            }
-            focus.dispatch_action(action, window, cx);
+        if dispatching.get() {
+            return;
         }
+        let Some(canvas) = canvas_bubble.as_ref().and_then(|canvas| canvas.upgrade()) else {
+            return;
+        };
+        if canvas.read(cx).is_editing_label(cx) {
+            return;
+        }
+        let focus = canvas.read(cx).focus_handle().clone();
+        // If focus is already inside the canvas, the action already traversed its
+        // listeners without being handled; re-dispatching would recurse endlessly.
+        if focus.contains_focused(window, cx) {
+            return;
+        }
+        dispatching.set(true);
+        let _guard = DispatchGuard(dispatching.clone());
+        // Starting a tool from the dock restores the sheet's single-key context (UQ14).
+        if focus_sheet {
+            window.focus(&focus, cx);
+        }
+        focus.dispatch_action(action, window, cx);
     })
 }
 
@@ -2788,6 +2848,16 @@ impl Render for Workspace {
             .when_some(sheet.canvas.clone(), |area, canvas| {
                 area.child(canvas.cached(StyleRefinement::default().size_full()))
             })
+            .child(
+                sheet.instruments.clone().cached(
+                    StyleRefinement::default()
+                        .absolute()
+                        .top(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .left(px(0.0)),
+                ),
+            )
             .child(
                 sheet.toast_layer.clone().cached(
                     StyleRefinement::default()
@@ -2938,13 +3008,7 @@ impl Render for Workspace {
                 this.select_all(cx);
             }))
             .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
-                let Some(&(_, name, action_id)) = SHEET_INSTRUMENTS
-                    .iter()
-                    .find(|entry| entry.0 == action.kind)
-                else {
-                    return;
-                };
-                this.place_instrument(action_id, name, window, cx);
+                this.toggle_instrument(action.kind, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleToolbox, _, cx| {
                 this.toggle_panel(Panel::Toolbox, cx);
@@ -5727,6 +5791,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn u5_1_menu_canvas_actions_do_not_recurse_while_editing_label(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc = doc_at(&h, 0, cx);
+        let (raw, label_pos, revision) = cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 8))
+                    .unwrap();
+                doc.apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt::ZERO,
+                    text: "VIN".into(),
+                }))
+                .unwrap();
+                cx.notify();
+            });
+            let pos = h.canvas.read(cx).camera().world_to_pixels(Pt::ZERO);
+            let revision = raw.read(cx).revision();
+            (raw, pos, revision)
+        });
+        cx.run_until_parked();
+
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: label_pos,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(label_pos, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| h.canvas.read(cx).is_editing_label(cx)),
+            "double-clicking a net label must open the inline label editor"
+        );
+
+        let menu_items = [
+            ("menu-edit", "menu-item-edit.rotate"),
+            ("menu-edit", "menu-item-edit.mirror_horizontal"),
+            ("menu-edit", "menu-item-edit.mirror_vertical"),
+            ("menu-place", "menu-item-place.wire"),
+        ];
+        // With focus inside the label editor (on the canvas focus handle), clicking any of the
+        // four menu actions must neither stack-overflow nor alter the document/tool.
+        for (menu, item) in menu_items {
+            click_on(cx, menu);
+            click_on(cx, item);
+            cx.update(|_, cx| {
+                assert!(h.canvas.read(cx).is_editing_label(cx));
+                assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+                assert_eq!(raw.read(cx).revision(), revision);
+            });
+        }
+
+        // Same guard when focus is in a dock while the label editor is still open.
+        let _dock = focus_toolbox(&h.workspace, cx);
+        for (menu, item) in menu_items {
+            click_on(cx, menu);
+            click_on(cx, item);
+            cx.update(|_, cx| {
+                assert!(h.canvas.read(cx).is_editing_label(cx));
+                assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+                assert_eq!(raw.read(cx).revision(), revision);
+            });
+        }
+    }
+
+    #[gpui::test]
     fn u2_5_undo_and_redo_via_menu_keys_and_toolbar_update_modified_state(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
         let doc_handle = doc_at(&h, 0, cx);
@@ -6170,5 +6301,264 @@ mod tests {
                 "begin_restore_entry must seed SheetCanvas's painted SheetDocument text cache (UB10)"
             );
         });
+    }
+
+    #[gpui::test]
+    fn utc_instrument_open_drag_raise_esc_clamp_and_close_with_zero_sheet_paints(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::instruments::{
+            layer::key_target as instrument_key_target, strip::item_selector,
+        };
+        use crate::key_target::KeyTarget;
+        use gpui::{MouseButton, ScrollDelta, ScrollEvent};
+
+        let (h, cx) = open(cx);
+        let layer = cx.update(|_, cx| h.workspace.read(cx).instrument_layer().unwrap().clone());
+        let strip = cx.update(|_, cx| h.workspace.read(cx).instrument_strip().unwrap().clone());
+        let router = cx.update(|window, cx| KeyTargetRouter::for_window(window, cx).unwrap());
+
+        // 0. Resizing with no frames open does not re-render InstrumentLayer via redundant notify.
+        let renders_before_empty_resize = cx.update(|_, cx| layer.read(cx).render_count());
+        cx.simulate_resize(size(px(1400.0), px(900.0)));
+        cx.run_until_parked();
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        let renders_after_empty_resize = cx.update(|_, cx| layer.read(cx).render_count());
+        assert_eq!(
+            renders_after_empty_resize - renders_before_empty_resize,
+            2,
+            "each window resize renders the layer once for its new bounds with 0 extra clamp_to notifies"
+        );
+
+        let strip_renders_before_open = cx.update(|_, cx| strip.read(cx).render_count());
+
+        fn click_selector(cx: &mut VisualTestContext, selector: &str) {
+            let center = bounds(cx, selector).center();
+            cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        }
+
+        // 1. Open two instruments from the strip; GPUI focus stays on the sheet, 0 sheet paints.
+        let paints_before_open = h.sheet_paints(cx);
+        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
+        click_selector(cx, &item_selector(InstrumentKind::Wattmeter));
+        assert_eq!(
+            h.sheet_paints(cx),
+            paints_before_open,
+            "opening two floating frames from the strip must cause 0 sheet paints (UINV2)"
+        );
+        assert!(h.sheet_focused(cx), "GPUI focus must stay on sheet (UQ14)");
+        cx.update(|_, cx| {
+            let l = layer.read(cx);
+            assert_eq!(l.open_count(), 2);
+            assert_eq!(l.top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(
+                l.frame_origin(InstrumentKind::FunctionGenerator),
+                Some(point(px(24.0), px(24.0)))
+            );
+            assert_eq!(
+                l.frame_origin(InstrumentKind::Wattmeter),
+                Some(point(px(48.0), px(48.0)))
+            );
+            assert_eq!(
+                router.read(cx).target(),
+                instrument_key_target(InstrumentKind::Wattmeter)
+            );
+            assert!(
+                strip.read(cx).render_count() > strip_renders_before_open,
+                "opening frames notifies InstrumentStrip to display placed dots (UK4)"
+            );
+        });
+
+        // 2. Drag the first instrument 200 px over 30 frames via its exposed header top edge.
+        let fg_header = cx
+            .debug_bounds("instrument-frame-function_generator-header")
+            .unwrap();
+        let drag_start = point(fg_header.origin.x + px(16.0), fg_header.origin.y + px(12.0));
+        let paints_before_drag = h.sheet_paints(cx);
+        cx.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::none());
+        for step in 1..=30 {
+            let pos = point(drag_start.x + px(200.0 * step as f32 / 30.0), drag_start.y);
+            cx.simulate_mouse_move(pos, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        }
+        cx.simulate_mouse_up(
+            point(drag_start.x + px(200.0), drag_start.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+
+        assert_eq!(
+            h.sheet_paints(cx),
+            paints_before_drag,
+            "30-frame instrument drag must cause 0 sheet paints (UB3, UINV2, UTC-instrument)"
+        );
+        assert!(h.sheet_focused(cx), "GPUI focus stays on sheet after drag");
+        cx.update(|_, cx| {
+            let l = layer.read(cx);
+            assert_eq!(l.top_kind(), Some(InstrumentKind::FunctionGenerator));
+            assert_eq!(
+                l.frame_origin(InstrumentKind::FunctionGenerator),
+                Some(point(px(224.0), px(24.0)))
+            );
+            assert_eq!(
+                router.read(cx).target(),
+                instrument_key_target(InstrumentKind::FunctionGenerator)
+            );
+        });
+
+        // 3. Click the second instrument: raises it on top and makes it the key target (0 paints).
+        let wm_bounds = cx.debug_bounds("instrument-frame-wattmeter").unwrap();
+        let wm_click = point(
+            wm_bounds.origin.x + px(24.0),
+            wm_bounds.origin.y + px(120.0),
+        );
+        let paints_before_click = h.sheet_paints(cx);
+        cx.simulate_mouse_down(wm_click, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(wm_click, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            paints_before_click,
+            "raising another frame on click must cause 0 sheet paints (UINV2)"
+        );
+        assert!(h.sheet_focused(cx), "GPUI focus stays on sheet after click");
+        cx.update(|_, cx| {
+            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(
+                router.read(cx).target(),
+                instrument_key_target(InstrumentKind::Wattmeter)
+            );
+        });
+
+        // 4. Scroll wheel over a floating frame is occluded and never zooms or paints the sheet.
+        let zoom_before_scroll = cx.update(|_, cx| h.canvas.read(cx).camera().zoom());
+        let paints_before_scroll = h.sheet_paints(cx);
+        cx.simulate_event(ScrollEvent {
+            position: wm_click,
+            delta: ScrollDelta::Lines(point(0.0, 3.0)),
+            modifiers: Modifiers::none(),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| h.canvas.read(cx).camera().zoom()),
+            zoom_before_scroll,
+            "scroll wheel over a floating frame must not zoom the sheet"
+        );
+        assert_eq!(h.sheet_paints(cx), paints_before_scroll);
+
+        // 5. Esc returns key target to Sheet; GPUI focus stays on sheet; at most 1 modality paint.
+        let paints_before_esc = h.sheet_paints(cx);
+        keys(cx, "escape");
+        let modality_paints = h.sheet_paints(cx) - paints_before_esc;
+        assert!(
+            modality_paints <= 1,
+            "Esc after mouse click may trigger at most 1 modality paint (UQ15), got {modality_paints}"
+        );
+        assert!(h.sheet_focused(cx), "GPUI focus stays on sheet after Esc");
+        cx.update(|_, cx| {
+            assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
+            assert_eq!(layer.read(cx).open_count(), 2);
+            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::Wattmeter));
+        });
+
+        // 6. Clicking an already-open instrument's strip button raises it (UD5).
+        // First click switches modality back from keyboard to mouse (at most 1 modality paint).
+        let paints_before_strip_raise = h.sheet_paints(cx);
+        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
+        assert!(
+            h.sheet_paints(cx) - paints_before_strip_raise <= 1,
+            "returning to mouse modality may trigger at most 1 modality paint (UQ15)"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(
+                layer.read(cx).top_kind(),
+                Some(InstrumentKind::FunctionGenerator)
+            );
+            assert_eq!(
+                router.read(cx).target(),
+                instrument_key_target(InstrumentKind::FunctionGenerator)
+            );
+        });
+
+        // 7. Close button closes only that frame without dragging and returns key target to Sheet.
+        let paints_before_close = h.sheet_paints(cx);
+        let strip_renders_before_close = cx.update(|_, cx| strip.read(cx).render_count());
+        click_selector(cx, "instrument-frame-function_generator-close");
+        assert_eq!(
+            h.sheet_paints(cx),
+            paints_before_close,
+            "closing a floating frame must cause 0 sheet paints (UINV2)"
+        );
+        cx.update(|_, cx| {
+            let l = layer.read(cx);
+            assert_eq!(l.open_count(), 1);
+            assert!(!l.is_open(InstrumentKind::FunctionGenerator));
+            assert_eq!(l.top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
+            assert!(
+                strip.read(cx).render_count() > strip_renders_before_close,
+                "closing a frame notifies InstrumentStrip to clear its placed dot (UK4)"
+            );
+        });
+
+        // 8. Resizing the window clamps open frames so their headers stay inside sheet-area (UD5).
+        let wm_hdr = cx
+            .debug_bounds("instrument-frame-wattmeter-header")
+            .unwrap();
+        let drag_right_start = point(wm_hdr.origin.x + px(16.0), wm_hdr.origin.y + px(12.0));
+        cx.simulate_mouse_down(drag_right_start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            point(
+                drag_right_start.x + px(900.0),
+                drag_right_start.y + px(500.0),
+            ),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            point(
+                drag_right_start.x + px(900.0),
+                drag_right_start.y + px(500.0),
+            ),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        cx.run_until_parked();
+        let sheet_rect = bounds(cx, "sheet-area");
+        let clamped_hdr = cx
+            .debug_bounds("instrument-frame-wattmeter-header")
+            .unwrap();
+        assert!(
+            clamped_hdr.origin.x >= sheet_rect.origin.x
+                && clamped_hdr.origin.x + clamped_hdr.size.width
+                    <= sheet_rect.origin.x + sheet_rect.size.width + px(0.5)
+                && clamped_hdr.origin.y >= sheet_rect.origin.y
+                && clamped_hdr.origin.y + clamped_hdr.size.height
+                    <= sheet_rect.origin.y + sheet_rect.size.height + px(0.5),
+            "clamped header {clamped_hdr:?} must stay inside sheet-area {sheet_rect:?} (UD5)"
+        );
+
+        // 9. Opening docks shrinks sheet-area and clamps open frames again (UD5).
+        keys(cx, "ctrl-1 ctrl-2");
+        let docked_sheet = bounds(cx, "sheet-area");
+        let docked_hdr = cx
+            .debug_bounds("instrument-frame-wattmeter-header")
+            .unwrap();
+        assert!(
+            docked_hdr.origin.x >= docked_sheet.origin.x
+                && docked_hdr.origin.x + docked_hdr.size.width
+                    <= docked_sheet.origin.x + docked_sheet.size.width + px(0.5)
+                && docked_hdr.origin.y >= docked_sheet.origin.y
+                && docked_hdr.origin.y + docked_hdr.size.height
+                    <= docked_sheet.origin.y + docked_sheet.size.height + px(0.5),
+            "dock-clamped header {docked_hdr:?} must stay inside sheet-area {docked_sheet:?} (UD5)"
+        );
     }
 }
