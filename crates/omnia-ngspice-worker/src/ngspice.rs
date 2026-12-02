@@ -358,7 +358,7 @@ fn is_fatal_error_line(text: &str) -> bool {
     {
         return false;
     }
-    lower.starts_with("error:")
+    lower.starts_with("error")
         || lower.contains("fatal")
         || lower.contains("simulation(s) aborted")
         || lower.contains("simulation aborted")
@@ -1352,6 +1352,7 @@ mod tests {
         ));
         assert!(!is_fatal_error_line("Note: Starting dynamic gmin stepping"));
         assert!(is_fatal_error_line("Error: no such device V99"));
+        assert!(is_fatal_error_line("Error on line 3: unknown parameter"));
         assert!(is_fatal_error_line("run simulation(s) aborted"));
         assert!(is_fatal_error_line(
             "doAnalyses: TRAN: Timestep too small; time = 1.2e-5, timestep = 1e-18"

@@ -75,8 +75,19 @@ if (-not (Test-Path $MsysBash)) {
 $Tarball = Join-Path $WorkDirAbs "ngspice-$NgspiceVer.tar.gz"
 if (-not (Test-Path $Tarball)) {
     Write-Host "==> Downloading ngspice-$NgspiceVer.tar.gz..."
-    $ProgressPreference = "SilentlyContinue"
-    Invoke-WebRequest -Uri $NgspiceUrl -OutFile $Tarball -UseBasicParsing
+    # SourceForge serves an HTML countdown page to browser/PowerShell User-Agents;
+    # curl.exe (or a curl User-Agent) receives the direct 302 redirect to the tarball.
+    $CurlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($CurlCmd) {
+        & $CurlCmd.Source -fsSL --retry 3 --retry-delay 2 -o $Tarball $NgspiceUrl
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $Tarball
+            throw "curl.exe failed to download $NgspiceUrl (exit code $LASTEXITCODE)"
+        }
+    } else {
+        $ProgressPreference = "SilentlyContinue"
+        Invoke-WebRequest -Uri $NgspiceUrl -UserAgent "curl/8.0.0" -OutFile $Tarball -UseBasicParsing
+    }
 }
 
 Write-Host "==> Verifying tarball SHA-256..."

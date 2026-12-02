@@ -786,4 +786,91 @@ mod tests {
         let mut cur = Cursor::new(bad_batch);
         assert!(read_response(&mut cur, &mut buf).is_err());
     }
+
+    #[test]
+    fn multi_frame_dc_and_ac_chunking_round_trips() {
+        // Verify max_matrix_points_per_frame stays strictly within MAX_FRAME_BYTES even for wide
+        // channel counts, and that multiple DC/AC chunks round-trip cleanly before RunDone.
+        let dc_cap = max_matrix_points_per_frame(MAX_RAW_CHANNELS, 1);
+        assert!(dc_cap >= 1);
+        let dc_row_bytes = (1usize + MAX_RAW_CHANNELS as usize) * 8;
+        assert!(6 + dc_cap * dc_row_bytes <= MAX_FRAME_BYTES as usize);
+
+        let ac_cap = max_matrix_points_per_frame(MAX_RAW_CHANNELS, 2);
+        assert!(ac_cap >= 1);
+        let ac_row_bytes = (1usize + 2 * MAX_RAW_CHANNELS as usize) * 8;
+        assert!(6 + ac_cap * ac_row_bytes <= MAX_FRAME_BYTES as usize);
+
+        let chunks = vec![
+            Response::DcResult {
+                channels: 2,
+                points: 2,
+                data: vec![0.0, 1.0, 2.0, 1.0, 1.5, 2.5],
+            },
+            Response::DcResult {
+                channels: 2,
+                points: 1,
+                data: vec![2.0, 2.0, 3.0],
+            },
+            Response::RunDone { total_points: 3 },
+            Response::AcResult {
+                channels: 1,
+                points: 1,
+                data: vec![10.0, 1.0, 0.0],
+            },
+            Response::AcResult {
+                channels: 1,
+                points: 1,
+                data: vec![100.0, 0.5, -0.5],
+            },
+            Response::RunDone { total_points: 2 },
+        ];
+        let mut wire = Vec::new();
+        for resp in &chunks {
+            write_response(&mut wire, resp).unwrap();
+        }
+        let mut cur = Cursor::new(wire);
+        let mut buf = Vec::new();
+        for expected in &chunks {
+            let got = read_response(&mut cur, &mut buf).unwrap().unwrap();
+            assert_eq!(&got, expected);
+        }
+        assert_eq!(read_response(&mut cur, &mut buf).unwrap(), None);
+    }
+
+    #[test]
+    fn error_frame_truncates_utf8_safely() {
+        // Multi-byte UTF-8 characters repeated past MAX_ERROR_MESSAGE_BYTES and
+        // MAX_ERROR_DETAIL_LINE_BYTES.
+        let long_msg = "⚡".repeat(2000); // 6000 bytes (3-byte UTF-8)
+        let long_line = "Ω".repeat(1000); // 2000 bytes (2-byte UTF-8)
+        let details: Vec<String> = (0..200).map(|_| long_line.clone()).collect();
+        let resp = Response::Error {
+            kind: WorkerErrorKind::Solver,
+            message: long_msg,
+            detail_lines: details,
+        };
+        let mut wire = Vec::new();
+        write_response(&mut wire, &resp).unwrap();
+        let mut cur = Cursor::new(wire);
+        let mut buf = Vec::new();
+        let decoded = read_response(&mut cur, &mut buf).unwrap().unwrap();
+        match decoded {
+            Response::Error {
+                kind,
+                message,
+                detail_lines,
+            } => {
+                assert_eq!(kind, WorkerErrorKind::Solver);
+                assert!(message.len() <= MAX_ERROR_MESSAGE_BYTES);
+                assert!(!message.is_empty());
+                assert!(detail_lines.len() <= MAX_ERROR_DETAIL_LINES);
+                for line in &detail_lines {
+                    assert!(line.len() <= MAX_ERROR_DETAIL_LINE_BYTES);
+                    assert!(!line.is_empty());
+                }
+            }
+            other => panic!("expected Error frame, got {other:?}"),
+        }
+    }
 }

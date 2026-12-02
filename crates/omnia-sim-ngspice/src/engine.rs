@@ -438,9 +438,15 @@ impl SimRunHandle for NgspiceRunHandle {
         if guard.pause_ack {
             Ok(())
         } else {
+            let timed_out_live = !guard.finished && !guard.cancelled;
             guard.paused = false;
-            if !guard.finished && !guard.cancelled {
+            guard.pause_ack = false;
+            if timed_out_live {
                 guard.sim_state = prev_state;
+            }
+            drop(guard);
+            if timed_out_live && let Ok(mut w) = self.stdin.lock() {
+                let _ = write_request(&mut *w, &Request::Resume);
             }
             Err(SimError::InvalidRequest(
                 "simulation did not pause before finishing or timing out",
@@ -794,12 +800,21 @@ fn drive_worker_session(ctx: &mut MonitorContext) -> Result<SimResult, SimError>
                         }
                     }
                     Response::Paused { sim_time_s } => {
-                        let mut guard = ctx.control.state.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.pause_ack = true;
-                        if guard.paused {
-                            guard.sim_state = SimState::Paused { sim_time_s };
+                        let send_resume = {
+                            let mut guard =
+                                ctx.control.state.lock().unwrap_or_else(|e| e.into_inner());
+                            if guard.paused {
+                                guard.pause_ack = true;
+                                guard.sim_state = SimState::Paused { sim_time_s };
+                                ctx.control.cv.notify_all();
+                                false
+                            } else {
+                                !guard.cancelled && !guard.finished
+                            }
+                        };
+                        if send_resume && let Ok(mut w) = ctx.stdin.lock() {
+                            let _ = write_request(&mut *w, &Request::Resume);
                         }
-                        ctx.control.cv.notify_all();
                     }
                     Response::Resumed => {
                         let mut guard = ctx.control.state.lock().unwrap_or_else(|e| e.into_inner());
