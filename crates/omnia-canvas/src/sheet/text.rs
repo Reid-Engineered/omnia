@@ -29,7 +29,9 @@ use std::{cmp::Reverse, sync::Arc};
 use gpui::{
     Bounds, Font, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point, px,
 };
-use omnia_doc::{Doc, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, SymbolId};
+use omnia_doc::{
+    Doc, DocLineage, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, SymbolId,
+};
 use omnia_symbols::{SymbolDef, SymbolLibrary};
 
 use crate::{
@@ -291,6 +293,24 @@ pub(super) struct TextFrame<'a> {
     pub(super) theme: &'static omnia_theme::Theme,
 }
 
+/// Pre-synced [`TextCache`] built off the UI thread after loading a document (`UB10`, `D8`).
+///
+/// Computing deterministic part-label placements across a large document runs thousands of
+/// spatial queries against `Doc`; preparing the cache on the background executor right after
+/// `Doc::load` avoids stalling the first UI-thread paint of a newly opened sheet (`B5`).
+#[derive(Debug)]
+pub struct PreparedTextCache(pub(super) TextCache);
+
+impl PreparedTextCache {
+    /// Computes deterministic display strings, part-label placements, and query overhang bounds
+    /// for `doc` at its current `Doc::revision` without touching any window or text system.
+    pub fn prepare(doc: &Doc) -> Self {
+        let mut cache = TextCache::new();
+        cache.sync(doc);
+        Self(cache)
+    }
+}
+
 /// Persistent per-sheet shaped-line cache and reusable candidate buffer (D6, B10).
 #[derive(Debug)]
 pub(crate) struct TextCache {
@@ -315,11 +335,14 @@ pub(crate) struct TextCache {
     /// Max world-space overhang `(left, right, top, bottom)` of any placed part label beyond the
     /// part's visual body, computed once per revision so edge-crossing labels are never missed.
     max_part_overhang_nm: (i32, i32, i32, i32),
+    doc_lineage: Option<DocLineage>,
     doc_revision: Option<u64>,
     semibold: Font,
     medium: Font,
     #[cfg(test)]
     shape_count: u64,
+    #[cfg(test)]
+    placement_runs: u64,
 }
 
 impl TextCache {
@@ -351,6 +374,7 @@ impl TextCache {
             rail_pills: Vec::new(),
             max_net_chars: 0,
             max_part_overhang_nm: (0, 0, 0, 0),
+            doc_lineage: None,
             doc_revision: None,
             semibold: Font {
                 weight: FontWeight::SEMIBOLD,
@@ -362,7 +386,18 @@ impl TextCache {
             },
             #[cfg(test)]
             shape_count: 0,
+            #[cfg(test)]
+            placement_runs: 0,
         }
+    }
+
+    pub(crate) fn is_synced_for(&self, doc: &Doc) -> bool {
+        self.doc_revision == Some(doc.revision()) && self.doc_lineage == Some(doc.lineage())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placement_runs(&self) -> u64 {
+        self.placement_runs
     }
 
     /// Releases cached `ShapedLine`s for deleted, emptied, or edited items on `Doc::revision`
@@ -370,8 +405,10 @@ impl TextCache {
     /// and computes deterministic part-label placements once per revision (B10).
     fn sync(&mut self, doc: &Doc) {
         let revision = doc.revision();
-        if self.doc_revision != Some(revision) {
+        let lineage = doc.lineage();
+        if self.doc_revision != Some(revision) || self.doc_lineage != Some(lineage) {
             self.doc_revision = Some(revision);
+            self.doc_lineage = Some(lineage);
             let total_items = doc.part_count() + doc.wires().count() + doc.labels().count();
             self.query_buf.clear();
             self.query_buf.reserve(total_items);
@@ -423,6 +460,10 @@ impl TextCache {
     /// per document revision using local `Doc::query` checks against neighbouring symbols, wires,
     /// labels, and already-placed sibling part labels.
     fn place_part_labels(&mut self, doc: &Doc) {
+        #[cfg(test)]
+        {
+            self.placement_runs += 1;
+        }
         let doc_bounds = document_visual_bounds(doc, &self.library);
         let pad_nm = (4.0 * PX_TO_NM_100).round() as i32;
 
@@ -2980,5 +3021,86 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn ub10_prepared_text_cache_is_send_and_matches_sync_deterministically() {
+        fn assert_send<T: Send>() {}
+        assert_send::<PreparedTextCache>();
+
+        let mut doc = Doc::new();
+        let library = SymbolLibrary::builtin();
+        let sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let def = library.get(sym);
+        let pins: Vec<Pt> = def.pins.iter().map(|p| p.at).collect();
+        for i in 0..8 {
+            doc.apply(omnia_doc::Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: Pt {
+                        x: i * 4 * GRID_NM,
+                        y: (i % 2) * 3 * GRID_NM,
+                    },
+                    orient: omnia_doc::Orient::IDENTITY,
+                    designator: format!("R{}", i + 1).into(),
+                    value: "10k".into(),
+                },
+                local_pins: pins.clone(),
+                local_bounds: def.bounds,
+                def: omnia_doc::PlaceDef::Unmodelled,
+                params: omnia_doc::Params::new(),
+            })
+            .unwrap();
+        }
+        doc.apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+            at: Pt {
+                x: 2 * GRID_NM,
+                y: -3 * GRID_NM,
+            },
+            text: "VCC".into(),
+        }))
+        .unwrap();
+
+        let prepared = PreparedTextCache::prepare(&doc);
+        let mut synced = TextCache::new();
+        synced.sync(&doc);
+
+        assert_eq!(prepared.0.doc_revision, Some(doc.revision()));
+        assert_eq!(prepared.0.doc_lineage, Some(doc.lineage()));
+        assert!(prepared.0.is_synced_for(&doc));
+        assert_eq!(prepared.0.doc_revision, synced.doc_revision);
+        assert_eq!(prepared.0.doc_lineage, synced.doc_lineage);
+        assert_eq!(prepared.0.max_net_chars, synced.max_net_chars);
+        assert_eq!(prepared.0.max_part_overhang_nm, synced.max_part_overhang_nm);
+        assert_eq!(prepared.0.part_lines.len(), synced.part_lines.len());
+        for (a, b) in prepared.0.part_lines.iter().zip(synced.part_lines.iter()) {
+            assert_eq!(a.designator.display, b.designator.display);
+            assert_eq!(a.value.display, b.value.display);
+            assert_eq!(a.placement, b.placement);
+            assert_eq!(a.placed_world, b.placed_world);
+        }
+        assert_eq!(prepared.0.label_lines.len(), synced.label_lines.len());
+        for (a, b) in prepared.0.label_lines.iter().zip(synced.label_lines.iter()) {
+            assert_eq!(a.display, b.display);
+        }
+
+        // A different Doc with the same revision must NOT match lineage.
+        let mut other = Doc::new();
+        for _ in 0..doc.revision() {
+            other
+                .apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt::ZERO,
+                    text: "OTHER".into(),
+                }))
+                .unwrap();
+        }
+        assert_eq!(other.revision(), doc.revision());
+        assert_ne!(other.lineage(), doc.lineage());
+        assert!(!prepared.0.is_synced_for(&other));
+        let mut prepared_cache = prepared.0;
+        let runs_before = prepared_cache.placement_runs();
+        prepared_cache.sync(&other);
+        assert_eq!(prepared_cache.placement_runs(), runs_before + 1);
+        assert!(prepared_cache.is_synced_for(&other));
     }
 }

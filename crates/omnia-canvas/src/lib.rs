@@ -23,7 +23,7 @@ pub use instrument_host::{
 };
 pub use overlay::{CachedSheet, NetHighlight, OverlayEvent, OverlayPaintScope, OverlayView};
 pub use selection::{RubberBand, Selection, SelectionState};
-pub use sheet::SheetView;
+pub use sheet::{PreparedTextCache, SheetView};
 pub use tool::{
     CanvasClipboard, CanvasNotice, FOLLOW_PREVIEW_CAP, FollowPreview, LabelEditTarget,
     LabelGesture, LabelTarget, PasteGesture, PlaceProvider, PlaceRequest,
