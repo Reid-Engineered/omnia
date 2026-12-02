@@ -178,6 +178,7 @@ pub struct BgWakeup {
 }
 
 struct WakeState {
+    bg_started: bool,
     bg_finished: bool,
     pause_requested: bool,
     resume_requested: bool,
@@ -190,6 +191,7 @@ impl BgWakeup {
         Self {
             inner: Arc::new((
                 Mutex::new(WakeState {
+                    bg_started: false,
                     bg_finished: true,
                     pause_requested: false,
                     resume_requested: false,
@@ -201,13 +203,34 @@ impl BgWakeup {
         }
     }
 
-    fn reset_for_run(&self) {
+    /// Prepares the run lifecycle flags without wiping any early `pause_requested` or
+    /// `cancel_requested` that the stdin control thread already delivered before `bg_run`.
+    fn prepare_for_run(&self) {
         if let Ok(mut g) = self.inner.0.lock() {
+            g.bg_started = false;
             g.bg_finished = false;
+            g.missing_probe_detected = false;
+        }
+    }
+
+    /// Clears per-run control requests after a run finishes cleanly.
+    fn clear_after_run(&self) {
+        if let Ok(mut g) = self.inner.0.lock() {
+            g.bg_started = false;
+            g.bg_finished = true;
             g.pause_requested = false;
             g.resume_requested = false;
             g.cancel_requested = false;
             g.missing_probe_detected = false;
+        }
+    }
+
+    fn mark_bg_started(&self) {
+        if let Ok(mut g) = self.inner.0.lock()
+            && !g.bg_started
+        {
+            g.bg_started = true;
+            self.inner.1.notify_all();
         }
     }
 
@@ -300,15 +323,14 @@ impl CallbackInner {
         self.missing_probe = None;
     }
 
-    fn all_diagnostics(&self) -> Vec<String> {
-        let mut out = Vec::with_capacity(self.error_lines.len() + self.stdout_tail.len());
-        out.extend(self.error_lines.iter().cloned());
-        for line in &self.stdout_tail {
-            if !out.contains(line) {
-                out.push(line.clone());
-            }
+    /// Returns captured stderr / diagnostic lines only (excluding unrelated stdout banners so
+    /// `SD13` attribution does not blame unrelated devices or nodes).
+    fn error_diagnostics(&self) -> Vec<String> {
+        if !self.error_lines.is_empty() {
+            self.error_lines.clone()
+        } else {
+            self.stdout_tail.clone()
         }
-        out
     }
 }
 
@@ -321,23 +343,55 @@ fn normalize_probe(name: &str) -> String {
     }
 }
 
-fn is_solver_error_line(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("error")
-        || lower.contains("aborted")
-        || lower.contains("singular matrix")
+/// Returns true only for fatal ngspice solver errors, never for homotopy progress warnings such
+/// as `"Warning: Dynamic gmin stepping failed"` or `"Warning: singular matrix"` when ngspice
+/// subsequently converges via gmin/source stepping.
+fn is_fatal_error_line(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.starts_with("warning:") || lower.starts_with("note:") {
+        return false;
+    }
+    if lower.contains("dynamic gmin stepping failed")
+        || lower.contains("true gmin stepping failed")
+        || lower.contains("source stepping failed")
+        || lower.contains("direct newton iteration failed")
+    {
+        return false;
+    }
+    lower.starts_with("error:")
+        || lower.contains("fatal")
+        || lower.contains("simulation(s) aborted")
+        || lower.contains("simulation aborted")
         || lower.contains("timestep too small")
         || lower.contains("time step too small")
-        || lower.contains("no convergence")
-        || lower.contains("failed to converge")
-        || lower.contains("gmin stepping failed")
-        || lower.contains("source stepping failed")
-        || lower.contains("operating point failed")
-        || lower.contains("dc solution failed")
+        || lower.contains("controlled exit")
+        || lower.contains("unable to find definition")
+        || (lower.contains("doanalyses:")
+            && (lower.contains("no convergence")
+                || lower.contains("singular matrix")
+                || lower.contains("failed")
+                || lower.contains("aborted")))
+}
+
+/// Returns true for genuine solver-failure diagnostics (used to distinguish a missing plot caused
+/// by a solver abort from a missing probe vector on a valid plot).
+fn is_solver_failure_diagnostic(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    is_fatal_error_line(text)
+        || lower.contains("singular matrix")
         || lower.contains("check node")
         || lower.contains("no dc path")
-        || lower.contains("unable to find definition")
-        || lower.contains("controlled exit")
+        || lower.contains("no convergence")
+        || lower.contains("failed to converge")
+        || lower.contains("operating point failed")
+        || lower.contains("dc solution failed")
+}
+
+/// Returns true for any diagnostic/warning/error line worth keeping in `error_lines` so that if
+/// the run actually fails (missing plot or fatal error), `SD13` can attribute the offending nodes.
+fn is_diagnostic_line(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    is_solver_failure_diagnostic(text) || lower.starts_with("warning:")
 }
 
 unsafe extern "C" fn cb_send_char(msg: *mut c_char, _ident: c_int, userdata: *mut c_void) -> c_int {
@@ -356,8 +410,8 @@ unsafe extern "C" fn cb_send_char(msg: *mut c_char, _ident: c_int, userdata: *mu
             .unwrap_or(&text)
             .trim();
         let is_stderr = text.starts_with("stderr ");
-        if !trimmed.is_empty() && (is_stderr || is_solver_error_line(trimmed)) {
-            if is_solver_error_line(trimmed) {
+        if !trimmed.is_empty() && (is_stderr || is_diagnostic_line(trimmed)) {
+            if is_fatal_error_line(trimmed) {
                 guard.last_error = Some(trimmed.to_owned());
             }
             if guard.error_lines.len() >= MAX_DIAG_LINES {
@@ -522,6 +576,9 @@ unsafe extern "C" fn cb_send_data(
         let t = unsafe { (*t_ptr).creal };
 
         let n_probes = guard.probe_indices.len();
+        if n_probes != guard.requested_probes.len() {
+            return 0;
+        }
         for p in 0..n_probes {
             let idx = guard.probe_indices[p];
             if idx >= veccount {
@@ -541,6 +598,7 @@ unsafe extern "C" fn cb_send_data(
             guard.sink = Some(sink);
         }
     }
+    state.wakeup.mark_bg_started();
     0
 }
 
@@ -554,6 +612,8 @@ unsafe extern "C" fn cb_bg_thread_running(
         state.bg_ever_started.store(true, Ordering::Release);
         if not_running {
             state.wakeup.mark_bg_finished();
+        } else {
+            state.wakeup.mark_bg_started();
         }
     }
     0
@@ -724,18 +784,44 @@ impl NgspiceLib {
         self.state_ref()
             .inner
             .lock()
-            .map(|g| g.all_diagnostics())
+            .map(|g| g.error_diagnostics())
             .unwrap_or_default()
     }
 
-    fn check_solver_error(&self) -> Result<(), NgspiceError> {
+    fn check_fatal_error(&self) -> Result<(), NgspiceError> {
         let guard = self
             .state_ref()
             .inner
             .lock()
             .map_err(|_| NgspiceError::solver("callback lock poisoned", vec![]))?;
         if let Some(err) = &guard.last_error {
-            return Err(NgspiceError::solver(err.clone(), guard.all_diagnostics()));
+            return Err(NgspiceError::solver(err.clone(), guard.error_diagnostics()));
+        }
+        Ok(())
+    }
+
+    /// Called only when a requested vector is absent after `run`: if stderr diagnostics recorded a
+    /// solver failure (including singular-matrix or convergence warnings that preceded an aborted
+    /// plot), surface that solver error instead of misreporting `MissingSignal`.
+    fn check_solver_diagnostics_on_missing_vec(&self) -> Result<(), NgspiceError> {
+        let guard = self
+            .state_ref()
+            .inner
+            .lock()
+            .map_err(|_| NgspiceError::solver("callback lock poisoned", vec![]))?;
+        if let Some(err) = &guard.last_error {
+            return Err(NgspiceError::solver(err.clone(), guard.error_diagnostics()));
+        }
+        if let Some(diag) = guard
+            .error_lines
+            .iter()
+            .rev()
+            .find(|l| is_solver_failure_diagnostic(l))
+        {
+            return Err(NgspiceError::solver(
+                diag.clone(),
+                guard.error_diagnostics(),
+            ));
         }
         Ok(())
     }
@@ -785,12 +871,12 @@ impl NgspiceLib {
 
     fn read_real_vec(&self, name: &str) -> Result<Vec<f64>, NgspiceError> {
         let Some(info) = self.get_vec_info(name)? else {
-            self.check_solver_error()?;
+            self.check_solver_diagnostics_on_missing_vec()?;
             return Err(NgspiceError::missing_signal(name));
         };
         let len = info.v_length;
         if len <= 0 {
-            self.check_solver_error()?;
+            self.check_solver_diagnostics_on_missing_vec()?;
             return Err(NgspiceError::missing_signal(name));
         }
         let n = len as usize;
@@ -807,12 +893,12 @@ impl NgspiceLib {
 
     fn read_complex_vec(&self, name: &str) -> Result<Vec<(f64, f64)>, NgspiceError> {
         let Some(info) = self.get_vec_info(name)? else {
-            self.check_solver_error()?;
+            self.check_solver_diagnostics_on_missing_vec()?;
             return Err(NgspiceError::missing_signal(name));
         };
         let len = info.v_length;
         if len <= 0 {
-            self.check_solver_error()?;
+            self.check_solver_diagnostics_on_missing_vec()?;
             return Err(NgspiceError::missing_signal(name));
         }
         let n = len as usize;
@@ -847,7 +933,7 @@ impl NgspiceLib {
         }
         self.load_circuit(netlist)?;
         self.command("run")?;
-        self.check_solver_error()?;
+        self.check_fatal_error()?;
 
         let mut out = Vec::with_capacity(probes.len());
         for p in probes {
@@ -877,7 +963,7 @@ impl NgspiceLib {
         }
         self.load_circuit(netlist)?;
         self.command("run")?;
-        self.check_solver_error()?;
+        self.check_fatal_error()?;
 
         let scale_name = self
             .state_ref()
@@ -946,7 +1032,7 @@ impl NgspiceLib {
         }
         self.load_circuit(netlist)?;
         self.command("run")?;
-        self.check_solver_error()?;
+        self.check_fatal_error()?;
 
         let scale_name = self
             .state_ref()
@@ -1002,7 +1088,7 @@ impl NgspiceLib {
         sink: Box<dyn SampleSink>,
     ) -> Result<(), NgspiceError> {
         self.reset_circuit();
-        self.state_ref().wakeup.reset_for_run();
+        self.state_ref().wakeup.prepare_for_run();
         {
             let mut guard = self
                 .state_ref()
@@ -1024,7 +1110,7 @@ impl NgspiceLib {
         self.mark_bg_ever_started();
         if let Err(e) = self.command("bg_run") {
             self.bg_active = false;
-            self.state_ref().wakeup.mark_bg_finished();
+            self.state_ref().wakeup.clear_after_run();
             if let Ok(mut guard) = self.state_ref().inner.lock() {
                 guard.streaming_active = false;
                 guard.sink = None;
@@ -1081,7 +1167,10 @@ impl NgspiceLib {
                         if g.missing_probe_detected && !missing_halt_attempted {
                             break Action::MissingHalt;
                         }
-                        if g.pause_requested {
+                        // Keep an early `Pause` pending until `ngspice`'s background thread is
+                        // actually running (`bg_started` or `is_running()`), avoiding the window
+                        // between `bg_run` returning and `fl_exited` clearing.
+                        if g.pause_requested && (g.bg_started || self.is_running()) {
                             g.pause_requested = false;
                             break Action::Pause;
                         }
@@ -1098,11 +1187,6 @@ impl NgspiceLib {
             match action {
                 Action::Pause => {
                     if self.is_running() && self.bg_halt().is_ok() {
-                        // Wait for ngspice background thread to halt cleanly.
-                        let halt_deadline = Instant::now() + Duration::from_secs(2);
-                        while self.is_running() && Instant::now() < halt_deadline {
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
                         // Flush any buffered samples before reporting `Paused`.
                         let t = if let Ok(mut guard) = self.state_ref().inner.lock() {
                             if let Some(sink) = guard.sink.as_mut() {
@@ -1118,6 +1202,7 @@ impl NgspiceLib {
                 }
                 Action::Resume => {
                     if let Ok(mut g) = wakeup.inner.0.lock() {
+                        g.bg_started = false;
                         g.bg_finished = false;
                     }
                     paused = false;
@@ -1151,6 +1236,7 @@ impl NgspiceLib {
             std::thread::sleep(Duration::from_millis(1));
         }
         self.bg_active = false;
+        self.state_ref().wakeup.clear_after_run();
 
         let (missing, total_points, last_error, diags) = {
             let mut guard = self
@@ -1167,7 +1253,7 @@ impl NgspiceLib {
             let missing = guard.missing_probe.clone();
             let total_points = guard.total_points;
             let last_error = guard.last_error.clone();
-            let diags = guard.all_diagnostics();
+            let diags = guard.error_diagnostics();
             guard.sink = None;
             (missing, total_points, last_error, diags)
         };
@@ -1247,5 +1333,31 @@ impl Drop for NgspiceLib {
             drop(self.state.take());
             drop(self.guard.take());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn homotopy_warnings_are_not_fatal_errors() {
+        assert!(!is_fatal_error_line(
+            "Warning: Dynamic gmin stepping failed"
+        ));
+        assert!(!is_fatal_error_line("Warning: True gmin stepping failed"));
+        assert!(!is_fatal_error_line("Warning: source stepping failed"));
+        assert!(!is_fatal_error_line(
+            "Warning: singular matrix: check node n1"
+        ));
+        assert!(!is_fatal_error_line("Note: Starting dynamic gmin stepping"));
+        assert!(is_fatal_error_line("Error: no such device V99"));
+        assert!(is_fatal_error_line("run simulation(s) aborted"));
+        assert!(is_fatal_error_line(
+            "doAnalyses: TRAN: Timestep too small; time = 1.2e-5, timestep = 1e-18"
+        ));
+        assert!(is_fatal_error_line(
+            "doAnalyses: singular matrix: check node n2"
+        ));
     }
 }

@@ -914,8 +914,8 @@ fn sinv5_cancel_and_drop_leave_zero_orphan_workers() {
     let elapsed = t0.elapsed();
     assert_eq!(err, SimError::Cancelled);
     assert!(
-        elapsed < Duration::from_millis(200),
-        "cancel + reap took {:?}, expected fast worker kill",
+        elapsed < Duration::from_millis(100),
+        "cancel + reap took {:?}, exceeding SB4/SK11 100 ms bound",
         elapsed
     );
     assert!(
@@ -1176,15 +1176,16 @@ fn sinv7_missing_signal_never_returns_zero() {
     let _ = child.wait();
 }
 
-/// `SD13`: Engine unavailable with invalid library path, and singular matrix mapped through
-/// `SourceMap` to structured `SimError::SingularMatrix`.
+/// `SD13`: Engine unavailable with invalid library path, and genuinely singular voltage-source
+/// loop mapped through `SourceMap` to structured `SimError::SingularMatrix`.
 #[test]
 fn sd13_engine_unavailable_and_singular_matrix_mapping() {
     let symbols = SymbolLibrary::builtin();
     let catalog = Catalog::builtin();
     let mut doc = Doc::new();
 
-    // Two capacitors in series with no DC path from the midpoint to ground -> singular DC matrix.
+    // Two conflicting ideal voltage sources in parallel (V1 = 5 V, V2 = 10 V across `shorted` -> 0):
+    // algebraically singular regardless of gmin stepping.
     let v1 = place_builtin(
         &mut doc,
         &catalog,
@@ -1194,23 +1195,14 @@ fn sd13_engine_unavailable_and_singular_matrix_mapping() {
         "V1",
         Some("5"),
     );
-    let c1 = place_builtin(
+    let v2 = place_builtin(
         &mut doc,
         &catalog,
-        "omnia:capacitor",
+        "omnia:vsource-dc",
         pt(16, 0),
         Orient::IDENTITY,
-        "C1",
-        Some("10n"),
-    );
-    let c2 = place_builtin(
-        &mut doc,
-        &catalog,
-        "omnia:capacitor",
-        pt(32, 0),
-        Orient::IDENTITY,
-        "C2",
-        Some("10n"),
+        "V2",
+        Some("10"),
     );
     let gnd = place_builtin(
         &mut doc,
@@ -1222,14 +1214,13 @@ fn sd13_engine_unavailable_and_singular_matrix_mapping() {
         None,
     );
     wire_to_ground_pin(&mut doc, v1, 1, gnd);
-    wire_via_y_pins(&mut doc, v1, 0, c1, 0, -8);
-    wire_chain(&mut doc, c1, 1, c2, 0);
-    wire_to_ground_pin(&mut doc, c2, 1, gnd);
-    label_pin(&mut doc, c1, 1, "floating_mid");
+    wire_to_ground_pin(&mut doc, v2, 1, gnd);
+    wire_via_y_pins(&mut doc, v1, 0, v2, 0, -8);
+    label_pin(&mut doc, v1, 0, "shorted");
 
     let circuit = Circuit::build(&doc, &symbols);
     let bindings = circuit.bindings(&doc).unwrap();
-    let probes = vec![ProbeSpec::net_voltage("floating_mid", "floating_mid")];
+    let probes = vec![ProbeSpec::net_voltage("shorted", "shorted")];
     let (ir, sm) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
     let ir = Arc::new(ir);
     let sm = Arc::new(sm);
@@ -1252,7 +1243,8 @@ fn sd13_engine_unavailable_and_singular_matrix_mapping() {
         Some(SimError::EngineUnavailable)
     );
 
-    // 2. Live singular matrix returns structured `SimError::SingularMatrix` attributing `floating_mid`.
+    // 2. Live singular voltage-source loop returns structured `SimError::SingularMatrix`
+    // attributing `V1`/`V2` and `shorted`.
     let Some(engine) = live_engine(SolverOptions::INTERACTIVE) else {
         return;
     };
@@ -1270,8 +1262,8 @@ fn sd13_engine_unavailable_and_singular_matrix_mapping() {
             assert!(
                 nodes
                     .iter()
-                    .any(|n| n.parts.contains(&c1) || n.parts.contains(&c2)),
-                "expected C1 or C2 attribution, got {nodes:?}"
+                    .any(|n| n.parts.contains(&v1) || n.parts.contains(&v2)),
+                "expected V1 or V2 attribution, got {nodes:?}"
             );
         }
         other => panic!("expected SimError::SingularMatrix, got {other:?}"),

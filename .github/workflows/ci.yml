@@ -107,7 +107,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}\omnia-ngspice-artifact
-          key: windows-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
 
       - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
@@ -131,15 +131,20 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 `
             -OutDir "${{ runner.temp }}\omnia-ngspice-artifact"
 
-      - name: Verify SD12 libngspice artifact is present
+      - name: Verify SD12 libngspice artifact checksum
         shell: pwsh
         run: |
-          $dll = Join-Path "${{ runner.temp }}\omnia-ngspice-artifact" "libngspice-0.dll"
-          if (-not (Test-Path $dll)) {
-            throw "Expected libngspice-0.dll at $dll"
+          $dir = "${{ runner.temp }}\omnia-ngspice-artifact"
+          $dll = Join-Path $dir "libngspice-0.dll"
+          $shaFile = Join-Path $dir "libngspice.sha256"
+          if (-not (Test-Path $dll)) { throw "Expected libngspice-0.dll at $dll" }
+          if (-not (Test-Path $shaFile)) { throw "Expected libngspice.sha256 at $shaFile" }
+          $expected = ((Get-Content -Raw $shaFile).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Path $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "libngspice-0.dll SHA-256 mismatch: expected $expected, got $actual"
           }
-          Write-Host "Using libngspice: $dll"
-          Get-Content (Join-Path "${{ runner.temp }}\omnia-ngspice-artifact" "libngspice.sha256")
+          Write-Host "Verified libngspice-0.dll ($actual)"
 
       # Headless limitation: this runs on a hosted runner with no
       # interactive desktop, where GPUI refuses to open windows. Only

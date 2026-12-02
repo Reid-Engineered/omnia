@@ -851,6 +851,9 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        live `SampleRing`, pause/resume, `SINV5` cancel+drop 0 orphans, `SINV7`
                        OP/DC/AC/TRAN, `SD13` singular matrix + `EngineUnavailable`, `SINV1`
                        zero-GPUI `cargo tree` on both crates), `cargo deny check`, and 35 wiki
-                       tests all passed. Full workspace + Windows `libngspice-0.dll` CI build
-                       verified on `windows-latest`.
+                       tests all passed. Left to CI (`windows-latest`):
+                       `cargo clippy --workspace --all-targets -- -D warnings`,
+                       `cargo clippy -p omnia-bench --all-targets --features
+                       scene-counts,readback -- -D warnings`, `cargo test --workspace`, and
+                       the Windows `scripts/build-ngspice.ps1` + live `libngspice-0.dll` run.
 ```

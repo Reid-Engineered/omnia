@@ -185,8 +185,10 @@ impl NgspiceEngine {
         } = spawn_worker(&worker_bin, &lib_path)?;
         let worker_pid = child.id();
 
-        let mut init_buf = Vec::with_capacity(4096);
-        match read_response(&mut stdout, &mut init_buf) {
+        // Guard the worker `Ready` handshake with a bounded deadline so a hung `dlopen` or
+        // `ngSpice_Init` cannot stall the caller indefinitely.
+        let init_resp = read_ready_with_timeout(&mut stdout, &kill_gate, Duration::from_secs(10));
+        match init_resp {
             Ok(Some(Response::Ready)) => {}
             Ok(Some(Response::Error {
                 kind,
@@ -268,8 +270,7 @@ impl NgspiceEngine {
             rings,
             stdin: Arc::clone(&stdin),
             stdout,
-            child,
-            kill_gate: Arc::clone(&kill_gate),
+            child: ReapOnDrop::new(child, Arc::clone(&kill_gate)),
             control: Arc::clone(&control),
         };
         let worker_control = Arc::clone(&control);
@@ -385,12 +386,12 @@ impl SimRunHandle for NgspiceRunHandle {
                 "pause is only supported for transient simulations",
             ));
         }
-        match &guard.sim_state {
-            SimState::Running { sim_time_s, .. } => {
-                let t = *sim_time_s;
+        let prev_state = match &guard.sim_state {
+            SimState::Running { .. } => {
+                let prev = guard.sim_state.clone();
                 guard.paused = true;
                 guard.pause_ack = false;
-                guard.sim_state = SimState::Paused { sim_time_s: t };
+                prev
             }
             SimState::Paused { .. } => return Ok(()),
             SimState::Idle | SimState::Completed | SimState::Failed(_) => {
@@ -398,14 +399,28 @@ impl SimRunHandle for NgspiceRunHandle {
                     "cannot pause a simulation that is not running",
                 ));
             }
-        }
+        };
         drop(guard);
 
-        if let Ok(mut w) = self.stdin.lock() {
-            let _ = write_request(&mut *w, &Request::Pause);
+        let write_ok = self
+            .stdin
+            .lock()
+            .map(|mut w| write_request(&mut *w, &Request::Pause).is_ok())
+            .unwrap_or(false);
+        if !write_ok {
+            let mut guard = self.control.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.paused = false;
+            guard.pause_ack = false;
+            if !guard.finished && !guard.cancelled {
+                guard.sim_state = prev_state;
+            }
+            return Err(SimError::InvalidRequest(
+                "failed to deliver pause request to worker",
+            ));
         }
 
-        // Wait briefly for worker `Paused` acknowledgement (or completion/cancel).
+        // Wait for worker `Paused` acknowledgement (or completion/cancel). Only report `Paused`
+        // once the worker actually halted; otherwise roll back to the live state.
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut guard = self.control.state.lock().unwrap_or_else(|e| e.into_inner());
         while guard.paused && !guard.pause_ack && !guard.finished && !guard.cancelled {
@@ -420,7 +435,17 @@ impl SimRunHandle for NgspiceRunHandle {
                 .unwrap_or_else(|e| e.into_inner());
             guard = next;
         }
-        Ok(())
+        if guard.pause_ack {
+            Ok(())
+        } else {
+            guard.paused = false;
+            if !guard.finished && !guard.cancelled {
+                guard.sim_state = prev_state;
+            }
+            Err(SimError::InvalidRequest(
+                "simulation did not pause before finishing or timing out",
+            ))
+        }
     }
 
     fn resume(&self) -> Result<(), SimError> {
@@ -490,6 +515,46 @@ impl Drop for NgspiceRunHandle {
     }
 }
 
+/// RAII guard guaranteeing the spawned `Child` is always killed and reaped even if thread
+/// spawning or an early error path drops `MonitorContext` (`SINV5`).
+struct ReapOnDrop {
+    child: Option<Child>,
+    kill_gate: Arc<KillGate>,
+}
+
+impl ReapOnDrop {
+    fn new(child: Child, kill_gate: Arc<KillGate>) -> Self {
+        Self {
+            child: Some(child),
+            kill_gate,
+        }
+    }
+
+    fn try_reap(&mut self) -> bool {
+        if let Some(child) = self.child.as_mut()
+            && self.kill_gate.try_reap(child)
+        {
+            self.child = None;
+            return true;
+        }
+        false
+    }
+
+    fn terminate_and_reap(mut self) {
+        if let Some(child) = self.child.take() {
+            self.kill_gate.terminate_and_reap(child);
+        }
+    }
+}
+
+impl Drop for ReapOnDrop {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.take() {
+            self.kill_gate.terminate_and_reap(child);
+        }
+    }
+}
+
 struct MonitorContext {
     ir: Arc<CircuitIr>,
     probes: Vec<ProbeSpec>,
@@ -501,8 +566,7 @@ struct MonitorContext {
     rings: Vec<SampleRingProducer>,
     stdin: Arc<Mutex<BufWriter<ChildStdin>>>,
     stdout: BufReader<ChildStdout>,
-    child: Child,
-    kill_gate: Arc<KillGate>,
+    child: ReapOnDrop,
     control: Arc<RunControl>,
 }
 
@@ -516,7 +580,7 @@ fn run_monitor(mut ctx: MonitorContext) -> Result<SimResult, SimError> {
         }
         let deadline = Instant::now() + Duration::from_millis(50);
         loop {
-            if ctx.kill_gate.try_reap(&mut ctx.child) {
+            if ctx.child.try_reap() {
                 return outcome;
             }
             if Instant::now() >= deadline {
@@ -526,7 +590,7 @@ fn run_monitor(mut ctx: MonitorContext) -> Result<SimResult, SimError> {
         }
     }
 
-    ctx.kill_gate.terminate_and_reap(ctx.child);
+    ctx.child.terminate_and_reap();
     outcome
 }
 
@@ -571,98 +635,109 @@ fn drive_worker_session(ctx: &mut MonitorContext) -> Result<SimResult, SimError>
             }
         }
         RunKind::Dc => {
-            let resp = read_next_or_cancel(&mut ctx.stdout, &mut buf, &ctx.control)?;
-            match resp {
-                Response::DcResult {
-                    channels,
-                    points,
-                    data,
-                } => {
-                    let stride = 1usize + channels as usize;
-                    let n_pts = points as usize;
-                    let mut trace_buf = Vec::with_capacity(n_pts);
-                    for (name, &binding) in ctx.probe_names.iter().zip(&ctx.bindings) {
-                        trace_buf.clear();
-                        for i in 0..n_pts {
+            for name in &ctx.probe_names {
+                result.store_real(name, TraceKind::Dc, &[])?;
+            }
+            loop {
+                let resp = read_next_or_cancel(&mut ctx.stdout, &mut buf, &ctx.control)?;
+                match resp {
+                    Response::DcResult {
+                        channels,
+                        points,
+                        data,
+                    } => {
+                        let stride = 1usize + channels as usize;
+                        for i in 0..points as usize {
                             let row = &data[i * stride..(i + 1) * stride];
-                            let y = binding.eval_real(&row[1..])?;
-                            trace_buf.push(Sample { t: row[0], y });
+                            for (name, &binding) in ctx.probe_names.iter().zip(&ctx.bindings) {
+                                let y = binding.eval_real(&row[1..])?;
+                                result.append_real(name, Sample { t: row[0], y })?;
+                            }
                         }
-                        result.store_real(name, TraceKind::Dc, &trace_buf)?;
                     }
-                    Ok(result)
+                    Response::RunDone { .. } => return Ok(result),
+                    Response::Error {
+                        kind,
+                        message,
+                        detail_lines,
+                    } => {
+                        return Err(map_worker_error(
+                            kind,
+                            &message,
+                            &detail_lines,
+                            &WorkerErrorContext {
+                                phase: SimPhase::Dc,
+                                step_t: None,
+                                ir: &ctx.ir,
+                                probes: &ctx.probes,
+                                raw_to_probe_name: &ctx.raw_to_probe_name,
+                                source_map: ctx.source_map.as_deref(),
+                            },
+                        ));
+                    }
+                    Response::Cancelled { .. } => return Err(SimError::Cancelled),
+                    _ => return Err(SimError::WorkerCrashed),
                 }
-                Response::Error {
-                    kind,
-                    message,
-                    detail_lines,
-                } => Err(map_worker_error(
-                    kind,
-                    &message,
-                    &detail_lines,
-                    &WorkerErrorContext {
-                        phase: SimPhase::Dc,
-                        step_t: None,
-                        ir: &ctx.ir,
-                        probes: &ctx.probes,
-                        raw_to_probe_name: &ctx.raw_to_probe_name,
-                        source_map: ctx.source_map.as_deref(),
-                    },
-                )),
-                Response::Cancelled { .. } => Err(SimError::Cancelled),
-                _ => Err(SimError::WorkerCrashed),
             }
         }
         RunKind::Ac => {
-            let resp = read_next_or_cancel(&mut ctx.stdout, &mut buf, &ctx.control)?;
-            match resp {
-                Response::AcResult {
-                    channels,
-                    points,
-                    data,
-                } => {
-                    let stride = 1usize + 2 * (channels as usize);
-                    let n_pts = points as usize;
-                    let mut trace_buf = Vec::with_capacity(n_pts);
-                    for (name, &binding) in ctx.probe_names.iter().zip(&ctx.bindings) {
-                        trace_buf.clear();
-                        let mut prev_phase: Option<f64> = None;
-                        for i in 0..n_pts {
+            for name in &ctx.probe_names {
+                result.store_ac(name, &[])?;
+            }
+            let mut prev_phases: Vec<Option<f64>> = vec![None; ctx.probe_names.len()];
+            loop {
+                let resp = read_next_or_cancel(&mut ctx.stdout, &mut buf, &ctx.control)?;
+                match resp {
+                    Response::AcResult {
+                        channels,
+                        points,
+                        data,
+                    } => {
+                        let stride = 1usize + 2 * (channels as usize);
+                        for i in 0..points as usize {
                             let row = &data[i * stride..(i + 1) * stride];
-                            let (re, im) = binding.eval_complex(&row[1..])?;
-                            let magnitude = re.hypot(im);
-                            let raw_deg = im.atan2(re).to_degrees();
-                            let phase_deg = unwrap_phase_deg(prev_phase, raw_deg);
-                            prev_phase = Some(phase_deg);
-                            trace_buf.push(AcSample {
-                                hz: row[0],
-                                magnitude,
-                                phase_deg,
-                            });
+                            for (idx, (name, &binding)) in
+                                ctx.probe_names.iter().zip(&ctx.bindings).enumerate()
+                            {
+                                let (re, im) = binding.eval_complex(&row[1..])?;
+                                let magnitude = re.hypot(im);
+                                let raw_deg = im.atan2(re).to_degrees();
+                                let phase_deg = unwrap_phase_deg(prev_phases[idx], raw_deg);
+                                prev_phases[idx] = Some(phase_deg);
+                                result.append_ac(
+                                    name,
+                                    AcSample {
+                                        hz: row[0],
+                                        magnitude,
+                                        phase_deg,
+                                    },
+                                )?;
+                            }
                         }
-                        result.store_ac(name, &trace_buf)?;
                     }
-                    Ok(result)
+                    Response::RunDone { .. } => return Ok(result),
+                    Response::Error {
+                        kind,
+                        message,
+                        detail_lines,
+                    } => {
+                        return Err(map_worker_error(
+                            kind,
+                            &message,
+                            &detail_lines,
+                            &WorkerErrorContext {
+                                phase: SimPhase::Ac,
+                                step_t: None,
+                                ir: &ctx.ir,
+                                probes: &ctx.probes,
+                                raw_to_probe_name: &ctx.raw_to_probe_name,
+                                source_map: ctx.source_map.as_deref(),
+                            },
+                        ));
+                    }
+                    Response::Cancelled { .. } => return Err(SimError::Cancelled),
+                    _ => return Err(SimError::WorkerCrashed),
                 }
-                Response::Error {
-                    kind,
-                    message,
-                    detail_lines,
-                } => Err(map_worker_error(
-                    kind,
-                    &message,
-                    &detail_lines,
-                    &WorkerErrorContext {
-                        phase: SimPhase::Ac,
-                        step_t: None,
-                        ir: &ctx.ir,
-                        probes: &ctx.probes,
-                        raw_to_probe_name: &ctx.raw_to_probe_name,
-                        source_map: ctx.source_map.as_deref(),
-                    },
-                )),
-                Response::Cancelled { .. } => Err(SimError::Cancelled),
-                _ => Err(SimError::WorkerCrashed),
             }
         }
         RunKind::Tran { start_s, stop_s } => {
@@ -767,6 +842,42 @@ fn drive_worker_session(ctx: &mut MonitorContext) -> Result<SimResult, SimError>
             }
         }
     }
+}
+
+fn read_ready_with_timeout(
+    stdout: &mut BufReader<ChildStdout>,
+    kill_gate: &Arc<KillGate>,
+    timeout: Duration,
+) -> io::Result<Option<Response>> {
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let done_bg = Arc::clone(&done);
+    let kill_bg = Arc::clone(kill_gate);
+    let watchdog = std::thread::Builder::new()
+        .name("omnia-ngspice-init-watchdog".into())
+        .spawn(move || {
+            let (lock, cv) = &*done_bg;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let (guard, _) = cv
+                .wait_timeout_while(guard, timeout, |finished| !*finished)
+                .unwrap_or_else(|e| e.into_inner());
+            if !*guard {
+                kill_bg.terminate_now();
+            }
+        })
+        .ok();
+
+    let mut init_buf = Vec::with_capacity(4096);
+    let res = read_response(stdout, &mut init_buf);
+    {
+        let (lock, cv) = &*done;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = true;
+        cv.notify_all();
+    }
+    if let Some(handle) = watchdog {
+        let _ = handle.join();
+    }
+    res
 }
 
 fn read_next_or_cancel(

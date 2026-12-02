@@ -198,9 +198,7 @@ fi
 cp -L "$built_lib" "$out_lib"
 chmod 755 "$out_lib"
 
-FORBIDDEN_REGEX='lib(readline|fftw3|gomp|klu|cholmod|amd|btf|colamd|suitesparse|history|ncurses|edit|X11|tcl|sndfile|samplerate|mpg123|mp3lame|ogg|vorbis|FLAC|opus)'
-
-echo "==> Auditing dynamic dependencies of $out_lib..."
+echo "==> Auditing dynamic dependencies of $out_lib (strict SD12/SINV11 allowlist)..."
 if [ "$target_tag" = "linux" ]; then
   {
     echo "=== library ==="
@@ -214,8 +212,18 @@ if [ "$target_tag" = "linux" ]; then
       readelf -d "$out_lib" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
     fi
   } | tee "$out_dir/audit.txt"
-  if ldd "$out_lib" | grep -iE "$FORBIDDEN_REGEX" >/dev/null; then
-    echo "ERROR: forbidden third-party GPL/LGPL library linked into $out_lib (SD12/SINV11)" >&2
+  # Strict allowlist: only Linux kernel vDSO, dynamic loader, glibc, and GCC/C++ runtimes.
+  ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|libc\.so\.[0-9]+|libm\.so\.[0-9]+|libpthread\.so\.[0-9]+|libdl\.so\.[0-9]+|librt\.so\.[0-9]+|libgcc_s\.so\.[0-9]+|libstdc\+\+\.so\.[0-9]+)$'
+  bad_libs="$(
+    ldd "$out_lib" | awk '{
+      token = $1
+      sub(/^.*\//, "", token)
+      if (token != "" && token != "statically") print token
+    }' | grep -vE "$ALLOWED_LINUX_REGEX" || true
+  )"
+  if [ -n "$bad_libs" ]; then
+    echo "ERROR: non-allowlisted dynamic libraries linked into $out_lib (SD12/SINV11):" >&2
+    printf '%s\n' "$bad_libs" >&2
     rm -f "$out_lib"
     exit 1
   fi
@@ -228,8 +236,14 @@ else
     echo "=== otool -L ==="
     otool -L "$out_lib"
   } | tee "$out_dir/audit.txt"
-  if otool -L "$out_lib" | tail -n +2 | grep -iE "$FORBIDDEN_REGEX" >/dev/null; then
-    echo "ERROR: forbidden third-party GPL/LGPL library linked into $out_lib (SD12/SINV11)" >&2
+  # Strict allowlist: only macOS system C/C++ runtime libraries plus the library's own install name.
+  ALLOWED_MACOS_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
+  bad_libs="$(
+    otool -L "$out_lib" | tail -n +2 | awk '{ print $1 }' | grep -vE "$ALLOWED_MACOS_REGEX" || true
+  )"
+  if [ -n "$bad_libs" ]; then
+    echo "ERROR: non-allowlisted dynamic libraries linked into $out_lib (SD12/SINV11):" >&2
+    printf '%s\n' "$bad_libs" >&2
     rm -f "$out_lib"
     exit 1
   fi

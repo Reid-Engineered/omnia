@@ -46,7 +46,9 @@ pub fn map_worker_error(
             let combined = join_diagnostics(message, detail_lines);
             let lower = combined.to_ascii_lowercase();
 
-            if lower.contains("timestep too small") || lower.contains("time step too small") {
+            if ctx.phase == SimPhase::Transient
+                && (lower.contains("timestep too small") || lower.contains("time step too small"))
+            {
                 let t = parse_timestep_time(&combined).or(ctx.step_t).unwrap_or(0.0);
                 return SimError::TimestepTooSmall { t };
             }
@@ -152,24 +154,21 @@ fn collect_node_diagnostics(
     let lower = msg.to_ascii_lowercase();
 
     let mut target_nodes: BTreeSet<NodeId> = BTreeSet::new();
+    let mut ground_only_parts: BTreeMap<u32, PartId> = BTreeMap::new();
 
     for (idx, dev) in ir.devices().iter().enumerate() {
         let dev_idx = DeviceIdx::new(idx as u32);
         if contains_identifier(&lower, &dev.spice_name.to_ascii_lowercase()) {
+            let mut added_non_ground = false;
             for node in device_nodes(&dev.kind) {
                 if !node.is_ground() {
                     target_nodes.insert(node);
+                    added_non_ground = true;
                 }
             }
-            if target_nodes.is_empty()
-                && let Some(sm) = source_map
-            {
-                let parts = sm.parts_of_device(dev_idx).to_vec();
-                if !parts.is_empty() {
-                    return vec![SimNodeDiagnostic {
-                        nets: Vec::new(),
-                        parts,
-                    }];
+            if !added_non_ground && let Some(sm) = source_map {
+                for &part in sm.parts_of_device(dev_idx) {
+                    ground_only_parts.insert(part.0, part);
                 }
             }
         }
@@ -181,7 +180,7 @@ fn collect_node_diagnostics(
         }
     }
 
-    if target_nodes.is_empty() && check_dc_floating {
+    if target_nodes.is_empty() && ground_only_parts.is_empty() && check_dc_floating {
         target_nodes.extend(dc_unreachable_nodes(ir, &node_devices));
     }
 
@@ -219,6 +218,13 @@ fn collect_node_diagnostics(
         if !nets.is_empty() || !parts.is_empty() {
             diagnostics.push(SimNodeDiagnostic { nets, parts });
         }
+    }
+
+    if !ground_only_parts.is_empty() {
+        diagnostics.push(SimNodeDiagnostic {
+            nets: Vec::new(),
+            parts: ground_only_parts.into_values().collect(),
+        });
     }
 
     diagnostics

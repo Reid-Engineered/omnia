@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use omnia_sim_ngspice::protocol::{
-    MAX_BATCH_POINTS, MAX_RAW_CHANNELS, Request, Response, WorkerErrorKind, read_request,
-    validate_batch_size, write_response, write_sample_batch_raw,
+    MAX_BATCH_POINTS, MAX_RAW_CHANNELS, Request, Response, WorkerErrorKind,
+    max_matrix_points_per_frame, read_request, validate_batch_size, write_response,
+    write_sample_batch_raw,
 };
 
 use crate::ngspice::{NgspiceError, NgspiceLib, SampleSink};
@@ -244,38 +245,89 @@ fn main() {
                     break;
                 }
             }
-            Request::RunDc { probes, netlist } => {
-                let resp = match ng.run_dc(&netlist, &probes) {
-                    Ok(dc) => Response::DcResult {
-                        channels: dc.channels,
-                        points: dc.points,
-                        data: dc.data,
-                    },
-                    Err(err) => error_response(err),
-                };
-                if !send_resp(&stdout, &resp) {
-                    break;
+            Request::RunDc { probes, netlist } => match ng.run_dc(&netlist, &probes) {
+                Ok(dc) => {
+                    let stride = 1usize + dc.channels as usize;
+                    let chunk_pts = max_matrix_points_per_frame(dc.channels, 1);
+                    let total = dc.points as usize;
+                    let mut sent_ok = true;
+                    let mut offset = 0usize;
+                    while offset < total {
+                        let count = (total - offset).min(chunk_pts);
+                        let start = offset * stride;
+                        let end = (offset + count) * stride;
+                        let resp = Response::DcResult {
+                            channels: dc.channels,
+                            points: count as u32,
+                            data: dc.data[start..end].to_vec(),
+                        };
+                        if !send_resp(&stdout, &resp) {
+                            sent_ok = false;
+                            break;
+                        }
+                        offset += count;
+                    }
+                    if !sent_ok
+                        || !send_resp(
+                            &stdout,
+                            &Response::RunDone {
+                                total_points: dc.points as u64,
+                            },
+                        )
+                    {
+                        break;
+                    }
                 }
-            }
-            Request::RunAc { probes, netlist } => {
-                let resp = match ng.run_ac(&netlist, &probes) {
-                    Ok(ac) => Response::AcResult {
-                        channels: ac.channels,
-                        points: ac.points,
-                        data: ac.data,
-                    },
-                    Err(err) => error_response(err),
-                };
-                if !send_resp(&stdout, &resp) {
-                    break;
+                Err(err) => {
+                    if !send_resp(&stdout, &error_response(err)) {
+                        break;
+                    }
                 }
-            }
+            },
+            Request::RunAc { probes, netlist } => match ng.run_ac(&netlist, &probes) {
+                Ok(ac) => {
+                    let stride = 1usize + 2 * (ac.channels as usize);
+                    let chunk_pts = max_matrix_points_per_frame(ac.channels, 2);
+                    let total = ac.points as usize;
+                    let mut sent_ok = true;
+                    let mut offset = 0usize;
+                    while offset < total {
+                        let count = (total - offset).min(chunk_pts);
+                        let start = offset * stride;
+                        let end = (offset + count) * stride;
+                        let resp = Response::AcResult {
+                            channels: ac.channels,
+                            points: count as u32,
+                            data: ac.data[start..end].to_vec(),
+                        };
+                        if !send_resp(&stdout, &resp) {
+                            sent_ok = false;
+                            break;
+                        }
+                        offset += count;
+                    }
+                    if !sent_ok
+                        || !send_resp(
+                            &stdout,
+                            &Response::RunDone {
+                                total_points: ac.points as u64,
+                            },
+                        )
+                    {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    if !send_resp(&stdout, &error_response(err)) {
+                        break;
+                    }
+                }
+            },
             Request::RunTran {
                 probes,
                 netlist,
                 batch_size,
             } => {
-                cancelled.store(false, Ordering::SeqCst);
                 let channels = match u16::try_from(probes.len()) {
                     Ok(c) => c,
                     Err(_) => {
@@ -326,6 +378,7 @@ fn main() {
                     },
                     Err(err) => error_response(err),
                 };
+                cancelled.store(false, Ordering::SeqCst);
                 if !send_resp(&stdout, &resp) {
                     break;
                 }

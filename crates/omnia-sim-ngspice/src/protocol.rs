@@ -19,6 +19,10 @@ pub const MAX_BATCH_POINTS: u32 = 16_384;
 pub const MAX_STR_LIST_ITEMS: usize = 65_536;
 /// Maximum diagnostic lines attached to a worker error frame.
 pub const MAX_ERROR_DETAIL_LINES: usize = 128;
+/// Maximum byte length of `Response::Error.message` on the wire.
+pub const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
+/// Maximum byte length of a single diagnostic line in `Response::Error.detail_lines`.
+pub const MAX_ERROR_DETAIL_LINE_BYTES: usize = 1024;
 
 pub const TAG_PING: u8 = 0x01;
 pub const TAG_RUN_OP: u8 = 0x02;
@@ -501,6 +505,27 @@ pub fn write_sample_batch_raw(
     )
 }
 
+/// Truncates `s` to at most `max_bytes` on a valid UTF-8 character boundary.
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Computes the maximum number of matrix rows that fit in one `DcResult` (`scalars_per_channel=1`)
+/// or `AcResult` (`scalars_per_channel=2`) frame within `MAX_FRAME_BYTES`.
+pub fn max_matrix_points_per_frame(channels: u16, scalars_per_channel: usize) -> usize {
+    let stride = 1usize + (channels as usize) * scalars_per_channel;
+    let row_bytes = stride.saturating_mul(8);
+    let budget = (MAX_FRAME_BYTES as usize).saturating_sub(64);
+    (budget / row_bytes).max(1)
+}
+
 pub fn write_response(w: &mut impl Write, resp: &Response) -> io::Result<()> {
     let mut payload = Vec::new();
     match resp {
@@ -555,9 +580,18 @@ pub fn write_response(w: &mut impl Write, resp: &Response) -> io::Result<()> {
             detail_lines,
         } => {
             payload.push(*kind as u8);
-            encode_str(&mut payload, message);
+            encode_str(
+                &mut payload,
+                truncate_utf8(message, MAX_ERROR_MESSAGE_BYTES),
+            );
             let clamped = &detail_lines[..detail_lines.len().min(MAX_ERROR_DETAIL_LINES)];
-            encode_str_list(&mut payload, clamped);
+            payload.extend_from_slice(&(clamped.len() as u32).to_le_bytes());
+            for line in clamped {
+                encode_str(
+                    &mut payload,
+                    truncate_utf8(line, MAX_ERROR_DETAIL_LINE_BYTES),
+                );
+            }
             write_raw_frame(w, TAG_ERROR, &payload)?;
         }
     }

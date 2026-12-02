@@ -176,9 +176,11 @@ foreach ($dll in $ImportedDlls) {
     }
     if ($ExemptMinGw -contains $lower) {
         $srcRuntime = Join-Path $MsysRoot "ucrt64\bin\$dll"
-        if (Test-Path $srcRuntime) {
-            Copy-Item -Force $srcRuntime (Join-Path $OutDirAbs $dll)
+        if (-not (Test-Path $srcRuntime)) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $OutDll
+            throw "Required exempt MinGW runtime DLL '$dll' imported by libngspice-0.dll was not found at $srcRuntime"
         }
+        Copy-Item -Force $srcRuntime (Join-Path $OutDirAbs $dll)
         continue
     }
     Remove-Item -Force -ErrorAction SilentlyContinue $OutDll
