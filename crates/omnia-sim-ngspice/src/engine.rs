@@ -1405,6 +1405,7 @@ struct KillGate {
 
 struct KillState {
     alive: bool,
+    #[cfg(unix)]
     pid: u32,
     #[cfg(windows)]
     process_handle: usize,
@@ -1415,12 +1416,14 @@ const HOST_KILL_EXIT_CODE: u32 = 0x5030_4B49;
 
 impl KillGate {
     fn for_child(child: &Child) -> Self {
+        #[cfg(unix)]
         let pid = child.id();
         #[cfg(windows)]
         let process_handle = duplicate_child_handle(child);
         Self {
             state: Mutex::new(KillState {
                 alive: true,
+                #[cfg(unix)]
                 pid,
                 #[cfg(windows)]
                 process_handle,
