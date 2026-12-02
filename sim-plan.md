@@ -97,7 +97,7 @@ plan head `eee05c4`.
 | `canvas-plan.md` D8 specifies background ERC/netlist on a `DocSnapshot` debounced at `K13` (`150 ms`) and single-producer ring buffers per channel drained by floating cached instrument views | `canvas-plan.md:366-378` | `omnia-sim` implements that exact SPSC ring-buffer contract (`SampleRing`) and debounced ERC runner. |
 | `ui-plan.md` reserves toolbar analysis picker, Run/Pause/Stop controls, sim-time pill, status-bar ERC indicator, instruments strip, floating instrument frames (`U4.1`), and Results dock (`U1.7`, `U5.5`) | `ui-plan.md` UK3, UK4, UK6, UK10, UK11 | Milestone S3 wires real simulation state directly into those reserved slots with zero shell redesign. |
 | `mcp-plan.md` §11 job model (`A3`) is designed for long-running cancellable simulation jobs; `AD7` sets tier 0 = read, tier 1 = undoable doc edit; `AD8`/`AD12` forbid floats in schematic DTOs | `mcp-plan.md:53-54`, `AD7`, `AD8`, `AD12` | S4.1 exposes `sim.erc`, `sim.results`, and `sim.measure` as tier 0 reads, `sim.run` as tier 0 read + bounded worker-process execution over `A3`, and adds an explicit `sim.*`-scoped amendment to `AD8`/`AD12` for finite canonical JSON numbers (while schematic geometry remains integer nm). |
-| `deny.toml` allows `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0` (no GPL/LGPL) and restricts `allow-git` | `deny.toml:10-38` | Bundled `ngspice` builds strictly from its BSD-3-Clause core with zero GPL/LGPL bundled or statically linked (system C/compiler runtimes excepted). `SQ4` (`HS1`, 2026-11-23): S1.5 adds `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA. The owner made `RIS-C` public on 2026-11-23, so CI fetches it without a token. |
+| `deny.toml` allows `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0` (no GPL/LGPL) and restricts `allow-git` | `deny.toml:10-38` | All Rust crates and Omnia executables stay zero GPL/LGPL under `deny.toml`. Bundled `libngspice` disables all GPL and optional LGPL/MPL modules (zero GPL anywhere, zero third-party GPL/LGPL dynamic libraries, system C/compiler runtimes excepted) and is shipped strictly as a replaceable shared library loaded via `libloading` inside `omnia-ngspice-worker` to satisfy LGPLv2.1 §6 for upstream's statically compiled `src/frontend/numparam` (`SD12`/`SINV11`, owner decision 2026-12-02). `SQ4` (`HS1`, 2026-11-23): S1.5 adds `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA. The owner made `RIS-C` public on 2026-11-23, so CI fetches it without a token. |
 | `tests/golden/wien-oscillator.ron` models the mockup's Wien bridge oscillator (`R1`/`R2 = 10 kΩ`, `C1`/`C2 = 22 nF`, `R4 = 22 kΩ`, pot `R3 = 50%`, `D1`/`D2 = 1N4148`, `U1 = TL072`, two empty-designator grounds; `f_0 ≈ 723.4 Hz`) as RON v2 | `tests/golden/wien-oscillator.ron` | The v2 golden stays byte-identical; after migration its parts are unmodelled (`XD1`). S2.2 builds a separately modelled Wien fixture from its topology (embedded definitions, typed parameters, `±12 V` rails, headless probe specifications) as the headline `STC-wien-01` reference circuit for both engines. |
 
 ## 3. Budgets
@@ -163,7 +163,7 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
    | omnia-sim-ngspice                 |   | omnia-sim-risc                   |
    |   worker IPC + libngspice loader  |   |   thin adapter over pinned       |
    |   omnia-ngspice-worker binary     |   |   `risc-c` (Reid-Engineered/     |
-   |   BSD-3-Clause libngspice (.dll/.so)| |   RIS-C @ 24710eaf, BSD-3-Clause)|
+   |   replaceable libngspice (.dll/.so) | |   RIS-C @ 24710eaf, BSD-3-Clause)|
    |   crash-isolated, kill-on-cancel  |   |   CircuitBuilder / netlist ->    |
    |   binary double streaming         |   |   transient_with -> SampleRing   |
    +-----------------------------------+   +----------------------------------+
@@ -280,18 +280,22 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - **Results Panel:** Bottom dock (`U1.7`/`U5.5`) with tabbed Plots, Measurements table,
   Diagnostics/ERC list (click to focus item on sheet), and CSV export.
 
-### SD5 `ngspice` process isolation via helper worker. HYPOTHESIS (settled by SS1; `SQ1` default kept at HS1, 2026-11-23)
+### SD5 `ngspice` process isolation via helper worker. DECIDED (`SS1` certified on Orion 2026-12-01; owner sign-off 2026-12-02)
 
 - `libngspice` keeps process-global static C state: only one simulation can run per process,
   C-level `abort()`/`SIGSEGV` kills the host process, and `bg_halt` cannot guarantee instant
-  cancellation inside a stuck matrix factorisation.
-- **Default architecture:** `omnia-sim-ngspice` spawns a small bundled helper executable
-  (`omnia-ngspice-worker`) that dynamically loads `libngspice` (`ngspice.dll` / `libngspice.so`)
-  and streams binary `f64` sample frames over stdout/pipe. Stop sends cooperative `bg_halt`,
-  then kills the worker cleanly after `SK11` (`50 ms`), guaranteeing zero crashes, zero leaked
-  state, and multi-tab concurrency (`SB4`).
-- Spike `SS1` (S0.3) benchmarks startup latency (`SB3`) and streaming throughput of the worker
-  against in-process `libngspice` on both Windows and Orion before S1.6 locks it in.
+  cancellation inside a stuck matrix factorisation (and upstream `ngspice-47` `_thread_stop()`
+  sleeps `100 ms` per poll on Windows, exceeding `SB4` in-process).
+- **Decided architecture:** `omnia-sim-ngspice` spawns a small bundled helper executable
+  (`omnia-ngspice-worker`) that dynamically loads `libngspice` (`libngspice-0.dll` /
+  `libngspice.so`) via `libloading` and streams binary `f64` sample frames over stdio pipes.
+  `Pause`/`Resume` use cooperative `bg_halt`/`bg_run`; `Stop`/cancel terminates and reaps the
+  worker directly within `SK11`/`SB4`, guaranteeing zero host crashes, zero leaked state,
+  zero orphan processes (`SINV5`), and multi-tab concurrency.
+- Spike `SS1` (`docs/measurements/S0.3.md`, Orion Run 2) certified `worker-cold-wien-first` at
+  `3.465 ms` median run p99 (`SB3 < 150 ms`), streaming at `511,532 pts/s` (`1,023,064 ch-S/s` vs
+  `>= 100 kS/s`), and cancellation at `11.677 ms` cooperative / `0.445 ms` hard-kill (`SB4 < 100 ms`,
+  `0` orphans).
 
 ### SD6 `RIS-C` integration boundary (`omnia-sim-risc`). DECIDED (HS1, 2026-11-23)
 
@@ -450,16 +454,28 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   moves (listed in `Change::modified`, parts `PD8`), and undo and redo of those commands even
   when topology and display text are unchanged.
 
-### SD12 Bundled `ngspice` licensing and build hygiene. DECIDED (policy, HS1 2026-11-23; exact flags verified at HS2)
+### SD12 Bundled `ngspice` licensing and build hygiene. DECIDED (HS1 2026-11-23; amended by owner 2026-12-02 after `SS1`; final bundles verified at `HS2`)
 
-- `ngspice` core is **BSD-3-Clause** (compatible with `deny.toml`).
-- Bundled builds must contain **zero GPL or LGPL code bundled or statically linked** (standard OS
-  C and compiler runtimes such as `glibc`, `libgcc`, and `libstdc++` excepted). Optional
-  GPL/LGPL-dependent features (such as `readline`, `FFTW`, `OpenMP`, and non-BSD solvers or GUI
-  toolkits) are disabled; exact configure flags and binary library audits are settled in `SS1`
-  (S0.3) and signed off at `HS2` (S4.2).
-- `THIRD_PARTY.md` records the exact `ngspice` version, source URL, build flags, and BSD-3-Clause
-  licence text, plus the pinned `RIS-C` attribution.
+- `ngspice` core is **BSD-3-Clause**; upstream `ngspice-47` also unconditionally compiles
+  `src/frontend/numparam` (`libnumparam.la`, **LGPLv2 or newer**) statically into `libngspice`
+  with no `./configure` disable switch (`docs/measurements/S0.3.md`).
+- **Owner policy (2026-12-02):**
+  - Zero GPL code anywhere in Omnia or bundled `libngspice`.
+  - Zero LGPL code in any Rust crate or Omnia executable (`deny.toml` stays unchanged).
+  - Bundled `libngspice` is shipped strictly as a user-replaceable shared library loaded at
+    runtime via `libloading` inside the isolated `omnia-ngspice-worker` subprocess (satisfying
+    LGPLv2.1 §6 dynamic-linking requirements).
+  - All optional GPL/LGPL/MPL modules and auto-detected audio libs (`readline`, `editline`,
+    `fftw3`, `OpenMP`, `KLU`, `OSDI`, `CIDER`, `tclspice`, `xspice/icm/table.cm`, `libsndfile`,
+    `libsamplerate`) are disabled or excluded; `ldd`/`readelf`/`objdump` must show zero
+    third-party GPL/LGPL dynamic dependencies (standard OS C and compiler runtimes such as
+    `glibc`, UCRT, `libgcc`, `libstdc++`, and `libwinpthread` excepted).
+  - Exact configure flags (including Linux `ac_cv_*` cache overrides for `libsndfile` and
+    `libsamplerate`) are verified in `SS1` (`docs/measurements/S0.3.md`) and final release
+    bundles are signed off at `HS2` (`S4.2`).
+- `THIRD_PARTY.md` records the exact `ngspice` version, checksum-pinned source tarball URL,
+  reproducible build flags, and BSD-3-Clause + LGPLv2+ (`src/frontend/numparam`) licence
+  notices, plus the pinned `RIS-C` attribution.
 
 ### SD13 Structured errors and convergence diagnostics. DECIDED (HS1, 2026-11-23; amended per XD4)
 
@@ -548,7 +564,7 @@ Each has a unit or property test; the roadmap task that adds it is in brackets.
 | `SINV8` | **Differential parity:** every `STC-*` reference circuit produces matching results on `RIS-C` and `ngspice` within `SB7` (`SK4`/`SK5`). [S2.1, S2.2] |
 | `SINV9` | **Sheet isolation:** live oscilloscope updates at `SK8` cadence trigger 0 `SheetView` paints (`INV11`, `UB3`) and 0 Omnia heap allocations per warm paint frame (`B10`). [S3.3, S3.6] |
 | `SINV10` | **No second document schema (rewritten per `XD1`):** no simulation crate or task changes `Part`, `StoredPart`, `Command`, the RON version or any existing `tests/golden/*.ron` file; simulation reads definitions and parameters only through `omnia-doc`'s public queries. v2 load compatibility itself is parts `PTC-v2-compat` (`P2.3`). Tested by S2.2 loading the unchanged `tests/golden/wien-oscillator.ron` beside the modelled fixture and checking the golden's bytes on disk. [S1.1, S2.2] |
-| `SINV11` | **Licence purity:** bundled `ngspice` build and all Rust simulation crates (including `risc-c` transitive deps) bundle/statically link zero GPL/LGPL code (system C/compiler runtimes excepted); `cargo deny check` stays green. [S0.3, S1.5, S1.6, S4.2] |
+| `SINV11` | **Licence purity (amended by owner 2026-12-02 per `SD12`):** all Rust simulation crates (including `risc-c` transitive deps) and Omnia executables bundle/statically link zero GPL/LGPL code and `cargo deny check` stays green. Bundled `libngspice` contains zero GPL code, disables all optional GPL/LGPL/MPL modules, links zero third-party GPL/LGPL dynamic libraries (system C/compiler runtimes excepted), and is loaded strictly as a replaceable shared library via `libloading` inside `omnia-ngspice-worker` (satisfying LGPLv2.1 §6 for upstream `src/frontend/numparam`). [S0.3, S1.5, S1.6, S4.2] |
 | `SINV12` | **Source-map completeness:** every non-ground `NodeId` maps back to one or more live `NetId`s, every `DeviceIdx` to exactly one live `PartId`, and every net and modelled part in the source `Doc` snapshot to its node or devices (`SD7`, `XD4`). [S1.2] |
 
 ## 8. Reference circuits and scenarios (`STC`)
@@ -582,7 +598,7 @@ Run in Milestone S0 before locking `SD5` and `SK8`. Results recorded in `docs/me
 
 | ID | What it tests | Answers |
 | --- | --- | --- |
-| `SS1` | Prototype `omnia-ngspice-worker` (BSD-3-Clause `libngspice` build) vs in-process `libngspice` on Windows and Orion Linux | Exact BSD-3-Clause build flags (confirming zero bundled/static GPL/LGPL), startup latency (`SB3`), binary streaming overhead, kill-on-cancel reliability (`SB4`), and cross-platform packaging layout. |
+| `SS1` | Prototype `omnia-ngspice-worker` (`SD12` `libngspice` build) vs in-process `libngspice` on Windows and Orion Linux | Exact `SD12` build flags (confirming zero GPL and zero third-party GPL/LGPL dynamic libraries), startup latency (`SB3`), binary streaming overhead, kill-on-cancel reliability (`SB4`), and cross-platform packaging layout. *(Done in `S0.3`; Orion certified 2026-12-01, owner sign-off 2026-12-02.)* |
 | `SS2` | Live 2-channel `SampleRing` producer at `100 kS/s` drained by a cached floating `XSC1` GPUI view at `30 Hz` and `60 Hz` over a `1k` sheet on Orion | Whether `XSC1` meets `SB5` (`B3` < 16.7 ms, 0 missed refreshes, 0 sheet repaints, 0 warm Omnia allocs) at `30 Hz` and whether `60 Hz` is safe (`SK8`). |
 
 ## 10. Core data model and API sketch (`omnia-sim`)
@@ -660,7 +676,7 @@ Every new crate must pass `cargo deny check` (`MIT`, `Apache-2.0`, `BSD-2-Clause
 | Dependency | Crate | Purpose | Licence |
 | --- | --- | --- | --- |
 | `risc-c` (`git = "https://github.com/Reid-Engineered/RIS-C"`, pinned `--rev 24710eaf…`) | `omnia-sim-risc` | First-party pure-Rust SPICE engine (`OP`, `DC`, `AC`, `TRAN`, streaming + cancel) | BSD-3-Clause (transitive deps `faer`, `peroxide`, `num-complex`, `thiserror` verified by `cargo deny` in S1.5). Admitted through `deny.toml` `allow-git` at a reviewed SHA (`SQ4`); the repository is public (2026-11-23), so CI needs no token. |
-| `libngspice` (bundled dynamic library, BSD-3-Clause core build) | `omnia-sim-ngspice` | Reference SPICE backend & differential oracle | BSD-3-Clause (verified at `SS1` / `HS2`) |
+| `libngspice` (bundled replaceable shared library, `SD12` build) | `omnia-sim-ngspice` | Reference SPICE backend & differential oracle | BSD-3-Clause core + upstream LGPLv2+ `src/frontend/numparam`, dynamically loaded via `libloading` in `omnia-ngspice-worker` (`SD12`, owner decision 2026-12-02; final release audit at `HS2`) |
 | `libloading` | `omnia-sim-ngspice` | Runtime dynamic loading of `ngspice.dll` / `libngspice.so` | ISC |
 | `omnia-doc`, `omnia-circuit` (workspace) | `omnia-sim` | `Doc` snapshot, embedded definitions and typed parameters (parts `PD8`); read-only pin-to-net bindings and ground evidence (`XD4`) | This repository |
 | `smallvec` | `omnia-sim` | `SourceMap` node-to-nets lists | Already in `Cargo.lock` (canvas plan section 10) |
@@ -675,7 +691,7 @@ model licence policy (`PK11`) and are listed in `THIRD_PARTY.md`.
 | Risk | Mitigation | Where checked |
 | --- | --- | --- |
 | `libngspice` C crash or stuck solver hangs Omnia | Worker-process isolation (`SD5`) + `SK11` kill-on-cancel | `SS1`, `S1.6`, `STC-err-01` |
-| GPL/LGPL accidentally linked into `ngspice` build | Explicit BSD-3-Clause configure flags + linked-library audit script | `SS1`, `S4.2`, `HS2` |
+| Forbidden GPL/LGPL library accidentally linked into `ngspice` build | Explicit `SD12` configure flags + Autoconf cache overrides + linked-library audit script | `SS1`, `S1.6`, `S4.2`, `HS2` |
 | `RIS-C` Git dependency unavailable to public CI or external contributors | Resolved: the owner made `RIS-C` public on 2026-11-23 (`SQ4`); `allow-git` entry pinned to a reviewed SHA | `S0.2`, `S1.5` |
 | `RIS-C` and `ngspice` diverge on a lowered schematic or macromodel | Differential test suite runs on every milestone PR with tightened `SK2` tolerances (`1e-6`) against `SK4`/`SK5` gates | `S2.1`, `S2.2`, `S2.3` |
 | Wien bridge oscillator fails to self-start in noiseless SPICE | Built-in startup transient / `.ic` support and verified gain-stabilised fixture (`723.4 Hz`) | `S2.2`, `STC-wien-01` |
@@ -696,7 +712,7 @@ this plan does not edit those files.
 | `ROADMAP.md` | Link `sim-plan.md` and `sim-roadmap.md` in intro and Stage 3; update open product decisions with 2026-11-23 owner answers. (Applied in S0.1.) |
 | `deny.toml` (`S1.5`) | Add `https://github.com/Reid-Engineered/RIS-C` to `sources.allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`). `RIS-C` is public, so CI needs no fetch credentials. |
 | `crates/omnia-sim` (post-`S1.5` follow-up) | Retain a net-name lookup or original `ProbeSpec`s on `CircuitIr` / `SourceMap` so `SimEngine::start` can verify `ProbeTarget::NetVoltage` / `DiffVoltage` label targets against pre-lowered `ResolvedProbe`s without `Doc` and provide `SD13` error net-name lookup on empty-probe runs (`SD6`, `SD13`, `SINV7`). |
-| `.github/workflows/ci.yml` & `scripts/build-ngspice.*` (`S1.6`) | Wire the cached BSD-3-Clause `libngspice` CI artifact (`SQ9`) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` differential tests in CI before `S4.2` finalises app packaging. |
+| `.github/workflows/ci.yml` & `scripts/build-ngspice.*` (`S1.6`) | Wire the cached `SD12` `libngspice` CI artifact (`SQ9`, using `S0.3`'s verified flags) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` differential tests in CI before `S4.2` finalises app packaging. |
 | `crates/omnia-doc`, `omnia-agent`, `ui-plan.md`, `mcp-plan.md` | No simulation change (`XD1`). The withdrawn props / `SetPartProp` / RON v3 row is replaced by parts tasks `P2.1` (definition table, typed `params` on `StoredPart`), `P2.2` (`SetParam`, `UpdatePartDef`, `Change::modified`) and `P2.3` (RON v3, v2 migration, unsupported-version fixtures in `io.rs`, `omnia-agent/src/files.rs`, `mcp-plan.md` `AQ12`); `ui-plan.md` `UTC-open-bad` and File > Open `check_doc` go to whichever of `P2.3` and UI `U2.3` merges second. |
 | `crates/omnia-symbols` (`S1.1`, `S3.2`) | After parts `P1.4` (`XD5`): add the symbol class (`Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), distinct from parts `PD5` pin roles, and compile the remaining v1 analog symbols (S1.1); then on-sheet `XSC1`/`XMM1`/`XBP1` artwork (S3.2). Every existing `SymbolId` unchanged. |
 | `library/` and `THIRD_PARTY.md` (`S1.1`, `S3.2`) | Contribute the `SD3` definitions and models the parts starter set lacks (inductor, current and dependent sources, BJT, MOSFET, op-amp macromodels, `rail` definitions for the rail symbols) with their symbols in S1.1, and the instrument definitions in S3.2, under generic ids and `PK11` licences (`XD3`). |
@@ -714,7 +730,7 @@ owner's delegation of that date.
 
 | ID | Question | Default | Answer |
 | --- | --- | --- | --- |
-| `SQ1` | Should `omnia-sim-ngspice` always use the isolated `omnia-ngspice-worker` helper process (`SD5`), or allow in-process `libngspice`? | Always use `omnia-ngspice-worker` unless `SS1` shows worker launch exceeds `SB3` (`150 ms`) on Orion. | **Default kept** (HS1, 2026-11-23). `SD5` stays HYPOTHESIS until `SS1`. |
+| `SQ1` | Should `omnia-sim-ngspice` always use the isolated `omnia-ngspice-worker` helper process (`SD5`), or allow in-process `libngspice`? | Always use `omnia-ngspice-worker` unless `SS1` shows worker launch exceeds `SB3` (`150 ms`) on Orion. | **Default kept** (HS1, 2026-11-23); **`SD5` DECIDED** after `SS1` Orion certification (`3.465 ms` cold Wien first-sample vs `150 ms` `SB3`, `0` orphans) and 2026-12-02 owner sign-off (`docs/measurements/S0.3.md`). |
 | `SQ2` | How should bare `1M` on a resistor value be handled (SPICE `1 mΩ` vs human `1 MΩ`)? | Follow SPICE (`1M = 1e-3`, `1Meg = 1e6`) for netlist compatibility and emit `ERC007` warning whenever bare `M` is used on a resistor. | **Replaced by `XD2`** (HS1, 2026-11-23): user-facing `M` is mega and `m` is milli (parts `PK4`, `PQ2`); SPICE number syntax applies only inside model decks; the emitter writes plain numbers; `ERC007` retired. |
 | `SQ3` | Should a net label `"GND"` without a `Ground` symbol count as node `0`? | No — require an explicit `Ground` symbol (or net label `"0"`), and emit a helpful `ERC001` hint if `"GND"` exists without a `Ground` symbol. | **Default kept** (HS1, 2026-11-23), confirmed by `XD4`. |
 | `SQ4` | How should Omnia's CI and contributors fetch `risc-c`? | Add `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA (`24710eaf`), and either make `RIS-C` public or supply a read-only CI token before `S1.5` merges. | **Default kept** (HS1, 2026-11-23); `RIS-C` made public by the owner 2026-11-23, so no CI token is needed. The `allow-git` entry stays pinned to a reviewed SHA. |
@@ -722,5 +738,5 @@ owner's delegation of that date.
 | `SQ6` | Should `RIS-C` ship enabled in the engine picker in v1 or behind a Preferences toggle? | Visible in the First-boot / Preferences / toolbar engine selector labelled `preview`, with `ngspice` as default (matching `design/build-omnia.mjs:536-537`). | **Default kept** (HS1, 2026-11-23). |
 | `SQ7` | What happens if the user edits the schematic while a simulation is `Running`? | Stop the live run cleanly, mark displayed results/oscilloscope traces with a "Stale — schematic changed" badge, and require clicking Run again (live edit-while-running deferred to post-v1). | **Default kept** (HS1, 2026-11-23); parameter-only edits count (`SD11`, `XD7`). |
 | `SQ8` | What model should placement by symbol use for a generic `IC-COM-OpAmp`? | Built-in behavioral op-amp `.subckt` (`A_OL = 100k`, `GBW = 3 MHz`, `R_in = 1 MΩ`, `R_out = 75 Ω`, diode rail clamp to connected supplies or `±15 V` if supply pins omitted). | **Default behaviour kept** (HS1, 2026-11-23) through the embedded `opamp-generic` definition (parts `PD11`, `XD3`). Using the implicit `±15 V` raises `ERC008` as a Warning (`SD8`). |
-| `SQ9` | In CI (`windows-latest`), how is `libngspice` provided for `omnia-sim-ngspice` and differential tests? | Pre-built BSD-3-Clause `ngspice` artifact cached/fetched in CI (checksum-pinned, verified at `HS2`); `omnia-sim-risc` tests always run with zero external binaries. | **Default kept** (HS1, 2026-11-23). |
+| `SQ9` | In CI (`windows-latest`), how is `libngspice` provided for `omnia-sim-ngspice` and differential tests? | Pre-built `SD12` `ngspice` artifact cached/fetched in CI (checksum-pinned, verified at `HS2`); `omnia-sim-risc` tests always run with zero external binaries. | **Default kept** (HS1, 2026-11-23; `SD12` amended by owner 2026-12-02 after `SS1`). |
 | `SQ10` | Should `sim.run` over MCP (`S4.1`) allow selecting `engine: "ngspice" \| "risc"`? | Yes — optional `engine` field defaulting to `"ngspice"`, letting agents cross-check circuits on both engines. | **Default kept** (HS1, 2026-11-23). |
