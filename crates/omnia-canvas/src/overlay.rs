@@ -145,6 +145,11 @@ impl CachedSheet {
     pub fn render_count(&self) -> u64 {
         self.renders
     }
+
+    /// Current camera used by the static sheet renderer.
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
 }
 
 impl Render for CachedSheet {

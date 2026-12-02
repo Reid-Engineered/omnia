@@ -267,6 +267,9 @@ pub struct SheetCanvas {
     status: CanvasStatus,
     viewport: Bounds<Pixels>,
     anim: Option<ViewAnimation>,
+    /// True when `window.on_next_frame` already stepped `anim` for this frame so `render`
+    /// reuses that camera sample rather than sampling `anim` twice per frame.
+    anim_stepped_this_frame: bool,
     renders: u64,
 }
 
@@ -309,6 +312,7 @@ impl SheetCanvas {
             pointer: None,
             viewport: Bounds::default(),
             anim: None,
+            anim_stepped_this_frame: false,
             renders: 0,
         }
     }
@@ -674,6 +678,7 @@ impl SheetCanvas {
 
     /// Cancels any active view animation immediately from the current camera position (K13).
     pub fn cancel_animation(&mut self) -> bool {
+        self.anim_stepped_this_frame = false;
         self.anim.take().is_some()
     }
 
@@ -699,6 +704,7 @@ impl SheetCanvas {
             return;
         }
         self.anim = Some(ViewAnimation::start(anim, cx));
+        self.anim_stepped_this_frame = false;
         cx.notify();
     }
 
@@ -920,27 +926,34 @@ impl SheetCanvas {
 impl Render for SheetCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        if let Some(anim) = &self.anim {
+        let stepped = std::mem::take(&mut self.anim_stepped_this_frame);
+        if !stepped && let Some(anim) = &self.anim {
             let (next_cam, finished) = anim.step(self.viewport, cx);
             self.camera = next_cam;
             self.sync_mounted_camera(cx);
             self.emit_status_if_changed(cx);
             if finished {
                 self.anim = None;
-            } else {
-                window.request_animation_frame();
-                if self.mount_overlay {
-                    let canvas = cx.entity().downgrade();
-                    window.on_next_frame(move |_, cx| {
-                        let _ = canvas.update(cx, |canvas, cx| {
-                            if let Some(anim) = &canvas.anim {
-                                let (next_cam, _) = anim.step(canvas.viewport, cx);
-                                canvas.camera = next_cam;
-                                canvas.sync_mounted_camera(cx);
+            }
+        }
+        if self.anim.is_some() {
+            window.request_animation_frame();
+            if self.mount_overlay {
+                let canvas = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    let _ = canvas.update(cx, |canvas, cx| {
+                        if let Some(anim) = &canvas.anim {
+                            let (next_cam, finished) = anim.step(canvas.viewport, cx);
+                            canvas.camera = next_cam;
+                            canvas.sync_mounted_camera(cx);
+                            canvas.emit_status_if_changed(cx);
+                            if finished {
+                                canvas.anim = None;
                             }
-                        });
+                            canvas.anim_stepped_this_frame = true;
+                        }
                     });
-                }
+                });
             }
         }
         let mounted = self.mount_overlay.then(|| self.gesture_owner(cx)).flatten();

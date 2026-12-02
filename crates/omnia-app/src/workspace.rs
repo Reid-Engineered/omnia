@@ -3151,9 +3151,10 @@ impl Render for Workspace {
                     )
             })
             .when_some(sheet.canvas.clone(), |area, canvas| {
-                // Mount the static CachedSheet and the dynamic SheetCanvas/OverlayView as flat
-                // sibling `.cached()` views (never nested), so GPUI's cache-miss `window.refreshing`
-                // on overlay updates never repaints the static schematic sheet (D7, INV11).
+                // Mount the static CachedSheet BEFORE the dynamic SheetCanvas/OverlayView as flat
+                // sibling `.cached()` views (never nested): `CachedSheet` paints beneath the
+                // overlay and stays off the overlay's dirty path so GPUI's cache-miss
+                // `window.refreshing` never repaints the static sheet on overlay updates (D7, INV11).
                 let static_sheet = canvas.read(cx).static_sheet_view(cx);
                 let fill = StyleRefinement::default()
                     .absolute()
@@ -6966,5 +6967,41 @@ mod tests {
             static_after, static_before,
             "D7/INV11: overlay hover, selection, rubber band, and tool changes must cause 0 static SheetView paints"
         );
+
+        // 5. Mounted camera animation (`zoom_step`) settles with SheetCanvas, OverlayView, and
+        // CachedSheet all sharing the exact same camera.
+        let zoom_before = cx.update(|_, cx| h.canvas.read(cx).camera().zoom());
+        cx.update(|window, cx| {
+            h.canvas.update(cx, |c, cx| c.zoom_step(2, window, cx));
+        });
+        cx.run_until_parked();
+        for _ in 0..30 {
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            cx.run_until_parked();
+            if !cx.update(|_, cx| h.canvas.read(cx).is_animating()) {
+                break;
+            }
+        }
+        cx.update(|_, cx| {
+            assert!(!h.canvas.read(cx).is_animating());
+            let canvas_cam = h.canvas.read(cx).camera().clone();
+            let overlay_cam = overlay.read(cx).camera().clone();
+            let sheet_cam = overlay.read(cx).sheet_entity().read(cx).camera().clone();
+            assert!(canvas_cam.zoom() > zoom_before);
+            assert_eq!(overlay_cam.zoom(), canvas_cam.zoom());
+            assert_eq!(sheet_cam.zoom(), canvas_cam.zoom());
+            assert_eq!(
+                overlay_cam.world_to_screen(Pt::ZERO),
+                canvas_cam.world_to_screen(Pt::ZERO)
+            );
+            assert_eq!(
+                sheet_cam.world_to_screen(Pt::ZERO),
+                canvas_cam.world_to_screen(Pt::ZERO)
+            );
+        });
     }
 }
