@@ -32,6 +32,10 @@ CONFIGURE_FLAGS=(
   --with-readline=no
   --with-editline=no
   --with-fftw3=no
+  ac_cv_header_sndfile_h=no
+  ac_cv_lib_sndfile_sf_command=no
+  ac_cv_header_samplerate_h=no
+  ac_cv_lib_samplerate_src_process=no
 )
 BUILD_SUBDIRS=(
   src/misc
@@ -139,7 +143,7 @@ fi
 echo "==> Auditing dynamic dependencies of $(basename "$lib_path")..."
 {
   echo "=== library ==="
-  printf '%s bytes  %s\n' "$(stat -c '%s' "$lib_path")" "$(basename "$lib_path")"
+  printf '%s bytes  %s\n' "$(stat -L -c '%s' "$lib_path")" "$(basename "$lib_path")"
   echo "=== build stamp ==="
   printf '%s\n' "$BUILD_STAMP"
   echo "=== ldd ==="
@@ -151,7 +155,7 @@ echo "==> Auditing dynamic dependencies of $(basename "$lib_path")..."
 } | tee "$results/lib-audit-${label}.txt"
 
 # Fail fast if any forbidden third-party GPL/LGPL library was picked up dynamically.
-if ldd "$lib_path" | grep -iE 'lib(readline|fftw3|gomp|klu|cholmod|amd|btf|colamd|suitesparse|history|ncurses|edit|X11|tcl)' >/dev/null; then
+if ldd "$lib_path" | grep -iE 'lib(readline|fftw3|gomp|klu|cholmod|amd|btf|colamd|suitesparse|history|ncurses|edit|X11|tcl|sndfile|samplerate|mpg123|mp3lame|ogg|vorbis|FLAC|opus)' >/dev/null; then
   echo "ERROR: forbidden optional library linked into $lib_path (SINV11/SD12)" >&2
   exit 1
 fi
