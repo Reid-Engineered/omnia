@@ -2104,6 +2104,13 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn in_flight_autosave_count(&self) -> usize {
+        self.sheet
+            .as_ref()
+            .map_or(0, |sheet| sheet.recovery.in_flight_count())
+    }
+
+    #[cfg(test)]
     pub(crate) fn trigger_autosave_timer_now_for_test(&mut self, cx: &mut Context<Self>) {
         if let Some(sheet) = &mut self.sheet {
             let docs = sheet.documents.clone();
@@ -2258,7 +2265,7 @@ impl Workspace {
         }
     }
 
-    fn reinsert_pending_recovery(&mut self, entry: RecoveryEntry) {
+    fn reinsert_pending_recovery(&mut self, entry: RecoveryEntry, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -2272,6 +2279,7 @@ impl Workspace {
                 .cmp(&a.meta.saved_at)
                 .then_with(|| a.id.cmp(&b.id))
         });
+        self.emit_recovery_offer_update(cx);
     }
 
     fn begin_restore_entry(
@@ -2356,13 +2364,12 @@ impl Workspace {
                             })
                         });
                         if let Some(dup_idx) = existing_idx {
-                            let dup_dirty = {
-                                let dup = self.sheet.as_ref().unwrap().documents[dup_idx].read(cx);
+                            let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
+                                let dup = sheet.documents[dup_idx].read(cx);
                                 dup.state() != DocState::Loading && dup.is_modified(cx)
-                            };
+                            });
                             if dup_dirty {
                                 let conflict_path = orig_path.clone();
-                                self.reinsert_pending_recovery(entry);
                                 self.remove_document_at(idx, window, cx);
                                 self.surface_file_error(
                                     FileErrorReport {
@@ -2378,6 +2385,7 @@ impl Workspace {
                                     None,
                                     cx,
                                 );
+                                self.reinsert_pending_recovery(entry, cx);
                                 return;
                             }
                             self.remove_document_at(dup_idx, window, cx);
@@ -2401,10 +2409,9 @@ impl Workspace {
                             })
                         });
                         let assigned_name = if let Some(dup_idx) = existing_idx {
-                            let pristine = {
-                                let dup = self.sheet.as_ref().unwrap().documents[dup_idx].read(cx);
-                                is_pristine_untitled(dup, cx)
-                            };
+                            let pristine = self.sheet.as_ref().is_some_and(|sheet| {
+                                is_pristine_untitled(sheet.documents[dup_idx].read(cx), cx)
+                            });
                             if pristine {
                                 self.remove_document_at(dup_idx, window, cx);
                                 target_name
@@ -2501,7 +2508,6 @@ impl Workspace {
                     }
                     None => format!("Recovery file: {}", entry.doc_path.display()),
                 };
-                self.reinsert_pending_recovery(entry);
                 self.remove_document_at(idx, window, cx);
                 self.surface_file_error(
                     FileErrorReport {
@@ -2517,6 +2523,7 @@ impl Workspace {
                     None,
                     cx,
                 );
+                self.reinsert_pending_recovery(entry, cx);
             }
         }
     }

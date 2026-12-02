@@ -455,6 +455,11 @@ impl AutosaveState {
     }
 
     #[cfg(test)]
+    pub(crate) fn in_flight_count(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    #[cfg(test)]
     pub(crate) fn trigger_due_now_for_test(
         &mut self,
         docs: &[Entity<Document>],
@@ -686,16 +691,17 @@ impl AutosaveState {
                 delete_recovery_pair_only(dir, &id);
                 deleted.push(id);
             }
-            for id in unowned_ids {
-                if !is_recovery_id_locked(dir, &id) {
-                    delete_recovery_pair_only(dir, &id);
-                    deleted.push(id);
-                }
-            }
             self.locks.clear();
             slot_locks.clear();
             for id in deleted {
                 let _ = remove_ignoring_not_found(&recovery_lock_path(dir, &id));
+            }
+            if dir.is_dir() {
+                for id in unowned_ids {
+                    if let Ok(Some(lock)) = try_lock_recovery_id(dir, &id) {
+                        delete_locked_recovery_files(dir, &id, Some(lock));
+                    }
+                }
             }
         } else {
             self.locks.clear();
@@ -2572,8 +2578,9 @@ mod tests {
 
             // 5. Real in-flight autosave cancellation + overlapping-write guard: arm timer, trigger
             //    it, tick once without running background write so `in_flight` is genuinely active
-            //    and zero files exist on disk yet, verify a second trigger doesn't start a duplicate
-            //    write, then call `persist_state_on_close` before background finishes.
+            //    and zero files exist on disk yet; make another edit so `due_at` is re-armed while
+            //    write 1 is still in flight, trigger again and assert the guard keeps exactly 1
+            //    write in flight; then call `persist_state_on_close` before background finishes.
             let (f2, vcx2) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
             let doc2 =
                 vcx2.update(|_, cx| f2.workspace.read(cx).active_document().unwrap().clone());
@@ -2583,15 +2590,30 @@ mod tests {
             vcx2.update(|_, cx| {
                 f2.workspace.update(cx, |ws, cx| {
                     ws.trigger_autosave_timer_now_for_test(cx);
-                    assert!(ws.has_in_flight_autosave());
+                    assert_eq!(ws.in_flight_autosave_count(), 1);
                 });
             });
+            assert!(vcx2.executor().tick());
+            vcx2.update(|_, cx| {
+                let doc_entity = doc2.read(cx).doc().clone();
+                doc_entity.update(cx, |doc, cx| {
+                    doc.apply(place_resistor_cmd("R9b", 6)).unwrap();
+                    cx.notify();
+                });
+            });
+            // Wait: `modify_doc` would call `run_until_parked()`, which would flush the background
+            // write! Instead, let only one tick run the foreground Document notification so `due_at`
+            // is re-armed while the first write stays in flight.
             assert!(vcx2.executor().tick());
             vcx2.update(|window, cx| {
                 assert!(scan_recovery_dir_on_disk(&recovery_dir).is_empty());
                 f2.workspace.update(cx, |ws, cx| {
                     ws.trigger_autosave_timer_now_for_test(cx);
-                    assert!(ws.has_in_flight_autosave());
+                    assert_eq!(
+                        ws.in_flight_autosave_count(),
+                        1,
+                        "overlapping-write guard must keep a single in-flight write per document"
+                    );
                     ws.persist_state_on_close(window, cx);
                     assert!(!ws.has_in_flight_autosave());
                 });
@@ -2909,6 +2931,71 @@ mod tests {
                     );
                 });
             }
+        }
+
+        #[gpui::test]
+        fn failed_restore_refreshes_open_multi_recovery_dialog(cx: &mut TestAppContext) {
+            let root = TempDir::new("failed_restore_refresh");
+            let recovery_dir = root.path().join("recovery");
+            let cancel = AtomicBool::new(false);
+
+            let mut valid_doc = Doc::new();
+            valid_doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+            let (valid_bytes, _) = files::serialize_doc(&valid_doc).unwrap();
+            let id_valid = next_recovery_id();
+            let id_corrupt = next_recovery_id();
+            write_recovery_copy(
+                &recovery_dir,
+                &id_valid,
+                &valid_bytes,
+                &RecoveryMeta {
+                    origin: RecoveryOrigin::Untitled,
+                    display_name: "Untitled 2".to_owned(),
+                    saved_at: UNIX_EPOCH + Duration::from_secs(300),
+                },
+                &cancel,
+            )
+            .unwrap();
+            write_recovery_copy(
+                &recovery_dir,
+                &id_corrupt,
+                b"(version: 3, broken",
+                &RecoveryMeta {
+                    origin: RecoveryOrigin::Untitled,
+                    display_name: "Untitled 5".to_owned(),
+                    saved_at: UNIX_EPOCH + Duration::from_secs(200),
+                },
+                &cancel,
+            )
+            .unwrap();
+
+            let (f, vcx) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+            assert!(vcx.debug_bounds("dialog-recovery-item-1").is_some());
+
+            // Clicking Restore on row 1 (corrupt) while row 0 keeps the multi-entry dialog open
+            // fails asynchronously and must refresh the still-open dialog to show row 1 again.
+            click_on(vcx, "dialog-recovery-restore-1");
+            assert!(vcx.debug_bounds("dialog-recovery").is_some());
+            assert!(
+                vcx.debug_bounds("dialog-recovery-item-1").is_some(),
+                "failed entry must reappear in the still-open RecoveryDialog"
+            );
+            vcx.update(|_, cx| {
+                assert_eq!(f.workspace.read(cx).pending_recovery().len(), 2);
+            });
+
+            // Now Discard row 1 -> closes row 1, single-entry dialog remains for Untitled 2; Later
+            // opens the queued ErrorDialog; Cancel dismisses it cleanly.
+            click_on(vcx, "dialog-recovery-discard-1");
+            click_on(vcx, "dialog-recovery-later");
+            assert!(vcx.debug_bounds("dialog-error").is_some());
+            click_on(vcx, "dialog-error-cancel");
+            assert!(vcx.debug_bounds("dialog-error").is_none());
+            assert!(
+                scan_recovery_dir_on_disk(&recovery_dir)
+                    .into_iter()
+                    .all(|e| e.id != id_corrupt)
+            );
         }
     }
 }

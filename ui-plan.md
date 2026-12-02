@@ -482,8 +482,8 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   Restore and Discard; when the app opens straight into the workspace, a dialog offers Restore and
   Discard per item, Restore All / Discard All when multiple entries exist, and Later (`Esc`, leaving
   files intact for the next launch). Restore locks the id, opens the copy as a modified document
-  bound to its original path (or untitled, replacing an initial empty untitled tab or advancing
-  per UK14), so the next Save writes it there.
+  bound to its original path (or untitled, replacing an empty untitled tab of the same name or
+  advancing per UK14), so the next Save writes it there.
 - The timer exists only while some document has unsaved, un-autosaved changes (UINV9). Failed
   autosaves in the same window coalesce into one toast per toast lifetime and retry at the next
   interval.
