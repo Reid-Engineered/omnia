@@ -242,9 +242,17 @@ fn run_shell_app(
         .unwrap_or_else(|| Err(format!("bench {what}: the app quit without a result")))
 }
 
-fn install_shell_globals(state: &TempStateDir, cx: &mut App) -> Result<(), String> {
+fn install_shell_globals(
+    state: &TempStateDir,
+    autosave_enabled: bool,
+    cx: &mut App,
+) -> Result<(), String> {
     ActiveTheme::install(cx);
-    cx.set_global(Prefs::default());
+    let prefs = Prefs {
+        autosave: autosave_enabled,
+        ..Prefs::default()
+    };
+    cx.set_global(prefs);
     cx.set_global(RecentFiles::default());
     cx.set_global(PrefsPath(state.root().join("prefs.ron")));
     cx.set_global(RecentFilesPath(state.root().join("recent.ron")));
@@ -253,6 +261,12 @@ fn install_shell_globals(state: &TempStateDir, cx: &mut App) -> Result<(), Strin
     cx.bind_keys(omnia_app::keymap::default_bindings());
     omnia_app::load_fonts(cx).map_err(|e| format!("load bundled fonts: {e}"))?;
     Ok(())
+}
+
+fn recovery_dir_is_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(true)
 }
 
 fn shell_window_options(size_logical: (f32, f32), cx: &App, unthrottled: bool) -> WindowOptions {
@@ -712,7 +726,7 @@ pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
 
     let state_for_app = state.clone();
     let result = run_shell_app("idle --shell", state.clone(), move |cx, outcome| {
-        install_shell_globals(&state_for_app, cx)?;
+        install_shell_globals(&state_for_app, true, cx)?;
         let options = shell_window_options(config.size, cx, false);
         let shell_slot: Rc<RefCell<Option<Entity<Shell>>>> = Rc::new(RefCell::new(None));
         let shell_out = shell_slot.clone();
@@ -937,16 +951,20 @@ enum OpenPhase {
         iteration: u32,
         measured: bool,
         started: Instant,
+        last_step_at: Instant,
+        max_step_gap_ms: f64,
         ui_call_ms: f64,
-        span_start: FrameDurationSnapshot,
+        span_start: Box<FrameDurationSnapshot>,
         frames_during_load: u64,
     },
     SettleAfterReady {
         iteration: u32,
         measured: bool,
         load_wall_ms: f64,
+        last_step_at: Instant,
+        max_step_gap_ms: f64,
         ui_call_ms: f64,
-        span_start: FrameDurationSnapshot,
+        span_start: Box<FrameDurationSnapshot>,
         frames_during_load: u64,
         loaded_doc: Entity<Document>,
     },
@@ -956,6 +974,7 @@ enum OpenPhase {
 struct OpenDriver {
     config: UiConfig,
     ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
     fixture_path: PathBuf,
     fixture_bytes: usize,
     expected_parts: usize,
@@ -964,7 +983,9 @@ struct OpenDriver {
     acc: FrameAccumulator,
     ui_stall_ms: Vec<f64>,
     load_wall_ms: Vec<f64>,
+    step_gap_ms: Vec<f64>,
     max_ui_call_ms: f64,
+    max_step_gap_ms: f64,
     frames_during_load: Vec<u64>,
     started: Instant,
     outcome: Outcome,
@@ -991,16 +1012,19 @@ impl OpenDriver {
                 iteration,
                 measured,
             } => {
-                let span_start = window.frame_duration_snapshot();
+                let span_start = Box::new(window.frame_duration_snapshot());
                 let t0 = Instant::now();
                 self.ws.update(cx, |ws, cx| {
                     ws.open_paths(vec![self.fixture_path.clone()], window, cx);
                 });
-                let ui_call_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let now = Instant::now();
+                let ui_call_ms = now.duration_since(t0).as_secs_f64() * 1000.0;
                 self.phase = OpenPhase::WaitReady {
                     iteration,
                     measured,
                     started: t0,
+                    last_step_at: now,
+                    max_step_gap_ms: ui_call_ms,
                     ui_call_ms,
                     span_start,
                     frames_during_load: 0,
@@ -1011,10 +1035,19 @@ impl OpenDriver {
                 iteration,
                 measured,
                 started,
+                last_step_at,
+                mut max_step_gap_ms,
                 ui_call_ms,
                 span_start,
                 mut frames_during_load,
             } => {
+                let now = Instant::now();
+                let gap_ms = now.duration_since(last_step_at).as_secs_f64() * 1000.0;
+                if measured {
+                    self.step_gap_ms.push(gap_ms);
+                }
+                max_step_gap_ms = max_step_gap_ms.max(gap_ms);
+
                 if let Some(err) = self.ws.read(cx).last_file_error() {
                     return self.fail(
                         format!("open failed: {} ({})", err.title, err.reason),
@@ -1032,6 +1065,8 @@ impl OpenDriver {
                             iteration,
                             measured,
                             started,
+                            last_step_at: now,
+                            max_step_gap_ms,
                             ui_call_ms,
                             span_start,
                             frames_during_load,
@@ -1056,6 +1091,8 @@ impl OpenDriver {
                             iteration,
                             measured,
                             load_wall_ms,
+                            last_step_at: now,
+                            max_step_gap_ms,
                             ui_call_ms,
                             span_start,
                             frames_during_load,
@@ -1074,19 +1111,29 @@ impl OpenDriver {
                 iteration,
                 measured,
                 load_wall_ms,
+                last_step_at,
+                mut max_step_gap_ms,
                 ui_call_ms,
                 span_start,
                 frames_during_load,
                 loaded_doc,
             } => {
+                let now = Instant::now();
+                let gap_ms = now.duration_since(last_step_at).as_secs_f64() * 1000.0;
+                if measured {
+                    self.step_gap_ms.push(gap_ms);
+                }
+                max_step_gap_ms = max_step_gap_ms.max(gap_ms);
+
                 let span_end = window.frame_duration_snapshot();
                 if measured {
                     match self.acc.record_span(&span_start, &span_end) {
                         Ok(span) => {
-                            let iter_stall = ui_call_ms.max(span.max_frame_ms);
+                            let iter_stall = ui_call_ms.max(span.max_frame_ms).max(max_step_gap_ms);
                             self.ui_stall_ms.push(iter_stall);
                             self.load_wall_ms.push(load_wall_ms);
                             self.max_ui_call_ms = self.max_ui_call_ms.max(ui_call_ms);
+                            self.max_step_gap_ms = self.max_step_gap_ms.max(max_step_gap_ms);
                             self.frames_during_load.push(frames_during_load);
                         }
                         Err(e) => return self.fail(e, window),
@@ -1125,9 +1172,24 @@ impl OpenDriver {
 
     fn build_report(&mut self, window: &Window, cx: &mut App) -> Result<Value, String> {
         let mut metrics = Map::new();
-        let warnings = self
-            .acc
-            .write_metrics(&mut metrics, window, cx, self.max_ui_call_ms);
+        let present_max_ms = if self.acc.present_interval.is_empty() {
+            0.0
+        } else {
+            self.acc.present_interval.max() as f64 / 1e6
+        };
+        let extra_max = self
+            .max_ui_call_ms
+            .max(self.max_step_gap_ms)
+            .max(present_max_ms);
+        let mut warnings = self.acc.write_metrics(&mut metrics, window, cx, extra_max);
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during open script".into());
+        }
+        insert_summary(
+            &mut metrics,
+            "step_gap_ms",
+            Summary::from_samples(&mut self.step_gap_ms),
+        );
         insert_summary(
             &mut metrics,
             "ui_stall_ms",
@@ -1181,8 +1243,9 @@ fn run_open(config: UiConfig) -> Result<Value, String> {
     drop(doc);
 
     let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
     let result = run_shell_app("ui open", state.clone(), move |cx, outcome| {
-        install_shell_globals(&state_for_app, cx)?;
+        install_shell_globals(&state_for_app, false, cx)?;
         let options = shell_window_options(config.size, cx, true);
         let ws_slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
         let ws_out = ws_slot.clone();
@@ -1197,6 +1260,7 @@ fn run_open(config: UiConfig) -> Result<Value, String> {
             let driver = Rc::new(RefCell::new(OpenDriver {
                 config,
                 ws,
+                recovery_dir,
                 fixture_path,
                 fixture_bytes,
                 expected_parts,
@@ -1205,7 +1269,9 @@ fn run_open(config: UiConfig) -> Result<Value, String> {
                 acc: FrameAccumulator::new(),
                 ui_stall_ms: Vec::with_capacity(config.iterations as usize),
                 load_wall_ms: Vec::with_capacity(config.iterations as usize),
+                step_gap_ms: Vec::with_capacity((config.iterations as usize) * 8),
                 max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
                 frames_during_load: Vec::with_capacity(config.iterations as usize),
                 started: Instant::now(),
                 outcome,
@@ -1253,6 +1319,7 @@ enum SavePhase {
 struct SaveDriver {
     config: UiConfig,
     ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
     doc_handle: Entity<Document>,
     target_path: PathBuf,
     parts: usize,
@@ -1422,9 +1489,12 @@ impl SaveDriver {
 
     fn build_report(&mut self, window: &Window, cx: &mut App) -> Result<Value, String> {
         let mut metrics = Map::new();
-        let warnings = self
+        let mut warnings = self
             .acc
             .write_metrics(&mut metrics, window, cx, self.max_ui_stall_ms);
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during save script".into());
+        }
         insert_summary(
             &mut metrics,
             "ui_stall_ms",
@@ -1469,8 +1539,9 @@ fn run_save(config: UiConfig) -> Result<Value, String> {
     let target_path = state.root().join("save-target.omnia");
 
     let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
     let result = run_shell_app("ui save", state.clone(), move |cx, outcome| {
-        install_shell_globals(&state_for_app, cx)?;
+        install_shell_globals(&state_for_app, false, cx)?;
         let options = shell_window_options(config.size, cx, true);
         let mut doc_opt = Some(doc);
 
@@ -1496,6 +1567,7 @@ fn run_save(config: UiConfig) -> Result<Value, String> {
             let driver = Rc::new(RefCell::new(SaveDriver {
                 config,
                 ws,
+                recovery_dir,
                 doc_handle,
                 target_path,
                 parts,
@@ -1563,7 +1635,7 @@ struct AutosaveDriver {
     parts: usize,
     nets: usize,
     recovery_bytes: usize,
-    gesture_guard_blocked: bool,
+    gesture_predicate_active_during_drag: bool,
     timer_armed_while_dirty: bool,
     phase: AutosavePhase,
     acc: FrameAccumulator,
@@ -1583,20 +1655,18 @@ impl AutosaveDriver {
                     self.ws.update(cx, |_, cx| cx.notify());
                     return true;
                 }
+                // Record UINV9/UD9 timer arm status instead of aborting the campaign on false so
+                // summarize.py can emit an explicit FAIL verdict.
                 self.timer_armed_while_dirty = self.ws.read(cx).has_active_autosave_timer();
-                if !self.timer_armed_while_dirty {
-                    return self.fail(
-                        "autosave timer was not armed for modified document (UINV9/UD9)".into(),
-                        window,
-                    );
-                }
                 self.phase = AutosavePhase::CheckGestureGuard;
                 self.ws.update(cx, |_, cx| cx.notify());
                 true
             }
             AutosavePhase::CheckGestureGuard => {
-                // UB10: Autosave never runs during a gesture. Start a real middle-mouse pan drag
-                // on the active canvas and confirm `canvas_has_active_gesture` blocks autosave.
+                // Verify the public gesture predicate `canvas_has_active_gesture` turns true
+                // during a live middle-mouse drag and returns false on release (the full 60 s
+                // timer deferral during gestures is proved by U2.7's fake-clock tests in
+                // `omnia-app/src/recovery.rs`).
                 let canvas = self.doc_handle.read(cx).canvas().clone();
                 let viewport = canvas.read(cx).viewport();
                 if f32::from(viewport.size.width) <= 0.0 || f32::from(viewport.size.height) <= 0.0 {
@@ -1607,12 +1677,6 @@ impl AutosaveDriver {
                     viewport.origin.y + viewport.size.height * 0.5,
                 );
                 let before = canvas_has_active_gesture(canvas.read(cx), cx);
-                if before {
-                    return self.fail(
-                        "canvas unexpectedly reported an active gesture at rest".into(),
-                        window,
-                    );
-                }
                 window.dispatch_event(
                     PlatformInput::MouseDown(MouseDownEvent {
                         button: MouseButton::Middle,
@@ -1634,15 +1698,7 @@ impl AutosaveDriver {
                     cx,
                 );
                 let after = canvas_has_active_gesture(canvas.read(cx), cx);
-                if !during || after {
-                    return self.fail(
-                        format!(
-                            "gesture guard check failed (during={during}, after={after}; expected true then false)"
-                        ),
-                        window,
-                    );
-                }
-                self.gesture_guard_blocked = true;
+                self.gesture_predicate_active_during_drag = !before && during && !after;
                 self.phase = AutosavePhase::KickAutosave {
                     iteration: 0,
                     measured: self.config.warmup == 0,
@@ -1657,9 +1713,12 @@ impl AutosaveDriver {
                 let span_start = window.frame_duration_snapshot();
                 let t0 = Instant::now();
 
-                // Exact UI-thread work of `AutosaveState::on_timer` (UD9/UK12/UB10):
-                // 1) gesture guard check, 2) `files::serialize_doc`, 3) `RecoveryMeta`,
-                // 4) background lock + atomic recovery-pair write.
+                // Times the public UI-thread autosave serialization + recovery-write path
+                // (`canvas_has_active_gesture`, `files::serialize_doc`, `RecoveryMeta`, background
+                // `try_lock_recovery_id` + `write_recovery_copy`). `AutosaveState::on_timer` is
+                // `pub(crate)` and runs on UK12's 60 s timer; its multi-document scheduling,
+                // input-idle deferral, and failure-toast coalescing are verified by U2.7's
+                // fake-clock tests (see Deviations in `docs/measurements/U2.8.md`).
                 let doc = self.doc_handle.read(cx);
                 if canvas_has_active_gesture(doc.canvas().read(cx), cx) {
                     return self.fail(
@@ -1858,12 +1917,9 @@ impl AutosaveDriver {
         );
         memory_metrics(&mut metrics);
 
-        // Verify UINV9: once the document returned clean (mark_saved in previous frame),
-        // the autosave timer has disarmed.
+        // Record UINV9 clean-document timer disarm status so summarize.py emits FAIL on false
+        // instead of aborting the campaign as INCOMPLETE.
         let timer_cleared = !self.ws.read(cx).has_active_autosave_timer();
-        if !timer_cleared {
-            return Err("autosave timer remained armed after document became clean (UINV9)".into());
-        }
 
         Ok(json!({
             "schema": SCHEMA,
@@ -1881,7 +1937,7 @@ impl AutosaveDriver {
                 "recovery_bytes": self.recovery_bytes,
                 "parts": self.parts,
                 "nets": self.nets,
-                "gesture_guard_blocked": self.gesture_guard_blocked,
+                "gesture_predicate_active_during_drag": self.gesture_predicate_active_during_drag,
                 "autosave_timer_armed_while_dirty": self.timer_armed_while_dirty,
                 "autosave_timer_cleared_after_clean": timer_cleared,
                 "iterations_completed": self.ui_stall_ms.len(),
@@ -1901,7 +1957,7 @@ fn run_autosave(config: UiConfig) -> Result<Value, String> {
 
     let state_for_app = state.clone();
     let result = run_shell_app("ui autosave", state.clone(), move |cx, outcome| {
-        install_shell_globals(&state_for_app, cx)?;
+        install_shell_globals(&state_for_app, true, cx)?;
         let options = shell_window_options(config.size, cx, true);
         let mut doc_opt = Some(doc);
 
@@ -1931,7 +1987,7 @@ fn run_autosave(config: UiConfig) -> Result<Value, String> {
                 parts,
                 nets,
                 recovery_bytes: 0,
-                gesture_guard_blocked: false,
+                gesture_predicate_active_during_drag: false,
                 timer_armed_while_dirty: false,
                 phase: AutosavePhase::Startup(3),
                 acc: FrameAccumulator::new(),
@@ -1970,6 +2026,7 @@ enum TabsPhase {
 struct TabsDriver {
     config: UiConfig,
     ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
     docs: Vec<Entity<Document>>,
     oracle: Vec<DocStateOracle>,
     phase: TabsPhase,
@@ -2185,16 +2242,19 @@ impl TabsDriver {
         let mut acc = FrameAccumulator::new();
         acc.record_span(baseline, &end)?;
 
-        // UINV8: verify every document's camera, selection, tool, undo/redo and cursor survived.
+        // UINV8: record mismatches in the report rather than aborting the campaign as INCOMPLETE
+        // so summarize.py emits an explicit FAIL verdict.
+        let mut uinv8_failures = Vec::new();
         for (i, (doc, expected)) in self.docs.iter().zip(self.oracle.iter()).enumerate() {
             let actual = DocStateOracle::capture(doc, cx)?;
             if &actual != expected {
-                return Err(format!(
-                    "UINV8 violated on tab {i} after {} switches:\n  expected: {expected:?}\n  actual:   {actual:?}",
+                uinv8_failures.push(format!(
+                    "tab {i} mismatch after {} switches: expected {expected:?}, actual {actual:?}",
                     self.config.iterations
                 ));
             }
         }
+        let uinv8_preserved = uinv8_failures.is_empty();
 
         let sheet_paints = self
             .total_sheet_paints(cx)
@@ -2202,13 +2262,9 @@ impl TabsDriver {
 
         let mut metrics = Map::new();
         let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
-        // UB6 input-to-present uses GPUI's dirty-to-present histogram (invalidation inside NextTab
-        // through GPU presentation of the incoming sheet), alongside synchronous dispatch time.
-        insert_summary(
-            &mut metrics,
-            "input_to_present_ms",
-            Summary::from_nanos(&acc.dirty_to_present),
-        );
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during tabs script".into());
+        }
         insert_summary(
             &mut metrics,
             "dispatch_ms",
@@ -2242,7 +2298,8 @@ impl TabsDriver {
                 "switches": self.config.iterations,
                 "parts_per_doc": counts.map(|(p, _)| p),
                 "wires_per_doc": counts.map(|(_, w)| w),
-                "uinv8_preserved": true,
+                "uinv8_preserved": uinv8_preserved,
+                "uinv8_failures": uinv8_failures,
                 "sheet_paints": sheet_paints,
                 "sheet_kind": match self.config.sheet {
                     Sheet::Stress(kind) => Some(sheet_kind_name(kind)),
@@ -2263,8 +2320,9 @@ fn run_tabs(config: UiConfig) -> Result<Value, String> {
     }
 
     let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
     let result = run_shell_app("ui tabs", state.clone(), move |cx, outcome| {
-        install_shell_globals(&state_for_app, cx)?;
+        install_shell_globals(&state_for_app, false, cx)?;
         let options = shell_window_options(config.size, cx, true);
 
         cx.open_window(options, move |window, cx| {
@@ -2289,6 +2347,7 @@ fn run_tabs(config: UiConfig) -> Result<Value, String> {
             let driver = Rc::new(RefCell::new(TabsDriver {
                 config,
                 ws,
+                recovery_dir,
                 docs,
                 oracle: Vec::new(),
                 phase: TabsPhase::Startup(3),
@@ -2461,6 +2520,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn embedded_10k_roundtrip_loads_and_matches_counts() {
+        // Exercises the exact P3.1 UB10 sheet (`embedded-10k`) through `omnia-app`'s file path.
+        let doc = build_doc(Sheet::Stress(StressSheet::Embedded10k), 0).expect("embedded-10k");
+        assert_eq!(doc.part_count(), 10_000);
+        assert_eq!(doc.part_defs().count(), 50);
+        let expected_nets = doc.net_count();
+        let (bytes, _) = files::serialize_doc(&doc).expect("serialize embedded-10k");
+        assert!(!bytes.is_empty());
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let reloaded = files::load_doc_from_bytes(&bytes, &library).expect("load embedded-10k");
+        assert_eq!(reloaded.part_count(), 10_000);
+        assert_eq!(reloaded.net_count(), expected_nets);
+        assert_eq!(reloaded.part_defs().count(), 50);
+    }
+
     #[cfg(feature = "headless")]
     mod headless_drivers {
         use super::*;
@@ -2469,10 +2544,11 @@ mod tests {
         fn open_headless_shell(
             app: &mut TestAppContext,
             state: &TempStateDir,
+            autosave_enabled: bool,
             build_ws: impl FnOnce(&mut gpui::Context<Workspace>) -> Workspace + 'static,
         ) -> (Entity<Shell>, Entity<Workspace>, VisualTestContext) {
             app.update(|cx| {
-                install_shell_globals(state, cx).expect("install shell globals");
+                install_shell_globals(state, autosave_enabled, cx).expect("install shell globals");
             });
             let ws_slot = Rc::new(RefCell::new(None));
             let w_out = ws_slot.clone();
@@ -2513,8 +2589,9 @@ mod tests {
             files::save_bytes(&fixture_path, &bytes).expect("write fixture");
 
             let mut app = TestAppContext::single();
-            let (_shell, ws, mut cx) =
-                open_headless_shell(&mut app, &state, |cx| Workspace::new(None).with_sheet(cx));
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_sheet(cx)
+            });
             let outcome: Outcome = Rc::new(RefCell::new(None));
             let config = UiConfig {
                 sheet: Sheet::Stress(StressSheet::Parts1k),
@@ -2527,6 +2604,7 @@ mod tests {
             let driver = Rc::new(RefCell::new(OpenDriver {
                 config,
                 ws,
+                recovery_dir: state.recovery_dir(),
                 fixture_path,
                 fixture_bytes,
                 expected_parts,
@@ -2535,7 +2613,9 @@ mod tests {
                 acc: FrameAccumulator::new(),
                 ui_stall_ms: Vec::new(),
                 load_wall_ms: Vec::new(),
+                step_gap_ms: Vec::new(),
                 max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
                 frames_during_load: Vec::new(),
                 started: Instant::now(),
                 outcome: outcome.clone(),
@@ -2548,11 +2628,89 @@ mod tests {
             assert_eq!(report["details"]["parts"], json!(1000));
             assert_eq!(report["details"]["iterations_completed"], json!(2));
             assert!(report["metrics"]["max_frame_ms"].is_number());
+            assert!(report["metrics"]["step_gap_ms"]["max"].is_number());
             assert!(report["metrics"]["ui_stall_ms"]["p99"].is_number());
             assert!(report["metrics"]["load_wall_ms"]["p99"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("open report is compare-compatible");
             assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_open_driver_catches_inter_frame_ui_stall() {
+            // B1 regression: an inter-frame UI-thread stall (such as a slow `finish_open_result`
+            // mount before `cx.notify()`) must surface in `step_gap_ms.max` and `max_frame_ms`.
+            let state = TempStateDir::new("headless-open-stall").expect("temp dir");
+            let doc = build_doc(Sheet::Empty, 0).expect("empty doc");
+            let (bytes, _) = files::serialize_doc(&doc).expect("serialize empty");
+            let fixture_bytes = bytes.len();
+            let fixture_path = state.root().join("open-stall.omnia");
+            files::save_bytes(&fixture_path, &bytes).expect("write fixture");
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_sheet(cx)
+            });
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Empty,
+                script: UiScript::Open,
+                docs: 1,
+                iterations: 1,
+                warmup: 0,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(OpenDriver {
+                config,
+                ws,
+                recovery_dir: state.recovery_dir(),
+                fixture_path,
+                fixture_bytes,
+                expected_parts: 0,
+                expected_nets: 0,
+                phase: OpenPhase::Startup(1),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::new(),
+                load_wall_ms: Vec::new(),
+                step_gap_ms: Vec::new(),
+                max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
+                frames_during_load: Vec::new(),
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver.clone(), OpenDriver::step));
+
+            let mut injected = false;
+            let mut report = None;
+            for _ in 0..400 {
+                if !injected && matches!(driver.borrow().phase, OpenPhase::WaitReady { .. }) {
+                    // Simulate a 65 ms synchronous UI-thread stall between frames (exceeding B5 50 ms).
+                    std::thread::sleep(Duration::from_millis(65));
+                    injected = true;
+                }
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                cx.run_until_parked();
+                if let Some(res) = outcome.borrow_mut().take() {
+                    report = Some(res.expect("driver succeeded"));
+                    break;
+                }
+            }
+            assert!(injected, "stall must be injected during WaitReady");
+            let report = report.expect("open driver finished");
+            let max_frame = report["metrics"]["max_frame_ms"].as_f64().unwrap();
+            let step_gap = report["metrics"]["step_gap_ms"]["max"].as_f64().unwrap();
+            assert!(
+                step_gap >= 60.0,
+                "expected step_gap_ms.max >= 60 ms, got {step_gap}"
+            );
+            assert!(
+                max_frame >= 60.0,
+                "expected max_frame_ms >= 60 ms to catch >50 ms UI stall, got {max_frame}"
+            );
         }
 
         #[test]
@@ -2564,7 +2722,7 @@ mod tests {
             let target_path = state.root().join("save-1k.omnia");
 
             let mut app = TestAppContext::single();
-            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, |cx| {
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
             });
             let doc_handle = cx.update(|window, cx| {
@@ -2592,6 +2750,7 @@ mod tests {
             let driver = Rc::new(RefCell::new(SaveDriver {
                 config,
                 ws,
+                recovery_dir: state.recovery_dir(),
                 doc_handle,
                 target_path,
                 parts,
@@ -2613,13 +2772,14 @@ mod tests {
             assert!(report["metrics"]["ui_stall_ms"]["p99"].is_number());
             assert!(report["metrics"]["save_wall_ms"]["p99"].is_number());
             assert!(report["metrics"]["max_frame_ms"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("save report is compare-compatible");
             assert!(cmp.passed());
         }
 
         #[test]
-        fn headless_autosave_driver_checks_gesture_guard_and_produces_ub10_report() {
+        fn headless_autosave_driver_checks_gesture_predicate_and_produces_ub10_report() {
             let state = TempStateDir::new("headless-autosave").expect("temp dir");
             let recovery_dir = state.recovery_dir();
             let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
@@ -2627,7 +2787,7 @@ mod tests {
             let nets = doc.net_count();
 
             let mut app = TestAppContext::single();
-            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, |cx| {
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, true, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
             });
             let doc_handle = cx.update(|window, cx| {
@@ -2659,7 +2819,7 @@ mod tests {
                 parts,
                 nets,
                 recovery_bytes: 0,
-                gesture_guard_blocked: false,
+                gesture_predicate_active_during_drag: false,
                 timer_armed_while_dirty: false,
                 phase: AutosavePhase::Startup(2),
                 acc: FrameAccumulator::new(),
@@ -2672,7 +2832,10 @@ mod tests {
             cx.update(|window, _| schedule_driver(window, driver, AutosaveDriver::step));
             let report = drive_until_outcome(&mut cx, &outcome);
             assert_eq!(report["config"]["script"], json!("autosave"));
-            assert_eq!(report["details"]["gesture_guard_blocked"], json!(true));
+            assert_eq!(
+                report["details"]["gesture_predicate_active_during_drag"],
+                json!(true)
+            );
             assert_eq!(
                 report["details"]["autosave_timer_armed_while_dirty"],
                 json!(true)
@@ -2696,7 +2859,7 @@ mod tests {
             let doc1 = build_doc(Sheet::Stress(StressSheet::Parts1k), 1).expect("doc1");
 
             let mut app = TestAppContext::single();
-            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, |cx| {
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
             });
             let docs = cx.update(|window, cx| {
@@ -2727,6 +2890,7 @@ mod tests {
             let driver = Rc::new(RefCell::new(TabsDriver {
                 config,
                 ws,
+                recovery_dir: state.recovery_dir(),
                 docs,
                 oracle: Vec::new(),
                 phase: TabsPhase::Startup(2),
@@ -2751,6 +2915,7 @@ mod tests {
             assert_eq!(report["details"]["uinv8_preserved"], json!(true));
             assert_eq!(report["details"]["switches"], json!(6));
             assert!(report["metrics"]["dispatch_ms"]["p99"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("tabs report is compare-compatible");
             assert!(cmp.passed());
@@ -2760,7 +2925,7 @@ mod tests {
         fn headless_idle_shell_has_zero_renders_over_10s_with_modified_doc() {
             let state = TempStateDir::new("headless-idle").expect("temp dir");
             let mut app = TestAppContext::single();
-            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, |cx| {
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, true, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
             });
             cx.update(|window, cx| {

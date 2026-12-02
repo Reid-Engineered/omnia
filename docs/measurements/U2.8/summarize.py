@@ -9,18 +9,24 @@ Checks:
   - Preserved binary SHA-256 before and after
   - Per-run before/after condition snapshots present
   - Reference Orion viewport/scale/refresh/GPU on every report
+  - Strict measurement hygiene: empty `warnings`, `frames.unmeasured == 0`, and for `tabs-*`
+    `frames.drawn == iterations` (60)
   - Budget thresholds (canvas-plan.md section 2.1: median of run p99s + range):
-      * UB10 open-1k / open-10k: worst UI-thread frame `max_frame_ms <= 50.0 ms` (B5)
+      * UB10 / B5 open-1k: worst UI-thread frame `max(max_frame_ms, max_present_interval_ms,
+        step_gap_ms.max) <= 33.3 ms`
+      * UB10 / B5 open-10k: worst UI-thread frame `max(max_frame_ms, max_present_interval_ms,
+        step_gap_ms.max) <= 50.0 ms`
       * UB10 save-1k / save-10k: median run p99 `ui_stall_ms < 33.3 ms`
       * UB10 autosave-1k / autosave-10k: median run p99 `ui_stall_ms < 33.3 ms`,
-        `gesture_guard_blocked == true`, `autosave_timer_armed_while_dirty == true`,
+        `gesture_predicate_active_during_drag == true`, `autosave_timer_armed_while_dirty == true`,
         `autosave_timer_cleared_after_clean == true`
       * UB2 tabs-1k: median run p99 `dirty_to_present_ms <= 1000 / refresh_hz` ms,
         median run p99 `frame_ms < 16.7 ms` (B3), `uinv8_preserved == true`
       * UB4 idle-shell: max `frames == 0`, max `renders == 0`, `modified_docs == 1`,
-        `toasts == 0`, `toast_timer_armed == false`
-      * UB6 / UB9 tabs-10k: `uinv8_preserved == true` (required); `input_to_present_ms`
-        (< 50.0 ms target in U5.6) and `memory_mb` (< 450.0 MB target) recorded only.
+        `toasts == 0`, `toast_timer_armed == false`, `autosave_timer_armed == true`
+      * UB6 / UB9 tabs-10k: `uinv8_preserved == true` (required); `dirty_to_present_ms`
+        (invalidation-to-present; formal end-to-end UB6 gated in U5.6 < 50 ms) and `memory_mb`
+        (< 450 MB target) recorded only.
 
 Exits 0 iff every gated check passes; exits 1 on any budget miss or validation failure.
 """
@@ -51,12 +57,24 @@ def check(cond: bool, msg: str) -> None:
         raise SystemExit(f"VALIDATION ERROR: {msg}")
 
 
+def get_path(obj, *keys, label: str):
+    cur = obj
+    for key in keys:
+        check(isinstance(cur, dict) and key in cur, f"{label}: missing key `{key}`")
+        cur = cur[key]
+    return cur
+
+
 def num(value, label: str) -> float:
     check(
         type(value) in (int, float) and math.isfinite(value) and value >= 0.0,
         f"{label}: expected finite nonnegative number, got {value!r}",
     )
     return float(value)
+
+
+def num_path(obj, *keys, label: str) -> float:
+    return num(get_path(obj, *keys, label=label), label)
 
 
 def expected_schedule() -> list[str]:
@@ -70,12 +88,12 @@ def expected_schedule() -> list[str]:
 
 
 def verify_env(report: dict, scale: int, logical: list[float], tag: str) -> float:
-    env = report.get("environment")
+    env = get_path(report, "environment", label=tag)
     check(isinstance(env, dict), f"{tag}: missing environment")
     check(env.get("os") == "linux", f"{tag}: expected linux os, got {env.get('os')!r}")
     check(env.get("fullscreen") is True, f"{tag}: expected fullscreen=true")
     check(
-        abs(num(env.get("scale_factor"), f"{tag}.scale_factor") - (scale / 100.0)) < 1e-4,
+        abs(num_path(env, "scale_factor", label=f"{tag}.scale_factor") - (scale / 100.0)) < 1e-4,
         f"{tag}: wrong scale_factor {env.get('scale_factor')}",
     )
     check(
@@ -86,9 +104,9 @@ def verify_env(report: dict, scale: int, logical: list[float], tag: str) -> floa
         env.get("viewport_logical") == logical,
         f"{tag}: expected viewport_logical {logical}, got {env.get('viewport_logical')}",
     )
-    refresh = num(env.get("refresh_hz"), f"{tag}.refresh_hz")
+    refresh = num_path(env, "refresh_hz", label=f"{tag}.refresh_hz")
     check(59.0 <= refresh <= 61.0, f"{tag}: unexpected refresh_hz {refresh}")
-    gpu = env.get("gpu")
+    gpu = get_path(env, "gpu", label=f"{tag}.gpu")
     check(isinstance(gpu, dict), f"{tag}: missing gpu specs")
     check(gpu.get("is_software_emulated") is False, f"{tag}: software emulated GPU")
     check(
@@ -101,7 +119,7 @@ def verify_env(report: dict, scale: int, logical: list[float], tag: str) -> floa
 
 def verify_workload(report: dict, case: str, logical: list[float], tag: str) -> None:
     check(report.get("schema") == 1, f"{tag}: wrong schema")
-    cfg = report.get("config")
+    cfg = get_path(report, "config", label=tag)
     check(isinstance(cfg, dict), f"{tag}: missing config")
     check(cfg.get("window_logical") == logical, f"{tag}: wrong config.window_logical")
     if case == "idle-shell":
@@ -109,20 +127,34 @@ def verify_workload(report: dict, case: str, logical: list[float], tag: str) -> 
         check(cfg.get("shell") is True, f"{tag}: expected config.shell=true")
         check(cfg.get("docs") == 2, f"{tag}: expected config.docs=2")
         check(cfg.get("modified") is True, f"{tag}: expected config.modified=true")
-        check(num(cfg.get("seconds"), f"{tag}.seconds") >= 10.0, f"{tag}: seconds < 10")
+        check(num_path(cfg, "seconds", label=f"{tag}.seconds") >= 10.0, f"{tag}: seconds < 10")
         return
 
     check(report.get("kind") == "ui", f"{tag}: expected kind=ui")
+    warnings = get_path(report, "warnings", label=f"{tag}.warnings")
+    check(isinstance(warnings, list) and len(warnings) == 0, f"{tag}: non-empty warnings: {warnings}")
+
+    frames = get_path(report, "frames", label=f"{tag}.frames")
+    check(isinstance(frames, dict), f"{tag}: missing frames")
+    unmeasured = num_path(frames, "unmeasured", label=f"{tag}.frames.unmeasured")
+    check(unmeasured == 0.0, f"{tag}: frames.unmeasured={unmeasured} (must be 0)")
+    drawn = num_path(frames, "drawn", label=f"{tag}.frames.drawn")
+    check(drawn > 0.0, f"{tag}: frames.drawn must be > 0")
+
     script, sheet = case.split("-", 1)
     check(cfg.get("script") == script, f"{tag}: expected script={script}")
     check(cfg.get("sheet") == sheet, f"{tag}: expected sheet={sheet}")
     if script == "tabs":
         check(cfg.get("docs") == 2, f"{tag}: expected docs=2")
         check(cfg.get("iterations") == 60 and cfg.get("warmup") == 10, f"{tag}: wrong tabs counts")
+        check(drawn == 60.0, f"{tag}: expected frames.drawn == 60 for tabs, got {drawn}")
     elif script == "open":
         check(cfg.get("iterations") == 5 and cfg.get("warmup") == 1, f"{tag}: wrong open counts")
     else:
-        check(cfg.get("iterations") == 20 and cfg.get("warmup") == 2, f"{tag}: wrong save/autosave counts")
+        check(
+            cfg.get("iterations") == 20 and cfg.get("warmup") == 2,
+            f"{tag}: wrong save/autosave counts",
+        )
 
 
 def fmt_med_range(vals: list[float]) -> str:
@@ -137,6 +169,8 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
         actual = path.read_text(encoding="utf-8").splitlines()
         check(actual == expected, f"{name}: schedule does not match frozen 9x10x2 rotation")
 
+    for name in ("binary-before.sha256", "binary-after.sha256"):
+        check((attempt / name).is_file(), f"missing {name}")
     before_sha = (attempt / "binary-before.sha256").read_text(encoding="utf-8").splitlines()
     after_sha = (attempt / "binary-after.sha256").read_text(encoding="utf-8").splitlines()
     check(len(before_sha) == 1 and before_sha == after_sha, "binary SHA-256 mismatch")
@@ -176,22 +210,48 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
 
         refresh_interval_ms = 1000.0 / min(refreshes)
 
-        # UB10: open-1k and open-10k (max_frame_ms <= 50.0 ms, B5)
-        for sheet in ("1k", "10k"):
+        # UB10 / B5: open-1k (<= 33.3 ms) and open-10k (<= 50.0 ms).
+        # Gate on max(max_frame_ms, max_present_interval_ms, step_gap_ms.max) so inter-frame
+        # UI-thread mounting stalls before `cx.notify()` cannot escape the gate.
+        for sheet, limit_ms in (("1k", 33.3), ("10k", 50.0)):
             reps = bucket[f"open-{sheet}"]
-            max_frames = [num(r["metrics"]["max_frame_ms"], f"open-{sheet}.max_frame_ms") for r in reps]
-            load_p99 = [num(r["metrics"]["load_wall_ms"]["p99"], f"open-{sheet}.load_wall_ms") for r in reps]
-            worst = max(max_frames)
+            worst_per_rep = []
+            load_p99 = []
+            for idx, r in enumerate(reps, start=1):
+                tag = f"s{scale}/rep{idx:02d}-open-{sheet}"
+                mf = num_path(r, "metrics", "max_frame_ms", label=f"{tag}.max_frame_ms")
+                pi = num_path(
+                    r,
+                    "metrics",
+                    "max_present_interval_ms",
+                    label=f"{tag}.max_present_interval_ms",
+                )
+                sg = num_path(r, "metrics", "step_gap_ms", "max", label=f"{tag}.step_gap_ms.max")
+                worst_per_rep.append(max(mf, pi, sg))
+                load_p99.append(
+                    num_path(r, "metrics", "load_wall_ms", "p99", label=f"{tag}.load_wall_ms.p99")
+                )
+            worst = max(worst_per_rep)
             record(
-                f"UB10 open-{sheet} max_frame_ms <= 50.0 ms",
-                worst <= 50.0,
-                f"worst={worst:.3f} ms, median={fmt_med_range(max_frames)} ms (load_wall p99 {fmt_med_range(load_p99)} ms)",
+                f"UB10/B5 open-{sheet} worst UI frame/gap <= {limit_ms:.1f} ms",
+                worst <= limit_ms,
+                f"worst={worst:.3f} ms, median={fmt_med_range(worst_per_rep)} ms "
+                f"(load_wall p99 {fmt_med_range(load_p99)} ms)",
             )
 
         # UB10: save-1k and save-10k (ui_stall_ms p99 < 33.3 ms)
         for sheet in ("1k", "10k"):
             reps = bucket[f"save-{sheet}"]
-            stalls = [num(r["metrics"]["ui_stall_ms"]["p99"], f"save-{sheet}.ui_stall_ms.p99") for r in reps]
+            stalls = [
+                num_path(
+                    r,
+                    "metrics",
+                    "ui_stall_ms",
+                    "p99",
+                    label=f"s{scale}/rep{idx:02d}-save-{sheet}.ui_stall_ms.p99",
+                )
+                for idx, r in enumerate(reps, start=1)
+            ]
             med = statistics.median(stalls)
             record(
                 f"UB10 save-{sheet} ui_stall_ms p99 < 33.3 ms",
@@ -199,28 +259,82 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
                 f"median_p99={fmt_med_range(stalls)} ms",
             )
 
-        # UB10: autosave-1k and autosave-10k (ui_stall_ms p99 < 33.3 ms + gesture guard + UINV9)
+        # UB10: autosave-1k and autosave-10k (ui_stall_ms p99 < 33.3 ms + predicate/UINV9 checks)
         for sheet in ("1k", "10k"):
             reps = bucket[f"autosave-{sheet}"]
-            stalls = [num(r["metrics"]["ui_stall_ms"]["p99"], f"autosave-{sheet}.ui_stall_ms.p99") for r in reps]
-            guards_ok = all(
-                r["details"].get("gesture_guard_blocked") is True
-                and r["details"].get("autosave_timer_armed_while_dirty") is True
-                and r["details"].get("autosave_timer_cleared_after_clean") is True
-                for r in reps
+            stalls = [
+                num_path(
+                    r,
+                    "metrics",
+                    "ui_stall_ms",
+                    "p99",
+                    label=f"s{scale}/rep{idx:02d}-autosave-{sheet}.ui_stall_ms.p99",
+                )
+                for idx, r in enumerate(reps, start=1)
+            ]
+            checks_ok = all(
+                get_path(
+                    r,
+                    "details",
+                    "gesture_predicate_active_during_drag",
+                    label=f"s{scale}/rep{idx:02d}-autosave-{sheet}.gesture_predicate",
+                )
+                is True
+                and get_path(
+                    r,
+                    "details",
+                    "autosave_timer_armed_while_dirty",
+                    label=f"s{scale}/rep{idx:02d}-autosave-{sheet}.timer_armed",
+                )
+                is True
+                and get_path(
+                    r,
+                    "details",
+                    "autosave_timer_cleared_after_clean",
+                    label=f"s{scale}/rep{idx:02d}-autosave-{sheet}.timer_cleared",
+                )
+                is True
+                for idx, r in enumerate(reps, start=1)
             )
             med = statistics.median(stalls)
             record(
-                f"UB10 autosave-{sheet} ui_stall_ms p99 < 33.3 ms & guards",
-                med < 33.3 and guards_ok,
-                f"median_p99={fmt_med_range(stalls)} ms, gesture_guard_and_uinv9={'ok' if guards_ok else 'FAIL'}",
+                f"UB10 autosave-{sheet} ui_stall_ms p99 < 33.3 ms & predicate/UINV9",
+                med < 33.3 and checks_ok,
+                f"median_p99={fmt_med_range(stalls)} ms, predicate_and_uinv9={'ok' if checks_ok else 'FAIL'}",
             )
 
         # UB2: tabs-1k (dirty_to_present_ms p99 <= 1 refresh, frame_ms p99 < 16.7 ms, UINV8)
         reps = bucket["tabs-1k"]
-        dtp_1k = [num(r["metrics"]["dirty_to_present_ms"]["p99"], "tabs-1k.dtp.p99") for r in reps]
-        frame_1k = [num(r["metrics"]["frame_ms"]["p99"], "tabs-1k.frame_ms.p99") for r in reps]
-        uinv8_1k = all(r["details"].get("uinv8_preserved") is True for r in reps)
+        dtp_1k = [
+            num_path(
+                r,
+                "metrics",
+                "dirty_to_present_ms",
+                "p99",
+                label=f"s{scale}/rep{idx:02d}-tabs-1k.dirty_to_present_ms.p99",
+            )
+            for idx, r in enumerate(reps, start=1)
+        ]
+        frame_1k = [
+            num_path(
+                r,
+                "metrics",
+                "frame_ms",
+                "p99",
+                label=f"s{scale}/rep{idx:02d}-tabs-1k.frame_ms.p99",
+            )
+            for idx, r in enumerate(reps, start=1)
+        ]
+        uinv8_1k = all(
+            get_path(
+                r,
+                "details",
+                "uinv8_preserved",
+                label=f"s{scale}/rep{idx:02d}-tabs-1k.uinv8_preserved",
+            )
+            is True
+            for idx, r in enumerate(reps, start=1)
+        )
         record(
             f"UB2 tabs-1k dirty_to_present p99 <= {refresh_interval_ms:.3f} ms",
             statistics.median(dtp_1k) <= refresh_interval_ms and uinv8_1k,
@@ -232,11 +346,38 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
             f"median_p99={fmt_med_range(frame_1k)} ms",
         )
 
-        # UB6 / UB9: tabs-10k (recorded here, gated in U5.6; UINV8 still required!)
+        # UB6 / UB9: tabs-10k (UINV8 required; dirty_to_present_ms and memory_mb recorded here,
+        # formal end-to-end UB6 gated in U5.6)
         reps = bucket["tabs-10k"]
-        itp_10k = [num(r["metrics"]["input_to_present_ms"]["p99"], "tabs-10k.itp.p99") for r in reps]
-        mem_10k = [num(r["metrics"]["memory_mb"], "tabs-10k.memory_mb") for r in reps]
-        uinv8_10k = all(r["details"].get("uinv8_preserved") is True for r in reps)
+        dtp_10k = [
+            num_path(
+                r,
+                "metrics",
+                "dirty_to_present_ms",
+                "p99",
+                label=f"s{scale}/rep{idx:02d}-tabs-10k.dirty_to_present_ms.p99",
+            )
+            for idx, r in enumerate(reps, start=1)
+        ]
+        mem_10k = [
+            num_path(
+                r,
+                "metrics",
+                "memory_mb",
+                label=f"s{scale}/rep{idx:02d}-tabs-10k.memory_mb",
+            )
+            for idx, r in enumerate(reps, start=1)
+        ]
+        uinv8_10k = all(
+            get_path(
+                r,
+                "details",
+                "uinv8_preserved",
+                label=f"s{scale}/rep{idx:02d}-tabs-10k.uinv8_preserved",
+            )
+            is True
+            for idx, r in enumerate(reps, start=1)
+        )
         record(
             "UINV8 tabs-10k state preservation",
             uinv8_10k,
@@ -244,9 +385,9 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
             gated=True,
         )
         record(
-            "UB6 tabs-10k input_to_present p99 (gated in U5.6 < 50 ms)",
-            statistics.median(itp_10k) < 50.0,
-            f"median_p99={fmt_med_range(itp_10k)} ms",
+            "UB6 tabs-10k dirty_to_present p99 (invalidation-to-present; end-to-end UB6 gated in U5.6 < 50 ms)",
+            statistics.median(dtp_10k) < 50.0,
+            f"median_p99={fmt_med_range(dtp_10k)} ms",
             gated=False,
         )
         record(
@@ -256,15 +397,33 @@ def summarize(attempt: Path) -> tuple[list[str], bool]:
             gated=False,
         )
 
-        # UB4 / UTC-idle: 0 frames drawn and 0 view renders over 10 s with 2 docs (1 modified)
+        # UB4 / UTC-idle: 0 frames drawn and 0 view renders over 10 s with 2 docs (1 modified,
+        # autosave timer armed, 0 toasts, no toast timer)
         reps = bucket["idle-shell"]
-        max_frames = max(int(num(r["metrics"]["frames"], "idle.frames")) for r in reps)
-        max_renders = max(int(num(r["metrics"]["renders"], "idle.renders")) for r in reps)
+        max_frames = max(
+            int(num_path(r, "metrics", "frames", label=f"s{scale}/rep{idx:02d}-idle.frames"))
+            for idx, r in enumerate(reps, start=1)
+        )
+        max_renders = max(
+            int(num_path(r, "metrics", "renders", label=f"s{scale}/rep{idx:02d}-idle.renders"))
+            for idx, r in enumerate(reps, start=1)
+        )
         shell_ok = all(
-            r["shell"].get("modified_docs") == 1
-            and r["shell"].get("toasts") == 0
-            and r["shell"].get("toast_timer_armed") is False
-            for r in reps
+            get_path(r, "shell", "modified_docs", label=f"s{scale}/rep{idx:02d}-idle.modified_docs")
+            == 1
+            and get_path(r, "shell", "toasts", label=f"s{scale}/rep{idx:02d}-idle.toasts") == 0
+            and get_path(
+                r, "shell", "toast_timer_armed", label=f"s{scale}/rep{idx:02d}-idle.toast_timer"
+            )
+            is False
+            and get_path(
+                r,
+                "shell",
+                "autosave_timer_armed",
+                label=f"s{scale}/rep{idx:02d}-idle.autosave_timer",
+            )
+            is True
+            for idx, r in enumerate(reps, start=1)
         )
         record(
             "UB4 idle-shell (2 docs, 1 modified, 10 s)",

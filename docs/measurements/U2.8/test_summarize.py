@@ -2,10 +2,10 @@
 """Unit tests for docs/measurements/U2.8/summarize.py."""
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import summarize  # noqa: E402
@@ -62,11 +62,13 @@ def make_report(case: str, scale: int, logical: list[float]) -> dict:
         "frame_ms": {"p50": 1.5, "p95": 2.0, "p99": 2.4, "max": 3.5, "mean": 1.6},
         "dirty_to_present_ms": {"p50": 2.0, "p95": 3.0, "p99": 4.0, "max": 6.0, "mean": 2.2},
         "max_frame_ms": 12.0 if sheet == "10k" else 4.0,
+        "max_present_interval_ms": 16.7,
         "memory_mb": 280.0 if sheet == "10k" else 140.0,
     }
     details = {}
     if script == "open":
-        metrics["ui_stall_ms"] = {"p50": 2.0, "p95": 3.0, "p99": 4.0, "max": 5.0, "mean": 2.2}
+        metrics["step_gap_ms"] = {"p50": 16.6, "p95": 17.0, "p99": 18.0, "max": 19.0, "mean": 16.7}
+        metrics["ui_stall_ms"] = {"p50": 16.6, "p95": 17.0, "p99": 18.0, "max": 19.0, "mean": 16.7}
         metrics["load_wall_ms"] = {"p50": 95.0, "p95": 105.0, "p99": 110.0, "max": 115.0, "mean": 98.0}
         details = {"parts": 10000 if sheet == "10k" else 1000, "iterations_completed": iters}
     elif script == "save":
@@ -77,15 +79,14 @@ def make_report(case: str, scale: int, logical: list[float]) -> dict:
         metrics["ui_stall_ms"] = {"p50": 23.0, "p95": 26.0, "p99": 28.0, "max": 30.0, "mean": 24.0}
         metrics["autosave_wall_ms"] = {"p50": 40.0, "p95": 45.0, "p99": 49.0, "max": 52.0, "mean": 42.0}
         details = {
-            "gesture_guard_blocked": True,
+            "gesture_predicate_active_during_drag": True,
             "autosave_timer_armed_while_dirty": True,
             "autosave_timer_cleared_after_clean": True,
             "iterations_completed": iters,
         }
     elif script == "tabs":
-        metrics["input_to_present_ms"] = {"p50": 4.0, "p95": 6.0, "p99": 9.0, "max": 12.0, "mean": 4.5}
         metrics["dispatch_ms"] = {"p50": 0.2, "p95": 0.3, "p99": 0.4, "max": 0.5, "mean": 0.2}
-        details = {"uinv8_preserved": True, "switches": iters, "docs": 2}
+        details = {"uinv8_preserved": True, "uinv8_failures": [], "switches": iters, "docs": 2}
     return {
         "schema": 1,
         "kind": "ui",
@@ -99,7 +100,15 @@ def make_report(case: str, scale: int, logical: list[float]) -> dict:
             "scene_counts": False,
         },
         "environment": make_env(scale, logical),
+        "frames": {
+            "drawn": iters if script == "tabs" else 25,
+            "on_time": iters if script == "tabs" else 25,
+            "late": 0,
+            "unmeasured": 0,
+            "wall_s": 1.0,
+        },
         "details": details,
+        "warnings": [],
         "metrics": metrics,
     }
 
@@ -132,6 +141,36 @@ class SummarizeTests(unittest.TestCase):
             self.assertTrue(passed, "\n".join(lines))
             self.assertIn("OVERALL: PASS", lines[-1])
 
+    def test_open_1k_uses_33_3_ms_b5_limit(self) -> None:
+        def bump(tag, case, obj):
+            if tag == "s100/rep04-open-1k":
+                obj["metrics"]["max_frame_ms"] = 35.0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lines, passed = summarize.summarize(write_attempt(Path(tmp), bump))
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in line and "open-1k" in line for line in lines))
+
+    def test_open_10k_present_interval_stall_fails_b1_gate(self) -> None:
+        def bump(tag, case, obj):
+            if tag == "s100/rep02-open-10k":
+                obj["metrics"]["max_present_interval_ms"] = 62.0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lines, passed = summarize.summarize(write_attempt(Path(tmp), bump))
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in line and "open-10k" in line for line in lines))
+
+    def test_open_10k_step_gap_stall_fails_b1_gate(self) -> None:
+        def bump(tag, case, obj):
+            if tag == "s125/rep05-open-10k":
+                obj["metrics"]["step_gap_ms"]["max"] = 58.0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lines, passed = summarize.summarize(write_attempt(Path(tmp), bump))
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in line and "open-10k" in line for line in lines))
+
     def test_ub10_save_over_budget_fails(self) -> None:
         def bump(tag, case, obj):
             if case == "save-10k":
@@ -152,6 +191,16 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in line and "idle-shell" in line for line in lines))
 
+    def test_ub4_unarmed_autosave_timer_fails(self) -> None:
+        def bump(tag, case, obj):
+            if tag == "s125/rep02-idle-shell":
+                obj["shell"]["autosave_timer_armed"] = False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lines, passed = summarize.summarize(write_attempt(Path(tmp), bump))
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in line and "idle-shell" in line for line in lines))
+
     def test_uinv8_failure_on_tabs_10k_fails_even_though_ub6_is_record_only(self) -> None:
         def bump(tag, case, obj):
             if tag == "s125/rep01-tabs-10k":
@@ -161,6 +210,41 @@ class SummarizeTests(unittest.TestCase):
             lines, passed = summarize.summarize(write_attempt(Path(tmp), bump))
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in line and "UINV8 tabs-10k" in line for line in lines))
+
+    def test_non_empty_warnings_fail_validation(self) -> None:
+        def bump(tag, case, obj):
+            if tag == "s100/rep01-tabs-1k":
+                obj["warnings"] = ["window was not active: present intervals are not recorded"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as ctx:
+                summarize.summarize(write_attempt(Path(tmp), bump))
+            self.assertIn("VALIDATION ERROR", str(ctx.exception))
+
+    def test_unmeasured_or_short_tabs_frames_fail_validation(self) -> None:
+        def bump_unmeasured(tag, case, obj):
+            if tag == "s100/rep01-tabs-1k":
+                obj["frames"]["unmeasured"] = 2
+
+        def bump_drawn(tag, case, obj):
+            if tag == "s125/rep01-tabs-1k":
+                obj["frames"]["drawn"] = 58
+
+        for fn in (bump_unmeasured, bump_drawn):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(SystemExit) as ctx:
+                    summarize.summarize(write_attempt(Path(tmp), fn))
+                self.assertIn("VALIDATION ERROR", str(ctx.exception))
+
+    def test_missing_metric_raises_validation_error_not_keyerror(self) -> None:
+        def drop_metric(tag, case, obj):
+            if tag == "s100/rep01-save-10k":
+                del obj["metrics"]["ui_stall_ms"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as ctx:
+                summarize.summarize(write_attempt(Path(tmp), drop_metric))
+            self.assertIn("VALIDATION ERROR", str(ctx.exception))
 
     def test_wrong_schedule_raises_validation_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

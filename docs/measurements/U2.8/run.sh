@@ -103,10 +103,13 @@ bench_bin=$(printf '%s\n' "$bench_json" | extract_exe omnia-bench)
 
 base=docs/measurements/U2.8
 attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
+mkdir -p "$attempt/tmp"
+export TMPDIR="$attempt/tmp"
 complete=0
 phase=Campaign
 cleanup() {
     kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
+    rm -rf "$attempt/tmp" >/dev/null 2>&1 || true
     if (( complete == 0 )); then
         printf 'INCOMPLETE\n' > "$attempt/status.txt"
         printf 'Campaign incomplete; retained in %s\n' "$attempt" >&2
