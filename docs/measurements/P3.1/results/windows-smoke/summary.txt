@@ -1,0 +1,27 @@
+﻿P3.1 campaign summary (threshold comparisons only; HP1 certifies)
+
+pb1_builtin_init: median_p99_ms=0.000100 range_ms=0.000100..0.000100 median_p50_ms=0.000000
+pb2_opart_opamp: median_p99_ms=0.517150 range_ms=0.329000..1.154300 median_p50_ms=0.307000
+pb2_opart_1mib: median_p99_ms=85.838750 range_ms=68.784400..173.754700 median_p50_ms=62.255050
+pb3_olib_500_index: median_p99_ms=14.807650 range_ms=11.884600..27.075700 median_p50_ms=11.054500
+pb3_dir_500_index: median_p99_ms=300.474550 range_ms=169.754200..502.410100 median_p50_ms=183.998800
+pb4_save_embedded_10k: median_p99_ms=15.872950 range_ms=11.754000..18.227200 median_p50_ms=12.028700
+pb4_save_unmodelled_10k: median_p99_ms=13.612250 range_ms=10.908100..20.690700 median_p50_ms=11.502900
+pb4_load_embedded_10k: median_p99_ms=70.023400 range_ms=59.504700..115.937800 median_p50_ms=55.388050
+pb4_load_unmodelled_10k: median_p99_ms=66.847000 range_ms=52.952400..120.490100 median_p50_ms=53.027450
+pb5_set_param_embedded_10k: median_p99_ms=0.003150 range_ms=0.002400..0.005100 median_p50_ms=0.000650
+preview_move_100_10k: median_p99_ms=15.599500 range_ms=10.401200..23.324200 median_p50_ms=12.587750
+
+PB1 pb1_builtin_init < 1 ms: PASS (median_p99=0.000100 ms)
+PB2 pb2_opart_opamp < 5 ms: PASS (median_p99=0.517150 ms)
+PB2 pb2_opart_1mib < 5 ms: FAIL (median_p99=85.838750 ms)
+PB3 pb3_olib_500_index < 50 ms: PASS (median_p99=14.807650 ms)
+PB3 pb3_dir_500_index < 50 ms: FAIL (median_p99=300.474550 ms)
+PB4/UB10 pb4_save_embedded_10k < 33.3 ms: PASS (median_p99=15.872950 ms)
+PB4 load embedded < +5% over unmodelled: PASS (embedded=70.023400 ms baseline=66.847000 ms delta=+4.75%)
+PB5 pb5_set_param_embedded_10k < 0.05 ms: PASS (median_p99=0.003150 ms)
+AB2 preview_move_100_10k < 25 ms: PASS (median_p99=15.599500 ms)
+AB2 peak extra heap: 25556170 B (24.37 MiB), recorded against B9 (< 300 MiB sheet total)
+B1 cold start: NOT MEASURED (b1-start.json missing; GUI bench start not run)
+INV7 pan allocs_per_frame.ours.max == 0: PASS (max=0.0 memory_mb=not-reported (headless))
+INV7 zoom allocs_per_frame.ours.max == 0: PASS (max=0.0 memory_mb=not-reported (headless))
