@@ -28,7 +28,7 @@ use crate::{
         CameraAnimation, ViewAnimation, fit_area_camera, fit_rect_camera, fit_sheet_camera,
         viewport_center, zoom_to_selection_camera,
     },
-    input::wheel_factor,
+    input::{SheetCanvas, register_navigation, resize_navigation, wheel_factor},
     selection::{RubberBand, SelectionState, SelectionUpdate, hit_tolerance_nm, item_exists},
     sheet::{SheetDocument, SheetView, wires},
     snap_px::{
@@ -42,7 +42,7 @@ use gpui::{
     HitboxId, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Position, Render, SharedString, Style, StyleRefinement, Styled,
-    Subscription, WeakEntity, Window, div, fill, point, px, relative,
+    Subscription, WeakEntity, Window, div, fill, point, prelude::FluentBuilder, px, relative,
 };
 use omnia_doc::{
     Change, Command, CommandError, Doc, ItemId, NetId, Orient, Pt, Rect, Snap, Wire, WireId,
@@ -358,6 +358,7 @@ pub struct OverlayView {
     label_editor: Option<ActiveLabelEditor>,
     /// W2.3: latest refusal notice for the status bar (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
+    navigation: Option<WeakEntity<SheetCanvas>>,
 }
 
 impl EventEmitter<OverlayEvent> for OverlayView {}
@@ -404,6 +405,24 @@ impl OverlayView {
             window_handle: None,
             label_editor: None,
             last_notice: None,
+            navigation: None,
+        }
+    }
+
+    pub(crate) fn set_navigation(
+        &mut self,
+        navigation: Option<WeakEntity<SheetCanvas>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.navigation != navigation {
+            self.navigation = navigation;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.get().is_some() || self.tools.has_pending_press() {
+            self.end_gesture(GestureEndReason::LostCapture, Some(window), Some(cx));
         }
     }
 
@@ -1879,8 +1898,8 @@ impl Render for OverlayView {
             // reuse `self.focus` so GPUI focus never switches away from this overlay (`INV11`).
             div().key_context(tool::label::TEXT_FIELD_CONTEXT)
         } else {
-            tool::sheet_key_context(div(), cx).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, _, cx| {
+            tool::sheet_key_context(div(), cx).when(self.navigation.is_none(), |root| {
+                root.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if !event.is_held
                         && !event.keystroke.modifiers.modified()
                         && event.keystroke.key == "space"
@@ -1888,8 +1907,8 @@ impl Render for OverlayView {
                     {
                         cx.stop_propagation();
                     }
-                },
-            ))
+                }))
+            })
         };
         let editor_layer = self.label_editor.as_ref().map(|active| {
             let (left, top) = label_editor_offset(&self.camera, self.viewport, active.target.at());
@@ -1923,6 +1942,7 @@ impl Render for OverlayView {
                 scope: self.scope.clone(),
                 capture: self.capture.clone(),
                 window_handle: current_window,
+                navigation: self.navigation.clone(),
             })
             .children(editor_layer)
     }
@@ -1962,6 +1982,7 @@ struct OverlayLayer {
     scope: Option<Rc<dyn OverlayPaintScope>>,
     capture: Rc<Cell<Option<CaptureRecord>>>,
     window_handle: AnyWindowHandle,
+    navigation: Option<WeakEntity<SheetCanvas>>,
 }
 
 impl Element for OverlayLayer {
@@ -2009,6 +2030,9 @@ impl Element for OverlayLayer {
                 overlay.camera.set_viewport(bounds);
             })
             .ok();
+        if let Some(canvas) = &self.navigation {
+            resize_navigation(canvas, bounds, cx);
+        }
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
@@ -2218,6 +2242,11 @@ impl Element for OverlayLayer {
                 })
                 .ok();
         });
+
+        // Bubble listeners run in reverse paint order, so a pan press takes priority.
+        if let Some(canvas) = &self.navigation {
+            register_navigation(canvas, &self.focus, hitbox, true, window, cx);
+        }
     }
 }
 

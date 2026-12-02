@@ -179,7 +179,7 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
  ├── body row
  │   ├── Dock(Toolbox) ·cached·, optional
  │   ├── SheetArea
- │   │    ├── SheetCanvas (active tab) ·cached·  ── SheetView ·cached·, OverlayView  (canvas plan D7)
+ │   │    ├── SheetCanvas (active tab) ·cached·  ── OverlayView ── SheetView ·cached·  (canvas plan D7)
  │   │    ├── InstrumentLayer ·cached·  floating frames, z-order (UD5)
  │   │    └── ToastLayer ·cached·
  │   └── InstrumentsStrip ·cached·
@@ -190,8 +190,8 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
 
  Workspace ── Vec<Entity<Document>> ── Document { Entity<Doc>, Entity<SheetCanvas>, path,
                                                   saved cursor, autosave state }
- CommandState (per window) ◄── CanvasEvent (status, selection, history)  ◄── SheetCanvas
-        │                  ◄── Document events (dirty, path)
+ CommandState (per window) ◄── CanvasHistory (undo, redo, cursor)  ◄── SheetCanvas
+        │                  ◄── Document events (selection, save point, path)
         └──► MenuBar (read at open), Toolbar (observes, notified on flips), StatusBar
 
  Actions: keystroke / menu item / toolbar click ──► GPUI action ──► handler on Workspace
@@ -1156,6 +1156,10 @@ impl SheetCanvas {
         on_history: impl FnMut(&mut T, &CanvasHistory, &mut Context<T>) + 'static) -> Subscription; // T5.2
     pub fn is_current_history(&self, history: &CanvasHistory) -> bool;              // T5.2
     pub fn set_overlay(&mut self, overlay: Option<Entity<OverlayView>>, cx: &mut Context<Self>); // T5.2: gesture owner
+    // U5.1: mount the gesture owner as the sheet renderer, sharing its hitbox with navigation (D7).
+    pub fn mount_overlay(&mut self, cx: &mut Context<Self>);
+    // U5.1: end live pointer input before switching tabs (C4, UINV8).
+    pub fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;  // T5.2
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>);            // T5.2
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>);            // T5.2

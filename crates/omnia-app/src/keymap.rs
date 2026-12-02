@@ -111,7 +111,7 @@ const UNMODIFIED_ALLOWED_CONTEXTS: &[KeyContext] =
 
 /// Builds all default GPUI key bindings from [`ACTIONS`] and the shell's internal keys.
 ///
-/// Canvas tool bindings from `omnia_canvas::keymap` will be appended here when T5.2/U5.1 land.
+/// The canvas tools in [`ACTIONS`] supply the sheet bindings (T5.2, U5.1).
 pub fn default_bindings() -> Vec<KeyBinding> {
     let mut bindings = Vec::new();
     for spec in ACTIONS {
@@ -377,16 +377,55 @@ fn describe_binding(binding: &KeyBinding) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::{About, NewDocument, Quit, Rotate, Save, action_spec};
+    use crate::actions::{About, NewDocument, Quit, Save, action_spec};
+    use gpui::Action as _;
     use gpui::{
         Context, FocusHandle, InteractiveElement as _, ParentElement as _, Render, Styled as _,
         TestAppContext, Window, div,
+    };
+    use omnia_canvas::keymap::{
+        self as canvas_keys, MirrorHorizontal, MirrorVertical, PlaceWire, Rotate,
     };
 
     #[test]
     fn uinv4_default_bindings_have_no_conflicts_or_disallowed_bare_keys() {
         let bindings = default_bindings();
-        assert!(!bindings.is_empty());
+        for (keys, action) in [
+            ("r", Rotate.name()),
+            ("x", MirrorHorizontal.name()),
+            ("y", MirrorVertical.name()),
+            ("w", PlaceWire.name()),
+        ] {
+            let keystroke = Keystroke::parse(keys).unwrap();
+            let bound: Vec<_> = bindings
+                .iter()
+                .filter(|binding| {
+                    binding
+                        .keystrokes()
+                        .first()
+                        .is_some_and(|key| key.inner() == &keystroke)
+                })
+                .collect();
+            assert_eq!(bound.len(), 1, "{keys} must be bound once");
+            assert_eq!(bound[0].keystrokes().len(), 1);
+            assert_eq!(bound[0].action().name(), action);
+            assert_eq!(
+                bound[0].predicate().unwrap().to_string(),
+                canvas_keys::SHEET_CONTEXT
+            );
+        }
+        for action in [
+            canvas_keys::Cancel.name(),
+            canvas_keys::Delete.name(),
+            canvas_keys::Undo.name(),
+            canvas_keys::Redo.name(),
+        ] {
+            assert!(
+                bindings
+                    .iter()
+                    .all(|binding| binding.action().name() != action)
+            );
+        }
         let found = conflicts(&bindings);
         assert!(
             found.is_empty(),
