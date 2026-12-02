@@ -165,7 +165,7 @@ C2.4 measures it on the question set.
 | CK12 | Schema | The `context` operation is an optional addition to `omnia.agent/1` (AK7 allows adding an operation as a minor change). The line grammar has its own version, `lines/1`, stated in each view's legend. The operation adds three error codes to 9.4 of mcp-plan.md: `stale_cursor`, `unknown_revision` and `ambiguous_handle {candidate_count, candidates}`. |
 | CK13 | Handles | Typed handles are unambiguous: item ids (`part:3`, `wire:7`, `label:2`, AQ5), pins `part:3#1` (pin index), and circuit keys (`net:"VCC"`, `net:pin:3.1`). Names are aliases. Resolution collects **every** entity of the types the argument accepts whose alias matches (designators `R3`, pin references `R3.2`, net display names and candidate names `VCC`, `N(R3.2)`); exactly one match binds, more than one is refused with the total candidate count and the longest sorted prefix of complete typed handles that fits the fully encoded JSON error in both channels (CK10, CD10). The prefix may be empty. Candidate details have no continuation and the count exposes any omission. The error is independent of index lookup order. Unknown-handle suggestions use the same bounded-prefix rule. The name index maps each alias to a sorted list of entities. Unknown-handle suggestions are ordered by closeness, then handle text. A pin whose part has no library metadata for it (a legacy sheet whose stored pins differ from the symbol) is shown by index as `R3#1`. |
 | CK14 | Cursors | Opaque. A cursor binds the view, its arguments and the revision, and is passed back as `{"cursor": "<c>"}` in place of a view. Used at another revision it is the tool error `stale_cursor` with a hint to re-run the view; a document's pages are lossless within one revision. These ordinary cursors require the same open document. Edit-delta cursors and their text handles follow the session-scoped lifetime in CD14. Moving to a different view uses a typed handle (CK13), not a cursor: `focus` gives `net:"GND"`, and `{"net": {"name": "net:\"GND\""}}` starts the member pages. |
-| CK15 | Page minimum and long records | A view's share below 2,048 bytes is not run (CK10); a request budget below 4,096 bytes is raised to 4,096. In both formats a record is split, never dropped: in `lines` a long record continues on lines tagged `+`; in `json` a long row is split into fragments with the same `key` and `part: n of m`, whose list fields (pins, members) concatenate in order. A document string longer than 1,024 bytes is shown as its first 256 bytes plus `+<n> bytes` and a `text` handle, and `{"text": {"of": "<handle>", "cursor"?}}` pages the whole string, with a UTF-8 boundary for each slice. The 256-byte preview is an upper bound. Shorten previews and split strings or list fields as needed using their final encoded sizes in both channels, including quoting, nested JSON escapes, cursor and fragment metadata. Reserve room for continuation before packing. Use bounded fragment identifiers when the logical key itself needs text fragments. Size mandatory cursor and elision metadata so eight elided views fit the minimum request budget. Each running page must advance by at least one fragment and every fragment must fit the minimum share. A dedicated continuation page may carry the remaining string via the text handle. |
+| CK15 | Page minimum and long records | A view's share below 2,048 bytes is not run (CK10); a request budget below 4,096 bytes is raised to 4,096. In both formats a record is split, never dropped: in `lines` a long record continues on lines tagged `+` (and `net` paginates `A` aliases and `M` members across cursors); in `json` a long row is split into fragments with the same `key` and `part: n of m` (or `frag_part` / `frag_of` where `part` holds an item handle), whose list fields (`pins`, `members`, and `aliases` in `net`) concatenate in order. (`focus` never emits `aliases` in either format; callers fetch candidate names from `net` per CK14.) A document string with a live text handle longer than 1,024 bytes is shown as its first 256 bytes plus `+<n> bytes` and a `text` handle, and `{"text": {"of": "<handle>", "cursor"?}}` pages the whole string, with a UTF-8 boundary for each slice. Strings lacking a live document text handle (such as `findings` ids/handles and historical, removed, param, or non-live endpoint fields in `since`) are never silently dropped: under `Unlimited` they emit in full, and under bounded budgets they split losslessly across UTF-8 boundaries via `lines/1` `"<chunk>"+id(k/m)` / `"+part(k/m)"` tokens and JSON per-field `*_part` / `*_of` counters (`id_part`/`id_of`, `handle_part`/`handle_of`, `from_part`/`from_of`, `to_part`/`to_of`, `designator_part`/`designator_of`, `value_part`/`value_of`, `name_part`/`name_of`, `text_part`/`text_of`, `member_part`/`member_of`, `key_part`/`key_of`, `endpoint_part`/`endpoint_of`). The 256-byte preview is an upper bound. Shorten previews and split strings or list fields as needed using their final encoded sizes in both channels, including quoting, nested JSON escapes, cursor and fragment metadata. Reserve room for continuation before packing. Use bounded fragment identifiers when the logical key itself needs text fragments. Size mandatory cursor and elision metadata so eight elided views fit the minimum request budget. Each running page must advance by at least one fragment and every fragment must fit the minimum share. A dedicated continuation page may carry the remaining string via the text handle. |
 
 ## 5. Architecture
 
@@ -551,7 +551,9 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   state. A `Circuit` records the pair it was built or updated from. `bindings` and every view
   (CINV5) refuse a read unless both fields match the requested document state.
 - **Update transition.** The caller supplies the `Change` just returned by that document's
-  `apply`, `undo` or `redo`. Incremental update requires the same lineage and
+  `apply`, `undo` or `redo`, including validated no-ops. Each `Change` carries
+  `lineage: DocLineage`. Incremental update requires
+  `change.lineage == doc.lineage() == circuit.lineage` and
   `change.revision == doc.revision() == circuit.revision + 1`. Apply the delta and then
   record the new revision. A validated no-op (`dirty: None`) leaves the circuit unchanged
   when the lineage matches and all three revisions are equal. For any other transition,
@@ -653,7 +655,7 @@ Each has a test; the roadmap task that adds it is in brackets.
 | CINV9 | For arbitrary label, designator and value text, the line form parses back to the same records, and no text can produce a line that is not its own record. [C1.5] |
 | CINV10 | No output depends on hash-map iteration order: enforced by the crate's `clippy.toml` and checked by CINV3. [C1.2] |
 | CINV11 | Fully serialized channels, including envelopes, escaped fragments and errors, stay within CB11 and the effective CK10 budget for context and opted-in edits. [C2.1, C2.2, C2.3] |
-| CINV12 | After every `apply`, `undo` and `redo`, `net_delta` applied to the previous logical partition of pins, wires and labels, with `NetId`s remapped through `renumbered`, reproduces the partition and the `NetId`s `Doc` reports. Among items that retain their ids, `modified` lists exactly the parts whose `def` or `params` changed (parts PD8), `edited_parts` the parts whose designator, value, position or orientation changed, `modified_wires` the wires whose endpoints changed, and `modified_labels` the labels whose position or text changed. A position-only edit to a surviving part puts that part only in `edited_parts`. `!net_delta.is_empty() ⇒ nets_changed`. [C1.1] |
+| CINV12 | After every `apply`, `undo` and `redo`, `net_delta` applied to the previous logical partition of pins, wires and labels, with `NetId`s remapped through `renumbered`, reproduces the partition and the `NetId`s `Doc` reports. A refused batch preserves the exact partition, net handles and revision. Among items that retain their ids, `modified` lists exactly the parts whose `def` or `params` changed (parts PD8), `edited_parts` the parts whose designator, value, position or orientation changed, `modified_wires` the wires whose endpoints changed, and `modified_labels` the labels whose position or text changed. A position-only edit to a surviving part puts that part only in `edited_parts`. `!net_delta.is_empty() ⇒ nets_changed`. [C1.1] |
 | CINV13 | An alias that matches more than one entity is refused with `ambiguous_handle` with the exact count and the bounded sorted prefix from CK13, even if no complete handle fits. [C1.5] |
 | CINV14 | `Circuit::bindings` answers only when the circuit's (lineage, revision) pair equals the document's (CD18), and carries both; two forks at the same revision with different edits are told apart. Every pin of every live part appears exactly once, on the net connectivity reports for it; the ground evidence is exactly the declared set of CK4 and is unchanged by any name or topology heuristic; the result equals the one a fresh `Circuit::build` gives, and is identical across insertion orders after the id mapping (CINV3), with pins and nets in CD18's order. [C1.9] |
 
@@ -728,7 +730,7 @@ Each is a test with the required result. Agent transcripts live beside the A1 on
 | `net` | One net: name, key, kind, candidate names, members; the pageable member list for hubs | Members in CD18's pin order |
 | `focus` | A part or net and its neighbourhood to `depth` (default 1, at most 3), never through hubs | Breadth-first, then as above |
 | `since` | Circuit events after `revision` | Fact order (CD6) |
-| `findings` | Findings, filterable by tier and handle | Severity, then rule id, then first handle |
+| `findings` | Findings, filterable by tier and handle | Severity, then rule id, then first handle (ties by canonical CD18/outline entity order) |
 | `path` | The shortest part-and-net path between two handles, hubs excluded | Shortest; ties by the sequence of designators and net names, then positions, then ids |
 | `check` | A yes or no for "pin X is on net Y" or "X and Y share a net", with the evidence | — |
 | `text` | The whole of one long document string (CK15), paged | Byte order |
@@ -915,7 +917,7 @@ measurement asks for them (C5.2):
 | Nets | Columns: key, display name, kind, flags, `changed_at`; CSR slice of member pins |
 | Names | Interner (CD7); reverse map name to net row for `net {name}` |
 | Outline cache | Per part: byte range in an arena, dirty bit |
-| Journal | Ring of sorted fact vectors (CK8) plus checkpoints |
+| Journal | Standalone `Journal` alongside `Circuit`: preallocated ring of sorted signed fact vectors (CK8: 1,024 revisions, 262,144 facts, plus oversized single-entry buffer) and checkpoints (`journal.rs`); views take `(&Circuit, &Journal)` in C1.5 (including cursor paging for oversized entries under CK8/CTC-since-06) unless a task owning `graph.rs`/`update.rs` folds it into `Circuit` |
 
 ### 11.3 Snapshots
 
@@ -935,24 +937,139 @@ budgeted (C2.3).
 
 ```rust
 // ---- omnia-circuit ----
-pub struct Circuit { /* rows, CSR, interner, journal, caches */ }
+pub struct Circuit { /* rows, CSR, interner, caches */ }
 
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
-    pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change); // CB1
+    pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome; // CB1
     pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
-    pub fn resolve(&self, handle: &str, allowed: Kinds) -> Resolution<'_>;        // CB3, CK13
-                                         // Resolution::{One(Entity), Many(&[Entity]), None(near)}
-    pub fn render(&self, req: &ViewRequest, budget: usize, format: Format,
-                  out: &mut Vec<u8>) -> Rendered;                                 // CB4, CB5
-    pub fn since(&self, revision: u64) -> Since<'_>;                              // CD6
+    pub fn resolve(&self, handle: &str, allowed: EntityKinds) -> Resolution;      // CB3, CK13
+    pub fn resolve_with_doc(&self, doc: &Doc, handle: &str, allowed: EntityKinds) -> Resolution; // CK13 (PinRef fallback)
+    pub fn render(&self, doc: &Doc, symbols: &SymbolLibrary, journal: &Journal, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // C1.5
+    pub fn render_with_context(ctx: &mut ViewContext<'_>, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>;     // CB4, CB5, CINV5
+    pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
+    pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
+    pub fn render_since_with(&self, journal: &Journal, req: SinceRequest<'_>, scratch: &mut RenderScratch, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CINV6 zero-alloc warm variant
+    pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
+    pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
                                          // the state this circuit was built or updated from
 }
+
+// Views, budgets, handles, cursors, outline cache and CK9 rendering (C1.5).
+pub struct ViewRequest { pub views: Vec<ViewSpec>, pub budget: RenderBudget, pub format: Format }
+pub enum ViewSpec {
+    Outline { limit: Option<usize> },
+    Net { name: String },
+    Focus { at: String, depth: Option<u8> },
+    Since { revision: u64 },
+    Findings { tier: Option<u8>, handle: Option<String> },
+    Path { from: String, to: String },
+    Check(CheckQuery),
+    Text { of: String, cursor: Option<String> },
+    Cursor { cursor: String },
+}
+pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
+pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
+pub struct SinceRequest<'a> { pub revision: u64, pub budget: RenderBudget, pub format: Format, pub cursor: Option<&'a str> }
+pub struct RenderScratch { /* reusable view/render/since scratch pools and formatting buffers (CINV6) */ }
+impl RenderScratch { pub fn new() -> Self; }
+pub struct ViewContext<'a> {
+    pub circuit: &'a Circuit, pub doc: &'a Doc, pub symbols: &'a SymbolLibrary,
+    pub journal: Option<&'a Journal>, pub findings: &'a [FindingItem],
+    pub outline_cache: Option<&'a mut OutlineCache>,
+    pub scratch: Option<&'a mut RenderScratch>,
+}
+impl<'a> ViewContext<'a> {
+    pub fn new(circuit: &'a Circuit, doc: &'a Doc, symbols: &'a SymbolLibrary) -> Self;
+    pub fn with_journal(self, journal: &'a Journal) -> Self;
+    pub fn with_findings(self, findings: &'a [FindingItem]) -> Self;
+    pub fn with_outline_cache(self, cache: &'a mut OutlineCache) -> Self;
+    pub fn with_scratch(self, scratch: &'a mut RenderScratch) -> Self;
+    pub fn check_fresh(&self) -> Result<(), ViewError>;                           // CINV5
+}
+pub struct OutlineCache { /* CD7, CB6: lineage, revision, byte arena, part ranges, ordered_parts */ }
+impl OutlineCache {
+    pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self;
+    pub fn sync(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary);
+    pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change);
+    pub const fn lineage(&self) -> DocLineage;
+    pub const fn revision(&self) -> u64;
+    pub fn ordered_parts(&self) -> &[PartRow];
+    pub fn cached_line(&self, part_row: PartRow) -> Option<&str>;
+    pub fn part_has_long_field(&self, part_row: PartRow) -> bool;
+}
+pub struct EntityKinds(u8); // PART, PIN, NET, WIRE, LABEL, ALL (bitflags)
+pub enum Entity { Part(PartRow), Pin(PinRow), Net(NetRow), Wire(WireId), Label(LabelId) }
+pub enum Resolution { One(Entity), Many { candidate_count: usize, candidates: Vec<String> }, None { suggestions: Vec<String> } }
+pub enum Tier { Tier0, Tier1, Tier2, Tier3, All }
+pub struct Findings<'a> { /* CD11: revision, &[FindingItem]; Deref<Target = [FindingItem]>, IntoIterator */ }
+impl<'a> Findings<'a> {
+    pub const fn new(revision: u64, items: &'a [FindingItem]) -> Self;
+    pub const fn revision(self) -> u64;
+    pub const fn items(self) -> &'a [FindingItem];
+    pub const fn len(self) -> usize;
+    pub const fn is_empty(self) -> bool;
+    pub fn iter(self) -> std::slice::Iter<'a, FindingItem>;
+}
+pub enum FindingSeverity { Error, Warning, Info }
+pub struct FindingItem { pub id: String, pub tier: u8, pub severity: FindingSeverity, pub evidence: EvidenceTier, pub handles: Vec<String> }
+pub struct FindingTierCounts { pub tier0: usize, pub tier1: usize, pub tier2: usize, pub tier3: usize }
+pub enum ViewError {
+    Stale(Stale),
+    StaleCursor { cursor_revision: u64, current_revision: u64, hint: &'static str },
+    InvalidCursor { reason: &'static str },
+    UnknownRevision { requested: u64, current: u64 },
+    AmbiguousHandle { query: String, candidate_count: usize, candidates: Vec<String> },
+    UnknownHandle { query: String, suggestions: Vec<String> },
+    TooManyViews { count: usize, max: usize },
+    BudgetExceeded { requested: usize, max: usize },
+    InvalidDepth { depth: u8, max: u8 },
+}
+impl ViewError {
+    pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5
+    /// Trims candidates/suggestions down to 0 so JSON never exceeds max_bytes when >= empty envelope floor (clamps to compact zero-candidate envelope below floor).
+    pub fn to_bounded_error_json(&self, doc_id: &str, revision: u64, max_bytes: usize) -> Vec<u8>; // CK13, CINV13
+}
+pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize, pub json_channel_bytes: usize }
+pub struct RenderedDocument { pub views: Vec<RenderedView> }
+pub struct RenderedView { pub view: String, pub revision: u64, pub counts: ViewCountsJson, pub elided: Option<ElidedInfo>, pub lines: Option<Vec<String>>, pub rows: Option<Vec<ViewRowJson>> }
+pub fn parse_lines(input: &str) -> Result<Vec<ParsedLine>, ParseLineError>;     // CK9, CINV9
+
+// Standalone revision journal beside Circuit (C1.4). C1.5 takes `(&Circuit, &Journal)` for
+// view rendering and owns cursor paging over `since` (including oversized CK8 / CTC-since-06
+// entries), or a downstream owner of `graph.rs`/`update.rs` may fold it into `Circuit`.
+pub struct Journal { /* CK8 bounded ring, oversized single-entry buffer, checkpoints, KeyChurn */ }
+impl Journal {
+    pub fn open(circuit: &Circuit, doc: &Doc) -> Self;
+    pub fn with_limits(circuit: &Circuit, doc: &Doc, max_revisions: usize, max_facts: usize) -> Self;
+    pub fn reset(&mut self, circuit: &Circuit, doc: &Doc);
+    pub fn update(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome;
+    pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change);
+    pub fn since(&self, revision: u64) -> Since;                                  // CD6
+    pub fn since_checked(&self, doc: &Doc, revision: u64) -> Result<Since, Stale>; // CINV5
+    pub fn since_with<'s>(&self, revision: u64, scratch: &'s mut SinceScratch) -> SinceView<'s>;
+    pub fn interval(&self, r0: u64, r1: u64) -> Since;                            // CD6, CINV4
+    pub fn interval_with<'s>(&self, r0: u64, r1: u64, scratch: &'s mut SinceScratch) -> SinceView<'s>;
+    pub fn consolidate_facts(&self, r0: u64, r1: u64) -> Option<Vec<SignedFact>>; // CD6
+    pub fn snapshot_facts(circuit: &Circuit, doc: &Doc) -> Vec<Fact>;
+    pub fn churn(&self) -> KeyChurn;                                              // CQ1
+}
+pub enum Since {
+    Delta { from: u64, to: u64, facts: Vec<SignedFact>, events: Vec<JournalEvent> },
+    Truncated { requested: u64, base: u64, current: u64 },
+    UnknownRevision { requested: u64, current: u64 },
+}
+pub enum SinceView<'a> {
+    Delta { from: u64, to: u64, facts: &'a [SignedFact], events: &'a [JournalEvent] },
+    Truncated { requested: u64, base: u64, current: u64 },
+    UnknownRevision { requested: u64, current: u64 },
+}
+pub struct SinceScratch { /* reuses retained Vec and consolidation buffer storage; CINV6 zero-alloc once warm */ }
 
 // Read-only interface for simulation lowering (XD4). Borrowed, so a read allocates nothing.
 pub struct Bindings<'a> { /* lineage, revision, nets, pins, ground evidence */ }
@@ -977,7 +1094,6 @@ pub enum GroundEvidence { GroundSymbol(PartId), ZeroLabel(LabelId) }
 
 pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
 pub enum Format { Lines, Json }
-pub struct Rendered { pub views: u8, pub elided: bool, pub bytes: usize }
 
 // ---- omnia-doc (C1.9) ----
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -986,6 +1102,7 @@ impl Doc { pub fn lineage(&self) -> DocLineage; }
 
 // ---- omnia-doc (C1.1) ----
 pub struct Change { /* existing fields */
+    pub lineage: DocLineage,           // identity of the emitting document (CD18)
     pub modified: Vec<PartId>,          // parts P2.2: surviving parts whose def or params changed (PD8)
     pub edited_parts: Vec<PartId>,      // C1.1: surviving parts whose designator, value, position or orientation changed
     pub modified_wires: Vec<WireId>,    // C1.1: surviving wires whose endpoints changed
@@ -1008,8 +1125,8 @@ impl NetDelta { pub fn is_empty(&self) -> bool; }
 
 ## 13. Dependencies and risks
 
-No new dependency. `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram`, `criterion` and
-`proptest` are already in `Cargo.lock` and canvas-plan.md section 10; C0.2 extends their use
+No new dependency. `rustc-hash`, `smallvec`, `serde`, `serde_json`, `hdrhistogram`, `criterion`
+and `proptest` are already in `Cargo.lock` and canvas-plan.md section 10; C0.2 extends their use
 column to `omnia-circuit`. A crate not listed there needs its licence logged first.
 
 | Risk | Mitigation | Early test |

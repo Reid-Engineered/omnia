@@ -24,7 +24,10 @@ use std::{borrow::Borrow, cmp::Ordering, collections::VecDeque, mem, sync::Arc};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
-use crate::{Label, LabelId, PartId, Pt, Wire, WireId};
+use crate::{
+    Label, LabelId, PartId, Pt, Wire, WireId,
+    cow::{PagedVec, PtCowMap},
+};
 
 /// Identifier of an electrical net (one or more connected components linked by net labels).
 ///
@@ -145,6 +148,8 @@ struct DeltaRecorder {
     wire_pre: Vec<(u32, u32)>,
     label_pre: Vec<(u32, u32)>,
     pin_pre: FxHashMap<(PartId, u32), u32>,
+    // Generation and original member count. NET_NONE marks a reused free slot;
+    // zero marks an appended slot. Every pre-transaction live net has members.
     net_pre: Vec<(u32, u32)>,
     net_slot: Vec<u32>,
     touched_wires: Vec<WireId>,
@@ -209,7 +214,7 @@ impl DeltaRecorder {
     }
 
     #[inline]
-    fn record_net_before(&mut self, net: NetId, pre_count: Option<u32>) {
+    fn record_net_before(&mut self, net: NetId, pre_count: u32) {
         let idx = net.0 as usize;
         if idx >= self.net_pre.len() {
             self.net_pre.resize(idx + 1, (0, NET_NONE));
@@ -217,7 +222,7 @@ impl DeltaRecorder {
         }
         let slot = &mut self.net_pre[idx];
         if slot.0 != self.tx_gen {
-            *slot = (self.tx_gen, pre_count.unwrap_or(NET_NONE));
+            *slot = (self.tx_gen, pre_count);
             let pos = u32::try_from(self.touched_nets.len()).expect("net count overflow");
             self.net_slot[idx] = pos;
             self.touched_nets.push(net);
@@ -284,7 +289,7 @@ impl DeltaRecorder {
         }
         if comp.pin_count > 0 || comp.label_total > 0 {
             for &pt_id in &comp.points {
-                let slot = &points.slots[pt_id].as_ref().unwrap().1;
+                let slot = &points.slots[pt_id as usize].as_ref().unwrap().1;
                 for &(part, pin) in &slot.pins {
                     self.record_pin_before(part, pin, Some(old_net));
                 }
@@ -304,7 +309,7 @@ struct WireEntry {
     wire: Wire,
     comp: CompId,
     comp_idx: u32,
-    ends: [usize; 2],
+    ends: [u32; 2],
 }
 
 #[derive(Debug, Clone)]
@@ -345,9 +350,9 @@ impl PointSlot {
 // document IDs: a slot is recycled only after its last incidence has been removed.
 #[derive(Debug, Default, Clone)]
 struct PointStore {
-    index: FxHashMap<Pt, usize>,
-    slots: Vec<Option<(Pt, PointSlot)>>,
-    free: Vec<usize>,
+    index: PtCowMap<u32>,
+    slots: PagedVec<Option<(Pt, PointSlot)>>,
+    free: Vec<u32>,
 }
 impl PointStore {
     fn clear(&mut self) {
@@ -368,18 +373,18 @@ impl PointStore {
             .filter_map(|s| s.as_mut().map(|(_, s)| s))
     }
     fn get(&self, at: &Pt) -> Option<&PointSlot> {
-        Some(&self.slots[*self.index.get(at)?].as_ref()?.1)
+        Some(&self.slots[*self.index.get(at)? as usize].as_ref()?.1)
     }
     fn get_mut(&mut self, at: &Pt) -> Option<&mut PointSlot> {
-        Some(&mut self.slots[*self.index.get(at)?].as_mut()?.1)
+        Some(&mut self.slots[*self.index.get(at)? as usize].as_mut()?.1)
     }
     fn insert(&mut self, at: Pt, slot: PointSlot) {
         assert!(!self.index.contains_key(&at));
         let id = if let Some(id) = self.free.pop() {
-            self.slots[id] = Some((at, slot));
+            self.slots[id as usize] = Some((at, slot));
             id
         } else {
-            let id = self.slots.len();
+            let id = u32::try_from(self.slots.len()).expect("point slot space exhausted");
             self.slots.push(Some((at, slot)));
             id
         };
@@ -394,7 +399,7 @@ impl PointStore {
     fn remove(&mut self, at: &Pt) -> Option<PointSlot> {
         let id = self.index.remove(at)?;
         self.free.push(id);
-        Some(self.slots[id].take()?.1)
+        Some(self.slots[id as usize].take()?.1)
     }
 }
 impl std::ops::Index<&Pt> for PointStore {
@@ -410,8 +415,8 @@ type LabelCounts = SmallVec<[(Arc<str>, u32); 1]>;
 struct Comp {
     net: NetId,
     net_idx: u32,
-    points: Vec<usize>,
-    wires: Vec<WireId>,
+    points: SmallVec<[u32; 4]>,
+    wires: SmallVec<[WireId; 4]>,
     label_counts: LabelCounts,
     pin_count: u32,
     label_total: u32,
@@ -428,7 +433,7 @@ impl Comp {
 
 #[derive(Debug, Clone)]
 struct Net {
-    comps: Vec<CompId>,
+    comps: SmallVec<[CompId; 4]>,
     label_counts: LabelCounts,
     member_count: u32,
 }
@@ -438,23 +443,45 @@ struct Net {
 /// Each live wire belongs to a geometric connected component over the points its ends, pins and
 /// labels occupy, and geometric components sharing any net label text belong to the same
 /// [`NetId`].
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub struct Connectivity {
-    wires: Vec<Option<WireEntry>>,
+    wires: PagedVec<Option<WireEntry>>,
     labels: Vec<Option<LabelEntry>>,
     /// World pin positions per part, indexed by part id.
-    parts: Vec<Option<Vec<Pt>>>,
+    parts: PagedVec<Option<SmallVec<[Pt; 4]>>>,
     points: PointStore,
-    comps: Vec<Option<Comp>>,
+    comps: PagedVec<Option<Comp>>,
     free_comps: Vec<u32>,
-    nets: Vec<Option<Net>>,
+    nets: PagedVec<Option<Net>>,
     free_nets: Vec<u32>,
     live_nets: usize,
     label_nets: FxHashMap<Arc<str>, NetId>,
     visit_gen: u32,
     bfs_queue: VecDeque<Pt>,
-    split_frontiers: [Vec<usize>; 2],
+    split_frontiers: [Vec<u32>; 2],
     delta: DeltaRecorder,
+}
+
+impl Clone for Connectivity {
+    fn clone(&self) -> Self {
+        Self {
+            wires: self.wires.clone(),
+            labels: self.labels.clone(),
+            parts: self.parts.clone(),
+            points: self.points.clone(),
+            comps: self.comps.clone(),
+            free_comps: self.free_comps.clone(),
+            nets: self.nets.clone(),
+            free_nets: self.free_nets.clone(),
+            live_nets: self.live_nets,
+            label_nets: self.label_nets.clone(),
+            visit_gen: self.visit_gen,
+            // Scratch buffers stay empty on fork so cloning copies zero scratch capacity.
+            bfs_queue: VecDeque::new(),
+            split_frontiers: [Vec::new(), Vec::new()],
+            delta: DeltaRecorder::default(),
+        }
+    }
 }
 
 impl Connectivity {
@@ -487,7 +514,65 @@ impl Connectivity {
         self.delta.begin_tx();
     }
 
-    pub(crate) fn abort_tx(&mut self) {
+    /// Restore transaction-entry net handles after all document inverses have run.
+    /// Inverses also record their touches, since they can reuse previously untouched slots.
+    pub(crate) fn rollback_tx(&mut self) {
+        let delta = &self.delta;
+        let wires = delta
+            .touched_wires
+            .iter()
+            .map(|&id| (delta.wire_pre[id.0 as usize].1, self.net_of(id)));
+        let pins = delta
+            .touched_pins
+            .iter()
+            .map(|&(part, pin)| (delta.pin_pre[&(part, pin)], self.net_of_pin(part, pin)));
+        let labels = delta
+            .touched_labels
+            .iter()
+            .map(|&id| (delta.label_pre[id.0 as usize].1, self.net_of_label(id)));
+        let mut original_ids = FxHashMap::default();
+        for (before, after) in wires.chain(pins).chain(labels) {
+            if let Some(after) = after.filter(|_| before != NET_NONE) {
+                let before = NetId(before);
+                let old = original_ids.insert(after, before);
+                assert!(
+                    old.is_none_or(|old| old == before),
+                    "conflicting original net handles"
+                );
+            }
+        }
+
+        // Take all displaced nets before writing their destinations, including swaps.
+        let displaced: Vec<_> = original_ids
+            .into_iter()
+            .filter(|(after, before)| after != before)
+            .map(|(after, before)| (before, self.nets[after.0 as usize].take().unwrap()))
+            .collect();
+        for (before, net) in displaced {
+            for &comp in &net.comps {
+                self.comps[comp.0 as usize].as_mut().unwrap().net = before;
+            }
+            for (text, _) in &net.label_counts {
+                *self.label_nets.get_mut(text).unwrap() = before;
+            }
+            let slot = &mut self.nets[before.0 as usize];
+            assert!(slot.is_none(), "original net slot is occupied");
+            *slot = Some(net);
+        }
+
+        // Original free slots are first touched in pop order. The untouched prefix
+        // stays in order even when intermediate frees and allocations interleave.
+        self.free_nets
+            .retain(|&id| !delta.is_net_recorded(NetId(id)));
+        let mut original_len = self.nets.len();
+        for &id in delta.touched_nets.iter().rev() {
+            match delta.net_pre[id.0 as usize].1 {
+                NET_NONE => self.free_nets.push(id.0),
+                0 => original_len = original_len.min(id.0 as usize),
+                _ => {}
+            }
+        }
+        self.nets.truncate(original_len);
         self.delta.abort_tx();
     }
 
@@ -535,7 +620,7 @@ impl Connectivity {
         let mut stats = Vec::with_capacity(k);
         for &net in &self.delta.touched_nets {
             let pre_raw = self.delta.net_pre[net.0 as usize].1;
-            let pre_count = (pre_raw != NET_NONE).then_some(pre_raw);
+            let pre_count = (pre_raw != NET_NONE && pre_raw != 0).then_some(pre_raw);
             let post_count = self
                 .nets
                 .get(net.0 as usize)
@@ -918,7 +1003,7 @@ impl Connectivity {
                 "duplicate PartId {:?} in Connectivity::rebuild",
                 id
             );
-            conn.parts[idx] = Some(pins.to_vec());
+            conn.parts[idx] = Some(SmallVec::from_slice(pins));
             for (pin, &at) in pins.iter().enumerate() {
                 let pin = u32::try_from(pin).expect("pin index overflow");
                 conn.points
@@ -946,8 +1031,8 @@ impl Connectivity {
                 continue;
             }
             let comp_id = CompId(u32::try_from(conn.comps.len()).expect("component id overflow"));
-            let mut comp_pts = Vec::new();
-            let mut comp_wires = Vec::new();
+            let mut comp_pts = SmallVec::new();
+            let mut comp_wires = SmallVec::new();
             let mut comp_labels = LabelCounts::new();
             let mut comp_pin_count = 0u32;
             let mut comp_label_total = 0u32;
@@ -1028,7 +1113,7 @@ impl Connectivity {
                 continue;
             }
             let net_id = NetId(u32::try_from(conn.nets.len()).expect("net id overflow"));
-            let mut net_comps = Vec::new();
+            let mut net_comps = SmallVec::new();
             let mut net_labels = LabelCounts::new();
             let mut net_member_count = 0u32;
 
@@ -1113,14 +1198,14 @@ impl Connectivity {
                 let comp_id = self.alloc_comp(Comp {
                     net: NetId(0),
                     net_idx: 0,
-                    points: Vec::new(),
-                    wires: vec![id],
+                    points: SmallVec::new(),
+                    wires: smallvec![id],
                     label_counts: LabelCounts::new(),
                     pin_count: 0,
                     label_total: 0,
                 });
                 let net_id = self.alloc_net(Net {
-                    comps: vec![comp_id],
+                    comps: smallvec![comp_id],
                     label_counts: LabelCounts::new(),
                     member_count: 1,
                 });
@@ -1143,7 +1228,7 @@ impl Connectivity {
                     );
                 }
                 self.comps[comp_id.0 as usize].as_mut().unwrap().points =
-                    vec![self.points.index[&wire.a], self.points.index[&wire.b]];
+                    smallvec![self.points.index[&wire.a], self.points.index[&wire.b]];
                 self.wires[idx] = Some(WireEntry {
                     wire,
                     ends: [self.points.index[&wire.a], self.points.index[&wire.b]],
@@ -1162,7 +1247,7 @@ impl Connectivity {
                 comp.wires.push(id);
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1196,7 +1281,7 @@ impl Connectivity {
                 comp.wires.push(id);
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1239,7 +1324,7 @@ impl Connectivity {
         comp.wires.push(id);
         if self.delta.active {
             let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_id, Some(mc));
+            self.delta.record_net_before(net_id, mc);
         }
         self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
         self.wires[idx] = Some(WireEntry {
@@ -1258,7 +1343,7 @@ impl Connectivity {
         let old_net = self.comps[old_comp.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
             let mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(old_net, Some(mc));
+            self.delta.record_net_before(old_net, mc);
             self.delta.record_wire_before(id, Some(old_net));
         }
 
@@ -1323,8 +1408,8 @@ impl Connectivity {
         let new_comp = self.alloc_comp(Comp {
             net: old_net,
             net_idx: 0,
-            points: Vec::with_capacity(piece.len()),
-            wires: Vec::with_capacity(piece.len()),
+            points: SmallVec::with_capacity(piece.len()),
+            wires: SmallVec::with_capacity(piece.len()),
             label_counts: LabelCounts::new(),
             pin_count: 0,
             label_total: 0,
@@ -1332,7 +1417,7 @@ impl Connectivity {
         let mut new_pins = 0u32;
         let mut new_labels = 0u32;
         for &point_id in &piece {
-            let (p, slot) = self.points.slots[point_id].as_mut().unwrap();
+            let (p, slot) = self.points.slots[point_id as usize].as_mut().unwrap();
             let p = *p;
             let old_idx = slot.comp_idx;
             slot.comp = new_comp;
@@ -1444,8 +1529,8 @@ impl Connectivity {
             let comp_id = self.alloc_comp(Comp {
                 net: NetId(0),
                 net_idx: 0,
-                points: Vec::new(),
-                wires: Vec::new(),
+                points: SmallVec::new(),
+                wires: SmallVec::new(),
                 label_counts: smallvec![(Arc::clone(&label.text), 1)],
                 pin_count: 0,
                 label_total: 1,
@@ -1468,7 +1553,7 @@ impl Connectivity {
                         .as_ref()
                         .unwrap()
                         .member_count;
-                    self.delta.record_net_before(existing_net, Some(mc));
+                    self.delta.record_net_before(existing_net, mc);
                 }
                 let net = self.nets[existing_net.0 as usize].as_mut().unwrap();
                 let net_idx = u32::try_from(net.comps.len()).expect("net comp overflow");
@@ -1480,7 +1565,7 @@ impl Connectivity {
                 comp.net_idx = net_idx;
             } else {
                 let net_id = self.alloc_net(Net {
-                    comps: vec![comp_id],
+                    comps: smallvec![comp_id],
                     label_counts: smallvec![(Arc::clone(&label.text), 1)],
                     member_count: 1,
                 });
@@ -1498,7 +1583,7 @@ impl Connectivity {
         };
         if self.delta.active {
             let mc = self.nets[net_c.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_c, Some(mc));
+            self.delta.record_net_before(net_c, mc);
         }
         self.nets[net_c.0 as usize].as_mut().unwrap().member_count += 1;
 
@@ -1548,7 +1633,7 @@ impl Connectivity {
         let net_c = self.comps[comp_id.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
             let mc = self.nets[net_c.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_c, Some(mc));
+            self.delta.record_net_before(net_c, mc);
             self.delta.record_label_before(id, Some(net_c));
         }
 
@@ -1627,13 +1712,13 @@ impl Connectivity {
             .and_then(|e| e.as_ref())
             .is_some()
         {
-            self.remove_part(id);
+            self.remove_part_raw(id);
         }
         let idx = id.0 as usize;
         if idx >= self.parts.len() {
             self.parts.resize_with(idx + 1, || None);
         }
-        self.parts[idx] = Some(pins.to_vec());
+        self.parts[idx] = Some(SmallVec::from_slice(pins));
         for (pin, &at) in pins.iter().enumerate() {
             let pin_idx = u32::try_from(pin).expect("pin index overflow");
             if self.delta.active {
@@ -1649,7 +1734,7 @@ impl Connectivity {
                 let net_id = comp.net;
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-                    self.delta.record_net_before(net_id, Some(mc));
+                    self.delta.record_net_before(net_id, mc);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
                 continue;
@@ -1658,14 +1743,14 @@ impl Connectivity {
             let comp_id = self.alloc_comp(Comp {
                 net: NetId(0),
                 net_idx: 0,
-                points: Vec::new(),
-                wires: Vec::new(),
+                points: SmallVec::new(),
+                wires: SmallVec::new(),
                 label_counts: LabelCounts::new(),
                 pin_count: 1,
                 label_total: 0,
             });
             let net_id = self.alloc_net(Net {
-                comps: vec![comp_id],
+                comps: smallvec![comp_id],
                 label_counts: LabelCounts::new(),
                 member_count: 1,
             });
@@ -1691,6 +1776,10 @@ impl Connectivity {
     /// keeps a wire end, label or other pin is unchanged, and a point left empty had no wire or
     /// label, so it was a one-point unlabelled component, freed here with its net.
     pub fn remove_part(&mut self, id: PartId) -> Option<Vec<Pt>> {
+        self.remove_part_raw(id).map(SmallVec::into_vec)
+    }
+
+    pub(crate) fn remove_part_raw(&mut self, id: PartId) -> Option<SmallVec<[Pt; 4]>> {
         let pins = self.parts.get_mut(id.0 as usize)?.take()?;
         for (pin, &at) in pins.iter().enumerate() {
             let pin_idx = u32::try_from(pin).expect("pin index overflow");
@@ -1708,7 +1797,7 @@ impl Connectivity {
             let net = self.comps[comp_id.0 as usize].as_ref().unwrap().net;
             if self.delta.active {
                 let mc = self.nets[net.0 as usize].as_ref().unwrap().member_count;
-                self.delta.record_net_before(net, Some(mc));
+                self.delta.record_net_before(net, mc);
                 self.delta.record_pin_before(id, pin_idx, Some(net));
             }
             self.comps[comp_id.0 as usize].as_mut().unwrap().pin_count -= 1;
@@ -1748,16 +1837,16 @@ impl Connectivity {
 
     fn alloc_net(&mut self, net: Net) -> NetId {
         self.live_nets += 1;
-        let net_id = if let Some(id) = self.free_nets.pop() {
+        let (net_id, pre_count) = if let Some(id) = self.free_nets.pop() {
             self.nets[id as usize] = Some(net);
-            NetId(id)
+            (NetId(id), NET_NONE)
         } else {
             let id = u32::try_from(self.nets.len()).expect("net id space exhausted");
             self.nets.push(Some(net));
-            NetId(id)
+            (NetId(id), 0)
         };
         if self.delta.active {
-            self.delta.record_net_before(net_id, None);
+            self.delta.record_net_before(net_id, pre_count);
         }
         net_id
     }
@@ -1784,7 +1873,11 @@ impl Connectivity {
         let idx = comp_idx as usize;
         comp.points.swap_remove(idx);
         if let Some(&moved_pt) = comp.points.get(idx) {
-            self.points.slots[moved_pt].as_mut().unwrap().1.comp_idx = comp_idx;
+            self.points.slots[moved_pt as usize]
+                .as_mut()
+                .unwrap()
+                .1
+                .comp_idx = comp_idx;
         }
     }
 
@@ -1842,7 +1935,7 @@ impl Connectivity {
             .member_count();
         if self.delta.active {
             let old_mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(old_net, Some(old_mc));
+            self.delta.record_net_before(old_net, old_mc);
             let comp = self.comps[comp_id.0 as usize].as_ref().unwrap();
             self.delta
                 .record_comp_members_before(comp, &self.points, old_net);
@@ -1850,7 +1943,7 @@ impl Connectivity {
         self.remove_comp_from_net(comp_id, old_net);
         self.nets[old_net.0 as usize].as_mut().unwrap().member_count -= comp_mc;
         let new_net = self.alloc_net(Net {
-            comps: vec![comp_id],
+            comps: smallvec![comp_id],
             label_counts: LabelCounts::new(),
             member_count: comp_mc,
         });
@@ -1881,8 +1974,8 @@ impl Connectivity {
                 .as_ref()
                 .unwrap()
                 .member_count;
-            self.delta.record_net_before(net_drop, Some(drop_mc));
-            self.delta.record_net_before(net_keep, Some(keep_mc));
+            self.delta.record_net_before(net_drop, drop_mc);
+            self.delta.record_net_before(net_keep, keep_mc);
             let drop_comp = self.comps[drop.0 as usize].as_ref().unwrap();
             self.delta
                 .record_comp_members_before(drop_comp, &self.points, net_drop);
@@ -1905,7 +1998,7 @@ impl Connectivity {
             let keep_comp = self.comps[keep.0 as usize].as_mut().unwrap();
             let base_pts = keep_comp.points.len();
             for (offset, &pt) in drop_comp.points.iter().enumerate() {
-                let slot = &mut self.points.slots[pt].as_mut().unwrap().1;
+                let slot = &mut self.points.slots[pt as usize].as_mut().unwrap().1;
                 slot.comp = keep;
                 slot.comp_idx = u32::try_from(base_pts + offset).expect("point count overflow");
             }
@@ -1944,8 +2037,8 @@ impl Connectivity {
         if self.delta.active {
             let keep_mc = self.nets[keep.0 as usize].as_ref().unwrap().member_count;
             let drop_mc = self.nets[drop.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(keep, Some(keep_mc));
-            self.delta.record_net_before(drop, Some(drop_mc));
+            self.delta.record_net_before(keep, keep_mc);
+            self.delta.record_net_before(drop, drop_mc);
             let drop_comps = &self.nets[drop.0 as usize].as_ref().unwrap().comps;
             for &cid in drop_comps {
                 let comp = self.comps[cid.0 as usize].as_ref().unwrap();
@@ -1989,7 +2082,7 @@ impl Connectivity {
 
     /// Returns a complete side of a cut, or None when the removed edge was on a cycle.
     /// Membership indices remain untouched until a cut is proven. Frontiers retain capacity.
-    fn disconnected_piece(&mut self, a: Pt, b: Pt) -> Option<(usize, Vec<usize>)> {
+    fn disconnected_piece(&mut self, a: Pt, b: Pt) -> Option<(usize, Vec<u32>)> {
         let stamps = [self.next_visit_gen(), self.next_visit_gen()];
         let mut cursors = [0; 2];
         for (side, start) in [a, b].into_iter().enumerate() {
@@ -2004,12 +2097,17 @@ impl Connectivity {
             }
             let p = self.split_frontiers[side][cursors[side]];
             cursors[side] += 1;
-            let degree = self.points.slots[p].as_ref().unwrap().1.wires.len();
+            let degree = self.points.slots[p as usize]
+                .as_ref()
+                .unwrap()
+                .1
+                .wires
+                .len();
             for edge in 0..degree {
-                let wid = self.points.slots[p].as_ref().unwrap().1.wires[edge];
+                let wid = self.points.slots[p as usize].as_ref().unwrap().1.wires[edge];
                 let w = self.wires[wid.0 as usize].as_ref().unwrap();
                 let other = if w.ends[0] == p { w.ends[1] } else { w.ends[0] };
-                let slot = &mut self.points.slots[other].as_mut().unwrap().1;
+                let slot = &mut self.points.slots[other as usize].as_mut().unwrap().1;
                 if slot.visited == stamps[1 - side] {
                     return None;
                 }
@@ -2025,7 +2123,7 @@ impl Connectivity {
     fn re_flood_net(&mut self, net_id: NetId) {
         if self.delta.active {
             let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
-            self.delta.record_net_before(net_id, Some(mc));
+            self.delta.record_net_before(net_id, mc);
         }
         let all_comps = mem::take(&mut self.nets[net_id.0 as usize].as_mut().unwrap().comps);
         self.nets[net_id.0 as usize]
@@ -2092,7 +2190,7 @@ impl Connectivity {
             queue.clear();
             queue.push_back(start);
 
-            let mut group_comps = Vec::new();
+            let mut group_comps: SmallVec<[CompId; 4]> = SmallVec::new();
             let mut group_labels = LabelCounts::new();
             let mut group_member_count = 0u32;
 
@@ -2129,7 +2227,7 @@ impl Connectivity {
                     }
                 }
                 self.alloc_net(Net {
-                    comps: Vec::new(),
+                    comps: SmallVec::new(),
                     label_counts: LabelCounts::new(),
                     member_count: 0,
                 })
@@ -2207,6 +2305,7 @@ pub(crate) mod tests {
         let free: BTreeSet<_> = c.points.free.iter().copied().collect();
         assert_eq!(free.len(), c.points.free.len());
         for (id, entry) in c.points.slots.iter().enumerate() {
+            let id = u32::try_from(id).expect("point slot fits u32");
             if let Some((at, _)) = entry {
                 assert_eq!(c.points.index.get(at), Some(&id));
                 assert!(!free.contains(&id));
@@ -2240,7 +2339,7 @@ pub(crate) mod tests {
                 let mut local_pins = 0u32;
                 let mut local_labels = 0u32;
                 for (pi, &point_id) in comp.points.iter().enumerate() {
-                    let at = c.points.slots[point_id].as_ref().unwrap().0;
+                    let at = c.points.slots[point_id as usize].as_ref().unwrap().0;
                     assert!(points.insert((at.x, at.y)));
                     let slot = &c.points[&at];
                     assert!(!slot.is_empty());

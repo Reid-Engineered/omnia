@@ -69,9 +69,9 @@ Checked at `f4fd588`.
 | `apply` is transactional; a failing `Batch` rolls back and truncates the slots it reserved | `crates/omnia-doc/src/command.rs` (`apply_batch`) | Atomic multi-operation edits already exist. No second transaction system. |
 | `Doc::revision()` advances by 1 on every committed apply, undo or redo; a validated no-op keeps it (D8) | `command.rs` (`apply_command`), `undo.rs` | The revision is the concurrency token. |
 | Fresh ids are allocated deterministically: arena append, geometry order for splits (D2) | `arena.rs`, `route.rs` | A full copy of a document allocates the same ids as the original. |
-| `Change.dirty` covers the old and new bounds of every touched item | `command.rs` (`Change` docs), `tests/change_contract.rs` | A diff can be computed exactly by querying `dirty` before and after. |
+| `Change` reports exact membership deltas (`added`, `removed`) and surviving item field edits (`edited_parts`, `modified_wires`, `modified_labels`; CINV12, C1.1) | `command.rs` (`Change` docs), `tests/net_delta.rs` | A diff is built directly from `Change`'s membership and CINV12 edit lists without querying `dirty` over unchanged neighbours. |
 | `Doc` derives only `Debug` and `Default`: no `Clone`, no fork, no `DocSnapshot` | `doc.rs` | Missing prerequisite for preview and for D8 background jobs: task A1.1. |
-| The code's `Command` has `Move { items, delta }` and `Delete(Vec<ItemId>)`; no `follow`, `with_wires`, `DragSegment` or `Paste` | `command.rs` | The canvas plan section 9 sketch is ahead of the code. Schema v1 follows the code; fields are added as W2.2, W3.2, W3.5 and T7.1 merge. Updated at A1.3 (2026-11-21): `follow`, `with_wires` and `DragSegment` are now in the code; schema v1 still has exactly the section 9.2 operations, `invert_follow` and `with_wires` arrive with A2.2 and A2.3, and no task yet exposes `DragSegment`. |
+| The code's `Command` has `Move { items, delta }` and `Delete(Vec<ItemId>)`; no `follow`, `with_wires`, `DragSegment` or `Paste` | `command.rs` | The canvas plan section 9 sketch is ahead of the code. Schema v1 follows the code; fields are added as W2.2, W3.2, W3.5 and T7.1 merge. Updated at A1.3 (2026-11-21): `follow`, `with_wires` and `DragSegment` are now in the code; schema v1 still has exactly the section 9.2 operations, `invert_follow` and `with_wires` arrive with A2.2 and A2.3, and no task yet exposes `DragSegment`. Updated at A2.2 (2026-11-30): `invert_follow` is now on `move` and `reorient`; `with_wires` arrives with A2.3. Updated at A2.3 (2026-11-30): `with_wires` is now on `delete`. |
 | No public type derives serde; only the private RON records in `io.rs` do | `io.rs` | The wire schema is a separate DTO layer. Internal types do not become a public contract. |
 | `PlacePart` needs the caller's `local_pins` and `local_bounds` | `command.rs` | A shared helper in `omnia-symbols` builds it from a symbol (A1.2). |
 | `render_to_image` exists on Windows only (G12) | AGENTS.md | Visual checks for agents use an SVG render, not a GPU screenshot (A2.4). |
@@ -120,7 +120,7 @@ budgets still apply; these are added. AB1 to AB3 are chosen figures, not derived
   |  service   sessions, documents, revisions, idempotency        |
   |  ops       DTO operation -> omnia_doc::Command, 1:1           |
   |  preview   Doc::fork() + Doc::apply()  (the commit's code)    |
-  |  diff      before/after over Change.dirty, public APIs only   |
+  |  diff      before/after from Change edit lists, public APIs only|
   |  read      summaries, paging, query modes, canonical nets     |
   |  approval  tiers, effect digests, grants                      |
   |  files     roots, staged writes                               |
@@ -176,9 +176,15 @@ AD below was kept as written, except where an amendment names its date.
 ### AD3 Preview runs the commit's code. DECIDED
 
 - `preview` forks the document (`Doc::fork`, A1.1) and calls `Doc::apply` on the fork, then
-  diffs the two documents over `Change.dirty`.
-- `fork` copies every reserved arena slot and the revision, so a commit at the same revision
-  allocates the same ids and returns the same `Change` (AINV2).
+  diffs the two documents from `Change`'s membership (`added`, `removed`) and `CINV12` edit
+  lists (`edited_parts`, `modified_wires`, `modified_labels`).
+- `fork` copies every reserved arena slot and the revision via internal copy-on-write storage
+  (`Arc`-shared pages, spatial cells, and point-map shards), so a commit at the same revision
+  allocates the same ids and returns equivalent change data with the preview fork's lineage
+  (AINV2, CD18). `Change::same_effect` compares every field except lineage, while full
+  equality includes lineage. Single-owner mutations
+  (`strong_count == 1`) stay allocation-free on warm paths (INV7); forks live off the paint
+  path and are dropped before live commits.
 - The live document is never touched by a preview: preview takes `&Doc` (AINV3).
 - Rejected: applying to the live document and rolling back (it mutates the document the user
   is looking at and needs `&mut`); a separate pure planner per command (a parallel system
@@ -401,9 +407,9 @@ JSON-lines and the command line, as built at A1.7 (2026-11-23, `crates/omnia-cli
 | `place_part` | `symbol`, `at`, `orient`, `designator`, `value` | `PlacePart` via `place_command`; after parts catalog adoption, `Catalog::place_symbol(symbol, at, orient, designator, Some(value))`, which builds one `PlacePart` carrying the primary-value override (AD11; parts §14) |
 | `add_wires` | `wires: [[a, b], …]` | `AddWires` (split and merge inside `apply`, T6.1) |
 | `add_label` | `at`, `text` | `AddLabel` |
-| `move` | `items`, `delta`; `invert_follow` from A2.2 | `Move` |
-| `reorient` | `items`, `pivot`, `by`; `invert_follow` from A2.2 | `Reorient` |
-| `delete` | `items`; `with_wires` from A2.3 | `Delete` |
+| `move` | `items`, `delta`, `invert_follow?` (A2.2) | `Move` |
+| `reorient` | `items`, `pivot`, `by`, `invert_follow?` (A2.2) | `Reorient` |
+| `delete` | `items`, `with_wires?` (A2.3) | `Delete` |
 | `set_text` | `item`, `field` (`designator`, `value`, `label`), `text` | `SetText` |
 
 Future minor schema additions once `omnia-doc` lands `parts-plan.md` `PD8` (`P2.2`): `set_param`,
@@ -419,8 +425,11 @@ from context C2.2, `preview` and `apply` take an optional request field
 `circuit: {format?, budget?}`. When the field is absent, request and response bytes are exactly
 as before.
 
-`invert_follow` means exactly what holding Alt at commit means (WK3), applied to the session's
-`WiringPrefs` (WK10). It exists only once W2.2 has added `FollowPolicy` to the code.
+`invert_follow` (optional boolean, default `false`) means exactly what holding Alt at commit means
+(WK3), applied to the session's `WiringPrefs` (WK10).
+
+`with_wires` on `delete` (optional boolean, default `false` per WQ4) removes runs from selected
+parts' pins to their far anchors (`WD10`), leaving wires beyond a junction to merge locally.
 
 ### 9.3 Results of edits
 
@@ -480,6 +489,28 @@ Read results as built at A1.4 (`src/read.rs`, 2026-11-22):
   extent in nanometres (K7's placed size) and pins in the order a `PinRef` indexes. It has no
   committed schema yet: resources are A1.8's, which publishes one beside the resource.
 
+Planner query results as built at A2.1 (`src/plan_tools.rs`, 2026-11-30):
+
+- `route {doc_id, from, to, first_leg?}` calls `omnia_doc::route::route` (`WD4`, `WINV10`;
+  `first_leg` is `"horizontal"` or `"vertical"`, defaulting to `"horizontal"`). `from` and `to`
+  accept any `Point` (out-of-sheet or off-lattice endpoints return `{"status": "blocked",
+  "blocker": {"kind": "sheet"}}`, matching direct calls; `from == to` returns `wires: []`).
+  Otherwise it returns `{"status": "routed", "wires": [{"a": [..], "b": [..]}, ...]}` or
+  `{"status": "blocked", "blocker": <Blocker>}`.
+- `snap {doc_id, at, radius, grid?}` calls `omnia_doc::snap` (`WD5`; `at` inside K1, `radius >= 0`,
+  `grid >= 1` defaulting to `GRID_NM`). It returns a `kind`-tagged target: `pin {part, pin, at}`,
+  `wire_end {wire, at}`, `junction {at}`, `wire_body {wire, at}`, or `grid {at}`.
+- `hit {doc_id, at, tolerance}` calls `omnia_doc::hit_test` (`at` inside K1, `tolerance >= 0`).
+  It returns `{"hit": {"item", "at"}}`, or `{}` when nothing lies within `tolerance`.
+
+SVG render result as built at A2.4 (`src/render.rs`, 2026-11-30):
+
+- `render_svg {doc_id, area?, theme}` renders the document (or optional K1-validated `area`) to a
+  deterministic SVG string `{"svg": "..."}` using `SymbolArt::write_svg`, wires, junctions
+  (`Doc::junctions`), and XML-escaped labels with colours exclusively from `omnia-theme` tokens
+  (`graphite` / `gray`, `INV6`, `K5`–`K8`). When `area` is omitted, the viewBox fits all content
+  plus a deterministic margin (or a default empty-sheet viewBox).
+
 ### 9.4 Errors
 
 ```json
@@ -514,9 +545,9 @@ now and AINV10's exhaustive mapping covers them; `Capture` and `OffLattice` gain
 holds. `nothing_to_redo` is added for `omnia_redo`. `limit` is one of `request_bytes`,
 `file_bytes`, `operations`, `page_size`, `open_documents`; `effect` one of `edit`,
 `write_file`, `overwrite_file`, `discard_unsaved`. A `blocker` is
-`{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}` or
-`{"kind": "sheet"}`. Codes without details carry `"details": {}`. `retryable` is fixed per code:
-true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
+`{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
+`{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`.
+`retryable` is fixed per code: true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
 schema pins it per code and the decoder refuses an error whose flag contradicts its code.
 
 ### 9.5 Schema files
@@ -564,9 +595,9 @@ Tier is the AD7 tier. Annotations are MCP tool annotations.
 | `omnia_save {doc_id, path?, approval?}` | 2 or 3 | destructive | A1 |
 | `omnia_close {doc_id, discard_unsaved?, approval?}` | 0 or 3 | destructive | A1 |
 | `omnia_request_status {idempotency_key}` | 0 | read-only | A1 |
-| `omnia_route`, `omnia_snap`, `omnia_hit` | 0 | read-only, idempotent | A2 |
+| `omnia_route {doc_id, from, to, first_leg?}`, `omnia_snap {doc_id, at, radius, grid?}`, `omnia_hit {doc_id, at, tolerance}` | 0 | read-only, idempotent | A2 |
 | `omnia_render_svg {doc_id, area?, theme}` | 0 | read-only, idempotent | A2 |
-| `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; not listed before A3.1 |
+| `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; `jobs.rs` model in A3.1, wired and listed in A3.2 |
 | `omnia_context {doc_id, views, budget?, format?}` | 0 | read-only, idempotent | context C2.1 (`circuit?` on preview and apply: C2.2) |
 
 Every tool declares an `inputSchema` and an `outputSchema`. A result carries
@@ -582,7 +613,7 @@ the adapter decodes it with `Request::from_arguments`, which gives the same requ
 envelope. `tools/list` is built from the catalog, and the catalog lists only operations whose
 milestone is delivered (`OpSpec::available`): an operation that is defined but not available
 keeps its DTOs, is refused as `unknown_operation`, and has no committed schema. The job tools
-are unavailable until A3.1 turns them on.
+are unavailable until A3.2 wires them over MCP (A3.1 delivers `crates/omnia-agent/src/jobs.rs`).
 
 Tool failures are results with `isError: true` and the structured error, so the model can read
 and correct them. Only malformed JSON-RPC messages and unknown tool names are JSON-RPC protocol
@@ -748,19 +779,21 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   (`unknown_symbol`); then the document's own verdict on the one `Command` (the
   `CommandError` codes of 9.4). `undo` and `redo` with nothing to step are `nothing_to_undo`
   and `nothing_to_redo`.
-- Operations become commands one to one (9.2). Fields the schema does not carry yet come from
-  the session's `WiringPrefs` (WK10 defaults): `move` and `reorient` use
-  `follow_policy(false)` (the modifier released, until A2.2 adds `invert_follow`), and
-  `delete` uses `delete_wires_with_part` (false, until A2.3 adds `with_wires`).
+- Operations become commands one to one (9.2). `move` and `reorient` build their
+  `FollowPolicy` from the session's `WiringPrefs` (WK10 defaults) and `invert_follow` (WK3:
+  `follow_policy(invert_follow)`, defaulting `invert_follow` to `false` when omitted);
+  `delete` passes `with_wires` (defaulting to `false` when omitted, per WQ4 and WD10).
 - `validate` and `preview` apply the command to a fork (`Doc::fork`) and only read the live
   document. `apply` previews first, so every refusal and the diff are found before the live
   document is touched (AINV4), then commits the same command through `DocHost::apply`; its
-  `Change` equals the preview's (AINV2).
-- The diff (9.3) is computed from `Change.dirty`: `added` and `removed` are the change's ids
-  read in the after and before documents, `modified` the other ids `Doc::query` finds in
-  `dirty` in either document whose fields differ. It is one page of at most AK4's default
-  (500) entries, filled from `added`, then `removed`, then `modified`, each sorted by kind and
-  id; `truncated` says whether any were left out. The change always lists every id.
+  `Change` carries the live document's lineage and yields the same response fields as the preview
+  (AINV2, CD18).
+- The diff (9.3) is built from `Change`'s membership and `CINV12` edit lists: `added` and
+  `removed` are the change's ids read in the after and before documents, and `modified` are
+  the surviving ids in `edited_parts`, `modified_wires` and `modified_labels` whose projected
+  fields differ. It is one page of at most AK4's default (500) entries, filled from `added`,
+  then `removed`, then `modified`, each sorted by kind and id; items past the page cap are not
+  hydrated and `truncated` says whether any were left out. The change always lists every id.
 - A response about an open document carries its `doc_id` and its revision after the request,
   errors included (a refusal reports the unchanged revision). `document_not_found` carries
   neither, nor do `capabilities`, `request_status` and `idempotency_conflict`.
@@ -793,8 +826,9 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   executor on a fork in the app (D8).
 - Cancellation is cooperative: the cancel token is checked between steps.
 - A job that edits computes on a fork and commits once at the end, as one `Command`, only if
-  the revision has not changed; otherwise it ends `failed` with `stale_revision`. Simulation
-  jobs, once planned, never edit the document.
+  the document's revision and lineage (`CD18`) have not changed (and no user gesture is active,
+  `AINV13`); otherwise it ends `failed` with `stale_revision` (or `user_gesture_in_progress`).
+  Simulation jobs, once planned, never edit the document.
 - MCP: every AK1 revision uses Omnia's job tools (`omnia_job_status`, `omnia_job_cancel`)
   and `omnia://jobs/{id}` with subscriptions, by era `resources/subscribe` or
   `subscriptions/listen` (10.5); nothing polls (AQ15). Omnia never advertises tasks: no
@@ -931,8 +965,8 @@ impl SymbolLibrary {
 // ---- omnia-agent ----
 pub const SCHEMA: &str = "omnia.agent/1";                    // AK7
 
-// As built at A1.6. Not built yet: `CallContext` and `poll_job` (A3.1 adds `cx` to `handle`
-// and adds `poll_job`).
+// As built at A1.6 (and `jobs.rs` at A3.1). Not wired yet: `cx` on `handle` and `poll_job`
+// (A3.2 adds `cx` to `handle`, adds `poll_job`, and turns on `omnia_job_status` / `omnia_job_cancel`).
 pub struct AgentService<H: DocHost = HeadlessHost> { /* host, policy, symbols, catalog, sessions */ }
 impl<H: DocHost> AgentService<H> {
     pub fn new(host: H, policy: Policy) -> Self;             // built-in symbol library
@@ -975,8 +1009,10 @@ pub trait DocHost {                       // headless store in A1; Entity<Doc> a
     // first needs a person's approval (A4); headless tiers are decided in the service (A1.6).
 }
 
-// Later (A3.1):
+// Built in `jobs.rs` at A3.1:
 pub struct CallContext<'a> { pub cancel: &'a CancelToken, pub progress: &'a mut dyn ProgressSink }
+pub trait StepJob: Send { fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError>; }
+pub struct JobRegistry { /* jobs keyed by JobId, monotonic j1.. */ }
 
 pub struct Request { /* private: built only by decoding (9.1) */ }
 impl Request {
@@ -991,7 +1027,8 @@ impl Request {
 pub enum Operation { Capabilities, New, Open(OpenArgs), Close(CloseArgs), Inspect(InspectArgs),
                      Query(QueryArgs), Nets(NetsArgs), Validate(EditArgs), Preview(EditArgs),
                      Apply(ApplyArgs), Undo(RevArgs), Redo(RevArgs), Save(SaveArgs),
-                     RequestStatus(KeyArgs), JobStatus(JobArgs), JobCancel(JobArgs) }
+                     RequestStatus(KeyArgs), Route(RouteArgs), Snap(SnapArgs), Hit(HitArgs),
+                     RenderSvg(RenderSvgArgs), JobStatus(JobArgs), JobCancel(JobArgs) }
 pub struct Response { /* private: schema, doc_id, revision, outcome, warnings */ }
 impl Response {
     pub fn new(doc_id: Option<DocId>, revision: Option<u64>,
@@ -1027,7 +1064,7 @@ crates/omnia-agent/
   src/service.rs    sessions, revisions, idempotency                 (A1.5)
   src/ops.rs        operation -> Command                             (A1.5)
   src/preview.rs    fork + apply                                     (A1.5)
-  src/diff.rs       dirty-bounded diff                               (A1.5)
+  src/diff.rs       change-bounded diff                              (A1.5)
   src/host.rs       DocHost, headless store                          (A1.5)
   src/files.rs      roots, staged writes                             (A1.6)
   src/approval.rs   tiers, digests, grants                           (A1.6)

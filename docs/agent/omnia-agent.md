@@ -30,13 +30,13 @@ All counts match `omnia capabilities`, `omnia schema`, and `omnia mcp` for schem
 | --- | --- | --- |
 | Schema version | `omnia.agent/1` | `AK7` |
 | Pinned MCP protocol revisions | `3` | `AK1` (`2026-07-28`, `2025-11-25`, `2025-06-18`) |
-| Available operations / MCP tools | `14` | `omnia capabilities` (`operations`) |
+| Available operations / MCP tools | `18` | `omnia capabilities` (`operations`) |
 | Edit operations | `7` | `omnia capabilities` (`edit_operations`) |
 | Structured error codes | `33` | `omnia capabilities` (`error_codes`) |
 | Retryable error codes | `4` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error` |
 | Orientations | `8` | `omnia capabilities` (`orientations`) |
 | Text fields | `3` | `omnia capabilities` (`text_fields`) |
-| Committed JSON Schema files | `44` | `crates/omnia-agent/schema/` (`omnia schema`) |
+| Committed JSON Schema files | `56` | `crates/omnia-agent/schema/` (`omnia schema`) |
 | MCP-published symbol schemas | `2` | `omnia://schema/symbols`, `omnia://schema/symbol` |
 | Static MCP prompts | `3` | `prompts/list` |
 | Exact CI transcript fixture pairs | `6` | `crates/omnia-cli/tests/transcripts/` |
@@ -87,6 +87,10 @@ and MCP `tools/list`.
 | `redo` | `omnia_redo` | `1` | `false` | `false` | `false` | `true` | `redo.params`, `redo.arguments`, `redo.response` | `implemented and tested` |
 | `save` | `omnia_save` | `2, 3` | `false` | `true` | `false` | `true` | `save.params`, `save.arguments`, `save.response` | `implemented and tested` |
 | `request_status` | `omnia_request_status` | `0` | `true` | `false` | `false` | `false` | `request_status.params`, `request_status.arguments`, `request_status.response` | `implemented and tested` |
+| `route` | `omnia_route` | `0` | `true` | `false` | `true` | `false` | `route.params`, `route.arguments`, `route.response` | `implemented and tested` |
+| `snap` | `omnia_snap` | `0` | `true` | `false` | `true` | `false` | `snap.params`, `snap.arguments`, `snap.response` | `implemented and tested` |
+| `hit` | `omnia_hit` | `0` | `true` | `false` | `true` | `false` | `hit.params`, `hit.arguments`, `hit.response` | `implemented and tested` |
+| `render_svg` | `omnia_render_svg` | `0` | `true` | `false` | `true` | `false` | `render_svg.params`, `render_svg.arguments`, `render_svg.response` | `implemented and tested` |
 
 ### Edit operations
 
@@ -99,9 +103,9 @@ request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 | `place_part` | `PlacePart` | `symbol`, `at`, `orient`, `designator`, `value` | `implemented and tested` |
 | `add_wires` | `AddWires` | `wires: [[a, b], ...]` | `implemented and tested` |
 | `add_label` | `AddLabel` | `at`, `text` | `implemented and tested` |
-| `move` | `Move` | `items`, `delta` (uses session `WiringPrefs` default follow policy; `invert_follow` is planned for A2.2) | `implemented and tested` |
-| `reorient` | `Reorient` | `items`, `pivot`, `by` (uses session `WiringPrefs` default follow policy; `invert_follow` is planned for A2.2) | `implemented and tested` |
-| `delete` | `Delete` | `items` (uses session `WiringPrefs::delete_wires_with_part`, default `false`; `with_wires` is planned for A2.3) | `implemented and tested` |
+| `move` | `Move` | `items`, `delta`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
+| `reorient` | `Reorient` | `items`, `pivot`, `by`, `invert_follow?` (boolean, default `false`; inverts session `WiringPrefs` follow policy, `WK3`) | `implemented and tested` |
+| `delete` | `Delete` | `items`, `with_wires?` (boolean, default `false`; removes runs from selected parts' pins to far anchors, `WD10`) | `implemented and tested` |
 | `set_text` | `SetText` | `item`, `field` (`designator` \| `value` \| `label`), `text` | `implemented and tested` |
 
 ### Error codes
@@ -153,7 +157,7 @@ not returned by headless A1 handlers today and therefore carry `implemented (rea
 | Surface | Details | Evidence |
 | --- | --- | --- |
 | `omnia capabilities` | Prints the `capabilities` result JSON byte-for-byte | `implemented and tested` |
-| `omnia schema [NAME]` | Lists the 44 committed schema names or prints one schema | `implemented and tested` |
+| `omnia schema [NAME]` | Lists the 56 committed schema names or prints one schema | `implemented and tested` |
 | `omnia call [--root DIR]... [--] REQUEST` | One-shot request envelope (or `-` for stdin); exit `0` ok, `1` tool/I/O error, `2` usage error | `implemented and tested` |
 | `omnia serve [--root DIR]...` | Long-lived JSON-lines session on stdin/stdout with optional echoed `"id"` | `implemented and tested` |
 | `omnia mcp [--root DIR]...` | Dual-era MCP server over stdio (`2026-07-28` stateless; `2025-11-25` and `2025-06-18` handshake); one era per process; tasks never advertised (`AQ15`) | `implemented and tested` |
@@ -175,10 +179,6 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
-| `omnia_route`, `omnia_snap`, `omnia_hit` | A2.1 | `planned` |
-| `invert_follow` field on move and reorient | A2.2 | `planned` |
-| `with_wires` field on delete | A2.3 | `planned` |
-| `omnia_render_svg` | A2.4 | `planned` |
 | `omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`, progress notifications | A3.1–A3.3 | `planned` |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
 | `omnia_context`, `omnia://doc/{doc_id}/context`, optional `circuit` delta on preview and apply | Context C2.1–C2.3 | `planned` |
@@ -194,15 +194,9 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **Session-default wiring flags only.** `omnia-doc` already implements wire follow (`W2.2`)
-   and delete-with-wires (`W3.5` doc half), and `omnia-agent` applies the session's `WiringPrefs`
-   defaults (`WK10`: `follow_policy(false)` on `move`/`reorient`; `delete_wires_with_part = false`
-   on `delete`). Per-request `invert_follow` and `with_wires` schema fields arrive in A2.2 and
-   A2.3.
-5. **No planner query tools, SVG render, jobs, or circuit context yet.** `omnia_route`,
-   `omnia_snap`, `omnia_hit`, `omnia_render_svg`, `omnia_job_status`, `omnia_job_cancel`, and
+4. **No jobs or circuit context yet.** `omnia_job_status`, `omnia_job_cancel`, and
    `omnia_context` are not yet available.
-6. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
+5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.
 
@@ -238,8 +232,7 @@ Follow this loop for every schematic edit (`mcp-plan.md` section 13):
 5. **Verify connectivity.** Call `omnia_nets` to confirm every intended connection shares a
    canonical net and no unintended bridge occurred. *(From context C2, read the optional
    `circuit` delta returned by `omnia_apply`.)*
-6. **Inspect visually *(from A2)*.** Once `omnia_render_svg` lands in A2.4, render and inspect
-   the sheet.
+6. **Inspect visually.** Call `omnia_render_svg` to render and inspect the sheet (or a region).
 7. **Save safely.** Call `omnia_save` to a new path inside a configured `--root`, inspect the
    response, and reopen to compare before ever requesting a tier-3 overwrite of an existing copy.
 

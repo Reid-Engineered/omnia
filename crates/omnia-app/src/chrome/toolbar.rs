@@ -17,22 +17,33 @@
 //! `CommandState` field the toolbar does not show (`tab_count`, the dock
 //! toggles, `theme`, `canvas_edits.delete`, `canvas_edits.place`, ...) never
 //! re-renders it; `canvas_edits.place` is the picker's to show.
+//!
+//! The analysis picker never moves GPUI focus (UQ14, U1.5): its trigger suppresses mouse-down
+//! focus, its open popover becomes the window's key target (`KeyTarget::Popover`), so Esc
+//! closes it wherever focus is, and a click outside it that lands outside the trigger is
+//! consumed, so the sheet below never takes focus from that press.
 
 use crate::actions::{
-    ActionSpec, CommandState, SimState, ToolbarGroup, action_spec, toolbar_actions,
+    ActionSpec, CommandState, SimState, ToolbarGroup, TransientAnalysis, action_spec,
+    toolbar_actions,
 };
+use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::keymap;
 use crate::parts::PartPicker;
 use crate::parts::picker::PART_PICKER_WIDTH;
 use crate::theme;
+use crate::widgets::button::no_pointer_focus;
 use crate::widgets::{
     ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
 };
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, OperatingSystem, Render,
-    Role, StyleRefinement, Subscription, Window, div, prelude::*, px,
+    Bounds, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, OperatingSystem,
+    Pixels, Render, Role, StyleRefinement, Subscription, WeakEntity, Window, canvas, div,
+    prelude::*, px,
 };
 use omnia_symbols::SymbolLibrary;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// Toolbar height (UK3).
@@ -144,6 +155,9 @@ pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
     },
 ];
 
+/// The analysis picker's key target while its popover is open (UQ14).
+pub const ANALYSIS_POPOVER: PopoverId = PopoverId("analysis-picker");
+
 /// Which toolbar picker popover is open, if any (UD4: the toolbar owns it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarPicker {
@@ -198,7 +212,12 @@ pub struct Toolbar {
     /// closed it must not reopen it. Cleared on the next executor tick.
     suppress_analysis_press: bool,
     analysis_focus: FocusHandle,
-    analysis_popover_focus: FocusHandle,
+    /// Whether the analysis popover's one row is keyboard-highlighted.
+    analysis_highlight: bool,
+    /// The window's key-target router while the analysis popover is open.
+    router: Option<WeakEntity<KeyTargetRouter>>,
+    /// The analysis trigger's bounds, recorded at prepaint (click-outside on it is a press).
+    analysis_bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
 }
@@ -222,7 +241,9 @@ impl Toolbar {
             open_picker: None,
             suppress_analysis_press: false,
             analysis_focus: cx.focus_handle(),
-            analysis_popover_focus: cx.focus_handle(),
+            analysis_highlight: false,
+            router: None,
+            analysis_bounds: Rc::new(Cell::new(Bounds::default())),
             renders: 0,
             _state_subscription: subscription,
         }
@@ -243,15 +264,79 @@ impl Toolbar {
         self.open_picker
     }
 
-    /// Toggles the analysis popover, focusing it on open (UD19, UD4).
+    /// Toggles the analysis popover (UD19, UD4). The open popover becomes the key target;
+    /// GPUI focus does not move (UQ14).
     fn toggle_analysis(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_picker = if self.open_picker == Some(ToolbarPicker::Analysis) {
-            None
-        } else {
-            window.focus(&self.analysis_popover_focus, cx);
-            Some(ToolbarPicker::Analysis)
-        };
+        if self.open_picker == Some(ToolbarPicker::Analysis) {
+            self.dismiss_analysis(cx);
+            return;
+        }
+        self.open_picker = Some(ToolbarPicker::Analysis);
+        self.analysis_highlight = false;
+        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+            let toolbar = cx.weak_entity();
+            router.update(cx, |router, _| {
+                router.open(
+                    KeyTarget::Popover(ANALYSIS_POPOVER),
+                    toolbar.clone(),
+                    Rc::new(move |nav, window, cx| {
+                        let _ = toolbar.update(cx, |toolbar, cx| toolbar.nav(nav, window, cx));
+                    }),
+                )
+            });
+            self.router = Some(router.downgrade());
+        }
         cx.notify();
+    }
+
+    /// Closes any open toolbar or part-picker popovers and restores the key target.
+    pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
+        if self.open_picker.is_some() {
+            self.dismiss_analysis(cx);
+        }
+        self.picker
+            .update(cx, |picker, cx| picker.close_popover(cx));
+    }
+
+    /// Closes the analysis popover and returns the key target to where it was.
+    fn dismiss_analysis(&mut self, cx: &mut Context<Self>) {
+        self.open_picker = None;
+        self.analysis_highlight = false;
+        if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
+            router.update(cx, |router, _| {
+                router.close(KeyTarget::Popover(ANALYSIS_POPOVER))
+            });
+        }
+        cx.notify();
+    }
+
+    /// A navigation key while the analysis popover is the key target (UD3, UQ14).
+    fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_picker != Some(ToolbarPicker::Analysis) {
+            return;
+        }
+        // The one row is reachable only while enabled (UD19: unavailable in stage 2).
+        let enabled = self.shown.analysis_enabled;
+        match nav {
+            Nav::Cancel => self.dismiss_analysis(cx),
+            Nav::Up | Nav::Down | Nav::Next | Nav::Prev => {
+                if enabled != self.analysis_highlight {
+                    self.analysis_highlight = enabled;
+                    cx.notify();
+                }
+            }
+            Nav::Confirm => {
+                // Re-check `enabled` (UINV5) before dispatching.
+                let state = *self.state.read(cx);
+                if self.analysis_highlight
+                    && action_spec("simulate.transient").is_some_and(|spec| (spec.enabled)(&state))
+                {
+                    window.dispatch_action(Box::new(TransientAnalysis), cx);
+                    self.dismiss_analysis(cx);
+                }
+            }
+            Nav::Left | Nav::Right => {}
+        }
     }
 
     /// How many times this view has rendered (tests check the shown-value rule).
@@ -390,6 +475,7 @@ impl Render for Toolbar {
         };
 
         let analysis_open = self.open_picker == Some(ToolbarPicker::Analysis);
+        let analysis_bounds = self.analysis_bounds.clone();
 
         div()
             .id("toolbar")
@@ -460,8 +546,7 @@ impl Render for Toolbar {
                     .relative()
                     .flex_none()
                     .child(
-                        div()
-                            .id("toolbar-analysis")
+                        no_pointer_focus(div().id("toolbar-analysis"))
                             .debug_selector(|| "toolbar-analysis".to_owned())
                             .role(Role::Button)
                             .aria_label("Analysis: Transient")
@@ -477,6 +562,15 @@ impl Render for Toolbar {
                             .bg(theme::color(active.bg_inset))
                             .border_1()
                             .border_color(theme::color(active.rule))
+                            .relative()
+                            .child(
+                                canvas(
+                                    move |area, _, _| analysis_bounds.set(area),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
                             .track_focus(&self.analysis_focus)
                             .tab_stop(true)
                             .cursor_pointer()
@@ -529,11 +623,22 @@ impl Render for Toolbar {
                                 .aria_label("Analysis")
                                 .role(Role::Menu)
                                 .width(px(ANALYSIS_PICKER_WIDTH))
-                                .focus_handle(&self.analysis_popover_focus)
                                 .offset(gpui::point(px(0.0), px(4.0)))
                                 .on_close(cx.listener(
                                     |this, event: &PopoverCloseEvent, window, cx| {
-                                        if event.reason == PopoverCloseReason::ClickOutside {
+                                        if this.open_picker.is_none() {
+                                            return;
+                                        }
+                                        this.dismiss_analysis(cx);
+                                        if event.reason != PopoverCloseReason::ClickOutside {
+                                            return;
+                                        }
+                                        if this
+                                            .analysis_bounds
+                                            .get()
+                                            .contains(&window.mouse_position())
+                                        {
+                                            // A press on the trigger: it must not reopen.
                                             this.suppress_analysis_press = true;
                                             cx.spawn(async move |this, cx| {
                                                 cx.background_executor()
@@ -544,15 +649,17 @@ impl Render for Toolbar {
                                                 });
                                             })
                                             .detach();
+                                        } else {
+                                            // Consumed: the sheet must not take focus (UQ14).
+                                            cx.stop_propagation();
                                         }
-                                        this.open_picker = None;
-                                        window.focus(&this.analysis_focus, cx);
-                                        cx.notify();
                                     },
                                 ))
                                 .child(
                                     TextButton::new("toolbar-analysis-transient", "Transient")
                                         .full_width()
+                                        .tab_stop(false)
+                                        .active(self.analysis_highlight)
                                         .disabled(!analysis_enabled)
                                         .aria_label("Transient"),
                                 ),
@@ -636,9 +743,13 @@ mod tests {
         }
     }
 
+    /// Stands in for the `Shell` root: the key-target router (UQ14) and a focused sheet
+    /// stand-in, from which actions dispatch as they do from the real sheet.
     struct RootView {
+        router: Entity<KeyTargetRouter>,
         toolbar: Entity<Toolbar>,
         sibling: Entity<SiblingView>,
+        sheet_focus: FocusHandle,
         saves: Rc<Cell<u32>>,
     }
 
@@ -646,7 +757,7 @@ mod tests {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let active = theme::theme(cx);
             let saves = self.saves.clone();
-            div()
+            KeyTargetRouter::attach(&self.router, div().key_context("Shell"))
                 .size_full()
                 .flex()
                 .flex_col()
@@ -660,9 +771,16 @@ mod tests {
                         .cached(StyleRefinement::default().w_full().h(px(TOOLBAR_HEIGHT))),
                 )
                 .child(
-                    self.sibling
-                        .clone()
-                        .cached(StyleRefinement::default().flex_1().w_full()),
+                    div()
+                        .key_context("Sheet")
+                        .track_focus(&self.sheet_focus)
+                        .flex_1()
+                        .w_full()
+                        .child(
+                            self.sibling
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
                 )
         }
     }
@@ -682,16 +800,22 @@ mod tests {
         cx.update(ActiveTheme::install);
         let saves = Rc::new(Cell::new(0));
         let saves_in_view = saves.clone();
-        let (root, cx) = cx.add_window_view(|_, cx| {
+        cx.update(|cx| cx.bind_keys(keymap::default_bindings()));
+        let (root, cx) = cx.add_window_view(|window, cx| {
             let state = cx.new(|_| initial);
             let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
             let sibling = cx.new(|_| SiblingView { renders: 0 });
             RootView {
+                router: KeyTargetRouter::install(window, cx),
                 toolbar: toolbar.clone(),
                 sibling: sibling.clone(),
+                sheet_focus: cx.focus_handle(),
                 saves: saves_in_view,
             }
         });
+        let sheet = cx.update(|_, cx| root.read(cx).sheet_focus.clone());
+        cx.update(|window, cx| window.focus(&sheet, cx));
+        cx.run_until_parked();
         let (toolbar, sibling, state) = cx.update(|_, cx| {
             let view = root.read(cx);
             let toolbar = view.toolbar.clone();
@@ -1124,5 +1248,87 @@ mod tests {
             1
         );
         assert_eq!(cx.update(|_, cx| picker.read(cx).in_use_total()), 1);
+    }
+
+    #[gpui::test]
+    fn analysis_picker_never_moves_focus_or_renders_the_sheet(cx: &mut TestAppContext) {
+        // U1.5 done-when: opening, driving and closing the analysis picker by pointer (second
+        // press, click-outside) and by keys (Esc), with focus on another chrome control, leave
+        // that focus unchanged and the sheet stand-in's shell-caused renders at 0. GPUI's
+        // modality refresh (UG17) is triggered explicitly and counted apart (UQ15).
+        let (h, cx) = harness(cx, ready_state());
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        let other = cx.update(|_, cx| {
+            let picker = h.toolbar.read(cx).picker().clone();
+            picker
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(0))
+                .clone()
+        });
+        cx.update(|window, cx| window.focus(&other, cx));
+        cx.run_until_parked();
+        let sheet = |cx: &mut VisualTestContext| cx.update(|_, cx| h.sibling.read(cx).renders);
+        let open = |cx: &mut VisualTestContext| cx.update(|_, cx| h.toolbar.read(cx).open_picker());
+        let neutral = gpui::point(px(700.0), px(600.0));
+        let trigger = cx.debug_bounds("toolbar-analysis").unwrap().center();
+
+        let keyboard =
+            |cx: &mut VisualTestContext| cx.update(|window, _| window.last_input_was_keyboard());
+        // Already in mouse modality: this move is no switch and must paint nothing (UQ15).
+        assert!(!keyboard(cx));
+        let before_move = sheet(cx);
+        cx.simulate_mouse_move(neutral, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            sheet(cx) - before_move,
+            0,
+            "same-modality move paints nothing"
+        );
+        let mut modality_paints = 0;
+        let mut modality_switches = 0;
+
+        let before = sheet(cx);
+        cx.simulate_click(trigger, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open(cx), Some(ToolbarPicker::Analysis), "pointer open");
+        let row = cx
+            .debug_bounds("toolbar-analysis-transient")
+            .unwrap()
+            .center();
+        cx.simulate_mouse_move(row, None, Modifiers::none());
+        cx.simulate_click(trigger, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open(cx), None, "second press closes");
+        cx.simulate_click(trigger, Modifiers::none());
+        cx.simulate_click(neutral, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open(cx), None, "click-outside on the sheet closes");
+        cx.update(|window, _| assert!(other.is_focused(window), "focus unchanged"));
+        assert_eq!(
+            sheet(cx) - before,
+            0,
+            "shell-caused sheet renders (pointer)"
+        );
+
+        cx.simulate_click(trigger, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(sheet(cx) - before, 0, "pointer open: 0 shell renders");
+        assert!(!keyboard(cx));
+        let before_switch = sheet(cx);
+        cx.simulate_keystrokes("f19");
+        cx.run_until_parked();
+        assert!(keyboard(cx), "f19 switched to keyboard");
+        let switch_paints = sheet(cx) - before_switch;
+        assert!(switch_paints <= 1, "one switch: at most one modality paint");
+        modality_paints += switch_paints;
+        modality_switches += 1;
+        let before = sheet(cx);
+        cx.simulate_keystrokes("down enter escape");
+        cx.run_until_parked();
+        assert_eq!(open(cx), None, "Esc closes");
+        cx.update(|window, _| assert!(other.is_focused(window), "focus unchanged by keys"));
+        assert_eq!(sheet(cx) - before, 0, "shell-caused sheet renders (keys)");
+        assert!(modality_paints <= modality_switches);
     }
 }

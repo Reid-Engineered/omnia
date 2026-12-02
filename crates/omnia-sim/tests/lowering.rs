@@ -2404,3 +2404,59 @@ fn all_builtin_library_models_pass_deck_screening_and_lower() {
         );
     }
 }
+
+#[test]
+fn sd10_sq5_scope_input_load_can_be_opened() {
+    let mut doc = Doc::new();
+    let catalog = Catalog::builtin();
+    let scope = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:oscilloscope",
+        Pt::ZERO,
+        Orient::IDENTITY,
+        "XSC1",
+        None,
+    );
+    let pin = doc.pins(scope).unwrap()[0];
+    let ground = doc.pins(scope).unwrap()[1];
+    add_label(&mut doc, ground, "0");
+    let resistor = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("1k"),
+    );
+    let terminals = [
+        doc.pins(resistor).unwrap()[0],
+        doc.pins(resistor).unwrap()[1],
+    ];
+    wire_manhattan(&mut doc, pin, terminals[0]);
+    add_label(&mut doc, terminals[1], "0");
+
+    let lower = |doc: &Doc| {
+        let symbols = SymbolLibrary::builtin();
+        let circuit = Circuit::build(doc, &symbols);
+        let bindings = circuit.bindings(doc).unwrap();
+        let (ir, map) = CircuitIr::lower(doc, &bindings, &Analysis::Op, &[]).unwrap();
+        (ir, map)
+    };
+    let (ir, map) = lower(&doc);
+    assert_eq!(map.devices_of_part(scope).len(), 1);
+    assert!(ir.devices().iter().any(|device| {
+        matches!(device.kind, DeviceKind::Resistor { resistance, neg: NodeId::GROUND, .. }
+            if resistance.get() == 10_000_000.0)
+    }));
+
+    doc.apply(Command::SetParam {
+        part: scope,
+        name: "ideal_open".into(),
+        value: Some(ParamValue::Bool(true)),
+    })
+    .unwrap();
+    let (_, map) = lower(&doc);
+    assert!(map.devices_of_part(scope).is_empty());
+}

@@ -46,6 +46,18 @@ fn k1() -> impl Strategy<Value = i32> {
     -omnia_doc::SHEET_LIMIT_NM..=omnia_doc::SHEET_LIMIT_NM
 }
 
+fn sheet_point() -> impl Strategy<Value = Point> {
+    (k1(), k1()).prop_map(|(x, y)| Point(Pt { x, y }))
+}
+
+fn axis_name() -> impl Strategy<Value = AxisName> {
+    select(vec![AxisName::Horizontal, AxisName::Vertical])
+}
+
+fn theme_name() -> impl Strategy<Value = ThemeName> {
+    select(vec![ThemeName::Graphite, ThemeName::Gray])
+}
+
 fn bounds() -> impl Strategy<Value = Bounds> {
     (k1(), k1(), k1(), k1()).prop_map(|(x0, y0, x1, y1)| {
         let min = Pt {
@@ -127,14 +139,23 @@ fn edit_op_for(name: EditOpName) -> BoxedStrategy<EditOp> {
         EditOpName::AddLabel => (point(), text())
             .prop_map(|(at, text)| EditOp::AddLabel { at, text })
             .boxed(),
-        EditOpName::Move => (vec(item_ref(), 0..3), point())
-            .prop_map(|(items, delta)| EditOp::Move { items, delta })
+        EditOpName::Move => (vec(item_ref(), 0..3), point(), any::<bool>())
+            .prop_map(|(items, delta, invert_follow)| EditOp::Move {
+                items,
+                delta,
+                invert_follow,
+            })
             .boxed(),
-        EditOpName::Reorient => (vec(item_ref(), 0..3), point(), orient())
-            .prop_map(|(items, pivot, by)| EditOp::Reorient { items, pivot, by })
+        EditOpName::Reorient => (vec(item_ref(), 0..3), point(), orient(), any::<bool>())
+            .prop_map(|(items, pivot, by, invert_follow)| EditOp::Reorient {
+                items,
+                pivot,
+                by,
+                invert_follow,
+            })
             .boxed(),
-        EditOpName::Delete => vec(item_ref(), 0..3)
-            .prop_map(|items| EditOp::Delete { items })
+        EditOpName::Delete => (vec(item_ref(), 0..3), any::<bool>())
+            .prop_map(|(items, with_wires)| EditOp::Delete { items, with_wires })
             .boxed(),
         EditOpName::SetText => (item_ref(), text_field(), text())
             .prop_map(|(item, field, text)| EditOp::SetText { item, field, text })
@@ -267,6 +288,49 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
         OpName::RequestStatus => text()
             .prop_map(|idempotency_key| Operation::RequestStatus(KeyArgs { idempotency_key }))
             .boxed(),
+        OpName::Route => (doc_id(), point(), point(), option::of(axis_name()))
+            .prop_map(|(doc_id, from, to, first_leg)| {
+                Operation::Route(RouteArgs {
+                    doc_id,
+                    from,
+                    to,
+                    first_leg,
+                })
+            })
+            .boxed(),
+        OpName::Snap => (
+            doc_id(),
+            sheet_point(),
+            0i32..=i32::MAX,
+            option::of(1i32..=i32::MAX),
+        )
+            .prop_map(|(doc_id, at, radius, grid)| {
+                Operation::Snap(SnapArgs {
+                    doc_id,
+                    at,
+                    radius,
+                    grid,
+                })
+            })
+            .boxed(),
+        OpName::Hit => (doc_id(), sheet_point(), 0i32..=i32::MAX)
+            .prop_map(|(doc_id, at, tolerance)| {
+                Operation::Hit(HitArgs {
+                    doc_id,
+                    at,
+                    tolerance,
+                })
+            })
+            .boxed(),
+        OpName::RenderSvg => (doc_id(), option::of(bounds()), theme_name())
+            .prop_map(|(doc_id, area, theme)| {
+                Operation::RenderSvg(RenderSvgArgs {
+                    doc_id,
+                    area,
+                    theme,
+                })
+            })
+            .boxed(),
         OpName::JobStatus => job_args().prop_map(Operation::JobStatus).boxed(),
         OpName::JobCancel => job_args().prop_map(Operation::JobCancel).boxed(),
     }
@@ -299,7 +363,7 @@ fn request() -> impl Strategy<Value = Request> {
 /// unavailable operation. Whatever [`Request::new`] accepts must round-trip.
 fn loose_request() -> impl Strategy<Value = (Operation, Option<String>)> {
     let op = select(OpName::ALL.to_vec()).prop_flat_map(operation_for);
-    (op, option::of(text()), 0u8..8).prop_map(|(mut op, key, bend)| {
+    (op, option::of(text()), 0u8..12).prop_map(|(mut op, key, bend)| {
         match (&mut op, bend) {
             (Operation::Inspect(a), 0) => a.include.clear(),
             (Operation::Inspect(a), 1) => {
@@ -314,6 +378,21 @@ fn loose_request() -> impl Strategy<Value = (Operation, Option<String>)> {
             }
             (Operation::Validate(a) | Operation::Preview(a), 5) => a.operations.clear(),
             (Operation::Apply(a), 5) => a.operations.clear(),
+            (Operation::Snap(a), 6) => a.radius = -1,
+            (Operation::Snap(a), 7) => a.grid = Some(0),
+            (Operation::Snap(a), 8) => {
+                a.at = Point(Pt {
+                    x: omnia_doc::SHEET_LIMIT_NM + 1,
+                    y: 0,
+                });
+            }
+            (Operation::Hit(a), 9) => a.tolerance = -1,
+            (Operation::Hit(a), 10) => {
+                a.at = Point(Pt {
+                    x: 0,
+                    y: -omnia_doc::SHEET_LIMIT_NM - 1,
+                });
+            }
             _ => {}
         }
         (op, key)
@@ -325,6 +404,7 @@ fn blocker() -> impl Strategy<Value = BlockerDto> {
         (part_ref(), any::<u32>()).prop_map(|(part, pin)| BlockerDto::Pin { part, pin }),
         wire_ref().prop_map(|wire| BlockerDto::WireEnd { wire }),
         wire_ref().prop_map(|wire| BlockerDto::WireBody { wire }),
+        label_ref().prop_map(|label| BlockerDto::Label { label }),
         wire_ref().prop_map(|wire| BlockerDto::Overlap { wire }),
         Just(BlockerDto::Sheet),
     ]
@@ -658,6 +738,30 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
             })
             .boxed(),
         OpName::RequestStatus => status.prop_map(Output::RequestStatus).boxed(),
+        OpName::Route => prop_oneof![
+            vec(wire_body(), 0..4).prop_map(|wires| Output::Route(RouteResult::Routed { wires })),
+            blocker().prop_map(|blocker| Output::Route(RouteResult::Blocked { blocker })),
+        ]
+        .boxed(),
+        OpName::Snap => prop_oneof![
+            (part_ref(), any::<u32>(), point())
+                .prop_map(|(part, pin, at)| Output::Snap(SnapResult::Pin { part, pin, at })),
+            (wire_ref(), point())
+                .prop_map(|(wire, at)| Output::Snap(SnapResult::WireEnd { wire, at })),
+            point().prop_map(|at| Output::Snap(SnapResult::Junction { at })),
+            (wire_ref(), point())
+                .prop_map(|(wire, at)| Output::Snap(SnapResult::WireBody { wire, at })),
+            point().prop_map(|at| Output::Snap(SnapResult::Grid { at })),
+        ]
+        .boxed(),
+        OpName::Hit => {
+            option::of((item_ref(), point()).prop_map(|(item, at)| HitTarget { item, at }))
+                .prop_map(|hit| Output::Hit(HitResult { hit }))
+                .boxed()
+        }
+        OpName::RenderSvg => text()
+            .prop_map(|svg| Output::RenderSvg(RenderSvgResult { svg }))
+            .boxed(),
         OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
     }
 }
@@ -1249,10 +1353,9 @@ fn section_9_1_objects_reject_unknown_fields() {
     );
     assert_eq!(
         violation_at(&format!(
-            r#"{{"op":"preview","params":{{{doc},"expected_revision":0,"operations":[{{"op":"delete","items":[]}},{{"op":"delete","items":[],"with_wires":true}}]}}}}"#
+            r#"{{"op":"preview","params":{{{doc},"expected_revision":0,"operations":[{{"op":"delete","items":[]}},{{"op":"delete","items":[],"extra":true}}]}}}}"#
         )),
-        "/params/operations/1/with_wires",
-        "with_wires arrives with A2.3"
+        "/params/operations/1/extra"
     );
     assert_eq!(
         violation_at(&format!(
@@ -1265,7 +1368,7 @@ fn section_9_1_objects_reject_unknown_fields() {
     refuse(
         "preview.params",
         &json!({ "doc_id": "d1", "expected_revision": 0,
-            "operations": [{ "op": "delete", "items": [], "with_wires": true }] }),
+            "operations": [{ "op": "delete", "items": [], "extra": true }] }),
     );
 }
 
@@ -1559,6 +1662,7 @@ fn ak2_to_ak4_limits_are_refused_not_truncated() {
 #[test]
 fn section_9_3_example_shapes() {
     let change = omnia_doc::Change {
+        lineage: omnia_doc::Doc::new().lineage(),
         revision: 13,
         dirty: Some(
             Rect::new(
@@ -2100,4 +2204,142 @@ fn misplaced_keys_are_refused_as_such() {
         .parse()
         .unwrap();
     assert_eq!(ok.idempotency_key(), None);
+}
+
+#[test]
+fn a2_2_invert_follow_is_optional_and_defaults_to_false() {
+    for (op_name, omitted, explicit_false, explicit_true, bad_type) in [
+        (
+            "move",
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0]}]}}"#,
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":false}]}}"#,
+            r#"{"op":"move","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":true}]}}"#,
+            r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"move","items":["part:0"],"delta":[2540000,0],"invert_follow":1}]}}"#,
+        ),
+        (
+            "reorient",
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90"}]}}"#,
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":false}]}}"#,
+            r#"{"op":"reorient","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":true}]}}"#,
+            r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"reorient","items":["part:0"],"pivot":[0,0],"by":"rot_90","invert_follow":"true"}]}}"#,
+        ),
+    ] {
+        // Test through `apply` (which wraps EditOp).
+        let _ = op_name;
+        let apply_omitted = omitted.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+        let apply_false =
+            explicit_false.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+        let apply_true =
+            explicit_true.replacen(&format!(r#""op":"{op_name}""#), r#""op":"apply""#, 1);
+
+        let r_omitted: Request = apply_omitted.parse().unwrap();
+        let r_false: Request = apply_false.parse().unwrap();
+        let r_true: Request = apply_true.parse().unwrap();
+        assert_eq!(r_omitted, r_false);
+        assert_ne!(r_omitted, r_true);
+        assert!(!r_omitted.to_json().contains("invert_follow"));
+        assert!(!r_false.to_json().contains("invert_follow"));
+        assert!(r_true.to_json().contains(r#""invert_follow":true"#));
+        assert_eq!(
+            r_true.to_json().parse::<Request>().unwrap(),
+            r_true,
+            "explicit invert_follow:true round-trips"
+        );
+        // Arguments form parity.
+        let args_true = r_true.to_arguments();
+        assert_eq!(
+            Request::from_arguments(OpName::Apply, args_true.as_bytes()).unwrap(),
+            r_true
+        );
+        // Schema and decoder both refuse non-boolean `invert_follow`.
+        assert_eq!(violation_at(bad_type), "/params/operations/0/invert_follow");
+        assert!(!conforms(
+            "request",
+            &serde_json::from_str::<Value>(bad_type).unwrap()
+        ));
+    }
+
+    // `follow_no_route` with `BlockerDto::Label` validates against `apply.response` and round-trips.
+    let err = AgentError::new(ErrorKind::FollowNoRoute {
+        from: Point(Pt { x: 0, y: 0 }),
+        to: Point(Pt { x: 2540000, y: 0 }),
+        blocker: BlockerDto::Label { label: LabelRef(4) },
+    });
+    let resp = Response::new(Some(DocId(1)), Some(3), Err(err)).unwrap();
+    let json = resp.to_json();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    check("apply.response", &value);
+    check("response", &value);
+    assert_eq!(
+        Response::from_slice(OpName::Apply, json.as_bytes()).unwrap(),
+        resp
+    );
+}
+
+#[test]
+fn a2_3_with_wires_is_optional_and_defaults_to_false() {
+    for op in [OpName::Validate, OpName::Preview, OpName::Apply] {
+        let op_str = op.as_str();
+        let omitted = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"]}}]}}}}"#
+        );
+        let explicit_false = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"],"with_wires":false}}]}}}}"#
+        );
+        let explicit_true = format!(
+            r#"{{"op":"{op_str}","params":{{"doc_id":"d1","expected_revision":0,"operations":[{{"op":"delete","items":["part:0"],"with_wires":true}}]}}}}"#
+        );
+
+        let r_omitted: Request = omitted.parse().unwrap();
+        let r_false: Request = explicit_false.parse().unwrap();
+        let r_true: Request = explicit_true.parse().unwrap();
+        assert_eq!(r_omitted, r_false);
+        assert_ne!(r_omitted, r_true);
+        assert!(!r_omitted.to_json().contains("with_wires"));
+        assert!(!r_false.to_json().contains("with_wires"));
+        assert!(r_true.to_json().contains(r#""with_wires":true"#));
+        assert_eq!(
+            r_true.to_json().parse::<Request>().unwrap(),
+            r_true,
+            "explicit with_wires:true round-trips"
+        );
+
+        // Arguments form parity for omitted, explicit false, and explicit true.
+        let args_omitted = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"]}]}"#;
+        let args_false = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"],"with_wires":false}]}"#;
+        let args_true = r#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":["part:0"],"with_wires":true}]}"#;
+        assert_eq!(
+            Request::from_arguments(op, args_omitted.as_bytes()).unwrap(),
+            r_omitted
+        );
+        assert_eq!(
+            Request::from_arguments(op, args_false.as_bytes()).unwrap(),
+            r_false
+        );
+        assert_eq!(
+            Request::from_arguments(op, args_true.as_bytes()).unwrap(),
+            r_true
+        );
+    }
+
+    // Schema and decoder both refuse non-boolean `with_wires` in Envelope and Arguments forms.
+    for bad in [
+        r#"{"op":"apply","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":1}]}}"#,
+        r#"{"op":"preview","params":{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":"true"}]}}"#,
+    ] {
+        assert_eq!(violation_at(bad), "/params/operations/0/with_wires");
+        assert!(!conforms(
+            "request",
+            &serde_json::from_str::<Value>(bad).unwrap()
+        ));
+    }
+    let bad_args = br#"{"doc_id":"d1","expected_revision":0,"operations":[{"op":"delete","items":[],"with_wires":"true"}]}"#;
+    let err = Request::from_arguments(OpName::Apply, bad_args).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::SchemaViolation);
+    assert_eq!(
+        err.kind,
+        ErrorKind::SchemaViolation {
+            path: "/operations/0/with_wires".into()
+        }
+    );
 }

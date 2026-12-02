@@ -19,14 +19,15 @@ pub use codec::{
 };
 pub use json::{schema_files, schema_text, to_canonical_json};
 pub use request::{
-    ApplyArgs, ApprovalEcho, CloseArgs, EditArgs, EditOp, Include, InspectArgs, JobArgs, KeyArgs,
-    NetsArgs, NoArgs, OpenArgs, Operation, QueryArgs, QueryMode, Request, RevArgs, SaveArgs,
-    parse_strict,
+    ApplyArgs, ApprovalEcho, AxisName, CloseArgs, EditArgs, EditOp, HitArgs, Include, InspectArgs,
+    JobArgs, KeyArgs, NetsArgs, NoArgs, OpenArgs, Operation, QueryArgs, QueryMode, RenderSvgArgs,
+    Request, RevArgs, RouteArgs, SaveArgs, SnapArgs, THEME_NAMES, ThemeName, parse_strict,
 };
 pub use response::{
-    ChangeDto, ChangeResult, CloseResult, Diff, DocInfo, EditResult, InspectResult,
-    InvalidResponse, Item, ItemsPage, JobPhase, JobState, LabelBody, LabelItem, LabelModified,
-    Modified, Net, NetKey, NetsResult, Output, PartBody, PartItem, PartModified, PinRef,
-    PreviewResult, Progress, RequestStatus, Response, SaveResult, StoredResponse, Summary,
-    ValidateResult, Warning, WireBody, WireItem, WireModified,
+    ChangeDto, ChangeResult, CloseResult, Diff, DocInfo, EditResult, HitResult, HitTarget,
+    InspectResult, InvalidResponse, Item, ItemsPage, JobPhase, JobState, LabelBody, LabelItem,
+    LabelModified, Modified, Net, NetKey, NetsResult, Output, PartBody, PartItem, PartModified,
+    PinRef, PreviewResult, Progress, RenderSvgResult, RequestStatus, Response, RouteResult,
+    SaveResult, SnapResult, StoredResponse, Summary, ValidateResult, Warning, WireBody, WireItem,
+    WireModified,
 };

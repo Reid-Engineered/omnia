@@ -1,0 +1,5881 @@
+//! The workspace screen (UD4, UD12, UK2 to UK6, UK11): title and menu bar, toolbar, the sheet
+//! with the instruments strip, the Toolbox and bottom docks, the tab row and the status bar.
+//!
+//! Every region is its own entity embedded with `.cached(..)` (UD4, D7): a hover, a menu, a
+//! `CommandState` flip or a status update notifies only its own view, and when `Workspace`
+//! itself re-renders for a layout change, each unchanged child replays its previous frame (G6).
+//! `Workspace` is notified only by a dock toggle or a splitter drag (and, from U2.2, a tab
+//! switch). A dock change resizes the sheet, which repaints it at most once per frame (UB3).
+
+use crate::{
+    actions::{
+        self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
+        NextTab, Open, OpenRecent, Paste, PreviousTab, Redo, Save, SaveAs, ScreenKind, SelectAll,
+        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit, ZoomIn,
+        ZoomOut,
+    },
+    chrome::{
+        MenuBar, TitleBar, Toolbar,
+        tab_strip::{TAB_ROW_HEIGHT, TabInfo, TabStrip, TabStripEvent},
+        title_bar::TITLE_BAR_HEIGHT,
+        toolbar::TOOLBAR_HEIGHT,
+    },
+    dialogs::{UnsavedChoice, UnsavedItem},
+    document::{DocState, Document, DocumentEvent, LoadedDoc, RecoveredDoc},
+    files::{self, ErrorAction, FileError, FileErrorReport},
+    instruments::{InstrumentStrip, strip::STRIP_WIDTH},
+    key_target::KeyTargetRouter,
+    panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    persist::{RecentEntry, RecentFiles, WindowState},
+    readout::{READOUTS_WIDTH, Readouts},
+    recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
+    status_bar::{STATUS_BAR_HEIGHT, StatusBar},
+    theme,
+    toast::{ToastKind, ToastLayer},
+    widgets::splitter::{Splitter, SplitterDragEvent},
+};
+use gpui::{
+    App, Bounds, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
+    prelude::*, px,
+};
+use omnia_canvas::{Camera, PreparedTextCache, SheetCanvas, tool::Tool};
+use omnia_doc::{Doc, Pt};
+use omnia_symbols::SymbolLibrary;
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    fs::File,
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::{Instant, SystemTime},
+};
+
+/// The sheet's offset below the toolbar (UK4).
+pub const SHEET_TOP_GAP: f32 = 6.0;
+/// The sheet's left edge and the strip's right edge inset from the window (UK4).
+pub const EDGE_INSET: f32 = 8.0;
+/// Space between the sheet and the strip (UK4).
+pub const STRIP_GAP: f32 = 6.0;
+/// The sheet's corner radius (UK4).
+pub const SHEET_RADIUS: f32 = 10.0;
+/// The tab row's offset below the sheet (UK5).
+pub const TAB_ROW_GAP: f32 = 8.0;
+/// Space between the tab row and the status bar (mockup: tabs at 818 + 32, status bar at 860).
+pub const STATUS_GAP: f32 = 10.0;
+/// The first document's name (UK14).
+pub const FIRST_UNTITLED: &str = "Untitled 1";
+
+/// The region the docks and the sheet share for a window of `viewport` logical pixels: right
+/// of the window's left inset, left of the strip, between the toolbar and the tab row.
+pub fn dock_area(viewport: (f32, f32)) -> (f32, f32) {
+    let width = viewport.0 - EDGE_INSET - STRIP_GAP - STRIP_WIDTH - EDGE_INSET;
+    let height = viewport.1
+        - TITLE_BAR_HEIGHT
+        - TOOLBAR_HEIGHT
+        - SHEET_TOP_GAP
+        - TAB_ROW_GAP
+        - TAB_ROW_HEIGHT
+        - STATUS_GAP
+        - STATUS_BAR_HEIGHT;
+    (width.max(0.0), height.max(0.0))
+}
+
+/// Instruments with a sheet symbol, placed by the strip, Window > Instruments and
+/// [`ToggleInstrument`] (S3.2). The others have no symbol yet; floating frames arrive with U4.1.
+pub const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
+    (
+        InstrumentKind::Oscilloscope,
+        "Instrument-Omnia-XSC",
+        "window.instrument.oscilloscope",
+    ),
+    (
+        InstrumentKind::Multimeter,
+        "Instrument-Omnia-XMM",
+        "window.instrument.multimeter",
+    ),
+    (
+        InstrumentKind::BodePlotter,
+        "Instrument-Omnia-XBP",
+        "window.instrument.bode_plotter",
+    ),
+];
+
+/// Optional disk path for persisting [`RecentFiles`] outside isolated tests (`UD7`, `UD10`).
+#[derive(Clone, Debug)]
+pub struct RecentFilesPath(pub PathBuf);
+
+impl Global for RecentFilesPath {}
+
+/// Optional disk path for `prefs.ron` outside isolated tests (`UD10`, `UD14`).
+#[derive(Clone, Debug)]
+pub struct PrefsPath(pub PathBuf);
+
+impl Global for PrefsPath {}
+
+/// Optional disk path for `window.ron` outside isolated tests (`UD10`).
+#[derive(Clone, Debug)]
+pub struct WindowStatePath(pub PathBuf);
+
+impl Global for WindowStatePath {}
+
+/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`, `U2.7`: error dialog, dirty-tab
+/// close, dirty-window quit, and launch-time recovery offer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceEvent {
+    FileError(FileErrorReport),
+    FileErrorDismissed(u64),
+    CloseDirty(Entity<Document>),
+    CloseDirtyCleared,
+    QuitDirty(Vec<UnsavedItem>),
+    RecoveryOffer(Vec<RecoveryEntry>),
+    RecoveryOfferCleared,
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
+
+struct PendingError {
+    id: u64,
+    report: FileErrorReport,
+    retry_doc: Option<Entity<Document>>,
+}
+
+enum PendingCloseFlow {
+    CloseTabAfterSave(Entity<Document>),
+    QuitAfterSaveAll {
+        current_doc: Option<Entity<Document>>,
+        queue: VecDeque<Entity<Document>>,
+    },
+}
+
+impl PendingCloseFlow {
+    fn targets(&self, doc_handle: &Entity<Document>) -> bool {
+        match self {
+            Self::CloseTabAfterSave(target) => target == doc_handle,
+            Self::QuitAfterSaveAll { current_doc, .. } => current_doc.as_ref() == Some(doc_handle),
+        }
+    }
+}
+
+struct SaveOutcome {
+    target: PathBuf,
+    update_path: bool,
+    cursor: u64,
+    result: Result<(), FileError>,
+}
+
+pub struct Workspace {
+    frames_remaining: Option<NonZeroU64>,
+    sheet: Option<Sheet>,
+    renders: u64,
+}
+
+/// The workspace's views, each a separately cached entity (UD4, D7).
+struct Sheet {
+    documents: Vec<Entity<Document>>,
+    active: Option<usize>,
+    next_untitled: u32,
+    pending_paths: Vec<PathBuf>,
+    next_error_id: u64,
+    pending_errors: VecDeque<PendingError>,
+    pending_close_dirty: Option<Entity<Document>>,
+    pending_close_flow: Option<PendingCloseFlow>,
+    pending_quit: bool,
+    pending_recovery: Vec<RecoveryEntry>,
+    recovery: AutosaveState,
+    library: Arc<SymbolLibrary>,
+    state: Entity<CommandState>,
+    title_bar: Entity<TitleBar>,
+    menu_bar: Entity<MenuBar>,
+    toolbar: Entity<Toolbar>,
+    canvas: Option<Entity<SheetCanvas>>,
+    strip: Entity<InstrumentStrip>,
+    tab_strip: Entity<TabStrip>,
+    panels: [Entity<StubPanel>; 3],
+    status_bar: Entity<StatusBar>,
+    readouts: Entity<Readouts>,
+    toast_layer: Entity<ToastLayer>,
+    docks: DockLayout,
+    /// The dock area at the last render, for splitter drags between renders.
+    area: (f32, f32),
+    /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
+    active_counts: (usize, usize),
+    focus_handle: FocusHandle,
+    doc_subscriptions: Vec<Subscription>,
+    tab_strip_subscription: Option<Subscription>,
+    input_subscription: Option<Subscription>,
+    window_subscriptions_bound: bool,
+}
+
+impl Workspace {
+    /// The text-only workspace (the T0.2 font check renders this one).
+    pub fn new(frames_remaining: Option<NonZeroU64>) -> Self {
+        Self {
+            frames_remaining,
+            sheet: None,
+            renders: 0,
+        }
+    }
+
+    /// Adds the full workspace around one untitled document: the sheet starting at 100%
+    /// centred on the sheet origin, with pan and zoom (T1.5), the chrome, the strip, the docks
+    /// (closed) and the status bar.
+    pub fn with_sheet(self, cx: &mut Context<Self>) -> Self {
+        self.build_sheet(None, Vec::new(), cx)
+    }
+
+    /// Adds the full workspace with no initial untitled tab, opening `paths` once the window
+    /// mounts (`UD7`, `UD15`).
+    pub fn with_paths(self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+        self.build_sheet(None, paths, cx)
+    }
+
+    /// Adds the full workspace with no documents open (for tests and path-based launch).
+    pub fn with_empty_sheet(self, cx: &mut Context<Self>) -> Self {
+        let theme = theme::theme(cx);
+        let fallback_canvas =
+            cx.new(|cx| SheetCanvas::new(Camera::new(Pt::ZERO, 1.0, Bounds::default()), theme, cx));
+        self.build_sheet_with(Vec::new(), None, 1, Vec::new(), fallback_canvas, cx)
+    }
+
+    fn build_sheet(
+        self,
+        _unused: Option<()>,
+        pending_paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let theme = theme::theme(cx);
+        if pending_paths.is_empty() {
+            let doc = cx.new(|cx| Document::untitled(1, theme, cx));
+            let canvas = doc.read(cx).canvas().clone();
+            self.build_sheet_with(vec![doc], Some(0), 2, Vec::new(), canvas, cx)
+        } else {
+            let fallback_canvas = cx.new(|cx| {
+                SheetCanvas::new(Camera::new(Pt::ZERO, 1.0, Bounds::default()), theme, cx)
+            });
+            self.build_sheet_with(Vec::new(), None, 1, pending_paths, fallback_canvas, cx)
+        }
+    }
+
+    fn build_sheet_with(
+        mut self,
+        documents: Vec<Entity<Document>>,
+        active: Option<usize>,
+        next_untitled: u32,
+        pending_paths: Vec<PathBuf>,
+        readout_canvas: Entity<SheetCanvas>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let theme = theme::theme(cx);
+        let library = SymbolLibrary::builtin();
+        let tabs: Vec<TabInfo> = documents.iter().map(|d| d.read(cx).tab_info(cx)).collect();
+        let active_doc = active.and_then(|i| documents.get(i));
+        let (has_document, untitled, counts, canvas) = match active_doc {
+            Some(doc) => {
+                let d = doc.read(cx);
+                (
+                    true,
+                    d.is_untitled(),
+                    d.counts(cx),
+                    Some(d.canvas().clone()),
+                )
+            }
+            None => (false, false, (0, 0), None),
+        };
+        let state = cx.new(|_| CommandState {
+            screen: ScreenKind::Workspace,
+            has_document,
+            tab_count: documents.len(),
+            untitled,
+            canvas_edits: CanvasEdits::workspace(),
+            ..CommandState::default()
+        });
+        let menu_bar = cx.new(|cx| MenuBar::new(state.clone(), library.clone(), cx));
+        let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
+        let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
+        let strip = cx.new(|_| InstrumentStrip::new());
+        let tab_strip = cx.new(|_| TabStrip::new(tabs));
+        let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
+        let status_bar = cx.new(|_| StatusBar::new(theme));
+        let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
+        let toast_layer = cx.new(|_| ToastLayer::new());
+        let doc_subscriptions = documents
+            .iter()
+            .map(|doc| {
+                cx.subscribe(doc, |this, emitter, event: &DocumentEvent, cx| {
+                    this.on_document_event(&emitter, event, None, cx);
+                })
+            })
+            .collect();
+        self.sheet = Some(Sheet {
+            documents,
+            active,
+            next_untitled,
+            pending_paths,
+            next_error_id: 1,
+            pending_errors: VecDeque::new(),
+            pending_close_dirty: None,
+            pending_close_flow: None,
+            pending_quit: false,
+            pending_recovery: Vec::new(),
+            recovery: AutosaveState::new(),
+            library,
+            state,
+            title_bar,
+            menu_bar,
+            toolbar,
+            canvas,
+            strip,
+            tab_strip,
+            panels,
+            status_bar,
+            readouts,
+            toast_layer,
+            docks: DockLayout::default(),
+            area: (0.0, 0.0),
+            active_counts: counts,
+            focus_handle: cx.focus_handle(),
+            doc_subscriptions,
+            tab_strip_subscription: None,
+            input_subscription: None,
+            window_subscriptions_bound: false,
+        });
+        self
+    }
+
+    /// Shows the document name in the drawn and the window title (UD1), scans for leftover recovery
+    /// files (`UD9`), and opens any pending CLI paths; `Shell` calls this once the window exists.
+    pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let entries = cx
+            .try_global::<RecoveryDir>()
+            .map(|dir| recovery::scan_recovery_dir(&dir.0))
+            .unwrap_or_default();
+        if !entries.is_empty() {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.pending_recovery = entries.clone();
+            }
+            cx.emit(WorkspaceEvent::RecoveryOffer(entries));
+        }
+        let pending = self
+            .sheet
+            .as_mut()
+            .map(|sheet| std::mem::take(&mut sheet.pending_paths))
+            .unwrap_or_default();
+        if pending.is_empty() {
+            self.sync_active_ui(Some(window), cx);
+        } else {
+            self.open_paths(pending, window, cx);
+        }
+    }
+
+    fn bind_window_subscriptions(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.window_subscriptions_bound {
+            return;
+        }
+        let docs = sheet.documents.clone();
+        sheet.doc_subscriptions = docs
+            .iter()
+            .map(|doc| {
+                cx.subscribe_in(
+                    doc,
+                    window,
+                    |this, emitter, event: &DocumentEvent, window, cx| {
+                        this.on_document_event(emitter, event, Some(window), cx);
+                    },
+                )
+            })
+            .collect();
+        sheet.tab_strip_subscription = Some(cx.subscribe_in(
+            &sheet.tab_strip,
+            window,
+            |this, _, event: &TabStripEvent, window, cx| match *event {
+                TabStripEvent::Activate(index) => this.activate(index, window, cx),
+                TabStripEvent::Close(index) => this.close_tab(index, window, cx),
+            },
+        ));
+        let window_handle = window.window_handle();
+        let clock = sheet.recovery.input_clock();
+        sheet.input_subscription = Some(cx.intercept_keystrokes(move |_, event_window, cx| {
+            if event_window.window_handle() == window_handle {
+                clock.set(Some(cx.background_executor().now()));
+            }
+        }));
+        sheet.window_subscriptions_bound = true;
+    }
+
+    /// Opens a new untitled document in a new tab and activates it (UD7, UK14).
+    pub fn new_document(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Document>> {
+        let Some(sheet) = &mut self.sheet else {
+            return None;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.new").is_some_and(|spec| (spec.enabled)(&state)) {
+            return None;
+        }
+        let n = sheet.next_untitled;
+        sheet.next_untitled = n.saturating_add(1);
+        let theme = theme::theme(cx);
+        let doc = cx.new(|cx| Document::untitled(n, theme, cx));
+        self.add_document(doc.clone(), window, cx);
+        Some(doc)
+    }
+
+    /// Wraps `doc` in a new tab and activates it.
+    pub fn open_doc(
+        &mut self,
+        doc: Entity<Doc>,
+        path: Option<PathBuf>,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Document>> {
+        self.sheet.as_ref()?;
+        let theme = theme::theme(cx);
+        let document = cx.new(|cx| Document::from_doc(doc, path, name, theme, cx));
+        self.add_document(document.clone(), window, cx);
+        Some(document)
+    }
+
+    fn add_document(
+        &mut self,
+        document: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let sub = cx.subscribe_in(
+            &document,
+            window,
+            |this, emitter, event: &DocumentEvent, window, cx| {
+                this.on_document_event(emitter, event, Some(window), cx);
+            },
+        );
+        sheet.documents.push(document);
+        sheet.doc_subscriptions.push(sub);
+        let index = sheet.documents.len() - 1;
+        self.activate(index, window, cx);
+    }
+
+    /// Activates tab `index`, preserving each document's canvas, camera, selection, tool state
+    /// and undo history (UD4, UINV8).
+    pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if index >= sheet.documents.len() || sheet.active == Some(index) {
+            return;
+        }
+        self.apply_active_index(Some(index), window, cx);
+    }
+
+    fn apply_active_index(
+        &mut self,
+        next_active: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let old_canvas = sheet.canvas.clone();
+        let workspace_focus = sheet.focus_handle.clone();
+        sheet.active = next_active;
+
+        let new_canvas = next_active.and_then(|index| {
+            let doc = sheet.documents.get(index)?.read(cx);
+            (doc.state() != DocState::Loading).then(|| doc.canvas().clone())
+        });
+        sheet.canvas = new_canvas.clone();
+        let should_focus = old_canvas
+            .as_ref()
+            .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
+            || workspace_focus.is_focused(window)
+            || window.focused(cx).is_none();
+
+        // U1.8: the status views follow the incoming canvas instead of being rebuilt
+        // (StatusBar resets message/hint; Readouts replaces its status subscription).
+        sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
+        if let Some(new_canvas) = &new_canvas {
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.follow(new_canvas, cx));
+            if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+                let weak = new_canvas.downgrade();
+                router.update(cx, |router, _| {
+                    router.set_sheet_cancel(move |window, cx| {
+                        let _ = weak.update(cx, |canvas, cx| canvas.cancel(window, cx));
+                    });
+                });
+            }
+            if should_focus {
+                let focus = new_canvas.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+        } else {
+            if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+                router.update(cx, |router, _| {
+                    router.set_sheet_cancel(|_, _| {});
+                });
+            }
+            if should_focus {
+                window.focus(&workspace_focus, cx);
+            }
+        }
+
+        self.sync_active_ui(Some(window), cx);
+        cx.notify();
+    }
+
+    /// Prompts for one or more `.omnia` files and opens them in background tasks (`UD7`, `UG4`).
+    pub fn open_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.open").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Open Schematic".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(Some(paths)) => ws.open_paths(paths, window, cx),
+                Ok(None) => {}
+                Err(err) => {
+                    ws.surface_file_error(
+                        FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
+                        None,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens `paths` through the loading-tab background pipeline (`UD7`, `D8`, `PD8`).
+    ///
+    /// Already-open paths activate their existing tab (`UTC-open-twice`). Non-`.omnia` files are
+    /// rejected without opening tabs (`UTC-open-drop`, `UG4`).
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(paths, false, window, cx);
+    }
+
+    /// Opens a recent-file `path`; if missing on disk, the surfaced error offers
+    /// [`ErrorAction::RemoveFromRecent`] (`UTC-open-bad`, `UD7`).
+    pub fn open_recent_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(vec![path], true, window, cx);
+    }
+
+    /// Opens entry `index` from [`RecentFiles`] (`OpenRecent`).
+    pub fn open_recent_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::open_recent_enabled(&state) {
+            return;
+        }
+        let path = cx
+            .try_global::<RecentFiles>()
+            .and_then(|recent| recent.entries().get(index))
+            .map(|entry| entry.path.clone());
+        if let Some(path) = path {
+            self.open_recent_path(path, window, cx);
+        }
+    }
+
+    fn handle_drop(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        self.open_paths_inner(paths.to_vec(), false, window, cx);
+    }
+
+    fn open_paths_inner(
+        &mut self,
+        paths: Vec<PathBuf>,
+        from_recent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        if self.sheet.is_none() {
+            return;
+        }
+        let theme = theme::theme(cx);
+        let mut rejected = Vec::new();
+        for raw_path in paths {
+            if !files::has_omnia_extension(&raw_path) {
+                rejected.push(raw_path);
+                continue;
+            }
+            let path = files::absolutize_path(raw_path);
+            let existing = self.sheet.as_ref().and_then(|sheet| {
+                sheet.documents.iter().position(|doc| {
+                    doc.read(cx)
+                        .path()
+                        .is_some_and(|open| files::paths_match(open, &path))
+                })
+            });
+            if let Some(idx) = existing {
+                self.activate(idx, window, cx);
+                continue;
+            }
+
+            let library = self.sheet.as_ref().expect("checked above").library.clone();
+            let placeholder = cx.new(|cx| Document::loading(path.clone(), theme, cx));
+            self.add_document(placeholder.clone(), window, cx);
+
+            let load_path = path.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        files::load_doc(&load_path, &library).map(|doc| {
+                            let prepared = PreparedTextCache::prepare(&doc);
+                            (Box::new(doc), Box::new(prepared))
+                        })
+                    })
+                    .await;
+                let _ = this.update_in(cx, |ws, window, cx| {
+                    ws.finish_open_result(&placeholder, path, from_recent, result, window, cx);
+                });
+            })
+            .detach();
+        }
+        if !rejected.is_empty() {
+            self.surface_file_error(FileErrorReport::for_rejected_drop(rejected), None, cx);
+        }
+    }
+
+    fn finish_open_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        path: PathBuf,
+        from_recent: bool,
+        result: Result<(Box<Doc>, Box<PreparedTextCache>), FileError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        else {
+            // Loading tab was closed before the background task finished.
+            return;
+        };
+
+        match result {
+            Ok((loaded_doc, prepared_text)) => {
+                let camera = cx
+                    .try_global::<RecentFiles>()
+                    .and_then(|recent| find_recent_entry(recent, &path))
+                    .and_then(|entry| entry.camera(Bounds::default()).ok())
+                    .unwrap_or_else(|| Camera::new(Pt::ZERO, 1.0, Bounds::default()));
+                let theme = theme::theme(cx);
+                let doc_entity = cx.new(|_| *loaded_doc);
+                doc_handle.update(cx, |doc, cx| {
+                    doc.finish_loading_prepared(
+                        LoadedDoc {
+                            doc: doc_entity,
+                            path,
+                            camera,
+                            theme,
+                            prepared_text: Some(*prepared_text),
+                        },
+                        cx,
+                    );
+                });
+                let is_active = self
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.active == Some(idx));
+                if is_active {
+                    self.apply_active_index(Some(idx), window, cx);
+                } else {
+                    self.sync_active_ui(Some(window), cx);
+                }
+                self.record_recent_for_doc(doc_handle, cx);
+            }
+            Err(err) => {
+                let offer_remove_recent = from_recent
+                    || cx
+                        .try_global::<RecentFiles>()
+                        .is_some_and(|recent| find_recent_entry(recent, &path).is_some());
+                doc_handle.update(cx, |doc, cx| doc.fail_loading(err.clone(), cx));
+                self.remove_document_at(idx, window, cx);
+                self.surface_file_error(
+                    FileErrorReport::for_open(&path, err, offer_remove_recent),
+                    None,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Saves the active document (`Ctrl+S`), routing untitled documents to Save As (`UD7`).
+    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.save").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        if let Some(path) = doc_handle.read(cx).path().map(Path::to_path_buf) {
+            self.write_document_to_path(doc_handle, path, false, window, cx);
+        } else {
+            self.save_as_document(doc_handle, window, cx);
+        }
+    }
+
+    /// Prompts for a destination path and saves the active document (`Ctrl+Shift+S`, `UD7`).
+    pub fn save_active_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.save_as").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        self.save_as_document(doc_handle, window, cx);
+    }
+
+    fn save_as_document(
+        &mut self,
+        doc_handle: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if doc_handle.read(cx).state() != DocState::Ready {
+            return;
+        }
+        let (directory, suggested_name) = {
+            let doc = doc_handle.read(cx);
+            match doc.path() {
+                Some(path) => (
+                    path.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| {
+                            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                        }),
+                    path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                ),
+                None => (
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                    Some(format!("{}.{}", doc.name(), files::OMNIA_EXTENSION)),
+                ),
+            }
+        };
+        let rx = cx.prompt_for_new_path(&directory, suggested_name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(Some(chosen)) => {
+                    let target = files::ensure_extension(files::absolutize_path(chosen));
+                    ws.save_as_chosen(doc_handle, target, window, cx);
+                }
+                Ok(None) => {
+                    ws.cancel_pending_close_flow_for(&doc_handle);
+                }
+                Err(err) => {
+                    ws.cancel_pending_close_flow_for(&doc_handle);
+                    ws.surface_file_error(
+                        FileErrorReport::for_picker(FileError::PickerUnavailable(err.to_string())),
+                        None,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn is_path_open_elsewhere(
+        &self,
+        doc_handle: &Entity<Document>,
+        target: &Path,
+        cx: &App,
+    ) -> bool {
+        let Some(sheet) = &self.sheet else {
+            return false;
+        };
+        sheet.documents.iter().any(|other| {
+            other != doc_handle
+                && other
+                    .read(cx)
+                    .path()
+                    .is_some_and(|p| files::paths_match(p, target))
+        })
+    }
+
+    fn save_as_chosen(
+        &mut self,
+        doc_handle: Entity<Document>,
+        target: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.documents.iter().any(|d| d == &doc_handle)
+            || doc_handle.read(cx).state() != DocState::Ready
+        {
+            self.cancel_pending_close_flow_for(&doc_handle);
+            return;
+        }
+        if self.is_path_open_elsewhere(&doc_handle, &target, cx) {
+            self.cancel_pending_close_flow_for(&doc_handle);
+            self.surface_file_error(
+                FileErrorReport::for_save(&target, FileError::AlreadyOpen(target.clone())),
+                Some(doc_handle),
+                cx,
+            );
+            return;
+        }
+        self.write_document_to_path(doc_handle, target, true, window, cx);
+    }
+
+    fn write_document_to_path(
+        &mut self,
+        doc_handle: Entity<Document>,
+        target: PathBuf,
+        update_path: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.documents.iter().any(|d| d == &doc_handle)
+            || doc_handle.read(cx).state() != DocState::Ready
+        {
+            self.cancel_pending_close_flow_for(&doc_handle);
+            return;
+        }
+        let serialized = {
+            let doc_entity = doc_handle.read(cx).doc().clone();
+            let doc_ref = doc_entity.read(cx);
+            files::serialize_doc(doc_ref)
+        };
+        let (bytes, cursor) = match serialized {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
+                self.surface_file_error(
+                    FileErrorReport::for_save(&target, err),
+                    Some(doc_handle),
+                    cx,
+                );
+                return;
+            }
+        };
+        doc_handle.update(cx, |doc, cx| doc.set_state(DocState::Saving, cx));
+
+        let write_target = target.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { files::save_bytes(&write_target, &bytes) })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.finish_save_result(
+                    &doc_handle,
+                    SaveOutcome {
+                        target,
+                        update_path,
+                        cursor,
+                        result,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    fn finish_save_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        outcome: SaveOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let SaveOutcome {
+            target,
+            update_path,
+            cursor,
+            result,
+        } = outcome;
+        let is_open = sheet.documents.iter().any(|d| d == doc_handle);
+        match result {
+            Ok(()) => {
+                if !is_open {
+                    self.cancel_pending_close_flow_for(doc_handle);
+                    return;
+                }
+                doc_handle.update(cx, |doc, cx| {
+                    if update_path {
+                        doc.set_path(target.clone(), cx);
+                    }
+                    doc.mark_saved_at(cursor, cx);
+                });
+                if let Some(sheet) = &mut self.sheet {
+                    let docs = sheet.documents.clone();
+                    sheet.recovery.on_doc_saved(doc_handle, &docs, cx);
+                }
+                self.sync_active_ui(Some(window), cx);
+                self.record_recent_for_doc(doc_handle, cx);
+                let file_name = files::display_file_name(&target);
+                if let Some(sheet) = &self.sheet {
+                    sheet.status_bar.update(cx, |bar, cx| {
+                        bar.show_message(format!("Saved {file_name}"), cx);
+                    });
+                }
+                let targets_this_doc = self
+                    .sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.pending_close_flow.as_ref())
+                    .is_some_and(|flow| flow.targets(doc_handle));
+                if !targets_this_doc {
+                    return;
+                }
+                let flow = self
+                    .sheet
+                    .as_mut()
+                    .and_then(|sheet| sheet.pending_close_flow.take());
+                match flow {
+                    Some(PendingCloseFlow::CloseTabAfterSave(_))
+                        if !doc_handle.read(cx).is_modified(cx) =>
+                    {
+                        self.force_close_document(doc_handle, window, cx);
+                    }
+                    Some(PendingCloseFlow::QuitAfterSaveAll { queue, .. })
+                        if !doc_handle.read(cx).is_modified(cx) =>
+                    {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                                current_doc: None,
+                                queue,
+                            });
+                        }
+                        self.advance_save_all(window, cx);
+                    }
+                    _ => {}
+                }
+            }
+            Err(err) => {
+                self.cancel_pending_close_flow_for(doc_handle);
+                if is_open {
+                    doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
+                }
+                self.surface_file_error(
+                    FileErrorReport::for_save(&target, err),
+                    is_open.then(|| doc_handle.clone()),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Closes the active tab (`Ctrl+W`, File > Close Tab). Dirty documents are never discarded
+    /// silently (`UINV7`).
+    pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("file.close_tab").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        if let Some(active) = sheet.active {
+            self.close_tab(active, window, cx);
+        }
+    }
+
+    /// Closes tab `index` if clean or loading; otherwise records a dirty-close hook for `U2.4`
+    /// without discarding edits (`UINV7`).
+    pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc_handle) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let dirty = {
+            let doc = doc_handle.read(cx);
+            doc.state() != DocState::Loading && doc.is_modified(cx)
+        };
+        if dirty {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.pending_close_dirty = Some(doc_handle.clone());
+            }
+            cx.emit(WorkspaceEvent::CloseDirty(doc_handle));
+            return;
+        }
+        self.remove_document_at(index, window, cx);
+    }
+
+    /// Closes `doc_handle` unconditionally (called by `U2.4`'s unsaved-changes dialog on Don't
+    /// Save or after Save).
+    pub fn force_close_document(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cleared_dirty = if let Some(sheet) = &mut self.sheet
+            && sheet.pending_close_dirty.as_ref() == Some(doc_handle)
+        {
+            sheet.pending_close_dirty = None;
+            true
+        } else {
+            false
+        };
+        if cleared_dirty {
+            cx.emit(WorkspaceEvent::CloseDirtyCleared);
+        }
+        if let Some(index) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        {
+            self.remove_document_at(index, window, cx);
+        }
+    }
+
+    fn remove_document_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let doc_handle = {
+            let Some(sheet) = &self.sheet else {
+                return;
+            };
+            let Some(doc) = sheet.documents.get(index).cloned() else {
+                return;
+            };
+            doc
+        };
+        self.update_recent_camera_if_present(&doc_handle, cx);
+
+        let next_active = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            sheet.documents.remove(index);
+            let _ = sheet.doc_subscriptions.remove(index);
+            let docs = sheet.documents.clone();
+            sheet
+                .recovery
+                .on_doc_removed(doc_handle.entity_id(), &docs, cx);
+            if sheet.documents.is_empty() {
+                None
+            } else {
+                match sheet.active {
+                    Some(active) if active == index => Some(index.min(sheet.documents.len() - 1)),
+                    Some(active) if index < active => Some(active - 1),
+                    other => other,
+                }
+            }
+        };
+        let was_active_removed = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.active == Some(index) || sheet.documents.is_empty());
+        if was_active_removed {
+            self.apply_active_index(next_active, window, cx);
+        } else {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.active = next_active;
+            }
+            self.sync_active_ui(Some(window), cx);
+            cx.notify();
+        }
+    }
+
+    fn surface_file_error(
+        &mut self,
+        report: FileErrorReport,
+        retry_doc: Option<Entity<Document>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            let id = sheet.next_error_id;
+            sheet.next_error_id = sheet.next_error_id.wrapping_add(1).max(1);
+            sheet.pending_errors.push_back(PendingError {
+                id,
+                report: report.clone(),
+                retry_doc,
+            });
+        }
+        cx.emit(WorkspaceEvent::FileError(report));
+    }
+
+    /// Front pending file error together with its queue id (`U2.4`).
+    pub fn front_file_error(&self) -> Option<(u64, &FileErrorReport)> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.pending_errors.front().map(|e| (e.id, &e.report)))
+    }
+
+    /// Most recent surfaced file error (hook for `U2.4` and headless tests).
+    pub fn last_file_error(&self) -> Option<&FileErrorReport> {
+        self.front_file_error().map(|(_, report)| report)
+    }
+
+    /// Clears the surfaced file error and emits [`WorkspaceEvent::FileErrorDismissed`].
+    pub fn dismiss_file_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_errors.pop_front())
+        {
+            cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
+        }
+    }
+
+    /// Handles a user response to the surfaced file error (`Retry`, `SaveAs`, `RemoveFromRecent`,
+    /// `Cancel`).
+    pub fn resolve_file_error(
+        &mut self,
+        action: ErrorAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_errors.pop_front())
+        else {
+            return;
+        };
+        cx.emit(WorkspaceEvent::FileErrorDismissed(pending.id));
+        match action {
+            ErrorAction::Cancel => {}
+            ErrorAction::RemoveFromRecent => {
+                if let Some(path) = pending.report.path {
+                    self.remove_from_recent(&path, cx);
+                }
+            }
+            ErrorAction::Retry => {
+                if let (Some(doc), Some(path)) = (pending.retry_doc, pending.report.path) {
+                    let update_path = doc
+                        .read(cx)
+                        .path()
+                        .is_none_or(|existing| !files::paths_match(existing, &path));
+                    if update_path {
+                        self.save_as_chosen(doc, path, window, cx);
+                    } else if self.is_path_open_elsewhere(&doc, &path, cx) {
+                        self.surface_file_error(
+                            FileErrorReport::for_save(&path, FileError::AlreadyOpen(path.clone())),
+                            Some(doc),
+                            cx,
+                        );
+                    } else {
+                        self.write_document_to_path(doc, path, false, window, cx);
+                    }
+                }
+            }
+            ErrorAction::SaveAs => {
+                if let Some(doc) = pending.retry_doc {
+                    self.save_as_document(doc, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Dirty document awaiting an unsaved-changes dialog decision (`U2.4`).
+    pub fn pending_close_dirty(&self) -> Option<&Entity<Document>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.pending_close_dirty.as_ref())
+    }
+
+    /// Clears the pending dirty-close state (for example on dialog Cancel).
+    pub fn clear_pending_close_dirty(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_close_dirty = None;
+        }
+    }
+
+    /// All open documents with unsaved changes (`UD7`).
+    pub fn dirty_documents(&self, cx: &App) -> Vec<Entity<Document>> {
+        self.sheet.as_ref().map_or_else(Vec::new, |sheet| {
+            sheet
+                .documents
+                .iter()
+                .filter(|doc| {
+                    let d = doc.read(cx);
+                    d.state() != DocState::Loading && d.is_modified(cx)
+                })
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Converts document handles into display items for [`UnsavedDialog`](crate::dialogs::UnsavedDialog).
+    pub fn unsaved_items(&self, docs: &[Entity<Document>], cx: &App) -> Vec<UnsavedItem> {
+        docs.iter()
+            .map(|doc| {
+                let d = doc.read(cx);
+                UnsavedItem {
+                    name: d.name().clone(),
+                    path: d.path().map(Path::to_path_buf),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether a multi-document quit prompt is currently pending.
+    pub fn pending_quit(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|sheet| sheet.pending_quit)
+    }
+
+    /// Clears the pending quit prompt flag.
+    pub fn clear_pending_quit(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_quit = false;
+        }
+    }
+
+    /// Starts the `UD7` quit flow: closes immediately when clean, or asks via
+    /// [`WorkspaceEvent::QuitDirty`] when any document is modified.
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dirty = self.dirty_documents(cx);
+        if dirty.is_empty() {
+            self.finish_quit(window, cx);
+        } else {
+            self.prompt_quit_dirty(&dirty, cx);
+        }
+    }
+
+    /// Emits [`WorkspaceEvent::QuitDirty`] for `dirty` documents (`UD7`, `on_window_should_close`).
+    pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>) {
+        let items = self.unsaved_items(dirty, cx);
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_quit = true;
+        }
+        cx.emit(WorkspaceEvent::QuitDirty(items));
+    }
+
+    /// Resolves a single-tab dirty-close prompt (`UD7`, `UTC-close-dirty`).
+    pub fn resolve_close_dirty(
+        &mut self,
+        choice: UnsavedChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc_handle) = self
+            .sheet
+            .as_mut()
+            .and_then(|sheet| sheet.pending_close_dirty.take())
+        else {
+            return;
+        };
+        match choice {
+            UnsavedChoice::Cancel => self.cancel_pending_close_flow_for(&doc_handle),
+            UnsavedChoice::DontSave => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                self.force_close_document(&doc_handle, window, cx);
+            }
+            UnsavedChoice::Save => {
+                let state = self.sheet.as_ref().and_then(|sheet| {
+                    sheet
+                        .documents
+                        .iter()
+                        .any(|d| d == &doc_handle)
+                        .then(|| doc_handle.read(cx).state())
+                });
+                match state {
+                    Some(DocState::Ready) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle.clone()));
+                        }
+                        self.save_document_for_close(doc_handle, window, cx);
+                    }
+                    Some(DocState::Saving) => {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_close_flow =
+                                Some(PendingCloseFlow::CloseTabAfterSave(doc_handle));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Resolves a multi-document quit prompt (`UD7`, `UTC-quit-dirty`, `UTC-close-window`).
+    pub fn resolve_quit(
+        &mut self,
+        choice: UnsavedChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_pending_quit();
+        match choice {
+            UnsavedChoice::Cancel => {
+                self.cancel_pending_close_flow();
+            }
+            UnsavedChoice::DontSave => {
+                self.cancel_pending_close_flow();
+                self.finish_quit(window, cx);
+            }
+            UnsavedChoice::Save => {
+                let dirty = self.dirty_documents(cx);
+                if dirty.is_empty() {
+                    self.finish_quit(window, cx);
+                    return;
+                }
+                // Save titled modified documents before untitled ones so cancelling an
+                // untitled Save As picker leaves titled edits safely written (UTC-quit-dirty).
+                let mut queue = VecDeque::with_capacity(dirty.len());
+                for doc in &dirty {
+                    if !doc.read(cx).is_untitled() {
+                        queue.push_back(doc.clone());
+                    }
+                }
+                for doc in dirty {
+                    if doc.read(cx).is_untitled() {
+                        queue.push_back(doc);
+                    }
+                }
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
+                        current_doc: None,
+                        queue,
+                    });
+                }
+                self.advance_save_all(window, cx);
+            }
+        }
+    }
+
+    fn cancel_pending_close_flow(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_close_flow = None;
+        }
+    }
+
+    fn cancel_pending_close_flow_for(&mut self, doc_handle: &Entity<Document>) {
+        if let Some(sheet) = &mut self.sheet
+            && sheet
+                .pending_close_flow
+                .as_ref()
+                .is_some_and(|flow| flow.targets(doc_handle))
+        {
+            sheet.pending_close_flow = None;
+        }
+    }
+
+    fn save_document_for_close(
+        &mut self,
+        doc_handle: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = doc_handle.read(cx).path().map(Path::to_path_buf) {
+            self.write_document_to_path(doc_handle, path, false, window, cx);
+        } else {
+            if let Some(index) = self
+                .sheet
+                .as_ref()
+                .and_then(|sheet| sheet.documents.iter().position(|d| d == &doc_handle))
+            {
+                self.activate(index, window, cx);
+            }
+            self.save_as_document(doc_handle, window, cx);
+        }
+    }
+
+    fn advance_save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        loop {
+            let next = match self
+                .sheet
+                .as_mut()
+                .and_then(|sheet| sheet.pending_close_flow.as_mut())
+            {
+                Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, queue }) => {
+                    *current_doc = None;
+                    queue.pop_front()
+                }
+                _ => return,
+            };
+            let Some(doc_handle) = next else {
+                self.cancel_pending_close_flow();
+                if self.dirty_documents(cx).is_empty() {
+                    self.finish_quit(window, cx);
+                }
+                return;
+            };
+            let doc_state = self.sheet.as_ref().and_then(|sheet| {
+                (sheet.documents.iter().any(|d| d == &doc_handle)
+                    && doc_handle.read(cx).is_modified(cx))
+                .then(|| doc_handle.read(cx).state())
+            });
+            match doc_state {
+                Some(DocState::Ready) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle.clone());
+                    }
+                    self.save_document_for_close(doc_handle, window, cx);
+                    return;
+                }
+                Some(DocState::Saving) => {
+                    if let Some(sheet) = &mut self.sheet
+                        && let Some(PendingCloseFlow::QuitAfterSaveAll { current_doc, .. }) =
+                            &mut sheet.pending_close_flow
+                    {
+                        *current_doc = Some(doc_handle);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Deletes autosave recovery files and writes `recent.ron` and `window.ron` synchronously
+    /// when their paths are configured (`UD7`, `UD9`, `UD10`).
+    pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let recovery_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.clean_quit(recovery_dir.as_deref());
+            let docs = sheet.documents.clone();
+            for doc in &docs {
+                self.refresh_recent_camera_in_global(doc, cx);
+            }
+        }
+        if let Some(recent_path) = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())
+            && let Some(recent) = cx.try_global::<RecentFiles>()
+        {
+            let _ = recent.save(&recent_path);
+        }
+        if let Some(window_path) = cx.try_global::<WindowStatePath>().map(|p| p.0.clone()) {
+            let state = WindowState::capture(window, cx);
+            let _ = state.save(&window_path);
+        }
+    }
+
+    /// Writes state files and closes the window (`UD7`).
+    pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.persist_state_on_close(window, cx);
+        window.remove_window();
+    }
+
+    fn record_recent_for_doc(&self, doc_handle: &Entity<Document>, cx: &mut Context<Self>) {
+        let doc = doc_handle.read(cx);
+        let Some(path) = doc.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
+        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let entry = RecentEntry {
+            path: path.clone(),
+            opened: SystemTime::now(),
+            center: (center.x, center.y),
+            zoom,
+            parts,
+        };
+        let recent = cx.default_global::<RecentFiles>();
+        // Remove any symlink/relative alias before recording the latest entry at index 0.
+        let alias: Option<PathBuf> = recent
+            .entries()
+            .iter()
+            .find(|existing| existing.path != path && files::paths_match(&existing.path, &path))
+            .map(|existing| existing.path.clone());
+        if let Some(alias) = alias {
+            recent.remove(&alias);
+        }
+        recent.record(entry);
+        persist_recent_if_configured(cx);
+    }
+
+    fn refresh_recent_camera_in_global(
+        &self,
+        doc_handle: &Entity<Document>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let doc = doc_handle.read(cx);
+        if doc.state() != DocState::Ready {
+            return false;
+        }
+        let Some(path) = doc.path().map(Path::to_path_buf) else {
+            return false;
+        };
+        let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
+        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let Some(recent) = cx.try_global::<RecentFiles>() else {
+            return false;
+        };
+        let Some(existing) = find_recent_entry(recent, &path) else {
+            return false;
+        };
+        let mut updated = existing.clone();
+        updated.center = (center.x, center.y);
+        updated.zoom = zoom;
+        updated.parts = parts;
+        let target_path = updated.path.clone();
+        let entries_mut = cx.global_mut::<RecentFiles>();
+        // Keep the entry's position/timestamp unchanged; only refresh its camera and part count.
+        let mut rebuilt = entries_mut.entries().to_vec();
+        if let Some(slot) = rebuilt.iter_mut().find(|e| e.path == target_path) {
+            *slot = updated;
+        }
+        *entries_mut = RecentFiles::new();
+        for e in rebuilt.into_iter().rev() {
+            entries_mut.record(e);
+        }
+        true
+    }
+
+    fn update_recent_camera_if_present(
+        &self,
+        doc_handle: &Entity<Document>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refresh_recent_camera_in_global(doc_handle, cx) {
+            persist_recent_if_configured(cx);
+        }
+    }
+
+    fn remove_from_recent(&self, path: &Path, cx: &mut Context<Self>) {
+        let Some(recent) = cx.try_global::<RecentFiles>() else {
+            return;
+        };
+        let matched = find_recent_entry(recent, path).map(|e| e.path.clone());
+        let target = matched.as_deref().unwrap_or(path);
+        if cx.global_mut::<RecentFiles>().remove(target) {
+            persist_recent_if_configured(cx);
+        }
+    }
+
+    /// Activates the next tab, wrapping around (Window > Next Tab, Ctrl+Tab).
+    pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("window.next_tab").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let len = sheet.documents.len();
+        if len <= 1 {
+            return;
+        }
+        let next = sheet.active.map_or(0, |active| (active + 1) % len);
+        self.activate(next, window, cx);
+    }
+
+    /// Activates the previous tab, wrapping around (Window > Previous Tab, Ctrl+Shift+Tab).
+    pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !actions::action_spec("window.previous_tab").is_some_and(|spec| (spec.enabled)(&state)) {
+            return;
+        }
+        let len = sheet.documents.len();
+        if len <= 1 {
+            return;
+        }
+        let prev = sheet
+            .active
+            .map_or(0, |active| if active == 0 { len - 1 } else { active - 1 });
+        self.activate(prev, window, cx);
+    }
+
+    fn on_document_event(
+        &mut self,
+        emitter: &Entity<Document>,
+        event: &DocumentEvent,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let Some(index) = sheet.documents.iter().position(|doc| doc == emitter) else {
+            return;
+        };
+        let is_active = sheet.active == Some(index);
+        let tab_info = emitter.read(cx).tab_info(cx);
+        sheet
+            .tab_strip
+            .update(cx, |strip, cx| strip.set_tab(index, tab_info, cx));
+        if matches!(event, DocumentEvent::Modified(_) | DocumentEvent::Changed) {
+            let docs = sheet.documents.clone();
+            sheet.recovery.on_doc_changed(emitter, &docs, cx);
+        }
+        if !is_active {
+            return;
+        }
+        let follow_parts = matches!(
+            event,
+            DocumentEvent::Changed
+                | DocumentEvent::Loaded
+                | DocumentEvent::Saved
+                | DocumentEvent::Renamed
+        );
+        self.sync_active_metadata(window, follow_parts, cx);
+    }
+
+    fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let tabs: Vec<TabInfo> = sheet
+            .documents
+            .iter()
+            .map(|doc| doc.read(cx).tab_info(cx))
+            .collect();
+        let active = sheet.active.unwrap_or(0);
+        sheet
+            .tab_strip
+            .update(cx, |strip, cx| strip.set_tabs(tabs, active, cx));
+        self.sync_active_metadata(window, true, cx);
+    }
+
+    fn sync_active_metadata(
+        &mut self,
+        window: Option<&mut Window>,
+        follow_parts: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let tab_count = sheet.documents.len();
+        let active_doc = sheet
+            .active
+            .and_then(|index| sheet.documents.get(index))
+            .cloned();
+        let snapshot = active_doc.as_ref().map(|doc| {
+            let d = doc.read(cx);
+            (
+                d.state() == DocState::Loading,
+                d.is_modified(cx),
+                d.is_untitled(),
+                d.can_undo(cx),
+                d.can_redo(cx),
+                d.has_selection(cx),
+                d.counts(cx),
+                d.name().clone(),
+                d.doc().clone(),
+            )
+        });
+        sheet.state.update(cx, |state, cx| {
+            let mut next = *state;
+            next.has_document = snapshot.is_some();
+            next.tab_count = tab_count;
+            if let Some((loading, modified, untitled, can_undo, can_redo, has_selection, _, _, _)) =
+                &snapshot
+            {
+                next.loading = *loading;
+                next.modified = *modified;
+                next.untitled = *untitled;
+                next.can_undo = *can_undo;
+                next.can_redo = *can_redo;
+                next.has_selection = *has_selection;
+            } else {
+                next.loading = false;
+                next.modified = false;
+                next.untitled = false;
+                next.can_undo = false;
+                next.can_redo = false;
+                next.has_selection = false;
+            }
+            if *state != next {
+                *state = next;
+                cx.notify();
+            }
+        });
+        if let Some((_, modified, _, _, _, _, counts, name, doc_entity)) = snapshot {
+            sheet.active_counts = counts;
+            // U1.8 wires U2.2's counts into the readouts (UD18).
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.set_counts(counts, cx));
+            if let Some(window) = window {
+                sheet.title_bar.update(cx, |bar, cx| {
+                    bar.set_document(Some(name.as_ref()), modified, window, cx)
+                });
+            }
+            if follow_parts {
+                let library = sheet.library.clone();
+                let picker = sheet.toolbar.read(cx).picker().clone();
+                let menu_bar = sheet.menu_bar.clone();
+                // Lease Doc via update so its &Doc borrow stays independent of cx for follow_document.
+                doc_entity.update(cx, |doc_ref, cx| {
+                    picker.update(cx, |picker, cx| {
+                        picker.follow_document(doc_ref, &library, cx);
+                    });
+                    menu_bar.update(cx, |bar, cx| {
+                        bar.follow_document(doc_ref, cx);
+                    });
+                });
+            }
+        } else {
+            sheet.active_counts = (0, 0);
+            sheet
+                .readouts
+                .update(cx, |readouts, cx| readouts.set_counts((0, 0), cx));
+            if let Some(window) = window {
+                sheet
+                    .title_bar
+                    .update(cx, |bar, cx| bar.set_document(None, false, window, cx));
+            }
+        }
+    }
+
+    fn action_enabled(&self, id: &str, cx: &App) -> bool {
+        let Some(sheet) = &self.sheet else {
+            return false;
+        };
+        let state = *sheet.state.read(cx);
+        actions::action_spec(id).is_some_and(|spec| (spec.enabled)(&state))
+    }
+
+    /// Undoes one edit on the active document through [`Doc::undo`] (`U2.5`, `UINV5`, `UINV6`).
+    pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_step(false, window, cx);
+    }
+
+    /// Redoes one edit on the active document through [`Doc::redo`] (`U2.5`, `UINV5`, `UINV6`).
+    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_step(true, window, cx);
+    }
+
+    fn history_step(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let action_id = if redo { "edit.redo" } else { "edit.undo" };
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
+        let Some(doc_handle) = self.active_document().cloned() else {
+            return;
+        };
+        if !matches!(
+            doc_handle.read(cx).state(),
+            DocState::Ready | DocState::Saving
+        ) {
+            return;
+        }
+        let (doc_entity, canvas) = {
+            let d = doc_handle.read(cx);
+            (d.doc().clone(), d.canvas().clone())
+        };
+        // A live canvas gesture holds previews/hidden items against the pre-step document (C4).
+        canvas.update(cx, |canvas, cx| {
+            canvas.cancel(window, cx);
+        });
+        let change = doc_entity.update(cx, |doc, cx| {
+            let change = if redo { doc.redo() } else { doc.undo() };
+            if change.is_some() {
+                cx.notify();
+            }
+            change
+        });
+        let Some(change) = change else {
+            return;
+        };
+        if let Some(overlay) = canvas.read(cx).overlay() {
+            overlay.update(cx, |o, cx| o.on_doc_change(&change, cx));
+        }
+        canvas.update(cx, |_, cx| cx.notify());
+        doc_handle.update(cx, |doc, cx| doc.sync(cx));
+        if let Some(sheet) = &self.sheet
+            && let Some(index) = sheet.active
+        {
+            let tab_info = doc_handle.read(cx).tab_info(cx);
+            sheet
+                .tab_strip
+                .update(cx, |strip, cx| strip.set_tab(index, tab_info, cx));
+        }
+        self.sync_active_metadata(Some(window), true, cx);
+    }
+
+    /// Cuts the active selection when `edit.cut` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn cut(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.cut", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.cut(cx));
+        }
+    }
+
+    /// Copies the active selection when `edit.copy` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.copy", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.copy(cx));
+        }
+    }
+
+    /// Pastes clipboard items when `edit.paste` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.paste", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.paste(window, cx));
+        }
+    }
+
+    /// Deletes the active selection when `edit.delete` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.delete", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.delete_selection(window, cx));
+        }
+    }
+
+    /// Selects all items on the active sheet when `edit.select_all` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("edit.select_all", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas().cloned() {
+            canvas.update(cx, |canvas, cx| canvas.select_all(cx));
+        }
+    }
+
+    fn place_instrument(
+        &self,
+        action_id: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
+        let Some(symbol) = omnia_symbols::SymbolLibrary::builtin().by_name(name) else {
+            return;
+        };
+        let Some(canvas) = self.canvas() else {
+            return;
+        };
+        let sheet_focus = canvas.read(cx).focus_handle().clone();
+        if let Some(overlay) = canvas.read(cx).overlay() {
+            overlay.update(cx, |overlay, cx| {
+                overlay.set_tool(Tool::Place(symbol), cx);
+                // The tool needs `Sheet`'s keys. Focus moves (one sheet repaint) only when it
+                // is outside the sheet (UQ14).
+                if !sheet_focus.contains_focused(window, cx) {
+                    window.focus(overlay.focus_handle(), cx);
+                }
+            });
+        }
+    }
+
+    fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if !self.action_enabled(panel.action_id(), cx) {
+            return;
+        }
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.docks.toggle(panel);
+        let open = sheet.docks.is_open(panel);
+        sheet
+            .tab_strip
+            .update(cx, |strip, cx| strip.set_panel_open(panel, open, cx));
+        let docks = sheet.docks;
+        sheet.state.update(cx, |state, cx| {
+            state.toolbox = docks.toolbox;
+            state.spreadsheet = docks.spreadsheet;
+            state.results = docks.results;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn drag_splitter(&mut self, panel: Panel, delta: f32, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let changed = match panel {
+            Panel::Toolbox => sheet.docks.drag_toolbox(delta, sheet.area),
+            Panel::Spreadsheet | Panel::Results => sheet.docks.drag_bottom(delta, sheet.area),
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn zoom(&self, steps: i32, window: &mut Window, cx: &mut App) {
+        let action_id = if steps >= 0 {
+            "view.zoom_in"
+        } else {
+            "view.zoom_out"
+        };
+        if !self.action_enabled(action_id, cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas() {
+            canvas.update(cx, |canvas, cx| canvas.zoom_step(steps, window, cx));
+        }
+    }
+
+    fn zoom_fit(&self, window: &mut Window, cx: &mut App) {
+        if !self.action_enabled("view.zoom_fit", cx) {
+            return;
+        }
+        if let Some(canvas) = self.canvas() {
+            canvas.update(cx, |canvas, cx| canvas.fit_sheet(window, cx));
+        }
+    }
+
+    pub fn canvas(&self) -> Option<&Entity<SheetCanvas>> {
+        self.sheet.as_ref().and_then(|sheet| sheet.canvas.as_ref())
+    }
+
+    pub fn documents(&self) -> &[Entity<Document>] {
+        self.sheet
+            .as_ref()
+            .map_or(&[], |sheet| sheet.documents.as_slice())
+    }
+
+    pub fn active_index(&self) -> Option<usize> {
+        self.sheet.as_ref().and_then(|sheet| sheet.active)
+    }
+
+    pub fn active_document(&self) -> Option<&Entity<Document>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.active.and_then(|index| sheet.documents.get(index)))
+    }
+
+    /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
+    pub fn active_counts(&self) -> Option<(usize, usize)> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.active.map(|_| sheet.active_counts))
+    }
+
+    pub fn status_bar(&self) -> Option<&Entity<StatusBar>> {
+        self.sheet.as_ref().map(|sheet| &sheet.status_bar)
+    }
+
+    pub fn readouts(&self) -> Option<&Entity<Readouts>> {
+        self.sheet.as_ref().map(|sheet| &sheet.readouts)
+    }
+
+    pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>> {
+        self.sheet.as_ref().map(|sheet| &sheet.toast_layer)
+    }
+
+    /// Shows a notification toast in the top-right of the sheet area (`UD11`, `UK12`).
+    pub fn push_toast(
+        &self,
+        kind: ToastKind,
+        title: impl Into<SharedString>,
+        detail: Option<SharedString>,
+        cx: &mut App,
+    ) -> Option<u64> {
+        let layer = self.toast_layer()?.clone();
+        Some(layer.update(cx, |layer, cx| layer.push(kind, title, detail, cx)))
+    }
+
+    /// Closes any open menu or toolbar/part popover (called before opening a modal dialog, `UD3`).
+    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App) {
+        let (menu_bar, toolbar) = {
+            let Some(sheet) = &ws.read(cx).sheet else {
+                return;
+            };
+            (sheet.menu_bar.clone(), sheet.toolbar.clone())
+        };
+        menu_bar.update(cx, |bar, cx| bar.close(cx));
+        toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+    }
+
+    pub fn focus_handle(&self) -> Option<&FocusHandle> {
+        self.sheet.as_ref().map(|sheet| &sheet.focus_handle)
+    }
+
+    pub fn menu_bar(&self) -> Option<&Entity<MenuBar>> {
+        self.sheet.as_ref().map(|sheet| &sheet.menu_bar)
+    }
+
+    pub fn title_bar(&self) -> Option<&Entity<TitleBar>> {
+        self.sheet.as_ref().map(|sheet| &sheet.title_bar)
+    }
+
+    pub fn toolbar(&self) -> Option<&Entity<Toolbar>> {
+        self.sheet.as_ref().map(|sheet| &sheet.toolbar)
+    }
+
+    pub fn instrument_strip(&self) -> Option<&Entity<InstrumentStrip>> {
+        self.sheet.as_ref().map(|sheet| &sheet.strip)
+    }
+
+    pub fn tab_strip(&self) -> Option<&Entity<TabStrip>> {
+        self.sheet.as_ref().map(|sheet| &sheet.tab_strip)
+    }
+
+    pub fn panel(&self, panel: Panel) -> Option<&Entity<StubPanel>> {
+        self.sheet
+            .as_ref()
+            .map(|sheet| &sheet.panels[panel as usize])
+    }
+
+    pub fn command_state(&self) -> Option<&Entity<CommandState>> {
+        self.sheet.as_ref().map(|sheet| &sheet.state)
+    }
+
+    /// The chosen dock layout.
+    pub fn docks(&self) -> Option<DockLayout> {
+        self.sheet.as_ref().map(|sheet| sheet.docks)
+    }
+
+    /// Pending launch-time recovery entries awaiting user action (`UD9`).
+    pub fn pending_recovery(&self) -> &[RecoveryEntry] {
+        self.sheet
+            .as_ref()
+            .map_or(&[], |sheet| sheet.pending_recovery.as_slice())
+    }
+
+    /// Whether the autosave timer is currently armed (`UINV9`).
+    pub fn has_active_autosave_timer(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.recovery.has_active_timer())
+    }
+
+    /// Re-syncs the autosave timer after `Prefs::autosave` changes (`UD14`, `UINV9`).
+    pub fn sync_autosave_prefs(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            sheet.recovery.sync_prefs(&docs, cx);
+        }
+    }
+
+    /// Records user input at the current executor clock to keep UK12's idle window accurate.
+    pub fn record_user_input(&self, cx: &App) {
+        if let Some(sheet) = &self.sheet {
+            sheet.recovery.record_user_input(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_in_flight_autosave(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.recovery.has_in_flight())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_autosave_count(&self) -> usize {
+        self.sheet
+            .as_ref()
+            .map_or(0, |sheet| sheet.recovery.in_flight_count())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_autosave_timer_now_for_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet
+                .recovery
+                .trigger_due_now_for_test(&docs, &toast_layer, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_crash_for_test(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.release_locks_for_test();
+        }
+    }
+
+    pub(crate) fn on_autosave_timer(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet.recovery.on_timer(generation, &docs, &toast_layer, cx);
+        }
+    }
+
+    pub(crate) fn on_autosave_write_finished(
+        &mut self,
+        finished: WriteFinished,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet
+                .recovery
+                .on_write_finished(finished, &docs, &toast_layer, cx);
+        }
+    }
+
+    pub(crate) fn on_autosave_delete_finished(&mut self, id: &str) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.on_delete_finished(id);
+        }
+    }
+
+    /// Restores recovery entry `id` as a modified document bound to its original path (or untitled)
+    /// (`UD9`, `UTC-recovery`).
+    pub fn restore_recovery(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let entry = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            let Some(pos) = sheet.pending_recovery.iter().position(|e| e.id == id) else {
+                return;
+            };
+            sheet.pending_recovery.remove(pos)
+        };
+        self.emit_recovery_offer_update(cx);
+        self.begin_restore_entry(entry, window, cx);
+    }
+
+    /// Restores every pending launch-time recovery entry (`UD9`).
+    pub fn restore_all_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let entries = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            if sheet.pending_recovery.is_empty() {
+                return;
+            }
+            std::mem::take(&mut sheet.pending_recovery)
+        };
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+        for entry in entries {
+            self.begin_restore_entry(entry, window, cx);
+        }
+    }
+
+    /// Deletes both recovery files for entry `id` and removes it from the pending offer (`UD9`,
+    /// `UTC-recovery`).
+    pub fn discard_recovery(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = self.sheet.as_mut().and_then(|sheet| {
+            let pos = sheet.pending_recovery.iter().position(|e| e.id == id)?;
+            Some(sheet.pending_recovery.remove(pos))
+        }) else {
+            return;
+        };
+        let dir = entry
+            .doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        if let Some(dir) = dir
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+        }
+        self.emit_recovery_offer_update(cx);
+    }
+
+    /// Deletes both recovery files for every pending launch-time entry (`UD9`).
+    pub fn discard_all_recovery(&mut self, cx: &mut Context<Self>) {
+        let entries = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            if sheet.pending_recovery.is_empty() {
+                return;
+            }
+            std::mem::take(&mut sheet.pending_recovery)
+        };
+        let fallback_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
+        if let Some(sheet) = &mut self.sheet {
+            for entry in entries {
+                if let Some(dir) = entry
+                    .doc_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .or_else(|| fallback_dir.clone())
+                {
+                    sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+                }
+            }
+        }
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+    }
+
+    /// Dismisses the launch-time recovery dialog without deleting the recovery files (`UD9`).
+    pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.is_empty() {
+            return;
+        }
+        sheet.pending_recovery.clear();
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+    }
+
+    fn emit_recovery_offer_update(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.is_empty() {
+            cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+        } else {
+            cx.emit(WorkspaceEvent::RecoveryOffer(
+                sheet.pending_recovery.clone(),
+            ));
+        }
+    }
+
+    fn reinsert_pending_recovery(&mut self, entry: RecoveryEntry, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.iter().any(|e| e.id == entry.id) {
+            return;
+        }
+        sheet.pending_recovery.push(entry);
+        sheet.pending_recovery.sort_by(|a, b| {
+            b.meta
+                .saved_at
+                .cmp(&a.meta.saved_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.emit_recovery_offer_update(cx);
+    }
+
+    fn begin_restore_entry(
+        &mut self,
+        entry: RecoveryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let theme = theme::theme(cx);
+        let library = sheet.library.clone();
+        let placeholder_name: SharedString = match &entry.meta.origin {
+            RecoveryOrigin::Path(path) => Document::name_for_path(path),
+            RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+        };
+        let placeholder = cx.new(|cx| Document::loading_named(None, placeholder_name, theme, cx));
+        self.add_document(placeholder.clone(), window, cx);
+
+        let doc_path = entry.doc_path.clone();
+        let lock_dir = doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        let entry_id = entry.id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(dir) = lock_dir else {
+                        return RestoreOutcome::Failed(FileError::Read {
+                            kind: std::io::ErrorKind::NotFound,
+                            message: "missing recovery directory".to_owned(),
+                        });
+                    };
+                    let lock = match recovery::try_lock_recovery_id(&dir, &entry_id) {
+                        Ok(Some(file)) => file,
+                        Ok(None) => return RestoreOutcome::LockedElsewhere,
+                        Err(err) => return RestoreOutcome::Failed(FileError::from_read_io(err)),
+                    };
+                    match files::load_doc(&doc_path, &library) {
+                        Ok(doc) => {
+                            let prepared = PreparedTextCache::prepare(&doc);
+                            RestoreOutcome::Loaded(Box::new(doc), Box::new(prepared), lock)
+                        }
+                        Err(err) => RestoreOutcome::Failed(err),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.finish_restore_result(&placeholder, entry, outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_restore_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        entry: RecoveryEntry,
+        outcome: RestoreOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        else {
+            return;
+        };
+
+        match outcome {
+            RestoreOutcome::Loaded(loaded_doc, prepared_text, lock) => {
+                let (target_path, name, camera) = match &entry.meta.origin {
+                    RecoveryOrigin::Path(orig_path) => {
+                        let existing_idx = self.sheet.as_ref().and_then(|sheet| {
+                            sheet.documents.iter().position(|other| {
+                                other != doc_handle
+                                    && other
+                                        .read(cx)
+                                        .path()
+                                        .is_some_and(|p| files::paths_match(p, orig_path))
+                            })
+                        });
+                        if let Some(dup_idx) = existing_idx {
+                            let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
+                                let dup = sheet.documents[dup_idx].read(cx);
+                                dup.state() != DocState::Loading && dup.is_modified(cx)
+                            });
+                            if dup_dirty {
+                                let conflict_path = orig_path.clone();
+                                self.remove_document_at(idx, window, cx);
+                                self.surface_file_error(
+                                    FileErrorReport {
+                                        title: "File already open with unsaved changes".into(),
+                                        path: Some(conflict_path.clone()),
+                                        rejected_paths: Vec::new(),
+                                        file_name: files::display_file_name(&conflict_path),
+                                        reason: "Save or close the open document before restoring its recovery copy.".into(),
+                                        detail: None,
+                                        error: FileError::AlreadyOpen(conflict_path),
+                                        actions: vec![ErrorAction::Cancel],
+                                    },
+                                    None,
+                                    cx,
+                                );
+                                self.reinsert_pending_recovery(entry, cx);
+                                return;
+                            }
+                            self.remove_document_at(dup_idx, window, cx);
+                        }
+                        let camera = cx
+                            .try_global::<RecentFiles>()
+                            .and_then(|recent| find_recent_entry(recent, orig_path))
+                            .and_then(|recent_entry| recent_entry.camera(Bounds::default()).ok())
+                            .unwrap_or_else(|| Camera::new(Pt::ZERO, 1.0, Bounds::default()));
+                        (
+                            Some(orig_path.clone()),
+                            Document::name_for_path(orig_path),
+                            camera,
+                        )
+                    }
+                    RecoveryOrigin::Untitled => {
+                        let target_name = entry.meta.display_name.clone();
+                        let existing_idx = self.sheet.as_ref().and_then(|sheet| {
+                            sheet.documents.iter().position(|other| {
+                                other != doc_handle && other.read(cx).name().as_ref() == target_name
+                            })
+                        });
+                        let assigned_name = if let Some(dup_idx) = existing_idx {
+                            let pristine = self.sheet.as_ref().is_some_and(|sheet| {
+                                is_pristine_untitled(sheet.documents[dup_idx].read(cx), cx)
+                            });
+                            if pristine {
+                                self.remove_document_at(dup_idx, window, cx);
+                                target_name
+                            } else {
+                                let mut next_num = self
+                                    .sheet
+                                    .as_ref()
+                                    .map_or(1, |sheet| sheet.next_untitled)
+                                    .max(parse_untitled_number(&target_name).unwrap_or(1));
+                                loop {
+                                    let candidate = Document::untitled_name(next_num);
+                                    let taken = self.sheet.as_ref().is_some_and(|sheet| {
+                                        sheet.documents.iter().any(|other| {
+                                            other != doc_handle
+                                                && other.read(cx).name().as_ref()
+                                                    == candidate.as_ref()
+                                        })
+                                    });
+                                    if !taken {
+                                        break candidate.to_string();
+                                    }
+                                    next_num = next_num.saturating_add(1);
+                                }
+                            }
+                        } else {
+                            target_name
+                        };
+                        if let Some(num) = parse_untitled_number(&assigned_name)
+                            && let Some(sheet) = &mut self.sheet
+                        {
+                            sheet.next_untitled = sheet.next_untitled.max(num.saturating_add(1));
+                        }
+                        (
+                            None,
+                            assigned_name.into(),
+                            Camera::new(Pt::ZERO, 1.0, Bounds::default()),
+                        )
+                    }
+                };
+
+                let theme = theme::theme(cx);
+                let doc_entity = cx.new(|_| *loaded_doc);
+                let cursor = doc_entity.read(cx).history_cursor();
+                doc_handle.update(cx, |doc, cx| {
+                    doc.finish_recovering_prepared(
+                        RecoveredDoc {
+                            doc: doc_entity,
+                            path: target_path,
+                            name,
+                            camera,
+                            theme,
+                            prepared_text: Some(*prepared_text),
+                        },
+                        cx,
+                    );
+                });
+
+                let Some(current_idx) = self
+                    .sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+                else {
+                    return;
+                };
+                if let Some(sheet) = &mut self.sheet {
+                    let docs = sheet.documents.clone();
+                    sheet.recovery.adopt_recovered(
+                        doc_handle.entity_id(),
+                        entry.id,
+                        cursor,
+                        lock,
+                        &docs,
+                        cx,
+                    );
+                }
+                let is_active = self
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.active == Some(current_idx));
+                if is_active {
+                    self.apply_active_index(Some(current_idx), window, cx);
+                } else {
+                    self.sync_active_ui(Some(window), cx);
+                }
+            }
+            RestoreOutcome::LockedElsewhere => {
+                self.remove_document_at(idx, window, cx);
+                self.push_toast(
+                    ToastKind::Warning,
+                    "Recovery copy is open in another Omnia window",
+                    None,
+                    cx,
+                );
+            }
+            RestoreOutcome::Failed(err) => {
+                doc_handle.update(cx, |doc, cx| doc.fail_loading(err.clone(), cx));
+                let display_name: SharedString = match &entry.meta.origin {
+                    RecoveryOrigin::Path(path) => files::display_file_name(path),
+                    RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+                };
+                let detail = match err.detail() {
+                    Some(inner) => {
+                        format!("Recovery file: {}\n{}", entry.doc_path.display(), inner)
+                    }
+                    None => format!("Recovery file: {}", entry.doc_path.display()),
+                };
+                self.remove_document_at(idx, window, cx);
+                self.surface_file_error(
+                    FileErrorReport {
+                        title: "Could not restore recovery copy".into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: display_name,
+                        reason: err.reason().into(),
+                        detail: Some(detail.into()),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
+                    None,
+                    cx,
+                );
+                self.reinsert_pending_recovery(entry, cx);
+            }
+        }
+    }
+
+    /// How many times this view has rendered.
+    pub fn render_count(&self) -> u64 {
+        self.renders
+    }
+
+    fn text_only() -> gpui::Div {
+        div()
+            .p_4()
+            .gap_2()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .font_family("Inter")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.0))
+                    .child("Omnia — Inter SemiBold 17 px"),
+            )
+            .child(
+                div()
+                    .font_family("Source Code Pro")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(13.0))
+                    .child("grid 2.54  zoom 100% — Source Code Pro Medium 13 px"),
+            )
+    }
+}
+
+fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
+    recent.get(path).or_else(|| {
+        recent
+            .entries()
+            .iter()
+            .find(|e| files::paths_match(&e.path, path))
+    })
+}
+
+fn capture_camera_state(canvas: &SheetCanvas) -> (Pt, f64) {
+    let camera = canvas.camera();
+    let viewport = canvas.viewport();
+    let center_px = point(
+        f64::from(viewport.origin.x) + f64::from(viewport.size.width) / 2.0,
+        f64::from(viewport.origin.y) + f64::from(viewport.size.height) / 2.0,
+    );
+    (camera.screen_to_world(center_px), camera.zoom())
+}
+
+fn persist_recent_if_configured(cx: &mut App) {
+    let Some(path) = cx
+        .try_global::<RecentFilesPath>()
+        .map(|store| store.0.clone())
+    else {
+        return;
+    };
+    let Some(snapshot) = cx.try_global::<RecentFiles>().cloned() else {
+        return;
+    };
+    cx.background_executor()
+        .spawn(async move {
+            let _ = snapshot.save(&path);
+        })
+        .detach();
+}
+
+enum RestoreOutcome {
+    Loaded(Box<Doc>, Box<PreparedTextCache>, File),
+    LockedElsewhere,
+    Failed(FileError),
+}
+
+fn is_pristine_untitled(doc: &Document, cx: &App) -> bool {
+    doc.path().is_none()
+        && doc.state() == DocState::Ready
+        && !doc.is_modified(cx)
+        && doc.part_count(cx) == 0
+        && doc.net_count(cx) == 0
+        && !doc.can_undo(cx)
+        && !doc.can_redo(cx)
+}
+
+fn parse_untitled_number(name: &str) -> Option<u32> {
+    name.strip_prefix("Untitled ")?.trim().parse::<u32>().ok()
+}
+
+fn register_mouse_input_capture<E: gpui::MouseEvent>(
+    window: &mut Window,
+    clock: &Rc<Cell<Option<Instant>>>,
+) {
+    let clock = clock.clone();
+    window.on_mouse_event(move |_: &E, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            clock.set(Some(cx.background_executor().now()));
+        }
+    });
+}
+
+fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
+    let (id, label) = match panel {
+        Panel::Toolbox => ("splitter-toolbox", "Toolbox splitter"),
+        Panel::Spreadsheet | Panel::Results => ("splitter-bottom", "Bottom dock splitter"),
+    };
+    let splitter = match panel {
+        Panel::Toolbox => Splitter::vertical(id),
+        Panel::Spreadsheet | Panel::Results => Splitter::horizontal(id),
+    };
+    splitter.aria_label(label).on_drag(cx.listener(
+        move |this, event: &SplitterDragEvent, _, cx| {
+            this.drag_splitter(panel, f32::from(event.delta), cx);
+        },
+    ))
+}
+
+fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {
+    panel
+        .clone()
+        .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let active = theme::theme(cx);
+        if let Some(remaining) = self.frames_remaining {
+            self.frames_remaining = NonZeroU64::new(remaining.get() - 1);
+            if self.frames_remaining.is_some() {
+                window.request_animation_frame();
+            } else {
+                // At this pin next-frame callbacks run before the following draw, so the
+                // final render has been presented before we quit. No timer estimates.
+                window.on_next_frame(|_, cx| cx.quit());
+            }
+        }
+        let root = div()
+            .size_full()
+            .bg(theme::color(active.bg_backdrop))
+            .text_color(theme::color(active.text_primary))
+            .flex()
+            .flex_col();
+        if self.sheet.is_none() {
+            return root
+                .bg(theme::color(active.stage_paper))
+                .text_color(theme::color(active.stage_ink))
+                .child(Self::text_only());
+        }
+        self.bind_window_subscriptions(window, cx);
+        let sheet = self.sheet.as_mut().expect("checked above");
+
+        let viewport = window.viewport_size();
+        let inset = if cfg!(target_os = "linux") {
+            f32::from(window.client_inset().unwrap_or_default()) * 2.0
+        } else {
+            0.0
+        };
+        sheet.area = dock_area((
+            f32::from(viewport.width) - inset,
+            f32::from(viewport.height) - inset,
+        ));
+        let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
+
+        let loading_name = sheet.active.and_then(|idx| {
+            let doc = sheet.documents.get(idx)?.read(cx);
+            (doc.state() == DocState::Loading).then(|| doc.name().clone())
+        });
+        let sheet_area = div()
+            .id("sheet-area")
+            .debug_selector(|| "sheet-area".to_owned())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(px(SHEET_RADIUS))
+            .overflow_hidden()
+            .when_some(loading_name, |area, name| {
+                area.bg(theme::color(active.stage_paper))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("sheet-loading")
+                            .debug_selector(|| "sheet-loading".to_owned())
+                            .font_family("Inter")
+                            .text_size(px(14.0))
+                            .text_color(theme::color(active.stage_ink))
+                            .child(format!("Loading {name}\u{2026}")),
+                    )
+            })
+            .when_some(sheet.canvas.clone(), |area, canvas| {
+                area.child(canvas.cached(StyleRefinement::default().size_full()))
+            })
+            .child(
+                sheet.toast_layer.clone().cached(
+                    StyleRefinement::default()
+                        .absolute()
+                        .top(px(12.0))
+                        .right(px(12.0))
+                        .bottom(px(12.0))
+                        .left(px(12.0)),
+                ),
+            );
+        let top = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when_some(toolbox, |row, width| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .w(px(width))
+                        .h_full()
+                        .child(cached_panel(&sheet.panels[Panel::Toolbox as usize])),
+                )
+                .child(splitter(Panel::Toolbox, cx))
+            })
+            .child(sheet_area);
+        let docks = sheet.docks;
+        let left = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(top)
+            .when_some(bottom, |column, height| {
+                column.child(splitter(Panel::Spreadsheet, cx)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .gap(px(BOTTOM_PANEL_GAP))
+                        .w_full()
+                        .h(px(height))
+                        .when(docks.spreadsheet, |row| {
+                            row.child(cached_panel(&sheet.panels[Panel::Spreadsheet as usize]))
+                        })
+                        .when(docks.results, |row| {
+                            row.child(cached_panel(&sheet.panels[Panel::Results as usize]))
+                        }),
+                )
+            });
+        let body = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .mt(px(SHEET_TOP_GAP))
+            .px(px(EDGE_INSET))
+            .gap(px(STRIP_GAP))
+            .child(left)
+            .child(
+                sheet.strip.clone().cached(
+                    StyleRefinement::default()
+                        .w(px(STRIP_WIDTH))
+                        .h_full()
+                        .flex_none(),
+                ),
+            );
+
+        let input_clock_up = sheet.recovery.input_clock();
+        let input_clock_mouse = sheet.recovery.input_clock();
+        let workspace_focus = sheet.focus_handle.clone();
+        root.track_focus(&workspace_focus)
+            .key_context(actions::KeyContext::Workspace.as_str())
+            .capture_key_up(move |_, _, cx| {
+                input_clock_up.set(Some(cx.background_executor().now()));
+            })
+            .child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        register_mouse_input_capture::<MouseDownEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<MouseMoveEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<MouseUpEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<ScrollEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<PinchEvent>(window, &input_clock_mouse);
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.handle_drop(paths.paths(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewDocument, window, cx| {
+                this.new_document(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Open, window, cx| {
+                this.open_prompt(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
+                this.open_recent_index(action.index, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.save_active(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveAs, window, cx| {
+                this.save_active_as(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.next_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                this.previous_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                this.undo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                this.redo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| {
+                this.cut(cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::Copy, _, cx| {
+                this.copy(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                this.paste(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Delete, window, cx| {
+                this.delete_selection(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                this.select_all(cx);
+            }))
+            .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
+                let Some(&(_, name, action_id)) = SHEET_INSTRUMENTS
+                    .iter()
+                    .find(|entry| entry.0 == action.kind)
+                else {
+                    return;
+                };
+                this.place_instrument(action_id, name, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleToolbox, _, cx| {
+                this.toggle_panel(Panel::Toolbox, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSpreadsheet, _, cx| {
+                this.toggle_panel(Panel::Spreadsheet, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleResults, _, cx| {
+                this.toggle_panel(Panel::Results, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_fit(window, cx)))
+            .child(
+                sheet.title_bar.clone().cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(px(TITLE_BAR_HEIGHT))
+                        .flex_none(),
+                ),
+            )
+            .child(
+                sheet.toolbar.clone().cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(px(TOOLBAR_HEIGHT))
+                        .flex_none(),
+                ),
+            )
+            .child(body)
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(TAB_ROW_HEIGHT))
+                    .mt(px(TAB_ROW_GAP))
+                    .mb(px(STATUS_GAP))
+                    .px(px(EDGE_INSET))
+                    .child(
+                        sheet
+                            .tab_strip
+                            .clone()
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
+            )
+            // UD18/US3: the static StatusBar and the dynamic Readouts are sibling
+            // `.cached()` views in the bottom row, never nested: a status update then
+            // re-renders only Readouts (mark_view_dirty walks ancestor views).
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .h(px(STATUS_BAR_HEIGHT))
+                    .flex_none()
+                    .bg(theme::color(active.bg_panel))
+                    .border_t_1()
+                    .border_color(theme::color(active.rule))
+                    .child(
+                        sheet
+                            .status_bar
+                            .clone()
+                            .cached(StyleRefinement::default().flex_1().min_w_0().h_full()),
+                    )
+                    .child(
+                        sheet.readouts.clone().cached(
+                            StyleRefinement::default()
+                                .w(px(READOUTS_WIDTH))
+                                .h_full()
+                                .flex_none(),
+                        ),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        chrome::tab_strip::{
+            NEW_TAB_SIZE, TAB_EXTRA_WIDTH, TAB_GAP, tab_selector, toggle_selector,
+        },
+        instruments::strip::{
+            DIVIDER_INSET, DIVIDER_WIDTH, STRIP_ITEM_INSET, STRIP_ITEM_PITCH, STRIP_ITEM_SIZE,
+            STRIP_PADDING_TOP, item_selector,
+        },
+        panels::{BOTTOM_DEFAULT_HEIGHT, SHEET_MIN_HEIGHT, SHEET_MIN_WIDTH, TOOLBOX_DEFAULT_WIDTH},
+        shell::test_support::*,
+        widgets::splitter::SPLITTER_HIT_SIZE,
+    };
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
+
+    /// The sheet at 1440x900 with no dock open (UK4): x = 8, y = 92 (6 below the 36 + 50 of
+    /// title bar and toolbar), 6 left of the 52 px strip that ends 8 from the right edge, and
+    /// 8 above the tab row, which ends 10 above the 40 px status bar.
+    const SHEET: (f32, f32, f32, f32) = (8.0, 92.0, 1366.0, 718.0);
+
+    #[gpui::test]
+    fn uk4_sheet_area_and_instruments_strip_at_1440x900(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        assert_eq!(rect(bounds(cx, "sheet-area")), SHEET);
+        assert_eq!(dock_area((1440.0, 900.0)), (SHEET.2, SHEET.3));
+        let strip = rect(bounds(cx, "instruments-strip"));
+        assert_eq!(strip, (1380.0, 92.0, STRIP_WIDTH, 718.0), "strip");
+        assert_eq!(strip.0 - (SHEET.0 + SHEET.2), STRIP_GAP, "6 from the sheet");
+        assert_eq!(
+            1440.0 - (strip.0 + strip.2),
+            EDGE_INSET,
+            "8 from the right edge"
+        );
+
+        // Items 36x36 every 44 from 10 below the strip's top; a divider, then the probe.
+        let instruments: Vec<_> = InstrumentKind::ALL
+            .into_iter()
+            .filter(|kind| *kind != InstrumentKind::Probe)
+            .collect();
+        for (index, kind) in instruments.iter().enumerate() {
+            let item = rect(bounds(cx, &item_selector(*kind)));
+            let y = strip.1 + STRIP_PADDING_TOP + STRIP_ITEM_PITCH * index as f32;
+            assert_eq!(
+                item,
+                (
+                    strip.0 + STRIP_ITEM_INSET,
+                    y,
+                    STRIP_ITEM_SIZE,
+                    STRIP_ITEM_SIZE
+                ),
+                "{kind:?}"
+            );
+        }
+        let slots_end = strip.1 + STRIP_PADDING_TOP + STRIP_ITEM_PITCH * instruments.len() as f32;
+        assert_eq!(
+            rect(bounds(cx, "strip-divider")),
+            (strip.0 + DIVIDER_INSET, slots_end + 2.0, DIVIDER_WIDTH, 1.0),
+            "divider (mockup: 2 below the last slot)"
+        );
+        assert_eq!(
+            rect(bounds(cx, &item_selector(InstrumentKind::Probe))),
+            (
+                strip.0 + STRIP_ITEM_INSET,
+                slots_end + 10.0,
+                STRIP_ITEM_SIZE,
+                STRIP_ITEM_SIZE
+            ),
+            "probe (mockup: 10 below the last slot)"
+        );
+    }
+
+    /// UK6 status slots (U1.8): message at x = 14, hint at x = 220, ERC ending at the
+    /// readouts at 1440x900; at the 960 minimum the hint shrinks and ERC stays in the bar.
+    #[gpui::test]
+    fn uk6_status_slots_at_1440x900_and_at_minimum_width(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        let message = rect(bounds(cx, "status-message"));
+        let hint = rect(bounds(cx, "status-hint"));
+        let erc = rect(bounds(cx, "status-erc"));
+        assert_eq!(message.0, 14.0, "message at x = 14 (UK6)");
+        assert_eq!(hint.0, 220.0, "hint at x = 220 (UK6)");
+        assert!(
+            (740.0..=800.0).contains(&erc.0) && erc.0 + erc.2 <= 840.0,
+            "ERC ends at the readouts, got {erc:?}"
+        );
+
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        cx.run_until_parked();
+        let erc = rect(bounds(cx, "status-erc"));
+        assert!(
+            erc.0 >= 220.0 && erc.0 + erc.2 <= 360.0,
+            "ERC stays inside the 360 px bar at minimum width, got {erc:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn uk5_tab_row_at_1440x900(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        let row = rect(bounds(cx, "tab-strip"));
+        assert_eq!(
+            row,
+            (8.0, 818.0, 1424.0, TAB_ROW_HEIGHT),
+            "8 below the sheet"
+        );
+        assert_eq!(row.1 - (SHEET.1 + SHEET.3), TAB_ROW_GAP);
+        assert_eq!(900.0 - STATUS_BAR_HEIGHT - (row.1 + row.3), STATUS_GAP);
+
+        let tab = rect(bounds(cx, &tab_selector(0)));
+        let label = rect(bounds(cx, "tab-0-label"));
+        assert_eq!((tab.0, tab.1, tab.3), (8.0, 818.0, TAB_ROW_HEIGHT));
+        assert_eq!(tab.2, label.2 + TAB_EXTRA_WIDTH, "tab = label + 32 (UK5)");
+        assert_eq!(
+            label.0 - tab.0,
+            14.0,
+            "label 14 from the tab's edge (mockup)"
+        );
+        assert!(
+            cx.debug_bounds("tab-0-modified").is_none(),
+            "untitled, not modified"
+        );
+        let plus = rect(bounds(cx, "tab-new"));
+        assert_eq!(
+            plus,
+            (tab.0 + tab.2 + TAB_GAP, 818.0, NEW_TAB_SIZE, NEW_TAB_SIZE),
+            "\"+\" 32x32, 6 after the tab"
+        );
+
+        // Toggles right-aligned at the row's end, 6 apart, 32 high.
+        let mut right = row.0 + row.2;
+        for panel in Panel::ALL.into_iter().rev() {
+            let toggle = rect(bounds(cx, toggle_selector(panel)));
+            assert_eq!(toggle.0 + toggle.2, right, "{panel:?} right edge");
+            assert_eq!((toggle.1, toggle.3), (818.0, TAB_ROW_HEIGHT), "{panel:?}");
+            right = toggle.0 - TAB_GAP;
+        }
+        assert_eq!(
+            1440.0 - (row.0 + row.2),
+            EDGE_INSET,
+            "toggles end 8 from the edge"
+        );
+    }
+
+    #[gpui::test]
+    fn uk5_a_modified_tab_is_12_wider_with_its_dot(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let plain = rect(bounds(cx, "tab-0"));
+        let strip = cx.update(|_, cx| h.workspace.read(cx).tab_strip().unwrap().clone());
+        cx.update(|_, cx| {
+            strip.update(cx, |strip, cx| {
+                let tabs = vec![TabInfo {
+                    title: FIRST_UNTITLED.into(),
+                    modified: true,
+                }];
+                strip.set_tabs(tabs, 0, cx);
+            })
+        });
+        cx.run_until_parked();
+        let modified = rect(bounds(cx, "tab-0"));
+        let dot = rect(bounds(cx, "tab-0-modified"));
+        assert_eq!(
+            modified.2,
+            plain.2 + 12.0,
+            "UK5: + 12 with the modified dot"
+        );
+        assert_eq!((dot.2, dot.3), (6.0, 6.0), "6 px dot");
+        assert_eq!(
+            modified.0 + modified.2 - (dot.0 + dot.2),
+            12.0,
+            "12 from the edge"
+        );
+    }
+
+    #[gpui::test]
+    fn uk11_docks_at_1440x900(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        keys(cx, "ctrl-1 ctrl-2 ctrl-3");
+        let top = SHEET.3 - BOTTOM_DEFAULT_HEIGHT - SPLITTER_HIT_SIZE;
+        assert_eq!(
+            rect(bounds(cx, "dock-toolbox")),
+            (8.0, 92.0, TOOLBOX_DEFAULT_WIDTH, top),
+            "Toolbox left of the sheet, 260 wide"
+        );
+        assert_eq!(
+            rect(bounds(cx, "splitter-toolbox")),
+            (268.0, 92.0, SPLITTER_HIT_SIZE, top),
+            "6 px splitter hit area"
+        );
+        assert_eq!(
+            rect(bounds(cx, "sheet-area")),
+            (
+                274.0,
+                92.0,
+                SHEET.2 - TOOLBOX_DEFAULT_WIDTH - SPLITTER_HIT_SIZE,
+                top
+            )
+        );
+        assert_eq!(
+            rect(bounds(cx, "splitter-bottom")),
+            (8.0, 92.0 + top, SHEET.2, SPLITTER_HIT_SIZE)
+        );
+        let bottom_y = 92.0 + top + SPLITTER_HIT_SIZE;
+        let half = (SHEET.2 - crate::panels::BOTTOM_PANEL_GAP) / 2.0;
+        assert_eq!(
+            rect(bounds(cx, "dock-spreadsheet")),
+            (8.0, bottom_y, half, BOTTOM_DEFAULT_HEIGHT),
+            "Spreadsheet and Results side by side, 240 high"
+        );
+        assert_eq!(
+            rect(bounds(cx, "dock-results")),
+            (8.0 + half + 6.0, bottom_y, half, BOTTOM_DEFAULT_HEIGHT)
+        );
+        // The strip and the tab row do not move.
+        assert_eq!(rect(bounds(cx, "instruments-strip")).1, 92.0);
+        assert_eq!(rect(bounds(cx, "tab-strip")).1, 818.0);
+
+        // At the minimum window size the bottom dock gives way so the sheet keeps 240.
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        cx.run_until_parked();
+        let sheet = rect(bounds(cx, "sheet-area"));
+        assert!(
+            sheet.2 >= SHEET_MIN_WIDTH && sheet.3 >= SHEET_MIN_HEIGHT,
+            "{sheet:?}"
+        );
+        assert_eq!(
+            sheet.3, SHEET_MIN_HEIGHT,
+            "the bottom dock shrank to keep 240"
+        );
+        assert_eq!(rect(bounds(cx, "dock-toolbox")).2, TOOLBOX_DEFAULT_WIDTH);
+    }
+
+    #[gpui::test]
+    fn utc_dock_toggles_draw_next_frame_and_a_splitter_drag_paints_at_most_once_per_frame(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        // Ctrl+1 is the first key in a fresh, mouse-modality window: one modality switch.
+        let (mut modality_paints, mut modality_switches) = to_keyboard(&h, cx);
+        for (key, panel) in [
+            ("ctrl-1", Panel::Toolbox),
+            ("ctrl-2", Panel::Spreadsheet),
+            ("ctrl-3", Panel::Results),
+        ] {
+            assert!(cx.debug_bounds(panel.selector()).is_none());
+            let before = h.sheet_paints(cx);
+            keys(cx, key);
+            assert!(
+                cx.debug_bounds(panel.selector()).is_some(),
+                "{key}: {panel:?} drawn in the next frame"
+            );
+            let paints = h.sheet_paints(cx) - before;
+            assert!(paints <= 1, "{key}: {paints} sheet paints for one frame");
+            let sheet = rect(bounds(cx, "sheet-area"));
+            assert!(sheet.2 >= SHEET_MIN_WIDTH && sheet.3 >= SHEET_MIN_HEIGHT);
+        }
+
+        // Drag the bottom splitter 100 px up over 20 frames.
+        let splitter = bounds(cx, "splitter-bottom").center();
+        let (paints, switches) = to_mouse(&h, cx);
+        modality_paints += paints;
+        modality_switches += switches;
+        assert_eq!(switches, 1);
+        let dock_before = rect(bounds(cx, "dock-spreadsheet")).3;
+        // Already in mouse modality: hovering the splitter and pressing it change no viewport,
+        // so each is measured on its own and paints the sheet 0 times.
+        assert!(!keyboard_modality(cx));
+        let before = h.sheet_paints(cx);
+        cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "moving onto the splitter: 0 sheet paints"
+        );
+        let before = h.sheet_paints(cx);
+        cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "pressing the splitter: 0 sheet paints"
+        );
+        let mut at = splitter;
+        for frame in 0..20 {
+            let before = h.sheet_paints(cx);
+            at = point(at.x, at.y - px(5.0));
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+            let paints = h.sheet_paints(cx) - before;
+            assert!(paints <= 1, "frame {frame}: {paints} sheet paints");
+            let sheet = rect(bounds(cx, "sheet-area"));
+            assert!(
+                sheet.2 >= SHEET_MIN_WIDTH && sheet.3 >= SHEET_MIN_HEIGHT,
+                "frame {frame}: sheet {sheet:?}"
+            );
+        }
+        let before = h.sheet_paints(cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            h.sheet_paints(cx),
+            before,
+            "releasing the splitter: 0 sheet paints"
+        );
+        assert!(!keyboard_modality(cx), "no modality switch during the drag");
+        assert_eq!(
+            rect(bounds(cx, "dock-spreadsheet")).3,
+            dock_before + 100.0,
+            "the bottom dock followed the drag"
+        );
+        assert!(h.sheet_focused(cx), "the drag moved no focus");
+        assert!(modality_paints <= modality_switches);
+    }
+
+    fn place_symbol_cmd(name: &str, designator: &str, x: i32) -> omnia_doc::Command {
+        let lib = SymbolLibrary::builtin();
+        let symbol = lib.by_name(name).unwrap();
+        lib.place_command(
+            symbol,
+            omnia_doc::Pt {
+                x: x * omnia_doc::GRID_NM,
+                y: 0,
+            },
+            omnia_doc::Orient::default(),
+            designator.into(),
+            "1k".into(),
+        )
+    }
+
+    fn doc_at(h: &H, index: usize, cx: &mut VisualTestContext) -> Entity<Document> {
+        cx.update(|_, cx| h.workspace.read(cx).documents()[index].clone())
+    }
+
+    fn active_title(h: &H, cx: &mut VisualTestContext) -> String {
+        cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .title_bar()
+                .unwrap()
+                .read(cx)
+                .title()
+                .to_string()
+        })
+    }
+
+    #[gpui::test]
+    fn utc_new_creates_sequential_untitled_tabs_and_activates_them(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 1);
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+
+        keys(cx, "ctrl-n ctrl-n");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3);
+            assert_eq!(ws.active_index(), Some(2));
+            let strip = ws.tab_strip().unwrap().read(cx);
+            assert_eq!(strip.active(), 2);
+            assert_eq!(
+                strip
+                    .tabs()
+                    .iter()
+                    .map(|t| (t.title.as_ref(), t.modified))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("Untitled 1", false),
+                    ("Untitled 2", false),
+                    ("Untitled 3", false),
+                ]
+            );
+            let state = ws.command_state().unwrap().read(cx);
+            assert_eq!(state.tab_count, 3);
+            assert!(state.has_document);
+            assert!(!state.modified);
+            assert!(state.untitled);
+        });
+        assert_eq!(active_title(&h, cx), "Untitled 3 \u{2014} Omnia");
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert!(cx.debug_bounds("tab-1-modified").is_none());
+        assert!(cx.debug_bounds("tab-2-modified").is_none());
+        assert!(cx.debug_bounds("tab-2").is_some());
+
+        // Clicking "+" creates Untitled 4 and activates it.
+        click_on(cx, "tab-new");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 4);
+            assert_eq!(ws.active_index(), Some(3));
+            assert_eq!(
+                ws.active_document().unwrap().read(cx).name().as_ref(),
+                "Untitled 4"
+            );
+        });
+        assert_eq!(active_title(&h, cx), "Untitled 4 \u{2014} Omnia");
+    }
+
+    #[gpui::test]
+    fn next_and_previous_tab_gate_on_count_and_wrap(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        // With one tab, NextTab and PreviousTab are disabled (UINV5) and do nothing.
+        keys(cx, "ctrl-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        keys(cx, "ctrl-shift-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+
+        keys(cx, "ctrl-n ctrl-n");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(2)
+        );
+        keys(cx, "ctrl-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        keys(cx, "ctrl-shift-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(2)
+        );
+        keys(cx, "ctrl-shift-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(1)
+        );
+
+        // Clicking tab 0 activates it without stealing focus from the sheet.
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert!(cx.update(|window, cx| {
+            h.workspace
+                .read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        }));
+
+        // Window > Next Tab and Window > Previous Tab in the menu bar match Ctrl+Tab.
+        keys(cx, "alt-w enter");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(1)
+        );
+        keys(cx, "alt-w down enter");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+    }
+
+    #[gpui::test]
+    fn utc_tabs_preserves_camera_selection_undo_and_cursor_across_switches(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc_a = doc_at(&h, 0, cx);
+        let canvas_a = cx.update(|_, cx| doc_a.read(cx).canvas().clone());
+        let entity_a = cx.update(|_, cx| doc_a.read(cx).doc().clone());
+        let overlay_a = cx.update(|_, cx| canvas_a.read(cx).overlay().unwrap());
+
+        // Populate A with two parts and undo one so undo and redo depths are non-zero.
+        let mut r1_id = None;
+        cx.update(|_, cx| {
+            entity_a.update(cx, |doc, cx| {
+                let ch = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                r1_id = ch.added.first().copied();
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 6))
+                    .unwrap();
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        // Select R1 in A, pan via middle-drag, and zoom via scroll wheel.
+        cx.update(|_, cx| {
+            overlay_a.update(cx, |o, cx| o.set_selection(r1_id, cx));
+        });
+        cx.simulate_mouse_down(SHEET_POINT, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_move(
+            point(SHEET_POINT.x + px(48.0), SHEET_POINT.y - px(32.0)),
+            MouseButton::Middle,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            point(SHEET_POINT.x + px(48.0), SHEET_POINT.y - px(32.0)),
+            MouseButton::Middle,
+            Modifiers::none(),
+        );
+        cx.simulate_event(gpui::ScrollEvent {
+            position: SHEET_POINT,
+            delta: gpui::ScrollDelta::Lines(point(0.0, 6.0)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+
+        let (zoom_a, origin_a, sel_a, cursor_a, can_undo_a, can_redo_a) = cx.update(|_, cx| {
+            let cam = canvas_a.read(cx).camera();
+            let d = entity_a.read(cx);
+            (
+                cam.zoom(),
+                cam.world_to_screen(omnia_doc::Pt::ZERO),
+                overlay_a.read(cx).selection().to_vec(),
+                d.history_cursor(),
+                d.can_undo(),
+                d.can_redo(),
+            )
+        });
+        assert!(zoom_a > 1.0);
+        assert_eq!(sel_a.len(), 1);
+        assert!(can_undo_a && can_redo_a);
+
+        // Open B (starts fresh at 100%, empty selection, cursor 0).
+        keys(cx, "ctrl-n");
+        let doc_b = doc_at(&h, 1, cx);
+        let canvas_b = cx.update(|_, cx| doc_b.read(cx).canvas().clone());
+        let entity_b = cx.update(|_, cx| doc_b.read(cx).doc().clone());
+        let (zoom_b, origin_b, cursor_b) = cx.update(|_, cx| {
+            let cam = canvas_b.read(cx).camera();
+            (
+                cam.zoom(),
+                cam.world_to_screen(omnia_doc::Pt::ZERO),
+                entity_b.read(cx).history_cursor(),
+            )
+        });
+        assert_eq!(zoom_b, 1.0);
+        assert_ne!(origin_b, origin_a);
+
+        // Switch back to A, then switch between A and B ten times.
+        click_on(cx, "tab-0");
+        assert!(
+            (f64::from(cx.update(|_, cx| {
+                h.workspace
+                    .read(cx)
+                    .readouts()
+                    .unwrap()
+                    .read(cx)
+                    .status()
+                    .zoom
+            })) - zoom_a)
+                .abs()
+                < 1e-4,
+            "Readouts follows A's zoom on switch (U1.8 follow)"
+        );
+        for _ in 0..10 {
+            keys(cx, "ctrl-tab");
+            assert_eq!(
+                cx.update(|_, cx| h.workspace.read(cx).active_index()),
+                Some(1)
+            );
+            assert_eq!(
+                cx.update(|_, cx| h
+                    .workspace
+                    .read(cx)
+                    .readouts()
+                    .unwrap()
+                    .read(cx)
+                    .status()
+                    .zoom),
+                zoom_b as f32
+            );
+            keys(cx, "ctrl-shift-tab");
+            assert_eq!(
+                cx.update(|_, cx| h.workspace.read(cx).active_index()),
+                Some(0)
+            );
+        }
+
+        cx.update(|_, cx| {
+            let cam = canvas_a.read(cx).camera();
+            let d = entity_a.read(cx);
+            assert_eq!(cam.zoom(), zoom_a);
+            assert_eq!(cam.world_to_screen(omnia_doc::Pt::ZERO), origin_a);
+            assert_eq!(overlay_a.read(cx).selection(), sel_a.as_slice());
+            assert_eq!(d.history_cursor(), cursor_a);
+            assert_eq!(d.can_undo(), can_undo_a);
+            assert_eq!(d.can_redo(), can_redo_a);
+
+            let cam_b = canvas_b.read(cx).camera();
+            let db = entity_b.read(cx);
+            assert_eq!(cam_b.zoom(), zoom_b);
+            assert_eq!(cam_b.world_to_screen(omnia_doc::Pt::ZERO), origin_b);
+            assert!(
+                canvas_b
+                    .read(cx)
+                    .overlay()
+                    .unwrap()
+                    .read(cx)
+                    .selection()
+                    .is_empty()
+            );
+            assert_eq!(db.history_cursor(), cursor_b);
+            assert!(!db.can_undo());
+            assert!(!db.can_redo());
+        });
+
+        // Esc routes to the active tab's SheetCanvas (`set_sheet_cancel` updated on switch).
+        click_on(cx, "tab-1");
+        click_on(cx, &item_selector(InstrumentKind::Oscilloscope));
+        assert!(matches!(
+            cx.update(|_, cx| canvas_b.read(cx).tool(cx)),
+            Tool::Place(_)
+        ));
+        keys(cx, "escape");
+        assert_eq!(cx.update(|_, cx| canvas_b.read(cx).tool(cx)), Tool::Select);
+    }
+
+    #[gpui::test]
+    fn uinv6_modified_dot_title_command_state_and_part_picker_sync_in_same_frame(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc_a = doc_at(&h, 0, cx);
+        let entity_a = cx.update(|_, cx| doc_a.read(cx).doc().clone());
+
+        // Add one resistor to A: tab dot, title dot, CommandState, PartPicker, MenuBar and
+        // active_counts all update in the same frame.
+        cx.update(|_, cx| {
+            entity_a.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("tab-0-modified").is_some());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2022} \u{2014} Omnia");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert!(ws.command_state().unwrap().read(cx).modified);
+            assert!(ws.command_state().unwrap().read(cx).can_undo);
+            assert_eq!(ws.active_counts(), Some((1, 2)));
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 1);
+            assert_eq!(picker.in_use()[0].label, "Resistor");
+            assert_eq!(picker.in_use()[0].count, 1);
+        });
+
+        // Open Place > Part > In use and confirm MenuBar follows A.
+        let resistor_id = SymbolLibrary::builtin()
+            .by_name("Resistor-IEEE-Standard")
+            .unwrap();
+        keys(cx, "alt-p");
+        assert!(cx.debug_bounds("menu-sub-part").is_some());
+        keys(cx, "right");
+        assert!(cx.debug_bounds("menu-sub-part-in-use").is_some());
+        keys(cx, "up right");
+        let _ = bounds(cx, &format!("menu-part-{}", resistor_id.0));
+        keys(cx, "escape escape escape");
+
+        // Mark A saved: dot disappears from tab, title and CommandState in the same frame.
+        cx.update(|_, cx| doc_a.update(cx, |d, cx| d.mark_saved(cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+        assert!(!cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .command_state()
+                .unwrap()
+                .read(cx)
+                .modified
+        }));
+
+        // Open B (0 parts): PartPicker, counts and title follow B; A keeps its state.
+        keys(cx, "ctrl-n");
+        let doc_b = doc_at(&h, 1, cx);
+        let entity_b = cx.update(|_, cx| doc_b.read(cx).doc().clone());
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_counts(), Some((0, 0)));
+            assert_eq!(
+                ws.toolbar()
+                    .unwrap()
+                    .read(cx)
+                    .picker()
+                    .read(cx)
+                    .in_use_total(),
+                0
+            );
+            assert!(!ws.command_state().unwrap().read(cx).modified);
+        });
+        assert_eq!(active_title(&h, cx), "Untitled 2 \u{2014} Omnia");
+
+        // Edit A while B is active: tab-0 shows its dot, while B remains unmodified and active.
+        cx.update(|_, cx| {
+            entity_a.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Capacitor-IEEE-NonPolarized", "C1", 6))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-0-modified").is_some());
+        assert!(cx.debug_bounds("tab-1-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 2 \u{2014} Omnia");
+        assert!(!cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .command_state()
+                .unwrap()
+                .read(cx)
+                .modified
+        }));
+
+        // Switch back to A: TitleBar, CommandState, PartPicker and counts reflect A (2 parts, 4 nets).
+        click_on(cx, "tab-0");
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2022} \u{2014} Omnia");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert!(ws.command_state().unwrap().read(cx).modified);
+            assert_eq!(ws.active_counts(), Some((2, 4)));
+            assert_eq!(
+                ws.toolbar()
+                    .unwrap()
+                    .read(cx)
+                    .picker()
+                    .read(cx)
+                    .in_use_total(),
+                2
+            );
+            // Undo back to R1 (the save point) clears modified in the same frame.
+            entity_a.update(cx, |doc, cx| {
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+        assert!(!cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .command_state()
+                .unwrap()
+                .read(cx)
+                .modified
+        }));
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_counts()),
+            Some((1, 2))
+        );
+        let _ = entity_b;
+    }
+
+    #[gpui::test]
+    fn uinv2_tab_hover_active_click_and_doc_events_do_not_paint_the_sheet(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        keys(cx, "ctrl-n");
+        let (paints, switches) = to_mouse(&h, cx);
+        assert!(paints <= switches);
+        let active_canvas = cx.update(|_, cx| h.workspace.read(cx).canvas().unwrap().clone());
+        let doc_0 = doc_at(&h, 0, cx);
+        let inactive_canvas = cx.update(|_, cx| doc_0.read(cx).canvas().clone());
+        let before_active = cx.update(|_, cx| active_canvas.read(cx).render_count());
+        let before_inactive = cx.update(|_, cx| inactive_canvas.read(cx).render_count());
+
+        for selector in ["tab-0", "tab-1", "tab-new"] {
+            move_to(cx, selector);
+            assert_eq!(to_mouse(&h, cx), (0, 0));
+        }
+        // Clicking the already-active tab (tab-1) paints nothing.
+        click_on(cx, "tab-1");
+        assert_eq!(
+            cx.update(|_, cx| active_canvas.read(cx).render_count()),
+            before_active
+        );
+        assert_eq!(
+            cx.update(|_, cx| inactive_canvas.read(cx).render_count()),
+            before_inactive
+        );
+
+        // Editing the active document via Doc updates chrome without painting SheetView.
+        let active_doc = cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone()
+        });
+        cx.update(|_, cx| {
+            active_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| active_canvas.read(cx).render_count()),
+            before_active,
+            "DocumentEvent chrome updates never paint SheetView"
+        );
+
+        // Switching to an inactive tab paints the incoming sheet at most once and the outgoing
+        // sheet 0 times.
+        let before_outgoing = cx.update(|_, cx| active_canvas.read(cx).render_count());
+        let before_incoming = cx.update(|_, cx| inactive_canvas.read(cx).render_count());
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        let outgoing_paints =
+            cx.update(|_, cx| active_canvas.read(cx).render_count()) - before_outgoing;
+        let incoming_paints =
+            cx.update(|_, cx| inactive_canvas.read(cx).render_count()) - before_incoming;
+        assert_eq!(outgoing_paints, 0, "outgoing sheet never paints on switch");
+        assert!(
+            incoming_paints <= 1,
+            "incoming sheet paints at most once on switch (got {incoming_paints})"
+        );
+    }
+
+    #[gpui::test]
+    fn uq14_tab_switch_preserves_chrome_focus_and_focuses_sheet_when_unfocused(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        keys(cx, "ctrl-n");
+        let doc_0 = doc_at(&h, 0, cx);
+        let doc_1 = doc_at(&h, 1, cx);
+        let canvas_0 = cx.update(|_, cx| doc_0.read(cx).canvas().clone());
+        let canvas_1 = cx.update(|_, cx| doc_1.read(cx).canvas().clone());
+
+        // (a) Switching tabs while focus is on a chrome control leaves focus unchanged.
+        let chrome_focus = cx.update(|window, cx| {
+            let focus = h
+                .workspace
+                .read(cx)
+                .toolbar()
+                .unwrap()
+                .read(cx)
+                .picker()
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(0))
+                .clone();
+            window.focus(&focus, cx);
+            focus
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| chrome_focus.is_focused(window)));
+        assert!(!cx.update(|window, cx| canvas_1.read(cx).focus_handle().is_focused(window)));
+
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert!(
+            cx.update(|window, _| chrome_focus.is_focused(window)),
+            "pointer tab switch preserves focus outside the sheet"
+        );
+        assert!(!cx.update(|window, cx| canvas_0.read(cx).focus_handle().is_focused(window)));
+
+        keys(cx, "ctrl-tab");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(1)
+        );
+        assert!(
+            cx.update(|window, _| chrome_focus.is_focused(window)),
+            "keyboard tab switch preserves focus outside the sheet"
+        );
+
+        // (b) Switching tabs when nothing is focused focuses the incoming sheet.
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        assert!(
+            cx.update(|window, cx| canvas_0.read(cx).focus_handle().is_focused(window)),
+            "tab switch focuses incoming sheet when nothing was focused"
+        );
+    }
+
+    #[derive(Clone, Debug)]
+    enum TabOp {
+        Switch(usize),
+        Next,
+        Prev,
+        Pan(i8, i8),
+        Zoom(i8),
+        Select(u8),
+        SetTool(u8),
+        Apply,
+        Undo,
+        Redo,
+    }
+
+    fn op_strategy() -> proptest::strategy::BoxedStrategy<TabOp> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (0usize..3).prop_map(TabOp::Switch),
+            Just(TabOp::Next),
+            Just(TabOp::Prev),
+            (-40i8..=40, -40i8..=40).prop_map(|(dx, dy)| TabOp::Pan(dx, dy)),
+            (-3i8..=3)
+                .prop_filter("non-zero zoom", |z| *z != 0)
+                .prop_map(TabOp::Zoom),
+            (0u8..4).prop_map(TabOp::Select),
+            (0u8..3).prop_map(TabOp::SetTool),
+            Just(TabOp::Apply),
+            Just(TabOp::Undo),
+            Just(TabOp::Redo),
+        ]
+        .boxed()
+    }
+
+    #[derive(Clone, Debug)]
+    struct DocOracle {
+        zoom: f64,
+        origin: gpui::Point<f64>,
+        selection: Vec<omnia_doc::ItemId>,
+        tool: Tool,
+        cursor: u64,
+        can_undo: bool,
+        can_redo: bool,
+        modified: bool,
+    }
+
+    fn snapshot_doc(doc: &Entity<Document>, cx: &App) -> DocOracle {
+        let d = doc.read(cx);
+        let canvas = d.canvas().read(cx);
+        let cam = canvas.camera();
+        let overlay = canvas.overlay().unwrap();
+        let raw_doc = d.doc().read(cx);
+        DocOracle {
+            zoom: cam.zoom(),
+            origin: cam.world_to_screen(omnia_doc::Pt::ZERO),
+            selection: overlay.read(cx).selection().to_vec(),
+            tool: canvas.tool(cx),
+            cursor: raw_doc.history_cursor(),
+            can_undo: raw_doc.can_undo(),
+            can_redo: raw_doc.can_redo(),
+            modified: d.is_modified(cx),
+        }
+    }
+
+    fn run_uinv8_tab_op_sequence(ops: Vec<TabOp>) {
+        let mut app = TestAppContext::single();
+        let (h, cx) = open(&mut app);
+        keys(cx, "ctrl-n ctrl-n");
+        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 3);
+
+        let docs: Vec<Entity<Document>> =
+            cx.update(|_, cx| h.workspace.read(cx).documents().to_vec());
+        // Seed each tab with 3 distinct parts so selection & undo/redo are meaningful.
+        let mut items_by_doc: Vec<Vec<omnia_doc::ItemId>> = vec![Vec::new(); 3];
+        cx.update(|_, cx| {
+            for (i, doc) in docs.iter().enumerate() {
+                let raw = doc.read(cx).doc().clone();
+                raw.update(cx, |d, cx| {
+                    for k in 0..3 {
+                        let des = format!("R{}_{}", i + 1, k + 1);
+                        let ch = d
+                            .apply(place_symbol_cmd("Resistor-IEEE-Standard", &des, k * 8))
+                            .unwrap();
+                        items_by_doc[i].push(ch.added[0]);
+                    }
+                    cx.notify();
+                });
+                doc.update(cx, |d, cx| d.mark_saved(cx));
+            }
+        });
+        cx.run_until_parked();
+
+        let mut oracle: Vec<DocOracle> =
+            cx.update(|_, cx| docs.iter().map(|d| snapshot_doc(d, cx)).collect());
+        let mut active = 2usize;
+        let mut next_part_x = 30i32;
+
+        for op in ops {
+            match op {
+                TabOp::Switch(target) => {
+                    let sel = tab_selector(target);
+                    click_on(cx, &sel);
+                    active = target;
+                }
+                TabOp::Next => {
+                    keys(cx, "ctrl-tab");
+                    active = (active + 1) % 3;
+                }
+                TabOp::Prev => {
+                    keys(cx, "ctrl-shift-tab");
+                    active = if active == 0 { 2 } else { active - 1 };
+                }
+                TabOp::Pan(dx, dy) => {
+                    if dx != 0 || dy != 0 {
+                        cx.simulate_mouse_down(SHEET_POINT, MouseButton::Middle, Modifiers::none());
+                        let to = point(
+                            SHEET_POINT.x + px(f32::from(dx)),
+                            SHEET_POINT.y + px(f32::from(dy)),
+                        );
+                        cx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::none());
+                        cx.simulate_mouse_up(to, MouseButton::Middle, Modifiers::none());
+                        cx.run_until_parked();
+                    }
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Zoom(notches) => {
+                    cx.simulate_event(gpui::ScrollEvent {
+                        position: SHEET_POINT,
+                        delta: gpui::ScrollDelta::Lines(point(0.0, f32::from(notches) * 3.0)),
+                        ..Default::default()
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Select(mask) => {
+                    let items: Vec<_> = items_by_doc[active]
+                        .iter()
+                        .enumerate()
+                        .filter(|&(idx, _)| {
+                            u32::try_from(idx)
+                                .ok()
+                                .and_then(|shift| mask.checked_shr(shift))
+                                .is_some_and(|bits| bits & 1 == 1)
+                        })
+                        .map(|(_, item)| *item)
+                        .collect();
+                    cx.update(|_, cx| {
+                        let overlay = docs[active].read(cx).canvas().read(cx).overlay().unwrap();
+                        overlay.update(cx, |o, cx| o.set_selection(items, cx));
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::SetTool(kind) => {
+                    let tool = match kind % 3 {
+                        0 => Tool::Select,
+                        1 => Tool::Wire,
+                        _ => Tool::Place(
+                            SymbolLibrary::builtin()
+                                .by_name("Resistor-IEEE-Standard")
+                                .unwrap(),
+                        ),
+                    };
+                    cx.update(|_, cx| {
+                        let canvas = docs[active].read(cx).canvas().clone();
+                        canvas.update(cx, |c, cx| c.set_tool(tool, cx));
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Apply => {
+                    next_part_x += 8;
+                    let x = next_part_x;
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            let des = format!("RX_{x}");
+                            let ch = d
+                                .apply(place_symbol_cmd("Capacitor-IEEE-NonPolarized", &des, x))
+                                .unwrap();
+                            items_by_doc[active].push(ch.added[0]);
+                            cx.notify();
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Undo => {
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            if d.undo().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Redo => {
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            if d.redo().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+            }
+
+            // Every document (active and inactive) must match its oracle after every step.
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                assert_eq!(ws.active_index(), Some(active));
+                for (i, doc) in docs.iter().enumerate() {
+                    let actual = snapshot_doc(doc, cx);
+                    assert_eq!(actual.zoom, oracle[i].zoom, "tab {i} zoom");
+                    assert_eq!(actual.origin, oracle[i].origin, "tab {i} origin");
+                    assert_eq!(actual.selection, oracle[i].selection, "tab {i} selection");
+                    assert_eq!(actual.tool, oracle[i].tool, "tab {i} tool");
+                    assert_eq!(actual.cursor, oracle[i].cursor, "tab {i} cursor");
+                    assert_eq!(actual.can_undo, oracle[i].can_undo, "tab {i} can_undo");
+                    assert_eq!(actual.can_redo, oracle[i].can_redo, "tab {i} can_redo");
+                    assert_eq!(actual.modified, oracle[i].modified, "tab {i} modified");
+                }
+                let state = ws.command_state().unwrap().read(cx);
+                assert_eq!(state.modified, oracle[active].modified);
+                assert_eq!(state.can_undo, oracle[active].can_undo);
+                assert_eq!(state.can_redo, oracle[active].can_redo);
+                assert_eq!(ws.active_counts(), Some(docs[active].read(cx).counts(cx)));
+                assert_eq!(
+                    ws.toolbar()
+                        .unwrap()
+                        .read(cx)
+                        .picker()
+                        .read(cx)
+                        .in_use_total(),
+                    docs[active].read(cx).part_count(cx)
+                );
+                let strip = ws.tab_strip().unwrap().read(cx);
+                assert_eq!(strip.active(), active);
+                for (i, tab) in strip.tabs().iter().enumerate() {
+                    assert_eq!(tab.modified, oracle[i].modified);
+                }
+                let expected_title = crate::chrome::title_bar::window_title(
+                    Some(docs[active].read(cx).name().as_ref()),
+                    oracle[active].modified,
+                );
+                assert_eq!(
+                    ws.title_bar().unwrap().read(cx).title().as_ref(),
+                    expected_title
+                );
+            });
+        }
+
+        app.quit();
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+        #[test]
+        fn uinv8_random_tab_switches_preserve_every_documents_state(
+            ops in proptest::collection::vec(op_strategy(), 1..25)
+        ) {
+            run_uinv8_tab_op_sequence(ops);
+        }
+    }
+
+    #[test]
+    fn uinv8_select_mask_does_not_overflow_past_eight_items() {
+        // 3 seeded parts + 6 Apply ops = 9 items, exercising idx == 8 against a u8 mask.
+        let mut ops = vec![TabOp::Apply; 6];
+        ops.push(TabOp::Select(0b11));
+        ops.push(TabOp::Switch(0));
+        ops.push(TabOp::Switch(2));
+        run_uinv8_tab_op_sequence(ops);
+    }
+
+    struct TestTempDir {
+        path: PathBuf,
+        protected: Vec<(PathBuf, std::fs::Permissions)>,
+    }
+
+    impl TestTempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("omnia_u2_3_{tag}_{}_{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self {
+                path,
+                protected: Vec::new(),
+            }
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+
+        fn restore_on_drop(&mut self, path: PathBuf, original: std::fs::Permissions) {
+            self.protected.push((path, original));
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            for (path, orig) in self.protected.iter().rev() {
+                let _ = std::fs::set_permissions(path, orig.clone());
+            }
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_omnia_with_parts(path: &Path, count: usize) -> Vec<u8> {
+        let lib = SymbolLibrary::builtin();
+        let symbol = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        for i in 0..count {
+            let des = format!("R{}", i + 1);
+            let gx = (i % 10) as i32 * 8;
+            let gy = (i / 10) as i32 * 8;
+            doc.apply(lib.place_command(
+                symbol,
+                omnia_doc::Pt {
+                    x: gx * omnia_doc::GRID_NM,
+                    y: gy * omnia_doc::GRID_NM,
+                },
+                omnia_doc::Orient::default(),
+                des.into(),
+                "1k".into(),
+            ))
+            .unwrap();
+        }
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
+    fn open_with_workspace(
+        cx: &mut TestAppContext,
+        make: impl FnOnce(&mut Context<Workspace>) -> Workspace + 'static,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::theme::ActiveTheme::install(cx);
+            let bindings = crate::keymap::default_bindings();
+            assert!(crate::keymap::conflicts(&bindings).is_empty(), "UINV4");
+            cx.bind_keys(bindings);
+            cx.set_global(RecentFiles::default());
+        });
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(make);
+            crate::shell::Shell::new(ws, window, cx)
+        });
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let ws = cx.update(|_, cx| shell.read(cx).workspace().unwrap().clone());
+        (ws, cx)
+    }
+
+    #[gpui::test]
+    fn utc_open_loads_100_parts_via_picker_shows_loading_tab_and_records_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_open");
+        let a_path = dir.file("a.omnia");
+        write_omnia_with_parts(&a_path, 100);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+
+        // Same-frame loading state check when open_paths starts.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![a_path.clone()], window, cx);
+            });
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            let loading_doc = ws.documents()[1].read(cx);
+            assert_eq!(loading_doc.state(), DocState::Loading);
+            assert_eq!(loading_doc.name().as_ref(), "a");
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_index(), Some(1));
+            assert_eq!(ws.active_counts(), Some((100, 200)));
+            let active_doc = ws.active_document().unwrap().read(cx);
+            assert_eq!(active_doc.state(), DocState::Ready);
+            assert_eq!(active_doc.part_count(cx), 100);
+            let readouts = ws.readouts().unwrap().read(cx);
+            assert_eq!(readouts.counts(), Some((100, 200)));
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &a_path));
+        });
+        assert_eq!(active_title(&h, cx), "a \u{2014} Omnia");
+
+        // Verify Ctrl+O picker flow opens another file as well.
+        let b_path = dir.file("b.omnia");
+        write_omnia_with_parts(&b_path, 2);
+        keys(cx, "ctrl-o");
+        assert!(cx.did_prompt_for_paths());
+        let chosen = b_path.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3);
+            assert_eq!(ws.active_index(), Some(2));
+            assert_eq!(ws.active_counts(), Some((2, 4)));
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &b_path));
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_twice_activates_existing_tab_without_duplicating(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_open_twice");
+        let a_path = dir.file("a.omnia");
+        let b_path = dir.file("b.omnia");
+        write_omnia_with_parts(&a_path, 1);
+        write_omnia_with_parts(&b_path, 2);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![a_path.clone(), b_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).documents().len(), 3);
+            assert_eq!(h.workspace.read(cx).active_index(), Some(2));
+        });
+
+        keys(cx, "ctrl-o");
+        let chosen = a_path.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3, "no duplicate tab");
+            assert_eq!(ws.active_index(), Some(1), "existing tab activated");
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_bad_closes_placeholder_leaves_no_empty_tab_and_offers_remove_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_open_bad");
+        let future_path = dir.file("future.omnia");
+        std::fs::write(
+            &future_path,
+            "(version: 4, revision: 0, part_defs: [], parts: [], wires: [], labels: [])",
+        )
+        .unwrap();
+        let corrupt_path = dir.file("corrupt.omnia");
+        std::fs::write(&corrupt_path, "(version: 3, parts: [").unwrap();
+        let unknown_sym_path = dir.file("unknown.omnia");
+        let bad_part = omnia_doc::Part {
+            symbol: omnia_doc::SymbolId(999),
+            at: Pt::ZERO,
+            orient: omnia_doc::Orient::IDENTITY,
+            designator: "U1".into(),
+            value: "BAD".into(),
+        };
+        let sym_doc = omnia_doc::Doc::from_items(
+            [(
+                bad_part,
+                vec![Pt::ZERO],
+                omnia_doc::Rect::new(Pt::ZERO, Pt::ZERO).unwrap(),
+            )],
+            [],
+            [],
+        )
+        .unwrap();
+        let (sym_bytes, _) = files::serialize_doc(&sym_doc).unwrap();
+        std::fs::write(&unknown_sym_path, sym_bytes).unwrap();
+        let missing_path = dir.file("missing.omnia");
+
+        type ErrorCheck = fn(&FileErrorReport);
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_empty_sheet(cx));
+        let cases: [(&Path, ErrorCheck); 3] = [
+            (&future_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('4')),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&corrupt_path, |err| {
+                assert!(
+                    matches!(&err.error, FileError::Invalid(_)),
+                    "unexpected error: {:?}",
+                    err.error
+                );
+                assert_eq!(
+                    err.reason.as_ref(),
+                    "The file is not a valid Omnia schematic."
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+            (&unknown_sym_path, |err| {
+                assert_eq!(
+                    err.error,
+                    FileError::UnknownSymbol(omnia_symbols::UnknownSymbol {
+                        symbol: omnia_doc::SymbolId(999)
+                    })
+                );
+                assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+            }),
+        ];
+        for (bad, check_error) in cases {
+            cx.update(|window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.open_paths(vec![bad.to_path_buf()], window, cx)
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let ws_ref = ws.read(cx);
+                assert!(
+                    ws_ref.documents().is_empty(),
+                    "no placeholder/empty tab remains"
+                );
+                let err = ws_ref.last_file_error().expect("error surfaced");
+                let name = bad.file_name().unwrap().to_string_lossy().into_owned();
+                assert!(err.file_name.contains(&name), "file_name={}", err.file_name);
+                check_error(err);
+            });
+            cx.update(|_, cx| {
+                ws.update(cx, |ws, cx| ws.dismiss_file_error(cx));
+            });
+        }
+
+        // Missing file opened from RecentFiles offers Remove from Recent and honors it.
+        cx.update(|window, cx| {
+            let mut recent = RecentFiles::default();
+            recent.record(crate::persist::RecentEntry {
+                path: missing_path.clone(),
+                center: (0, 0),
+                zoom: 1.0,
+                opened: SystemTime::now(),
+                parts: 3,
+            });
+            cx.set_global(recent);
+            ws.update(cx, |ws, cx| ws.open_recent_index(0, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            {
+                let ws_ref = ws.read(cx);
+                assert!(ws_ref.documents().is_empty());
+                let err = ws_ref.last_file_error().expect("missing recent error");
+                assert!(err.file_name.contains("missing.omnia"));
+                assert!(err.error.is_missing());
+                assert_eq!(err.reason.as_ref(), "The file could not be found.");
+                assert_eq!(
+                    err.actions,
+                    vec![ErrorAction::RemoveFromRecent, ErrorAction::Cancel]
+                );
+            }
+            ws.update(cx, |ws, cx| {
+                ws.resolve_file_error(ErrorAction::RemoveFromRecent, window, cx);
+            });
+            assert!(cx.global::<RecentFiles>().is_empty());
+            assert!(ws.read(cx).last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn utc_open_drop_opens_valid_files_and_rejects_non_omnia(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_open_drop");
+        let a_path = dir.file("one.omnia");
+        let b_path = dir.file("two.omnia");
+        let txt_path = dir.file("notes.txt");
+        write_omnia_with_parts(&a_path, 1);
+        write_omnia_with_parts(&b_path, 2);
+        std::fs::write(&txt_path, b"not a schematic").unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        let dropped = gpui::ExternalPaths(vec![a_path, txt_path, b_path].into());
+        cx.update(|window, cx| {
+            let _ = window.dispatch_event(
+                gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+                    position: SHEET_POINT,
+                    paths: dropped,
+                }),
+                cx,
+            );
+            let _ = window.dispatch_event(
+                gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Submit {
+                    position: SHEET_POINT,
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 3, "Untitled 1 + two dropped .omnia");
+            let err = ws.last_file_error().expect("rejected non-omnia report");
+            assert!(err.file_name.contains("notes.txt"), "{}", err.file_name);
+        });
+    }
+
+    #[gpui::test]
+    fn utc_save_untitled_writes_file_clears_modified_and_updates_status_and_recent(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestTempDir::new("utc_save_untitled");
+        let target_no_ext = dir.file("b");
+        let target_omnia = dir.file("b.omnia");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFiles::default());
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        assert!(cx.did_prompt_for_new_path());
+        let chosen = target_no_ext.clone();
+        cx.simulate_new_path_selection(move |_| Some(chosen));
+        cx.run_until_parked();
+
+        assert!(target_omnia.exists());
+        let disk = files::load_doc(&target_omnia, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(disk.parts().count(), 1);
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert_eq!(doc.name().as_ref(), "b");
+            assert!(!doc.is_modified(cx));
+            assert_eq!(ws.status_bar().unwrap().read(cx).message(), "Saved b.omnia");
+            let recent = cx.global::<RecentFiles>();
+            assert!(files::paths_match(&recent.entries()[0].path, &target_omnia));
+        });
+        assert_eq!(active_title(&h, cx), "b \u{2014} Omnia");
+    }
+
+    #[gpui::test]
+    fn utc_save_cancel_writes_nothing_keeps_modified_and_raises_no_error(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("utc_save_cancel");
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+
+        assert_eq!(std::fs::read_dir(&dir.path).unwrap().count(), 0);
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            assert!(doc.path().is_none());
+            assert!(ws.last_file_error().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn utc_save_fail_keeps_existing_file_modified_state_and_no_temp_files(cx: &mut TestAppContext) {
+        let mut dir = TestTempDir::new("utc_save_fail");
+        let locked = dir.file("locked.omnia");
+        let original = write_omnia_with_parts(&locked, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![locked.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        let orig_locked_perms = std::fs::metadata(&locked).unwrap().permissions();
+        let mut perm = orig_locked_perms.clone();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&locked, perm).unwrap();
+        dir.restore_on_drop(locked.clone(), orig_locked_perms);
+
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 20))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        keys(cx, "ctrl-s");
+        cx.run_until_parked();
+
+        assert_eq!(std::fs::read(&locked).unwrap(), original);
+        for entry in std::fs::read_dir(&dir.path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "stray temp file {name}");
+        }
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            let err = ws.last_file_error().expect("save error surfaced");
+            assert!(err.file_name.contains("locked.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
+            assert_eq!(
+                err.actions,
+                vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+            );
+        });
+
+        // Cross-platform unwritable parent path (regular file blocking directory creation).
+        let file_blocker = dir.file("file_blocker");
+        std::fs::write(&file_blocker, b"blocker").unwrap();
+        let bad_parent_target = file_blocker.join("child.omnia");
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(move |_| Some(bad_parent_target));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file_blocker).unwrap(), b"blocker");
+        for entry in std::fs::read_dir(&dir.path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "stray temp file {name}");
+        }
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(doc.is_modified(cx));
+            let err = ws
+                .last_file_error()
+                .expect("unwritable parent error surfaced");
+            assert!(err.file_name.contains("child.omnia"));
+            assert!(matches!(err.error, FileError::Write { .. }));
+            assert_eq!(
+                err.actions,
+                vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+            );
+        });
+
+        // Unix 0o555 read-only directory save failure in the app flow.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let ro_dir = dir.file("ro_dir");
+            std::fs::create_dir_all(&ro_dir).unwrap();
+            let orig_dir_perms = std::fs::metadata(&ro_dir).unwrap().permissions();
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            dir.restore_on_drop(ro_dir.clone(), orig_dir_perms);
+
+            let ro_dir_target = ro_dir.join("in_ro.omnia");
+            keys(cx, "escape");
+            assert!(cx.debug_bounds("modal-scrim").is_none());
+            keys(cx, "ctrl-shift-s");
+            assert!(cx.did_prompt_for_new_path());
+            let target_pick = ro_dir_target.clone();
+            cx.simulate_new_path_selection(move |_| Some(target_pick));
+            cx.run_until_parked();
+            assert!(!ro_dir_target.exists());
+            for entry in std::fs::read_dir(&ro_dir).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                assert!(!name.contains(".tmp"), "stray temp file {name}");
+            }
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                let doc = ws.active_document().unwrap().read(cx);
+                assert!(doc.is_modified(cx));
+                let err = ws.last_file_error().expect("ro_dir save error surfaced");
+                assert!(err.file_name.contains("in_ro.omnia"));
+                assert_eq!(
+                    err.actions,
+                    vec![ErrorAction::Retry, ErrorAction::SaveAs, ErrorAction::Cancel]
+                );
+            });
+        }
+
+        // Save As over a path open in another tab is refused without overwriting.
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+        let other = dir.file("other.omnia");
+        write_omnia_with_parts(&other, 3);
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![other.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-shift-s");
+        assert!(cx.did_prompt_for_new_path());
+        let dup_target = locked.clone();
+        cx.simulate_new_path_selection(move |_| Some(dup_target));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let err = ws.last_file_error().expect("already-open save refused");
+            assert_eq!(err.actions, vec![ErrorAction::Cancel]);
+        });
+    }
+
+    #[gpui::test]
+    fn ud7_edit_during_save_keeps_modified_and_reopen_restores_camera(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("ud7_camera_edit");
+        let path = dir.file("cam.omnia");
+        write_omnia_with_parts(&path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| cx.set_global(RecentFiles::default()));
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        // Zoom/pan away from origin and verify save + edit-before-completion.
+        cx.update(|window, cx| {
+            let canvas = h.workspace.read(cx).canvas().unwrap().clone();
+            canvas.update(cx, |canvas, cx| {
+                canvas.zoom_step(2, window, cx);
+            });
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 12))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .state(),
+                DocState::Saving
+            );
+            // Concurrent Save / Save As while a save is already in flight is a no-op.
+            h.workspace.update(cx, |ws, cx| {
+                ws.save_active(window, cx);
+                ws.save_active_as(window, cx);
+            });
+            // Apply an edit while the background save is in flight.
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R3", 24))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(!cx.did_prompt_for_new_path());
+
+        let disk = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(disk.parts().count(), 2, "file contains pre-edit snapshot");
+        let expected_zoom = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap().read(cx);
+            assert!(
+                doc.is_modified(cx),
+                "later edit keeps document modified after in-flight save succeeds (UINV7)"
+            );
+            doc.canvas().read(cx).camera().zoom()
+        });
+
+        // Clean save so close proceeds directly, then reopen and verify camera restore.
+        keys(cx, "ctrl-s");
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let zoom = h
+                .workspace
+                .read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .camera()
+                .zoom();
+            assert!((zoom - expected_zoom).abs() < 1e-6);
+        });
+    }
+
+    #[gpui::test]
+    fn close_tab_handles_ctrl_w_middle_click_hover_x_and_dirty_guard(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        keys(cx, "ctrl-n ctrl-n");
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 3));
+
+        // Close clean active tab via Ctrl+W.
+        keys(cx, "ctrl-w");
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 2));
+
+        // Close clean tab 0 via middle-click.
+        let tab0 = rect(bounds(cx, &tab_selector(0)));
+        let mid = point(px(tab0.0 + tab0.2 * 0.5), px(tab0.1 + tab0.3 * 0.5));
+        cx.simulate_mouse_down(mid, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(mid, MouseButton::Middle, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(h.workspace.read(cx).documents().len(), 1));
+
+        // Dirty tab refuses silent close and records hook for U2.4.
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        cx.update(|_, cx| {
+            let doc = h.workspace.read(cx).active_document().unwrap().clone();
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+            assert_eq!(h.workspace.read(cx).pending_close_dirty(), Some(&doc));
+        });
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            assert!(h.workspace.read(cx).pending_close_dirty().is_none());
+        });
+
+        let tab0 = rect(bounds(cx, &tab_selector(0)));
+        cx.simulate_mouse_move(
+            point(px(tab0.0 + tab0.2 * 0.5), px(tab0.1 + tab0.3 * 0.5)),
+            None,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        click_on(cx, "tab-0-close");
+        cx.update(|window, cx| {
+            let doc = h.workspace.read(cx).active_document().unwrap().clone();
+            assert_eq!(h.workspace.read(cx).documents().len(), 1);
+            assert_eq!(h.workspace.read(cx).pending_close_dirty(), Some(&doc));
+            h.workspace
+                .update(cx, |ws, cx| ws.force_close_document(&doc, window, cx));
+            assert!(h.workspace.read(cx).documents().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn cli_paths_open_documents_and_surface_missing_path(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("cli_paths");
+        let valid = dir.file("cli.omnia");
+        let missing = dir.file("nope.omnia");
+        write_omnia_with_parts(&valid, 4);
+
+        let (ws, cx) = open_with_workspace(cx, move |cx| {
+            Workspace::new(None).with_paths(vec![valid.clone(), missing.clone()], cx)
+        });
+        cx.update(|_, cx| {
+            let ws_ref = ws.read(cx);
+            assert_eq!(ws_ref.documents().len(), 1);
+            assert_eq!(ws_ref.active_counts(), Some((4, 8)));
+            let err = ws_ref.last_file_error().expect("missing CLI path reported");
+            assert!(err.file_name.contains("nope.omnia"), "{}", err.file_name);
+        });
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum RustToken {
+        Ident(String),
+        ColonColon,
+        Hash,
+        LBracket,
+        RBracket,
+        LBrace,
+        RBrace,
+        LParen,
+        RParen,
+        Dot,
+        Semi,
+        Other,
+    }
+
+    fn tokenize_rust(src: &str) -> Vec<(usize, RustToken)> {
+        let bytes = src.as_bytes();
+        let mut tokens = Vec::new();
+        let mut i = 0;
+        let mut line = 1usize;
+
+        let is_ident_start = |b: u8| b.is_ascii_alphabetic() || b == b'_';
+        let is_ident_cont = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\n' {
+                line += 1;
+                i += 1;
+                continue;
+            }
+            if b.is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if bytes[i..].starts_with(b"//") {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i..].starts_with(b"/*") {
+                i += 2;
+                let mut depth = 1usize;
+                while i < bytes.len() && depth > 0 {
+                    if bytes[i..].starts_with(b"/*") {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i..].starts_with(b"*/") {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        if bytes[i] == b'\n' {
+                            line += 1;
+                        }
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            let raw_prefix = if bytes[i..].starts_with(b"br") || bytes[i..].starts_with(b"cr") {
+                Some(2)
+            } else if b == b'r' {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(plen) = raw_prefix {
+                let mut j = i + plen;
+                let mut hashes = 0usize;
+                while j < bytes.len() && bytes[j] == b'#' {
+                    hashes += 1;
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'"' {
+                    j += 1;
+                    while j < bytes.len() {
+                        if bytes[j] == b'\n' {
+                            line += 1;
+                        }
+                        if bytes[j] == b'"'
+                            && j + 1 + hashes <= bytes.len()
+                            && bytes[j + 1..j + 1 + hashes].iter().all(|&c| c == b'#')
+                        {
+                            j += 1 + hashes;
+                            break;
+                        }
+                        j += 1;
+                    }
+                    tokens.push((line, RustToken::Other));
+                    i = j;
+                    continue;
+                }
+            }
+            if bytes[i..].starts_with(b"r#") && i + 2 < bytes.len() && is_ident_start(bytes[i + 2])
+            {
+                let start = i + 2;
+                let mut j = start + 1;
+                while j < bytes.len() && is_ident_cont(bytes[j]) {
+                    j += 1;
+                }
+                tokens.push((line, RustToken::Ident(src[start..j].to_owned())));
+                i = j;
+                continue;
+            }
+            let str_prefix = if bytes[i..].starts_with(b"b\"") || bytes[i..].starts_with(b"c\"") {
+                Some(2)
+            } else if b == b'"' {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(plen) = str_prefix {
+                let mut j = i + plen;
+                while j < bytes.len() {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    if bytes[j] == b'\\' {
+                        if j + 1 < bytes.len() && bytes[j + 1] == b'\n' {
+                            line += 1;
+                        }
+                        j = (j + 2).min(bytes.len());
+                        continue;
+                    }
+                    if bytes[j] == b'"' {
+                        j += 1;
+                        break;
+                    }
+                    j += 1;
+                }
+                tokens.push((line, RustToken::Other));
+                i = j;
+                continue;
+            }
+            if bytes[i..].starts_with(b"b'") || b == b'\'' {
+                let quote_at = if b == b'b' { i + 1 } else { i };
+                let after = quote_at + 1;
+                if after < bytes.len() {
+                    if bytes[after] == b'\\' {
+                        let mut j = (after + 2).min(bytes.len());
+                        while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b'\'' {
+                            j += 1;
+                        }
+                        tokens.push((line, RustToken::Other));
+                        i = j;
+                        continue;
+                    }
+                    if let Some(ch) = src[after..].chars().next() {
+                        let next = after + ch.len_utf8();
+                        if next < bytes.len() && bytes[next] == b'\'' && ch != '\'' {
+                            tokens.push((line, RustToken::Other));
+                            i = next + 1;
+                            continue;
+                        }
+                    }
+                }
+                let mut j = after;
+                if j < bytes.len() && is_ident_start(bytes[j]) {
+                    while j < bytes.len() && is_ident_cont(bytes[j]) {
+                        j += 1;
+                    }
+                }
+                tokens.push((line, RustToken::Other));
+                i = j;
+                continue;
+            }
+            if is_ident_start(b) {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && is_ident_cont(bytes[i]) {
+                    i += 1;
+                }
+                tokens.push((line, RustToken::Ident(src[start..i].to_owned())));
+                continue;
+            }
+            if bytes[i..].starts_with(b"::") {
+                tokens.push((line, RustToken::ColonColon));
+                i += 2;
+                continue;
+            }
+            let tok = match b {
+                b'#' => RustToken::Hash,
+                b'[' => RustToken::LBracket,
+                b']' => RustToken::RBracket,
+                b'{' => RustToken::LBrace,
+                b'}' => RustToken::RBrace,
+                b'(' => RustToken::LParen,
+                b')' => RustToken::RParen,
+                b'.' => RustToken::Dot,
+                b';' => RustToken::Semi,
+                _ => RustToken::Other,
+            };
+            tokens.push((line, tok));
+            i += 1;
+        }
+        tokens
+    }
+
+    fn is_test_attr(attr: &[RustToken]) -> bool {
+        if matches!(attr, [RustToken::Ident(name)] if name == "test") {
+            return true;
+        }
+        if matches!(
+            attr,
+            [RustToken::Ident(ns), RustToken::ColonColon, RustToken::Ident(name)]
+                if ns == "gpui" && name == "test"
+        ) {
+            return true;
+        }
+        if !matches!(attr.first(), Some(RustToken::Ident(name)) if name == "cfg")
+            || !matches!(attr.get(1), Some(RustToken::LParen))
+        {
+            return false;
+        }
+        let mut paren_depth = 0usize;
+        let mut skip_depth: Option<usize> = None;
+        for (idx, tok) in attr.iter().enumerate() {
+            match tok {
+                RustToken::LParen => {
+                    paren_depth += 1;
+                    if skip_depth.is_none()
+                        && matches!(
+                            idx.checked_sub(1).and_then(|prev| attr.get(prev)),
+                            Some(RustToken::Ident(name)) if name == "not" || name == "any"
+                        )
+                    {
+                        skip_depth = Some(paren_depth);
+                    }
+                }
+                RustToken::RParen => {
+                    if skip_depth == Some(paren_depth) {
+                        skip_depth = None;
+                    }
+                    paren_depth = paren_depth.saturating_sub(1);
+                }
+                RustToken::Ident(name) if skip_depth.is_none() && name == "test" => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn doc_apply_calls_in_non_test_code(src: &str) -> Vec<(usize, &'static str)> {
+        let tokens = tokenize_rust(src);
+        let mut found = Vec::new();
+        let mut brace_depth = 0usize;
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut pending_test_item = false;
+        let mut test_depth: Option<usize> = None;
+        let mut idx = 0usize;
+
+        while idx < tokens.len() {
+            let (line, ref tok) = tokens[idx];
+            if test_depth.is_none()
+                && paren_depth == 0
+                && bracket_depth == 0
+                && *tok == RustToken::Hash
+                && matches!(tokens.get(idx + 1), Some((_, RustToken::LBracket)))
+            {
+                let mut end = idx + 2;
+                let mut inner_brackets = 1usize;
+                while end < tokens.len() && inner_brackets > 0 {
+                    match tokens[end].1 {
+                        RustToken::LBracket => inner_brackets += 1,
+                        RustToken::RBracket => inner_brackets -= 1,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                let attr_end = if inner_brackets == 0 { end - 1 } else { end };
+                let attr_tokens: Vec<RustToken> = tokens[idx + 2..attr_end]
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                if is_test_attr(&attr_tokens) {
+                    pending_test_item = true;
+                }
+                idx = end;
+                continue;
+            }
+
+            match tok {
+                RustToken::LBrace => {
+                    brace_depth += 1;
+                    if pending_test_item && test_depth.is_none() {
+                        test_depth = Some(brace_depth);
+                        pending_test_item = false;
+                    }
+                }
+                RustToken::RBrace => {
+                    if test_depth == Some(brace_depth) {
+                        test_depth = None;
+                    }
+                    brace_depth = brace_depth.saturating_sub(1);
+                }
+                RustToken::LParen => paren_depth += 1,
+                RustToken::RParen => paren_depth = paren_depth.saturating_sub(1),
+                RustToken::LBracket => bracket_depth += 1,
+                RustToken::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                RustToken::Semi if paren_depth == 0 && bracket_depth == 0 => {
+                    pending_test_item = false;
+                }
+                _ => {}
+            }
+
+            if test_depth.is_none() && !pending_test_item {
+                if let (
+                    Some((_, RustToken::Ident(ty))),
+                    Some((_, RustToken::ColonColon)),
+                    Some((_, RustToken::Ident(method))),
+                ) = (tokens.get(idx), tokens.get(idx + 1), tokens.get(idx + 2))
+                    && ty == "Doc"
+                    && method == "apply"
+                {
+                    found.push((line, "Doc::apply"));
+                }
+                if let (
+                    Some((_, RustToken::Dot)),
+                    Some((_, RustToken::Ident(method))),
+                    Some((_, RustToken::LParen)),
+                ) = (tokens.get(idx), tokens.get(idx + 1), tokens.get(idx + 2))
+                    && method == "apply"
+                {
+                    found.push((line, ".apply("));
+                }
+            }
+            idx += 1;
+        }
+        found
+    }
+
+    fn scan_non_test_doc_apply(dir: &Path, hits: &mut Vec<String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+            .map(|entry| entry.expect("directory entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                scan_non_test_doc_apply(&path, hits);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                for (line, kind) in doc_apply_calls_in_non_test_code(&text) {
+                    hits.push(format!("{}:{line}: {kind}", path.display()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uinv14_omnia_app_has_no_doc_apply_outside_tests() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(src.is_dir(), "{} is missing", src.display());
+        let mut hits = Vec::new();
+        scan_non_test_doc_apply(&src, &mut hits);
+        assert!(
+            hits.is_empty(),
+            "UINV14: non-test code in omnia-app must not call Doc::apply:\n{}",
+            hits.join("\n")
+        );
+    }
+
+    #[test]
+    fn uinv14_scanner_catches_planted_calls_and_respects_test_scopes() {
+        let planted_static = format!(
+            "fn prod(doc: &mut Doc) {{ let _ = {}::apply(doc, cmd); }}",
+            "Doc"
+        );
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&planted_static),
+            vec![(1, "Doc::apply")]
+        );
+
+        let planted_method = format!("fn prod(doc: &mut Doc) {{ doc.{}(cmd); }}", "apply");
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&planted_method),
+            vec![(1, ".apply(")]
+        );
+
+        let after_cfg_test = format!(
+            "#[cfg(test)]\nmod tests {{ fn t() {{ doc.{}(cmd); }} }}\nfn prod() {{ {}::apply(doc, cmd); }}",
+            "apply", "Doc"
+        );
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&after_cfg_test),
+            vec![(3, "Doc::apply")]
+        );
+
+        let cfg_not_test = format!("#[cfg(not(test))]\nfn prod() {{ doc.{}(cmd); }}", "apply");
+        assert_eq!(
+            doc_apply_calls_in_non_test_code(&cfg_not_test),
+            vec![(2, ".apply(")]
+        );
+
+        let allowed = format!(
+            "#[cfg(test)]\nmod tests {{ fn t() {{ doc.{}(cmd); {}::apply(doc, cmd); }} }}\n#[gpui::test]\nfn g() {{ doc.{}(cmd); }}\nfn prod() {{ let s = \"{}::apply\"; /* doc.{}(cmd); */ self.apply_active_index(); }}",
+            "apply", "Doc", "apply", "Doc", "apply"
+        );
+        assert!(doc_apply_calls_in_non_test_code(&allowed).is_empty());
+    }
+
+    #[gpui::test]
+    fn utc_disabled_edit_actions_with_no_selection_change_nothing(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let menu_bar = cx.update(|_, cx| h.workspace.read(cx).menu_bar().unwrap().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_unchanged = |cx: &mut VisualTestContext,
+                                expected_rev: u64,
+                                expected_cursor: u64,
+                                expected_state: CommandState| {
+            cx.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                assert_eq!(d.revision(), expected_rev);
+                assert_eq!(d.history_cursor(), expected_cursor);
+                assert_eq!(d.part_count(), 1);
+                assert_eq!(*state_entity.read(cx), expected_state);
+                assert!(!SheetCanvas::has_clip(cx));
+            });
+        };
+
+        // Check both with CanvasEdits flags off (U2.5 default) and with flags on + no selection/clip.
+        for enable_flags in [false, true] {
+            if enable_flags {
+                cx.update(|_, cx| {
+                    state_entity.update(cx, |s, cx| {
+                        s.canvas_edits.delete = true;
+                        s.canvas_edits.clipboard = true;
+                        cx.notify();
+                    });
+                });
+                cx.run_until_parked();
+            }
+
+            let (rev, cursor, state_snapshot) = cx.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                let s = *state_entity.read(cx);
+                assert!(!s.has_selection);
+                assert!(!s.has_clip);
+                for id in ["edit.delete", "edit.cut", "edit.copy", "edit.paste"] {
+                    assert!(
+                        !(actions::action_spec(id).unwrap().enabled)(&s),
+                        "{id} must be disabled (enable_flags={enable_flags})"
+                    );
+                }
+                (d.revision(), d.history_cursor(), s)
+            });
+
+            for key in ["delete", "ctrl-x", "ctrl-c", "ctrl-v"] {
+                keys(cx, key);
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+
+            keys(cx, "alt-e");
+            let entries = crate::chrome::menu_bar::menu_entries(
+                actions::TopMenu::Edit,
+                &SymbolLibrary::builtin(),
+                &[],
+            );
+            for _ in 0..entries.len() {
+                let highlighted = cx.update(|_, cx| menu_bar.read(cx).highlighted());
+                if let Some(row) = highlighted[0]
+                    && let crate::chrome::menu_bar::MenuEntry::Action(spec) = &entries[row]
+                {
+                    assert!(
+                        !["edit.delete", "edit.cut", "edit.copy", "edit.paste"].contains(&spec.id),
+                        "disabled {} must be skipped in Edit menu (enable_flags={enable_flags})",
+                        spec.id
+                    );
+                }
+                keys(cx, "down");
+            }
+            let activations_before = cx.update(|_, cx| menu_bar.read(cx).activation_count());
+            for selector in [
+                "menu-item-edit.delete",
+                "menu-item-edit.cut",
+                "menu-item-edit.copy",
+                "menu-item-edit.paste",
+            ] {
+                click_on(cx, selector);
+                assert_eq!(
+                    cx.update(|_, cx| menu_bar.read(cx).mode()),
+                    crate::chrome::menu_bar::MenuBarMode::Open(actions::TopMenu::Edit),
+                    "clicking disabled {selector} keeps Edit menu open"
+                );
+                assert_eq!(
+                    cx.update(|_, cx| menu_bar.read(cx).activation_count()),
+                    activations_before
+                );
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+            keys(cx, "escape");
+            assert_eq!(
+                cx.update(|_, cx| menu_bar.read(cx).mode()),
+                crate::chrome::menu_bar::MenuBarMode::Closed
+            );
+
+            for selector in [
+                "toolbar-edit.cut",
+                "toolbar-edit.copy",
+                "toolbar-edit.paste",
+            ] {
+                assert!(cx.debug_bounds(selector).is_some());
+                click_on(cx, selector);
+                assert_unchanged(cx, rev, cursor, state_snapshot);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn u2_5_undo_and_redo_via_menu_keys_and_toolbar_update_modified_state(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        // Initially Undo and Redo are disabled and invoking them changes nothing (UINV5).
+        let (rev0, cur0) = cx.update(|_, cx| {
+            let d = raw_doc.read(cx);
+            let s = *state_entity.read(cx);
+            assert!(s.canvas_edits.undo);
+            assert!(!s.can_undo && !s.can_redo);
+            assert!(!(actions::action_spec("edit.undo").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.redo").unwrap().enabled)(&s));
+            (d.revision(), d.history_cursor())
+        });
+        for key in ["ctrl-z", "ctrl-y", "ctrl-shift-z"] {
+            keys(cx, key);
+        }
+        click_on(cx, "toolbar-edit.undo");
+        click_on(cx, "toolbar-edit.redo");
+        cx.update(|_, cx| {
+            let d = raw_doc.read(cx);
+            assert_eq!(d.revision(), rev0);
+            assert_eq!(d.history_cursor(), cur0);
+        });
+
+        // Apply R1 and mark saved (save point = 1 part); then apply R2, R3, R4 (4 parts).
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+            doc_handle.update(cx, |d, cx| d.mark_saved(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                for (des, x) in [("R2", 6), ("R3", 12), ("R4", 18)] {
+                    doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", des, x))
+                        .unwrap();
+                }
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let assert_state = |cx: &mut VisualTestContext,
+                            parts: usize,
+                            modified: bool,
+                            can_undo: bool,
+                            can_redo: bool| {
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                let doc = doc_handle.read(cx);
+                assert_eq!(doc.counts(cx), (parts, parts * 2));
+                assert_eq!(doc.is_modified(cx), modified);
+                assert_eq!(doc.can_undo(cx), can_undo);
+                assert_eq!(doc.can_redo(cx), can_redo);
+                let state = state_entity.read(cx);
+                assert_eq!(state.modified, modified);
+                assert_eq!(state.can_undo, can_undo);
+                assert_eq!(state.can_redo, can_redo);
+                let tab = &ws.tab_strip().unwrap().read(cx).tabs()[0];
+                assert_eq!(tab.modified, modified);
+            });
+            if modified {
+                assert!(cx.debug_bounds("tab-0-modified").is_some());
+                assert_eq!(active_title(&h, cx), "Untitled 1 \u{2022} \u{2014} Omnia");
+            } else {
+                assert!(cx.debug_bounds("tab-0-modified").is_none());
+                assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+            }
+        };
+
+        assert_state(cx, 4, true, true, false);
+
+        // 1. Undo via Menu item (4 -> 3), notifying SheetCanvas.
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.undo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 3, true, true, true);
+
+        // 2. Undo via Ctrl+Z (3 -> 2).
+        let paints_before = h.sheet_paints(cx);
+        keys(cx, "ctrl-z");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 2, true, true, true);
+
+        // 3. Undo via Toolbar button (2 -> 1, back at save point -> unmodified per UINV6).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "toolbar-edit.undo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 1, false, true, true);
+
+        // 4. Redo via Menu item (1 -> 2, leaves save point -> modified).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.redo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 2, true, true, true);
+
+        // 5. Redo via Ctrl+Y (2 -> 3).
+        let paints_before = h.sheet_paints(cx);
+        keys(cx, "ctrl-y");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 3, true, true, true);
+
+        // 6. Redo via Toolbar button (3 -> 4).
+        let paints_before = h.sheet_paints(cx);
+        click_on(cx, "toolbar-edit.redo");
+        assert!(h.sheet_paints(cx) > paints_before);
+        assert_state(cx, 4, true, true, false);
+
+        // 7. Undo via Workspace::undo directly and verify same-frame update before run_until_parked,
+        //    then Redo via Ctrl+Shift+Z (3 -> 4).
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.undo(window, cx));
+            let ws = h.workspace.read(cx);
+            let s = ws.command_state().unwrap().read(cx);
+            assert!(s.modified);
+            assert!(s.can_undo);
+            assert!(s.can_redo);
+            assert!(ws.tab_strip().unwrap().read(cx).tabs()[0].modified);
+            assert_eq!(
+                ws.title_bar().unwrap().read(cx).title().as_ref(),
+                "Untitled 1 \u{2022} \u{2014} Omnia"
+            );
+        });
+        cx.run_until_parked();
+        assert_state(cx, 3, true, true, true);
+
+        keys(cx, "ctrl-shift-z");
+        assert_state(cx, 4, true, true, false);
+
+        // 8. Undo past the save point (4 -> 0 -> stays modified) and redo back to save point (0 -> 1).
+        for _ in 0..4 {
+            keys(cx, "ctrl-z");
+        }
+        assert_state(cx, 0, true, false, true);
+        keys(cx, "ctrl-y");
+        assert_state(cx, 1, false, true, true);
+    }
+
+    #[gpui::test]
+    fn u2_5_undo_cancels_active_canvas_gesture_before_stepping_history(cx: &mut TestAppContext) {
+        use omnia_canvas::tool::ToolState;
+
+        let (h, cx) = open(cx);
+        let doc_handle = doc_at(&h, 0, cx);
+        let raw_doc = cx.update(|_, cx| doc_handle.read(cx).doc().clone());
+        let canvas = cx.update(|_, cx| doc_handle.read(cx).canvas().clone());
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+
+        cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        // Start a live placement gesture on the sheet, then press Ctrl+Z:
+        // the gesture cancels cleanly before the undo commits (C4, UINV6).
+        click_on(cx, &item_selector(InstrumentKind::Oscilloscope));
+        assert!(matches!(
+            cx.update(|_, cx| canvas.read(cx).tool(cx)),
+            Tool::Place(_)
+        ));
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            assert_eq!(canvas.read(cx).tool(cx), Tool::Select);
+            assert!(matches!(canvas.read(cx).tool_state(cx), ToolState::Idle));
+            let doc = doc_handle.read(cx);
+            assert_eq!(doc.counts(cx), (0, 0));
+            assert!(!doc.is_modified(cx));
+            let state = state_entity.read(cx);
+            assert!(!state.modified);
+            assert!(!state.can_undo);
+            assert!(state.can_redo);
+        });
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+
+        // Re-apply R1, start a live drag gesture on R1 via OverlayView::set_move_preview,
+        // then press Ctrl+Z: the drag cancels cleanly (back to ToolState::Idle) and R1 is undone.
+        let r1_id = cx.update(|_, cx| {
+            raw_doc.update(cx, |doc, cx| {
+                let change = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+                change.added[0]
+            })
+        });
+        cx.run_until_parked();
+
+        let started = cx.update(|_, cx| {
+            let overlay = canvas.read(cx).overlay().unwrap();
+            overlay.update(cx, |o, cx| {
+                o.set_move_preview(
+                    [r1_id],
+                    Pt {
+                        x: omnia_doc::GRID_NM,
+                        y: 0,
+                    },
+                    omnia_doc::Orient::IDENTITY,
+                    false,
+                    cx,
+                )
+            })
+        });
+        assert!(started, "set_move_preview should activate drag gesture");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| matches!(canvas.read(cx).tool_state(cx), ToolState::Dragging(_))),
+            "drag gesture should be active before Ctrl+Z"
+        );
+
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            assert_eq!(canvas.read(cx).tool(cx), Tool::Select);
+            assert!(matches!(canvas.read(cx).tool_state(cx), ToolState::Idle));
+            let doc = doc_handle.read(cx);
+            assert_eq!(doc.counts(cx), (0, 0));
+            assert!(!doc.is_modified(cx));
+            let state = state_entity.read(cx);
+            assert!(!state.modified);
+            assert!(!state.can_undo);
+            assert!(state.can_redo);
+        });
+        assert!(cx.debug_bounds("tab-0-modified").is_none());
+        assert_eq!(active_title(&h, cx), "Untitled 1 \u{2014} Omnia");
+    }
+
+    #[gpui::test]
+    fn uinv5_every_disabled_action_in_registry_changes_nothing(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("uinv5_all");
+        let path = dir.file("clean.omnia");
+        write_omnia_with_parts(&path, 1);
+
+        let disk_snapshot = |root: &Path| -> Vec<(PathBuf, Vec<u8>)> {
+            let mut files = Vec::new();
+            for entry in std::fs::read_dir(root).unwrap() {
+                let p = entry.unwrap().path();
+                let bytes = std::fs::read(&p).unwrap();
+                files.push((p, bytes));
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            files
+        };
+
+        let (ws, cx) = open_with_workspace(cx, move |cx| {
+            Workspace::new(None).with_paths(vec![path.clone()], cx)
+        });
+        let state_entity = cx.update(|_, cx| ws.read(cx).command_state().unwrap().clone());
+        let mut tested_disabled = std::collections::BTreeSet::new();
+
+        // Phase A: saved clean single-tab workspace; Phase B: FirstBoot screen gating.
+        for screen in [ScreenKind::Workspace, ScreenKind::FirstBoot] {
+            cx.update(|_, cx| {
+                state_entity.update(cx, |s, cx| {
+                    s.screen = screen;
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+
+            let (rev, cursor, counts, state_snap, docks, cam_zoom, cam_origin, disk_snap) = cx
+                .update(|_, cx| {
+                    let ws_ref = ws.read(cx);
+                    let doc = ws_ref.active_document().unwrap().read(cx);
+                    let raw = doc.doc().read(cx);
+                    let cam = doc.canvas().read(cx).camera();
+                    (
+                        raw.revision(),
+                        raw.history_cursor(),
+                        (raw.part_count(), raw.net_count()),
+                        *state_entity.read(cx),
+                        ws_ref.docks(),
+                        cam.zoom(),
+                        cam.world_to_screen(Pt::ZERO),
+                        disk_snapshot(&dir.path),
+                    )
+                });
+
+            for spec in actions::ACTIONS {
+                if (spec.enabled)(&state_snap) {
+                    continue;
+                }
+                tested_disabled.insert(spec.id);
+                cx.update(|window, cx| window.dispatch_action((spec.build)(), cx));
+                cx.run_until_parked();
+
+                assert!(!cx.did_prompt_for_paths(), "{}", spec.id);
+                assert!(!cx.did_prompt_for_new_path(), "{}", spec.id);
+                assert!(cx.debug_bounds("modal-scrim").is_none(), "{}", spec.id);
+                assert_eq!(disk_snapshot(&dir.path), disk_snap, "{}", spec.id);
+                cx.update(|_, cx| {
+                    let ws_ref = ws.read(cx);
+                    assert_eq!(ws_ref.documents().len(), 1, "{}", spec.id);
+                    assert!(ws_ref.last_file_error().is_none(), "{}", spec.id);
+                    assert_eq!(ws_ref.docks(), docks, "{}", spec.id);
+                    assert_eq!(*state_entity.read(cx), state_snap, "{}", spec.id);
+                    let doc = ws_ref.active_document().unwrap().read(cx);
+                    let raw = doc.doc().read(cx);
+                    assert_eq!(raw.revision(), rev, "{}", spec.id);
+                    assert_eq!(raw.history_cursor(), cursor, "{}", spec.id);
+                    assert_eq!((raw.part_count(), raw.net_count()), counts, "{}", spec.id);
+                    let cam = doc.canvas().read(cx).camera();
+                    assert_eq!(cam.zoom(), cam_zoom, "{}", spec.id);
+                    assert_eq!(cam.world_to_screen(Pt::ZERO), cam_origin, "{}", spec.id);
+                });
+            }
+        }
+
+        // Restore Workspace screen and close the clean tab to test the 0-document state (Phase C).
+        cx.update(|_, cx| {
+            state_entity.update(cx, |s, cx| {
+                s.screen = ScreenKind::Workspace;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-w");
+        let (empty_state, disk_snap) = cx.update(|_, cx| {
+            assert!(ws.read(cx).documents().is_empty());
+            (*state_entity.read(cx), disk_snapshot(&dir.path))
+        });
+
+        for spec in actions::ACTIONS {
+            if (spec.enabled)(&empty_state) {
+                continue;
+            }
+            tested_disabled.insert(spec.id);
+            cx.update(|window, cx| window.dispatch_action((spec.build)(), cx));
+            cx.run_until_parked();
+
+            assert!(!cx.did_prompt_for_paths(), "{}", spec.id);
+            assert!(!cx.did_prompt_for_new_path(), "{}", spec.id);
+            assert!(cx.debug_bounds("modal-scrim").is_none(), "{}", spec.id);
+            assert_eq!(disk_snapshot(&dir.path), disk_snap, "{}", spec.id);
+            cx.update(|_, cx| {
+                let ws_ref = ws.read(cx);
+                assert!(ws_ref.documents().is_empty(), "{}", spec.id);
+                assert!(ws_ref.last_file_error().is_none(), "{}", spec.id);
+                assert_eq!(*state_entity.read(cx), empty_state, "{}", spec.id);
+            });
+        }
+
+        for spec in actions::ACTIONS {
+            if matches!(spec.id, "file.quit" | "view.fullscreen") {
+                continue;
+            }
+            assert!(
+                tested_disabled.contains(spec.id),
+                "UINV5 test missed disabled coverage for {}",
+                spec.id
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn ub10_open_and_restore_seed_painted_canvas_text_cache(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("ub10_prepared");
+        let file_path = dir.path.join("sample.omnia");
+        let recovery_dir = dir.path.join("recovery");
+        std::fs::create_dir_all(&recovery_dir).unwrap();
+
+        let mut raw = Doc::new();
+        for i in 0..5 {
+            raw.apply(place_symbol_cmd(
+                "Resistor-IEEE-Standard",
+                &format!("R{}", i + 1),
+                i * 4,
+            ))
+            .unwrap();
+        }
+        let (bytes, _) = files::serialize_doc(&raw).unwrap();
+        files::save_bytes(&file_path, &bytes).unwrap();
+
+        // Also seed a crash-recovery entry so we test the restore path too.
+        let rec_meta = recovery::RecoveryMeta {
+            origin: recovery::RecoveryOrigin::Untitled,
+            display_name: "Untitled 1".to_owned(),
+            saved_at: SystemTime::now(),
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        recovery::write_recovery_copy(&recovery_dir, "ub10-rec-1", &bytes, &rec_meta, &cancel)
+            .unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+        });
+
+        // 1. Open path: after background load completes (without drawing), the painted
+        // SheetCanvas must already hold a synced TextCache.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![file_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "open_paths must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
+
+        // 2. Recovery restore path: restore must also seed SheetCanvas's painted SheetDocument.
+        let scanned = recovery::scan_recovery_dir(&recovery_dir);
+        assert_eq!(scanned.len(), 1);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.begin_restore_entry(scanned[0].clone(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "begin_restore_entry must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
+    }
+}

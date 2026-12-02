@@ -3,7 +3,8 @@
 //! A preview forks the document (`Doc::fork`, A1.1) and applies the request's one `Command` to
 //! the fork with `Doc::apply`, the commit's own code. The fork copies every reserved slot and the
 //! revision, so applying the same command to the live document at the same revision allocates
-//! the same ids and returns the same `Change` (AINV2). The live document is only read: [`run`]
+//! the same ids and returns equivalent change data with the fork's lineage (AINV2, CD18).
+//! The live document is only read: [`run`]
 //! takes `&Doc` (AINV3).
 //!
 //! [`preview_id`] binds a commit to its preview. It is a 64-bit FxHash (`rustc-hash`, AQ10) of
@@ -106,10 +107,84 @@ mod tests {
                 &ops,
                 &WiringPrefs::new(true, 10, SelectMode::Intersecting, true).unwrap(),
             ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Move {
+                    items: vec![],
+                    delta: Point(Pt::ZERO),
+                    invert_follow: true,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: true,
+                }],
+                &prefs,
+            ),
         ];
         for other in others {
             assert_ne!(other, id);
         }
+        assert_ne!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: true,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: false,
+                }],
+                &prefs,
+            ),
+        );
+        assert_eq!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Delete {
+                    items: vec![],
+                    with_wires: false,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[serde_json::from_str(r#"{"op":"delete","items":[]}"#).unwrap()],
+                &prefs,
+            ),
+        );
+        assert_eq!(
+            preview_id(
+                DocId(1),
+                4,
+                &[EditOp::Move {
+                    items: vec![],
+                    delta: Point(Pt::ZERO),
+                    invert_follow: false,
+                }],
+                &prefs,
+            ),
+            preview_id(
+                DocId(1),
+                4,
+                &[serde_json::from_str(r#"{"op":"move","items":[],"delta":[0,0]}"#).unwrap()],
+                &prefs,
+            ),
+        );
     }
 
     #[test]
@@ -123,7 +198,12 @@ mod tests {
         let before = doc.fork();
         let (fork, change) = run(&doc, cmd.clone()).unwrap();
         assert!(doc == before && doc.can_undo());
-        assert_eq!(doc.apply(cmd).unwrap(), change);
+        let committed = doc.apply(cmd).unwrap();
+        assert_eq!(committed.lineage, doc.lineage());
+        assert_eq!(change.lineage, fork.lineage());
+        assert_ne!(committed.lineage, change.lineage);
+        assert_ne!(committed, change);
+        assert!(committed.same_effect(&change));
         assert!(doc == fork);
     }
 }

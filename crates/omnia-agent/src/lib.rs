@@ -9,7 +9,8 @@
 //! headless document host (`host`), operation-to-`Command` conversion (`ops`), fork preview
 //! (`preview`), the dirty-bounded diff (`diff`) and the service itself (`service`). A1.6 adds
 //! root-jailed file open and staged save (`files`) and the tier policy and effect-digest
-//! approvals (`approval`).
+//! approvals (`approval`). A3.1 adds the transport-neutral, async-free step-function job model
+//! (`jobs`, `D8`).
 //!
 //! The crate has no UI framework and no async runtime (AINV8). It edits documents only through
 //! `omnia_doc::Doc::apply`, `undo` and `redo` (AINV1).
@@ -20,9 +21,12 @@ pub mod diff;
 pub mod error;
 pub mod files;
 pub mod host;
+pub mod jobs;
 pub mod ops;
+pub mod plan_tools;
 pub mod preview;
 pub mod read;
+pub mod render;
 pub mod schema;
 pub mod service;
 
@@ -31,7 +35,11 @@ pub use catalog::{Catalog, EditOpName, OpName, OpSpec};
 pub use error::{AgentError, ErrorCode, ErrorKind};
 pub use files::Roots;
 pub use host::{DocHandle, DocHost, HeadlessHost};
-pub use schema::{Operation, Output, Request, Response};
+pub use jobs::{
+    CallContext, CancelReason, CancelToken, DocTarget, ExecutionStop, JobOutcome, JobProgress,
+    JobRegistry, NoopProgress, ProgressSink, StepJob, StepOutcome, run_job_steps,
+};
+pub use schema::{JobId, JobPhase, JobState, Operation, Output, Progress, Request, Response};
 pub use service::{AgentService, Form, SessionId, in_form};
 
 /// Schema version string carried by every response (AK7).

@@ -169,13 +169,13 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: implement `run_erc(doc, bindings) -> Result<Vec<ErcDiagnostic>, StaleBindings>` reading `Circuit::bindings` (`C1.9`), first checking `(bindings.lineage(), bindings.revision()) == (doc.lineage(), doc.revision())` (`CD18`) and refusing a mismatch, and `validate_probes(doc, bindings, probes) -> Result<Vec<ErcDiagnostic>, StaleBindings>` with the same check, which reports headless `ERC005` for a `ProbeSpec` naming a missing net by probe name and net (unwired instrument ports join `run_erc` in S3.2). `run_erc` covers the codes of `SD8`: `ERC001` ground with the non-`Ground`-part condition and the `GND` hint, `ERC002` duplicate designators per context section 9.4 (ASCII case folding; blank designators never duplicate), `ERC003` the shared parse-failure case, `ERC004` shorted voltage sources, `ERC006` floating pins with `no_connect` exempt, `ERC008` using `SupplyDecl` and pin roles from the embedded definition and net membership from `C1.9`, `ERC009` no simulation model, `ERC010` conflicting rail voltage; use the shared predicates of the `XD6` crosswalk; never emit the retired `ERC007`; sort deterministically by severity, code, geometry, content tie-breaks (pin, probe, requested net, message), and item id (`SD8`). The Error/Warning policy is the Run gate.
 - Done when: `STC-erc-01` passes for `ERC001`–`ERC004`, `ERC006`, `ERC008` (both severities and the partial-supply Error), `ERC009` and `ERC010`, and `STC-erc-03` (headless-probe `ERC005`); an empty sheet raises nothing; a same-revision divergent-fork `bindings` is refused. Assert that the v3 fixture with `resistance = 0` is refused at load (`PD8`, `PD10`); test any defensive typed `ERC003` check with an internal fixture. `SINV2` determinism and `SINV3` immutability property tests pass.
 
-### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · todo
+### S1.4 `SimEngine` trait, lock-free `SampleRing`, and `SimResult` · done
 - Lane: sim-core · Depends: S1.2 · Read: `sim-plan.md` §10, SK6, SK7, SD11, SD13, SINV3, SINV4
 - Owns: `crates/omnia-sim/src/{engine.rs,ring.rs,results.rs,measure.rs,error.rs}`
 - Do: define `SimEngine`, `SimRunHandle`, `SimState`, typed `SimError` (using S1.2's `Analysis` and `ProbeSpec`); implement bounded lock-free SPSC `SampleRing` (`SK6`, zero post-init allocs, drop-counter on overrun); implement `SimResult` storage caps (`SK7`) and waveform measurement routines (`vpp`, `vrms`, `vavg`, `freq`, `duty`, `rise_time`, `bandwidth_3db`, `phase_margin`).
 - Done when: `SINV4` allocation-counting & concurrent stress tests pass; measurement unit tests verify analytical sine/square/RC signals.
 
-### S1.5 `omnia-sim-risc`: `SimEngine` adapter over pinned `risc-c` (`OP`/`DC`/`AC`/`TRAN`) · todo
+### S1.5 `omnia-sim-risc`: `SimEngine` adapter over pinned `risc-c` (`OP`/`DC`/`AC`/`TRAN`) · done
 - Lane: sim-risc · Depends: S1.4 · Read: `sim-plan.md` SD1, SD2, SD6, SD13, SQ4, SINV1, SINV5, SINV7, SINV11; `Reid-Engineered/RIS-C` `docs/AGENT_INTEGRATION.md`
 - Owns: `Cargo.toml` (pinned `risc-c` git dep), `deny.toml` (`allow-git` for `RIS-C`), `crates/omnia-sim-risc/`
 - Do: add `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`; `RIS-C` is public, so CI needs no credentials), and create GPUI-free `omnia-sim-risc` wrapping `risc-c` (pinned commit SHA) behind `RiscEngine: SimEngine`; wire `OP`, single-source `DC`, `AC`, and live-streaming `TRAN` (`transient_with` pushing into `SampleRingProducer`, pause gate, `ControlFlow::Break(())` cancellation within `SK11`); map `risc_c::RunError` through `SourceMap` to typed `SimError`; enforce `SINV7` (missing signal name returns error, never `0.0`).
@@ -219,7 +219,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: wire toolbar analysis picker (`Transient`, `AC Sweep`, `DC Sweep`, `DC OP`), Run / Pause / Stop buttons, engine switcher (`ngspice` / `RIS-C preview`), live sim-time pill, and debounced (`150 ms`) background ERC indicator in the status bar with click-to-jump diagnostics; handle schematic edits while running per `SQ7`.
 - Done when: simulated-input tests cover Run → Pause → Resume → Stop, ERC error blocking Run, and stale invalidation (`SD11`, `XD7`), including replacing the live document with another at the same revision, a `SetParam`-only edit, and an `UpdatePartDef` with unchanged topology and text; `UB3` holds (0 `SheetView` paints on toolbar/sim-time updates).
 
-### S3.2 On-sheet probes, supply rails, and instrument blocks (`XSC1`, `XMM1`, `XBP1`) · todo
+### S3.2 On-sheet probes, supply rails, and instrument blocks (`XSC1`, `XMM1`, `XBP1`) · done
 - Lane: sim-ui, assets · Depends: S1.1, S1.3, T4.3, T5.3 · Read: `sim-plan.md` SD8 (`ERC005`), SD10, SQ5, STC-erc-02, XD5; `canvas-plan.md` Q2; `design/build-omnia.mjs:188-235`
 - Owns: `crates/omnia-symbols/` (instrument art; the third `pins.toml` editor after parts `P1.4` and S1.1, `XD5`), instrument part definitions under `library/` (`XD3`), regenerated `crates/omnia-parts/src/generated.rs`, `crates/omnia-sim/src/erc.rs` (`ERC005` only, after S1.3), `crates/omnia-canvas/src/sheet/instruments.rs`, `tests/golden/sim/` (rail & instrument sheet goldens; leaves T3.3's `tests/golden/wien-oscillator-*.png` unchanged)
 - Do: render `+12V`/`-12V` supply rail pills (`stage/tag-bg`, `stage/tag-text`), on-sheet `XSC1`/`XMM1`/`XBP1` instrument blocks (`stage/instrument-body`), and channel A/B probe wires/dots (`probe/a`, `probe/b`); add the instrument part definitions (input impedance per `SQ5`) and regenerate the parts catalog. In `erc.rs`, add `ERC005` for unwired instrument ports to document ERC, attributed to the instrument `PartId` and port (S1.3 already validates headless `ProbeSpec`s). Wire instruments strip placement into `Tool::Place`.
@@ -672,4 +672,143 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `transresistance`, `gain`) fallback chains and non-real required parameters.
                        Ran `cargo fmt --all --check`, `cargo clippy -p omnia-sim --all-targets -- -D
                        warnings` and `cargo test -p omnia-sim` on Linux; the rest left to CI.
+2026-11-30 S3.2 done — Added catalog-backed XSC1, XMM1 and XBP1 symbols and strip placement
+                       (SD10, XD3, XD5). Input loads default to 10 MΩ to ground and support
+                       ideal open (SQ5). Document ERC reports an unwired channel by instrument
+                       and stored port (SD8, STC-erc-02). The Wien sheet goldens cover rail
+                       pills and coloured probe leads in both themes at three scale factors.
+                       The full instrument-sheet warm paint test counted zero Omnia allocations
+                       across 20 frames (B10, Windows). Sheet colours come from theme tokens
+                       (INV6). The T3.3 image files match the base byte for byte.
+                       Outside the ownership list, `sim-plan.md` and this roadmap record the
+                       contract and result. `Cargo.lock`, `crates/omnia-app/Cargo.toml` and
+                       `crates/omnia-app/src/lib.rs` install the catalog placement provider
+                       and instrument strip. In `crates/omnia-canvas/`, `src/sheet.rs` and
+                       `src/sheet/text.rs` connect the paint and cached labels, `src/tool/place.rs`
+                       assigns instrument designators, and `tests/sheet_text_alloc.rs` checks B10.
+                       `crates/omnia-parts/src/catalog.rs` checks the expanded catalog.
+                       `crates/omnia-sim/src/ir.rs` and `crates/omnia-sim/tests/lowering.rs`
+                       apply and test the input loads. `tests/golden/tests/sheet.rs` runs the
+                       added fixture and supports a simulation-only baseline update.
+                       Windows checks covered catalog freshness, formatting, both Clippy commands,
+                       symbols/parts/sim/canvas tests, sheet goldens and their headless skip,
+                       dependency policy, wiki unit tests and diff whitespace. Workspace-wide
+                       tests left to CI.
+2026-11-30 S3.2 done — Review fixes for PR #189. Rail pills clear the supply stubs and
+                       reserve their painted margins in label placement. The Wien fixture routes
+                       channel B below the negative pill. ERC005 covers instrument-only nets and
+                       is the sole diagnostic for an unwired instrument port (SD8, STC-erc-02).
+                       SD10 assigns the XMM1 current-mode branch to S3.4. SQ5 specifies one
+                       ground load per voltage terminal. The sheet golden filter applies only
+                       during baseline regeneration. Outside the ownership list,
+                       `crates/omnia-canvas/src/overlay/follow.rs` and `src/sheet/text.rs`
+                       pass the active theme through follow-label paint and reserve the rail
+                       label margins. `tests/golden/tests/sheet.rs` scopes the update filter.
+                       `crates/omnia-app/src/parts/picker.rs` keeps instruments in their own
+                       strip and verifies each other symbol appears once in the component strip.
+                       `sim-plan.md` and this roadmap record the clarifications.
+2026-11-30 S1.4 done — Added the immutable engine interface and typed diagnostics (SD13,
+                       SINV3), per-channel rings with incoming-sample drops (SK6, SD11),
+                       and bounded results (SK7), exported in `lib.rs`. SINV4 tests verified zero allocations,
+                       concurrent FIFO order and exact drop counts. Analytic sine, square
+                       and RC tests passed for all eight measurements.
+2026-11-30 S1.5 blocked — Added `https://github.com/Reid-Engineered/RIS-C` to `deny.toml`
+                       `sources.allow-git` (`SQ4`) and pinned `risc-c` at commit
+                       `24710eafa14698f8667f75715d9acbf98edb523b` in workspace `Cargo.toml`
+                       and `Cargo.lock` (`SD6`). Created GPUI-free crate `omnia-sim-risc`
+                       (`crates/omnia-sim-risc/`) implementing `RiscEngine: SimEngine` strictly
+                       through `risc-c`'s public API (`SD1`, `SD2`, `SD6`, `SINV1`): wired
+                       `OP`, single-source `DC`, `AC` (with unwrapped phase in degrees), and
+                       live-streaming `TRAN` via `transient_with` into `SampleRingProducer`,
+                       worker `Condvar` pause/resume, `ControlFlow::Break(())` cancellation
+                       within `SK11` (`SINV5`, including `Drop` cleanup), `SK2` tolerance
+                       propagation (scaling `transient_reltol` when `reltol < 1e-3`), `SINV7`
+                       missing-signal error enforcement (never returning `0.0`), and
+                       `SourceMap`-attributed `SimError` mapping (`SD13`, `map_run_error`,
+                       `map_core_error`, `RiscEngine::start_with_source_map`).
+                       Windows local checks (non-certifying, certifies no budgets):
+                       `cargo fmt --all --check`, `cargo clippy -p omnia-sim -p omnia-sim-risc
+                       --all-targets -- -D warnings`, `cargo test -p omnia-sim -p omnia-sim-risc`
+                       (65 `omnia-sim` tests + 8 `omnia-sim-risc` integration tests covering
+                       `STC-lin-01` OP/DC, `STC-ac-01` RC low-pass & RLC bandpass,
+                       `STC-tran-01` RC step + `SampleRing` streaming, `SINV5` pause/resume/cancel
+                       within `SK11`, `SINV7`, `SINV1` `cargo tree` zero-GPUI check, and `SD13`
+                       `SourceMap` error attribution), `python -m unittest discover -s .github/wiki`
+                       (35 tests), and `git diff --check` all passed. Full `--workspace` and
+                       `omnia-bench` clippy/tests left to CI.
+                       Blocked on `cargo deny check`: `bans`, `licenses`, and `sources` pass,
+                       but `advisories` fails on `RUSTSEC-2024-0436` (`paste 1.0.15` unmaintained,
+                       no safe upgrade available, reached transitively from `risc-c-core` via
+                       `faer v0.24.4` -> `gemm`/`pulp` and `peroxide v0.43.1`). Per Hard Rule 2,
+                       `deny.toml` was not weakened without an owner decision.
+2026-11-30 S1.5 review fixes — Addressed PR #197 review findings (keeping `deny.toml`
+                       `[advisories]` untouched and status `blocked`): (1) `B1` — enforced
+                       target compatibility (`probe_matches_resolved`) and uniform ASCII
+                       case-insensitive probe name matching across `resolve_probes` and
+                       `index_probe_names`; (2) delegated analysis resolution to
+                       `CircuitIr::resolve_analysis` + `emit_netlist_with` when `SourceMap`
+                       is provided (removing duplicated DC source lookup); (3) left
+                       `NoConvergence.nodes` empty on `risc_c::Error::Convergence` instead of
+                       attributing unrelated circuit nodes; (4) aligned `sim-plan.md` `SK2`
+                       and the `transient_reltol` scaling comment; (5) rejected `pause()` on
+                       non-transient (`OP`/`DC`/`AC`) runs without switching to `Paused`;
+                       (6) documented `NoConvergence.step_t` (last transient output-sample time)
+                       and `RIS-C` `24710ea` callback granularity (`OP`/`DC`/`AC` and initial
+                       transient OP check cancel on return). Re-ran Windows checks (`fmt`,
+                       clippy, 65 `omnia-sim` + 8 `omnia-sim-risc` tests, wiki unittests,
+                       `git diff --check`, Hard Rule 1 scan).
+2026-11-30 S1.5 B1 tightening — Closed the remaining net-name / absent-`SourceMap` half of `B1`
+                       in `probe_matches_resolved`: `NetVoltage` / `DiffVoltage` only match
+                       verified `"0"` (`NodeId::GROUND`) or exact `n<k>` solver node names (all
+                       unverified schematic net labels return `SimError::InvalidRequest`), and
+                       `NetIdVoltage` / `BranchCurrent` reuse requires `SourceMap`
+                       (`is_some_and`). Callers running pre-lowered label probes leave
+                       `request.probes` empty (reusing `ir.probes()`) or pass `NetIdVoltage` /
+                       `BranchCurrent` with `SourceMap`; logged `CircuitIr`/`SourceMap`
+                       net-label retention for `omnia-sim` in `sim-plan.md` (`SD6`, §13).
+                       `deny.toml` `[advisories]` remains untouched and `S1.5` `blocked` on
+                       `RUSTSEC-2024-0436`.
+2026-12-01 S1.5 done — Owner decision 2026-12-01 approved ignoring `RUSTSEC-2024-0436`
+                       (`paste` unmaintained, reached transitively through pinned `risc-c` via
+                       `faer`/`gemm`/`pulp`/`peroxide`) in `deny.toml` under the existing
+                       unmaintained-transitive policy. Merged `origin/main` (`dd1b22b`,
+                       preserving all workspace `Cargo.lock` entries), cited `SD13` in
+                       `sim-plan.md` §13's net-label retention follow-up, and flipped `S1.5`
+                       to `done`. Windows local checks (non-certifying, certifies no budgets):
+                       `cargo fmt --all --check`, `cargo clippy -p omnia-sim -p omnia-sim-risc
+                       --all-targets -- -D warnings`, `cargo test -p omnia-sim -p omnia-sim-risc`
+                       (65 `omnia-sim` + 8 `omnia-sim-risc` tests), `cargo deny check`
+                       (`advisories ok, bans ok, licenses ok, sources ok`), `python -m unittest
+                       discover -s .github/wiki` (35 tests), `git diff --check`, and Hard Rule 1
+                       scan all passed. Full `--workspace` and `omnia-bench` clippy/tests left
+                       to CI.
+2026-12-01 S0.3 needs-human — Completed the headless CPU-only Orion Linux (`i5-7300U`, Arch Linux
+                              `7.2.7-arch1-1`, AC `Mains online=1`, `performance` governors across
+                              all 4 CPUs, `balooctl6` suspended) reference campaign under canvas
+                              plan §2.1 via SSH. Run 1 (`orion-20261201T171810`) caught upstream
+                              `ngspice-47` `./configure` auto-detecting system `libsndfile.so.1`
+                              (LGPLv2.1+, pulling `libmpg123`/`libmp3lame`/`libogg`/`libvorbis`/
+                              `libFLAC`/`libopus`) and `libsamplerate.so.0` on Arch Linux; hardened
+                              `docs/measurements/S0.3/run-orion.sh` (`19dceea`) with Autoconf cache
+                              overrides (`ac_cv_header_{sndfile,samplerate}_h=no`,
+                              `ac_cv_lib_sndfile_sf_command=no`,
+                              `ac_cv_lib_samplerate_src_process=no`), `stat -L`, and an extended
+                              forbidden-lib `ldd` audit guard, retaining Run 1's raw artifacts per
+                              `AGENTS.md`. Clean rebuilt Run 2 (`orion-20261201T172510`,
+                              `libngspice.so` `8,505,488` bytes, `NEEDED` = `libm.so.6`,
+                              `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so.6` only — zero
+                              third-party GPL/LGPL dynamic libraries, all 11 release spike tests
+                              passed) measured (10 reps, 256-pt batch): `worker-cold-wien-first`
+                              **3.465 ms** median run p99 (range 3.330–3.697 ms vs `SB3 < 150 ms`),
+                              `worker-cold-op` 3.048 ms, `worker-warm-wien-first` 0.692 ms,
+                              `inproc-wien-first` 0.486 ms; `worker-stream-tran` **511,532 pts/s /
+                              1,023,064 ch-S/s** (197.664 ms vs >= 100 kS/s);
+                              `worker-cancel-coop-kill` **11.677 ms** median run p99 (range
+                              11.655–11.741 ms, **50/50** cooperative stops, 0 hard-kill
+                              fallbacks, **0 orphan processes**), `worker-cancel-hard-kill`
+                              **0.445 ms** (0.414–0.641 ms vs `SB4 < 100 ms`),
+                              `inproc-cancel-bghalt` 10.289 ms. Remains `needs-human` (`SD5` stays
+                              `HYPOTHESIS`) solely awaiting the owner's `src/frontend/numparam`
+                              LGPLv2+ static-source decision (`SD12`/`SINV11`) in
+                              `docs/measurements/S0.3.md`.
 ```

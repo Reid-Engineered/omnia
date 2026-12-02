@@ -161,14 +161,16 @@ impl TopMenu {
 }
 
 /// Key contexts in the shell hierarchy (UD3).
+///
+/// Menus, popovers and instrument frames are not focused contexts: they are key targets held
+/// by the `Shell` root's [`crate::key_target::KeyTargetRouter`] (UQ14), so there is no `Menu`
+/// or `Instrument` variant (removed by U1.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyContext {
     Shell,
     Workspace,
     Sheet,
     Panel,
-    Instrument,
-    Menu,
     Dialog,
     Home,
     FirstBoot,
@@ -182,8 +184,6 @@ impl KeyContext {
             Self::Workspace => "Workspace",
             Self::Sheet => "Sheet",
             Self::Panel => "Panel",
-            Self::Instrument => "Instrument",
-            Self::Menu => "Menu",
             Self::Dialog => "Dialog",
             Self::Home => "Home",
             Self::FirstBoot => "FirstBoot",
@@ -248,6 +248,18 @@ pub struct CanvasEdits {
     pub delete: bool,
     pub clipboard: bool,
     pub place: bool,
+}
+
+impl CanvasEdits {
+    /// Edit gates active in a live workspace before U5.1/U5.2/U5.3 wire canvas editing (`U2.5`).
+    pub const fn workspace() -> Self {
+        Self {
+            undo: true,
+            delete: false,
+            clipboard: false,
+            place: false,
+        }
+    }
 }
 
 /// Simulation lifecycle state (UD19). Stage 2 stays [`SimState::Unavailable`].
@@ -1585,6 +1597,42 @@ mod tests {
                 "{id} must stay disabled while canvas_edits flags are off"
             );
         }
+    }
+
+    #[test]
+    fn workspace_canvas_edits_enables_only_undo_and_redo() {
+        let edits = CanvasEdits::workspace();
+        assert!(edits.undo);
+        assert!(!edits.delete);
+        assert!(!edits.clipboard);
+        assert!(!edits.place);
+
+        let state = CommandState {
+            screen: ScreenKind::Workspace,
+            has_document: true,
+            tab_count: 1,
+            can_undo: true,
+            can_redo: true,
+            has_selection: true,
+            has_clip: true,
+            canvas_edits: edits,
+            ..CommandState::default()
+        };
+        assert!((action_spec("edit.undo").unwrap().enabled)(&state));
+        assert!((action_spec("edit.redo").unwrap().enabled)(&state));
+        for id in [
+            "edit.cut",
+            "edit.copy",
+            "edit.paste",
+            "edit.delete",
+            "edit.select_all",
+        ] {
+            assert!(
+                !(action_spec(id).unwrap().enabled)(&state),
+                "{id} must remain disabled until U5.1/U5.3"
+            );
+        }
+        assert!(!place_part_enabled(&state));
     }
 
     #[test]

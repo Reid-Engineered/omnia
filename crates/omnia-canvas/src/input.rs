@@ -24,7 +24,7 @@ use crate::camera_anim::{
     viewport_center, zoom_to_selection_camera,
 };
 use crate::overlay::{GestureEndReason, OverlayView};
-use crate::sheet::{SheetDocument, SheetView, grid_level};
+use crate::sheet::{PreparedTextCache, SheetDocument, SheetView, grid_level};
 use crate::tool::{self, CanvasEdit, CanvasHistoryEvent, CanvasZoomArea};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, EntityId, EventEmitter,
@@ -331,13 +331,45 @@ impl SheetCanvas {
     /// T5.2: the gesture owner follows in the same call (it switches to the new document,
     /// dropping every gesture, or is detached when the document is cleared).
     pub fn set_doc(&mut self, doc: Option<Entity<Doc>>, cx: &mut Context<Self>) {
+        self.set_doc_inner(doc, None, cx);
+    }
+
+    /// Replaces the attached document using a background-prepared [`PreparedTextCache`] so the
+    /// first paint of the canvas avoids recomputing part-label placements on the UI thread
+    /// (`UB10`, `B5`, `D8`).
+    pub fn set_doc_prepared(
+        &mut self,
+        doc: Entity<Doc>,
+        prepared: PreparedTextCache,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_doc_inner(Some(doc), Some(prepared), cx);
+    }
+
+    fn set_doc_inner(
+        &mut self,
+        doc: Option<Entity<Doc>>,
+        prepared: Option<PreparedTextCache>,
+        cx: &mut Context<Self>,
+    ) {
         self.anim = None;
         self.last_notice = None;
         self.current_doc_key.set(doc.as_ref().map(tool::doc_key));
-        self.sheet_doc = doc.as_ref().map(|d| SheetDocument::new(d.clone()));
+        self.sheet_doc = doc.as_ref().map(|d| match prepared {
+            Some(prepared) => SheetDocument::with_prepared_text(d.clone(), prepared, cx),
+            None => SheetDocument::new(d.clone()),
+        });
         self.doc = doc;
         self.sync_overlay_doc(cx);
         cx.notify();
+    }
+
+    /// Returns `true` when the canvas's painted [`SheetDocument`] already has its text cache
+    /// synced to the mounted document's lineage and revision (`UB10`).
+    pub fn text_cache_synced(&self, cx: &App) -> bool {
+        self.sheet_doc
+            .as_ref()
+            .is_some_and(|sheet_doc| sheet_doc.is_text_synced(cx))
     }
 
     pub fn camera(&self) -> &Camera {
@@ -508,6 +540,9 @@ impl SheetCanvas {
             Some(doc) => {
                 if overlay.read(cx).doc() != &doc {
                     overlay.update(cx, |o, cx| o.set_document(doc, cx));
+                }
+                if let Some(sheet_doc) = self.sheet_doc.clone() {
+                    overlay.update(cx, |o, cx| o.share_sheet_document(sheet_doc, cx));
                 }
             }
             None => {
@@ -1269,5 +1304,125 @@ mod tests {
             CanvasStatus::new(&camera, None).grid,
             omnia_doc::GRID_NM >> 5
         );
+    }
+
+    #[gpui::test]
+    fn ub10_set_doc_prepared_skips_part_label_placement_on_first_paint(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let def = library.get(sym);
+        let local_pins: Vec<Pt> = def.pins.iter().map(|p| p.at).collect();
+        let build_sample = || {
+            let mut doc = Doc::new();
+            for i in 0..4 {
+                doc.apply(omnia_doc::Command::PlacePart {
+                    part: omnia_doc::Part {
+                        symbol: sym,
+                        at: Pt {
+                            x: i * 4 * omnia_doc::GRID_NM,
+                            y: 0,
+                        },
+                        orient: omnia_doc::Orient::IDENTITY,
+                        designator: format!("R{}", i + 1).into(),
+                        value: "10k".into(),
+                    },
+                    local_pins: local_pins.clone(),
+                    local_bounds: def.bounds,
+                    def: omnia_doc::PlaceDef::Unmodelled,
+                    params: omnia_doc::Params::new(),
+                })
+                .unwrap();
+            }
+            doc
+        };
+
+        // Prepared path: prepare off-thread before mounting on SheetCanvas.
+        let doc_raw = build_sample();
+        let prepared = PreparedTextCache::prepare(&doc_raw);
+        let (canvas, visual_cx) = cx.add_window_view(|_window, cx| {
+            let doc = cx.new(|_| doc_raw);
+            let overlay = cx.new(|cx| {
+                OverlayView::new(doc.clone(), make_camera(1.0), &omnia_theme::GRAPHITE, cx)
+            });
+            let mut canvas = SheetCanvas::new(make_camera(1.0), &omnia_theme::GRAPHITE, cx);
+            canvas.set_doc_prepared(doc.clone(), prepared, cx);
+            canvas.set_overlay(Some(overlay), cx);
+            assert!(
+                canvas.text_cache_synced(cx),
+                "prepared SheetCanvas must be synced before the first paint"
+            );
+            assert_eq!(
+                canvas.sheet_doc.as_ref().unwrap().text_placement_runs(),
+                1,
+                "prepare() counted as the one background placement run"
+            );
+            canvas
+        });
+        let doc_entity = visual_cx.update(|_, cx| canvas.read(cx).doc().unwrap().clone());
+        visual_cx.refresh().unwrap();
+        visual_cx.update(|_, cx| {
+            let c = canvas.read(cx);
+            assert!(c.text_cache_synced(cx));
+            assert_eq!(
+                c.sheet_doc.as_ref().unwrap().text_placement_runs(),
+                1,
+                "first UI-thread paint must not re-run place_part_labels (UB10)"
+            );
+        });
+
+        // A subsequent document edit bumps revision and re-runs placement once on the next paint.
+        visual_cx.update(|_, cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt {
+                        x: 0,
+                        y: -3 * omnia_doc::GRID_NM,
+                    },
+                    text: "NET1".into(),
+                }))
+                .unwrap();
+                cx.notify();
+            });
+            canvas.update(cx, |_, cx| cx.notify());
+        });
+        visual_cx.refresh().unwrap();
+        visual_cx.update(|_, cx| {
+            assert_eq!(
+                canvas
+                    .read(cx)
+                    .sheet_doc
+                    .as_ref()
+                    .unwrap()
+                    .text_placement_runs(),
+                2,
+                "revision change must re-run place_part_labels once"
+            );
+        });
+
+        // Control path: un-prepared set_doc starts unsynced and runs placement on first paint.
+        let control_raw = build_sample();
+        let (control, control_cx) = cx.add_window_view(|_window, cx| {
+            let doc = cx.new(|_| control_raw);
+            let mut canvas = SheetCanvas::new(make_camera(1.0), &omnia_theme::GRAPHITE, cx);
+            canvas.set_doc(Some(doc), cx);
+            assert!(!canvas.text_cache_synced(cx));
+            assert_eq!(canvas.sheet_doc.as_ref().unwrap().text_placement_runs(), 0);
+            canvas
+        });
+        control_cx.refresh().unwrap();
+        control_cx.update(|_, cx| {
+            assert!(control.read(cx).text_cache_synced(cx));
+            assert_eq!(
+                control
+                    .read(cx)
+                    .sheet_doc
+                    .as_ref()
+                    .unwrap()
+                    .text_placement_runs(),
+                1
+            );
+        });
     }
 }

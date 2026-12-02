@@ -93,6 +93,22 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
+              "const": "label"
+            },
+            "label": {
+              "$ref": "#/$defs/LabelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
               "const": "overlap"
             },
             "wire": {
@@ -1187,6 +1203,31 @@
       ],
       "type": "string"
     },
+    "HitResult": {
+      "additionalProperties": false,
+      "properties": {
+        "hit": {
+          "$ref": "#/$defs/HitTarget"
+        }
+      },
+      "type": "object"
+    },
+    "HitTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Point"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemRef"
+        }
+      },
+      "required": [
+        "item",
+        "at"
+      ],
+      "type": "object"
+    },
     "InspectResult": {
       "additionalProperties": false,
       "properties": {
@@ -1488,6 +1529,10 @@
         "redo",
         "save",
         "request_status",
+        "route",
+        "snap",
+        "hit",
+        "render_svg",
         "job_status",
         "job_cancel"
       ],
@@ -1641,6 +1686,19 @@
       ],
       "type": "object"
     },
+    "RenderSvgResult": {
+      "additionalProperties": false,
+      "properties": {
+        "svg": {
+          "description": "Rendered SVG markup (A2.4, INV6).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "svg"
+      ],
+      "type": "object"
+    },
     "RequestStatus": {
       "oneOf": [
         {
@@ -1777,6 +1835,46 @@
         }
       ]
     },
+    "RouteResult": {
+      "description": "The planned orthogonal route segments, or the first obstruction on the best candidate (WD4, WINV10).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "routed"
+            },
+            "wires": {
+              "items": {
+                "$ref": "#/$defs/WireBody"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "status",
+            "wires"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "blocker": {
+              "$ref": "#/$defs/Blocker"
+            },
+            "status": {
+              "const": "blocked"
+            }
+          },
+          "required": [
+            "status",
+            "blocker"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SaveResult": {
       "additionalProperties": false,
       "properties": {
@@ -1846,6 +1944,109 @@
         }
       ],
       "type": "array"
+    },
+    "SnapResult": {
+      "description": "Priority snap target in world nanometres (WD5).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Point"
+            },
+            "kind": {
+              "const": "pin"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            },
+            "pin": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "pin",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Point"
+            },
+            "kind": {
+              "const": "wire_end"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Point"
+            },
+            "kind": {
+              "const": "junction"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Point"
+            },
+            "kind": {
+              "const": "wire_body"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Point"
+            },
+            "kind": {
+              "const": "grid"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Summary": {
       "additionalProperties": false,
@@ -2003,6 +2204,18 @@
             },
             {
               "$ref": "#/$defs/SaveResult"
+            },
+            {
+              "$ref": "#/$defs/RouteResult"
+            },
+            {
+              "$ref": "#/$defs/SnapResult"
+            },
+            {
+              "$ref": "#/$defs/HitResult"
+            },
+            {
+              "$ref": "#/$defs/RenderSvgResult"
             }
           ]
         }

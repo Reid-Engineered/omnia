@@ -17,12 +17,15 @@
 //! The grid walks the lattice directly. Document paint reuses its query and paint buffers
 //! and uses prebuilt raster keys and SVG bytes (B10, INV7).
 
+mod instruments;
 pub(crate) mod lod;
 pub(crate) mod symbols;
 pub(crate) mod text;
 pub(crate) mod wires;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+pub use text::PreparedTextCache;
 
 use crate::camera::Camera;
 use crate::snap_px::{centered_square, stroke_device_px};
@@ -122,6 +125,42 @@ impl SheetDocument {
         }
     }
 
+    /// Creates a [`SheetDocument`] seeded with a background-prepared [`PreparedTextCache`]
+    /// so the first paint of a freshly loaded sheet does not recompute label placements on the
+    /// UI thread (`UB10`, `B5`, `D8`).
+    ///
+    /// Verifies that `prepared` matches `doc`'s lineage and revision; if it does not match
+    /// (asserted in debug builds), falls back to a fresh cache rather than serving stale layout.
+    pub fn with_prepared_text(doc: Entity<Doc>, prepared: PreparedTextCache, cx: &App) -> Self {
+        let matches = prepared.0.is_synced_for(doc.read(cx));
+        debug_assert!(
+            matches,
+            "PreparedTextCache lineage/revision must match the mounted Doc"
+        );
+        let cache = if matches {
+            DocumentCache::with_text_cache(prepared.0)
+        } else {
+            DocumentCache::default()
+        };
+        Self {
+            doc,
+            cache: Rc::new(cache),
+        }
+    }
+
+    pub(crate) fn doc(&self) -> &Entity<Doc> {
+        &self.doc
+    }
+
+    pub(crate) fn is_text_synced(&self, cx: &App) -> bool {
+        self.cache.text.borrow().is_synced_for(self.doc.read(cx))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_placement_runs(&self) -> u64 {
+        self.cache.text.borrow().placement_runs()
+    }
+
     /// Shared symbol sprite masks for overlay ghosts (T5.3, zero duplicate atlas buffers).
     pub(crate) fn masks(&self) -> &symbols::Masks {
         &self.cache.masks
@@ -216,18 +255,26 @@ fn visible_junction(doc: &Doc, visible_parts: &[ItemId], visible_wires: &[ItemId
 
 #[derive(Debug)]
 struct DocumentCache {
-    masks: symbols::Masks,
+    masks: Arc<symbols::Masks>,
     text: RefCell<text::TextCache>,
     scratch: RefCell<Scratch>,
+    probe_query: RefCell<Vec<ItemId>>,
+}
+
+impl DocumentCache {
+    fn with_text_cache(text: text::TextCache) -> Self {
+        Self {
+            masks: symbols::Masks::shared(),
+            text: RefCell::new(text),
+            scratch: RefCell::default(),
+            probe_query: RefCell::default(),
+        }
+    }
 }
 
 impl Default for DocumentCache {
     fn default() -> Self {
-        Self {
-            masks: symbols::Masks::new(),
-            text: RefCell::new(text::TextCache::new()),
-            scratch: RefCell::default(),
-        }
+        Self::with_text_cache(text::TextCache::new())
     }
 }
 
@@ -341,7 +388,20 @@ impl DocumentCache {
         let (parts_end, wires_end) = (*parts_end, *wires_end);
         let part_shapes = || {
             items[..parts_end].iter().filter_map(|id| match *id {
-                ItemId::Part(id) => self.masks.symbol(doc.part(id)?, camera, sf),
+                ItemId::Part(id) => {
+                    let part = doc.part(id)?;
+                    let class = self.masks.symbol_def(part.symbol)?.class;
+                    if class == omnia_symbols::SymbolClass::PowerRail
+                        && !part.value.is_empty()
+                        && text::part_labels_visible(camera)
+                    {
+                        return None;
+                    }
+                    if class == omnia_symbols::SymbolClass::Instrument && diameter.is_some() {
+                        return None;
+                    }
+                    self.masks.symbol(part, camera, sf)
+                }
                 _ => None,
             })
         };
@@ -529,6 +589,26 @@ impl SheetView {
                                 });
                             });
                         let scratch = document.cache.scratch.borrow();
+                        scope.gpui(|| {
+                            window.paint_layer(|window| {
+                                scope.omnia(|| {
+                                    instruments::paint(
+                                        &instruments::Frame {
+                                            doc,
+                                            parts: &scratch.items[..scratch.parts_end],
+                                            hidden,
+                                            camera: &camera,
+                                            theme: self.theme,
+                                            masks: &document.cache.masks,
+                                        },
+                                        &mut document.cache.probe_query.borrow_mut(),
+                                        window,
+                                        cx,
+                                        scope,
+                                    );
+                                });
+                            });
+                        });
                         let text_frame = text::TextFrame {
                             doc,
                             parts: &scratch.items[..scratch.parts_end],
@@ -540,6 +620,7 @@ impl SheetView {
                             scale_factor,
                             ink,
                             ink_secondary,
+                            theme: self.theme,
                         };
                         document
                             .cache

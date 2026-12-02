@@ -202,7 +202,7 @@ own in turn.
 - Done when: a test fails if a documented tool, operation or error code is missing from the
   catalog, or the reverse; the rule-1 scan passes.
 
-### A1.10 Gate: milestone A1 · needs-human → HA2
+### A1.10 Gate: milestone A1 · done → HA2
 - Lane: bench · Depends: A1.9
 - Owns: `crates/omnia-bench/Cargo.toml` (`agent` bench entry and `agent-mem-probe` feature),
   `crates/omnia-bench/benches/agent.rs`, `docs/measurements/A1.10.md`, `docs/measurements/A1.10/`
@@ -220,14 +220,14 @@ own in turn.
 
 ## Milestone A2: planner-backed tools and parity
 
-### A2.1 Route, snap and hit tools · todo
+### A2.1 Route, snap and hit tools · done
 - Lane: agent · Depends: A1.10 · Read: WD4, WD5, WINV10
 - Owns: `crates/omnia-agent/src/plan_tools.rs`
 - Do: `omnia_route`, `omnia_snap`, `omnia_hit` over `omnia_doc::route`, `snap` and `hit_test`.
 - Done when: results equal direct calls on the same document; WINV10 holds for every returned
   route.
 
-### A2.2 Follow on move and reorient · todo
+### A2.2 Follow on move and reorient · done
 - Lane: agent · Depends: W2.2, A1.10 · Read: WD3, WK3, WK10
 - Owns: `crates/omnia-agent/src/ops.rs` (the `invert_follow` field), the schema files
 - Do: `invert_follow` on `move` and `reorient`, built into a `FollowPolicy` from the session's
@@ -235,12 +235,12 @@ own in turn.
 - Done when: TC-move-01 to TC-move-05 pass through the agent surface with the same documents
   the canvas commands give.
 
-### A2.3 Delete with wires · todo
+### A2.3 Delete with wires · done
 - Lane: agent · Depends: W3.5, A1.10 · Read: WD10
 - Owns: `crates/omnia-agent/src/ops.rs` (the `with_wires` field), the schema files
 - Done when: TC-del-01 to TC-del-03 pass through the agent surface.
 
-### A2.4 SVG render · todo
+### A2.4 SVG render · done
 - Lane: agent · Depends: A1.10 · Read: INV6, K5 to K8
 - Owns: `crates/omnia-agent/src/render.rs`
 - Do: `omnia_render_svg` from `SymbolArt::write_svg`, wires and labels, with colours from
@@ -248,14 +248,15 @@ own in turn.
 - Done when: output is byte-identical across runs; a golden SVG test passes in both themes; a
   colour-literal scan of `render.rs` finds none.
 
-### A2.5 Gate: milestone A2 · todo
-- Lane: bench · Depends: A2.1, A2.2, A2.3, A2.4
+### A2.5 Gate: milestone A2 · done
+- Lane: bench · Depends: A2.1, A2.2, A2.3, A2.4 · Read: A1.10; AB1, AB2, AINV1–AINV12; canvas plan §2.1
+- Owns: `docs/measurements/A2.5.md`, `docs/measurements/A2.5/`
 - Do: the A1.10 table again; every AINV test at 10× the default case count.
 - Done when: all pass on the reference machine; otherwise record and set `needs-human`.
 
 ## Milestone A3: jobs
 
-### A3.1 Job model · todo
+### A3.1 Job model · done
 - Lane: agent · Depends: A1.10 · Read: mcp-plan.md section 11.5; D8
 - Owns: `crates/omnia-agent/src/jobs.rs`
 - Done when: cancelling at every step leaves the document `==`; a commit after a revision
@@ -876,3 +877,31 @@ untouched as outside A1.10's **Owns** list), and full `cargo test --workspace` (
 reclaiming `target/debug` disk space on Orion) left to CI. Status remains `needs-human → HA2`
 awaiting a §2.1-compliant Orion run with other user apps closed (plus owner decision on `AB2`)
 and the owner's `HA2` MCP loop transcript.
+
+2026-11-30 A1.10 needs-human — ran one fresh frozen Orion section 2.1 campaign at clean main `67cce77` (owner-approved, started remotely over SSH after owner-confirmed user apps were closed), with AC, four `performance` governors, `power profile: unavailable`, and complete process lists recorded in all 40 timed snapshots, and unchanged binary/HEAD hashes. Retained `docs/measurements/A1.10/attempt-6tMNIHvH/` (original order, individual CSVs, raw archive, snapshots, summary, condition audit and full 10x invariant log). AB1 median run p99 `0.082549 ms` (`0.061860`–`0.106025 ms`), AB2 `18.174172 ms` (`17.039630`–`22.052644 ms`), both below their thresholds; AB2 peak extra heap `25,556,170 B` (`24.37 MiB`), recorded against B9 without claiming the GUI memory gate. The 2026-11-29 (`fb4be1d`) and 2026-11-30 (`67cce77`) runs are not like-for-like (C1.1 / PR #175 changed `omnia-doc` between them); original diagnostic evidence is unchanged. Caveat: these AB1/AB2 numbers apply to `67cce77`; PR #182 (`4543e4c`) subsequently rewrote `Doc::fork` and `crates/omnia-agent/src/diff.rs` on `main`, so AB2 needs a post-#182 Orion run, or an explicit owner waiver, before A1.10 advances to `done`. Fork 1,280 cases, independence check, 29 CLI tests and 115 agent tests x 10 seeds all passed. No retry or discarded runs; restored all four governors to `powersave`. Formatting, summary replay, provenance/conditions audit and diff checks pass locally; cargo-deny is unavailable on Orion, so standard clippy, workspace tests and deny are left to CI (deny verified locally on Windows). No Rust, threshold or dependency change. HA2 walkthrough/owner acceptance still pending; do not advance A1.10 to done or P3.1 past its dependencies.
+
+2026-11-30 A1.10 done (HA2 accepted) — owner completed the `mcp-plan.md` section 13 safe edit loop against `omnia mcp --root <throwaway-dir>` (built from `44aa0d0`, including PR #182) from an external MCP client over stdio (`omnia_capabilities`, `omnia://symbols` discovery after `unknown_symbol`, `omnia_new`, `omnia_inspect`, `omnia_preview` `pv-7590b4ea6942305f`, `omnia_apply` with `expected_revision: 0` and `idempotency_key`, `omnia_nets`, `omnia_save` RON v3, `omnia_open` and `omnia_inspect` round-trip match). Transcript recorded in `docs/measurements/A1.10/ha2-transcript.md`. Owner accepted `HA2` and explicitly waived a post-PR-#182 Orion re-run of `AB2` (noting PR #182 was a CoW performance optimisation after `67cce77` already passed at `18.174 ms` < `25 ms`). Rule-1 scan of new/changed text clean; docs only, no code or dependency change. A1.10 is `done`, unblocking Milestone A2, A3 and the A1.10 prerequisite of P3.1.
+
+2026-11-30 A2.1 done — added read-only planner query operations `route` (`omnia_route`), `snap` (`omnia_snap`) and `hit` (`omnia_hit`) in `crates/omnia-agent/src/plan_tools.rs` backing `omnia_doc::route::route`, `omnia_doc::snap` and `omnia_doc::hit_test` (`WD4`, `WD5`, `WINV10`, `AD8`, `AD12`, `AINV3`, `AINV5`, `AINV8`, `AINV11`). Deviation from A2.1's Owns line (`plan_tools.rs` only): wiring new catalog operations required also touching `crates/omnia-agent/src/{catalog.rs,service.rs,lib.rs}`, `crates/omnia-agent/src/schema/{request,response,json,mod,tests}.rs`, committed schemas under `crates/omnia-agent/schema/` (9 new files, 53 total), `crates/omnia-cli/tests/transcripts/atc-mcp-01.out.jsonl` (`tools/list`), `docs/agent/{omnia-agent.md,evidence.md,CHANGES.md}` (contract drift check), and `mcp-plan.md` (§9.3, §10.1). Unit and property tests (`plan_tools::tests::a2_1_*`) prove direct-call parity on randomized sheets, geometric + validator `WINV10` compliance for every returned route, all five `WD5` snap classes, hit/miss omittance, non-`Sheet` Pin blocker through `AgentService`, `i32` extreme out-of-sheet `Blocked { Sheet }` safety, `AINV3` immutability, and strict schema/defensive precondition refusals. Addressed independent review notes (N1–N4, N6). Local checks on Windows: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli -p xtask --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli -p xtask`, `cargo deny check`, `git diff --check`, Rule-1 scan clean; full workspace clippy/tests and bench clippy (`scene-counts,readback`) left to CI. No budget measured; no dependency added.
+
+2026-11-30 A2.2 done — added optional `invert_follow: bool` (omitted / default `false`) on `move` and `reorient` edit operations (`EditOp::Move`, `EditOp::Reorient`) and built `FollowPolicy` from the session's `WiringPrefs` (`WK10`) via `prefs.follow_policy(invert_follow)` (`WK3`) in `crates/omnia-agent/src/ops.rs`, keeping full `follow_no_route {from, to, blocker}` (`BlockerDto`, including `Label`) propagation without mutating live documents (`AINV4`). Changes outside A2.2's Owns list (`crates/omnia-agent/src/ops.rs` and the schema files): `crates/omnia-agent/src/{preview.rs,service.rs}` (preview-id test, A2.2 parity/refusal tests, and `EditOp::{Move,Reorient}` updates in existing tests/proptest), `crates/omnia-bench/benches/agent.rs` (`EditOp::Move` literal update for workspace build), `crates/omnia-cli/tests/transcripts/atc-mcp-01.out.jsonl` (`tools/list` schema update), `docs/agent/{omnia-agent.md,evidence.md,CHANGES.md}` (contract drift check), and `mcp-plan.md` (§3 table, §9.2, §11.4a). Tests (`ops::tests::invert_follow_builds_inverted_follow_policy_for_move_and_reorient`, `schema::tests::a2_2_invert_follow_is_optional_and_defaults_to_false`, `service::tests::a2_2_tc_move_01_to_05_follow_and_invert_follow_match_omnia_doc`, `service::tests::a2_2_reorient_invert_follow_matches_omnia_doc`, `service::tests::a2_2_follow_no_route_round_trips_typed_blockers_without_mutating`, `preview::tests::preview_ids_are_deterministic_and_bind_every_input`, plus `BlockerDto::Label` in schema proptests) verify `TC-move-01`–`TC-move-05` parity (`content_eq` and `==` with `omnia-doc`), `reorient` follow/detach, and typed `follow_no_route` refusals across `validate`/`preview`/`apply`. Local checks on Windows: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli`, `cargo check -p omnia-bench --bench agent`, `cargo deny check`, `python -m unittest discover -s .github/wiki -v`, `git diff --check`, Rule-1 scan clean; full workspace clippy/tests and bench clippy (`scene-counts,readback`) left to CI. No budget measured; no dependency added.
+
+2026-11-30 A2.4 done — added read-only SVG rendering operation `render_svg` (`omnia_render_svg {doc_id, area?, theme}`) in `crates/omnia-agent/src/render.rs` (`INV6`, `K5`–`K8`, `AD8`, `AINV3`, `AINV5`, `AINV8`, `AINV11`). Parts render via `SymbolArt::write_svg` positioned and oriented with `Part::at` and `Part::orient`, alongside K5 wires, `Doc::junctions` dots, and XML-escaped/XML-1.0-sanitized part/pin/net labels (`U+FFFD` for XML 1.0 §2.2 illegal scalar values), with all colours formatted from `omnia-theme` tokens (`GRAPHITE` / `GRAY`) and zero colour literals in `render.rs`. Deviation from A2.4's Owns line (`render.rs` only): adding workspace crate `omnia-theme` and wiring the new catalog operation required also touching `Cargo.lock`, `crates/omnia-agent/Cargo.toml`, `crates/omnia-agent/src/{catalog.rs,lib.rs,service.rs}`, `crates/omnia-agent/src/schema/{json,mod,request,response,tests}.rs`, committed schemas under `crates/omnia-agent/schema/` (3 new files, 56 total), `crates/omnia-agent/tests/{render_svg.rs,golden/a2_4_graphite.svg,golden/a2_4_gray.svg}`, `crates/omnia-cli/tests/transcripts/atc-mcp-01.out.jsonl` (`tools/list`), `docs/agent/{omnia-agent.md,evidence.md,CHANGES.md}`, and `mcp-plan.md` (§9.3, §14). Tests cover byte-identical determinism across repeated runs and reverse-insertion order, committed golden SVGs in both themes, automated `INV6` colour-literal scanning over `render.rs` (including `Rgba` constructors), empty sheets, degenerate areas, XML escaping and XML 1.0 control-char sanitization, `AINV3` immutability, unknown symbols, and strict schema/error refusals. Local checks on Windows: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli`, Python `ElementTree` XML parse checks, `cargo deny check`, `python -m unittest discover -s .github/wiki -v`, `git diff --check`, Rule-1 scan clean; full workspace clippy/tests and bench clippy (`scene-counts,readback`) left to CI. No budget measured; no external dependency added (workspace `omnia-theme` only).
+
+2026-11-30 A2.3 done — added optional `with_wires: bool` (omitted / default `false` per `WQ4`) to `EditOp::Delete` (`delete`), mapping `with_wires` directly onto `Command::Delete { items, with_wires }` (`WD10`) in `crates/omnia-agent/src/ops.rs` and binding `with_wires` into `preview_id` via serialized operation bytes (`AINV2`). Changes outside A2.3's Owns list (`crates/omnia-agent/src/ops.rs` and the schema files): `crates/omnia-agent/src/{preview.rs,service.rs}` (`preview_id` test, `TC-del-01`–`TC-del-03` parity/undo/refusal tests, and `EditOp::Delete` updates in existing tests/proptest), `crates/omnia-cli/tests/transcripts/atc-mcp-01.out.jsonl` (`tools/list` schema update), `docs/agent/{omnia-agent.md,evidence.md,CHANGES.md}` (contract drift check), and `mcp-plan.md` (§2 table, §9.2, §11.4a). Tests (`ops::tests::with_wires_maps_to_delete_command`, `preview::tests::preview_ids_are_deterministic_and_bind_every_input`, `schema::tests::a2_3_with_wires_is_optional_and_defaults_to_false`, `service::tests::a2_3_tc_del_01_02_with_wires_omitted_false_and_true_match_omnia_doc`, `service::tests::a2_3_tc_del_03_junction_other_wires_merge_and_undo_restores_ids`, plus `with_wires` in schema and service proptests) verify omitted vs explicit `false` vs `true` in both Envelope and Arguments forms, `preview_id` distinction and mismatch refusal, `TC-del-01`–`TC-del-03` parity (`content_eq` and `==` with `omnia-doc`, including junction wire merges), `INV4`/`INV10` undo id restoration, and `AINV4` refusal without mutation. Local checks on Windows: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli`, `cargo check -p omnia-bench --bench agent`, `cargo deny check`, `python -m unittest discover -s .github/wiki -v`, `git diff --check`, Rule-1 scan clean; full workspace clippy/tests and bench clippy (`scene-counts,readback`) left to CI. No budget measured; no dependency added.
+
+2026-12-01 A3.1 done — added the transport-neutral, async-free step-function job model in `crates/omnia-agent/src/jobs.rs` and re-exported its public API from `crates/omnia-agent/src/lib.rs` (`mcp-plan.md` §11.5, §14, `AD2`, `AD4`, `AD6`, `AD8`, `AINV1`, `AINV5`, `AINV8`, `AINV13`, `CD18`, `D8`). Includes `JobProgress` (`Progress` alias with constructors), `JobPhase` helpers covering all six states (`queued`, `running`, `succeeded`, `failed`, `cancelled_by_client`, `cancelled_by_system`), lock-free first-writer-wins `CancelToken` and `CancelReason`, `ProgressSink` + `CallContext`, `DocTarget`, `StepJob` (`Send`) / `StepOutcome` / `JobOutcome` (`ReadOnly` vs single `Command` `Commit`), `run_job_steps`, and deterministic `BTreeMap`-backed `JobRegistry` (`j1`.. monotonic `JobId`s, `enqueue`, `enqueue_on_doc`, `enqueue_detached`, `mark_running`, `finish_detached`, `step_one`, `step_one_with_sink`, `run_to_completion`, `step_next`, `status`, `cancel`, `cancel_token`, `last_change`, `list`, returning `job_not_found` for unknown ids). Both synchronous registry steps and detached `D8` background completions share `finalize_execution`, checking cooperative cancellation before step 0, between steps, inside steps, and right before commit, then verifying document existence, `revision`, `DocLineage`, and `!gesture_active` before committing a single `Command` through `DocHost::apply`. Updated `mcp-plan.md` (§10.1, §11.5, §14) per rule 12 so the plan notes `A3.1` delivers `jobs.rs` while `A3.2` wires `omnia_job_status`, `omnia_job_cancel`, `CallContext`, and `poll_job` into `AgentService` and MCP. Tests in `crates/omnia-agent/src/jobs.rs` (`a3_1_*`, 10 tests including 64-case `proptest` across every cancel point) cover every state transition and terminal state, schema validation against `job_status.response`, cancellation at every step (before start, mid-step on `Continue`, intermediate, and after final step before commit) leaving the live `Doc` `==`, `stale_revision` on both revision change and divergent same-revision `DocLineage`, detached-vs-registry guards on `mark_running`/`finish_detached`, active gesture refusal, missing doc, command error, background thread `D8` execution, and `job_not_found`. Local checks on macOS: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli`, `cargo test -p xtask` (`INV12`/`AINV8`), `cargo tree -p omnia-agent`, `cargo deny check`, `git diff --check`, and Rule-1 scan clean; full workspace clippy/tests and `omnia-bench` clippy left to CI. No budget measured; no dependency added. Next: A3.2 wires jobs, progress, cancellation, and subscriptions into `AgentService` and `crates/omnia-cli/src/mcp.rs`.
+
+2026-12-01 A2.5 needs-human — prepared the frozen Orion repeat of A1.10 (`AB1`, `AB2`,
+`AINV1`–`AINV12`) in `docs/measurements/A2.5/`. On arm64 at `d52c34b`, the 1,280-case
+fork property, dependency check, 29 CLI tests and 141 agent tests across each of ten fixed
+seeds passed, including the A2 parity tests, SVG goldens and `INV6` scan. Shell checks and
+A1.10 summary replay passed. Formatting, scoped agent/CLI Clippy and deny passed. Both
+standard Clippy invocations and workspace tests require CI because the local host could not
+compile GPUI shaders without `metal`. No timing or heap samples were taken. Next: owner runs
+`bash docs/measurements/A2.5/run.sh` on Orion and reviews the retained evidence under canvas
+plan §2.1 before deciding the gate. See `docs/measurements/A2.5.md`.
+
+2026-12-01 A2.5 needs-human — updated from main with the A3.1 log retained. The reviewed runner now verifies the reference CPU and DMI product before building, records tracked source hashes and build overrides, and handles an unavailable power-profile daemon. The invariant runner clears ambient property-test overrides. The reported 10× results remain evidence for the earlier revision; Orion certification is pending.
+
+2026-12-01 A2.5 done — owner accepted the Orion campaign at `4db5783`. AB1 median run p99 was 0.153051 ms (0.092508–0.223181 ms); AB2 was 4.301479 ms (3.193685–4.884109 ms), with 3,170,004 B peak extra heap recorded against B9. Both latency thresholds and the 10× invariant suite passed. All 40 snapshots show AC and four performance governors. Raw evidence and replayable summary are retained under `docs/measurements/A2.5/attempt-VsQwDOI2/`.

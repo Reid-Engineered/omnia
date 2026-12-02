@@ -1,0 +1,5 @@
+﻿{"event":"decorations","granted":"Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } }"}
+{"event":"bounds","origin":[0.0,0.0],"size":[1440.0,900.0],"moved":false,"resized":false,"maximized":false}
+{"event":"environment","details":{"gpu":{"is_software_emulated":false,"device_name":"Intel(R) HD Graphics 620 (KBL GT2)","driver_name":"Intel open-source Mesa driver","driver_info":"Mesa 26.2.3-arch1.1"},"fullscreen":false,"os":"linux","arch":"x86_64","logical_cpus":4,"scale_factor":1.0,"viewport_logical":[1440.0,900.0],"viewport_device":[1440.0,900.0],"refresh_hz":60.008}}
+{"event":"control","control":"close","source":"client request"}
+{"event":"closed","reason":"window control"}

@@ -1,0 +1,260 @@
+2026-11-30T15:41:54-05:00
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=AC
+POWER_SUPPLY_TYPE=Mains
+POWER_SUPPLY_ONLINE=1
+POWER_SUPPLY_TYPE=Mains
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT0
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-ion
+POWER_SUPPLY_CYCLE_COUNT=200
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11550000
+POWER_SUPPLY_VOLTAGE_NOW=12568000
+POWER_SUPPLY_POWER_NOW=0
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24020000
+POWER_SUPPLY_ENERGY_FULL=16230000
+POWER_SUPPLY_ENERGY_NOW=15990000
+POWER_SUPPLY_CAPACITY=99
+POWER_SUPPLY_CAPACITY_LEVEL=Normal
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV419
+POWER_SUPPLY_MANUFACTURER=SANYO
+POWER_SUPPLY_SERIAL_NUMBER=  603
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT1
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-poly
+POWER_SUPPLY_CYCLE_COUNT=437
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11400000
+POWER_SUPPLY_VOLTAGE_NOW=12338000
+POWER_SUPPLY_POWER_NOW=0
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24050000
+POWER_SUPPLY_ENERGY_FULL=18890000
+POWER_SUPPLY_ENERGY_NOW=18550000
+POWER_SUPPLY_CAPACITY=98
+POWER_SUPPLY_CAPACITY_LEVEL=Normal
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV424
+POWER_SUPPLY_MANUFACTURER=Celxpert
+POWER_SUPPLY_SERIAL_NUMBER= 4601
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=ucsi-source-psy-USBC000:001
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_CHARGE_TYPE=N/A
+POWER_SUPPLY_ONLINE=0
+POWER_SUPPLY_VOLTAGE_MAX=0
+POWER_SUPPLY_VOLTAGE_MIN=0
+POWER_SUPPLY_VOLTAGE_NOW=0
+POWER_SUPPLY_CURRENT_MAX=0
+POWER_SUPPLY_CURRENT_NOW=0
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_USB_TYPE=[C] PD PD_PPS
+POWER_SUPPLY_SCOPE=Device
+performance
+performance
+performance
+performance
+power profile: unavailable
+2.62 1.97 0.90 1/564 3231
+    PID    PPID COMMAND         %CPU COMMAND
+   3221     818 baloo_file_extr  2.5 /usr/lib/kf6/baloo_file_extractor
+    818     741 baloo_file       1.4 /usr/lib/kf6/baloo_file
+    819     813 kwin_wayland     1.3 /usr/bin/kwin_wayland --wayland-fd 7 --socket wayland-0 --xwayland-fd 8 --xwayland-fd 9 --xwayland-display :0 --xwayland-xauthority /run/user/1000/xauth_wzrnMe --xwayland
+    943     741 plasmashell      1.2 /usr/bin/plasmashell --no-respawn
+    422       1 tailscaled       0.4 /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641
+      1       0 systemd          0.3 /usr/lib/systemd/systemd --switched-root --system --deserialize=55
+   1448     741 krunner          0.3 /usr/bin/krunner --daemon
+    932     741 kded6            0.1 /usr/bin/kded6
+   1147     741 spotlight-runne  0.1 /home/marcus/.local/bin/spotlight-runner --daemon
+     92       2 kworker/0:1H-kb  0.1 [kworker/0:1H-kblockd]
+   1156     741 kalendarac       0.1 /usr/bin/kalendarac
+   1321    1277 akonadi_unified  0.1 /usr/bin/akonadi_unifiedmailbox_agent --identifier akonadi_unifiedmailbox_agent
+   1308    1277 akonadi_archive  0.1 /usr/bin/akonadi_archivemail_agent --identifier akonadi_archivemail_agent
+   1320    1277 akonadi_sendlat  0.1 /usr/bin/akonadi_sendlater_agent --identifier akonadi_sendlater_agent
+   1316    1277 akonadi_mailfil  0.1 /usr/bin/akonadi_mailfilter_agent --identifier akonadi_mailfilter_agent
+    741       1 systemd          0.1 /usr/lib/systemd/systemd --user
+    147       2 kworker/1:1H-kb  0.1 [kworker/1:1H-kblockd]
+    803     802 dbus-broker      0.1 dbus-broker --log 11 --controller 10 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 100000000000000 --max-fds 25000000000000 --max-matches 5000000000
+    616       1 upowerd          0.1 /usr/lib/upowerd
+    576       1 polkitd          0.0 /usr/lib/polkit-1/polkitd --no-debug --log-level=notice
+    226       1 systemd-journal  0.0 /usr/lib/systemd/systemd-journald
+   1004     741 org_kde_powerde  0.0 /usr/lib/org_kde_powerdevil
+    261       1 systemd-udevd    0.0 /usr/lib/systemd/systemd-udevd
+   1277     741 akonadi_control  0.0 /usr/bin/akonadi_control
+    366       1 python3          0.0 python3 /usr/lib/python-validity/dbus-service
+   1188     741 kmix             0.0 /usr/bin/kmix --keepvisibility
+    365       1 NetworkManager   0.0 /usr/bin/NetworkManager --no-daemon
+    860     741 wireplumber      0.0 /usr/bin/wireplumber
+    171       2 kworker/2:1H-kb  0.0 [kworker/2:1H-kblockd]
+   1319    1277 akonadi_newmail  0.0 /usr/bin/akonadi_newmailnotifier_agent --identifier akonadi_newmailnotifier_agent
+   1317    1277 akonadi_mailmer  0.0 /usr/bin/akonadi_mailmerge_agent --identifier akonadi_mailmerge_agent
+   1136     741 kdeconnectd      0.0 /usr/bin/kdeconnectd
+     71       2 kworker/u16:3-f  0.0 [kworker/u16:3-flush-8:0]
+   1236     741 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal-kde
+   1315    1277 akonadi_maildis  0.0 /usr/bin/akonadi_maildispatcher_agent --identifier akonadi_maildispatcher_agent
+    166       2 kworker/3:1H-kb  0.0 [kworker/3:1H-kblockd]
+     58       2 irq/9-acpi       0.0 [irq/9-acpi]
+   1311    1277 akonadi_followu  0.0 /usr/bin/akonadi_followupreminder_agent --identifier akonadi_followupreminder_agent
+    364     362 dbus-broker      0.0 dbus-broker --log 10 --controller 9 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 536870912 --max-fds 4096 --max-matches 131072 --audit
+     14       2 kworker/u16:1-e  0.0 [kworker/u16:1-events_power_efficient]
+   1153     741 DiscoverNotifie  0.0 /usr/lib/DiscoverNotifier --check-delay 20
+   1318    1277 akonadi_migrati  0.0 /usr/bin/akonadi_migration_agent --identifier akonadi_migration_agent
+    368       1 systemd-logind   0.0 /usr/lib/systemd/systemd-logind
+    754       1 ksecretd         0.0 /usr/bin/ksecretd --pam-login 10 11
+   2326    2319 bash             0.0 bash docs/measurements/A1.10/run.sh --with-invariants
+     54       2 khugepaged       0.0 [khugepaged]
+   1000     741 kaccess          0.0 /usr/bin/kaccess
+   1003     741 polkit-kde-auth  0.0 /usr/lib/polkit-kde-authentication-agent-1
+     50       2 kworker/2:1-eve  0.0 [kworker/2:1-events]
+   1854     741 kwalletd6        0.0 /usr/bin/kwalletd6
+   1298    1277 akonadiserver    0.0 /usr/bin/akonadiserver
+   1148     741 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal
+     91       2 kworker/1:3-mm_  0.0 [kworker/1:3-mm_percpu_wq]
+     89       2 kworker/u17:0-r  0.0 [kworker/u17:0-rb_allocator]
+     65       2 kworker/1:1-eve  0.0 [kworker/1:1-events]
+   1210     741 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal-gtk
+    560       1 open-fprintd     0.0 /usr/bin/python3 /usr/lib/open-fprintd/open-fprintd
+    345       2 irq/132-iwlwifi  0.0 [irq/132-iwlwifi]
+   1510     741 baloorunner      0.0 /usr/lib/baloorunner
+    880     819 Xwayland         0.0 /usr/bin/Xwayland :0 -auth /run/user/1000/xauth_wzrnMe -listenfd 8 -listenfd 9 -displayfd 82 -wm 88 -rootless
+    252       2 kworker/3:3-mm_  0.0 [kworker/3:3-mm_percpu_wq]
+     73       2 hwrng            0.0 [hwrng]
+    930     741 ksmserver        0.0 /usr/bin/ksmserver
+    827       1 udisksd          0.0 /usr/lib/udisks2/udisksd
+     16       2 rcu_preempt      0.0 [rcu_preempt]
+   1313    1277 akonadi_indexin  0.0 /usr/bin/akonadi_indexing_agent --identifier akonadi_indexing_agent
+    859     741 pipewire         0.0 /usr/bin/pipewire
+    347       2 kworker/0:4-eve  0.0 [kworker/0:4-events]
+     80       2 kworker/u16:5-e  0.0 [kworker/u16:5-ext4-rsv-conversion]
+     49       2 kworker/u16:2-e  0.0 [kworker/u16:2-events_unbound]
+   1314    1277 akonadi_maildir  0.0 /usr/bin/akonadi_maildir_resource --identifier akonadi_maildir_resource_0
+   1309    1277 akonadi_birthda  0.0 /usr/bin/akonadi_birthdays_resource --identifier akonadi_birthdays_resource
+   1312    1277 akonadi_ical_re  0.0 /usr/bin/akonadi_ical_resource --identifier akonadi_ical_resource_0
+   1364     741 kioworker        0.0 /usr/lib/kf6/kioworker /usr/lib/qt6/plugins/kf6/kio/tags.so tags  local:/run/user/1000/plasmashellKiPLDx.1.kioworker.socket
+   1310    1277 akonadi_contact  0.0 /usr/bin/akonadi_contacts_resource --identifier akonadi_contacts_resource_0
+   1131     741 kclockd          0.0 /usr/bin/kclockd
+    992     741 kactivitymanage  0.0 /usr/lib/kactivitymanagerd
+    952     741 pipewire-pulse   0.0 /usr/bin/pipewire-pulse
+   1488     741 kioworker        0.0 /usr/lib/kf6/kioworker /usr/lib/qt6/plugins/kf6/kio/tags.so tags  local:/run/user/1000/krunnerOJPAuI.1.kioworker.socket
+   1292     741 kioworker        0.0 /usr/lib/kf6/kioworker /usr/lib/qt6/plugins/kf6/kio/tags.so tags  local:/run/user/1000/spotlight-runnerKyimKu.1.kioworker.socket
+   1142     741 kunifiedpush-di  0.0 /usr/bin/kunifiedpush-distributor
+    362       1 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --scope system --audit
+    730     436 plasmalogin-hel  0.0 /usr/lib/plasmalogin-helper --socket /tmp/plasmalogin-auth-4cea486c-ef03-4c77-bf3e-161cec8811c5 --id 1 --start /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland --user marcus
+    437       1 wpa_supplicant   0.0 /usr/bin/wpa_supplicant -u -s -O /run/wpa_supplicant
+   1196     741 xdg-document-po  0.0 /usr/lib/xdg-document-portal
+   1005     741 xembedsniproxy   0.0 /usr/bin/xembedsniproxy
+    999     741 gmenudbusmenupr  0.0 /usr/bin/gmenudbusmenuproxy
+    755     730 startplasma-way  0.0 /usr/bin/startplasma-wayland
+    353       2 kworker/u17:2-r  0.0 [kworker/u17:2-rb_allocator]
+    302       2 kworker/0:3-cgr  0.0 [kworker/0:3-cgroup_release]
+    167       2 jbd2/sda3-8      0.0 [jbd2/sda3-8]
+     72       2 kworker/u16:4-f  0.0 [kworker/u16:4-flush-8:0]
+     27       2 ksoftirqd/1      0.0 [ksoftirqd/1]
+    436       1 plasmalogin      0.0 /usr/bin/plasmalogin
+    253       1 systemd-userdbd  0.0 /usr/lib/systemd/systemd-userdbd
+     66       2 ksgxd            0.0 [ksgxd]
+    896     741 at-spi-bus-laun  0.0 /usr/lib/at-spi-bus-launcher
+    150       2 usb-storage      0.0 [usb-storage]
+     81       2 kworker/2:2-kac  0.0 [kworker/2:2-kacpi_notify]
+   1167     741 xdg-permission-  0.0 /usr/lib/xdg-permission-store
+   1022     741 dconf-service    0.0 /usr/lib/dconf-service
+    944     741 at-spi2-registr  0.0 /usr/lib/at-spi2-registryd --use-gnome-session
+    813     741 kwin_wayland_wr  0.0 /usr/bin/kwin_wayland_wrapper --xwayland
+    802     741 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --scope user
+     15       2 ksoftirqd/0      0.0 [ksoftirqd/0]
+      2       0 kthreadd         0.0 [kthreadd]
+      3       2 pool_workqueue_  0.0 [pool_workqueue_release]
+      4       2 kworker/R-rcu_g  0.0 [kworker/R-rcu_gp]
+      5       2 kworker/R-sync_  0.0 [kworker/R-sync_wq]
+      6       2 kworker/R-kvfre  0.0 [kworker/R-kvfree_rcu_reclaim]
+      7       2 kworker/R-slub_  0.0 [kworker/R-slub_flushwq]
+      8       2 kworker/R-netns  0.0 [kworker/R-netns]
+     10       2 kworker/0:0H-kb  0.0 [kworker/0:0H-kblockd]
+     13       2 kworker/R-mm_pe  0.0 [kworker/R-mm_percpu_wq]
+     17       2 rcub/0           0.0 [rcub/0]
+     18       2 rcu_exp_par_gp_  0.0 [rcu_exp_par_gp_kthread_worker/0]
+     19       2 rcu_exp_gp_kthr  0.0 [rcu_exp_gp_kthread_worker]
+     20       2 migration/0      0.0 [migration/0]
+     21       2 kprobe-optimize  0.0 [kprobe-optimizer]
+     22       2 idle_inject/0    0.0 [idle_inject/0]
+     23       2 cpuhp/0          0.0 [cpuhp/0]
+     24       2 cpuhp/1          0.0 [cpuhp/1]
+     25       2 idle_inject/1    0.0 [idle_inject/1]
+     26       2 migration/1      0.0 [migration/1]
+     29       2 kworker/1:0H-kb  0.0 [kworker/1:0H-kblockd]
+     30       2 cpuhp/2          0.0 [cpuhp/2]
+     31       2 idle_inject/2    0.0 [idle_inject/2]
+     32       2 migration/2      0.0 [migration/2]
+     33       2 ksoftirqd/2      0.0 [ksoftirqd/2]
+     35       2 kworker/2:0H-kb  0.0 [kworker/2:0H-kblockd]
+     36       2 cpuhp/3          0.0 [cpuhp/3]
+     37       2 idle_inject/3    0.0 [idle_inject/3]
+     38       2 migration/3      0.0 [migration/3]
+     39       2 ksoftirqd/3      0.0 [ksoftirqd/3]
+     40       2 kworker/3:0-cgr  0.0 [kworker/3:0-cgroup_free]
+     41       2 kworker/3:0H-kb  0.0 [kworker/3:0H-kblockd]
+     42       2 kdevtmpfs        0.0 [kdevtmpfs]
+     43       2 kworker/R-inet_  0.0 [kworker/R-inet_frag_wq]
+     44       2 rcu_tasks_kthre  0.0 [rcu_tasks_kthread]
+     45       2 rcu_tasks_rude_  0.0 [rcu_tasks_rude_kthread]
+     46       2 kauditd          0.0 [kauditd]
+     47       2 khungtaskd       0.0 [khungtaskd]
+     48       2 oom_reaper       0.0 [oom_reaper]
+     51       2 kworker/R-write  0.0 [kworker/R-writeback]
+     52       2 kcompactd0       0.0 [kcompactd0]
+     53       2 ksmd             0.0 [ksmd]
+     55       2 kworker/R-kbloc  0.0 [kworker/R-kblockd]
+     56       2 kworker/R-blkcg  0.0 [kworker/R-blkcg_punt_bio]
+     57       2 kworker/R-kinte  0.0 [kworker/R-kintegrityd]
+     59       2 kworker/R-tpm_d  0.0 [kworker/R-tpm_dev_wq]
+     60       2 kworker/R-ata_s  0.0 [kworker/R-ata_sff]
+     61       2 kworker/R-edac-  0.0 [kworker/R-edac-poller]
+     62       2 kworker/R-devfr  0.0 [kworker/R-devfreq_wq]
+     63       2 watchdogd        0.0 [watchdogd]
+     64       2 kworker/R-quota  0.0 [kworker/R-quota_events_unbound]
+     68       2 kswapd0          0.0 [kswapd0]
+     69       2 kworker/R-kthro  0.0 [kworker/R-kthrotld]
+     70       2 kworker/R-acpi_  0.0 [kworker/R-acpi_thermal_pm]
+     74       2 scsi_eh_0        0.0 [scsi_eh_0]
+     75       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_0]
+     76       2 scsi_eh_1        0.0 [scsi_eh_1]
+     77       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_1]
+     78       2 scsi_eh_2        0.0 [scsi_eh_2]
+     79       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_2]
+     82       2 kworker/R-mld    0.0 [kworker/R-mld]
+     83       2 kworker/R-ipv6_  0.0 [kworker/R-ipv6_addrconf]
+     84       2 kworker/R-kstrp  0.0 [kworker/R-kstrp]
+     88       2 kworker/R-zswap  0.0 [kworker/R-zswap-shrink]
+    148       2 scsi_eh_3        0.0 [scsi_eh_3]
+    149       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_3]
+    154       2 kworker/R-uas    0.0 [kworker/R-uas]
+    157       2 kworker/R-ktpac  0.0 [kworker/R-ktpacpid]
+    168       2 kworker/R-ext4-  0.0 [kworker/R-ext4-rsv-conversion]
+    170       2 kworker/R-ttm    0.0 [kworker/R-ttm]
+    172       2 card1-crtc0      0.0 [card1-crtc0]
+    173       2 card1-crtc1      0.0 [card1-crtc1]
+    174       2 card1-crtc2      0.0 [card1-crtc2]
+    257       2 psimon           0.0 [psimon]
+    266       2 psimon           0.0 [psimon]
+    320       2 irq/130-mei_me   0.0 [irq/130-mei_me]
+    337       2 kworker/R-cfg80  0.0 [kworker/R-cfg80211]
+    338       2 kworker/R-USBC0  0.0 [kworker/R-USBC000:00-con1]
+    468       2 psimon           0.0 [psimon]
+    743     741 (sd-pam)         0.0 (sd-pam)
+    920     896 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --config-file=/usr/share/defaults/at-spi2/accessibility.conf --scope user
+    924     920 dbus-broker      0.0 dbus-broker --log 10 --controller 9 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 100000000000000 --max-fds 6400000 --max-matches 5000000000
+   1079     741 xsettingsd       0.0 /usr/bin/xsettingsd
+   1207    1196 fusermount3      0.0 fusermount3 -o rw,nosuid,nodev,fsname=portal,auto_unmount,subtype=portal -- /run/user/1000/doc
+   2319     422 tailscaled       0.0 /usr/bin/tailscaled be-child ssh --login-shell=/bin/bash --uid=1000 --gid=1000 --groups=1000,998 --local-user=marcus --home-dir=/home/marcus --remote-user=marcusereid7@gmail.com --remote-ip=100.118.138.98 --has-tty=false --tty-name= --force-v1-behavior --cmd=cd /home/marcus/omnia-a110-20261130 && export CARGO_TARGET_DIR=/home/marcus/omnia/target CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 && bash docs/measurements/A1.10/run.sh --with-invariants
+   2495     253 systemd-userwor  0.0 systemd-userwork: waiting...
+   2526     253 systemd-userwor  0.0 systemd-userwork: waiting...
+   2527     253 systemd-userwor  0.0 systemd-userwork: waiting...
+   2937       2 kworker/u16:0-e  0.0 [kworker/u16:0-ext4-rsv-conversion]
+   3136       2 kworker/3:1      0.0 [kworker/3:1]
+   3232    2326 ps               0.0 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu

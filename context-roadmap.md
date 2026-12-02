@@ -195,9 +195,9 @@ journal and the views, so that sim S1.2 can start.
   `NetKey`) out of the crate. The `NodeId` check belongs to sim S1.2 (context-plan.md
   section 15), and C2.1 checks that the `context` DTOs keep CK1 keys and `NetKey` distinct.
 
-### C1.3 Incremental update · todo
+### C1.3 Incremental update · done
 - Lane: circuit · Depends: C1.1, C1.2, C1.9 · Read: CD5, CD18, CINV2, CINV5, CINV14
-- Owns: `crates/omnia-circuit/src/update.rs`
+- Owns: `crates/omnia-circuit/src/update.rs` (coordinator-widened 2026-11-30: `crates/omnia-circuit/src/graph.rs` for incremental graph mutation hooks, `crates/omnia-circuit/src/intern.rs` for `LookupMap::remove` backshift deletion)
 - Do: use the same-lineage revision transition in CD18 to apply `Change` and `net_delta`.
   Recompute only touched nets, backdate unchanged ones and keep bindings and ground evidence
   current (CD5).
@@ -206,7 +206,7 @@ journal and the views, so that sim S1.2 can start.
   changes advance bindings without rebuilding. Check that a same-revision no-op leaves the
   circuit unchanged, a skipped revision triggers a rebuild, and stale reads fail (CINV5).
 
-### C1.4 Journal and `since` · todo
+### C1.4 Journal and `since` · done
 - Lane: circuit · Depends: C1.3 · Read: CD6, CK8, CINV4
 - Owns: `crates/omnia-circuit/src/journal.rs`
 - Do: signed facts per revision, the ring, checkpoints, consolidation, truncation; key-churn
@@ -215,18 +215,18 @@ journal and the views, so that sim S1.2 can start.
   CTC-since-01 to 06 pass, including the base-revision boundaries after open, rebuild and
   eviction.
 
-### C1.5 Views and rendering · todo
+### C1.5 Views and rendering · done
 - Lane: circuit · Depends: C1.4 · Read: section 9; CD8, CD17, CK7, CK9, CK10, CK13 to CK15,
   CINV3, CINV7, CINV9, CINV13
 - Owns: `crates/omnia-circuit/src/view/`, `src/render.rs`
-- Do: `outline`, `net`, `focus`, `since`, `path`, `check` and the summary, in `lines/1` and
+- Do: `outline`, `net`, `focus`, `since` (reading `(&Circuit, &Journal)` unless `Journal` is folded into `Circuit` by a task owning `graph.rs`/`update.rs`, including cursor paging for oversized entries under CK8/CTC-since-06), `path`, `check` and the summary, in `lines/1` and
   JSON, with budgets, cursors, continuation, elisions, hub capping, handle resolution and the
   outline cache.
 - Done when: CINV3, CINV7, CINV9 and CINV13 hold under property tests; CTC-key-03,
   CTC-order-01, CTC-view-01 to 04, CTC-hub-01, CTC-handle-01 and CTC-inj-01 pass, in both
   formats.
 
-### C1.6 Tier 0 findings · todo
+### C1.6 Tier 0 findings · done
 - Lane: circuit · Depends: C1.3, C1.5 · Read: CD11, CK5, section 9.4, CINV8
 - Owns: `crates/omnia-circuit/src/findings.rs`; the `findings` view
 - Do: the tier 0 rows of section 9.4, maintained in `update`.
@@ -234,10 +234,9 @@ journal and the views, so that sim S1.2 can start.
   CTC-gnd-01 pass; section 9.4's case folding and blank-designator rules have unit tests; tier 0
   findings and the outline cache are in CINV2.
 
-### C1.7 Benches and allocation proofs · todo
+### C1.7 Benches and allocation proofs · done
 - Lane: bench · Depends: C1.6 · Read: CB1 to CB6, CB9, CB10, CINV6; canvas plan section 2.1
-- Owns: `crates/omnia-bench/benches/circuit.rs` and its `[[bench]]` entry; allocation tests in
-  `crates/omnia-circuit/tests/alloc_*.rs`
+- Owns: `crates/omnia-bench/benches/circuit.rs`, `crates/omnia-bench/Cargo.toml` (`circuit` `[[bench]]`, `omnia-circuit` dev-dep, `circuit-mem-probe`), `Cargo.lock`, `crates/omnia-circuit/tests/alloc_circuit.rs`, `docs/measurements/C1.7.md`, and coordinator-authorized `CINV6` warm-path zero-alloc fixes in `crates/omnia-circuit/src/{lib.rs,graph.rs,journal.rs,findings.rs,render.rs,view/*}` (`context-plan.md` §12 synced)
 - Do: per-query timing into `hdrhistogram` with varied, seeded targets that include the
   largest net and the densest neighbourhood; whole-sheet outline; `update` timed paired with
   the command-boundary cases; resident memory by the counting allocator (CB10); the
@@ -624,3 +623,192 @@ interleaved rotating reps × 1,000 obs/case, recorded in `docs/measurements/C1.1
 +0.0432 ms (p99 0.5338 -> 0.5124 ms), `doc_label_bridge_add` p50 +0.1946 ms (p99 0.0561 ->
 0.3488 ms), `doc_label_bridge_delete` p50 +0.1947 ms (p99 0.2343 -> 0.5454 ms). Orion reference
 re-run requested at HC2. Rule-1 scan clean.
+
+2026-11-30 C1.3 prerequisite — Changes carry the emitting document lineage (CD18, CINV5).
+Refused batches restore the original net handles and free-slot order before returning
+(CINV12), resolving the rollback issue recorded in C1.1.
+
+2026-11-30 C1.3 done — implemented `Circuit::update` in `crates/omnia-circuit/src/update.rs`
+using CD18's same-lineage next-revision transition and CD5's invalidation and backdating rules:
+checks `change.lineage == doc_lineage` before taking either the `NoOp` or `Incremental` path;
+same-revision validated no-ops (`dirty: None`) on the matching lineage leave `Circuit` unchanged
+(`UpdateOutcome::NoOp`); skipped revisions, lineage mismatches (on either `self.lineage` or
+`change.lineage`), and stale `Change` records fall back to `Circuit::build`
+(`UpdateOutcome::Rebuilt`); same-lineage next revisions apply `Change::removed`, `net_delta`
+(`retired`, `renumbered`, `created`, `moved`, `mapping`, `labels`), `Change::added`, and
+surviving-item edits (`edited_parts`, `modified`, `modified_labels`, `modified_wires`),
+recomputing only touched nets via shared `compute_net_derived` / `PinKeyCols` /
+`cmp_cd18_net_repr` helpers, backdating `net_changed_at` on unchanged nets, and maintaining CD18
+net ordering, `key_to_net`, `name_to_nets`, and `Circuit::bindings` ground evidence. Within
+coordinator-widened `Owns` (plus `lib.rs` `pub mod update;` per AGENTS.md):
+`crates/omnia-circuit/src/intern.rs` adds `LookupMap::get_mut`, backward-shift
+`LookupMap::remove` (including wrapped probe-chain deletion coverage), and `StrId::PLACEHOLDER`;
+`crates/omnia-circuit/src/graph.rs` exposes `pub(crate)` columns, `FreeRanges` CSR/pin free
+lists, `UpdateScratch`, live ordered row tracking `part_rows_ordered`/`net_rows_ordered`,
+`label_id_to_net`, `part_bodies`, and shared net-derivation helpers. Tests in `update.rs` verify
+CINV2 and CINV14 over the T5.1 random command generator (undo, redo, `SetParam`, `UpdatePartDef`,
+`SetText`, duplicate designators, `Transform`, `DragSegment`, `Paste`, `Delete`, `Batch` including
+refused `Batch` rollbacks without rebuilding), CINV14 insertion-order independence after
+incremental updates, `CTC-bind-01` advancing without rebuilding, `CTC-key-04`, `CTC-key-05`, CD5
+backdating, same-revision no-op, skipped-revision rebuild, lineage-mismatch rebuild (including
+equal-revision cross-fork incremental and no-op `Change`s), refused `Batch` followed by no-op and
+edit, and CINV5 stale-read refusal. Nothing measured; rule-1 scan clean.
+
+2026-11-30 C1.4 done — implemented standalone `Journal` alongside `Circuit` (`open`,
+`with_limits`, `reset`, `update`, `record`, `since`, `since_checked`, `since_with`, `interval`,
+`interval_with`, `consolidate_facts`, `snapshot_facts`, `churn`, owned `Since`, `SinceView`,
+`SinceScratch`), signed facts (`SignedFact`, `Fact`), bounded preallocated ring storage (CK8:
+1,024 revision slots, 262,144 fact slots, and dedicated oversized single-entry buffer),
+checkpoint reconstruction for historical endpoints, k-way merge consolidation, truncation
+(`Since::Truncated`), and CQ1 key-churn counters (`KeyChurn`: `revisions_recorded`,
+`total_facts_recorded`, `unlabelled_net_rekeys`, `unlabelled_pin_fact_churn`,
+`labelled_net_rekeys`, `wire_net_rekeys`, `evicted_entries`, `oversized_entries`) in
+`crates/omnia-circuit/src/journal.rs` (plus `pub mod journal;` re-exports in
+`crates/omnia-circuit/src/lib.rs` per AGENTS.md). Updated `context-plan.md` §11.2 and §12 to
+document the standalone `Journal` API and noted the `C1.5` handoff: `C1.5` reads `(&Circuit,
+&Journal)` and owns cursor paging over `since` including oversized `CK8` / `CTC-since-06`
+entries (or a downstream owner of `graph.rs`/`update.rs` may fold `Journal` into `Circuit`).
+`SinceScratch` reuses retained `Vec` storage; `BinaryHeap`, `BTreeMap`/`BTreeSet`
+reconstruction maps, and `classify_events` working buffers still allocate and remain logged for
+`C1.7`'s `CINV6` allocation proof pass. `Journal::open`, `Journal::update`, and
+`Journal::record` track base-revision boundaries cleanly across open, skipped-revision and
+lineage-mismatch rebuilds, and ring evictions, relying on the CQ1 default (derived CK1 anchor
+keys with key-churn counters, no persisted net keys). `omnia-circuit` tests (`36` unit + `8`
+bindings + `10` graph + `3` invariants + `4` doctests, covering both CINV4 property-test oracles
+with and without evictions against an independent snapshot classifier, CINV5 stale-read checks,
+CQ1 counters, `CTC-key-01`, `CTC-key-02`, `CTC-key-06`, `CTC-key-07`, and `CTC-since-01`..`06`),
+`cargo fmt --all --check`, `cargo clippy -p omnia-circuit --all-targets -- -D warnings`, `cargo
+deny check`, `python -m unittest discover -s .github/wiki`, and `git diff --check` pass on Windows
+(certifies no budgets; full `--workspace` and `omnia-bench` checks left to CI); rule-1 scan clean.
+
+2026-12-01 C1.5 done — implemented budgeted circuit views, cursors, handle resolution,
+`OutlineCache`, `lines/1` and JSON rendering, and strict `CK9` escaping/parser in
+`crates/omnia-circuit/src/view/` (`mod.rs`, `handle.rs`, `cursor.rs`, `text.rs`,
+`findings.rs`, `outline.rs`, `net.rs`, `focus.rs`, `path.rs`, `check.rs`, `since.rs`,
+`summary.rs`) and `crates/omnia-circuit/src/render.rs` (plus `crates/omnia-circuit/Cargo.toml`
+for workspace `serde`/`serde_json`, `pub mod view; pub mod render;` and re-exports in
+`crates/omnia-circuit/src/lib.rs`, and `crates/omnia-circuit/tests/views.rs`). Implemented all
+views (`summary`, `outline`, `net`, `focus`, `since` over `(&Circuit, &Journal)` including
+oversized `CK8` / `CTC-since-06` cursor paging, `findings` tier/handle filter hook for C1.6,
+`path`, `check`, and `text`) with `CK10`/`CK15` budget sharing, unused-share carry-forward,
+4,096–32,768 clamping, 2,048 minimum view share elision, intact record-boundary pagination plus
+single-record `P`/`+` and `key`/`part`/`of` splitting, `>1,024`-byte / expanded-escape
+`<=256`-byte UTF-8 boundary previews + `text` paging, `CK7` hub capping, `CK13`/`CINV13`
+bounded sorted prefix errors, `CD18`/`CK14` `(lineage, revision)`-checked `<=64`-char
+cursors (`StaleCursor`/`InvalidCursor`), `CINV5` freshness enforcement (`ViewContext::check_fresh`),
+and `CD7`/`CB6`/`CD5` `OutlineCache`. Added `serde` and `serde_json` (both MIT OR Apache-2.0,
+already in `Cargo.lock` and §13) to `crates/omnia-circuit/Cargo.toml` and synced §12 and §13 in
+`context-plan.md`. Review fixes: removed all `#[allow]` attributes (introducing `RenderArgs` and
+shared partitioning helpers), completed sub-item splitting (`+` continuations and `part`/`of` JSON
+fragments with `sub_pos`/`step_pos`/`item_pos` cursors) across `focus`, `since`, `findings`,
+`path`, `check`, and `summary`, replaced raw `NetRow` ordering/cursor fields with `CD18`-rank
+indices (`CursorEntity::NetRank`, `cd18_net_ranks`), fixed `path` §9.1 3-pass tie-breaking and
+deduplication on rank-sorted slices, eliminated every `fit_document_string(..., None, ...)` call in
+`render.rs` (resolving real `LabelText` targets for net aliases, never truncating finding IDs/handles
+in `findings` or `since` under either `Unlimited` or bounded budgets via UTF-8 `+id`/`+part` and
+`id_part`/`handle_part` fragment pagination), changed `fit_document_string` to require a live
+`TextTarget` (eliminating the `None` 256-byte drop branch at compile time) and added lossless
+`+part(k/m)` / `*_part`/`*_of` UTF-8 splitting & cursor pagination across all historical, removed,
+param, and non-live endpoint fields in `since`, documented `ViewError::to_bounded_error_json`'s
+zero-candidate envelope floor in §12 and the non-live splitting tags/fields + alias pagination
+in `CK15`, added `alias_pos` pagination & fragment slicing for net aliases in `net` (`lines/1` `A`/`M`
+cursors and JSON `part`/`of`), removed `aliases` from `focus` JSON (`FocusRowJson::Net`) and
+aligned `focus` `sub_pos` cursor indexing (`0` = step start, `k >= 1` = member `k - 1`) across
+`lines/1` and JSON for format parity (`N` + `M` only), restored full `160..=1024` + `4096..=32768`
+`CINV13` checks, and hardened tests (`CINV2` recycled `NetRow` slot regression & all-9-view
+rebuild/shuffled property tests, unconditional `CINV13`, `<=64`-char ASCII cursor check across
+all views, §9.1 `path` tie-break test, long finding ID/handle, 40-label/39-alias `net` & `focus`
+format parity + cross-format `focus` cursor resumption (`focus_lines_and_json_format_parity_and_cross_format_cursors`),
+and long multibyte `since` historical/param/endpoint `Unlimited` vs `Bytes(4096)` reconstruction
+tests via `Circuit::render`, and overflow/pagination reproducers across all views in both formats).
+Verified `cargo test -p omnia-circuit` (`37` unit + `8` bindings + `10` graph + `3` invariants +
+`25` views covering `CINV2`/`CINV3`/`CINV7`/`CINV9`/`CINV13`, `CTC-key-03`, `CTC-order-01`,
+`CTC-view-01`..`05`, `CTC-hub-01`, `CTC-handle-01`..`02`, `CTC-inj-01`, `CTC-since-06`, §9.1,
+long finding/`since`/alias lossless splitting, `focus` format parity & cross-format cursors, and
+overflow pagination + `4` doctests), `cargo fmt --all --check`, `cargo deny check`,
+`cargo clippy` across all 11 non-GPUI crates (`omnia-circuit`, `omnia-doc`, `omnia-symbols`,
+`omnia-parts`, `omnia-agent`, `omnia-cli`, `omnia-sim`, `omnia-sim-risc`, `omnia-theme`,
+`omnia-plugin`, `xtask`) `--all-targets -- -D warnings`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check` on macOS (arm64)
+(the platform shader compiler is unavailable locally, so `omnia-canvas`, `omnia-app`,
+`omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets); rule-1 scan clean.
+
+2026-12-01 C1.6 done — implemented all 11 Tier 0 findings of §9.4 (`pin.unconnected`,
+`net.single_pin`, `label.dangling`, `net.no_pins`, `names.multiple`, `names.case`,
+`designator.duplicate`, `designator.blank`, `value.unparsed`, `ground.name_only`, and
+`ground.missing`) in `crates/omnia-circuit/src/findings.rs` and wired `Circuit::tier0_findings`,
+`Circuit::finding_tier_counts`, `Circuit::findings(Tier)`, `Tier`, and `Findings` across
+`crates/omnia-circuit/src/lib.rs`, `crates/omnia-circuit/src/graph.rs`,
+`crates/omnia-circuit/src/update.rs`, `crates/omnia-circuit/src/view/mod.rs`,
+`crates/omnia-circuit/src/view/findings.rs`, and `crates/omnia-circuit/src/render.rs`, with
+sync of §9.1 and §12 in `context-plan.md` and tests in `crates/omnia-circuit/tests/findings.rs`
+and `crates/omnia-circuit/tests/views.rs`. Preserved `CINV2` and `CINV3` determinism in both
+`lines/1` and JSON by sorting active findings by `(severity, rule_id, canonical CD18/outline
+handles)`, clearing all dirty groups in `tier0_reconcile` steps 3 (`designator.duplicate`) and
+4 (`names.case`) before re-inserting any rebuilt group so `partition_point` never reads stale
+keys across multi-item edits/deletions, matching `omnia-sim` `ERC003` identically on
+empty/whitespace legacy unmodelled values (`XD6`), and updating `collect_filtered_findings`
+(`pre_sorted: bool` in `view/findings.rs`), `ViewContext::new` (`view/mod.rs`), and
+`render_since_standalone_inner` / `render_findings_view` (`render.rs`) to use live
+`circuit.tier0_findings()`. Fixed an existing `OutlineCache::update` `CINV2` duplicate-`PartRow`
+bug on same-batch delete+add slot reuse (`self.ordered_parts.dedup()` in
+`crates/omnia-circuit/src/view/outline.rs`) surfaced by the C1.6 slot-reuse view tests.
+Follow-ups logged for owning tasks (`AGENTS.md`): (1) emitting `Fact::Finding` journal events
+is left for `C1.4` / `journal.rs` under `CD6` (`C1.6` keeps `journal.rs` untouched since C1.4
+`since` scenario tests `ctc_key_01`, `ctc_since_01`, `ctc_since_04`, `ctc_since_05` assert
+single-event outputs across Tier 0 transitions); (2) sharing `legacy_numeric_units` between
+`omnia-circuit` and `omnia-sim` is logged for future shared cleanup so neither crate duplicates
+the `ERC003` table. Implemented `CD11`, `CK4`, `CK5`, `CK6`, `XD2`, `XD4`, `XD6`, `CINV2`,
+`CINV3`, and `CINV8`; verified `cargo test -p omnia-circuit` (`37` unit including
+`assert_circuit_eq_rebuild` on `tier0_findings`/`finding_tier_counts` + `8` bindings + `12`
+findings covering `CINV8` oracle proptest with `Move`/`Reorient`/`SetParam`/`UpdatePartDef`/
+`DeleteMulti`, multi-delete `names.case`/`designator.duplicate` reproducers, exact `CTC-key-04`,
+`CTC-key-05`, `CTC-name-01`, `CTC-find-01`, `CTC-find-03`, `CTC-find-04`, `CTC-gnd-01`, §9.4
+ASCII case-folding/blank-designator/ground/`value.unparsed`=`ERC003` edges, slot-reuse
+deletions, and `CINV2`/`CINV3` views + `10` graph + `3` invariants + `25` views updated to
+verify live `tier0_findings` pagination and `CINV2`/`CINV3` in both formats + `4` doctests),
+`cargo fmt --all --check`, `cargo deny check`, `cargo clippy` across all 11 non-GPUI crates
+(`omnia-circuit`, `omnia-doc`, `omnia-symbols`, `omnia-parts`, `omnia-agent`, `omnia-cli`,
+`omnia-sim`, `omnia-sim-risc`, `omnia-theme`, `omnia-plugin`, `xtask`) `--all-targets -- -D
+warnings`, `python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check`
+on macOS (arm64) (the platform shader compiler is unavailable locally, so `omnia-canvas`,
+`omnia-app`, `omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets);
+rule-1 scan and zero `#[allow]`/`#[expect]` scan clean.
+
+2026-12-01 C1.7 done — implemented `CINV6`/`CB9`/`CK8` allocation proofs in
+`crates/omnia-circuit/tests/alloc_circuit.rs` and `CB1`–`CB6`/`CB10`/`XD9` benchmarks in
+`crates/omnia-bench/benches/circuit.rs` (plus `[[bench]]` entry, `omnia-circuit` dev-dep, and
+`circuit-mem-probe` feature in `crates/omnia-bench/Cargo.toml`), recorded Apple M1 Max dev-machine
+results in `docs/measurements/C1.7.md`, and synced `context-plan.md` §12 (`SinceRequest`,
+`RenderScratch`, `ViewContext::with_scratch`, `Circuit::render_since_with`, `SinceScratch`). Under
+coordinator-authorized `CINV6` scope, fixed warm-path heap allocations across
+`crates/omnia-circuit/src/{lib.rs,graph.rs,journal.rs,findings.rs,render.rs,view/*}` (`Cargo.lock`
+updated for dev-dep; pre-sized scratch/free-range coalescing, label-slot preference, Tier-0
+`value_unparsed_cache` + best-fit/sized pools, scratch-backed view/render/since paths across all
+views and both `Lines`/`Json` pagination probes, and focus frontier slice reuse without
+ping-pong, `OutlineCache::compact_arena` `part_caps.fill(None)` with unit regression test
+`outline_cache_compact_arena_clears_freed_part_caps_before_slot_reuse`). All 3 `alloc_circuit`
+proofs pass in both debug (`44.16s` in full suite) and `--release` (`4.15s`) with negative controls
+(`> 0` allocs), zero warm allocations/reallocs (`alloc == 0 && realloc == 0`) across
+queries/views/`bindings`/edits (including real `doc.undo()`, real `names.case` `"SIG"`/`"bus"`
+collision against `"BUS"`, and byte-identity vs non-scratch `render_with_context`/`render_since`),
+and single-Vec oversized `CK8` storage (`> 262,144` facts, lossless multi-page `Lines`/`Json`
+continuation, truncation/eviction, and `0`-alloc next ordinary edits). In `benches/circuit.rs`,
+`cb4_since` populates the full `1,024`-revision bounded journal (`journal.base_revision()`), and
+`CB4`/`CB5` pre-build `ViewRequest` pools outside timed sections. M1 Max dev measurements
+(non-certifying) pass `CB3` (`<= 0.042 us` vs `50 us`), `CB4` (`<= 0.465 ms` vs `0.5 ms` including
+whole `1,024`-revision `since` at `0.465 ms` `Lines` / `0.446 ms` `Json`), `CB5` (`<= 0.158 ms` vs
+`2 ms`), `CB6 Lines` (`1.40 ms` vs `5 ms`), and `XD9` (`0.048–0.050 ms`), while surfacing `C1.8`
+triage findings: `CB10` resident `10k` heap `56,813,879` bytes (`54.18 MiB` vs `40 MiB`, dominated by
+`Journal` `32.70 MB` with eager `262,144`-slot `facts_ring` + `Circuit` `22.44 MB`), `CB1`
+`move_100_parts_10k` `p99 = 68.03 ms` (`Circuit::update` `~45.5 ms`; `Journal::record`
+`0.10–0.24 ms`; `OutlineCache::update` `0.20–0.23 ms`), `CB2` `build` `p99 = 63.50 ms`, and
+`CB6 Json` `8.00 ms`. Verified `cargo fmt --all --check`, `cargo clippy` across all 11 non-GPUI
+crates `--all-targets -- -D warnings`, `cargo test -p omnia-circuit` (`38` unit + `3` alloc + `8`
+bindings + `12` findings + `10` graph + `3` invariants + `25` views + `4` doc = `103` passed),
+`cargo test --release -p omnia-circuit --test alloc_circuit` (`3` passed), `cargo deny check`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check`;
+`benches/circuit` was verified locally with `-D warnings`, `--test`, `--bench`, and
+`circuit-mem-probe` via a scratch runner because `gpui_apple` lacks macOS Metal toolchain (full
+`omnia-bench` CI build/test runs on `windows-latest`). Merged current `origin/main` cleanly;
+Rule-1 and zero-`#[allow]`/`#[expect]` scans clean.

@@ -10,13 +10,17 @@ gpui.workspace = true
 gpui_platform.workspace = true
 omnia-canvas = { path = "../omnia-canvas" }
 omnia-doc = { path = "../omnia-doc" }
+omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
 omnia-theme = { path = "../omnia-theme" }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 # TestAppContext, VisualTestContext and #[gpui::test] for the simulated-input test (T1.5).
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+proptest = "1"
 
 [[test]]
 name = "fonts"

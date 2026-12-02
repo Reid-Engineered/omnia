@@ -122,12 +122,12 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
 | ID | Constant | Value |
 | --- | --- | --- |
 | `SK1` | User-facing value grammar (amended at `HS1` per `XD2`) | Parts `PK4`, one parser in `omnia-doc` `units.rs` (created by parts `P1.1`), shared by the parts loader, `Doc::apply` and the simulator: case-sensitive SI suffixes `f`, `p`, `n`, `u`/`µ`, `m` (`1e-3`), `k`/`K`, `M` (`1e6`), `G`, `T`, plus `meg`/`MEG` (`1e6`). `M` is mega and `m` is milli (parts `PQ2`). `omnia-sim` has no parser of its own: it reads typed parameters whose reals are finite `FiniteF64` values (parts `PD6`). Native SPICE number syntax applies only inside embedded model decks; the netlist emitter writes every number in plain decimal or exponent form with no scale suffix (`SINV6`). Unit tokens and whitespace (`10 kΩ`, `22 nF`: one optional space, the parameter's declared unit) are accepted exactly as `PK4` defines them. |
-| `SK2` | SPICE solver tolerances | Interactive default options (passed identically to both engines via `.options` / `RIS-C` options): `RELTOL = 1e-3`, `ABSTOL = 1e-12 A`, `VNTOL = 1e-6 V`, `ITL1 = 100`. Differential oracle tests (`SB7`) tighten both engines to `RELTOL = 1e-6`, `ABSTOL = 1e-13 A`, `VNTOL = 1e-7 V` so stopping tolerance is 100× tighter than `SK5`. |
+| `SK2` | SPICE solver tolerances | Interactive default options (passed identically to both engines via `.options` / `RIS-C` options): `RELTOL = 1e-3`, `ABSTOL = 1e-12 A`, `VNTOL = 1e-6 V`, `ITL1 = 100`. Differential oracle tests (`SB7`) tighten both engines to `RELTOL = 1e-6`, `ABSTOL = 1e-13 A`, `VNTOL = 1e-7 V` so stopping tolerance is 100× tighter than `SK5`. When `RELTOL < 1e-3`, `omnia-sim-risc` also scales `RIS-C`'s `transient_reltol` to `(RELTOL * 100).clamp(1e-5, 1e-3)` (`1e-4` for `DIFFERENTIAL`) because `risc_c::netlist::parse_str` leaves `transient_reltol` at `1e-3`. |
 | `SK3` | Default temperature | `TNOM = 27.0 °C` (`300.15 K`), thermal voltage `V_T = k T / q ≈ 25.86492 mV` (`25.865 mV`). |
 | `SK4` | Linear differential tolerance | `|a - b| <= 1e-7 * max(|a|, |b|) + 1e-12` (exact MNA match modulo floating-point ordering). |
 | `SK5` | Nonlinear differential tolerance | `|a - b| <= 1e-4 * max(|a|, |b|) + 1e-6` for voltages (V) and currents (A); AC `<= 0.05 dB` magnitude, `<= 0.5°` phase; Wien transient `<= 0.5%` frequency, `<= 1.0%` Vpp. |
-| `SK6` | Ring-buffer capacity | `SampleRing` holds `65,536` `(t: f64, y: f64)` samples per channel (`1 MiB` per channel, power-of-two lock-free SPSC ring). Producer overwrites oldest or drops with a monotonic `dropped_count` counter if UI stalls — never blocks the solver thread or grows heap. |
-| `SK7` | Stored run result cap | At most `2,000,000` sample points per trace (`32 MiB` per trace) and `128 MiB` total stored result memory per run (oldest points decimated or run halts cleanly with typed `ResultCapReached` diagnostic). |
+| `SK6` | Ring-buffer capacity | `SampleRing` holds `65,536` `(t: f64, y: f64)` samples per channel (`1 MiB` per channel, power-of-two lock-free SPSC ring). A full channel drops the incoming sample and increments its monotonic `dropped_count`. Push and pop complete without waiting or allocating. |
+| `SK7` | Stored run result cap | At most `2,000,000` sample points and `32 MiB` of samples per trace, and `128 MiB` total stored result memory per run. Real samples use two scalars. AC samples use frequency, linear magnitude and unwrapped phase, so the byte limit applies first. A run halts cleanly with `ResultCapReached` when inserting or growing a trace would exceed a limit. Reserved trace capacity counts toward both byte limits. |
 | `SK8` | Instrument redraw cadence | Default `30 Hz` (`33.3 ms` timer) for live oscilloscope updates, promotable to `60 Hz` only if `SS2` (S0.4) proves `B3` holds on Orion (canvas plan §11 risk row). |
 | `SK9` | ERC debounce | `K13 = 150 ms` after the last `Doc::revision()` change (D8). |
 | `SK10` | Reference ground node | SPICE node `"0"` (`NodeId(0)`). A net maps to `NodeId(0)` exactly when it carries declared ground evidence as context `CK4` defines it, which is `SQ3`'s default: a part whose symbol class is `Ground`, or a label whose text is exactly `0`. Lowering reads that evidence from `Circuit::bindings` (context `C1.9`, `XD4`). A `ground`-role pin (parts `PD5`) does not set the reference, and a name such as `GND` or `AGND` never does: it gets the `ERC001` hint, shared with context `ground.name_only`. Context `CD13` name/topology heuristics feed context findings only, never solver connectivity. |
@@ -306,7 +306,13 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `ControlFlow::Break(())` (`Error::Cancelled`), and maps `risc_c::RunError` through `SourceMap`
   into typed `SimError`.
 - Never silently substitute `0.0` for missing signals (`sample.get(&circuit, name)` error
-  propagates explicitly per `RIS-C` contract 4).
+  propagates explicitly per `RIS-C` contract 4). Because `CircuitIr` and `SourceMap` do not
+  retain schematic net-label strings after lowering, callers requesting pre-lowered label probes
+  pass an empty `probes` slice (`Vec::new()`) to `SimEngine::start` or use `NetIdVoltage` /
+  `BranchCurrent` with `SourceMap`; `omnia-sim-risc` refuses unverified non-ground `NetVoltage` /
+  `DiffVoltage` labels or `NetIdVoltage` / `BranchCurrent` without `SourceMap` when reusing an
+  existing IR probe name (`SimError::InvalidRequest`). Retaining a net-name lookup or original
+  `ProbeSpec`s on `CircuitIr` / `SourceMap` is logged for `omnia-sim` (§13).
 
 ### SD7 Deterministic circuit lowering and source mapping. DECIDED (HS1, 2026-11-23; amended per XD4)
 
@@ -361,7 +367,7 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 | `ERC002` | Error | Duplicate designator under the context plan's section 9.4 rules: ASCII case folding only (`A`–`Z` to `a`–`z`, no trimming or Unicode normalisation), and a blank designator (empty, or only ASCII spaces and tabs) never joins a duplicate group. Context's `designator.blank` (a blank designator on a part that is not `Ground` or `PowerRail` class) has no ERC code. | `designator.duplicate` |
 | `ERC003` | Error | The shared parse-failure case: a typed parameter the binding needs fails the parts `PD6`/`PD10` predicate (unparseable under `PK4`, non-finite or outside its declared bounds), or a legacy unmodelled part's free text fails `PK4` (the `value.unparsed` predicate). Both `Doc::apply` and the v3 loader refuse invalid typed parameters. Test that predicate at the validation boundary and use an internal fixture for any defensive ERC branch on invalid typed data. | typed parameter validation; `value.unparsed` for legacy unmodelled parts |
 | `ERC004` | Error | Zero-resistance loop of ideal voltage sources or supply rails, or such a source shorted across itself or to ground. | `source_loop`, where the predicates coincide |
-| `ERC005` | Error | Document ERC reports an unconnected instrument port by instrument `PartId` and port. Run-request validation also checks its `ProbeSpec`s. A headless probe referencing a missing net is reported by probe name and requested net, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). | none (simulation only) |
+| `ERC005` | Error | Document ERC reports each instrument port on a net without a circuit terminal or ground reference by instrument `PartId` and port. Such ports use `ERC005` alone. Run-request validation also checks its `ProbeSpec`s. A headless probe referencing a missing net is reported by probe name and requested net, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). | none (simulation only) |
 | `ERC006` | Warning | Floating pin or single-pin net; pins whose role is `no_connect` (parts `PD5`) are exempt. | `pin.unconnected`, `net.single_pin` |
 | `ERC007` | retired | Was "bare `M` on a resistor". Retired by `XD2`: `M` is mega in every user-facing value, so the ambiguity no longer exists. | none |
 | `ERC008` | Error, or Warning when the implicit supply is used | Model-required supply check using `SupplyDecl` (`SD3`). Read roles from the embedded definition and net membership from `C1.9`. Emit Error for one connected supply pin, or neither connected without an `implicit` pair. Emit Warning when neither is connected and the `implicit` pair is used. Both connected passes. | none (context `power.undriven` stays off per `CQ2`) |
@@ -418,15 +424,17 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   class whose pins wire onto the sheet like any other component (`XSC1` channels A/B wired in
   `design/build-omnia.mjs:229-234`); `CircuitIr` treats instrument voltage inputs as high-Z
   probes (`10 MΩ` default or ideal open, configurable per `SQ5` through typed parameters of the
-  instrument's definition, named by S3.2) and current inputs as zero-volt ammeters (`V = 0`
-  branch current sense).
+  instrument's definition). S3.2 voltage inputs declare `input_resistance` (default `10M` ohms)
+  and `ideal_open` (default `false`). S3.4 owns the XMM1 zero-volt ammeter (`V = 0` branch
+  current sense) when current measurement is selected.
 - Ground is read from `omnia-circuit`'s declared ground evidence (`SK10`, `XD4`).
 
 ### SD11 Live streaming & UI threading. DECIDED (extends canvas-plan.md D8; live-edit policy per SQ7, default kept at HS1 2026-11-23; stale rule per XD7)
 
 - Simulation never runs on the GPUI UI thread (`SINV1`, `D8`).
 - Live `TRAN` streams `(t, v_0, v_1, ...)` into lock-free SPSC `SampleRing`s (one per probe
-  channel, `SK6`).
+  channel, SK6). Ring indices match probe indices. A run without live streaming passes an
+  empty ring list.
 - The floating `XSC1` oscilloscope view drains available samples into its pre-allocated display
   buffer on its `SK8` cadence (`30 Hz` default) and notifies **only** itself — `SheetView` stays
   `.cached()` with 0 repaints (`SB5`, `UB3`, `INV11`).
@@ -458,7 +466,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - Raw SPICE stderr is never dumped raw as the only user message. `omnia-sim` parses failures from
   both `ngspice` and `risc_c::RunError` into typed `SimError` variants (`ErcFailed`,
   `SingularMatrix { nodes }`, `NoConvergence { phase, step_t, nodes }`, `TimestepTooSmall { t }`,
-  `WorkerCrashed`, `Cancelled`, `ResultCapReached`, `EngineUnavailable`), mapped through
+  `WorkerCrashed`, `Cancelled`, `ResultCapReached`, `EngineUnavailable`, `MissingSignal`,
+  `InvalidRequest`), mapped through
   `SourceMap` to net names and `PartId`s with actionable fix hints (e.g., "Check for floating
   node on net `N3` or add a DC path to ground").
 - Because the source map is many-to-many (`SD7`, `XD4`), a diagnostic on a solver node names
@@ -686,6 +695,7 @@ this plan does not edit those files.
 | `AGENTS.md` | Add `sim-plan.md` and `sim-roadmap.md` to Sources of truth and register `S`-prefixed ids (`SB`, `SK`, `SD`, `SINV`, `STC`, `SS`, `SQ`, `HS`, `S0.1`…; note `Milestone S0`–`S4` vs canvas spikes `S1`–`S8`). (Applied in S0.1.) |
 | `ROADMAP.md` | Link `sim-plan.md` and `sim-roadmap.md` in intro and Stage 3; update open product decisions with 2026-11-23 owner answers. (Applied in S0.1.) |
 | `deny.toml` (`S1.5`) | Add `https://github.com/Reid-Engineered/RIS-C` to `sources.allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`). `RIS-C` is public, so CI needs no fetch credentials. |
+| `crates/omnia-sim` (post-`S1.5` follow-up) | Retain a net-name lookup or original `ProbeSpec`s on `CircuitIr` / `SourceMap` so `SimEngine::start` can verify `ProbeTarget::NetVoltage` / `DiffVoltage` label targets against pre-lowered `ResolvedProbe`s without `Doc` and provide `SD13` error net-name lookup on empty-probe runs (`SD6`, `SD13`, `SINV7`). |
 | `.github/workflows/ci.yml` & `scripts/build-ngspice.*` (`S1.6`) | Wire the cached BSD-3-Clause `libngspice` CI artifact (`SQ9`) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` differential tests in CI before `S4.2` finalises app packaging. |
 | `crates/omnia-doc`, `omnia-agent`, `ui-plan.md`, `mcp-plan.md` | No simulation change (`XD1`). The withdrawn props / `SetPartProp` / RON v3 row is replaced by parts tasks `P2.1` (definition table, typed `params` on `StoredPart`), `P2.2` (`SetParam`, `UpdatePartDef`, `Change::modified`) and `P2.3` (RON v3, v2 migration, unsupported-version fixtures in `io.rs`, `omnia-agent/src/files.rs`, `mcp-plan.md` `AQ12`); `ui-plan.md` `UTC-open-bad` and File > Open `check_doc` go to whichever of `P2.3` and UI `U2.3` merges second. |
 | `crates/omnia-symbols` (`S1.1`, `S3.2`) | After parts `P1.4` (`XD5`): add the symbol class (`Component`, `Ground`, `PowerRail`, `Instrument`, `Probe`), distinct from parts `PD5` pin roles, and compile the remaining v1 analog symbols (S1.1); then on-sheet `XSC1`/`XMM1`/`XBP1` artwork (S3.2). Every existing `SymbolId` unchanged. |
@@ -708,7 +718,7 @@ owner's delegation of that date.
 | `SQ2` | How should bare `1M` on a resistor value be handled (SPICE `1 mΩ` vs human `1 MΩ`)? | Follow SPICE (`1M = 1e-3`, `1Meg = 1e6`) for netlist compatibility and emit `ERC007` warning whenever bare `M` is used on a resistor. | **Replaced by `XD2`** (HS1, 2026-11-23): user-facing `M` is mega and `m` is milli (parts `PK4`, `PQ2`); SPICE number syntax applies only inside model decks; the emitter writes plain numbers; `ERC007` retired. |
 | `SQ3` | Should a net label `"GND"` without a `Ground` symbol count as node `0`? | No — require an explicit `Ground` symbol (or net label `"0"`), and emit a helpful `ERC001` hint if `"GND"` exists without a `Ground` symbol. | **Default kept** (HS1, 2026-11-23), confirmed by `XD4`. |
 | `SQ4` | How should Omnia's CI and contributors fetch `risc-c`? | Add `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA (`24710eaf`), and either make `RIS-C` public or supply a read-only CI token before `S1.5` merges. | **Default kept** (HS1, 2026-11-23); `RIS-C` made public by the owner 2026-11-23, so no CI token is needed. The `allow-git` entry stays pinned to a reviewed SHA. |
-| `SQ5` | Default input impedance of on-sheet `XSC1` oscilloscope and `XMM1` voltmeter probes? | `10 MΩ` to ground (realistic bench probe; prevents floating-node singularities when attached to capacitive nodes), overridable to ideal open (`∞`) per instrument. | **Default kept** (HS1, 2026-11-23). |
+| `SQ5` | Default input impedance of on-sheet `XSC1` oscilloscope and `XMM1` voltmeter probes? | `10 MΩ` to ground (realistic bench probe; prevents floating-node singularities when attached to capacitive nodes), overridable to ideal open (`∞`) per instrument. Each XMM1 voltage terminal loads its node with its own 10 MΩ path to ground, including during differential readings. | **Default kept** (HS1, 2026-11-23). |
 | `SQ6` | Should `RIS-C` ship enabled in the engine picker in v1 or behind a Preferences toggle? | Visible in the First-boot / Preferences / toolbar engine selector labelled `preview`, with `ngspice` as default (matching `design/build-omnia.mjs:536-537`). | **Default kept** (HS1, 2026-11-23). |
 | `SQ7` | What happens if the user edits the schematic while a simulation is `Running`? | Stop the live run cleanly, mark displayed results/oscilloscope traces with a "Stale — schematic changed" badge, and require clicking Run again (live edit-while-running deferred to post-v1). | **Default kept** (HS1, 2026-11-23); parameter-only edits count (`SD11`, `XD7`). |
 | `SQ8` | What model should placement by symbol use for a generic `IC-COM-OpAmp`? | Built-in behavioral op-amp `.subckt` (`A_OL = 100k`, `GBW = 3 MHz`, `R_in = 1 MΩ`, `R_out = 75 Ω`, diode rail clamp to connected supplies or `±15 V` if supply pins omitted). | **Default behaviour kept** (HS1, 2026-11-23) through the embedded `opamp-generic` definition (parts `PD11`, `XD3`). Using the implicit `±15 V` raises `ERC008` as a Warning (`SD8`). |

@@ -6,9 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
-    DefError, Doc, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError, Isometry,
-    ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part, PartDefId,
-    PartId, Pt, Rect, StoreError, Wire, WireId,
+    DefError, Doc, DocLineage, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError,
+    Isometry, ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part,
+    PartDefId, PartId, Pt, Rect, StoreError, Wire, WireId,
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
     prefs::FollowPolicy,
@@ -197,6 +197,8 @@ impl From<GeomError> for CommandError {
 /// "nothing changed"; `dirty: None` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    /// Identity of the document that emitted this change (CD18).
+    pub lineage: DocLineage,
     pub revision: u64,
     /// No region for a validated no-op; callers must not repaint in that case.
     pub dirty: Option<Rect>,
@@ -220,6 +222,36 @@ pub struct Change {
     pub nets_changed: bool,
     /// CD2/CINV12/C1.1: transaction-level logical connectivity delta.
     pub net_delta: NetDelta,
+}
+
+impl Change {
+    /// Compares the full change payload across a preview fork and a live document (AINV2).
+    #[must_use]
+    pub fn same_effect(&self, other: &Self) -> bool {
+        let Self {
+            lineage: _,
+            revision,
+            dirty,
+            added,
+            removed,
+            modified,
+            edited_parts,
+            modified_wires,
+            modified_labels,
+            nets_changed,
+            net_delta,
+        } = self;
+        *revision == other.revision
+            && *dirty == other.dirty
+            && *added == other.added
+            && *removed == other.removed
+            && *modified == other.modified
+            && *edited_parts == other.edited_parts
+            && *modified_wires == other.modified_wires
+            && *modified_labels == other.modified_labels
+            && *nets_changed == other.nets_changed
+            && *net_delta == other.net_delta
+    }
 }
 
 struct PartBefore {
@@ -461,6 +493,7 @@ impl ChangeAcc {
         );
 
         Change {
+            lineage: doc.lineage(),
             revision,
             dirty: self.dirty,
             added: self.added,
@@ -481,7 +514,7 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     let defs_len = doc.part_defs.len();
     doc.connectivity.begin_tx();
     let undo_op = apply_inner(doc, cmd, &mut acc).inspect_err(|_| {
-        doc.connectivity.abort_tx();
+        doc.connectivity.rollback_tx();
         doc.part_defs.truncate(defs_len);
     })?;
     if acc.dirty.is_some() {
@@ -695,6 +728,11 @@ pub(crate) fn insert_part_with_def_raw(
     params: Params,
 ) -> PartId {
     doc.part_defs.acquire(def);
+    let pins = if pins.len() <= 4 {
+        SmallVec::from_slice(&pins)
+    } else {
+        SmallVec::from_vec(pins)
+    };
     let id = PartId(doc.parts.insert(crate::doc::StoredPart {
         part,
         pins,
@@ -1523,7 +1561,6 @@ fn apply_batch(
         match apply_inner(doc, cmd, acc) {
             Ok(op) => undo_ops.push(op),
             Err(err) => {
-                doc.connectivity.abort_tx();
                 let mut scratch = ChangeAcc::default();
                 for op in undo_ops.into_iter().rev() {
                     undo::apply_undo_op(doc, op, &mut scratch);
@@ -1707,7 +1744,7 @@ pub(crate) fn apply_move_raw(doc: &mut Doc, items: &[ItemId], delta: Pt, acc: &m
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1814,7 +1851,7 @@ pub(crate) fn apply_reorient_raw(
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let pins = &doc.parts.get(id.0).expect("validated part exists").pins;
                 if !pins.is_empty() {
                     acc.nets_changed = true;
@@ -1933,7 +1970,7 @@ fn apply_transform_raw(
                     .remove(item)
                     .expect("validated part must exist in index");
                 acc.record_dirty(old_bounds);
-                doc.connectivity.remove_part(id);
+                doc.connectivity.remove_part_raw(id);
                 let stored = doc.parts.get(id.0).expect("validated part exists");
                 if !stored.pins.is_empty() {
                     acc.nets_changed = true;
@@ -2620,7 +2657,10 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        assert_eq!(ca, cb);
+        assert_eq!(cb.lineage, b.lineage());
+        assert_eq!(ca.lineage, a.lineage());
+        assert_ne!(ca.lineage, cb.lineage);
+        assert!(ca.same_effect(&cb));
         assert!(a.content_eq(&b));
 
         let mut c = del_snapshot(&a);
@@ -2641,7 +2681,10 @@ mod tests {
                 follow: follow_policy(true),
             })
             .unwrap();
-        assert_eq!(cc, cd);
+        assert_eq!(cd.lineage, c.lineage());
+        assert_eq!(cc.lineage, a.lineage());
+        assert_ne!(cc.lineage, cd.lineage);
+        assert!(cc.same_effect(&cd));
         assert!(a.content_eq(&c));
     }
 
@@ -3859,18 +3902,35 @@ mod tests {
                 }
             }
         }
+        let kept_label_net = |pt: Pt| -> Option<crate::NetId> {
+            base.connectivity
+                .labels_at(pt)
+                .iter()
+                .any(|lid| {
+                    !selected.contains(&ItemId::Label(*lid))
+                        && !plan.labels.iter().any(|(pl, _)| pl == lid)
+                })
+                .then(|| base.net_at(pt))
+                .flatten()
+        };
         for (i, &(part, old)) in pins.iter().enumerate() {
             if !selected.contains(&part) {
                 continue;
             }
             let at = t.apply(old).unwrap();
+            let landed_label_net = kept_label_net(at);
             for (j, &(other, p)) in pins.iter().enumerate() {
                 let p = if selected.contains(&other) {
                     t.apply(p).unwrap()
                 } else {
                     p
                 };
+                let label_contact = landed_label_net.is_some_and(|net| {
+                    (base.net_at(pins[j].1) == Some(net) && (follow || !selected.contains(&other)))
+                        || (selected.contains(&other) && kept_label_net(p) == Some(net))
+                });
                 let contact = at == p
+                    || label_contact
                     || base.wires().any(|(id, &w)| {
                         !plan.remove.contains(&id)
                             && contains(w, at)
@@ -6716,6 +6776,68 @@ mod tests {
             })
             .unwrap();
         assert_v3_pinv4(&embedded);
+    }
+
+    #[test]
+    fn winv1_follow_avoids_floating_labels_and_never_shorts_nets() {
+        let mut doc = Doc::new();
+        // Two separate nets wired to a two-pin part, plus two floating labels with the
+        // same name sitting directly on the straight/L reroute paths.
+        let moved = doc
+            .apply(Command::PlacePart {
+                part: make_part(del_point(0, 0), Orient::IDENTITY, "U1", ""),
+                local_pins: vec![del_point(0, 0), del_point(0, 4)],
+                local_bounds: rect(-1_270_000, -1_270_000, 1_270_000, 1_270_000),
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            })
+            .unwrap()
+            .added[0];
+        let far_a = del_part(&mut doc, del_point(8, 0));
+        let far_b = del_part(&mut doc, del_point(8, 4));
+        doc.apply(Command::AddWires(vec![
+            del_wire(del_point(0, 0), del_point(8, 0)),
+            del_wire(del_point(0, 4), del_point(8, 4)),
+        ]))
+        .unwrap();
+        // Floating labels `"N"` placed on the straight horizontal paths between the moved
+        // pins and their far anchors (after moving `U1` left by 4 grid units).
+        doc.apply(Command::AddLabel(Label {
+            at: del_point(-2, 0),
+            text: "N".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(Label {
+            at: del_point(-2, 4),
+            text: "N".into(),
+        }))
+        .unwrap();
+        let ItemId::Part(far_a_id) = far_a else {
+            unreachable!();
+        };
+        let ItemId::Part(far_b_id) = far_b else {
+            unreachable!();
+        };
+        assert_ne!(
+            doc.net_at(doc.pins(far_a_id).unwrap()[0]),
+            doc.net_at(doc.pins(far_b_id).unwrap()[0]),
+        );
+
+        follow_roundtrip(
+            &mut doc,
+            Command::Move {
+                items: vec![moved],
+                delta: del_point(-4, 0),
+                follow: follow_policy(true),
+            },
+        )
+        .unwrap();
+        doc.assert_normal_form();
+        assert_ne!(
+            doc.net_at(doc.pins(far_a_id).unwrap()[0]),
+            doc.net_at(doc.pins(far_b_id).unwrap()[0]),
+            "WINV1: follow-routed runs must not capture floating labels and short unrelated nets"
+        );
     }
 
     /// Covers `SetText(Value)` sync for `Int`, `Bool`, `Enum` and `Text` primary parameters,

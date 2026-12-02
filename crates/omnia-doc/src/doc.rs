@@ -12,6 +12,8 @@ use std::{
     },
 };
 
+use smallvec::SmallVec;
+
 use crate::{
     Change, Command, CommandError, Connectivity, GeomError, NetId, Orient, Pt, Rect, SpatialIndex,
     TextField,
@@ -100,7 +102,9 @@ impl std::error::Error for StoreError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredPart {
     pub(crate) part: Part,
-    pub(crate) pins: Vec<Pt>,
+    /// World pin positions, stored inline for up to 4 pins so `Doc::fork` and `drop` avoid
+    /// per-part heap allocations for common 2- to 4-pin parts.
+    pub(crate) pins: SmallVec<[Pt; 4]>,
     pub(crate) local_bounds: Rect,
     /// The part's definition in [`Doc::part_defs`] (`PD8`; `XD1` calls it `Part::def`).
     pub(crate) def: PartDefId,
@@ -183,7 +187,7 @@ impl Doc {
     /// Full copy for previews and jobs (A1.1, AD3): every arena slot, reserved ones
     /// included, the point map, the spatial index, the connectivity and the revision. The
     /// history is empty, so the fork cannot undo past its own commands. `fork() == self`
-    /// under `PartialEq`, and the same command applied to both gives the same `Change`.
+    /// under `PartialEq`, and changes emitted by the fork carry its own lineage.
     pub fn fork(&self) -> Doc {
         Doc {
             parts: self.parts.clone(),
@@ -461,7 +465,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()?;
         let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
             .map_err(|_| StoreError::OutOfBounds)?;
         // Every fallible check precedes interning, so a refused insert allocates nothing.
@@ -524,7 +528,7 @@ impl Doc {
             .index
             .remove(ItemId::Part(id))
             .expect("live part must exist in index");
-        self.connectivity.remove_part(id);
+        self.connectivity.remove_part_raw(id);
         for (pin, &at) in stored.pins.iter().enumerate() {
             self.points.remove(at, End::Pin { part: id, pin });
         }
@@ -715,7 +719,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()
             .map_err(|e| e.to_string())?;
         let local_bounds = def.local_bounds;
         let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
@@ -757,7 +761,7 @@ impl Doc {
                     .checked_add(part.orient.apply(pin))
                     .map_err(|_| StoreError::OutOfBounds)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<SmallVec<[Pt; 4]>, _>>()?;
         let defs_len = self.part_defs.len();
         let def = self
             .part_defs
@@ -1663,7 +1667,10 @@ mod tests {
         // AD3: a commit at the same revision allocates the same ids in both.
         let on_fork = fork.apply(place(20)).unwrap();
         let on_doc = doc.apply(place(20)).unwrap();
-        assert_eq!(on_fork, on_doc);
+        assert_eq!(on_fork.lineage, fork.lineage());
+        assert_eq!(on_doc.lineage, doc.lineage());
+        assert_ne!(on_fork.lineage, on_doc.lineage);
+        assert!(on_fork.same_effect(&on_doc));
         assert_eq!(on_fork.added, vec![ItemId::Part(PartId(2))]);
         assert_eq!(fork, doc);
     }
@@ -2041,8 +2048,8 @@ mod tests {
         #![proptest_config(crate::proptest_config(128))]
         /// A1.1 done-when (AD3, INV4, INV10): at every state the T5.1 generator reaches,
         /// undone and redone states included, `fork() == original`, the fork carries the same
-        /// derived state, and applying the same command to both gives equal results (`Change`
-        /// or error), `PartialEq` documents and INV10 on each.
+        /// derived state, and applying the same command to both gives equal results apart
+        /// from the lineage of each successful change, `PartialEq` documents and INV10 on each.
         #[test]
         fn a1_1_fork_equals_original_and_commits_identically(
             steps in prop::collection::vec(gen_step(), 1..80),
@@ -2071,7 +2078,15 @@ mod tests {
                         let cmd = step_command(&doc, step);
                         let on_fork = fork.apply(cmd.clone());
                         let on_doc = doc.apply(cmd);
-                        prop_assert_eq!(&on_fork, &on_doc);
+                        match (&on_fork, &on_doc) {
+                            (Ok(preview), Ok(commit)) => {
+                                prop_assert_eq!(preview.lineage, fork.lineage());
+                                prop_assert_eq!(commit.lineage, doc.lineage());
+                                prop_assert_ne!(preview.lineage, commit.lineage);
+                                prop_assert!(preview.same_effect(commit));
+                            }
+                            _ => prop_assert_eq!(&on_fork, &on_doc),
+                        }
                         prop_assert_eq!(&fork, &doc);
                         assert_same_derived(&fork, &doc);
                         assert_inv10(&fork);

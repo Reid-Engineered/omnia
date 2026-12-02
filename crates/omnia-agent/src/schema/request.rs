@@ -141,15 +141,29 @@ pub enum EditOp {
     /// `AddLabel`.
     AddLabel { at: Point, text: String },
     /// `Move`.
-    Move { items: Vec<ItemRef>, delta: Point },
+    Move {
+        items: Vec<ItemRef>,
+        delta: Point,
+        /// Inverts the session's follow policy for this operation (`WK3`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        invert_follow: bool,
+    },
     /// `Reorient`.
     Reorient {
         items: Vec<ItemRef>,
         pivot: Point,
         by: OrientName,
+        /// Inverts the session's follow policy for this operation (`WK3`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        invert_follow: bool,
     },
     /// `Delete`.
-    Delete { items: Vec<ItemRef> },
+    Delete {
+        items: Vec<ItemRef>,
+        /// Also remove runs from selected parts' pins to their far anchors (`WD10`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        with_wires: bool,
+    },
     /// `SetText`.
     SetText {
         item: ItemRef,
@@ -220,6 +234,100 @@ pub struct KeyArgs {
     pub idempotency_key: String,
 }
 
+/// Preferred first-leg orientation for L-routes in `route` (`omnia_doc::route::Axis`, WD4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisName {
+    Horizontal,
+    Vertical,
+}
+
+impl From<AxisName> for omnia_doc::route::Axis {
+    fn from(axis: AxisName) -> Self {
+        match axis {
+            AxisName::Horizontal => Self::Horizontal,
+            AxisName::Vertical => Self::Vertical,
+        }
+    }
+}
+
+impl From<omnia_doc::route::Axis> for AxisName {
+    fn from(axis: omnia_doc::route::Axis) -> Self {
+        match axis {
+            omnia_doc::route::Axis::Horizontal => Self::Horizontal,
+            omnia_doc::route::Axis::Vertical => Self::Vertical,
+        }
+    }
+}
+
+/// `route {doc_id, from, to, first_leg?}` (A2.1, WD4, WINV10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteArgs {
+    pub doc_id: DocId,
+    pub from: Point,
+    pub to: Point,
+    /// Preferred first-leg direction for L-routes; defaults to `horizontal` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_leg: Option<AxisName>,
+}
+
+/// `snap {doc_id, at, radius, grid?}` (A2.1, WD5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapArgs {
+    pub doc_id: DocId,
+    /// Sheet point inside K1.
+    pub at: Point,
+    /// Acceptance radius in nanometres (`>= 0`).
+    pub radius: i32,
+    /// Grid step in nanometres (`>= 1`); defaults to K2 (`2,540,000 nm`) when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<i32>,
+}
+
+/// `hit {doc_id, at, tolerance}` (A2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitArgs {
+    pub doc_id: DocId,
+    /// Sheet point inside K1.
+    pub at: Point,
+    /// Inclusive Euclidean pick tolerance in nanometres (`>= 0`).
+    pub tolerance: i32,
+}
+
+/// Wire names of the themes accepted by `render_svg` (`A2.4`, `INV6`).
+pub const THEME_NAMES: [&str; 2] = ["graphite", "gray"];
+
+/// Colour theme for `render_svg` (`A2.4`, `INV6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeName {
+    Graphite,
+    Gray,
+}
+
+impl ThemeName {
+    /// Canonical wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Graphite => THEME_NAMES[0],
+            Self::Gray => THEME_NAMES[1],
+        }
+    }
+}
+
+/// `render_svg {doc_id, area?, theme}` (A2.4, INV6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderSvgArgs {
+    pub doc_id: DocId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Bounds>,
+    pub theme: ThemeName,
+}
+
 /// `job_status` and `job_cancel {job_id}` (section 11.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -244,6 +352,10 @@ pub enum Operation {
     Redo(RevArgs),
     Save(SaveArgs),
     RequestStatus(KeyArgs),
+    Route(RouteArgs),
+    Snap(SnapArgs),
+    Hit(HitArgs),
+    RenderSvg(RenderSvgArgs),
     JobStatus(JobArgs),
     JobCancel(JobArgs),
 }
@@ -266,6 +378,10 @@ impl Operation {
             Self::Redo(_) => OpName::Redo,
             Self::Save(_) => OpName::Save,
             Self::RequestStatus(_) => OpName::RequestStatus,
+            Self::Route(_) => OpName::Route,
+            Self::Snap(_) => OpName::Snap,
+            Self::Hit(_) => OpName::Hit,
+            Self::RenderSvg(_) => OpName::RenderSvg,
             Self::JobStatus(_) => OpName::JobStatus,
             Self::JobCancel(_) => OpName::JobCancel,
         }
@@ -291,6 +407,10 @@ impl Operation {
             OpName::Redo => Self::Redo(typed(params, base)?),
             OpName::Save => Self::Save(typed(params, base)?),
             OpName::RequestStatus => Self::RequestStatus(typed(params, base)?),
+            OpName::Route => Self::Route(typed(params, base)?),
+            OpName::Snap => Self::Snap(typed(params, base)?),
+            OpName::Hit => Self::Hit(typed(params, base)?),
+            OpName::RenderSvg => Self::RenderSvg(typed(params, base)?),
             OpName::JobStatus => Self::JobStatus(typed(params, base)?),
             OpName::JobCancel => Self::JobCancel(typed(params, base)?),
         })
@@ -607,6 +727,10 @@ impl Serialize for Params<'_> {
             Operation::Undo(a) | Operation::Redo(a) => a.serialize(s),
             Operation::Save(a) => a.serialize(s),
             Operation::RequestStatus(a) => a.serialize(s),
+            Operation::Route(a) => a.serialize(s),
+            Operation::Snap(a) => a.serialize(s),
+            Operation::Hit(a) => a.serialize(s),
+            Operation::RenderSvg(a) => a.serialize(s),
             Operation::JobStatus(a) | Operation::JobCancel(a) => a.serialize(s),
         }
     }
