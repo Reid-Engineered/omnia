@@ -117,12 +117,22 @@ done
 base=docs/measurements/P3.1
 attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
 evidence=$attempt/raw
+mkdir -p "$evidence" "$attempt/criterion" "$attempt/tmp"
+export TMPDIR="$attempt/tmp"
 complete=0
 phase=Campaign
-trap 'conditions > "$attempt/conditions-exit.txt" 2>&1 || true; kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1; if (( complete == 0 )); then printf "INCOMPLETE\n" > "$attempt/status.txt"; printf "Campaign incomplete; retained in %s\n" "$attempt" >&2; fi' EXIT
+cleanup() {
+    kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
+    rm -rf "$attempt/tmp" >/dev/null 2>&1 || true
+    if (( complete == 0 )); then
+        conditions > "$attempt/conditions-exit.txt" 2>&1 || true
+        printf "INCOMPLETE\n" > "$attempt/status.txt"
+        printf "Campaign incomplete; retained in %s\n" "$attempt" >&2
+    fi
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -p "$evidence" "$attempt/criterion"
 printf 'INCOMPLETE\n' > "$attempt/status.txt"
 
 conditions() {
@@ -156,6 +166,7 @@ sha_of() { sha256sum "$1" | awk '{print $1"  "$2}'; }
     git status --short -- . ':!docs/measurements/P3.1/attempt-*'
     sha256sum crates/omnia-bench/benches/parts.rs crates/omnia-bench/benches/parts_doc.rs \
         crates/omnia-bench/benches/agent.rs crates/omnia-bench/src/generate.rs \
+        crates/omnia-bench/src/ui.rs \
         docs/measurements/P3.1/run.sh docs/measurements/P3.1/summarize.py
 } > "$attempt/machine.txt" 2>&1
 conditions > "$attempt/conditions-before.txt"
@@ -174,12 +185,12 @@ for rep in $(seq 1 10); do
 done
 printf '%s\n' "${planned[@]}" > "$attempt/planned-order.txt"
 : > "$attempt/order.txt"
-# Freeze GUI order too, before any measurements.
+# Freeze GUI order too, before any measurements (B1, B9/INV7, UB10 on embedded-10k).
+gui_cases=(start pan zoom ui-open ui-save ui-autosave)
 for scale in 100 125; do
     for rep in $(seq 1 10); do
-        gui_cases=(start pan zoom)
-        for slot in 0 1 2; do
-            printf 's%s/rep%02d-%s\n' "$scale" "$rep" "${gui_cases[$(((rep - 1 + slot) % 3))]}"
+        for slot in "${!gui_cases[@]}"; do
+            printf 's%s/rep%02d-%s\n' "$scale" "$rep" "${gui_cases[$(((rep - 1 + slot) % ${#gui_cases[@]}))]}"
         done
     done
 done > "$attempt/gui-planned-order.txt"
@@ -228,21 +239,34 @@ for scale in 100 125; do
     sleep 3
     mkdir "$attempt/s$scale"
     for rep in $(seq 1 10); do
-        gui_cases=(start pan zoom)
-        for slot in 0 1 2; do
-            script=${gui_cases[$(((rep - 1 + slot) % 3))]}
+        for slot in "${!gui_cases[@]}"; do
+            script=${gui_cases[$(((rep - 1 + slot) % ${#gui_cases[@]}))]}
             tag=$(printf 's%s/rep%02d-%s' "$scale" "$rep" "$script")
             check_power
             conditions > "$attempt/$tag.before.txt"
             printf '%s\n' "$tag" >> "$attempt/gui-order.txt"
-            if [[ $script == start ]]; then
-                timeout --kill-after=5s 660s "$bench_bin" start --sheet empty --runs 10 --size "$size" \
-                    --json "$attempt/$tag.json" > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt"
-            else
-                timeout --kill-after=5s 300s "$bench_bin" run --sheet embedded-10k --script "$script" \
-                    --frames 120 --warmup 20 --size "$size" --json "$attempt/$tag.json" \
-                    > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt"
-            fi
+            case $script in
+                start)
+                    timeout --kill-after=5s 660s "$bench_bin" start --sheet empty --runs 10 --size "$size" \
+                        --json "$attempt/$tag.json" > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" ;;
+                pan|zoom)
+                    timeout --kill-after=5s 300s "$bench_bin" run --sheet embedded-10k --script "$script" \
+                        --frames 120 --warmup 20 --size "$size" --json "$attempt/$tag.json" \
+                        > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" ;;
+                ui-open)
+                    timeout --kill-after=5s 240s "$bench_bin" ui --sheet embedded-10k --script open \
+                        --iterations 5 --warmup 1 --size "$size" --json "$attempt/$tag.json" \
+                        > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" ;;
+                ui-save)
+                    timeout --kill-after=5s 240s "$bench_bin" ui --sheet embedded-10k --script save \
+                        --iterations 20 --warmup 2 --size "$size" --json "$attempt/$tag.json" \
+                        > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" ;;
+                ui-autosave)
+                    timeout --kill-after=5s 240s "$bench_bin" ui --sheet embedded-10k --script autosave \
+                        --iterations 20 --warmup 2 --size "$size" --json "$attempt/$tag.json" \
+                        > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" ;;
+                *) fail "unknown GUI case: $script" ;;
+            esac
             check_power
             conditions > "$attempt/$tag.after.txt"
         done
@@ -263,11 +287,10 @@ cmp "$attempt/binaries-before.sha256" "$attempt/binaries-after.sha256" || fail '
 check_power
 verify_frozen 'campaign'
 
-tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
-python3 "$base/summarize.py" "$attempt" --reference > "$attempt/summary.txt"
+tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw s100 s125
+PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" "$attempt" --reference > "$attempt/summary.txt"
 
 printf 'complete (budgets require separate HP1 human review)\n' > "$attempt/status.txt"
 complete=1
-trap - EXIT INT TERM
 cat "$attempt/summary.txt"
 printf 'Campaign retained in %s\n' "$attempt"

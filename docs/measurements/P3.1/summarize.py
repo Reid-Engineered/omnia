@@ -60,9 +60,23 @@ def number(value, label):
     return value
 
 
+GUI_CASES = ("start", "pan", "zoom", "ui-open", "ui-save", "ui-autosave")
+
+
 def gui_schedule():
-    return [f"s{scale}/rep{rep:02d}-{('start', 'pan', 'zoom')[(rep - 1 + slot) % 3]}"
-            for scale in (100, 125) for rep in range(1, 11) for slot in range(3)]
+    return [f"s{scale}/rep{rep:02d}-{GUI_CASES[(rep - 1 + slot) % len(GUI_CASES)]}"
+            for scale in (100, 125) for rep in range(1, 11) for slot in range(len(GUI_CASES))]
+
+
+def check_reference_env(env, scale, logical, tag):
+    check(env["os"] == "linux" and env["fullscreen"] is True
+          and abs(number(env["scale_factor"], tag) - scale / 100) < 1e-4
+          and env["viewport_device"] == [1920, 1080]
+          and env["viewport_logical"] == logical and 59 <= number(env["refresh_hz"], tag) <= 61,
+          f"{tag}: wrong reference viewport")
+    gpu = env["gpu"]
+    check(gpu["is_software_emulated"] is False and "HD Graphics 620" in gpu["device_name"]
+          and "Mesa" in gpu["driver_name"], f"{tag}: wrong reference adapter")
 
 
 def reference_gui(attempt):
@@ -75,9 +89,9 @@ def reference_gui(attempt):
     check((attempt / "raw/memory-preview_move_100_10k.csv").is_file(), "missing AB2 memory probe")
     lines = []
     for scale, logical in ((100, [1920, 1080]), (125, [1536, 864])):
-        values = {key: [] for key in ("start", "pan", "zoom")}
+        values = {key: [] for key in GUI_CASES}
         for rep in range(1, 11):
-            for script in values:
+            for script in GUI_CASES:
                 tag = f"s{scale}/rep{rep:02d}-{script}"
                 report = json.loads((attempt / f"{tag}.json").read_text())
                 cfg = report["config"]
@@ -96,20 +110,46 @@ def reference_gui(attempt):
                     check(abs(median - statistics.median(samples)) <= 0.001, f"{tag}: inconsistent start median")
                     values[script].append(median)
                     continue
-                env = report["environment"]
-                check(report["kind"] == "run" and cfg["sheet"] == "embedded-10k" and cfg["script"] == script
-                      and cfg["frames"] == 120 and cfg["warmup"] == 20, f"{tag}: wrong workload")
-                check(env["os"] == "linux" and env["fullscreen"] is True
-                      and env["scale_factor"] == scale / 100 and env["viewport_device"] == [1920, 1080]
-                      and env["viewport_logical"] == logical and 59 <= number(env["refresh_hz"], tag) <= 61,
-                      f"{tag}: wrong reference viewport")
-                gpu = env["gpu"]
-                check(gpu["is_software_emulated"] is False and "HD Graphics 620" in gpu["device_name"]
-                      and "Mesa" in gpu["driver_name"], f"{tag}: wrong reference adapter")
+                check_reference_env(report["environment"], scale, logical, tag)
                 metrics = report["metrics"]
-                allocs = number(metrics["allocs_per_frame"]["ours"]["max"], tag)
-                memory = number(metrics["memory_mb"], tag)
-                values[script].append((allocs, memory))
+                if script in ("pan", "zoom"):
+                    check(report["kind"] == "run" and cfg["sheet"] == "embedded-10k" and cfg["script"] == script
+                          and cfg["frames"] == 120 and cfg["warmup"] == 20, f"{tag}: wrong workload")
+                    allocs = number(metrics["allocs_per_frame"]["ours"]["max"], tag)
+                    memory = number(metrics["memory_mb"], tag)
+                    values[script].append((allocs, memory))
+                    continue
+
+                ui_script = script.removeprefix("ui-")
+                check(report["kind"] == "ui" and cfg["sheet"] == "embedded-10k" and cfg["script"] == ui_script,
+                      f"{tag}: wrong ui workload")
+                warnings = report.get("warnings")
+                check(isinstance(warnings, list) and len(warnings) == 0, f"{tag}: non-empty warnings: {warnings}")
+                frames = report["frames"]
+                check(number(frames["unmeasured"], f"{tag}.unmeasured") == 0, f"{tag}: unmeasured frames > 0")
+                check(number(frames["drawn"], f"{tag}.drawn") > 0, f"{tag}: drawn frames == 0")
+                if ui_script == "open":
+                    check(cfg["iterations"] == 5 and cfg["warmup"] == 1, f"{tag}: wrong open counts")
+                    worst = max(
+                        number(metrics["max_frame_ms"], f"{tag}.max_frame_ms"),
+                        number(metrics["max_present_interval_ms"], f"{tag}.max_present_interval_ms"),
+                        number(metrics["step_gap_ms"]["max"], f"{tag}.step_gap_ms.max"),
+                    )
+                    values[script].append(worst)
+                else:
+                    check(cfg["iterations"] == 20 and cfg["warmup"] == 2, f"{tag}: wrong save/autosave counts")
+                    stall_p99 = number(metrics["ui_stall_ms"]["p99"], f"{tag}.ui_stall_ms.p99")
+                    if ui_script == "autosave":
+                        details = report["details"]
+                        ok_flags = (
+                            details.get("gesture_predicate_active_during_drag") is True
+                            and details.get("autosave_timer_armed_while_dirty") is True
+                            and details.get("autosave_timer_cleared_after_clean") is True
+                        )
+                        values[script].append((stall_p99, ok_flags))
+                    else:
+                        values[script].append(stall_p99)
+
         starts = values["start"]
         lines.append(f"B1 s{scale}: {'PASS' if max(starts) < 400 else 'FAIL'} "
                      f"(start medians range {min(starts):.3f}..{max(starts):.3f} ms)")
@@ -118,6 +158,18 @@ def reference_gui(attempt):
             memory = max(v[1] for v in values[script])
             lines.append(f"INV7/B9 s{scale} {script}: {'PASS' if allocs == 0 and memory < 300 else 'FAIL'} "
                          f"(worst allocs={allocs}, memory_mb={memory})")
+        opens = values["ui-open"]
+        lines.append(f"UB10/B5 s{scale} embedded-10k open <= 50 ms: {'PASS' if max(opens) <= 50.0 else 'FAIL'} "
+                     f"(worst={max(opens):.3f} ms, median={statistics.median(opens):.3f} [{min(opens):.3f}, {max(opens):.3f}] ms)")
+        saves = values["ui-save"]
+        save_med = statistics.median(saves)
+        lines.append(f"UB10 s{scale} embedded-10k save p99 < 33.3 ms: {'PASS' if save_med < 33.3 else 'FAIL'} "
+                     f"(median_p99={save_med:.3f} [{min(saves):.3f}, {max(saves):.3f}] ms)")
+        auto_p99s = [v[0] for v in values["ui-autosave"]]
+        auto_med = statistics.median(auto_p99s)
+        auto_flags = all(v[1] for v in values["ui-autosave"])
+        lines.append(f"UB10 s{scale} embedded-10k autosave p99 < 33.3 ms: {'PASS' if (auto_med < 33.3 and auto_flags) else 'FAIL'} "
+                     f"(median_p99={auto_med:.3f} [{min(auto_p99s):.3f}, {max(auto_p99s):.3f}] ms, predicate_and_uinv9={'ok' if auto_flags else 'FAIL'})")
     return lines
 
 
