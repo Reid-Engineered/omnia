@@ -115,24 +115,33 @@ for b in "$parts_bin" "$parts_doc_bin" "$agent_bin" "$agent_mem_bin" "$bench_bin
 done
 
 base=docs/measurements/P3.1
-attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
-evidence=$attempt/raw
-# Keep scratch fixtures and Criterion output outside $HOME so desktop file indexers (Baloo)
-# do not index temporary 500-part packs or 3.5 MiB save scratch files during timed runs.
+# Stage all per-run outputs, scratch fixtures and Criterion files under /tmp (outside $HOME)
+# during timed runs so desktop file indexers (Baloo) do not contend with the CPU while
+# measuring, then retain the finished attempt directory under docs/measurements/P3.1/.
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-p31-tmp.XXXXXXXX")
+attempt=$tmp_root/attempt
+evidence=$attempt/raw
 criterion_dir=$tmp_root/criterion
 mkdir -p "$evidence" "$criterion_dir"
 export TMPDIR="$tmp_root"
+retained_attempt=
+retain_attempt() {
+    if [[ -z $retained_attempt && -d $attempt ]]; then
+        retained_attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
+        cp -a "$attempt/." "$retained_attempt/"
+    fi
+}
 complete=0
 phase=Campaign
 cleanup() {
     kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
-    rm -rf "$tmp_root" >/dev/null 2>&1 || true
     if (( complete == 0 )); then
         conditions > "$attempt/conditions-exit.txt" 2>&1 || true
         printf "INCOMPLETE\n" > "$attempt/status.txt"
-        printf "Campaign incomplete; retained in %s\n" "$attempt" >&2
+        retain_attempt || true
+        printf "Campaign incomplete; retained in %s\n" "${retained_attempt:-$attempt}" >&2
     fi
+    rm -rf "$tmp_root" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -295,6 +304,7 @@ tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw s100 s125
 PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" "$attempt" --reference > "$attempt/summary.txt"
 
 printf 'complete (budgets require separate HP1 human review)\n' > "$attempt/status.txt"
+retain_attempt
 complete=1
-cat "$attempt/summary.txt"
-printf 'Campaign retained in %s\n' "$attempt"
+cat "$retained_attempt/summary.txt"
+printf 'Campaign retained in %s\n' "$retained_attempt"
