@@ -110,6 +110,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
 
       - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
+        id: msys2
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@v2
         with:
@@ -129,7 +130,8 @@ jobs:
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 `
-            -OutDir "${{ runner.temp }}\omnia-ngspice-artifact"
+            -OutDir "${{ runner.temp }}\omnia-ngspice-artifact" `
+            -MsysRoot "${{ steps.msys2.outputs.msys2-location }}"
 
       - name: Verify SD12 libngspice artifact checksum
         shell: pwsh

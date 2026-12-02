@@ -112,6 +112,7 @@ $SubdirsJoined = $BuildSubdirs -join ' '
 
 $BuildScript = @"
 set -euo pipefail
+unset INCLUDE LIB LIBPATH
 export PATH="/ucrt64/bin:/usr/bin:`$PATH"
 WORK="$WorkMsys"
 OUT="$OutMsys"
