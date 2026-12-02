@@ -88,7 +88,10 @@ impl fmt::Display for ScreenError {
 
 impl std::error::Error for ScreenError {}
 
-/// SWAR scan for `\r`, `\0` or UTF-8 BOM lead byte (`0xEF`), checking 32 bytes per iteration.
+/// Internal workspace fast-path helper for `omnia-parts`: SWAR scan for `\r`, `\0` or UTF-8 BOM
+/// lead byte (`0xEF`), checking 32 bytes per iteration. External callers should use
+/// [`screen_embedded`] or [`screen_embedded_line`].
+#[doc(hidden)]
 #[inline]
 pub fn has_ctrl_bytes(bytes: &[u8]) -> bool {
     const LO: u64 = 0x0101_0101_0101_0101;
@@ -113,9 +116,10 @@ pub fn has_ctrl_bytes(bytes: &[u8]) -> bool {
     rem.iter().any(|&b| b == b'\r' || b == 0 || b == 0xEF)
 }
 
-/// Fast ASCII prefix check proving a token cannot match `FORBIDDEN` or `INCLUDES` (exact or
-/// dotted prefix). Returns `true` only when guaranteed safe; `false` falls through to the full
-/// parser/matcher.
+/// Internal workspace fast-path helper for `omnia-parts`: fast ASCII prefix check proving a token
+/// cannot match `FORBIDDEN` or `INCLUDES` (exact or dotted prefix). Returns `true` only when
+/// guaranteed safe; `false` falls through to the full parser/matcher.
+#[doc(hidden)]
 #[inline]
 pub fn ascii_prefix_definitely_safe(b: &[u8]) -> bool {
     let Some(&b0) = b.first() else {
@@ -174,10 +178,13 @@ pub fn ascii_prefix_definitely_safe(b: &[u8]) -> bool {
     }
 }
 
-/// Screens one physical line under the `PK10` embedded rules (`PD10`, `PINV9`).
+/// Internal workspace fast-path helper for `omnia-parts`: screens one physical line under the
+/// `PK10` embedded rules (`PD10`, `PINV9`).
 ///
-/// `line` is the 1-based physical line number reported in any [`ScreenError`].
-/// When `check_ctrl` is `false`, the caller guarantees `raw` contains no `\u{feff}`, `\r` or `\0`.
+/// `line` is the 1-based physical line number reported in any [`ScreenError`]. When `check_ctrl`
+/// is `false`, the caller must already have verified `raw` contains no `\u{feff}`, `\r` or `\0`
+/// via [`has_ctrl_bytes`]. External callers should use [`screen_embedded_line`] instead.
+#[doc(hidden)]
 #[inline]
 pub fn screen_embedded_line_checked(
     line: usize,

@@ -866,14 +866,8 @@ impl Flattener<'_> {
                                 return Err(malformed(self, ".subckt without a name"));
                             };
                             if rest.contains('=') {
-                                if rest.trim_end().ends_with('=') {
-                                    let toks = tokens(code);
-                                    self.scratch_owned.extend(split_header(&toks[2..]).1);
-                                } else {
-                                    for_each_assignment_name(rest, |r| {
-                                        self.scratch_spans.push(span_of(&rest[r]));
-                                    });
-                                }
+                                let toks = tokens(code);
+                                self.scratch_owned.extend(split_header(&toks[2..]).1);
                             }
                             ParsedDirective::Subckt {
                                 name: span_of(name),
@@ -1521,7 +1515,9 @@ fn scan_token_clean(b: &[u8], start: usize) -> Option<usize> {
         if c.is_ascii_whitespace() {
             return Some(i);
         }
-        if matches!(c, b';' | b'"' | b'$' | b'/') {
+        // Bail on inline comments, quotes, non-ASCII (e.g. NBSP/U+3000) or vertical tab
+        // so `code_part(..).trim()` handles Unicode/VT whitespace identically to the general path.
+        if c >= 0x80 || c == 0x0B || matches!(c, b';' | b'"' | b'$' | b'/') {
             return None;
         }
         i += 1;
@@ -1529,8 +1525,14 @@ fn scan_token_clean(b: &[u8], start: usize) -> Option<usize> {
     Some(i)
 }
 
+#[inline]
+fn next_is_tricky(b: &[u8], idx: usize) -> bool {
+    idx < b.len() && (b[idx] == b'=' || b[idx] >= 0x80 || b[idx] == 0x0B)
+}
+
 /// Single-pass fast parser for `.model`, `.ends` and `.subckt` dot lines. Returns `FastDot::Slow`
-/// whenever inline comments, quotes or `=`-merging edge cases require the general parser.
+/// whenever inline comments, quotes, non-ASCII/VT whitespace, tricky port punctuation or
+/// `=`-merging edge cases require the general parser.
 fn parse_dot_fast(
     raw: &str,
     joined: bool,
@@ -1548,7 +1550,7 @@ fn parse_dot_fast(
         return FastDot::Slow;
     }
     let t1_start = skip_ascii_ws(b, kw_end);
-    if t1_start < b.len() && b[t1_start] == b'=' {
+    if next_is_tricky(b, t1_start) {
         return FastDot::Slow;
     }
 
@@ -1560,7 +1562,7 @@ fn parse_dot_fast(
             return FastDot::Slow;
         };
         let next = skip_ascii_ws(b, t1_end);
-        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+        if (b[t1_end - 1] == b'=' && next < b.len()) || next_is_tricky(b, next) {
             return FastDot::Slow;
         }
         let mut name_end = t1_start;
@@ -1581,7 +1583,7 @@ fn parse_dot_fast(
             return FastDot::Slow;
         };
         let next = skip_ascii_ws(b, t1_end);
-        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+        if (b[t1_end - 1] == b'=' && next < b.len()) || next_is_tricky(b, next) {
             return FastDot::Slow;
         }
         return FastDot::Ends(Some(t1_start..t1_end));
@@ -1595,25 +1597,69 @@ fn parse_dot_fast(
             return FastDot::Slow;
         };
         let next = skip_ascii_ws(b, t1_end);
-        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+        if (b[t1_end - 1] == b'=' && next < b.len()) || next_is_tricky(b, next) {
             return FastDot::Slow;
         }
-        // Single-pass scan over the header tail for `name=value` locals; bail to slow path on
-        // inline comments, quotes or a trailing `=`.
-        let mut depth = 0i32;
-        let mut i = t1_end;
+        // Phase 1: advance across port tokens to the `PARAMS:` / `name=value` boundary so brackets
+        // or quotes in port names never hide header parameters (matching `split_header`).
+        let mut i = next;
+        let mut param_start = None;
         while i < b.len() {
-            let c = b[i];
+            let tok_start = i;
+            let mut has_eq = false;
+            while i < b.len() && !b[i].is_ascii_whitespace() {
+                let c = b[i];
+                if c >= 0x80
+                    || c == 0x0B
+                    || matches!(
+                        c,
+                        b';' | b'"' | b'\'' | b'$' | b'/' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
+                    )
+                {
+                    return FastDot::Slow;
+                }
+                if c == b'=' {
+                    has_eq = true;
+                }
+                i += 1;
+            }
+            let tok_end = i;
+            let after = skip_ascii_ws(b, tok_end);
+            if has_eq || (after < b.len() && b[after] == b'=') {
+                param_start = Some(tok_start);
+                break;
+            }
+            if raw[tok_start..tok_end].eq_ignore_ascii_case("params:") {
+                param_start = Some(tok_end);
+                break;
+            }
+            i = after;
+        }
+        let Some(mut pstart) = param_start else {
+            return FastDot::Subckt(Some(t1_start..t1_end));
+        };
+        if has_params_prefix(&raw[pstart..]) {
+            pstart += 7;
+        }
+        // Phase 2: single-pass scan over the parameter tail for `name=value` locals; bail to slow
+        // path on inline comments, quotes, non-ASCII/VT whitespace or a trailing `=`.
+        let mut depth = 0i32;
+        let mut j = pstart;
+        while j < b.len() {
+            let c = b[j];
+            if c >= 0x80 || c == 0x0B {
+                return FastDot::Slow;
+            }
             if !joined {
                 match c {
                     b';' | b'"' | b'\'' => return FastDot::Slow,
-                    b'$' if (i == t1_end || b[i - 1].is_ascii_whitespace())
-                        && (i + 1 == b.len() || b[i + 1].is_ascii_whitespace()) =>
+                    b'$' if (j == pstart || b[j - 1].is_ascii_whitespace())
+                        && (j + 1 == b.len() || b[j + 1].is_ascii_whitespace()) =>
                     {
                         return FastDot::Slow;
                     }
-                    b'/' if (i == t1_end || b[i - 1].is_ascii_whitespace())
-                        && b.get(i + 1) == Some(&b'/') =>
+                    b'/' if (j == pstart || b[j - 1].is_ascii_whitespace())
+                        && b.get(j + 1) == Some(&b'/') =>
                     {
                         return FastDot::Slow;
                     }
@@ -1626,18 +1672,18 @@ fn parse_dot_fast(
                 b'{' | b'(' | b'[' => depth += 1,
                 b'}' | b')' | b']' => depth -= 1,
                 b'=' if depth == 0 => {
-                    let comparison = (i > t1_end && matches!(b[i - 1], b'<' | b'>' | b'!' | b'='))
-                        || b.get(i + 1) == Some(&b'=');
+                    let comparison = (j > pstart && matches!(b[j - 1], b'<' | b'>' | b'!' | b'='))
+                        || b.get(j + 1) == Some(&b'=');
                     if !comparison {
-                        if skip_ascii_ws(b, i + 1) == b.len() {
+                        if skip_ascii_ws(b, j + 1) == b.len() {
                             return FastDot::Slow;
                         }
-                        let mut end = i;
-                        while end > t1_end && b[end - 1].is_ascii_whitespace() {
+                        let mut end = j;
+                        while end > pstart && b[end - 1].is_ascii_whitespace() {
                             end -= 1;
                         }
                         let mut start = end;
-                        while start > t1_end && is_name_byte(b[start - 1]) {
+                        while start > pstart && is_name_byte(b[start - 1]) {
                             start -= 1;
                         }
                         if start < end {
@@ -1647,7 +1693,7 @@ fn parse_dot_fast(
                 }
                 _ => {}
             }
-            i += 1;
+            j += 1;
         }
         return FastDot::Subckt(Some(t1_start..t1_end));
     }
@@ -1855,7 +1901,10 @@ impl DefIndex {
         key: DefKey<'_>,
         new_id: usize,
     ) -> Option<usize> {
-        debug_assert!(new_id < DEF_ID_MASK as usize);
+        assert!(
+            new_id < DEF_ID_MASK as usize,
+            "definition count exceeds 22-bit DefIndex capacity (bounded by MAX_DECK_BYTES)"
+        );
         if (self.len + 1) * 2 > self.buckets.len() {
             self.grow(defs);
         }
@@ -3455,6 +3504,101 @@ mod tests {
         assert_eq!(
             names(&ok(&[("a.lib", deck)], "D2", M)),
             ["model:D1", "model:D2", "param:A"]
+        );
+    }
+
+    #[test]
+    fn fast_dot_parser_handles_unicode_vt_whitespace_and_port_punctuation() {
+        // M1 (PR #215 review): trailing NBSP and vertical tab trim like `str::trim()`.
+        assert_eq!(
+            names(&ok(
+                &[("a.lib", ".subckt foo a b\nR1 a b 1k\n.ends foo\u{a0}\n")],
+                "foo",
+                S
+            )),
+            ["subckt:foo"]
+        );
+        assert_eq!(
+            names(&ok(
+                &[("a.lib", ".subckt foo a b\nR1 a b 1k\n.ends\u{a0}\n")],
+                "foo",
+                S
+            )),
+            ["subckt:foo"]
+        );
+        assert_eq!(
+            names(&ok(
+                &[(
+                    "a.lib",
+                    ".model dm\u{a0}\n.subckt foo a b\nD1 a b dm\n.ends\n"
+                )],
+                "foo",
+                S
+            )),
+            ["model:dm", "subckt:foo"]
+        );
+        assert_eq!(
+            names(&ok(
+                &[("a.lib", ".subckt foo\x0b\nR1 a b 1k\n.ends foo\n")],
+                "foo",
+                S
+            )),
+            ["subckt:foo"]
+        );
+        assert_eq!(
+            run(&[("a.lib", ".model \u{a0}\n")], "x", M)
+                .err()
+                .map(|e| e.code()),
+            Some("malformed")
+        );
+
+        // M2 (PR #215 review): punctuation in `.subckt` port names must not hide `PARAMS:` locals.
+        assert_eq!(
+            run(
+                &[(
+                    "a.lib",
+                    ".subckt foo in( out PARAMS: g=1\n.param g=2\n.ends\n"
+                )],
+                "foo",
+                S
+            )
+            .err()
+            .map(|e| e.code()),
+            Some("duplicate")
+        );
+        assert_eq!(
+            names(&ok(
+                &[(
+                    "a.lib",
+                    ".param g=5\n.subckt foo in( out PARAMS: g=1\nR1 in( out {g}\n.ends\n"
+                )],
+                "foo",
+                S
+            )),
+            ["subckt:foo"]
+        );
+        assert_eq!(
+            run(
+                &[(
+                    "a.lib",
+                    ".subckt foo a'b out PARAMS: g=1\n.param g=2\n.ends\n"
+                )],
+                "foo",
+                S
+            )
+            .err()
+            .map(|e| e.code()),
+            Some("duplicate")
+        );
+        assert_eq!(
+            run(
+                &[("a.lib", ".subckt \"q x\" g=1 a==b g=1\n.ends\n")],
+                "x",
+                S
+            )
+            .err()
+            .map(|e| e.code()),
+            Some("duplicate")
         );
     }
 }
