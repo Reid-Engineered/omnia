@@ -1038,8 +1038,11 @@ impl SheetCanvas {
     // Without an owner there are no tools, and undo/redo act on the canvas's own document.
     // Emits CanvasHistory.
     pub fn set_overlay(&mut self, overlay: Option<Entity<OverlayView>>, cx: &mut Context<Self>);
-    // U5.1: mount the gesture owner as the sheet renderer, sharing its hitbox with navigation (D7).
+    // U5.1: mount the gesture owner for overlay rendering, sharing its hitbox with navigation (D7).
     pub fn mount_overlay(&mut self, cx: &mut Context<Self>);
+    // Static schematic sheet owned by the mounted gesture owner; mount as a sibling `.cached()`
+    // view below `SheetCanvas.cached()` so overlay updates never invalidate it (D7, INV11).
+    pub fn static_sheet_view(&self, cx: &App) -> Option<AnyView>;
     // U5.1: end live pointer input before switching tabs (C4, UINV8).
     pub fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn overlay(&self) -> Option<Entity<OverlayView>>;

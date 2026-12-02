@@ -2846,7 +2846,20 @@ impl Render for Workspace {
                     )
             })
             .when_some(sheet.canvas.clone(), |area, canvas| {
-                area.child(canvas.cached(StyleRefinement::default().size_full()))
+                // Mount the static CachedSheet and the dynamic SheetCanvas/OverlayView as flat
+                // sibling `.cached()` views (never nested), so GPUI's cache-miss `window.refreshing`
+                // on overlay updates never repaints the static schematic sheet (D7, INV11).
+                let static_sheet = canvas.read(cx).static_sheet_view(cx);
+                let fill = StyleRefinement::default()
+                    .absolute()
+                    .top(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .left(px(0.0));
+                area.when_some(static_sheet, |area, sheet_view| {
+                    area.child(sheet_view.cached(fill.clone()))
+                })
+                .child(canvas.cached(fill))
             })
             .child(
                 sheet.instruments.clone().cached(
@@ -6559,6 +6572,91 @@ mod tests {
                 && docked_hdr.origin.y + docked_hdr.size.height
                     <= docked_sheet.origin.y + docked_sheet.size.height + px(0.5),
             "dock-clamped header {docked_hdr:?} must stay inside sheet-area {docked_sheet:?} (UD5)"
+        );
+    }
+
+    #[gpui::test]
+    fn d7_inv11_overlay_hover_selection_and_tool_changes_never_repaint_static_sheet(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc = doc_at(&h, 0, cx);
+        let (overlay, part_pt, empty_a, empty_b, resistor_id) = cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            let change = raw.update(cx, |doc, cx| {
+                let change = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+                change
+            });
+            let overlay = h.canvas.read(cx).overlay().expect("overlay mounted");
+            overlay.update(cx, |o, cx| o.on_doc_change(&change, cx));
+            let cam = h.canvas.read(cx).camera();
+            let g = omnia_doc::GRID_NM;
+            let resistor = SymbolLibrary::builtin()
+                .by_name("Resistor-IEEE-Standard")
+                .expect("builtin resistor");
+            (
+                overlay,
+                cam.world_to_pixels(Pt::ZERO),
+                cam.world_to_pixels(Pt {
+                    x: -6 * g,
+                    y: -6 * g,
+                }),
+                cam.world_to_pixels(Pt { x: 6 * g, y: 6 * g }),
+                resistor,
+            )
+        });
+        cx.run_until_parked();
+
+        // Settle initial pointer-modality frame before counting static sheet paints.
+        cx.simulate_mouse_move(empty_a, None, Modifiers::none());
+        cx.run_until_parked();
+
+        let static_before = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let overlay_before = cx.update(|_, cx| overlay.read(cx).overlay_paint_count());
+        assert!(static_before > 0);
+
+        // 1. Hovering the resistor updates the overlay without repainting the static sheet.
+        cx.simulate_mouse_move(part_pt, None, Modifiers::none());
+        cx.run_until_parked();
+
+        // 2. Clicking to select updates selection without repainting the static sheet.
+        cx.simulate_click(part_pt, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| overlay.read(cx).selection().len()), 1);
+
+        // 3. Rubber-band drag across the sheet repaints only the overlay.
+        cx.simulate_mouse_down(empty_a, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(empty_b, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(empty_b, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        // 4. Arming Wire, Place, and Select tools repaints only the overlay.
+        cx.update(|_, cx| {
+            h.canvas.update(cx, |c, cx| c.set_tool(Tool::Wire, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            h.canvas
+                .update(cx, |c, cx| c.set_tool(Tool::Place(resistor_id), cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            h.canvas.update(cx, |c, cx| c.set_tool(Tool::Select, cx));
+        });
+        cx.run_until_parked();
+
+        let static_after = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let overlay_after = cx.update(|_, cx| overlay.read(cx).overlay_paint_count());
+        assert!(
+            overlay_after > overlay_before,
+            "overlay must paint for hover, selection, rubber band, and tool changes"
+        );
+        assert_eq!(
+            static_after, static_before,
+            "D7/INV11: overlay hover, selection, rubber band, and tool changes must cause 0 static SheetView paints"
         );
     }
 }
