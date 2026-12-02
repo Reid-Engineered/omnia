@@ -1,0 +1,6 @@
+PARTS_BIN=2bb2a53e248c5459a6747fcb89b264dacdaed85d9586dd0ebe5d671496d29d64  /home/marcus/omnia/target/release/deps/parts-6fa9b99fa7e39857
+PARTS_DOC_BIN=f0ac461b9cb370be35c7d2aeee0007bbdff0d2e943757c010faddb4dee54b10f  /home/marcus/omnia/target/release/deps/parts_doc-47e5d998a793b5b0
+AGENT_BIN=1a9f6a6e6f83020f617161a889e049cd23236b010e9e9cb37d06b30e4a5dd421  /home/marcus/omnia/target/release/deps/agent-af8fcdb19d00d66a
+AGENT_MEM_BIN=b00f6b1e437df4bf38ebb9b35c6ca3dbaf7d7f9575d666cc8c4f07a88df36eeb  /home/marcus/omnia/target/release/deps/agent-b39e0fbffecb038c
+BENCH_BIN=8439ccc36b7453b3c803808b8bc8b594ff258dbc9e9d33a538a9fd2aa395c644  /home/marcus/omnia/target/release/omnia-bench
+HEAD=cbc08e0f414449ca07f0e5a0723113c1dc240669

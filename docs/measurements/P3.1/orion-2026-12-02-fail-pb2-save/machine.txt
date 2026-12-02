@@ -1,0 +1,83 @@
+Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           39 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  4
+On-line CPU(s) list:                     0-3
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz
+CPU family:                              6
+Model:                                   142
+Thread(s) per core:                      2
+Core(s) per socket:                      2
+Socket(s):                               1
+Stepping:                                9
+Microcode version:                       0xec
+CPU(s) scaling MHz:                      34%
+CPU max MHz:                             3500.0000
+CPU min MHz:                             400.0000
+BogoMIPS:                                5399.81
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb pti ssbd ibrs ibpb stibp tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust sgx bmi1 avx2 smep bmi2 erms invpcid mpx rdseed adx smap clflushopt intel_pt xsaveopt xsavec xgetbv1 xsaves dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp vnmi md_clear flush_l1d arch_capabilities
+Virtualization:                          VT-x
+L1d cache:                               64 KiB (2 instances)
+L1i cache:                               64 KiB (2 instances)
+L2 cache:                                512 KiB (2 instances)
+L3 cache:                                3 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-3
+Vulnerability Gather data sampling:      Vulnerable: No microcode
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             KVM: Mitigation: Split huge pages
+Vulnerability L1tf:                      Mitigation; PTE Inversion; VMX conditional cache flushes, SMT vulnerable
+Vulnerability Mds:                       Mitigation; Clear CPU buffers; SMT vulnerable
+Vulnerability Meltdown:                  Mitigation; PTI
+Vulnerability Mmio stale data:           Mitigation; Clear CPU buffers; SMT vulnerable
+Vulnerability Old microcode:             Vulnerable
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Mitigation; IBRS
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP conditional; RSB filling; PBRSB-eIBRS Not affected; BHI Not affected
+Vulnerability Srbds:                     Mitigation; Microcode
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Mitigation; TSX disabled
+Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspace
+               total        used        free      shared  buff/cache   available
+Mem:           7.5Gi       1.7Gi       1.1Gi       151Mi       5.3Gi       5.8Gi
+Swap:          4.0Gi       989Mi       3.0Gi
+20HES0Y906
+NAME="Arch Linux"
+PRETTY_NAME="Arch Linux"
+ID=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://archlinux.org/"
+DOCUMENTATION_URL="https://wiki.archlinux.org/"
+SUPPORT_URL="https://bbs.archlinux.org/"
+BUG_REPORT_URL="https://gitlab.archlinux.org/groups/archlinux/-/issues"
+PRIVACY_POLICY_URL="https://terms.archlinux.org/docs/privacy-policy/"
+LOGO=archlinux-logo
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+HEAD=c2e1ce4ebd8d4ff8fab5bdf817593e0e35c95be3
+PARTS_BIN=16d8a96bdabee2743426fc1f34b3283c2b2e15aca8dfc06f536abba98669bc21  /home/marcus/omnia/target/release/deps/parts-6fa9b99fa7e39857
+PARTS_DOC_BIN=100916a81ae4711e307f87831f285695e9d95f2251ccc7a6b34d635dc103bb63  /home/marcus/omnia/target/release/deps/parts_doc-47e5d998a793b5b0
+AGENT_BIN=c80b3ebaf6c218b1126bb09ddadf57c89496cacec990c6d3eefd1b42c1cd0c46  /home/marcus/omnia/target/release/deps/agent-af8fcdb19d00d66a
+AGENT_MEM_BIN=fa7157682e995a1ce33a3d18928db7cee1fd3b04312bcba14835b676413da867  /home/marcus/omnia/target/release/deps/agent-b39e0fbffecb038c
+BENCH_BIN=68931c47d2e9c42e56b322fb36780faf86756b658ce4c9faea6efdb439892428  /home/marcus/omnia/target/release/omnia-bench
+afafc2f5f365e8d1319c8ee6aa80455f66d107de6d21ee49f2b1a3b0b471dc58  crates/omnia-bench/benches/parts.rs
+31a273130ef6b899fddfb0651fa62340772488d90d777bb351b4a0c95a0b3720  crates/omnia-bench/benches/parts_doc.rs
+15ff0ab00654a012208dee6f17f71e924b6e15f54fc17dac90d137a2ca989466  crates/omnia-bench/benches/agent.rs
+e27a2a87fc54003b90fc55ddfaeb445b03d6f70f304f0f9bf109c65086a564f0  crates/omnia-bench/src/generate.rs
+b877bfd6c479280a6065c13dded9bd8de1a638f1a96e53d1d015b3485f59d3fb  crates/omnia-bench/src/ui.rs
+ca1e1a0fbc842e040621d19f09921066e5adfb727a197260cc2ba2cb2af07f1e  docs/measurements/P3.1/run.sh
+ba558d937a937d133c6bc63531a1c78cde003e0091d0ea735e51e5380cd4160f  docs/measurements/P3.1/summarize.py
