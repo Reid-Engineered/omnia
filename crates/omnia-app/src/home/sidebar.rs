@@ -353,15 +353,17 @@ fn nav_row(
     cx: &mut App,
     on_activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    // UQ1/UD20: disabled rows on `bg/panel` use `text/secondary` (>= 4.5:1) rather than
+    // `text/muted` (2.32-3.88:1).
     let icon_color = if spec.disabled {
-        active.text_muted
+        active.text_secondary
     } else if spec.selected {
         active.text_primary
     } else {
         active.text_secondary
     };
     let text_color = if spec.disabled {
-        active.text_muted
+        active.text_secondary
     } else {
         active.text_primary
     };

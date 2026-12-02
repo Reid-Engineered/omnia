@@ -122,7 +122,11 @@ fn open_shell_window(
     let bounds = chrome::title_bar::default_window_bounds(cx);
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
         let workspace = if start_on_home {
-            cx.new(|cx| Workspace::new(None).with_empty_sheet(cx))
+            if paths.is_empty() {
+                cx.new(|cx| Workspace::new(None).with_empty_sheet(cx))
+            } else {
+                cx.new(|cx| Workspace::new(None).with_paths(paths, cx))
+            }
         } else if paths.is_empty() {
             cx.new(|cx| Workspace::new(frames).with_sheet(cx))
         } else {

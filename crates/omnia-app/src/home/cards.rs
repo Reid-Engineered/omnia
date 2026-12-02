@@ -41,7 +41,7 @@ pub fn grid_columns(panel_width: f32) -> usize {
 }
 
 /// Responsive template tile column count (`UK8`: 6 per row at full width, wrapping cleanly).
-pub fn template_columns(panel_width: f32) -> usize {
+pub(crate) fn template_columns(panel_width: f32) -> usize {
     if panel_width >= 960.0 {
         6
     } else if panel_width >= 680.0 {
@@ -217,11 +217,10 @@ fn view_switch(
                    target: HomeViewMode,
                    cx: &mut Context<HomeScreen>,
                    window: &mut Window| {
-        let fg = if selected {
-            active.text_primary
-        } else {
-            active.text_secondary
-        };
+        // UQ1/UD20: Gray `text/secondary` on `bg/inset` is 4.43:1 (< 4.5:1), so use
+        // `text/primary` for both segments and distinguish the active segment with
+        // `bg/raised` and Semibold weight.
+        let fg = active.text_primary;
         let border = if selected {
             active.bg_raised
         } else {
@@ -383,8 +382,9 @@ fn recovery_grid_card(
     );
 
     let home_entity = cx.entity();
+    let card_id: SharedString = format!("home-recovery-card-id:{}", card.entry.id).into();
     interactive_surface(
-        ("home-recovery-card", idx),
+        card_id,
         selector,
         move |_, cx| {
             let entry = entry_card.clone();
@@ -574,8 +574,10 @@ fn recent_grid_card(
     };
 
     let home_entity = cx.entity();
+    let card_id: SharedString =
+        format!("home-recent-card-id:{}", card.path.to_string_lossy()).into();
     interactive_surface(
-        ("home-recent-card", idx),
+        card_id,
         selector,
         move |_, cx| {
             let path = open_path.clone();
@@ -663,8 +665,9 @@ fn recovery_list_row(
     );
 
     let home_entity = cx.entity();
+    let row_id: SharedString = format!("home-recovery-row-id:{}", card.entry.id).into();
     interactive_surface(
-        ("home-recovery-row", idx),
+        row_id,
         selector,
         move |_, cx| {
             let entry = entry_row.clone();
@@ -808,8 +811,9 @@ fn recent_list_row(
     };
 
     let home_entity = cx.entity();
+    let row_id: SharedString = format!("home-recent-row-id:{}", card.path.to_string_lossy()).into();
     interactive_surface(
-        ("home-recent-row", idx),
+        row_id,
         selector,
         move |_, cx| {
             let path = open_path.clone();
@@ -945,7 +949,8 @@ fn render_templates_section(
                         div()
                             .font_family("Source Code Pro")
                             .text_size(px(10.5))
-                            .text_color(theme::color(active.text_secondary))
+                            // UQ1/UD20: `text/primary` on `bg/inset` clears >= 4.5:1 in all themes.
+                            .text_color(theme::color(active.text_primary))
                             .child(tpl.subtitle.clone()),
                     ),
             )
@@ -1010,7 +1015,8 @@ fn empty_state(filtered: bool, active: &Theme) -> impl IntoElement {
             div()
                 .font_family("Inter")
                 .text_size(px(13.0))
-                .text_color(theme::color(active.text_secondary))
+                // UQ1/UD20: `text/primary` on `bg/inset` clears >= 4.5:1 in all themes.
+                .text_color(theme::color(active.text_primary))
                 .child(body),
         )
 }

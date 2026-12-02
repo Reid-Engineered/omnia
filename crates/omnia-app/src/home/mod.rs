@@ -45,8 +45,8 @@ pub const HOME_EDGE_INSET: f32 = 12.0;
 pub const HOME_TOP_GAP: f32 = 8.0;
 /// Gap between the sidebar and main panel (`UK8`: `12 + 288 + 12 = 312`).
 pub const HOME_PANEL_GAP: f32 = 12.0;
-/// Maximum number of recent cards shown on the unfiltered Home grid (`UK13`).
-pub const MAX_HOME_GRID_RECENT: usize = 6;
+/// Maximum number of cards shown on the unfiltered Home grid (`UK13`, `UD15`: recovery first).
+pub(crate) const MAX_HOME_GRID_RECENT: usize = 6;
 
 /// Active navigation section in the Home sidebar (`UD15`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,8 +141,21 @@ pub struct HomeScreen {
 }
 
 impl HomeScreen {
-    /// Creates a new Home screen sharing the window's `command_state` and optional `toast_layer`.
+    /// Creates a new Home screen sharing the window's `command_state` and optional `toast_layer`,
+    /// immediately populating entries from globals and the recovery directory.
     pub fn new(
+        command_state: Entity<CommandState>,
+        toast_layer: Option<Entity<ToastLayer>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut home = Self::new_deferred(command_state, toast_layer, cx);
+        home.refresh_from_globals(cx);
+        home
+    }
+
+    /// Creates a Home screen without performing startup disk I/O (`UB1`); callers must call
+    /// [`Self::refresh`] before presenting it (as `Shell::apply_home_state` does).
+    pub(crate) fn new_deferred(
         command_state: Entity<CommandState>,
         toast_layer: Option<Entity<ToastLayer>>,
         cx: &mut Context<Self>,
@@ -175,7 +188,7 @@ impl HomeScreen {
             cx.notify();
         });
 
-        let mut home = Self {
+        Self {
             title_bar,
             menu_bar,
             search_field,
@@ -192,9 +205,7 @@ impl HomeScreen {
             renders: 0,
             _search_subscription: search_subscription,
             _theme_subscription: theme_subscription,
-        };
-        home.refresh_from_globals(cx);
-        home
+        }
     }
 
     pub fn title_bar(&self) -> &Entity<TitleBar> {
@@ -248,7 +259,7 @@ impl HomeScreen {
     }
 
     /// Closes any open menu popover on Home's menu bar (`UD2`).
-    pub fn close_overlays(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.menu_bar.update(cx, |bar, cx| bar.close(cx));
     }
 
@@ -259,7 +270,7 @@ impl HomeScreen {
     }
 
     /// Removes a discarded recovery entry immediately while background deletion finishes.
-    pub fn remove_recovery_entry(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn remove_recovery_entry(&mut self, id: &str, cx: &mut Context<Self>) {
         let before = self.recovery_entries.len();
         self.recovery_entries.retain(|card| card.entry.id != id);
         if self.recovery_entries.len() != before {
@@ -295,7 +306,7 @@ impl HomeScreen {
     }
 
     /// Clears active search query and project folder filter.
-    pub fn clear_filters(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn clear_filters(&mut self, window: &Window, cx: &mut Context<Self>) {
         let mut changed = false;
         if self.selected_project.take().is_some() {
             changed = true;
@@ -341,11 +352,11 @@ impl HomeScreen {
 
     /// Returns filtered `(recovery_cards, recent_cards)` according to section, view mode, search
     /// query, and project folder filter.
-    pub fn filtered_cards(&self) -> (Vec<&RecoveryCardData>, Vec<&RecentCardData>) {
+    pub(crate) fn filtered_cards(&self) -> (Vec<&RecoveryCardData>, Vec<&RecentCardData>) {
         let query = self.search_query.trim().to_ascii_lowercase();
         let selected_project = self.selected_project.as_deref();
 
-        let recovery: Vec<&RecoveryCardData> = self
+        let mut recovery: Vec<&RecoveryCardData> = self
             .recovery_entries
             .iter()
             .filter(|card| {
@@ -355,9 +366,7 @@ impl HomeScreen {
                     return false;
                 }
                 if !query.is_empty() {
-                    let matches_name = card.name.to_ascii_lowercase().contains(&query);
-                    let matches_sub = card.subtitle.to_ascii_lowercase().contains(&query);
-                    return matches_name || matches_sub;
+                    return card.name.to_ascii_lowercase().contains(&query);
                 }
                 true
             })
@@ -373,9 +382,7 @@ impl HomeScreen {
                     return false;
                 }
                 if !query.is_empty() {
-                    let matches_name = card.name.to_ascii_lowercase().contains(&query);
-                    let matches_folder = card.folder_name.to_ascii_lowercase().contains(&query);
-                    return matches_name || matches_folder;
+                    return card.name.to_ascii_lowercase().contains(&query);
                 }
                 true
             })
@@ -386,7 +393,9 @@ impl HomeScreen {
             && query.is_empty()
             && selected_project.is_none();
         if cap_for_home_grid {
-            recent.truncate(MAX_HOME_GRID_RECENT);
+            // UK13 / UD15: Home shows 6 cards total, recovery cards first.
+            recovery.truncate(MAX_HOME_GRID_RECENT);
+            recent.truncate(MAX_HOME_GRID_RECENT.saturating_sub(recovery.len()));
         }
 
         (recovery, recent)
@@ -1301,7 +1310,20 @@ mod tests {
         assert!(vcx_flag.debug_bounds("home-screen").is_some());
         drop(vcx_flag);
         cx.update(|cx| {
-            assert!(h_flag.read(cx).unwrap().workspace().is_none());
+            let shell = h_flag.read(cx).unwrap();
+            assert!(shell.workspace().is_none());
+            // `--home` with paths opens the files in the background workspace rather than dropping them.
+            assert_eq!(shell.workspace_entity().read(cx).documents().len(), 1);
+            assert_eq!(
+                shell
+                    .workspace_entity()
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .part_count(cx),
+                2
+            );
         });
 
         let h_paths = cx
@@ -1320,6 +1342,155 @@ mod tests {
                 .read(cx);
             assert_eq!(ws.documents().len(), 1);
             assert_eq!(ws.active_document().unwrap().read(cx).part_count(cx), 2);
+        });
+    }
+
+    #[gpui::test]
+    fn u3_4_missing_card_with_open_tab_and_failed_recovery_stay_on_home(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("stay_on_home");
+        let existing = dir.path.join("existing.omnia");
+        let missing = dir.path.join("missing.omnia");
+        write_sample_omnia(&existing, 1);
+
+        let rec_dir = dir.path.join("recovery");
+        fs::create_dir_all(&rec_dir).unwrap();
+        let cancel = AtomicBool::new(false);
+        write_recovery_copy(
+            &rec_dir,
+            "rec-corrupt",
+            b"not a valid omnia file",
+            &RecoveryMeta {
+                origin: RecoveryOrigin::Untitled,
+                display_name: "Broken 1".to_owned(),
+                saved_at: UNIX_EPOCH + Duration::from_secs(1_000),
+            },
+            &cancel,
+        )
+        .unwrap();
+
+        let mut recent = RecentFiles::new();
+        recent.record(RecentEntry {
+            path: missing.clone(),
+            opened: SystemTime::now(),
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 1,
+        });
+        cx.update(|cx| {
+            cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
+        });
+
+        let (shell, _home, cx) = open_on_home(cx, recent, Some(rec_dir));
+        // Open an existing design, then return to Home so another tab is open in the background.
+        cx.update(|window, cx| {
+            let ws = shell.read(cx).workspace_entity().clone();
+            ws.update(cx, |ws, cx| {
+                ws.open_paths(vec![existing], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-shift-h");
+        assert!(cx.debug_bounds("home-screen").is_some());
+
+        // Clicking the missing recent card keeps Home visible with ErrorDialog (no switch to Workspace).
+        let missing_idx = cx.update(|_, cx| {
+            shell
+                .read(cx)
+                .home()
+                .read(cx)
+                .recent_entries()
+                .iter()
+                .position(|entry| entry.missing)
+                .expect("missing card present on Home")
+        });
+        let missing_selector = format!("home-recent-card-{missing_idx}");
+        click_on(cx, &missing_selector);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        assert!(cx.debug_bounds("home-screen").is_some());
+        cx.update(|_, cx| assert!(shell.read(cx).workspace().is_none()));
+        keys(cx, "escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        assert!(cx.debug_bounds("home-screen").is_some());
+
+        // Restoring a corrupt recovery card keeps Home visible, shows ErrorDialog, and never opens
+        // the workspace-only modal RecoveryDialog on Home (`UD9`).
+        click_on(cx, "home-recovery-restore-0");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_some());
+        assert!(cx.debug_bounds("home-screen").is_some());
+        keys(cx, "escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-error").is_none());
+        assert!(cx.debug_bounds("dialog-recovery").is_none());
+        assert!(cx.debug_bounds("home-screen").is_some());
+        cx.update(|_, cx| assert!(shell.read(cx).workspace().is_none()));
+    }
+
+    #[gpui::test]
+    fn u3_4_home_grid_caps_combined_cards_at_six_and_workspace_defers_home_io(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = HomeTempDir::new("cap_and_defer");
+        let rec_dir = dir.path.join("recovery");
+        fs::create_dir_all(&rec_dir).unwrap();
+        let mut doc = Doc::new();
+        doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+        let (bytes, _) = files::serialize_doc(&doc).unwrap();
+        let cancel = AtomicBool::new(false);
+        for i in 0..2 {
+            write_recovery_copy(
+                &rec_dir,
+                &format!("rec-{i}"),
+                &bytes,
+                &RecoveryMeta {
+                    origin: RecoveryOrigin::Untitled,
+                    display_name: format!("Recovered {i}"),
+                    saved_at: UNIX_EPOCH + Duration::from_secs(1_000 + i),
+                },
+                &cancel,
+            )
+            .unwrap();
+        }
+        let mut recent = RecentFiles::new();
+        for i in 0..6 {
+            let path = dir.path.join(format!("design-{i}.omnia"));
+            write_sample_omnia(&path, 1);
+            recent.record(RecentEntry {
+                path,
+                opened: SystemTime::now(),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 1,
+            });
+        }
+        cx.update(|cx| {
+            cx.set_global(recent.clone());
+            cx.set_global(RecoveryDir(rec_dir.clone()));
+        });
+
+        // Workspace launch defers Home disk scans (`UB1`): Home stays empty until entered.
+        let (h, vcx) = open(cx);
+        vcx.update(|_, cx| {
+            let home = h.shell.read(cx).home().read(cx);
+            assert!(home.recent_entries().is_empty());
+            assert!(home.recovery_entries().is_empty());
+        });
+
+        // Dismiss the workspace launch RecoveryDialog ("Later") before switching to Home.
+        if vcx.debug_bounds("modal-scrim").is_some() {
+            keys(vcx, "escape");
+        }
+
+        // Entering Home populates entries and caps Home Grid at 6 total cards (2 recovery + 4 recent).
+        keys(vcx, "ctrl-shift-h");
+        vcx.update(|_, cx| {
+            let home = h.shell.read(cx).home().read(cx);
+            let (vis_rec, vis_recent) = home.filtered_cards();
+            assert_eq!(vis_rec.len(), 2);
+            assert_eq!(vis_recent.len(), 4);
+            assert_eq!(vis_rec.len() + vis_recent.len(), MAX_HOME_GRID_RECENT);
         });
     }
 }

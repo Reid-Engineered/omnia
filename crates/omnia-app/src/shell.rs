@@ -81,7 +81,9 @@ impl Shell {
             (ws.command_state().cloned(), ws.toast_layer().cloned())
         };
         let command_state = command_state.unwrap_or_else(|| cx.new(|_| CommandState::default()));
-        let home = cx.new(|cx| HomeScreen::new(command_state, toast_layer, cx));
+        // Defer Home's disk scans until Home is actually entered (`UB1`: workspace launch pays no
+        // Home startup I/O; `apply_home_state` immediately refreshes when `start_on_home` is true).
+        let home = cx.new(|cx| HomeScreen::new_deferred(command_state, toast_layer, cx));
 
         let shell_weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -126,6 +128,9 @@ impl Shell {
 
         if start_on_home {
             shell.apply_home_state(window, cx);
+            workspace.update(cx, |ws, cx| {
+                ws.open_pending_paths_in_background(window, cx);
+            });
         } else {
             shell.apply_workspace_focus(&workspace, window, cx);
             workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
@@ -206,6 +211,11 @@ impl Shell {
             Screen::Workspace(workspace) => Some(workspace),
             Screen::Home(_) => None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn workspace_entity(&self) -> &Entity<Workspace> {
+        &self.workspace
     }
 
     pub fn modal_layer(&self) -> &Entity<ModalLayer> {
@@ -377,6 +387,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.modal.read(cx).is_open() {
+            return;
+        }
+        // UD9: Home already renders recovery cards inline; never open the workspace-only modal
+        // RecoveryDialog on Home.
+        if matches!(self.screen, Screen::Home(_)) {
+            self.home.update(cx, |home, cx| home.refresh(cx));
             return;
         }
         let entries = ws.read(cx).pending_recovery().to_vec();
@@ -613,7 +629,13 @@ impl Shell {
                 self.open_unsaved_dialog(ws, ModalKind::QuitDirty, dialog, window, cx);
             }
             WorkspaceEvent::RecoveryOffer(entries) => {
-                self.open_recovery_dialog(ws, entries.clone(), window, cx);
+                // UD9: Home displays recovery cards directly; only open the modal RecoveryDialog
+                // when on the Workspace screen.
+                if matches!(self.screen, Screen::Home(_)) {
+                    self.home.update(cx, |home, cx| home.refresh(cx));
+                } else {
+                    self.open_recovery_dialog(ws, entries.clone(), window, cx);
+                }
             }
             WorkspaceEvent::RecoveryOfferCleared => {
                 if let Some(ModalKind::RecoveryOffer { restored }) = self.modal_kind {
