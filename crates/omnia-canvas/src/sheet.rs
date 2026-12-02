@@ -23,7 +23,9 @@ pub(crate) mod symbols;
 pub(crate) mod text;
 pub(crate) mod wires;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+pub use text::PreparedTextCache;
 
 use crate::camera::Camera;
 use crate::snap_px::{centered_square, stroke_device_px};
@@ -123,6 +125,16 @@ impl SheetDocument {
         }
     }
 
+    /// Creates a [`SheetDocument`] seeded with a background-prepared [`PreparedTextCache`]
+    /// so the first paint of a freshly loaded sheet does not recompute label placements on the
+    /// UI thread (`UB10`, `B5`, `D8`).
+    pub fn with_prepared_text(doc: Entity<Doc>, prepared: PreparedTextCache) -> Self {
+        Self {
+            doc,
+            cache: Rc::new(DocumentCache::with_text_cache(prepared.0)),
+        }
+    }
+
     /// Shared symbol sprite masks for overlay ghosts (T5.3, zero duplicate atlas buffers).
     pub(crate) fn masks(&self) -> &symbols::Masks {
         &self.cache.masks
@@ -217,20 +229,26 @@ fn visible_junction(doc: &Doc, visible_parts: &[ItemId], visible_wires: &[ItemId
 
 #[derive(Debug)]
 struct DocumentCache {
-    masks: symbols::Masks,
+    masks: Arc<symbols::Masks>,
     text: RefCell<text::TextCache>,
     scratch: RefCell<Scratch>,
     probe_query: RefCell<Vec<ItemId>>,
 }
 
-impl Default for DocumentCache {
-    fn default() -> Self {
+impl DocumentCache {
+    fn with_text_cache(text: text::TextCache) -> Self {
         Self {
-            masks: symbols::Masks::new(),
-            text: RefCell::new(text::TextCache::new()),
+            masks: symbols::Masks::shared(),
+            text: RefCell::new(text),
             scratch: RefCell::default(),
             probe_query: RefCell::default(),
         }
+    }
+}
+
+impl Default for DocumentCache {
+    fn default() -> Self {
+        Self::with_text_cache(text::TextCache::new())
     }
 }
 

@@ -30,7 +30,7 @@ use crate::{
     },
     input::wheel_factor,
     selection::{RubberBand, SelectionState, SelectionUpdate, hit_tolerance_nm, item_exists},
-    sheet::{SheetDocument, SheetView, wires},
+    sheet::{PreparedTextCache, SheetDocument, SheetView, wires},
     snap_px::{
         centered_square, device_rect, match_parity, round_device, stroke_device_px, to_device,
     },
@@ -369,7 +369,26 @@ impl OverlayView {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_prefs(doc, camera, theme, &WiringPrefs::default(), cx)
+        Self::with_prefs_and_prepared_text(doc, camera, theme, &WiringPrefs::default(), None, cx)
+    }
+
+    /// Creates an [`OverlayView`] seeded with a background-prepared [`PreparedTextCache`]
+    /// (`UB10`, `B5`, `D8`).
+    pub fn with_prepared_text(
+        doc: Entity<Doc>,
+        camera: Camera,
+        theme: &'static Theme,
+        prepared: PreparedTextCache,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_prefs_and_prepared_text(
+            doc,
+            camera,
+            theme,
+            &WiringPrefs::default(),
+            Some(prepared),
+            cx,
+        )
     }
 
     /// Creates an [`OverlayView`] whose initial rubber-band mode comes from `prefs` (WD8, WD12).
@@ -380,7 +399,23 @@ impl OverlayView {
         prefs: &WiringPrefs,
         cx: &mut Context<Self>,
     ) -> Self {
-        let document = SheetDocument::new(doc.clone());
+        Self::with_prefs_and_prepared_text(doc, camera, theme, prefs, None, cx)
+    }
+
+    /// Creates an [`OverlayView`] with explicit wiring preferences and optional background-prepared
+    /// text cache (`WD8`, `WD12`, `UB10`).
+    pub fn with_prefs_and_prepared_text(
+        doc: Entity<Doc>,
+        camera: Camera,
+        theme: &'static Theme,
+        prefs: &WiringPrefs,
+        prepared: Option<PreparedTextCache>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let document = match prepared {
+            Some(prepared) => SheetDocument::with_prepared_text(doc.clone(), prepared),
+            None => SheetDocument::new(doc.clone()),
+        };
         let sheet = cx.new(|_| CachedSheet::new(camera.clone(), theme, Some(document)));
         Self {
             doc,

@@ -1,5 +1,7 @@
 //! D4/G4/K11: one alpha-mask sprite per symbol, with placement in a device-space matrix.
 
+use std::sync::{Arc, OnceLock};
+
 use crate::{camera::Camera, snap_px::device_rect};
 use gpui::{Bounds, Pixels, SharedString, TransformationMatrix};
 use omnia_doc::{Orient, Part, Pt, SymbolId};
@@ -25,6 +27,15 @@ pub(crate) struct Masks {
 }
 
 impl Masks {
+    /// Returns the process-wide immutable symbol mask table (`UB10`, `B10`).
+    ///
+    /// Mask SVGs depend only on the static [`SymbolLibrary::builtin`] definitions, so sharing one
+    /// instance avoids regenerating every symbol bucket on each document open.
+    pub(crate) fn shared() -> Arc<Self> {
+        static SHARED: OnceLock<Arc<Masks>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+    }
+
     pub(crate) fn new() -> Self {
         let library = SymbolLibrary::builtin();
         let symbols = library

@@ -9,7 +9,7 @@ use crate::{chrome::tab_strip::TabInfo, files::FileError};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, SharedString, Subscription,
 };
-use omnia_canvas::{Camera, OverlayEvent, OverlayView, SheetCanvas};
+use omnia_canvas::{Camera, OverlayEvent, OverlayView, PreparedTextCache, SheetCanvas};
 use omnia_doc::{Doc, Pt};
 use omnia_theme::Theme;
 use std::{
@@ -77,6 +77,16 @@ struct MountedCanvas {
     subscriptions: Vec<Subscription>,
 }
 
+/// Inputs for completing a background recovery load (`UD9`, `UB10`, `D8`).
+pub struct RecoveredDoc {
+    pub doc: Entity<Doc>,
+    pub path: Option<PathBuf>,
+    pub name: SharedString,
+    pub camera: Camera,
+    pub theme: &'static Theme,
+    pub prepared_text: Option<PreparedTextCache>,
+}
+
 struct MountedDoc {
     doc: Entity<Doc>,
     path: Option<PathBuf>,
@@ -84,6 +94,7 @@ struct MountedDoc {
     camera: Camera,
     recovered: bool,
     theme: &'static Theme,
+    prepared_text: Option<PreparedTextCache>,
 }
 
 impl Document {
@@ -161,7 +172,13 @@ impl Document {
     }
 
     fn from_mounted(spec: MountedDoc, cx: &mut Context<Self>) -> Self {
-        let mounted = Self::build_canvas_and_subscriptions(&spec.doc, spec.camera, spec.theme, cx);
+        let mounted = Self::build_canvas_and_subscriptions(
+            &spec.doc,
+            spec.camera,
+            spec.theme,
+            spec.prepared_text,
+            cx,
+        );
         let saved = if spec.recovered {
             HistoryMark::Unsaved
         } else {
@@ -201,6 +218,7 @@ impl Document {
                 camera,
                 recovered: false,
                 theme,
+                prepared_text: None,
             },
             cx,
         )
@@ -224,6 +242,7 @@ impl Document {
                 camera,
                 recovered: true,
                 theme,
+                prepared_text: None,
             },
             cx,
         )
@@ -233,9 +252,15 @@ impl Document {
         doc: &Entity<Doc>,
         camera: Camera,
         theme: &'static Theme,
+        prepared_text: Option<PreparedTextCache>,
         cx: &mut Context<Self>,
     ) -> MountedCanvas {
-        let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
+        let overlay = cx.new(|cx| match prepared_text {
+            Some(prepared) => {
+                OverlayView::with_prepared_text(doc.clone(), camera.clone(), theme, prepared, cx)
+            }
+            None => OverlayView::new(doc.clone(), camera.clone(), theme, cx),
+        });
         let canvas = cx.new(|cx| {
             let mut canvas = SheetCanvas::new(camera, theme, cx);
             canvas.set_doc(Some(doc.clone()), cx);
@@ -386,6 +411,32 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) {
+        self.finish_loading_with_prepared_text(doc, path, camera, theme, None, cx);
+    }
+
+    /// Completes a background load using a [`PreparedTextCache`] built on the background executor
+    /// so the first paint avoids re-running part-label placement on the UI thread (`UB10`, `B5`, `D8`).
+    pub fn finish_loading_prepared(
+        &mut self,
+        doc: Entity<Doc>,
+        path: PathBuf,
+        camera: Camera,
+        theme: &'static Theme,
+        prepared_text: PreparedTextCache,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_loading_with_prepared_text(doc, path, camera, theme, Some(prepared_text), cx);
+    }
+
+    fn finish_loading_with_prepared_text(
+        &mut self,
+        doc: Entity<Doc>,
+        path: PathBuf,
+        camera: Camera,
+        theme: &'static Theme,
+        prepared_text: Option<PreparedTextCache>,
+        cx: &mut Context<Self>,
+    ) {
         let name = Self::name_for_path(&path);
         self.apply_loaded(
             MountedDoc {
@@ -395,6 +446,7 @@ impl Document {
                 camera,
                 recovered: false,
                 theme,
+                prepared_text,
             },
             cx,
         );
@@ -410,14 +462,31 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) {
-        self.apply_loaded(
-            MountedDoc {
+        self.finish_recovering_prepared(
+            RecoveredDoc {
                 doc,
                 path,
                 name,
                 camera,
-                recovered: true,
                 theme,
+                prepared_text: None,
+            },
+            cx,
+        );
+    }
+
+    /// Completes a background recovery load using an optional background-prepared
+    /// [`PreparedTextCache`] (`UD9`, `UB10`, `D8`).
+    pub fn finish_recovering_prepared(&mut self, recovered: RecoveredDoc, cx: &mut Context<Self>) {
+        self.apply_loaded(
+            MountedDoc {
+                doc: recovered.doc,
+                path: recovered.path,
+                name: recovered.name,
+                camera: recovered.camera,
+                recovered: true,
+                theme: recovered.theme,
+                prepared_text: recovered.prepared_text,
             },
             cx,
         );
