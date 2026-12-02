@@ -145,6 +145,11 @@ impl CachedSheet {
     pub fn render_count(&self) -> u64 {
         self.renders
     }
+
+    /// Current camera used by the static sheet renderer.
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
 }
 
 impl Render for CachedSheet {
@@ -359,6 +364,10 @@ pub struct OverlayView {
     /// W2.3: latest refusal notice for the status bar (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
     navigation: Option<WeakEntity<SheetCanvas>>,
+    /// When `true`, the caller mounts [`Self::sheet_entity`] as a sibling `.cached()` view
+    /// below [`SheetCanvas`] so GPUI's cache-miss `window.refreshing` never repaints the
+    /// static sheet on overlay updates (D7, INV11).
+    external_sheet: bool,
 }
 
 impl EventEmitter<OverlayEvent> for OverlayView {}
@@ -406,6 +415,7 @@ impl OverlayView {
             label_editor: None,
             last_notice: None,
             navigation: None,
+            external_sheet: false,
         }
     }
 
@@ -416,6 +426,13 @@ impl OverlayView {
     ) {
         if self.navigation != navigation {
             self.navigation = navigation;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_external_sheet(&mut self, external: bool, cx: &mut Context<Self>) {
+        if self.external_sheet != external {
+            self.external_sheet = external;
             cx.notify();
         }
     }
@@ -1926,11 +1943,13 @@ impl Render for OverlayView {
                     this.on_modifiers_changed(event, window, cx);
                 }),
             )
-            .child(
-                self.sheet
-                    .clone()
-                    .cached(StyleRefinement::default().size_full()),
-            )
+            .when(!self.external_sheet, |root| {
+                root.child(
+                    self.sheet
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                )
+            })
             .child(OverlayLayer {
                 overlay: cx.entity().downgrade(),
                 doc: self.doc.clone(),
