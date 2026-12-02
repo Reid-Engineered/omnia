@@ -1103,15 +1103,19 @@ pub struct RecoveryDialog { /* single/multi launch recovery offer; Restore/Resto
 impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
 
 // ---- instruments/layer.rs ----
-pub enum InstrumentKind { Multimeter, FunctionGenerator, Wattmeter, Oscilloscope, FourChannelScope,
-    BodePlotter, FrequencyCounter, WordGenerator, LogicAnalyzer, LogicConverter, IvAnalyzer,
-    DistortionAnalyzer, SpectrumAnalyzer, NetworkAnalyzer, Probe }
-pub struct InstrumentLayer { /* frames: Vec<Frame> in z-order */ }
-pub struct Frame { pub kind: InstrumentKind, pub rect: Bounds<Pixels>, pub content: AnyView }
+pub struct InstrumentLayer { /* cached frames in z-order; positions relative to sheet */ }
 impl InstrumentLayer {
-    pub fn open(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
-    pub fn raise(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
+    pub fn new(strip: &Entity<InstrumentStrip>) -> Self;
+    pub fn open(&mut self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>);
+    pub fn close(&mut self, kind: InstrumentKind, window: &Window, cx: &mut Context<Self>);
+    pub fn set_content(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
     pub fn clamp_to(&mut self, area: Bounds<Pixels>, cx: &mut Context<Self>);
+    pub fn cancel_drag(&mut self);
+    pub fn is_open(&self, kind: InstrumentKind) -> bool;
+    pub fn top_kind(&self) -> Option<InstrumentKind>;
+    pub fn frame_origin(&self, kind: InstrumentKind) -> Option<Point<Pixels>>;
+    pub fn open_count(&self) -> usize;
+    pub fn render_count(&self) -> u64;
 }
 
 // ---- readout.rs ----
