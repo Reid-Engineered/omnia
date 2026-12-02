@@ -964,6 +964,7 @@ pub enum WorkspaceEvent {
     CloseDirty(Entity<Document>), CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
     RecoveryOffer(Vec<RecoveryEntry>), RecoveryOfferCleared,
+    ShowHome, ShowWorkspace, RecentFilesChanged,
 }
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
@@ -1017,6 +1018,12 @@ impl Workspace {
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn remove_recent_path(&self, path: &Path, cx: &mut Context<Self>);
+    pub fn set_screen_kind(&mut self, screen: ScreenKind, cx: &mut Context<Self>);
+    pub fn show_home(&mut self, cx: &mut Context<Self>);
+    pub fn restore_entry_from_home(&mut self, entry: RecoveryEntry, window: &mut Window, cx: &mut Context<Self>);
+    pub fn discard_recovery_entry_from_home(&mut self, entry: RecoveryEntry, cx: &mut Context<Self>);
+    pub fn open_template(&mut self, title: SharedString, bytes: &[u8], window: &mut Window, cx: &mut Context<Self>);
     pub fn documents(&self) -> &[Entity<Document>];
     pub fn active_index(&self) -> Option<usize>;
     pub fn active_document(&self) -> Option<&Entity<Document>>;
@@ -1025,6 +1032,16 @@ impl Workspace {
 
 // ---- shell.rs ----
 pub const MODAL_PRIORITY: usize = 100;
+pub enum Screen { Home(Entity<HomeScreen>), Workspace(Entity<Workspace>) }
+impl Shell {
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self;
+    pub fn new_on_home(workspace: Entity<Workspace>, frames_remaining: Option<NonZeroU64>,
+                       window: &mut Window, cx: &mut Context<Self>) -> Self;
+    pub fn home(&self) -> &Entity<HomeScreen>;
+    pub fn screen(&self) -> &Screen;
+    pub fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn show_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
 pub struct ModalLayer { /* dialog, previous_focus */ }
 impl ModalLayer {
     pub fn open(&mut self, dialog: AnyView, cx: &mut Context<Self>);
@@ -1035,6 +1052,29 @@ impl ModalLayer {
     pub fn close_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
     pub fn is_open(&self) -> bool;
 }
+
+// ---- home/mod.rs, home/sidebar.rs, home/cards.rs ----
+pub enum HomeSection { Home, Recent }
+pub enum HomeViewMode { Grid, List }
+pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }
+pub struct TemplateItem { pub id: SharedString, pub title: SharedString, pub subtitle: SharedString,
+                          pub icon: &'static str, pub bytes: &'static [u8] }
+pub enum HomeEvent {
+    NewDesign, OpenPrompt, OpenPaths(Vec<PathBuf>), OpenRecent(PathBuf), OpenRecentIndex(usize),
+    RestoreRecovery(RecoveryEntry), DiscardRecovery(RecoveryEntry), RemoveRecent(PathBuf),
+    OpenTemplate(TemplateItem),
+}
+impl EventEmitter<HomeEvent> for HomeScreen {}
+impl HomeScreen {
+    pub fn new(command_state: Entity<CommandState>, toast_layer: Option<Entity<ToastLayer>>,
+               cx: &mut Context<Self>) -> Self;
+    pub fn refresh(&mut self, cx: &mut Context<Self>);
+    pub fn set_view_mode(&mut self, mode: HomeViewMode, cx: &mut Context<Self>);
+    pub fn set_section(&mut self, section: HomeSection, cx: &mut Context<Self>);
+    pub fn toggle_project_filter(&mut self, path: PathBuf, cx: &mut Context<Self>);
+    pub fn set_templates(&mut self, templates: Vec<TemplateItem>, cx: &mut Context<Self>);
+}
+pub fn grid_columns(panel_width: f32) -> usize;                           // UD12: 3, 2, 1
 
 // ---- dialogs/mod.rs, dialogs/unsaved.rs & dialogs/error.rs ----
 pub const DIALOG_WIDTH: f32 = 440.0;
