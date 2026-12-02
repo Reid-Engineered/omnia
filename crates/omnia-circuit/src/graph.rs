@@ -199,10 +199,38 @@ pub(crate) struct FreeRanges {
 
 impl FreeRanges {
     #[inline]
-    pub(crate) fn push(&mut self, range: CsrRange) {
-        if range.cap > 0 {
-            self.ranges.push(range);
+    pub(crate) fn with_capacity(cap: usize) -> Self {
+        Self {
+            ranges: Vec::with_capacity(cap),
         }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, mut range: CsrRange) {
+        if range.cap == 0 {
+            return;
+        }
+        range.len = 0;
+        // Coalesce contiguous freed spans so repeated incremental moves/wire splits cannot
+        // monotonically fragment the free list across warm update cycles (`CB9`, `CINV6`).
+        let mut idx = 0usize;
+        while idx < self.ranges.len() {
+            let cur = self.ranges[idx];
+            if cur.start + cur.cap == range.start {
+                let merged = self.ranges.swap_remove(idx);
+                range = CsrRange {
+                    start: merged.start,
+                    len: 0,
+                    cap: merged.cap + range.cap,
+                };
+            } else if range.start + range.cap == cur.start {
+                let merged = self.ranges.swap_remove(idx);
+                range.cap += merged.cap;
+            } else {
+                idx += 1;
+            }
+        }
+        self.ranges.push(range);
     }
 
     /// Pops the tightest-fitting free range with `cap >= needed`, splitting any remaining tail
@@ -261,6 +289,28 @@ pub(crate) struct UpdateScratch {
     pub(crate) wires: Vec<WireId>,
     pub(crate) seen_ground_parts: SmallVec<[PartId; 4]>,
     pub(crate) name_buf: String,
+}
+
+impl UpdateScratch {
+    pub(crate) fn pre_sized() -> Self {
+        Self {
+            touched_nets: Vec::with_capacity(32),
+            order_insert: Vec::with_capacity(16),
+            moved_resolved: Vec::with_capacity(32),
+            renumbered_resolved: Vec::with_capacity(16),
+            incoming_pins: Vec::with_capacity(32),
+            incoming_labels: Vec::with_capacity(16),
+            pins: Vec::with_capacity(32),
+            pin_refs: Vec::with_capacity(32),
+            labels: Vec::with_capacity(16),
+            candidates: Vec::with_capacity(8),
+            old_candidates: Vec::with_capacity(8),
+            ground: Vec::with_capacity(8),
+            wires: Vec::with_capacity(16),
+            name_buf: String::with_capacity(64),
+            ..Self::default()
+        }
+    }
 }
 
 impl Clone for UpdateScratch {
@@ -654,7 +704,7 @@ impl Circuit {
             part_pin_ranges,
             part_bodies,
             live_pin_count: total_pins,
-            pin_free: FreeRanges::default(),
+            pin_free: FreeRanges::with_capacity(64),
             pin_part_rows,
             pin_indices,
             pin_numbers,
@@ -676,19 +726,19 @@ impl Circuit {
             net_pin_ranges,
             csr_pin_rows,
             csr_pin_refs,
-            csr_pin_free: FreeRanges::default(),
+            csr_pin_free: FreeRanges::with_capacity(64),
             net_label_ranges,
             csr_labels,
-            csr_label_free: FreeRanges::default(),
+            csr_label_free: FreeRanges::with_capacity(32),
             net_candidate_ranges,
             csr_candidates,
-            csr_candidate_free: FreeRanges::default(),
+            csr_candidate_free: FreeRanges::with_capacity(32),
             net_ground_ranges,
             csr_ground,
-            csr_ground_free: FreeRanges::default(),
+            csr_ground_free: FreeRanges::with_capacity(32),
             key_to_net,
             name_to_nets,
-            scratch: UpdateScratch::default(),
+            scratch: UpdateScratch::pre_sized(),
             tier0: Tier0State {
                 net_ground_name_hint,
                 ..Tier0State::default()

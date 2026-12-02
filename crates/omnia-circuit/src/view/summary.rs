@@ -11,9 +11,10 @@ use super::findings::{FindingItem, FindingTierCounts};
 
 pub(crate) const MAX_SUMMARY_TOP_NETS: usize = 10;
 
-/// Collected summary data for `summary` view (and `since` truncated fallback).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SummaryData {
+/// Collected summary data and reusable scratch buffers for `summary` view (and `since` truncated
+/// fallback) (`CINV6`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SummaryScratch {
     pub parts: usize,
     pub pins: usize,
     pub nets: usize,
@@ -21,6 +22,7 @@ pub(crate) struct SummaryData {
     pub rails: Vec<NetRow>,
     pub top_non_hub_nets: Vec<NetRow>,
     pub finding_counts: FindingTierCounts,
+    non_hubs: Vec<(Reverse<usize>, NetRow)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,10 +52,15 @@ pub enum SummaryRowJson {
     },
 }
 
-pub(crate) fn collect_summary(circuit: &Circuit, findings: &[FindingItem]) -> SummaryData {
+pub(crate) fn collect_summary_into(
+    circuit: &Circuit,
+    findings: &[FindingItem],
+    out: &mut SummaryScratch,
+) {
     let mut hubs = 0usize;
-    let mut rails = Vec::new();
-    let mut non_hubs = Vec::new();
+    out.rails.clear();
+    out.non_hubs.clear();
+    out.top_non_hub_nets.clear();
 
     for net_row in circuit.net_rows() {
         let is_hub = circuit.net_is_hub(net_row);
@@ -62,29 +69,24 @@ pub(crate) fn collect_summary(circuit: &Circuit, findings: &[FindingItem]) -> Su
         }
         let kind = circuit.net_kind(net_row);
         if matches!(kind, NetKind::Power | NetKind::Ground) {
-            rails.push(net_row);
+            out.rails.push(net_row);
         }
         if !is_hub {
-            non_hubs.push((Reverse(circuit.net_pins(net_row).len()), net_row));
+            out.non_hubs
+                .push((Reverse(circuit.net_pins(net_row).len()), net_row));
         }
     }
 
     // `circuit.net_rows()` yields nets in CD18 order; stable-sorting by `Reverse(pin_count)`
     // breaks ties in canonical CD18 order rather than arena slot order (`CINV2`, `CINV3`).
-    non_hubs.sort_by_key(|&(rev_len, _)| rev_len);
-    let top_non_hub_nets: Vec<NetRow> = non_hubs
-        .into_iter()
-        .take(MAX_SUMMARY_TOP_NETS)
-        .map(|(_, row)| row)
-        .collect();
-
-    SummaryData {
-        parts: circuit.part_count(),
-        pins: circuit.pin_count(),
-        nets: circuit.net_count(),
-        hubs,
-        rails,
-        top_non_hub_nets,
-        finding_counts: FindingTierCounts::from_slice(findings),
+    out.non_hubs.sort_by_key(|&(rev_len, _)| rev_len);
+    for &(_, row) in out.non_hubs.iter().take(MAX_SUMMARY_TOP_NETS) {
+        out.top_non_hub_nets.push(row);
     }
+
+    out.parts = circuit.part_count();
+    out.pins = circuit.pin_count();
+    out.nets = circuit.net_count();
+    out.hubs = hubs;
+    out.finding_counts = FindingTierCounts::from_slice(findings);
 }

@@ -13,11 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph::EvidenceTier;
 
-use super::{
-    Entity,
-    cursor::{CursorEntity, CursorPayload, CursorTarget},
-    handle::EntityKinds,
-};
+use super::{Entity, handle::EntityKinds};
 use crate::graph::Circuit;
 
 /// Advisory finding severity (section 9.4, `CD11`).
@@ -133,36 +129,46 @@ impl FindingTierCounts {
     }
 }
 
-/// Filters and sorts `findings` in section 9.1 order (`severity`, `id`, `first handle`).
-///
-/// When `pre_sorted` is `true` (used for the circuit's live `tier0_findings()`), canonical
-/// `CINV2`/`CINV3` order is preserved without re-sorting; external slices (`pre_sorted = false`)
-/// are sorted with circuit/doc canonical entity tie-breakers when handles resolve.
-pub(crate) fn collect_filtered_findings<'a>(
+/// Filters and sorts `findings` indices into `out` in section 9.1 order (`severity`, `id`,
+/// `first handle`) reusing `out` and `handle_buf` (`CINV6`).
+pub(crate) fn collect_filtered_findings_indices_with(
     circuit: &Circuit,
     doc: &Doc,
     symbols: &SymbolLibrary,
-    findings: &'a [FindingItem],
-    pre_sorted: bool,
-    tier: Option<u8>,
-    handle_filter: Option<Entity>,
-) -> Vec<&'a FindingItem> {
-    let target_handle = handle_filter.map(|e| e.typed_handle(circuit));
-    let mut filtered: Vec<&'a FindingItem> = findings
-        .iter()
-        .filter(|f| tier.is_none_or(|t| f.tier == t))
-        .filter(|f| {
-            target_handle
-                .as_ref()
-                .is_none_or(|th| f.handles.iter().any(|h| h == th))
-        })
-        .collect();
+    findings: &[FindingItem],
+    pre_sorted_and_filter: (bool, Option<u8>, Option<Entity>),
+    handle_buf: &mut String,
+    out: &mut Vec<usize>,
+) {
+    let (pre_sorted, tier, handle_filter) = pre_sorted_and_filter;
+    out.clear();
+    let has_filter = if let Some(e) = handle_filter {
+        handle_buf.clear();
+        e.write_typed_handle(circuit, handle_buf);
+        true
+    } else {
+        false
+    };
+    for (idx, f) in findings.iter().enumerate() {
+        if tier.is_some_and(|t| f.tier != t) {
+            continue;
+        }
+        if has_filter && !f.handles.iter().any(|h| h == handle_buf) {
+            continue;
+        }
+        out.push(idx);
+    }
     if !pre_sorted {
-        filtered.sort_unstable_by(|a, b| {
-            crate::findings::cmp_finding_items_with_circuit(circuit, doc, symbols, a, b)
+        out.sort_unstable_by(|&a, &b| {
+            crate::findings::cmp_finding_items_with_circuit(
+                circuit,
+                doc,
+                symbols,
+                &findings[a],
+                &findings[b],
+            )
         });
     }
-    filtered
 }
 
 /// Resolves an optional `findings` handle filter using `EntityKinds::ALL`.
@@ -189,23 +195,4 @@ pub(crate) fn resolve_finding_filter(
             suggestions,
         }),
     }
-}
-
-pub(crate) fn make_findings_cursor(
-    circuit: &Circuit,
-    tier: Option<u8>,
-    handle: Option<Entity>,
-    finding_pos: usize,
-    sub_pos: usize,
-) -> String {
-    CursorPayload::new(
-        circuit,
-        CursorTarget::Findings {
-            tier,
-            handle: handle.map(|e| CursorEntity::from_entity(circuit, e)),
-            finding_pos: u32::try_from(finding_pos).expect("finding pos fits u32"),
-            sub_pos: u32::try_from(sub_pos).expect("finding sub pos fits u32"),
-        },
-    )
-    .encode()
 }
