@@ -49,7 +49,7 @@ pub fn item_selector(kind: InstrumentKind) -> String {
     )
 }
 
-fn spec_for(kind: InstrumentKind) -> &'static ActionSpec {
+pub(crate) fn spec_for(kind: InstrumentKind) -> &'static ActionSpec {
     actions::instrument_actions()
         .into_iter()
         .find(|spec| (spec.build)().partial_eq(&ToggleInstrument { kind }))

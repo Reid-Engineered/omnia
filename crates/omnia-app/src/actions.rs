@@ -1,12 +1,11 @@
 //! Single action registry and per-window command state (UD3, UINV3, UINV5).
 //!
 //! Every user-visible menu item, toolbar button, instrument-strip item, tooltip shortcut,
-//! and key binding is described once in [`ACTIONS`]. Canvas tool actions (`Rotate`,
-//! `MirrorHorizontal`, `MirrorVertical`, `PlaceWire`, `PlaceNetLabel`) are listed here as
-//! disabled placeholders until T5.2/U5.1 land; all [`CanvasEdits`] flags stay off until
-//! their owning integration tasks.
+//! and key binding is described once in [`ACTIONS`], including the canvas tool actions
+//! shared with the standalone sheet (T5.2, U5.1).
 
 use crate::theme::ThemeChoice;
+pub use omnia_canvas::keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate};
 use omnia_doc::SymbolId;
 
 gpui::actions!(
@@ -28,9 +27,6 @@ gpui::actions!(
         Paste,
         Delete,
         SelectAll,
-        Rotate,
-        MirrorHorizontal,
-        MirrorVertical,
         ZoomIn,
         ZoomOut,
         ZoomArea,
@@ -39,7 +35,6 @@ gpui::actions!(
         ToggleToolbox,
         ToggleSpreadsheet,
         ToggleResults,
-        PlaceWire,
         PlaceNetLabel,
         TransientAnalysis,
         RunSimulation,
@@ -251,12 +246,12 @@ pub struct CanvasEdits {
 }
 
 impl CanvasEdits {
-    /// Edit gates active in a live workspace (`U2.5` undo, `U5.2` place; `U5.1`/`U5.3` keep
-    /// delete and clipboard off until they land).
+    /// Edit gates active in a live workspace (`U2.5` undo, `U5.1` delete/select_all, `U5.2` place;
+    /// `U5.3` keeps clipboard off until it lands).
     pub const fn workspace() -> Self {
         Self {
             undo: true,
-            delete: false,
+            delete: true,
             clipboard: false,
             place: true,
         }
@@ -659,7 +654,6 @@ pub static ACTIONS: &[ActionSpec] = &[
         enabled: |s| s.is_ready_doc() && s.canvas_edits.delete,
         checked: never,
     },
-    // Canvas tool placeholders (replaced by T5.2 actions in U5.1).
     action_spec! {
         id: "edit.rotate",
         label: "Rotate",
@@ -672,7 +666,7 @@ pub static ACTIONS: &[ActionSpec] = &[
         toolbar: ToolbarPlace::None,
         bindings: &[b("r", KeyContext::Sheet)],
         action: Rotate,
-        enabled: never,
+        enabled: ready_doc,
         checked: never,
     },
     action_spec! {
@@ -687,7 +681,7 @@ pub static ACTIONS: &[ActionSpec] = &[
         toolbar: ToolbarPlace::None,
         bindings: &[b("x", KeyContext::Sheet)],
         action: MirrorHorizontal,
-        enabled: never,
+        enabled: ready_doc,
         checked: never,
     },
     action_spec! {
@@ -702,7 +696,7 @@ pub static ACTIONS: &[ActionSpec] = &[
         toolbar: ToolbarPlace::None,
         bindings: &[b("y", KeyContext::Sheet)],
         action: MirrorVertical,
-        enabled: never,
+        enabled: ready_doc,
         checked: never,
     },
     // ---- View ----
@@ -908,7 +902,7 @@ pub static ACTIONS: &[ActionSpec] = &[
         toolbar: ToolbarPlace::None,
         bindings: &[b("w", KeyContext::Sheet)],
         action: PlaceWire,
-        enabled: never,
+        enabled: ready_doc,
         checked: never,
     },
     action_spec! {
@@ -1586,10 +1580,6 @@ mod tests {
             "edit.paste",
             "edit.delete",
             "edit.select_all",
-            "edit.rotate",
-            "edit.mirror_horizontal",
-            "edit.mirror_vertical",
-            "place.wire",
             "place.net_label",
         ] {
             let spec = action_spec(id).unwrap();
@@ -1601,10 +1591,10 @@ mod tests {
     }
 
     #[test]
-    fn workspace_canvas_edits_enables_undo_and_place_only() {
+    fn workspace_canvas_edits_enables_history_delete_select_all_and_place() {
         let edits = CanvasEdits::workspace();
         assert!(edits.undo);
-        assert!(!edits.delete);
+        assert!(edits.delete);
         assert!(!edits.clipboard);
         assert!(edits.place);
 
@@ -1619,18 +1609,13 @@ mod tests {
             canvas_edits: edits,
             ..CommandState::default()
         };
-        assert!((action_spec("edit.undo").unwrap().enabled)(&state));
-        assert!((action_spec("edit.redo").unwrap().enabled)(&state));
-        for id in [
-            "edit.cut",
-            "edit.copy",
-            "edit.paste",
-            "edit.delete",
-            "edit.select_all",
-        ] {
+        for id in ["edit.undo", "edit.redo", "edit.delete", "edit.select_all"] {
+            assert!((action_spec(id).unwrap().enabled)(&state), "{id}");
+        }
+        for id in ["edit.cut", "edit.copy", "edit.paste"] {
             assert!(
                 !(action_spec(id).unwrap().enabled)(&state),
-                "{id} must remain disabled until U5.1/U5.3"
+                "{id} must remain disabled until U5.3"
             );
         }
         assert!(place_part_enabled(&state));
@@ -1786,21 +1771,15 @@ mod tests {
             ),
             (
                 "edit.rotate",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                [false, false, false, false, true, true, true, true, true],
             ),
             (
                 "edit.mirror_horizontal",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                [false, false, false, false, true, true, true, true, true],
             ),
             (
                 "edit.mirror_vertical",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                [false, false, false, false, true, true, true, true, true],
             ),
             (
                 "view.zoom_in",
@@ -1848,9 +1827,7 @@ mod tests {
             ),
             (
                 "place.wire",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                [false, false, false, false, true, true, true, true, true],
             ),
             (
                 "place.net_label",

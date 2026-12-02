@@ -179,7 +179,7 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
  ├── body row
  │   ├── Dock(Toolbox) ·cached·, optional
  │   ├── SheetArea
- │   │    ├── SheetCanvas (active tab) ·cached·  ── SheetView ·cached·, OverlayView  (canvas plan D7)
+ │   │    ├── SheetCanvas (active tab) ·cached·  ── OverlayView ── SheetView ·cached·  (canvas plan D7)
  │   │    ├── InstrumentLayer ·cached·  floating frames, z-order (UD5)
  │   │    └── ToastLayer ·cached·
  │   └── InstrumentsStrip ·cached·
@@ -190,8 +190,8 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
 
  Workspace ── Vec<Entity<Document>> ── Document { Entity<Doc>, Entity<SheetCanvas>, path,
                                                   saved cursor, autosave state }
- CommandState (per window) ◄── CanvasEvent (status, selection, history)  ◄── SheetCanvas
-        │                  ◄── Document events (dirty, path)
+ CommandState (per window) ◄── CanvasHistory (undo, redo, cursor)  ◄── SheetCanvas
+        │                  ◄── Document events (selection, save point, path)
         └──► MenuBar (read at open), Toolbar (observes, notified on flips), StatusBar
 
  Actions: keystroke / menu item / toolbar click ──► GPUI action ──► handler on Workspace
@@ -1104,15 +1104,19 @@ pub struct RecoveryDialog { /* single/multi launch recovery offer; Restore/Resto
 impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
 
 // ---- instruments/layer.rs ----
-pub enum InstrumentKind { Multimeter, FunctionGenerator, Wattmeter, Oscilloscope, FourChannelScope,
-    BodePlotter, FrequencyCounter, WordGenerator, LogicAnalyzer, LogicConverter, IvAnalyzer,
-    DistortionAnalyzer, SpectrumAnalyzer, NetworkAnalyzer, Probe }
-pub struct InstrumentLayer { /* frames: Vec<Frame> in z-order */ }
-pub struct Frame { pub kind: InstrumentKind, pub rect: Bounds<Pixels>, pub content: AnyView }
+pub struct InstrumentLayer { /* cached frames in z-order; positions relative to sheet */ }
 impl InstrumentLayer {
-    pub fn open(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
-    pub fn raise(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
+    pub fn new(strip: &Entity<InstrumentStrip>) -> Self;
+    pub fn open(&mut self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>);
+    pub fn close(&mut self, kind: InstrumentKind, window: &Window, cx: &mut Context<Self>);
+    pub fn set_content(&mut self, kind: InstrumentKind, content: AnyView, cx: &mut Context<Self>);
     pub fn clamp_to(&mut self, area: Bounds<Pixels>, cx: &mut Context<Self>);
+    pub fn cancel_drag(&mut self);
+    pub fn is_open(&self, kind: InstrumentKind) -> bool;
+    pub fn top_kind(&self) -> Option<InstrumentKind>;
+    pub fn frame_origin(&self, kind: InstrumentKind) -> Option<Point<Pixels>>;
+    pub fn open_count(&self) -> usize;
+    pub fn render_count(&self) -> u64;
 }
 
 // ---- readout.rs ----
@@ -1153,6 +1157,10 @@ impl SheetCanvas {
         on_history: impl FnMut(&mut T, &CanvasHistory, &mut Context<T>) + 'static) -> Subscription; // T5.2
     pub fn is_current_history(&self, history: &CanvasHistory) -> bool;              // T5.2
     pub fn set_overlay(&mut self, overlay: Option<Entity<OverlayView>>, cx: &mut Context<Self>); // T5.2: gesture owner
+    // U5.1: mount the gesture owner as the sheet renderer, sharing its hitbox with navigation (D7).
+    pub fn mount_overlay(&mut self, cx: &mut Context<Self>);
+    // U5.1: end live pointer input before switching tabs (C4, UINV8).
+    pub fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;  // T5.2
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>);            // T5.2
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>);            // T5.2
