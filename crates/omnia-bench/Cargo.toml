@@ -19,6 +19,7 @@ agent-mem-probe = []
 circuit-mem-probe = []
 
 [dependencies]
+omnia-app = { path = "../omnia-app" }
 omnia-doc = { path = "../omnia-doc" }
 omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }

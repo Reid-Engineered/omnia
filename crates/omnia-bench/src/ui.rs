@@ -1,0 +1,2981 @@
+//! Shell benchmark scripts (`bench ui` and `bench idle --shell`; U2.8, UB2, UB4, UB6, UB9, UB10).
+//!
+//! Uses `omnia-app` and `omnia-canvas` public APIs only: mounts the real [`Shell`] + [`Workspace`]
+//! window with isolated temporary persistence/recovery paths, drives file lifecycle and tab-switch
+//! workflows on the live GPUI event loop, and reports JSON matching `bench compare`'s schema.
+
+use crate::compare::SCHEMA;
+use crate::generate::{StressSheet, generate};
+use crate::harness::{environment, fullscreen_requested, memory_metrics, watchdog};
+use crate::scene::{STRESS_SEED, Sheet};
+use crate::stats::{self, Summary, round};
+use crate::sys;
+use gpui::{
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta,
+    ScrollEvent, Window, WindowBounds, WindowOptions, point, px, size,
+};
+use hdrhistogram::Histogram;
+use omnia_app::document::{DocState, Document};
+use omnia_app::files;
+use omnia_app::panels::Panel;
+use omnia_app::persist::{Prefs, RecentFiles};
+use omnia_app::recovery::{
+    self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
+    delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
+};
+use omnia_app::theme::ActiveTheme;
+use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
+use omnia_canvas::tool::{Tool, ToolState};
+use omnia_doc::{Command, Doc, ItemId, Label, Pt};
+use serde_json::{Map, Value, json};
+use std::cell::RefCell;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Default window size for `bench ui` and `bench idle --shell` (UK1).
+pub const SHELL_WINDOW: (f32, f32) = (1440.0, 900.0);
+
+/// Scripts supported by `bench ui` (`U2.8`; `U1.10` extends this list later).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiScript {
+    Open,
+    Save,
+    Autosave,
+    Tabs,
+}
+
+impl UiScript {
+    pub const NAMES: [&str; 4] = ["open", "save", "autosave", "tabs"];
+
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "open" => Ok(Self::Open),
+            "save" => Ok(Self::Save),
+            "autosave" => Ok(Self::Autosave),
+            "tabs" => Ok(Self::Tabs),
+            _ => Err(format!(
+                "unknown ui script `{name}` (available: {})",
+                Self::NAMES.join(", ")
+            )),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Save => "save",
+            Self::Autosave => "autosave",
+            Self::Tabs => "tabs",
+        }
+    }
+
+    pub fn default_docs(self) -> usize {
+        match self {
+            Self::Tabs => 2,
+            Self::Open | Self::Save | Self::Autosave => 1,
+        }
+    }
+
+    pub fn default_iterations(self) -> u32 {
+        match self {
+            Self::Open => 5,
+            Self::Save | Self::Autosave => 20,
+            Self::Tabs => 60,
+        }
+    }
+
+    pub fn default_warmup(self) -> u32 {
+        match self {
+            Self::Open => 1,
+            Self::Save | Self::Autosave => 2,
+            Self::Tabs => 10,
+        }
+    }
+}
+
+/// Configuration for `bench ui`.
+#[derive(Clone, Copy, Debug)]
+pub struct UiConfig {
+    pub sheet: Sheet,
+    pub script: UiScript,
+    pub docs: usize,
+    pub iterations: u32,
+    pub warmup: u32,
+    pub size: (f32, f32),
+}
+
+impl UiConfig {
+    pub fn validate(self) -> Result<Self, String> {
+        if !matches!(self.sheet, Sheet::Empty | Sheet::Stress(_)) {
+            return Err(format!(
+                "bench ui --sheet `{}` is unsupported (use empty or a generated stress sheet)",
+                self.sheet.name()
+            ));
+        }
+        if self.iterations == 0 {
+            return Err("--iterations must be at least 1".into());
+        }
+        if self.script == UiScript::Tabs && self.docs < 2 {
+            return Err("--script tabs requires --docs >= 2".into());
+        }
+        if self.docs == 0 {
+            return Err("--docs must be at least 1".into());
+        }
+        Ok(self)
+    }
+
+    pub fn to_json(self) -> Value {
+        json!({
+            "sheet": self.sheet.name(),
+            "script": self.script.name(),
+            "docs": self.docs,
+            "iterations": self.iterations,
+            "warmup": self.warmup,
+            "window_logical": [self.size.0, self.size.1],
+            "scene_counts": cfg!(feature = "scene-counts"),
+        })
+    }
+}
+
+/// Configuration for `bench idle --shell`.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellIdleConfig {
+    pub sheet: Sheet,
+    pub docs: usize,
+    pub modified: bool,
+    pub size: (f32, f32),
+    pub seconds: f64,
+    pub settle: Duration,
+}
+
+impl ShellIdleConfig {
+    pub fn validate(self) -> Result<Self, String> {
+        if !matches!(self.sheet, Sheet::Empty | Sheet::Stress(_)) {
+            return Err(format!(
+                "bench idle --shell --sheet `{}` is unsupported (use empty or a generated stress sheet)",
+                self.sheet.name()
+            ));
+        }
+        if self.docs == 0 {
+            return Err("--docs must be at least 1".into());
+        }
+        if !(self.seconds.is_finite() && self.seconds > 0.0 && self.seconds <= 3600.0) {
+            return Err("--seconds must be in (0, 3600]".into());
+        }
+        Ok(self)
+    }
+}
+
+// ---- Isolated temporary state directory ----------------------------------------------------
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempStateDir {
+    root: PathBuf,
+}
+
+impl TempStateDir {
+    fn new(tag: &str) -> Result<Self, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "omnia-bench-{tag}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("recovery"))
+            .map_err(|e| format!("create temp state dir {}: {e}", root.display()))?;
+        Ok(Self { root })
+    }
+
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn recovery_dir(&self) -> PathBuf {
+        self.root.join("recovery")
+    }
+
+    fn cleanup(&self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Drop for TempStateDir {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+// ---- Shell app bootstrap -------------------------------------------------------------------
+
+type Outcome = Rc<RefCell<Option<Result<Value, String>>>>;
+
+fn run_shell_app(
+    what: &str,
+    state: Rc<TempStateDir>,
+    open: impl FnOnce(&mut App, Outcome) -> Result<(), String> + 'static,
+) -> Result<Value, String> {
+    let outcome: Outcome = Rc::new(RefCell::new(None));
+    let slot = outcome.clone();
+    omnia_app::application().run(move |cx: &mut App| {
+        let cleanup_state = state.clone();
+        cx.on_app_quit(move |_| {
+            cleanup_state.cleanup();
+            async {}
+        })
+        .detach();
+        if let Err(error) = open(cx, slot.clone()) {
+            *slot.borrow_mut() = Some(Err(error));
+            cx.quit();
+        }
+    });
+    outcome
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| Err(format!("bench {what}: the app quit without a result")))
+}
+
+fn install_shell_globals(
+    state: &TempStateDir,
+    autosave_enabled: bool,
+    cx: &mut App,
+) -> Result<(), String> {
+    ActiveTheme::install(cx);
+    let prefs = Prefs {
+        autosave: autosave_enabled,
+        ..Prefs::default()
+    };
+    cx.set_global(prefs);
+    cx.set_global(RecentFiles::default());
+    cx.set_global(PrefsPath(state.root().join("prefs.ron")));
+    cx.set_global(RecentFilesPath(state.root().join("recent.ron")));
+    cx.set_global(WindowStatePath(state.root().join("window.ron")));
+    cx.set_global(RecoveryDir(state.recovery_dir()));
+    cx.bind_keys(omnia_app::keymap::default_bindings());
+    omnia_app::load_fonts(cx).map_err(|e| format!("load bundled fonts: {e}"))?;
+    Ok(())
+}
+
+fn recovery_dir_is_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(true)
+}
+
+fn shell_window_options(size_logical: (f32, f32), cx: &App, unthrottled: bool) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(size_logical.0), px(size_logical.1)), cx);
+    let mut options = omnia_app::chrome::title_bar::window_options(bounds);
+    options.window_min_size = Some(size(
+        px(size_logical.0.min(960.0)),
+        px(size_logical.1.min(600.0)),
+    ));
+    if fullscreen_requested() {
+        options.window_bounds = Some(WindowBounds::Fullscreen(bounds));
+        options.window_min_size = None;
+    }
+    if unthrottled {
+        options.inactive_frame_interval = None;
+        options.low_power_frame_interval = None;
+        options.thermal_frame_interval = None;
+    }
+    options
+}
+
+fn build_doc(sheet: Sheet, seed_offset: u64) -> Result<Doc, String> {
+    match sheet {
+        Sheet::Empty => Ok(Doc::new()),
+        Sheet::Stress(kind) => Ok(generate(kind, STRESS_SEED.wrapping_add(seed_offset))),
+        other => Err(format!("unsupported ui sheet `{}`", other.name())),
+    }
+}
+
+fn sheet_item_counts(sheet: Sheet) -> Option<(usize, usize)> {
+    match sheet {
+        Sheet::Empty => Some((0, 0)),
+        Sheet::Stress(kind) => Some(kind.counts()),
+        _ => None,
+    }
+}
+
+fn sheet_kind_name(kind: StressSheet) -> &'static str {
+    Sheet::Stress(kind).name()
+}
+
+fn dirty_label(text: &str) -> Command {
+    Command::AddLabel(Label {
+        at: Pt {
+            x: -10_000_000,
+            y: -10_000_000,
+        },
+        text: Arc::from(text),
+    })
+}
+
+fn apply_dirty_edit(
+    doc_handle: &Entity<Document>,
+    label_text: &str,
+    cx: &mut App,
+) -> Result<(), String> {
+    let raw = doc_handle.read(cx).doc().clone();
+    raw.update(cx, |doc, cx| {
+        doc.apply(dirty_label(label_text))
+            .map_err(|e| format!("apply dirty edit: {e:?}"))?;
+        cx.notify();
+        Ok::<(), String>(())
+    })?;
+    doc_handle.update(cx, |doc, cx| doc.sync(cx));
+    Ok(())
+}
+
+fn toggle_undo_redo_dirty(
+    doc_handle: &Entity<Document>,
+    do_undo: bool,
+    cx: &mut App,
+) -> Result<(), String> {
+    let raw = doc_handle.read(cx).doc().clone();
+    raw.update(cx, |doc, cx| {
+        let changed = if do_undo {
+            doc.undo().is_some()
+        } else {
+            doc.redo().is_some()
+        };
+        if !changed {
+            return Err(format!(
+                "expected {} to change history cursor",
+                if do_undo { "undo" } else { "redo" }
+            ));
+        }
+        cx.notify();
+        Ok::<(), String>(())
+    })?;
+    doc_handle.update(cx, |doc, cx| doc.sync(cx));
+    Ok(())
+}
+
+// ---- Histogram accumulator -----------------------------------------------------------------
+
+struct FrameAccumulator {
+    work: Histogram<u64>,
+    draw: Histogram<u64>,
+    dirty_to_present: Histogram<u64>,
+    present_interval: Histogram<u64>,
+    on_time: u64,
+    late: u64,
+    unmeasured: u64,
+    work_missed: u64,
+}
+
+impl FrameAccumulator {
+    fn new() -> Self {
+        Self {
+            work: Histogram::new(3).expect("valid hdrhistogram precision"),
+            draw: Histogram::new(3).expect("valid hdrhistogram precision"),
+            dirty_to_present: Histogram::new(3).expect("valid hdrhistogram precision"),
+            present_interval: Histogram::new(3).expect("valid hdrhistogram precision"),
+            on_time: 0,
+            late: 0,
+            unmeasured: 0,
+            work_missed: 0,
+        }
+    }
+
+    fn record_span(
+        &mut self,
+        earlier: &FrameDurationSnapshot,
+        later: &FrameDurationSnapshot,
+    ) -> Result<SpanStats, String> {
+        let draw = stats::delta(
+            &later.draw_duration_histogram,
+            &earlier.draw_duration_histogram,
+        )
+        .ok_or("draw histogram subtraction failed")?;
+        let dtp = stats::delta(
+            &later.dirty_to_present_histogram,
+            &earlier.dirty_to_present_histogram,
+        )
+        .ok_or("dirty-to-present histogram subtraction failed")?;
+        let present = stats::delta(
+            &later.present_interval_histogram,
+            &earlier.present_interval_histogram,
+        )
+        .ok_or("present-interval histogram subtraction failed")?;
+
+        let by_refresh: Vec<_> = later
+            .by_refresh_interval
+            .iter()
+            .map(|r_later| {
+                match earlier
+                    .by_refresh_interval
+                    .iter()
+                    .find(|r_earlier| r_earlier.refresh_interval == r_later.refresh_interval)
+                {
+                    Some(r_earlier) => r_later.since(r_earlier),
+                    None => r_later.clone(),
+                }
+            })
+            .collect();
+        let work = stats::merged(by_refresh.iter().map(|r| &r.work));
+
+        let span_max_frame_ms = work
+            .as_ref()
+            .filter(|h| !h.is_empty())
+            .map(|h| h.max() as f64 / 1e6)
+            .unwrap_or(0.0)
+            .max(if draw.is_empty() {
+                0.0
+            } else {
+                draw.max() as f64 / 1e6
+            });
+
+        if let Some(work_hist) = &work {
+            self.work
+                .add(work_hist)
+                .map_err(|e| format!("merge work histogram: {e}"))?;
+        }
+        self.draw
+            .add(&draw)
+            .map_err(|e| format!("merge draw histogram: {e}"))?;
+        self.dirty_to_present
+            .add(&dtp)
+            .map_err(|e| format!("merge dirty-to-present histogram: {e}"))?;
+        self.present_interval
+            .add(&present)
+            .map_err(|e| format!("merge present-interval histogram: {e}"))?;
+        for r in &by_refresh {
+            self.on_time += r.frames_on_time;
+            self.late += r.frames_late;
+            self.unmeasured += r.frames_unmeasured;
+            self.work_missed += r.missed_refreshes;
+        }
+
+        Ok(SpanStats {
+            max_frame_ms: span_max_frame_ms,
+        })
+    }
+
+    fn write_metrics(
+        &self,
+        metrics: &mut Map<String, Value>,
+        window: &Window,
+        cx: &App,
+        extra_max_frame_ms: f64,
+    ) -> Vec<String> {
+        let refresh_nanos = window
+            .refresh_interval(cx)
+            .map(|interval| interval.as_nanos() as u64);
+        let over = |threshold| {
+            refresh_nanos.map(|r| stats::count_over_refreshes(&self.present_interval, r, threshold))
+        };
+
+        insert_summary(metrics, "frame_ms", Summary::from_nanos(&self.work));
+        insert_summary(metrics, "draw_ms", Summary::from_nanos(&self.draw));
+        insert_summary(
+            metrics,
+            "dirty_to_present_ms",
+            Summary::from_nanos(&self.dirty_to_present),
+        );
+        insert_summary(
+            metrics,
+            "present_interval_ms",
+            Summary::from_nanos(&self.present_interval),
+        );
+
+        let work_max_ms = if self.work.is_empty() {
+            0.0
+        } else {
+            self.work.max() as f64 / 1e6
+        };
+        let draw_max_ms = if self.draw.is_empty() {
+            0.0
+        } else {
+            self.draw.max() as f64 / 1e6
+        };
+        let hist_max_ms = work_max_ms.max(draw_max_ms);
+        let max_frame_ms = hist_max_ms.max(extra_max_frame_ms);
+        metrics.insert("max_frame_ms".into(), json!(round(max_frame_ms)));
+        metrics.insert("late_frames".into(), json!(self.late));
+        if let Some(missed) = over(1.5) {
+            metrics.insert("missed_refreshes".into(), json!(missed));
+        }
+        if let Some(over_2_5) = over(2.5) {
+            metrics.insert(
+                "present_intervals_over_2_5_refreshes".into(),
+                json!(over_2_5),
+            );
+        }
+        if !self.present_interval.is_empty() {
+            metrics.insert(
+                "max_present_interval_ms".into(),
+                json!(round(self.present_interval.max() as f64 / 1e6)),
+            );
+        }
+        metrics.insert("work_missed_refreshes".into(), json!(self.work_missed));
+
+        let mut warnings = Vec::new();
+        if refresh_nanos.is_none() {
+            warnings.push("refresh interval unknown: missed refreshes not counted".into());
+        }
+        if !window.is_window_active() {
+            warnings.push("window was not active: present intervals are not recorded".into());
+        }
+        warnings
+    }
+}
+
+struct SpanStats {
+    max_frame_ms: f64,
+}
+
+fn insert_summary(metrics: &mut Map<String, Value>, key: &str, summary: Option<Summary>) {
+    if let Some(summary) = summary {
+        metrics.insert(key.into(), summary.to_json());
+    }
+}
+
+// ---- Shell view render snapshot (UB4 / UTC-idle) -------------------------------------------
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ShellRenderSnapshot {
+    shell: u64,
+    modal: u64,
+    workspace: u64,
+    title_bar: u64,
+    menu_bar: u64,
+    toolbar: u64,
+    tab_strip: u64,
+    status_bar: u64,
+    readouts: u64,
+    toast_layer: u64,
+    instrument_strip: u64,
+    panels: u64,
+    canvases: u64,
+    sheet_paints: u64,
+}
+
+impl ShellRenderSnapshot {
+    fn capture(shell: &Entity<Shell>, cx: &App) -> Self {
+        let s = shell.read(cx);
+        let mut snap = Self {
+            shell: s.render_count(),
+            modal: s.modal_layer().read(cx).render_count(),
+            ..Self::default()
+        };
+        if let Some(ws_entity) = s.workspace() {
+            let ws = ws_entity.read(cx);
+            snap.workspace = ws.render_count();
+            if let Some(v) = ws.title_bar() {
+                snap.title_bar = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.menu_bar() {
+                snap.menu_bar = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.toolbar() {
+                snap.toolbar = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.tab_strip() {
+                snap.tab_strip = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.status_bar() {
+                snap.status_bar = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.readouts() {
+                snap.readouts = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.toast_layer() {
+                snap.toast_layer = v.read(cx).render_count();
+            }
+            if let Some(v) = ws.instrument_strip() {
+                snap.instrument_strip = v.read(cx).render_count();
+            }
+            for panel in Panel::ALL {
+                if let Some(v) = ws.panel(panel) {
+                    snap.panels += v.read(cx).render_count();
+                }
+            }
+            for doc in ws.documents() {
+                let canvas = doc.read(cx).canvas().read(cx);
+                snap.canvases += canvas.render_count();
+                if let Some(overlay) = canvas.overlay() {
+                    snap.sheet_paints += overlay.read(cx).sheet_paint_count(cx);
+                }
+            }
+        }
+        snap
+    }
+
+    fn delta(&self, earlier: &Self) -> Self {
+        Self {
+            shell: self.shell.saturating_sub(earlier.shell),
+            modal: self.modal.saturating_sub(earlier.modal),
+            workspace: self.workspace.saturating_sub(earlier.workspace),
+            title_bar: self.title_bar.saturating_sub(earlier.title_bar),
+            menu_bar: self.menu_bar.saturating_sub(earlier.menu_bar),
+            toolbar: self.toolbar.saturating_sub(earlier.toolbar),
+            tab_strip: self.tab_strip.saturating_sub(earlier.tab_strip),
+            status_bar: self.status_bar.saturating_sub(earlier.status_bar),
+            readouts: self.readouts.saturating_sub(earlier.readouts),
+            toast_layer: self.toast_layer.saturating_sub(earlier.toast_layer),
+            instrument_strip: self
+                .instrument_strip
+                .saturating_sub(earlier.instrument_strip),
+            panels: self.panels.saturating_sub(earlier.panels),
+            canvases: self.canvases.saturating_sub(earlier.canvases),
+            sheet_paints: self.sheet_paints.saturating_sub(earlier.sheet_paints),
+        }
+    }
+
+    fn total_view_renders(&self) -> u64 {
+        self.shell
+            + self.modal
+            + self.workspace
+            + self.title_bar
+            + self.menu_bar
+            + self.toolbar
+            + self.tab_strip
+            + self.status_bar
+            + self.readouts
+            + self.toast_layer
+            + self.instrument_strip
+            + self.panels
+            + self.canvases
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "shell": self.shell,
+            "modal": self.modal,
+            "workspace": self.workspace,
+            "title_bar": self.title_bar,
+            "menu_bar": self.menu_bar,
+            "toolbar": self.toolbar,
+            "tab_strip": self.tab_strip,
+            "status_bar": self.status_bar,
+            "readouts": self.readouts,
+            "toast_layer": self.toast_layer,
+            "instrument_strip": self.instrument_strip,
+            "panels": self.panels,
+            "canvases": self.canvases,
+            "sheet_paints": self.sheet_paints,
+        })
+    }
+}
+
+// ---- UINV8 document state snapshot (UB6 / tabs) --------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DocStateOracle {
+    zoom_bits: u64,
+    origin_x_bits: u64,
+    origin_y_bits: u64,
+    selection: Vec<ItemId>,
+    tool: Tool,
+    tool_state: ToolState,
+    cursor: u64,
+    can_undo: bool,
+    can_redo: bool,
+    modified: bool,
+    revision: u64,
+}
+
+impl DocStateOracle {
+    fn capture(doc: &Entity<Document>, cx: &App) -> Result<Self, String> {
+        let d = doc.read(cx);
+        let canvas = d.canvas().read(cx);
+        let cam = canvas.camera();
+        let origin = cam.world_to_screen(Pt::ZERO);
+        let overlay = canvas
+            .overlay()
+            .ok_or("active document canvas has no OverlayView")?;
+        let raw_doc = d.doc().read(cx);
+        Ok(Self {
+            zoom_bits: cam.zoom().to_bits(),
+            origin_x_bits: origin.x.to_bits(),
+            origin_y_bits: origin.y.to_bits(),
+            selection: overlay.read(cx).selection().to_vec(),
+            tool: canvas.tool(cx),
+            tool_state: canvas.tool_state(cx),
+            cursor: raw_doc.history_cursor(),
+            can_undo: raw_doc.can_undo(),
+            can_redo: raw_doc.can_redo(),
+            modified: d.is_modified(cx),
+            revision: raw_doc.revision(),
+        })
+    }
+}
+
+// ---- bench idle --shell (UB4 / UTC-idle) ---------------------------------------------------
+
+/// Runs `bench idle --shell` (`UB4`, `UTC-idle`): mounts the full `Shell` + `Workspace` with
+/// `config.docs` open documents (and the first modified when `config.modified` is set), settles,
+/// then measures frames drawn and every shell view render over `config.seconds`.
+pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
+    let config = config.validate()?;
+    let state = Rc::new(TempStateDir::new("idle-shell")?);
+    let measure = Duration::from_secs_f64(config.seconds);
+    watchdog(
+        "idle --shell",
+        config.settle + measure + Duration::from_secs(30),
+    );
+
+    let state_for_app = state.clone();
+    let result = run_shell_app("idle --shell", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, true, cx)?;
+        let options = shell_window_options(config.size, cx, false);
+        let shell_slot: Rc<RefCell<Option<Entity<Shell>>>> = Rc::new(RefCell::new(None));
+        let shell_out = shell_slot.clone();
+
+        let handle = cx
+            .open_window(options, move |window, cx| {
+                #[cfg(not(target_os = "linux"))]
+                window.resize(size(px(config.size.0), px(config.size.1)));
+                let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+                let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+                *shell_out.borrow_mut() = Some(shell.clone());
+                shell
+            })
+            .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+
+        let shell = shell_slot
+            .borrow()
+            .clone()
+            .ok_or("shell entity was not created")?;
+        let window: AnyWindowHandle = handle.into();
+        let setup_res = cx.update_window(window, |_, window, cx| -> Result<(), String> {
+            let ws = shell
+                .read(cx)
+                .workspace()
+                .cloned()
+                .ok_or("shell has no workspace")?;
+            for i in 0..config.docs {
+                let doc = build_doc(config.sheet, i as u64)?;
+                let doc_entity = cx.new(|_| doc);
+                let name = format!("Sheet {}", i + 1);
+                let opened = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(doc_entity, None, name.into(), window, cx)
+                    })
+                    .ok_or("failed to open idle document")?;
+                if i == 0 && config.modified {
+                    apply_dirty_edit(&opened, "IDLE_MODIFIED", cx)?;
+                }
+            }
+            ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+            // Verify modified state before starting idle measurement.
+            if config.modified {
+                let is_mod = ws
+                    .read(cx)
+                    .documents()
+                    .first()
+                    .is_some_and(|d| d.read(cx).is_modified(cx));
+                if !is_mod {
+                    return Err("idle --modified setup failed to mark doc 0 modified".into());
+                }
+            }
+            Ok(())
+        });
+        match setup_res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(e) => return Err(format!("idle setup window update failed: {e}")),
+        }
+
+        let state_keep = state_for_app.clone();
+        cx.spawn(async move |cx| {
+            let _keep_temp = state_keep;
+            let report = measure_idle_shell(cx, window, shell, config).await;
+            *outcome.borrow_mut() = Some(report);
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+async fn measure_idle_shell(
+    cx: &mut AsyncApp,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+    config: ShellIdleConfig,
+) -> Result<Value, String> {
+    let draws = |cx: &mut AsyncApp| {
+        cx.update_window(window, |_, window, _| {
+            window
+                .frame_duration_snapshot()
+                .draw_duration_histogram
+                .len()
+        })
+        .map_err(|e| e.to_string())
+    };
+    let snap_renders = |cx: &mut AsyncApp| cx.update(|cx| ShellRenderSnapshot::capture(&shell, cx));
+
+    cx.background_executor().timer(config.settle).await;
+
+    let startup_draws = draws(cx)?;
+    let startup_snap = snap_renders(cx);
+    let start_cpu = sys::cpu_time();
+    let start_wall = Instant::now();
+
+    cx.background_executor()
+        .timer(Duration::from_secs_f64(config.seconds))
+        .await;
+
+    let wall = start_wall.elapsed();
+    let end_cpu = sys::cpu_time();
+    let end_draws = draws(cx)?;
+    let end_snap = snap_renders(cx);
+    let delta = end_snap.delta(&startup_snap);
+
+    let (modified_count, toast_count, autosave_timer_armed, toast_timer_armed) = cx.update(|cx| {
+        let Some(ws) = shell.read(cx).workspace() else {
+            return (0usize, 0usize, false, false);
+        };
+        let ws_ref = ws.read(cx);
+        let modified = ws_ref
+            .documents()
+            .iter()
+            .filter(|d| d.read(cx).is_modified(cx))
+            .count();
+        let toasts = ws_ref
+            .toast_layer()
+            .map_or(0, |t| t.read(cx).toasts().len());
+        let toast_timer = ws_ref
+            .toast_layer()
+            .is_some_and(|t| t.read(cx).has_active_timer());
+        (
+            modified,
+            toasts,
+            ws_ref.has_active_autosave_timer(),
+            toast_timer,
+        )
+    });
+
+    let mut metrics = Map::new();
+    metrics.insert(
+        "frames".into(),
+        json!(end_draws.saturating_sub(startup_draws)),
+    );
+    metrics.insert("renders".into(), json!(delta.total_view_renders()));
+    if let (Some(a), Some(b)) = (start_cpu, end_cpu) {
+        let percent = (b - a).as_secs_f64() / wall.as_secs_f64() * 100.0;
+        metrics.insert("cpu_percent".into(), json!(round(percent)));
+    }
+    memory_metrics(&mut metrics);
+
+    let environment = cx
+        .update_window(window, |_, window, cx| environment(window, cx))
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "schema": SCHEMA,
+        "kind": "idle",
+        "config": {
+            "sheet": config.sheet.name(),
+            "shell": true,
+            "docs": config.docs,
+            "modified": config.modified,
+            "seconds": config.seconds,
+            "settle_ms": config.settle.as_millis() as u64,
+            "window_logical": [config.size.0, config.size.1],
+        },
+        "environment": environment,
+        "startup": {
+            "frames": startup_draws,
+            "renders": startup_snap.total_view_renders(),
+        },
+        "shell": {
+            "docs": config.docs,
+            "modified_docs": modified_count,
+            "toasts": toast_count,
+            "toast_timer_armed": toast_timer_armed,
+            "autosave_timer_armed": autosave_timer_armed,
+            "view_renders": delta.to_json(),
+        },
+        "measured_s": round(wall.as_secs_f64()),
+        "metrics": metrics,
+    }))
+}
+
+// ---- bench ui (UB2 tabs, UB6 tabs, UB9 memory, UB10 open/save/autosave) --------------------
+
+/// Runs `bench ui --sheet S --script open|save|autosave|tabs`.
+pub fn run_ui(config: UiConfig) -> Result<Value, String> {
+    let config = config.validate()?;
+    let timeout_secs = match config.script {
+        UiScript::Open => 120 + u64::from(config.iterations + config.warmup) * 15,
+        UiScript::Save | UiScript::Autosave => {
+            120 + u64::from(config.iterations + config.warmup) * 10
+        }
+        UiScript::Tabs => 120 + u64::from(config.iterations + config.warmup) * 2,
+    };
+    watchdog("ui", Duration::from_secs(timeout_secs));
+    match config.script {
+        UiScript::Open => run_open(config),
+        UiScript::Save => run_save(config),
+        UiScript::Autosave => run_autosave(config),
+        UiScript::Tabs => run_tabs(config),
+    }
+}
+
+fn schedule_driver<D: 'static>(
+    window: &Window,
+    driver: Rc<RefCell<D>>,
+    step_fn: fn(&mut D, &mut Window, &mut App) -> bool,
+) {
+    window.on_next_frame(move |window, cx| {
+        let keep_going = step_fn(&mut driver.borrow_mut(), window, cx);
+        if keep_going {
+            schedule_driver(window, driver, step_fn);
+        }
+    });
+}
+
+// ---- Script: open (UB10) -------------------------------------------------------------------
+
+enum OpenPhase {
+    Startup(u32),
+    KickOff {
+        iteration: u32,
+        measured: bool,
+    },
+    WaitReady {
+        iteration: u32,
+        measured: bool,
+        started: Instant,
+        last_step_at: Instant,
+        max_step_gap_ms: f64,
+        ui_call_ms: f64,
+        span_start: Box<FrameDurationSnapshot>,
+        frames_during_load: u64,
+    },
+    SettleAfterReady {
+        iteration: u32,
+        measured: bool,
+        load_wall_ms: f64,
+        last_step_at: Instant,
+        max_step_gap_ms: f64,
+        ui_call_ms: f64,
+        span_start: Box<FrameDurationSnapshot>,
+        frames_during_load: u64,
+        loaded_doc: Entity<Document>,
+    },
+    Done,
+}
+
+struct OpenDriver {
+    config: UiConfig,
+    ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
+    fixture_path: PathBuf,
+    fixture_bytes: usize,
+    expected_parts: usize,
+    expected_nets: usize,
+    phase: OpenPhase,
+    acc: FrameAccumulator,
+    ui_stall_ms: Vec<f64>,
+    load_wall_ms: Vec<f64>,
+    step_gap_ms: Vec<f64>,
+    max_ui_call_ms: f64,
+    max_step_gap_ms: f64,
+    frames_during_load: Vec<u64>,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl OpenDriver {
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, OpenPhase::Done) {
+            OpenPhase::Startup(remaining) => {
+                if remaining > 0 {
+                    self.phase = OpenPhase::Startup(remaining - 1);
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                let first_measured = self.config.warmup == 0;
+                self.phase = OpenPhase::KickOff {
+                    iteration: 0,
+                    measured: first_measured,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            OpenPhase::KickOff {
+                iteration,
+                measured,
+            } => {
+                let span_start = Box::new(window.frame_duration_snapshot());
+                let t0 = Instant::now();
+                self.ws.update(cx, |ws, cx| {
+                    ws.open_paths(vec![self.fixture_path.clone()], window, cx);
+                });
+                let now = Instant::now();
+                let ui_call_ms = now.duration_since(t0).as_secs_f64() * 1000.0;
+                self.phase = OpenPhase::WaitReady {
+                    iteration,
+                    measured,
+                    started: t0,
+                    last_step_at: now,
+                    max_step_gap_ms: ui_call_ms,
+                    ui_call_ms,
+                    span_start,
+                    frames_during_load: 0,
+                };
+                true
+            }
+            OpenPhase::WaitReady {
+                iteration,
+                measured,
+                started,
+                last_step_at,
+                mut max_step_gap_ms,
+                ui_call_ms,
+                span_start,
+                mut frames_during_load,
+            } => {
+                let now = Instant::now();
+                let gap_ms = now.duration_since(last_step_at).as_secs_f64() * 1000.0;
+                if measured {
+                    self.step_gap_ms.push(gap_ms);
+                }
+                max_step_gap_ms = max_step_gap_ms.max(gap_ms);
+
+                if let Some(err) = self.ws.read(cx).last_file_error() {
+                    return self.fail(
+                        format!("open failed: {} ({})", err.title, err.reason),
+                        window,
+                    );
+                }
+                let active = self.ws.read(cx).active_document().cloned();
+                let Some(doc_handle) = active else {
+                    return self.fail("open lost active document".into(), window);
+                };
+                match doc_handle.read(cx).state() {
+                    DocState::Loading => {
+                        frames_during_load += 1;
+                        self.phase = OpenPhase::WaitReady {
+                            iteration,
+                            measured,
+                            started,
+                            last_step_at: now,
+                            max_step_gap_ms,
+                            ui_call_ms,
+                            span_start,
+                            frames_during_load,
+                        };
+                        // Keep the UI thread actively pumping frames while the background load runs.
+                        self.ws.update(cx, |_, cx| cx.notify());
+                        true
+                    }
+                    DocState::Ready => {
+                        let load_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+                        let (parts, nets) = doc_handle.read(cx).counts(cx);
+                        if parts != self.expected_parts || nets != self.expected_nets {
+                            return self.fail(
+                                format!(
+                                    "opened doc counts ({parts}, {nets}) != expected ({}, {})",
+                                    self.expected_parts, self.expected_nets
+                                ),
+                                window,
+                            );
+                        }
+                        self.phase = OpenPhase::SettleAfterReady {
+                            iteration,
+                            measured,
+                            load_wall_ms,
+                            last_step_at: now,
+                            max_step_gap_ms,
+                            ui_call_ms,
+                            span_start,
+                            frames_during_load,
+                            loaded_doc: doc_handle,
+                        };
+                        self.ws.update(cx, |_, cx| cx.notify());
+                        true
+                    }
+                    other => self.fail(
+                        format!("unexpected doc state during open: {other:?}"),
+                        window,
+                    ),
+                }
+            }
+            OpenPhase::SettleAfterReady {
+                iteration,
+                measured,
+                load_wall_ms,
+                last_step_at,
+                mut max_step_gap_ms,
+                ui_call_ms,
+                span_start,
+                frames_during_load,
+                loaded_doc,
+            } => {
+                let now = Instant::now();
+                let gap_ms = now.duration_since(last_step_at).as_secs_f64() * 1000.0;
+                if measured {
+                    self.step_gap_ms.push(gap_ms);
+                }
+                max_step_gap_ms = max_step_gap_ms.max(gap_ms);
+
+                let span_end = window.frame_duration_snapshot();
+                if measured {
+                    match self.acc.record_span(&span_start, &span_end) {
+                        Ok(span) => {
+                            let iter_stall = ui_call_ms.max(span.max_frame_ms).max(max_step_gap_ms);
+                            self.ui_stall_ms.push(iter_stall);
+                            self.load_wall_ms.push(load_wall_ms);
+                            self.max_ui_call_ms = self.max_ui_call_ms.max(ui_call_ms);
+                            self.max_step_gap_ms = self.max_step_gap_ms.max(max_step_gap_ms);
+                            self.frames_during_load.push(frames_during_load);
+                        }
+                        Err(e) => return self.fail(e, window),
+                    }
+                }
+                let total = self.config.warmup + self.config.iterations;
+                let next_iter = iteration + 1;
+                if next_iter >= total {
+                    // Keep the last opened doc mounted while capturing memory metrics.
+                    let report = self.build_report(window, cx);
+                    *self.outcome.borrow_mut() = Some(report);
+                    self.ws.update(cx, |ws, cx| {
+                        ws.force_close_document(&loaded_doc, window, cx);
+                    });
+                    window.on_next_frame(|_, cx| cx.quit());
+                    return false;
+                }
+                self.ws.update(cx, |ws, cx| {
+                    ws.force_close_document(&loaded_doc, window, cx);
+                });
+                self.phase = OpenPhase::KickOff {
+                    iteration: next_iter,
+                    measured: next_iter >= self.config.warmup,
+                };
+                true
+            }
+            OpenPhase::Done => false,
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(&mut self, window: &Window, cx: &mut App) -> Result<Value, String> {
+        let mut metrics = Map::new();
+        let present_max_ms = if self.acc.present_interval.is_empty() {
+            0.0
+        } else {
+            self.acc.present_interval.max() as f64 / 1e6
+        };
+        let extra_max = self
+            .max_ui_call_ms
+            .max(self.max_step_gap_ms)
+            .max(present_max_ms);
+        let mut warnings = self.acc.write_metrics(&mut metrics, window, cx, extra_max);
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during open script".into());
+        }
+        insert_summary(
+            &mut metrics,
+            "step_gap_ms",
+            Summary::from_samples(&mut self.step_gap_ms),
+        );
+        insert_summary(
+            &mut metrics,
+            "ui_stall_ms",
+            Summary::from_samples(&mut self.ui_stall_ms),
+        );
+        insert_summary(
+            &mut metrics,
+            "load_wall_ms",
+            Summary::from_samples(&mut self.load_wall_ms),
+        );
+        memory_metrics(&mut metrics);
+
+        let min_frames_during_load = self.frames_during_load.iter().copied().min().unwrap_or(0);
+        let max_frames_during_load = self.frames_during_load.iter().copied().max().unwrap_or(0);
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": self.acc.draw.len(),
+                "on_time": self.acc.on_time,
+                "late": self.acc.late,
+                "unmeasured": self.acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": {
+                "fixture_bytes": self.fixture_bytes,
+                "parts": self.expected_parts,
+                "nets": self.expected_nets,
+                "iterations_completed": self.load_wall_ms.len(),
+                "frames_during_load_min": min_frames_during_load,
+                "frames_during_load_max": max_frames_during_load,
+            },
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn run_open(config: UiConfig) -> Result<Value, String> {
+    let state = Rc::new(TempStateDir::new("ui-open")?);
+    let doc = build_doc(config.sheet, 0)?;
+    let expected_parts = doc.part_count();
+    let expected_nets = doc.net_count();
+    let (bytes, _) = files::serialize_doc(&doc).map_err(|e| format!("serialize fixture: {e}"))?;
+    let fixture_bytes = bytes.len();
+    let fixture_path = state.root().join("open-fixture.omnia");
+    files::save_bytes(&fixture_path, &bytes).map_err(|e| format!("write fixture: {e}"))?;
+    drop(doc);
+
+    let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
+    let result = run_shell_app("ui open", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(config.size, cx, true);
+        let ws_slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+        let ws_out = ws_slot.clone();
+
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(config.size.0), px(config.size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+            *ws_out.borrow_mut() = Some(ws.clone());
+
+            let driver = Rc::new(RefCell::new(OpenDriver {
+                config,
+                ws,
+                recovery_dir,
+                fixture_path,
+                fixture_bytes,
+                expected_parts,
+                expected_nets,
+                phase: OpenPhase::Startup(3),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::with_capacity(config.iterations as usize),
+                load_wall_ms: Vec::with_capacity(config.iterations as usize),
+                step_gap_ms: Vec::with_capacity((config.iterations as usize) * 8),
+                max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
+                frames_during_load: Vec::with_capacity(config.iterations as usize),
+                started: Instant::now(),
+                outcome,
+            }));
+            schedule_driver(window, driver, OpenDriver::step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+// ---- Script: save (UB10) -------------------------------------------------------------------
+
+enum SavePhase {
+    Startup(u32),
+    PrepareDirty {
+        iteration: u32,
+        measured: bool,
+    },
+    KickSave {
+        iteration: u32,
+        measured: bool,
+    },
+    WaitSaved {
+        iteration: u32,
+        measured: bool,
+        started: Instant,
+        ui_stall_ms: f64,
+        span_start: FrameDurationSnapshot,
+    },
+    SettleAfterSave {
+        iteration: u32,
+        measured: bool,
+        save_wall_ms: f64,
+        ui_stall_ms: f64,
+        span_start: FrameDurationSnapshot,
+    },
+    Done,
+}
+
+struct SaveDriver {
+    config: UiConfig,
+    ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
+    doc_handle: Entity<Document>,
+    target_path: PathBuf,
+    parts: usize,
+    nets: usize,
+    saved_bytes: u64,
+    phase: SavePhase,
+    acc: FrameAccumulator,
+    ui_stall_ms: Vec<f64>,
+    save_wall_ms: Vec<f64>,
+    max_ui_stall_ms: f64,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl SaveDriver {
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, SavePhase::Done) {
+            SavePhase::Startup(remaining) => {
+                if remaining > 0 {
+                    self.phase = SavePhase::Startup(remaining - 1);
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                self.phase = SavePhase::PrepareDirty {
+                    iteration: 0,
+                    measured: self.config.warmup == 0,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            SavePhase::PrepareDirty {
+                iteration,
+                measured,
+            } => {
+                // Keep document size constant across iterations: iteration 0 already has the
+                // setup dirty label; subsequent iterations alternate undo/redo so cursor != saved.
+                if iteration > 0 {
+                    let do_undo = iteration % 2 == 1;
+                    if let Err(e) = toggle_undo_redo_dirty(&self.doc_handle, do_undo, cx) {
+                        return self.fail(e, window);
+                    }
+                }
+                if !self.doc_handle.read(cx).is_modified(cx) {
+                    return self.fail(
+                        format!("save iteration {iteration}: document is not modified"),
+                        window,
+                    );
+                }
+                if let Some(bar) = self.ws.read(cx).status_bar().cloned() {
+                    bar.update(cx, |bar, cx| bar.clear_message(cx));
+                }
+                self.phase = SavePhase::KickSave {
+                    iteration,
+                    measured,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            SavePhase::KickSave {
+                iteration,
+                measured,
+            } => {
+                let span_start = window.frame_duration_snapshot();
+                let t0 = Instant::now();
+                self.ws.update(cx, |ws, cx| ws.save_active(window, cx));
+                let ui_stall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                self.phase = SavePhase::WaitSaved {
+                    iteration,
+                    measured,
+                    started: t0,
+                    ui_stall_ms,
+                    span_start,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            SavePhase::WaitSaved {
+                iteration,
+                measured,
+                started,
+                ui_stall_ms,
+                span_start,
+            } => {
+                if let Some(err) = self.ws.read(cx).last_file_error() {
+                    return self.fail(
+                        format!("save failed: {} ({})", err.title, err.reason),
+                        window,
+                    );
+                }
+                let (state, modified) = {
+                    let d = self.doc_handle.read(cx);
+                    (d.state(), d.is_modified(cx))
+                };
+                if state == DocState::Saving || modified {
+                    self.phase = SavePhase::WaitSaved {
+                        iteration,
+                        measured,
+                        started,
+                        ui_stall_ms,
+                        span_start,
+                    };
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                if state != DocState::Ready {
+                    return self.fail(
+                        format!("unexpected doc state after save: {state:?}"),
+                        window,
+                    );
+                }
+                let save_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+                match std::fs::metadata(&self.target_path) {
+                    Ok(meta) if meta.len() > 0 => self.saved_bytes = meta.len(),
+                    Ok(_) => return self.fail("saved file is empty".into(), window),
+                    Err(e) => return self.fail(format!("stat saved file: {e}"), window),
+                }
+                self.phase = SavePhase::SettleAfterSave {
+                    iteration,
+                    measured,
+                    save_wall_ms,
+                    ui_stall_ms,
+                    span_start,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            SavePhase::SettleAfterSave {
+                iteration,
+                measured,
+                save_wall_ms,
+                ui_stall_ms,
+                span_start,
+            } => {
+                let span_end = window.frame_duration_snapshot();
+                if measured {
+                    if let Err(e) = self.acc.record_span(&span_start, &span_end) {
+                        return self.fail(e, window);
+                    }
+                    self.ui_stall_ms.push(ui_stall_ms);
+                    self.save_wall_ms.push(save_wall_ms);
+                    self.max_ui_stall_ms = self.max_ui_stall_ms.max(ui_stall_ms);
+                }
+                let total = self.config.warmup + self.config.iterations;
+                let next_iter = iteration + 1;
+                if next_iter >= total {
+                    let report = self.build_report(window, cx);
+                    *self.outcome.borrow_mut() = Some(report);
+                    window.on_next_frame(|_, cx| cx.quit());
+                    return false;
+                }
+                self.phase = SavePhase::PrepareDirty {
+                    iteration: next_iter,
+                    measured: next_iter >= self.config.warmup,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            SavePhase::Done => false,
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(&mut self, window: &Window, cx: &mut App) -> Result<Value, String> {
+        let mut metrics = Map::new();
+        let mut warnings = self
+            .acc
+            .write_metrics(&mut metrics, window, cx, self.max_ui_stall_ms);
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during save script".into());
+        }
+        insert_summary(
+            &mut metrics,
+            "ui_stall_ms",
+            Summary::from_samples(&mut self.ui_stall_ms),
+        );
+        insert_summary(
+            &mut metrics,
+            "save_wall_ms",
+            Summary::from_samples(&mut self.save_wall_ms),
+        );
+        memory_metrics(&mut metrics);
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": self.acc.draw.len(),
+                "on_time": self.acc.on_time,
+                "late": self.acc.late,
+                "unmeasured": self.acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": {
+                "saved_bytes": self.saved_bytes,
+                "parts": self.parts,
+                "nets": self.nets,
+                "iterations_completed": self.ui_stall_ms.len(),
+            },
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn run_save(config: UiConfig) -> Result<Value, String> {
+    let state = Rc::new(TempStateDir::new("ui-save")?);
+    let doc = build_doc(config.sheet, 0)?;
+    let parts = doc.part_count();
+    let nets = doc.net_count();
+    let target_path = state.root().join("save-target.omnia");
+
+    let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
+    let result = run_shell_app("ui save", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(config.size, cx, true);
+        let mut doc_opt = Some(doc);
+
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(config.size.0), px(config.size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+
+            let doc_entity = cx.new(|_| doc_opt.take().expect("doc built once"));
+            let name = Document::name_for_path(&target_path);
+            let doc_handle = ws
+                .update(cx, |ws, cx| {
+                    ws.open_doc(doc_entity, Some(target_path.clone()), name, window, cx)
+                })
+                .expect("workspace mounts document");
+            if let Err(err) = apply_dirty_edit(&doc_handle, "SAVE_DIRTY", cx) {
+                *outcome.borrow_mut() = Some(Err(err));
+                window.on_next_frame(|_, cx| cx.quit());
+                return shell;
+            }
+
+            let driver = Rc::new(RefCell::new(SaveDriver {
+                config,
+                ws,
+                recovery_dir,
+                doc_handle,
+                target_path,
+                parts,
+                nets,
+                saved_bytes: 0,
+                phase: SavePhase::Startup(3),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::with_capacity(config.iterations as usize),
+                save_wall_ms: Vec::with_capacity(config.iterations as usize),
+                max_ui_stall_ms: 0.0,
+                started: Instant::now(),
+                outcome,
+            }));
+            schedule_driver(window, driver, SaveDriver::step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+// ---- Script: autosave (UB10) ---------------------------------------------------------------
+
+struct AutosaveBgResult {
+    recovery_id: String,
+    lock: Option<File>,
+    bytes_written: usize,
+    result: Result<bool, String>,
+}
+
+enum AutosavePhase {
+    Startup(u32),
+    CheckGestureGuard,
+    KickAutosave {
+        iteration: u32,
+        measured: bool,
+    },
+    WaitWritten {
+        iteration: u32,
+        measured: bool,
+        started: Instant,
+        ui_stall_ms: f64,
+        span_start: FrameDurationSnapshot,
+        slot: Rc<RefCell<Option<AutosaveBgResult>>>,
+    },
+    SettleAfterWrite {
+        iteration: u32,
+        measured: bool,
+        autosave_wall_ms: f64,
+        ui_stall_ms: f64,
+        span_start: FrameDurationSnapshot,
+    },
+    VerifyCleanDisarm,
+    Done,
+}
+
+struct AutosaveDriver {
+    config: UiConfig,
+    ws: Entity<Workspace>,
+    doc_handle: Entity<Document>,
+    recovery_dir: PathBuf,
+    parts: usize,
+    nets: usize,
+    recovery_bytes: usize,
+    gesture_predicate_active_during_drag: bool,
+    timer_armed_while_dirty: bool,
+    phase: AutosavePhase,
+    acc: FrameAccumulator,
+    ui_stall_ms: Vec<f64>,
+    autosave_wall_ms: Vec<f64>,
+    max_ui_stall_ms: f64,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl AutosaveDriver {
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, AutosavePhase::Done) {
+            AutosavePhase::Startup(remaining) => {
+                if remaining > 0 {
+                    self.phase = AutosavePhase::Startup(remaining - 1);
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                // Record UINV9/UD9 timer arm status instead of aborting the campaign on false so
+                // summarize.py can emit an explicit FAIL verdict.
+                self.timer_armed_while_dirty = self.ws.read(cx).has_active_autosave_timer();
+                self.phase = AutosavePhase::CheckGestureGuard;
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            AutosavePhase::CheckGestureGuard => {
+                // Verify the public gesture predicate `canvas_has_active_gesture` turns true
+                // during a live middle-mouse drag and returns false on release (the full 60 s
+                // timer deferral during gestures is proved by U2.7's fake-clock tests in
+                // `omnia-app/src/recovery.rs`).
+                let canvas = self.doc_handle.read(cx).canvas().clone();
+                let viewport = canvas.read(cx).viewport();
+                if f32::from(viewport.size.width) <= 0.0 || f32::from(viewport.size.height) <= 0.0 {
+                    return self.fail("autosave canvas viewport was not laid out".into(), window);
+                }
+                let center = point(
+                    viewport.origin.x + viewport.size.width * 0.5,
+                    viewport.origin.y + viewport.size.height * 0.5,
+                );
+                let before = canvas_has_active_gesture(canvas.read(cx), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Middle,
+                        position: center,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                let during = canvas_has_active_gesture(canvas.read(cx), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Middle,
+                        position: center,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                let after = canvas_has_active_gesture(canvas.read(cx), cx);
+                self.gesture_predicate_active_during_drag = !before && during && !after;
+                self.phase = AutosavePhase::KickAutosave {
+                    iteration: 0,
+                    measured: self.config.warmup == 0,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            AutosavePhase::KickAutosave {
+                iteration,
+                measured,
+            } => {
+                let span_start = window.frame_duration_snapshot();
+                let t0 = Instant::now();
+
+                // Times the public UI-thread autosave serialization + recovery-write path
+                // (`canvas_has_active_gesture`, `files::serialize_doc`, `RecoveryMeta`, background
+                // `try_lock_recovery_id` + `write_recovery_copy`). `AutosaveState::on_timer` is
+                // `pub(crate)` and runs on UK12's 60 s timer; its multi-document scheduling,
+                // input-idle deferral, and failure-toast coalescing are verified by U2.7's
+                // fake-clock tests (see Deviations in `docs/measurements/U2.8.md`).
+                let doc = self.doc_handle.read(cx);
+                if canvas_has_active_gesture(doc.canvas().read(cx), cx) {
+                    return self.fail(
+                        "unexpected active gesture during autosave iteration".into(),
+                        window,
+                    );
+                }
+                let doc_entity = doc.doc().clone();
+                let origin = match doc.path() {
+                    Some(p) => RecoveryOrigin::Path(p.to_path_buf()),
+                    None => RecoveryOrigin::Untitled,
+                };
+                let display_name = doc.name().to_string();
+                let serialized = files::serialize_doc(doc_entity.read(cx));
+                let (doc_bytes, _) = match serialized {
+                    Ok(pair) => pair,
+                    Err(e) => return self.fail(format!("autosave serialize failed: {e}"), window),
+                };
+                let bytes_len = doc_bytes.len();
+                let recovery_id = next_recovery_id();
+                let meta = RecoveryMeta {
+                    origin,
+                    display_name,
+                    saved_at: SystemTime::now(),
+                };
+                let dir = self.recovery_dir.clone();
+                let slot: Rc<RefCell<Option<AutosaveBgResult>>> = Rc::new(RefCell::new(None));
+                let slot_bg = slot.clone();
+                cx.spawn(async move |cx| {
+                    let cancelled = AtomicBool::new(false);
+                    let id_bg = recovery_id.clone();
+                    let dir_bg = dir.clone();
+                    let bg_out = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let lock = match try_lock_recovery_id(&dir_bg, &id_bg) {
+                                Ok(Some(f)) => Some(f),
+                                Ok(None) => {
+                                    return AutosaveBgResult {
+                                        recovery_id: id_bg,
+                                        lock: None,
+                                        bytes_written: 0,
+                                        result: Err("recovery id lock unexpectedly held".into()),
+                                    };
+                                }
+                                Err(e) => {
+                                    return AutosaveBgResult {
+                                        recovery_id: id_bg,
+                                        lock: None,
+                                        bytes_written: 0,
+                                        result: Err(format!("lock recovery id: {e}")),
+                                    };
+                                }
+                            };
+                            let write_res =
+                                write_recovery_copy(&dir_bg, &id_bg, &doc_bytes, &meta, &cancelled)
+                                    .map_err(|e| format!("write recovery copy: {e}"));
+                            AutosaveBgResult {
+                                recovery_id: id_bg,
+                                lock,
+                                bytes_written: bytes_len,
+                                result: write_res,
+                            }
+                        })
+                        .await;
+                    *slot_bg.borrow_mut() = Some(bg_out);
+                })
+                .detach();
+
+                let ui_stall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                self.phase = AutosavePhase::WaitWritten {
+                    iteration,
+                    measured,
+                    started: t0,
+                    ui_stall_ms,
+                    span_start,
+                    slot,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            AutosavePhase::WaitWritten {
+                iteration,
+                measured,
+                started,
+                ui_stall_ms,
+                span_start,
+                slot,
+            } => {
+                let done = slot.borrow_mut().take();
+                let Some(bg) = done else {
+                    self.phase = AutosavePhase::WaitWritten {
+                        iteration,
+                        measured,
+                        started,
+                        ui_stall_ms,
+                        span_start,
+                        slot,
+                    };
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                };
+                let autosave_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let (doc_path, meta_path) =
+                    recovery::recovery_paths(&self.recovery_dir, &bg.recovery_id);
+                let ok_files = doc_path.is_file() && meta_path.is_file();
+                // Release lock before deleting files so Windows can remove the lock file.
+                drop(bg.lock);
+                delete_recovery_files(&self.recovery_dir, &bg.recovery_id);
+
+                match bg.result {
+                    Ok(true) if ok_files => self.recovery_bytes = bg.bytes_written,
+                    Ok(true) => {
+                        return self
+                            .fail("recovery pair missing on disk after write".into(), window);
+                    }
+                    Ok(false) => {
+                        return self.fail("autosave write unexpectedly cancelled".into(), window);
+                    }
+                    Err(e) => return self.fail(e, window),
+                }
+
+                self.phase = AutosavePhase::SettleAfterWrite {
+                    iteration,
+                    measured,
+                    autosave_wall_ms,
+                    ui_stall_ms,
+                    span_start,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            AutosavePhase::SettleAfterWrite {
+                iteration,
+                measured,
+                autosave_wall_ms,
+                ui_stall_ms,
+                span_start,
+            } => {
+                let span_end = window.frame_duration_snapshot();
+                if measured {
+                    if let Err(e) = self.acc.record_span(&span_start, &span_end) {
+                        return self.fail(e, window);
+                    }
+                    self.ui_stall_ms.push(ui_stall_ms);
+                    self.autosave_wall_ms.push(autosave_wall_ms);
+                    self.max_ui_stall_ms = self.max_ui_stall_ms.max(ui_stall_ms);
+                }
+                let total = self.config.warmup + self.config.iterations;
+                let next_iter = iteration + 1;
+                if next_iter >= total {
+                    // Transition doc clean; verify UINV9 timer disarm on the next frame after
+                    // GPUI flushes the `DocumentEvent::Modified(false)` subscription to Workspace.
+                    self.doc_handle.update(cx, |doc, cx| doc.mark_saved(cx));
+                    self.phase = AutosavePhase::VerifyCleanDisarm;
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                self.phase = AutosavePhase::KickAutosave {
+                    iteration: next_iter,
+                    measured: next_iter >= self.config.warmup,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            AutosavePhase::VerifyCleanDisarm => {
+                let report = self.build_report(window, cx);
+                *self.outcome.borrow_mut() = Some(report);
+                window.on_next_frame(|_, cx| cx.quit());
+                false
+            }
+            AutosavePhase::Done => false,
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(&mut self, window: &Window, cx: &mut App) -> Result<Value, String> {
+        let mut metrics = Map::new();
+        let warnings = self
+            .acc
+            .write_metrics(&mut metrics, window, cx, self.max_ui_stall_ms);
+        insert_summary(
+            &mut metrics,
+            "ui_stall_ms",
+            Summary::from_samples(&mut self.ui_stall_ms),
+        );
+        insert_summary(
+            &mut metrics,
+            "autosave_wall_ms",
+            Summary::from_samples(&mut self.autosave_wall_ms),
+        );
+        memory_metrics(&mut metrics);
+
+        // Record UINV9 clean-document timer disarm status so summarize.py emits FAIL on false
+        // instead of aborting the campaign as INCOMPLETE.
+        let timer_cleared = !self.ws.read(cx).has_active_autosave_timer();
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": self.acc.draw.len(),
+                "on_time": self.acc.on_time,
+                "late": self.acc.late,
+                "unmeasured": self.acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": {
+                "recovery_bytes": self.recovery_bytes,
+                "parts": self.parts,
+                "nets": self.nets,
+                "gesture_predicate_active_during_drag": self.gesture_predicate_active_during_drag,
+                "autosave_timer_armed_while_dirty": self.timer_armed_while_dirty,
+                "autosave_timer_cleared_after_clean": timer_cleared,
+                "iterations_completed": self.ui_stall_ms.len(),
+            },
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn run_autosave(config: UiConfig) -> Result<Value, String> {
+    let state = Rc::new(TempStateDir::new("ui-autosave")?);
+    let recovery_dir = state.recovery_dir();
+    let doc = build_doc(config.sheet, 0)?;
+    let parts = doc.part_count();
+    let nets = doc.net_count();
+
+    let state_for_app = state.clone();
+    let result = run_shell_app("ui autosave", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, true, cx)?;
+        let options = shell_window_options(config.size, cx, true);
+        let mut doc_opt = Some(doc);
+
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(config.size.0), px(config.size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+
+            let doc_entity = cx.new(|_| doc_opt.take().expect("doc built once"));
+            let doc_handle = ws
+                .update(cx, |ws, cx| {
+                    ws.open_doc(doc_entity, None, "AutosaveBench".into(), window, cx)
+                })
+                .expect("workspace mounts document");
+            if let Err(err) = apply_dirty_edit(&doc_handle, "AUTOSAVE_DIRTY", cx) {
+                *outcome.borrow_mut() = Some(Err(err));
+                window.on_next_frame(|_, cx| cx.quit());
+                return shell;
+            }
+
+            let driver = Rc::new(RefCell::new(AutosaveDriver {
+                config,
+                ws,
+                doc_handle,
+                recovery_dir,
+                parts,
+                nets,
+                recovery_bytes: 0,
+                gesture_predicate_active_during_drag: false,
+                timer_armed_while_dirty: false,
+                phase: AutosavePhase::Startup(3),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::with_capacity(config.iterations as usize),
+                autosave_wall_ms: Vec::with_capacity(config.iterations as usize),
+                max_ui_stall_ms: 0.0,
+                started: Instant::now(),
+                outcome,
+            }));
+            schedule_driver(window, driver, AutosaveDriver::step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+// ---- Script: tabs (UB2 / UB6 / UB9 / UINV8) ------------------------------------------------
+
+enum TabsPhase {
+    Startup(u32),
+    ActivateForSeed(usize),
+    ApplySeed(usize),
+    CaptureOracle,
+    Switching {
+        step: u32,
+        baseline: Option<Box<FrameDurationSnapshot>>,
+        sheet_paints_start: u64,
+    },
+    Done,
+}
+
+struct TabsDriver {
+    config: UiConfig,
+    ws: Entity<Workspace>,
+    recovery_dir: PathBuf,
+    docs: Vec<Entity<Document>>,
+    oracle: Vec<DocStateOracle>,
+    phase: TabsPhase,
+    dispatch_ms: Vec<f64>,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl TabsDriver {
+    fn total_sheet_paints(&self, cx: &App) -> u64 {
+        self.docs
+            .iter()
+            .filter_map(|d| d.read(cx).canvas().read(cx).overlay())
+            .map(|o| o.read(cx).sheet_paint_count(cx))
+            .sum()
+    }
+
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, TabsPhase::Done) {
+            TabsPhase::Startup(remaining) => {
+                if remaining > 0 {
+                    self.phase = TabsPhase::Startup(remaining - 1);
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    return true;
+                }
+                self.phase = TabsPhase::ActivateForSeed(0);
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            TabsPhase::ActivateForSeed(idx) => {
+                if idx < self.docs.len() {
+                    self.ws.update(cx, |ws, cx| ws.activate(idx, window, cx));
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    self.phase = TabsPhase::ApplySeed(idx);
+                    return true;
+                }
+                // Return to tab 0 and wait one frame so tab 0 is rendered before oracle capture.
+                self.ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                self.ws.update(cx, |_, cx| cx.notify());
+                self.phase = TabsPhase::CaptureOracle;
+                true
+            }
+            TabsPhase::ApplySeed(idx) => {
+                let doc = self.docs[idx].clone();
+                let canvas = doc.read(cx).canvas().clone();
+                let viewport = canvas.read(cx).viewport();
+                if f32::from(viewport.size.width) <= 0.0 || f32::from(viewport.size.height) <= 0.0 {
+                    return self.fail(
+                        format!("tab {idx} canvas viewport was not laid out before seeding"),
+                        window,
+                    );
+                }
+                let center = point(
+                    viewport.origin.x + viewport.size.width * 0.5,
+                    viewport.origin.y + viewport.size.height * 0.5,
+                );
+                if idx == 0 {
+                    // Pan and zoom tab 0 using real input so SheetCanvas + OverlayView stay in sync.
+                    let pan_to = point(center.x + px(48.0), center.y - px(24.0));
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Middle,
+                            position: center,
+                            modifiers: Modifiers::none(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            position: pan_to,
+                            pressed_button: Some(MouseButton::Middle),
+                            modifiers: Modifiers::none(),
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button: MouseButton::Middle,
+                            position: pan_to,
+                            modifiers: Modifiers::none(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::Scroll(ScrollEvent {
+                            position: center,
+                            delta: ScrollDelta::Lines(point(0.0, 3.0)),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    // Select the first part (when present) and build both undo + redo depth.
+                    let first_part = doc
+                        .read(cx)
+                        .doc()
+                        .read(cx)
+                        .parts()
+                        .next()
+                        .map(|(id, _)| ItemId::Part(id));
+                    if let Some(item) = first_part
+                        && let Some(overlay) = canvas.read(cx).overlay()
+                    {
+                        overlay.update(cx, |o, cx| o.set_selection(vec![item], cx));
+                    }
+                    if let Err(e) = apply_dirty_edit(&doc, "UINV8_A", cx)
+                        .and_then(|()| apply_dirty_edit(&doc, "UINV8_B", cx))
+                        .and_then(|()| toggle_undo_redo_dirty(&doc, true, cx))
+                    {
+                        return self.fail(e, window);
+                    }
+                } else if idx == 1 {
+                    // Distinct zoom and tool on tab 1.
+                    window.dispatch_event(
+                        PlatformInput::Scroll(ScrollEvent {
+                            position: center,
+                            delta: ScrollDelta::Lines(point(0.0, -3.0)),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    canvas.update(cx, |c, cx| c.set_tool(Tool::Wire, cx));
+                }
+                self.phase = TabsPhase::ActivateForSeed(idx + 1);
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            TabsPhase::CaptureOracle => {
+                let mut oracle = Vec::with_capacity(self.docs.len());
+                for doc in &self.docs {
+                    match DocStateOracle::capture(doc, cx) {
+                        Ok(snap) => oracle.push(snap),
+                        Err(e) => return self.fail(e, window),
+                    }
+                }
+                self.oracle = oracle;
+                self.phase = TabsPhase::Switching {
+                    step: 0,
+                    baseline: None,
+                    sheet_paints_start: 0,
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            TabsPhase::Switching {
+                step,
+                mut baseline,
+                mut sheet_paints_start,
+            } => {
+                let warmup = self.config.warmup;
+                let last = warmup + self.config.iterations;
+
+                if step == warmup {
+                    baseline = Some(Box::new(window.frame_duration_snapshot()));
+                    sheet_paints_start = self.total_sheet_paints(cx);
+                    self.started = Instant::now();
+                }
+
+                if step == last {
+                    let Some(base) = baseline.as_deref() else {
+                        return self.fail("tabs baseline snapshot missing".into(), window);
+                    };
+                    let report = self.build_report(window, cx, base, sheet_paints_start);
+                    *self.outcome.borrow_mut() = Some(report);
+                    window.on_next_frame(|_, cx| cx.quit());
+                    return false;
+                }
+
+                let prev_active = self.ws.read(cx).active_index().unwrap_or(0);
+                let expected_active = (prev_active + 1) % self.docs.len();
+                let t0 = Instant::now();
+                self.ws.update(cx, |ws, cx| ws.next_tab(window, cx));
+                let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let actual_active = self.ws.read(cx).active_index();
+                if actual_active != Some(expected_active) {
+                    return self.fail(
+                        format!(
+                            "next_tab switched to {actual_active:?}, expected Some({expected_active})"
+                        ),
+                        window,
+                    );
+                }
+                if step >= warmup {
+                    self.dispatch_ms.push(dt_ms);
+                }
+                self.phase = TabsPhase::Switching {
+                    step: step + 1,
+                    baseline,
+                    sheet_paints_start,
+                };
+                true
+            }
+            TabsPhase::Done => false,
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(
+        &mut self,
+        window: &Window,
+        cx: &App,
+        baseline: &FrameDurationSnapshot,
+        sheet_paints_start: u64,
+    ) -> Result<Value, String> {
+        let end = window.frame_duration_snapshot();
+        let mut acc = FrameAccumulator::new();
+        acc.record_span(baseline, &end)?;
+
+        // UINV8: record mismatches in the report rather than aborting the campaign as INCOMPLETE
+        // so summarize.py emits an explicit FAIL verdict.
+        let mut uinv8_failures = Vec::new();
+        for (i, (doc, expected)) in self.docs.iter().zip(self.oracle.iter()).enumerate() {
+            let actual = DocStateOracle::capture(doc, cx)?;
+            if &actual != expected {
+                uinv8_failures.push(format!(
+                    "tab {i} mismatch after {} switches: expected {expected:?}, actual {actual:?}",
+                    self.config.iterations
+                ));
+            }
+        }
+        let uinv8_preserved = uinv8_failures.is_empty();
+
+        let sheet_paints = self
+            .total_sheet_paints(cx)
+            .saturating_sub(sheet_paints_start);
+
+        let mut metrics = Map::new();
+        let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during tabs script".into());
+        }
+        insert_summary(
+            &mut metrics,
+            "dispatch_ms",
+            Summary::from_samples(&mut self.dispatch_ms),
+        );
+        memory_metrics(&mut metrics);
+
+        if acc.draw.len() != u64::from(self.config.iterations) {
+            warnings.push(format!(
+                "GPUI drew {} frames during {} tab switches",
+                acc.draw.len(),
+                self.config.iterations
+            ));
+        }
+
+        let counts = sheet_item_counts(self.config.sheet);
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": acc.draw.len(),
+                "on_time": acc.on_time,
+                "late": acc.late,
+                "unmeasured": acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": {
+                "docs": self.docs.len(),
+                "switches": self.config.iterations,
+                "parts_per_doc": counts.map(|(p, _)| p),
+                "wires_per_doc": counts.map(|(_, w)| w),
+                "uinv8_preserved": uinv8_preserved,
+                "uinv8_failures": uinv8_failures,
+                "sheet_paints": sheet_paints,
+                "sheet_kind": match self.config.sheet {
+                    Sheet::Stress(kind) => Some(sheet_kind_name(kind)),
+                    _ => None,
+                },
+            },
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn run_tabs(config: UiConfig) -> Result<Value, String> {
+    let state = Rc::new(TempStateDir::new("ui-tabs")?);
+    let mut built_docs = Vec::with_capacity(config.docs);
+    for i in 0..config.docs {
+        built_docs.push(build_doc(config.sheet, i as u64)?);
+    }
+
+    let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
+    let result = run_shell_app("ui tabs", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(config.size, cx, true);
+
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(config.size.0), px(config.size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+
+            let mut docs = Vec::with_capacity(built_docs.len());
+            for (i, doc) in built_docs.into_iter().enumerate() {
+                let doc_entity = cx.new(|_| doc);
+                let name = format!("Tab {}", i + 1);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(doc_entity, None, name.into(), window, cx)
+                    })
+                    .expect("workspace mounts tab document");
+                docs.push(handle);
+            }
+            ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+
+            let driver = Rc::new(RefCell::new(TabsDriver {
+                config,
+                ws,
+                recovery_dir,
+                docs,
+                oracle: Vec::new(),
+                phase: TabsPhase::Startup(3),
+                dispatch_ms: Vec::with_capacity(config.iterations as usize),
+                started: Instant::now(),
+                outcome,
+            }));
+            schedule_driver(window, driver, TabsDriver::step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_script_parsing_and_defaults() {
+        for name in UiScript::NAMES {
+            let parsed = UiScript::parse(name).expect("valid script");
+            assert_eq!(parsed.name(), name);
+        }
+        assert!(UiScript::parse("unknown").is_err());
+        assert_eq!(UiScript::Tabs.default_docs(), 2);
+        assert_eq!(UiScript::Open.default_docs(), 1);
+        assert_eq!(UiScript::Save.default_docs(), 1);
+        assert_eq!(UiScript::Autosave.default_docs(), 1);
+    }
+
+    #[test]
+    fn ui_config_validation_rejects_invalid_combinations() {
+        let base = UiConfig {
+            sheet: Sheet::Stress(StressSheet::Parts10k),
+            script: UiScript::Open,
+            docs: 1,
+            iterations: 5,
+            warmup: 1,
+            size: SHELL_WINDOW,
+        };
+        assert!(base.validate().is_ok());
+        assert!(
+            UiConfig {
+                sheet: Sheet::Stress(StressSheet::Embedded10k),
+                ..base
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            UiConfig {
+                sheet: Sheet::Placeholder,
+                ..base
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiConfig {
+                script: UiScript::Tabs,
+                docs: 1,
+                ..base
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiConfig {
+                script: UiScript::Tabs,
+                docs: 2,
+                ..base
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            UiConfig {
+                iterations: 0,
+                ..base
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn shell_idle_config_validation() {
+        let ok = ShellIdleConfig {
+            sheet: Sheet::Empty,
+            docs: 2,
+            modified: true,
+            size: SHELL_WINDOW,
+            seconds: 10.0,
+            settle: Duration::from_secs(1),
+        };
+        assert!(ok.validate().is_ok());
+        assert!(ShellIdleConfig { docs: 0, ..ok }.validate().is_err());
+        assert!(
+            ShellIdleConfig {
+                sheet: Sheet::T01,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn shell_render_snapshot_delta_and_total() {
+        let start = ShellRenderSnapshot {
+            shell: 2,
+            modal: 1,
+            workspace: 2,
+            title_bar: 2,
+            menu_bar: 1,
+            toolbar: 2,
+            tab_strip: 2,
+            status_bar: 2,
+            readouts: 2,
+            toast_layer: 1,
+            instrument_strip: 1,
+            panels: 3,
+            canvases: 2,
+            sheet_paints: 2,
+        };
+        let same = start.delta(&start);
+        assert_eq!(same.total_view_renders(), 0);
+        assert_eq!(same.sheet_paints, 0);
+
+        let mut after = start.clone();
+        after.shell += 1;
+        after.readouts += 2;
+        let diff = after.delta(&start);
+        assert_eq!(diff.shell, 1);
+        assert_eq!(diff.readouts, 2);
+        assert_eq!(diff.total_view_renders(), 3);
+    }
+
+    #[test]
+    fn temp_state_dir_creates_and_cleans_up() {
+        let path;
+        {
+            let dir = TempStateDir::new("unit-test").expect("create temp state dir");
+            path = dir.root().to_path_buf();
+            assert!(dir.recovery_dir().is_dir());
+        }
+        assert!(!path.exists(), "TempStateDir must clean up on Drop");
+    }
+
+    #[test]
+    fn dirty_label_applies_cleanly_on_empty_and_1k_docs() {
+        for sheet in [Sheet::Empty, Sheet::Stress(StressSheet::Parts1k)] {
+            let mut doc = build_doc(sheet, 0).expect("build doc");
+            let cursor_0 = doc.history_cursor();
+            doc.apply(dirty_label("TEST_A")).expect("apply label");
+            let cursor_1 = doc.history_cursor();
+            assert_ne!(cursor_0, cursor_1);
+            assert!(doc.can_undo());
+            assert!(!doc.can_redo());
+            assert!(doc.undo().is_some());
+            assert_eq!(doc.history_cursor(), cursor_0);
+            assert!(doc.can_redo());
+            assert!(doc.redo().is_some());
+            assert_eq!(doc.history_cursor(), cursor_1);
+        }
+    }
+
+    #[test]
+    fn embedded_10k_roundtrip_loads_and_matches_counts() {
+        // Exercises the exact P3.1 UB10 sheet (`embedded-10k`) through `omnia-app`'s file path.
+        let doc = build_doc(Sheet::Stress(StressSheet::Embedded10k), 0).expect("embedded-10k");
+        assert_eq!(doc.part_count(), 10_000);
+        assert_eq!(doc.part_defs().count(), 50);
+        let expected_nets = doc.net_count();
+        let (bytes, _) = files::serialize_doc(&doc).expect("serialize embedded-10k");
+        assert!(!bytes.is_empty());
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let reloaded = files::load_doc_from_bytes(&bytes, &library).expect("load embedded-10k");
+        assert_eq!(reloaded.part_count(), 10_000);
+        assert_eq!(reloaded.net_count(), expected_nets);
+        assert_eq!(reloaded.part_defs().count(), 50);
+    }
+
+    #[cfg(feature = "headless")]
+    mod headless_drivers {
+        use super::*;
+        use gpui::{TestAppContext, VisualTestContext};
+
+        fn open_headless_shell(
+            app: &mut TestAppContext,
+            state: &TempStateDir,
+            autosave_enabled: bool,
+            build_ws: impl FnOnce(&mut gpui::Context<Workspace>) -> Workspace + 'static,
+        ) -> (Entity<Shell>, Entity<Workspace>, VisualTestContext) {
+            app.update(|cx| {
+                install_shell_globals(state, autosave_enabled, cx).expect("install shell globals");
+            });
+            let ws_slot = Rc::new(RefCell::new(None));
+            let w_out = ws_slot.clone();
+            let handle = app.add_window(move |window, cx| {
+                let ws = cx.new(build_ws);
+                *w_out.borrow_mut() = Some(ws.clone());
+                Shell::new(ws, window, cx)
+            });
+            let shell = handle.entity(app).expect("shell entity");
+            let cx = VisualTestContext::from_window(handle.into(), app);
+            cx.run_until_parked();
+            let ws = ws_slot.borrow().clone().expect("workspace created");
+            (shell, ws, cx)
+        }
+
+        fn drive_until_outcome(cx: &mut VisualTestContext, outcome: &Outcome) -> Value {
+            for _ in 0..400 {
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                cx.run_until_parked();
+                if let Some(res) = outcome.borrow_mut().take() {
+                    return res.expect("driver succeeded");
+                }
+            }
+            panic!("driver did not finish within 400 simulated frames");
+        }
+
+        #[test]
+        fn headless_open_driver_produces_ub10_report() {
+            let state = TempStateDir::new("headless-open").expect("temp dir");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let expected_parts = doc.part_count();
+            let expected_nets = doc.net_count();
+            let (bytes, _) = files::serialize_doc(&doc).expect("serialize 1k");
+            let fixture_bytes = bytes.len();
+            let fixture_path = state.root().join("open-1k.omnia");
+            files::save_bytes(&fixture_path, &bytes).expect("write fixture");
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_sheet(cx)
+            });
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::Open,
+                docs: 1,
+                iterations: 2,
+                warmup: 1,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(OpenDriver {
+                config,
+                ws,
+                recovery_dir: state.recovery_dir(),
+                fixture_path,
+                fixture_bytes,
+                expected_parts,
+                expected_nets,
+                phase: OpenPhase::Startup(2),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::new(),
+                load_wall_ms: Vec::new(),
+                step_gap_ms: Vec::new(),
+                max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
+                frames_during_load: Vec::new(),
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver, OpenDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert_eq!(report["schema"], json!(SCHEMA));
+            assert_eq!(report["kind"], json!("ui"));
+            assert_eq!(report["config"]["script"], json!("open"));
+            assert_eq!(report["details"]["parts"], json!(1000));
+            assert_eq!(report["details"]["iterations_completed"], json!(2));
+            assert!(report["metrics"]["max_frame_ms"].is_number());
+            assert!(report["metrics"]["step_gap_ms"]["max"].is_number());
+            assert!(report["metrics"]["ui_stall_ms"]["p99"].is_number());
+            assert!(report["metrics"]["load_wall_ms"]["p99"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                .expect("open report is compare-compatible");
+            assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_open_driver_catches_inter_frame_ui_stall() {
+            // B1 regression: an inter-frame UI-thread stall (such as a slow `finish_open_result`
+            // mount before `cx.notify()`) must surface in `step_gap_ms.max` and `max_frame_ms`.
+            let state = TempStateDir::new("headless-open-stall").expect("temp dir");
+            let doc = build_doc(Sheet::Empty, 0).expect("empty doc");
+            let (bytes, _) = files::serialize_doc(&doc).expect("serialize empty");
+            let fixture_bytes = bytes.len();
+            let fixture_path = state.root().join("open-stall.omnia");
+            files::save_bytes(&fixture_path, &bytes).expect("write fixture");
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_sheet(cx)
+            });
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Empty,
+                script: UiScript::Open,
+                docs: 1,
+                iterations: 1,
+                warmup: 0,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(OpenDriver {
+                config,
+                ws,
+                recovery_dir: state.recovery_dir(),
+                fixture_path,
+                fixture_bytes,
+                expected_parts: 0,
+                expected_nets: 0,
+                phase: OpenPhase::Startup(1),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::new(),
+                load_wall_ms: Vec::new(),
+                step_gap_ms: Vec::new(),
+                max_ui_call_ms: 0.0,
+                max_step_gap_ms: 0.0,
+                frames_during_load: Vec::new(),
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver.clone(), OpenDriver::step));
+
+            let mut injected = false;
+            let mut report = None;
+            for _ in 0..400 {
+                if !injected && matches!(driver.borrow().phase, OpenPhase::WaitReady { .. }) {
+                    // Simulate a 65 ms synchronous UI-thread stall between frames (exceeding B5 50 ms).
+                    std::thread::sleep(Duration::from_millis(65));
+                    injected = true;
+                }
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                cx.run_until_parked();
+                if let Some(res) = outcome.borrow_mut().take() {
+                    report = Some(res.expect("driver succeeded"));
+                    break;
+                }
+            }
+            assert!(injected, "stall must be injected during WaitReady");
+            let report = report.expect("open driver finished");
+            let max_frame = report["metrics"]["max_frame_ms"].as_f64().unwrap();
+            let step_gap = report["metrics"]["step_gap_ms"]["max"].as_f64().unwrap();
+            assert!(
+                step_gap >= 60.0,
+                "expected step_gap_ms.max >= 60 ms, got {step_gap}"
+            );
+            assert!(
+                max_frame >= 60.0,
+                "expected max_frame_ms >= 60 ms to catch >50 ms UI stall, got {max_frame}"
+            );
+        }
+
+        #[test]
+        fn headless_save_driver_produces_ub10_report() {
+            let state = TempStateDir::new("headless-save").expect("temp dir");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let parts = doc.part_count();
+            let nets = doc.net_count();
+            let target_path = state.root().join("save-1k.omnia");
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let doc_handle = cx.update(|window, cx| {
+                let doc_entity = cx.new(|_| doc);
+                let name = Document::name_for_path(&target_path);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(doc_entity, Some(target_path.clone()), name, window, cx)
+                    })
+                    .expect("open doc");
+                apply_dirty_edit(&handle, "SAVE_DIRTY", cx).expect("dirty edit");
+                handle
+            });
+            cx.run_until_parked();
+
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::Save,
+                docs: 1,
+                iterations: 3,
+                warmup: 1,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(SaveDriver {
+                config,
+                ws,
+                recovery_dir: state.recovery_dir(),
+                doc_handle,
+                target_path,
+                parts,
+                nets,
+                saved_bytes: 0,
+                phase: SavePhase::Startup(2),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::new(),
+                save_wall_ms: Vec::new(),
+                max_ui_stall_ms: 0.0,
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver, SaveDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert_eq!(report["config"]["script"], json!("save"));
+            assert_eq!(report["details"]["iterations_completed"], json!(3));
+            assert!(report["details"]["saved_bytes"].as_u64().unwrap_or(0) > 0);
+            assert!(report["metrics"]["ui_stall_ms"]["p99"].is_number());
+            assert!(report["metrics"]["save_wall_ms"]["p99"].is_number());
+            assert!(report["metrics"]["max_frame_ms"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                .expect("save report is compare-compatible");
+            assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_autosave_driver_checks_gesture_predicate_and_produces_ub10_report() {
+            let state = TempStateDir::new("headless-autosave").expect("temp dir");
+            let recovery_dir = state.recovery_dir();
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let parts = doc.part_count();
+            let nets = doc.net_count();
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, true, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let doc_handle = cx.update(|window, cx| {
+                let doc_entity = cx.new(|_| doc);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(doc_entity, None, "AutosaveTest".into(), window, cx)
+                    })
+                    .expect("open doc");
+                apply_dirty_edit(&handle, "AUTOSAVE_DIRTY", cx).expect("dirty edit");
+                handle
+            });
+            cx.run_until_parked();
+
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::Autosave,
+                docs: 1,
+                iterations: 3,
+                warmup: 1,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(AutosaveDriver {
+                config,
+                ws,
+                doc_handle,
+                recovery_dir,
+                parts,
+                nets,
+                recovery_bytes: 0,
+                gesture_predicate_active_during_drag: false,
+                timer_armed_while_dirty: false,
+                phase: AutosavePhase::Startup(2),
+                acc: FrameAccumulator::new(),
+                ui_stall_ms: Vec::new(),
+                autosave_wall_ms: Vec::new(),
+                max_ui_stall_ms: 0.0,
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver, AutosaveDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert_eq!(report["config"]["script"], json!("autosave"));
+            assert_eq!(
+                report["details"]["gesture_predicate_active_during_drag"],
+                json!(true)
+            );
+            assert_eq!(
+                report["details"]["autosave_timer_armed_while_dirty"],
+                json!(true)
+            );
+            assert_eq!(
+                report["details"]["autosave_timer_cleared_after_clean"],
+                json!(true)
+            );
+            assert_eq!(report["details"]["iterations_completed"], json!(3));
+            assert!(report["metrics"]["ui_stall_ms"]["p99"].is_number());
+            assert!(report["metrics"]["autosave_wall_ms"]["p99"].is_number());
+            let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                .expect("autosave report is compare-compatible");
+            assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_tabs_driver_preserves_uinv8_and_produces_ub2_ub6_report() {
+            let state = TempStateDir::new("headless-tabs").expect("temp dir");
+            let doc0 = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("doc0");
+            let doc1 = build_doc(Sheet::Stress(StressSheet::Parts1k), 1).expect("doc1");
+
+            let mut app = TestAppContext::single();
+            let (_shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let docs = cx.update(|window, cx| {
+                let mut handles = Vec::new();
+                for (i, doc) in [doc0, doc1].into_iter().enumerate() {
+                    let entity = cx.new(|_| doc);
+                    let handle = ws
+                        .update(cx, |ws, cx| {
+                            ws.open_doc(entity, None, format!("Tab {}", i + 1).into(), window, cx)
+                        })
+                        .expect("open tab");
+                    handles.push(handle);
+                }
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                handles
+            });
+            cx.run_until_parked();
+
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::Tabs,
+                docs: 2,
+                iterations: 6,
+                warmup: 2,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(TabsDriver {
+                config,
+                ws,
+                recovery_dir: state.recovery_dir(),
+                docs,
+                oracle: Vec::new(),
+                phase: TabsPhase::Startup(2),
+                dispatch_ms: Vec::new(),
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver.clone(), TabsDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            {
+                let d = driver.borrow();
+                assert_eq!(d.oracle.len(), 2);
+                assert_ne!(
+                    d.oracle[0], d.oracle[1],
+                    "tabs oracle must seed distinct per-tab state"
+                );
+                assert!(d.oracle[0].can_undo && d.oracle[0].can_redo);
+                assert!(!d.oracle[0].selection.is_empty());
+                assert_eq!(d.oracle[1].tool, Tool::Wire);
+            }
+            assert_eq!(report["config"]["script"], json!("tabs"));
+            assert_eq!(report["details"]["uinv8_preserved"], json!(true));
+            assert_eq!(report["details"]["switches"], json!(6));
+            assert!(report["metrics"]["dispatch_ms"]["p99"].is_number());
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                .expect("tabs report is compare-compatible");
+            assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_idle_shell_has_zero_renders_over_10s_with_modified_doc() {
+            let state = TempStateDir::new("headless-idle").expect("temp dir");
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, true, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            cx.update(|window, cx| {
+                for i in 0..2 {
+                    let entity = cx.new(|_| Doc::new());
+                    let handle = ws
+                        .update(cx, |ws, cx| {
+                            ws.open_doc(entity, None, format!("Sheet {}", i + 1).into(), window, cx)
+                        })
+                        .expect("open idle doc");
+                    if i == 0 {
+                        apply_dirty_edit(&handle, "IDLE_MODIFIED", cx).expect("dirty edit");
+                    }
+                }
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+            });
+            cx.run_until_parked();
+            // Advance 1 s settle window.
+            cx.background_executor.advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+
+            let start_snap = cx.update(|_, cx| ShellRenderSnapshot::capture(&shell, cx));
+            // Advance 10 s idle window (UB4 / UTC-idle): autosave is at 60 s, so 0 renders.
+            cx.background_executor
+                .advance_clock(Duration::from_secs(10));
+            cx.run_until_parked();
+            let end_snap = cx.update(|_, cx| ShellRenderSnapshot::capture(&shell, cx));
+            let delta = end_snap.delta(&start_snap);
+            assert_eq!(
+                delta.total_view_renders(),
+                0,
+                "UB4/UTC-idle: unexpected shell view renders during 10 s idle: {:?}",
+                delta
+            );
+            assert_eq!(delta.sheet_paints, 0);
+            let (modified_docs, toasts, autosave_armed) = cx.update(|_, cx| {
+                let ws_ref = ws.read(cx);
+                let modified = ws_ref
+                    .documents()
+                    .iter()
+                    .filter(|d| d.read(cx).is_modified(cx))
+                    .count();
+                let toasts = ws_ref
+                    .toast_layer()
+                    .map_or(0, |t| t.read(cx).toasts().len());
+                (modified, toasts, ws_ref.has_active_autosave_timer())
+            });
+            assert_eq!(modified_docs, 1);
+            assert_eq!(toasts, 0);
+            assert!(autosave_armed);
+        }
+    }
+}

@@ -3898,6 +3898,7 @@ dependencies = [
  "image",
  "libc",
  "omnia-agent",
+ "omnia-app",
  "omnia-canvas",
  "omnia-circuit",
  "omnia-doc",
