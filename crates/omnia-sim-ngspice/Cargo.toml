@@ -1,0 +1,21 @@
+[package]
+name = "omnia-sim-ngspice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# sim-plan.md section 5, SD5, SD12, SINV1: GPUI-free host adapter speaking binary stdio IPC
+# with the isolated `omnia-ngspice-worker` subprocess.
+[dependencies]
+omnia-doc = { path = "../omnia-doc" }
+omnia-sim = { path = "../omnia-sim" }
+
+[dev-dependencies]
+omnia-circuit = { path = "../omnia-circuit" }
+omnia-parts = { path = "../omnia-parts" }
+omnia-symbols = { path = "../omnia-symbols" }
+
+[lints.clippy]
+# SINV2 / AGENTS.md determinism: reject all hash-map and hash-set iteration paths.
+iter_over_hash_type = "deny"
