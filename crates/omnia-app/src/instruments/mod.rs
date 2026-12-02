@@ -3,4 +3,5 @@
 pub mod layer;
 pub mod strip;
 
+pub use layer::InstrumentLayer;
 pub use strip::InstrumentStrip;

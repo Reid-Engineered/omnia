@@ -15,6 +15,7 @@ use gpui::{
 use std::rc::Rc;
 
 const HEADER_HEIGHT: f32 = 38.0;
+const FRAME_BORDER: f32 = 1.0;
 
 struct Frame {
     kind: InstrumentKind,
@@ -33,6 +34,7 @@ pub struct InstrumentLayer {
     frames: Vec<Frame>,
     area: Size<Pixels>,
     drag: Option<Drag>,
+    renders: u64,
 }
 
 impl InstrumentLayer {
@@ -42,7 +44,41 @@ impl InstrumentLayer {
             frames: Vec::new(),
             area: Size::default(),
             drag: None,
+            renders: 0,
         }
+    }
+
+    /// Whether a floating frame for `kind` is currently open.
+    pub fn is_open(&self, kind: InstrumentKind) -> bool {
+        self.frames.iter().any(|frame| frame.kind == kind)
+    }
+
+    /// The topmost open instrument frame in z-order, if any.
+    pub fn top_kind(&self) -> Option<InstrumentKind> {
+        self.frames.last().map(|frame| frame.kind)
+    }
+
+    /// Current sheet-relative top-left origin of an open frame.
+    pub fn frame_origin(&self, kind: InstrumentKind) -> Option<Point<Pixels>> {
+        self.frames
+            .iter()
+            .find(|frame| frame.kind == kind)
+            .map(|frame| frame.origin)
+    }
+
+    /// Number of currently open floating frames.
+    pub fn open_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// How many times this view has rendered.
+    pub fn render_count(&self) -> u64 {
+        self.renders
+    }
+
+    /// Cancels any active header drag without closing open frames (e.g. when a modal opens).
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
     }
 
     /// Opens a default frame or raises the existing one.
@@ -83,11 +119,25 @@ impl InstrumentLayer {
         if self.area == area.size {
             return;
         }
+        let prev_area = self.area;
         self.area = area.size;
-        for frame in &mut self.frames {
-            frame.origin = clamp_origin(frame.origin, preferred_size(frame.kind), self.area);
+        if self.frames.is_empty() {
+            return;
         }
-        cx.notify();
+        let mut changed = false;
+        for frame in &mut self.frames {
+            let pref = preferred_size(frame.kind);
+            let old_w = frame_width(pref.width, prev_area.width);
+            let new_w = frame_width(pref.width, self.area.width);
+            let next = clamp_origin(frame.origin, pref, self.area);
+            if frame.origin != next || old_w != new_w {
+                frame.origin = next;
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     fn activate(
@@ -143,8 +193,13 @@ impl InstrumentLayer {
         }
     }
 
-    fn close(&mut self, kind: InstrumentKind, window: &Window, cx: &mut Context<Self>) {
+    /// Closes the floating frame for `kind`, releasing its key target and strip dot.
+    pub fn close(&mut self, kind: InstrumentKind, window: &Window, cx: &mut Context<Self>) {
+        let before = self.frames.len();
         self.frames.retain(|frame| frame.kind != kind);
+        if self.frames.len() == before {
+            return;
+        }
         if self.drag.as_ref().is_some_and(|drag| drag.kind == kind) {
             self.drag = None;
         }
@@ -176,7 +231,7 @@ impl InstrumentLayer {
     }
 }
 
-fn key_target(kind: InstrumentKind) -> KeyTarget {
+pub(crate) fn key_target(kind: InstrumentKind) -> KeyTarget {
     let index = InstrumentKind::ALL
         .iter()
         .position(|item| *item == kind)
@@ -193,19 +248,36 @@ fn preferred_size(kind: InstrumentKind) -> Size<Pixels> {
     }
 }
 
+fn frame_width(preferred: Pixels, area_width: Pixels) -> Pixels {
+    if area_width > px(0.0) {
+        preferred.min(area_width)
+    } else {
+        preferred
+    }
+}
+
 fn clamp_origin(origin: Point<Pixels>, frame: Size<Pixels>, area: Size<Pixels>) -> Point<Pixels> {
-    point(
+    let x = if area.width > px(0.0) {
         origin
             .x
-            .clamp(px(0.0), (area.width - frame.width).max(px(0.0))),
-        origin
-            .y
-            .clamp(px(0.0), (area.height - px(HEADER_HEIGHT)).max(px(0.0))),
-    )
+            .clamp(px(0.0), (area.width - frame.width).max(px(0.0)))
+    } else {
+        origin.x.max(px(0.0))
+    };
+    let y = if area.height > px(0.0) {
+        origin.y.clamp(
+            px(0.0),
+            (area.height - px(HEADER_HEIGHT + FRAME_BORDER)).max(px(0.0)),
+        )
+    } else {
+        origin.y.max(px(0.0))
+    };
+    point(x, y)
 }
 
 impl Render for InstrumentLayer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         let owner = cx.weak_entity();
         let track_pointer = canvas(
             move |bounds, window, cx| {
@@ -251,7 +323,7 @@ impl Render for InstrumentLayer {
                         .absolute()
                         .left(frame.origin.x)
                         .top(frame.origin.y)
-                        .w(preferred.width.min(self.area.width))
+                        .w(frame_width(preferred.width, self.area.width))
                         .h(preferred.height),
                 )
             }))
@@ -273,6 +345,7 @@ impl Render for FloatingFrame {
         let header_owner = self.owner.clone();
         let close_owner = self.owner.clone();
         let selector = spec.id.replace("window.instrument.", "instrument-frame-");
+        let header_selector = format!("{selector}-header");
         let close_selector = format!("{selector}-close");
         let designator = match kind {
             InstrumentKind::Oscilloscope => "XSC1",
@@ -298,16 +371,19 @@ impl Render for FloatingFrame {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                body_owner
-                    .update(cx, |layer, cx| layer.activate(kind, None, window, cx))
-                    .ok();
+            .on_any_mouse_down(move |event, window, cx| {
+                if event.button == MouseButton::Left {
+                    body_owner
+                        .update(cx, |layer, cx| layer.activate(kind, None, window, cx))
+                        .ok();
+                }
                 cx.stop_propagation();
             })
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .id("instrument-header")
-                    .debug_selector(move || format!("instrument-header-{}", spec.id))
+                    .id(header_selector.clone())
+                    .debug_selector(move || header_selector)
                     .flex()
                     .flex_none()
                     .items_center()
@@ -327,6 +403,7 @@ impl Render for FloatingFrame {
                             div()
                                 .font_family("Source Code Pro")
                                 .text_size(px(11.0))
+                                .text_color(theme::color(active.text_secondary))
                                 .child(designator),
                         )
                     })
@@ -336,16 +413,21 @@ impl Render for FloatingFrame {
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(13.0))
+                            .text_color(theme::color(active.text_primary))
                             .child(spec.label),
                     )
                     .child(
-                        IconButton::new(close_selector, "x")
-                            .aria_label("Close instrument")
-                            .on_click(move |_, window, cx| {
-                                close_owner
-                                    .update(cx, |layer, cx| layer.close(kind, window, cx))
-                                    .ok();
-                            }),
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                IconButton::new(close_selector, "x")
+                                    .aria_label("Close instrument")
+                                    .on_click(move |_, window, cx| {
+                                        close_owner
+                                            .update(cx, |layer, cx| layer.close(kind, window, cx))
+                                            .ok();
+                                    }),
+                            ),
                     ),
             )
             .child(
