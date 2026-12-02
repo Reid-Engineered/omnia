@@ -30,11 +30,12 @@ use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
-    fs, io,
+    fs::{self, File, OpenOptions, TryLockError},
+    io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -44,10 +45,12 @@ use std::{
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// Quiet window required after recent pointer/keyboard input before autosaving (`UK12`).
 pub const INPUT_IDLE_DEFER: Duration = Duration::from_secs(2);
-/// Retry interval when autosave is deferred by an active canvas gesture or in-flight save.
+/// Retry interval when autosave is deferred by an active canvas gesture or in-flight save (`UK12`).
 pub const GESTURE_RETRY_DELAY: Duration = Duration::from_millis(500);
 /// File extension of recovery metadata sidecar files (`UD9`).
 pub const RECOVERY_META_EXTENSION: &str = "ron";
+/// File extension of per-id live-instance advisory/mandatory lock files (`UD9`).
+pub const RECOVERY_LOCK_EXTENSION: &str = "lock";
 
 static LAUNCH_NANOS: OnceLock<u128> = OnceLock::new();
 static RECOVERY_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -157,12 +160,62 @@ pub fn recovery_paths(dir: &Path, id: &str) -> (PathBuf, PathBuf) {
     )
 }
 
+/// Returns the live-process lock file path `<id>.lock` inside `dir` (`UD9`).
+pub fn recovery_lock_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.{RECOVERY_LOCK_EXTENSION}"))
+}
+
+/// Attempts a non-blocking exclusive lock on `<id>.lock` inside `dir` (`UD9`).
+///
+/// Returns `Ok(Some(file))` if this process now owns the lock, `Ok(None)` if another live handle
+/// holds it, or `Err(err)` if creating/opening the lock file failed.
+pub fn try_lock_recovery_id(dir: &Path, id: &str) -> io::Result<Option<File>> {
+    fs::create_dir_all(dir)?;
+    let lock_path = recovery_lock_path(dir, id);
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(err)) => Err(err),
+    }
+}
+
+/// Returns whether `<id>.lock` inside `dir` is currently locked by another live handle (`UD9`).
+pub fn is_recovery_id_locked(dir: &Path, id: &str) -> bool {
+    let lock_path = recovery_lock_path(dir, id);
+    let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    file.try_lock().is_err()
+}
+
 fn remove_ignoring_not_found(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
     }
+}
+
+fn delete_recovery_pair_only(dir: &Path, id: &str) {
+    let (doc_path, meta_path) = recovery_paths(dir, id);
+    let _ = remove_ignoring_not_found(&doc_path);
+    let _ = remove_ignoring_not_found(&meta_path);
+}
+
+fn delete_locked_recovery_files(dir: &Path, id: &str, lock: Option<File>) {
+    // Delete the recovery payload and metadata before releasing the lock handle so another
+    // launching instance cannot observe partially deleted files without an active lock.
+    delete_recovery_pair_only(dir, id);
+    drop(lock);
+    let _ = remove_ignoring_not_found(&recovery_lock_path(dir, id));
 }
 
 /// Atomically writes `<id>.omnia` then `<id>.ron`, aborting and cleaning up if `cancelled` is set.
@@ -195,18 +248,17 @@ pub fn write_recovery_copy(
         return Err(err);
     }
     if cancelled.load(Ordering::Acquire) {
-        delete_recovery_files(dir, id);
+        delete_recovery_pair_only(dir, id);
         return Ok(false);
     }
 
     Ok(true)
 }
 
-/// Deletes `<id>.omnia` and `<id>.ron` from `dir`, ignoring missing files (`UD9`).
+/// Deletes `<id>.omnia`, `<id>.ron`, and `<id>.lock` from `dir`, ignoring missing files (`UD9`).
 pub fn delete_recovery_files(dir: &Path, id: &str) {
-    let (doc_path, meta_path) = recovery_paths(dir, id);
-    let _ = remove_ignoring_not_found(&doc_path);
-    let _ = remove_ignoring_not_found(&meta_path);
+    delete_recovery_pair_only(dir, id);
+    let _ = remove_ignoring_not_found(&recovery_lock_path(dir, id));
 }
 
 fn valid_recovery_stem(stem: &str) -> bool {
@@ -218,11 +270,7 @@ fn valid_recovery_stem(stem: &str) -> bool {
         && !stem.contains('\\')
 }
 
-/// Scans `dir` for complete, valid recovery pairs sorted newest first (`UD9`).
-///
-/// Ignores missing directories, `.tmp` files, corrupt `.ron` metadata, and orphan `.ron`/`.omnia`
-/// files whose companion file is missing.
-pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry> {
+fn scan_recovery_entries(dir: &Path, skip_locked: bool) -> Vec<RecoveryEntry> {
     let Ok(read_dir) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -242,6 +290,9 @@ pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry> {
             continue;
         };
         if !valid_recovery_stem(stem) {
+            continue;
+        }
+        if skip_locked && is_recovery_id_locked(dir, stem) {
             continue;
         }
         let (doc_path, meta_path) = recovery_paths(dir, stem);
@@ -267,9 +318,22 @@ pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry> {
     entries
 }
 
-/// Returns whether `canvas` currently has an active interaction or animation (`UK12`, `UB10`).
+/// Scans `dir` for complete, valid recovery pairs sorted newest first (`UD9`).
+///
+/// Ignores missing directories, `.tmp` files, corrupt `.ron` metadata, orphan `.ron`/`.omnia`
+/// files whose companion file is missing, and entries currently locked by a live instance.
+pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry> {
+    scan_recovery_entries(dir, true)
+}
+
+/// Returns whether `canvas` currently has a finite active pointer gesture or camera animation
+/// (`UK12`, `UB10`, `UINV9`).
+///
+/// Multi-step placement modes without an active press (`ToolState::Wiring` waiting on the next
+/// point or an idle inline label editor) are excluded so an open mode never pins a 500 ms polling
+/// timer while idle.
 pub fn canvas_has_active_gesture(canvas: &SheetCanvas, cx: &App) -> bool {
-    if canvas.navigator().is_dragging() || canvas.is_animating() || canvas.is_editing_label(cx) {
+    if canvas.navigator().is_dragging() || canvas.is_animating() {
         return true;
     }
     let Some(overlay) = canvas.overlay() else {
@@ -283,10 +347,11 @@ pub fn canvas_has_active_gesture(canvas: &SheetCanvas, cx: &App) -> bool {
         ToolState::Dragging(_) | ToolState::DraggingSegment(_) => true,
         ToolState::Placing(place) => place.pressed,
         ToolState::Pasting(paste) => paste.pressed,
-        ToolState::Wiring(wire) => wire.start.is_some(),
         ToolState::ZoomingArea(zoom) => zoom.is_dragging(),
-        ToolState::Labeling(_) => overlay_ref.is_editing_label(),
-        ToolState::Idle | ToolState::Hovering(_) => false,
+        ToolState::Wiring(_)
+        | ToolState::Labeling(_)
+        | ToolState::Idle
+        | ToolState::Hovering(_) => false,
     }
 }
 
@@ -297,14 +362,6 @@ pub fn autosave_enabled(cx: &App) -> bool {
 
 fn recovery_dir(cx: &App) -> Option<PathBuf> {
     cx.try_global::<RecoveryDir>().map(|dir| dir.0.clone())
-}
-
-fn spawn_delete(dir: PathBuf, id: String, cx: &App) {
-    cx.background_executor()
-        .spawn(async move {
-            delete_recovery_files(&dir, &id);
-        })
-        .detach();
 }
 
 #[derive(Default)]
@@ -323,21 +380,32 @@ pub(crate) struct WriteFinished {
     pub(crate) written_cursor: u64,
     pub(crate) doc_name: String,
     pub(crate) dir: PathBuf,
+    pub(crate) lock: Option<File>,
     pub(crate) result: io::Result<bool>,
 }
 
 struct InFlightWrite {
     recovery_id: String,
     cancelled: Arc<AtomicBool>,
+    lock_slot: Arc<Mutex<Option<File>>>,
+}
+
+struct PendingDelete {
+    cancelled: Arc<AtomicBool>,
+    lock: Arc<Mutex<Option<File>>>,
+    owned_by_session: bool,
 }
 
 /// Per-workspace autosave scheduler and recovery-file lifecycle owner (`UD9`, `UK12`, `UINV9`).
 pub(crate) struct AutosaveState {
     docs: HashMap<EntityId, DocAutosave>,
     owned_ids_on_disk: HashSet<String>,
+    locks: HashMap<String, File>,
+    pending_deletes: HashMap<String, PendingDelete>,
     in_flight: HashMap<u64, InFlightWrite>,
     next_write_token: u64,
     last_input: Rc<Cell<Option<Instant>>>,
+    last_failure_toast_at: Option<Instant>,
     deferred_until: Option<Instant>,
     timer_task: Option<Task<()>>,
     timer_deadline: Option<Instant>,
@@ -355,9 +423,12 @@ impl AutosaveState {
         Self {
             docs: HashMap::new(),
             owned_ids_on_disk: HashSet::new(),
+            locks: HashMap::new(),
+            pending_deletes: HashMap::new(),
             in_flight: HashMap::new(),
             next_write_token: 0,
             last_input: Rc::new(Cell::new(None)),
+            last_failure_toast_at: None,
             deferred_until: None,
             timer_task: None,
             timer_deadline: None,
@@ -378,17 +449,55 @@ impl AutosaveState {
         self.timer_task.is_some()
     }
 
-    /// Binds a restored document to its pre-existing `recovery_id` without arming a timer until the
-    /// user makes a further edit (`UD9`, `UINV9`).
+    #[cfg(test)]
+    pub(crate) fn has_in_flight(&self) -> bool {
+        !self.in_flight.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_due_now_for_test(
+        &mut self,
+        docs: &[Entity<Document>],
+        toast_layer: &Entity<ToastLayer>,
+        cx: &mut Context<Workspace>,
+    ) {
+        let now = cx.background_executor().now();
+        for entry in self.docs.values_mut() {
+            if entry.due_at.is_some() {
+                entry.due_at = Some(now);
+            }
+        }
+        let generation = self.timer_generation;
+        self.on_timer(generation, docs, toast_layer, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_locks_for_test(&mut self) {
+        self.cancel_timer();
+        for (_, flight) in self.in_flight.drain() {
+            flight.cancelled.store(true, Ordering::Release);
+            let _ = flight
+                .lock_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+        }
+        self.locks.clear();
+    }
+
+    /// Binds a restored document to its pre-existing `recovery_id` and lock without arming a timer
+    /// until the user makes a further edit (`UD9`, `UINV9`).
     pub(crate) fn adopt_recovered(
         &mut self,
         doc_id: EntityId,
         recovery_id: String,
         cursor: u64,
+        lock: File,
         docs: &[Entity<Document>],
         cx: &mut Context<Workspace>,
     ) {
         self.owned_ids_on_disk.insert(recovery_id.clone());
+        self.locks.insert(recovery_id.clone(), lock);
         self.docs.insert(
             doc_id,
             DocAutosave {
@@ -488,25 +597,109 @@ impl AutosaveState {
         self.sync_timer(docs, cx);
     }
 
-    /// Cancels timers/in-flight writes and synchronously removes all owned recovery files on clean
-    /// quit (`UD9`: "A clean quit leaves none").
+    /// Deletes a discarded unowned launch entry if no live process locks it, tracking the delete
+    /// so a clean quit removes it synchronously if still pending (`UD9`).
+    pub(crate) fn delete_discarded_entry(
+        &mut self,
+        dir: PathBuf,
+        id: String,
+        cx: &mut Context<Workspace>,
+    ) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let lock_slot = Arc::new(Mutex::new(None));
+        self.pending_deletes.insert(
+            id.clone(),
+            PendingDelete {
+                cancelled: cancelled.clone(),
+                lock: lock_slot.clone(),
+                owned_by_session: false,
+            },
+        );
+        let id_bg = id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _guard = lock_slot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if cancelled.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Ok(Some(lock)) = try_lock_recovery_id(&dir, &id_bg) {
+                        delete_locked_recovery_files(&dir, &id_bg, Some(lock));
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |ws, _| ws.on_autosave_delete_finished(&id));
+        })
+        .detach();
+    }
+
+    pub(crate) fn on_delete_finished(&mut self, id: &str) {
+        self.pending_deletes.remove(id);
+    }
+
+    /// Cancels timers/in-flight writes and synchronously removes all owned and pending-delete
+    /// recovery files on clean quit (`UD9`: "A clean quit leaves none").
     pub(crate) fn clean_quit(&mut self, dir: Option<&Path>) {
         self.cancel_timer();
         self.deferred_until = None;
-        let mut ids_to_delete: Vec<String> = self.owned_ids_on_disk.drain().collect();
+        let mut owned_ids = std::mem::take(&mut self.owned_ids_on_disk);
+        let mut unowned_ids: HashSet<String> = HashSet::new();
+        let mut slot_locks: Vec<File> = Vec::new();
         for (_, flight) in self.in_flight.drain() {
             flight.cancelled.store(true, Ordering::Release);
-            ids_to_delete.push(flight.recovery_id);
+            if let Some(file) = flight
+                .lock_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                slot_locks.push(file);
+            }
+            owned_ids.insert(flight.recovery_id);
+        }
+        for (id, pending) in self.pending_deletes.drain() {
+            pending.cancelled.store(true, Ordering::Release);
+            if let Some(file) = pending
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                slot_locks.push(file);
+            }
+            if pending.owned_by_session {
+                owned_ids.insert(id);
+            } else {
+                unowned_ids.insert(id);
+            }
         }
         for (_, entry) in self.docs.drain() {
             if let Some(id) = entry.recovery_id {
-                ids_to_delete.push(id);
+                owned_ids.insert(id);
             }
         }
         if let Some(dir) = dir {
-            for id in ids_to_delete {
-                delete_recovery_files(dir, &id);
+            let mut deleted = Vec::new();
+            for id in owned_ids {
+                delete_recovery_pair_only(dir, &id);
+                deleted.push(id);
             }
+            for id in unowned_ids {
+                if !is_recovery_id_locked(dir, &id) {
+                    delete_recovery_pair_only(dir, &id);
+                    deleted.push(id);
+                }
+            }
+            self.locks.clear();
+            slot_locks.clear();
+            for id in deleted {
+                let _ = remove_ignoring_not_found(&recovery_lock_path(dir, &id));
+            }
+        } else {
+            self.locks.clear();
+            slot_locks.clear();
         }
     }
 
@@ -621,6 +814,7 @@ impl AutosaveState {
                         .recovery_id
                         .get_or_insert_with(next_recovery_id)
                         .clone();
+                    let needs_lock = !self.locks.contains_key(&recovery_id);
                     self.owned_ids_on_disk.insert(recovery_id.clone());
                     self.next_write_token = self.next_write_token.wrapping_add(1).max(1);
                     let token = self.next_write_token;
@@ -628,11 +822,13 @@ impl AutosaveState {
                     entry.in_flight_cursor = Some(serialized_cursor);
                     entry.in_flight_token = Some(token);
                     let cancelled = Arc::new(AtomicBool::new(false));
+                    let lock_slot = Arc::new(Mutex::new(None));
                     self.in_flight.insert(
                         token,
                         InFlightWrite {
                             recovery_id: recovery_id.clone(),
                             cancelled: cancelled.clone(),
+                            lock_slot: lock_slot.clone(),
                         },
                     );
                     let origin = match path {
@@ -653,33 +849,68 @@ impl AutosaveState {
                         doc_bytes,
                         meta,
                         cancelled,
+                        needs_lock,
+                        lock_slot,
                     ));
                 }
                 Err(err) => {
                     if let Some(entry) = self.docs.get_mut(&doc_id) {
                         entry.due_at = Some(now + AUTOSAVE_INTERVAL);
                     }
-                    toast_layer.update(cx, |layer, cx| {
-                        layer.push(
-                            ToastKind::Warning,
-                            format!("Autosave failed for {name}"),
-                            Some(err.to_string().into()),
-                            cx,
-                        );
-                    });
+                    self.push_failure_toast(&name, err.to_string(), now, toast_layer, cx);
                 }
             }
         }
 
-        for (doc_id, token, recovery_id, doc_name, cursor, doc_bytes, meta, cancelled) in writes {
+        for (
+            doc_id,
+            token,
+            recovery_id,
+            doc_name,
+            cursor,
+            doc_bytes,
+            meta,
+            cancelled,
+            needs_lock,
+            lock_slot,
+        ) in writes
+        {
             let write_dir = dir.clone();
             let bg_dir = write_dir.clone();
             let write_id = recovery_id.clone();
             cx.spawn(async move |this, cx| {
-                let result = cx
+                let (lock, result) = cx
                     .background_executor()
                     .spawn(async move {
-                        write_recovery_copy(&bg_dir, &write_id, &doc_bytes, &meta, &cancelled)
+                        if needs_lock {
+                            let mut guard = lock_slot
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if cancelled.load(Ordering::Acquire) {
+                                return (None, Ok(false));
+                            }
+                            match try_lock_recovery_id(&bg_dir, &write_id) {
+                                Ok(Some(file)) => {
+                                    *guard = Some(file);
+                                }
+                                Ok(None) => return (None, Ok(false)),
+                                Err(err) => return (None, Err(err)),
+                            }
+                        }
+                        let write_result =
+                            write_recovery_copy(&bg_dir, &write_id, &doc_bytes, &meta, &cancelled);
+                        let mut guard = lock_slot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let lock = guard.take();
+                        if needs_lock
+                            && (cancelled.load(Ordering::Acquire)
+                                || !matches!(write_result, Ok(true)))
+                        {
+                            delete_locked_recovery_files(&bg_dir, &write_id, lock);
+                            return (None, write_result);
+                        }
+                        (lock, write_result)
                     })
                     .await;
                 let _ = this.update(cx, |ws, cx| {
@@ -690,6 +921,7 @@ impl AutosaveState {
                             written_cursor: cursor,
                             doc_name,
                             dir: write_dir,
+                            lock,
                             result,
                         },
                         cx,
@@ -715,9 +947,11 @@ impl AutosaveState {
             written_cursor,
             doc_name,
             dir,
+            lock,
             result,
         } = finished;
         let Some(flight) = self.in_flight.remove(&token) else {
+            drop(lock);
             return;
         };
         let cancelled = flight.cancelled.load(Ordering::Acquire);
@@ -730,13 +964,17 @@ impl AutosaveState {
                 .is_some_and(|entry| entry.in_flight_token == Some(token));
 
         if !active_for_doc {
-            if matches!(result, Ok(true)) {
-                spawn_delete(dir, flight.recovery_id, cx);
+            if matches!(result, Ok(true)) || lock.is_some() {
+                let held_lock = self.locks.remove(&flight.recovery_id).or(lock);
+                self.spawn_tracked_delete(dir, flight.recovery_id, held_lock, cx);
             }
             self.sync_timer(docs, cx);
             return;
         }
 
+        if let Some(file) = lock {
+            self.locks.insert(flight.recovery_id.clone(), file);
+        }
         let live_cursor = live_doc
             .expect("checked above")
             .read(cx)
@@ -752,27 +990,89 @@ impl AutosaveState {
             Ok(true) => {
                 entry.has_files_on_disk = true;
                 entry.autosaved_cursor = Some(written_cursor);
+                self.last_failure_toast_at = None;
                 if live_cursor != written_cursor && entry.due_at.is_none() {
                     entry.due_at = Some(now + AUTOSAVE_INTERVAL);
                 }
             }
-            Ok(false) => {}
+            Ok(false) => {
+                if !entry.has_files_on_disk
+                    && let Some(id) = entry.recovery_id.take()
+                {
+                    self.owned_ids_on_disk.remove(&id);
+                    self.locks.remove(&id);
+                }
+                entry.due_at = Some(now + AUTOSAVE_INTERVAL);
+            }
             Err(err) => {
                 entry.due_at = Some(now + AUTOSAVE_INTERVAL);
-                toast_layer.update(cx, |layer, cx| {
-                    layer.push(
-                        ToastKind::Warning,
-                        format!("Autosave failed for {doc_name}"),
-                        Some(err.to_string().into()),
-                        cx,
-                    );
-                });
+                self.push_failure_toast(&doc_name, err.to_string(), now, toast_layer, cx);
             }
         }
         self.sync_timer(docs, cx);
     }
 
-    fn clear_and_delete_doc(&mut self, doc_id: EntityId, cx: &App) {
+    fn push_failure_toast(
+        &mut self,
+        doc_name: &str,
+        detail: String,
+        now: Instant,
+        toast_layer: &Entity<ToastLayer>,
+        cx: &mut App,
+    ) {
+        if self
+            .last_failure_toast_at
+            .is_some_and(|t| now.saturating_duration_since(t) < crate::toast::TOAST_LIFETIME)
+        {
+            return;
+        }
+        self.last_failure_toast_at = Some(now);
+        toast_layer.update(cx, |layer, cx| {
+            layer.push(
+                ToastKind::Warning,
+                format!("Autosave failed for {doc_name}"),
+                Some(detail.into()),
+                cx,
+            );
+        });
+    }
+
+    fn spawn_tracked_delete(
+        &mut self,
+        dir: PathBuf,
+        id: String,
+        lock: Option<File>,
+        cx: &mut Context<Workspace>,
+    ) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let lock_slot = Arc::new(Mutex::new(lock));
+        self.pending_deletes.insert(
+            id.clone(),
+            PendingDelete {
+                cancelled: cancelled.clone(),
+                lock: lock_slot.clone(),
+                owned_by_session: true,
+            },
+        );
+        let id_bg = id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let mut guard = lock_slot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if cancelled.load(Ordering::Acquire) {
+                        return;
+                    }
+                    delete_locked_recovery_files(&dir, &id_bg, guard.take());
+                })
+                .await;
+            let _ = this.update(cx, |ws, _| ws.on_autosave_delete_finished(&id));
+        })
+        .detach();
+    }
+
+    fn clear_and_delete_doc(&mut self, doc_id: EntityId, cx: &mut Context<Workspace>) {
         let Some(entry) = self.docs.remove(&doc_id) else {
             return;
         };
@@ -783,10 +1083,11 @@ impl AutosaveState {
         }
         if let Some(id) = entry.recovery_id {
             self.owned_ids_on_disk.remove(&id);
-            if (entry.has_files_on_disk || entry.in_flight_token.is_some())
+            let lock = self.locks.remove(&id);
+            if (entry.has_files_on_disk || entry.in_flight_token.is_some() || lock.is_some())
                 && let Some(dir) = recovery_dir(cx)
             {
-                spawn_delete(dir, id, cx);
+                self.spawn_tracked_delete(dir, id, lock, cx);
             }
         }
     }
@@ -1005,9 +1306,9 @@ impl Render for RecoveryDialog {
             "Recover unsaved changes?".into()
         };
         let body: SharedString = if multi {
-            "Omnia closed unexpectedly while these documents had unsaved changes. Choose which copies to restore or discard.".into()
+            "Omnia found unsaved recovery copies from an earlier session. Choose which copies to restore or discard.".into()
         } else {
-            "Omnia closed unexpectedly while you were editing. Restore your autosaved changes or discard the recovery copy?".into()
+            "Omnia found an unsaved recovery copy from an earlier session. Restore your autosaved changes or discard the recovery copy?".into()
         };
 
         let mut card = dialog_card("dialog-recovery", title.clone(), active)
@@ -1336,6 +1637,10 @@ impl Render for RecoveryDialog {
 mod tests {
     use super::*;
 
+    fn scan_recovery_dir_on_disk(dir: &Path) -> Vec<RecoveryEntry> {
+        scan_recovery_entries(dir, false)
+    }
+
     struct TempDir {
         path: PathBuf,
     }
@@ -1463,6 +1768,40 @@ mod tests {
         assert!(!meta_path.exists());
     }
 
+    #[test]
+    fn try_lock_and_scan_skip_locked_entries_until_released() {
+        let dir = TempDir::new("locking");
+        let meta = RecoveryMeta {
+            origin: RecoveryOrigin::Untitled,
+            display_name: "Untitled 1".to_owned(),
+            saved_at: UNIX_EPOCH + Duration::from_secs(100),
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(write_recovery_copy(dir.path(), "id-locked", b"a", &meta, &cancel).unwrap());
+        assert!(write_recovery_copy(dir.path(), "id-free", b"b", &meta, &cancel).unwrap());
+
+        let lock = try_lock_recovery_id(dir.path(), "id-locked")
+            .unwrap()
+            .expect("first lock should succeed");
+        assert!(
+            try_lock_recovery_id(dir.path(), "id-locked")
+                .unwrap()
+                .is_none(),
+            "second lock while handle held must return None"
+        );
+        assert!(is_recovery_id_locked(dir.path(), "id-locked"));
+        assert!(!is_recovery_id_locked(dir.path(), "id-free"));
+
+        let visible = scan_recovery_dir(dir.path());
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, "id-free");
+        assert_eq!(scan_recovery_dir_on_disk(dir.path()).len(), 2);
+
+        drop(lock);
+        assert!(!is_recovery_id_locked(dir.path(), "id-locked"));
+        assert_eq!(scan_recovery_dir(dir.path()).len(), 2);
+    }
+
     mod gpui_tests {
         use super::*;
         use crate::{
@@ -1474,8 +1813,8 @@ mod tests {
             workspace::Workspace,
         };
         use gpui::{
-            Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
-            point, px, size,
+            Modifiers, MouseButton, PinchEvent, ScrollDelta, ScrollEvent, TestAppContext,
+            TouchPhase, VisualTestContext, point, px, size,
         };
         use omnia_doc::{Command, Doc, GRID_NM, Orient, Pt};
         use omnia_symbols::SymbolLibrary;
@@ -1517,8 +1856,14 @@ mod tests {
             (RecoveryTestFixture { shell, workspace }, vcx)
         }
 
-        fn drop_window_without_quit(vcx: &mut VisualTestContext) {
+        fn drop_window_without_quit(fixture: RecoveryTestFixture, vcx: &mut VisualTestContext) {
+            vcx.update(|_, cx| {
+                fixture
+                    .workspace
+                    .update(cx, |ws, _| ws.simulate_crash_for_test());
+            });
             vcx.update(|window, _| window.remove_window());
+            drop(fixture);
             vcx.run_until_parked();
         }
 
@@ -1593,7 +1938,11 @@ mod tests {
                 vcx.executor().advance_clock(AUTOSAVE_INTERVAL);
                 vcx.run_until_parked();
 
-                let entries = scan_recovery_dir(&recovery_dir);
+                assert!(
+                    scan_recovery_dir(&recovery_dir).is_empty(),
+                    "M1: live instance locks its own recovery files so another instance skips them"
+                );
+                let entries = scan_recovery_dir_on_disk(&recovery_dir);
                 assert_eq!(entries.len(), 1, "UD9: recovery pair written");
                 assert_eq!(
                     entries[0].meta.origin,
@@ -1612,11 +1961,11 @@ mod tests {
                     );
                 });
 
-                drop_window_without_quit(vcx);
+                drop_window_without_quit(f1, vcx);
                 assert_eq!(
                     scan_recovery_dir(&recovery_dir).len(),
                     1,
-                    "simulated crash keeps recovery files"
+                    "simulated crash releases lock and keeps recovery files"
                 );
             }
 
@@ -1666,7 +2015,8 @@ mod tests {
                     "sheet focus restored to recovered tab"
                 );
             });
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
+            assert!(scan_recovery_dir(&recovery_dir).is_empty());
 
             keys(vcx, "ctrl-s");
             let disk_after_save = files::load_doc(&orig_path, &SymbolLibrary::builtin()).unwrap();
@@ -1676,9 +2026,10 @@ mod tests {
                 assert!(!f2.workspace.read(cx).has_active_autosave_timer());
             });
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "UD9: saving removes both recovery files"
             );
+            assert_eq!(fs::read_dir(&recovery_dir).unwrap().count(), 0);
         }
 
         #[gpui::test]
@@ -1802,11 +2153,13 @@ mod tests {
                             .is_focused(window)
                     );
                 });
-                drop_window_without_quit(vcx);
+                drop_window_without_quit(f1, vcx);
             }
 
             // Launch 2: per-row Restore (untitled), per-row Discard (titled), then Restore on
-            // remaining corrupt entry -> RecoveryDialog closes and ErrorDialog opens.
+            // remaining corrupt entry -> RecoveryDialog closes, ErrorDialog names the document
+            // ("Untitled 9") cleanly, and dismissing ErrorDialog reopens RecoveryDialog so the
+            // user can Discard the broken copy.
             let (f2, vcx) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
             assert!(vcx.debug_bounds("dialog-recovery-list").is_some());
             click_on(vcx, "dialog-recovery-restore-0");
@@ -1826,7 +2179,31 @@ mod tests {
                 vcx.debug_bounds("dialog-error").is_some(),
                 "UD11: corrupt recovery file surfaces error dialog"
             );
+            vcx.update(|_, cx| {
+                let err_dlg = f2
+                    .shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .unwrap()
+                    .clone()
+                    .downcast::<crate::dialogs::ErrorDialog>()
+                    .unwrap();
+                assert_eq!(err_dlg.read(cx).report().file_name.as_ref(), "Untitled 9");
+            });
             click_on(vcx, "dialog-error-cancel");
+            assert!(
+                vcx.debug_bounds("dialog-recovery").is_some(),
+                "corrupt entry remains discardable after dismissing ErrorDialog"
+            );
+            click_on(vcx, "dialog-recovery-discard");
+            assert!(vcx.debug_bounds("dialog-recovery").is_none());
+            assert!(
+                scan_recovery_dir_on_disk(&recovery_dir)
+                    .into_iter()
+                    .all(|e| e.id != id_corrupt)
+            );
 
             // Check untitled recovery properties and bumped next_untitled counter ("Untitled 4").
             vcx.update(|_, cx| {
@@ -1891,7 +2268,7 @@ mod tests {
             modify_doc(&doc, "R2", 6, vcx);
             vcx.executor().advance_clock(AUTOSAVE_INTERVAL);
             vcx.run_until_parked();
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
             vcx.update(|_, cx| assert!(!f.workspace.read(cx).has_active_autosave_timer()));
 
             // Edit -> disable Prefs.autosave -> timer removed and no new recovery written.
@@ -1904,7 +2281,7 @@ mod tests {
             });
             vcx.executor().advance_clock(AUTOSAVE_INTERVAL * 2);
             vcx.run_until_parked();
-            let entry = &scan_recovery_dir(&recovery_dir)[0];
+            let entry = &scan_recovery_dir_on_disk(&recovery_dir)[0];
             let on_disk = files::load_doc(&entry.doc_path, &SymbolLibrary::builtin()).unwrap();
             assert_eq!(
                 on_disk.parts().count(),
@@ -1929,7 +2306,7 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(1));
             vcx.run_until_parked();
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "UK12: deferred at t = 60 s because key input occurred 1 s ago"
             );
             vcx.update(|_, cx| assert!(f.workspace.read(cx).has_active_autosave_timer()));
@@ -1937,13 +2314,13 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_millis(500));
             vcx.run_until_parked();
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "still within 2 s quiet window at t = 60.5 s"
             );
 
             vcx.executor().advance_clock(Duration::from_millis(600));
             vcx.run_until_parked();
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
             vcx.update(|_, cx| assert!(!f.workspace.read(cx).has_active_autosave_timer()));
 
             // Second cycle: ScrollEvent over the sheet (whose bubble propagation SheetCanvas stops)
@@ -1961,7 +2338,7 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(1));
             vcx.run_until_parked();
             let on_disk = files::load_doc(
-                &scan_recovery_dir(&recovery_dir)[0].doc_path,
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
                 &SymbolLibrary::builtin(),
             )
             .unwrap();
@@ -1974,11 +2351,73 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(1));
             vcx.run_until_parked();
             let on_disk_after = files::load_doc(
-                &scan_recovery_dir(&recovery_dir)[0].doc_path,
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
                 &SymbolLibrary::builtin(),
             )
             .unwrap();
             assert_eq!(on_disk_after.parts().count(), 2);
+
+            // Third cycle: PinchEvent over the sheet defers autosave until 2 s idle.
+            modify_doc(&doc, "R3", 12, vcx);
+            vcx.executor().advance_clock(Duration::from_secs(59));
+            vcx.run_until_parked();
+            vcx.simulate_event(PinchEvent {
+                position: SHEET_POINT,
+                delta: 0.2,
+                modifiers: Modifiers::none(),
+                phase: TouchPhase::Moved,
+            });
+            vcx.run_until_parked();
+            vcx.executor().advance_clock(Duration::from_secs(1));
+            vcx.run_until_parked();
+            let on_disk_pinch = files::load_doc(
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
+                &SymbolLibrary::builtin(),
+            )
+            .unwrap();
+            assert_eq!(
+                on_disk_pinch.parts().count(),
+                2,
+                "UK12: PinchEvent defers autosave"
+            );
+
+            vcx.executor().advance_clock(Duration::from_secs(1));
+            vcx.run_until_parked();
+            let on_disk_pinch_after = files::load_doc(
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
+                &SymbolLibrary::builtin(),
+            )
+            .unwrap();
+            assert_eq!(on_disk_pinch_after.parts().count(), 3);
+
+            // Fourth cycle: MouseDownEvent / MouseUpEvent defer autosave until 2 s idle.
+            modify_doc(&doc, "R4", 18, vcx);
+            vcx.executor().advance_clock(Duration::from_secs(59));
+            vcx.run_until_parked();
+            vcx.simulate_mouse_down(SHEET_POINT, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(SHEET_POINT, MouseButton::Left, Modifiers::none());
+            vcx.run_until_parked();
+            vcx.executor().advance_clock(Duration::from_secs(1));
+            vcx.run_until_parked();
+            let on_disk_mouse = files::load_doc(
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
+                &SymbolLibrary::builtin(),
+            )
+            .unwrap();
+            assert_eq!(
+                on_disk_mouse.parts().count(),
+                3,
+                "UK12: MouseDown/MouseUp defers autosave past 60 s"
+            );
+
+            vcx.executor().advance_clock(Duration::from_secs(1));
+            vcx.run_until_parked();
+            let on_disk_mouse_after = files::load_doc(
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
+                &SymbolLibrary::builtin(),
+            )
+            .unwrap();
+            assert_eq!(on_disk_mouse_after.parts().count(), 4);
         }
 
         #[gpui::test]
@@ -1996,7 +2435,7 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(58));
             vcx.run_until_parked();
 
-            // Start an active move gesture on the canvas; advance past t = 61 s (> 2 s idle).
+            // Start an active pointer-held move gesture on the canvas; advance past t = 61 s (> 2 s idle).
             let started = vcx.update(|_, cx| {
                 let overlay = canvas.read(cx).overlay().unwrap();
                 overlay.update(cx, |o, cx| {
@@ -2015,7 +2454,7 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(3));
             vcx.run_until_parked();
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "UB10/UK12: autosave never runs during an active canvas gesture"
             );
             vcx.update(|_, cx| assert!(f.workspace.read(cx).has_active_autosave_timer()));
@@ -2028,7 +2467,35 @@ mod tests {
             vcx.executor().advance_clock(GESTURE_RETRY_DELAY);
             vcx.run_until_parked();
 
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
+            vcx.update(|_, cx| assert!(!f.workspace.read(cx).has_active_autosave_timer()));
+
+            // Unfinished ToolState::Wiring (open wire waiting for next point) is not a finite
+            // pointer-held gesture: autosave completes without polling at 500 ms indefinitely.
+            modify_doc(&doc, "R2", 6, vcx);
+            vcx.update(|_, cx| {
+                canvas.update(cx, |c, cx| c.set_tool(omnia_canvas::tool::Tool::Wire, cx));
+            });
+            vcx.simulate_mouse_down(SHEET_POINT, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(SHEET_POINT, MouseButton::Left, Modifiers::none());
+            vcx.run_until_parked();
+            vcx.update(|_, cx| {
+                let c = canvas.read(cx);
+                assert!(matches!(c.tool_state(cx), ToolState::Wiring(_)));
+                assert!(
+                    !canvas_has_active_gesture(c, cx),
+                    "UINV9: idle open wire must not keep 500 ms gesture polling alive"
+                );
+            });
+            vcx.executor()
+                .advance_clock(AUTOSAVE_INTERVAL + INPUT_IDLE_DEFER);
+            vcx.run_until_parked();
+            let after_wire = files::load_doc(
+                &scan_recovery_dir_on_disk(&recovery_dir)[0].doc_path,
+                &SymbolLibrary::builtin(),
+            )
+            .unwrap();
+            assert_eq!(after_wire.parts().count(), 2);
             vcx.update(|_, cx| assert!(!f.workspace.read(cx).has_active_autosave_timer()));
         }
 
@@ -2063,7 +2530,7 @@ mod tests {
 
             vcx.executor().advance_clock(AUTOSAVE_INTERVAL);
             vcx.run_until_parked();
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 4);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 4);
 
             // 1. Save doc_a -> deletes doc_a's recovery files.
             vcx.update(|window, cx| {
@@ -2073,7 +2540,7 @@ mod tests {
                 });
             });
             vcx.run_until_parked();
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 3);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 3);
 
             // 2. Undo doc_c back to clean -> deletes doc_c's recovery files.
             vcx.update(|window, cx| {
@@ -2082,7 +2549,7 @@ mod tests {
                 });
             });
             keys(vcx, "ctrl-z");
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 2);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 2);
 
             // 3. Close doc_u1 with Don't Save -> deletes doc_u1's recovery files.
             vcx.update(|window, cx| {
@@ -2092,38 +2559,81 @@ mod tests {
             });
             keys(vcx, "ctrl-w");
             click_on(vcx, "dialog-unsaved-dont-save");
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
 
             // 4. Clean quit (Don't Save) -> leaves zero recovery files (`UD9`).
             keys(vcx, "ctrl-q");
             click_on(vcx, "dialog-unsaved-dont-save");
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "UD9: clean quit leaves zero recovery files"
             );
+            assert_eq!(fs::read_dir(&recovery_dir).unwrap().count(), 0);
 
-            // 5. In-flight autosave cancellation: edit, trigger timer without parking background
-            //    write, then remove/quit cleanly before background finishes -> zero files survive.
+            // 5. Real in-flight autosave cancellation + overlapping-write guard: arm timer, trigger
+            //    it, tick once without running background write so `in_flight` is genuinely active
+            //    and zero files exist on disk yet, verify a second trigger doesn't start a duplicate
+            //    write, then call `persist_state_on_close` before background finishes.
             let (f2, vcx2) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
             let doc2 =
                 vcx2.update(|_, cx| f2.workspace.read(cx).active_document().unwrap().clone());
             modify_doc(&doc2, "R9", 0, vcx2);
+            vcx2.executor().advance_clock(Duration::from_secs(3));
+            vcx2.run_until_parked();
             vcx2.update(|_, cx| {
                 f2.workspace.update(cx, |ws, cx| {
-                    ws.record_user_input(cx);
+                    ws.trigger_autosave_timer_now_for_test(cx);
+                    assert!(ws.has_in_flight_autosave());
                 });
             });
-            vcx2.executor().advance_clock(AUTOSAVE_INTERVAL);
+            assert!(vcx2.executor().tick());
             vcx2.update(|window, cx| {
+                assert!(scan_recovery_dir_on_disk(&recovery_dir).is_empty());
                 f2.workspace.update(cx, |ws, cx| {
+                    ws.trigger_autosave_timer_now_for_test(cx);
+                    assert!(ws.has_in_flight_autosave());
                     ws.persist_state_on_close(window, cx);
+                    assert!(!ws.has_in_flight_autosave());
                 });
             });
             vcx2.run_until_parked();
             assert!(
-                scan_recovery_dir(&recovery_dir).is_empty(),
+                scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
                 "UD9: clean quit cancels any in-flight autosave"
             );
+            assert_eq!(fs::read_dir(&recovery_dir).unwrap().count(), 0);
+
+            // 6. Clean quit synchronously deletes pending background deletes queued by Close
+            //    even before background delete tasks run (`UD9`: "A clean quit leaves none").
+            let (f3, vcx3) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+            let doc3 =
+                vcx3.update(|_, cx| f3.workspace.read(cx).active_document().unwrap().clone());
+            modify_doc(&doc3, "R10", 0, vcx3);
+            vcx3.executor().advance_clock(AUTOSAVE_INTERVAL);
+            vcx3.run_until_parked();
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
+            vcx3.update(|window, cx| {
+                f3.workspace.update(cx, |ws, cx| {
+                    ws.new_document(window, cx);
+                    ws.close_tab(0, window, cx);
+                    ws.resolve_close_dirty(crate::dialogs::UnsavedChoice::DontSave, window, cx);
+                });
+                assert_eq!(
+                    scan_recovery_dir_on_disk(&recovery_dir).len(),
+                    1,
+                    "background delete has not run yet before run_until_parked"
+                );
+                f3.workspace.update(cx, |ws, cx| {
+                    ws.persist_state_on_close(window, cx);
+                });
+                assert!(
+                    scan_recovery_dir_on_disk(&recovery_dir).is_empty(),
+                    "UD9: clean quit synchronously clears queued pending deletes"
+                );
+                assert_eq!(fs::read_dir(&recovery_dir).unwrap().count(), 0);
+            });
+            vcx3.run_until_parked();
+            assert_eq!(fs::read_dir(&recovery_dir).unwrap().count(), 0);
         }
 
         #[gpui::test]
@@ -2136,15 +2646,20 @@ mod tests {
             let recovery_dir = blocker.join("recovery");
 
             let (f, vcx) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
-            let (doc, toast_layer) = vcx.update(|_, cx| {
+            keys(vcx, "ctrl-n");
+            let (doc1, doc2, toast_layer) = vcx.update(|_, cx| {
                 let ws = f.workspace.read(cx);
+                let docs = ws.documents();
                 (
-                    ws.active_document().unwrap().clone(),
+                    docs[0].clone(),
+                    docs[1].clone(),
                     ws.toast_layer().unwrap().clone(),
                 )
             });
 
-            modify_doc(&doc, "R1", 0, vcx);
+            // Two documents fail in the same tick -> coalesced into one warning toast (`UD9`).
+            modify_doc(&doc1, "R1", 0, vcx);
+            modify_doc(&doc2, "R2", 6, vcx);
             vcx.executor().advance_clock(AUTOSAVE_INTERVAL);
             vcx.run_until_parked();
 
@@ -2166,7 +2681,7 @@ mod tests {
             // Additional edit within the 8 s toast lifetime does not spam duplicate failure toasts.
             vcx.executor().advance_clock(Duration::from_secs(3));
             vcx.run_until_parked();
-            modify_doc(&doc, "R2", 6, vcx);
+            modify_doc(&doc1, "R3", 12, vcx);
             vcx.update(|_, cx| {
                 assert_eq!(toast_layer.read(cx).toasts().len(), 1);
             });
@@ -2176,10 +2691,8 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(57));
             vcx.run_until_parked();
 
-            let entries = scan_recovery_dir(&recovery_dir);
-            assert_eq!(entries.len(), 1);
-            let saved = files::load_doc(&entries[0].doc_path, &SymbolLibrary::builtin()).unwrap();
-            assert_eq!(saved.parts().count(), 2);
+            let entries = scan_recovery_dir_on_disk(&recovery_dir);
+            assert_eq!(entries.len(), 2);
             vcx.update(|_, cx| assert!(!f.workspace.read(cx).has_active_autosave_timer()));
         }
 
@@ -2216,12 +2729,186 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_secs(31));
             vcx.run_until_parked();
 
-            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+            assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
             assert_eq!(
                 h.sheet_paints(vcx),
                 paints_before,
                 "UINV2: input tracking and autosave never paint the sheet"
             );
+        }
+
+        #[gpui::test]
+        fn m1_live_instance_skips_recovery_files_locked_by_another_open_instance(
+            cx: &mut TestAppContext,
+        ) {
+            let root = TempDir::new("m1_multi_instance");
+            let recovery_dir = root.path().join("recovery");
+
+            // Instance 1 opens, edits, autosaves, and remains live (holding `<id>.lock`).
+            let f1 = {
+                let (f1, vcx1) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+                let doc1 =
+                    vcx1.update(|_, cx| f1.workspace.read(cx).active_document().unwrap().clone());
+                modify_doc(&doc1, "R1", 0, vcx1);
+                vcx1.executor().advance_clock(AUTOSAVE_INTERVAL);
+                vcx1.run_until_parked();
+                assert_eq!(scan_recovery_dir_on_disk(&recovery_dir).len(), 1);
+                assert!(scan_recovery_dir(&recovery_dir).is_empty());
+                f1
+            };
+
+            // Instance 2 launches on the same recovery_dir while Instance 1 is still open.
+            {
+                let (f2, vcx2) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+                assert!(
+                    vcx2.debug_bounds("dialog-recovery").is_none(),
+                    "M1: live instance's recovery files must not be offered to a second instance"
+                );
+                vcx2.update(|window, cx| {
+                    assert!(f2.workspace.read(cx).pending_recovery().is_empty());
+                    f2.workspace.update(cx, |ws, cx| ws.finish_quit(window, cx));
+                });
+                vcx2.run_until_parked();
+                assert_eq!(
+                    scan_recovery_dir_on_disk(&recovery_dir).len(),
+                    1,
+                    "quitting Instance 2 must preserve Instance 1's live recovery files"
+                );
+            }
+
+            // Simulate Instance 1 crashing -> OS lock drops and Instance 3 recovers the edit.
+            cx.update(|cx| {
+                f1.workspace
+                    .update(cx, |ws, _| ws.simulate_crash_for_test());
+            });
+            drop(f1);
+            cx.run_until_parked();
+            assert_eq!(scan_recovery_dir(&recovery_dir).len(), 1);
+
+            let (f3, vcx3) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+            assert!(vcx3.debug_bounds("dialog-recovery").is_some());
+            click_on(vcx3, "dialog-recovery-restore");
+            vcx3.update(|_, cx| {
+                let doc = f3.workspace.read(cx).active_document().unwrap().read(cx);
+                assert_eq!(doc.part_count(cx), 1);
+                assert!(doc.is_modified(cx));
+            });
+        }
+
+        #[gpui::test]
+        fn uk14_restoring_untitled_1_replaces_pristine_initial_tab_or_allocates_next_free_number(
+            cx: &mut TestAppContext,
+        ) {
+            let cancel = AtomicBool::new(false);
+
+            // Case A: Single crashed "Untitled 1" replaces the fresh session's empty "Untitled 1".
+            {
+                let root = TempDir::new("uk14_single_untitled");
+                let recovery_dir = root.path().join("recovery");
+                let mut doc = Doc::new();
+                doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+                let (bytes, _) = files::serialize_doc(&doc).unwrap();
+                write_recovery_copy(
+                    &recovery_dir,
+                    &next_recovery_id(),
+                    &bytes,
+                    &RecoveryMeta {
+                        origin: RecoveryOrigin::Untitled,
+                        display_name: "Untitled 1".to_owned(),
+                        saved_at: UNIX_EPOCH + Duration::from_secs(500),
+                    },
+                    &cancel,
+                )
+                .unwrap();
+
+                let (f, vcx) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+                click_on(vcx, "dialog-recovery-restore");
+                vcx.update(|_, cx| {
+                    let ws = f.workspace.read(cx);
+                    assert_eq!(ws.documents().len(), 1, "pristine Untitled 1 was replaced");
+                    let d = ws.documents()[0].read(cx);
+                    assert_eq!(d.name().as_ref(), "Untitled 1");
+                    assert!(d.is_modified(cx));
+                    assert_eq!(d.part_count(cx), 1);
+                });
+                keys(vcx, "ctrl-n");
+                vcx.update(|_, cx| {
+                    assert_eq!(
+                        f.workspace
+                            .read(cx)
+                            .active_document()
+                            .unwrap()
+                            .read(cx)
+                            .name()
+                            .as_ref(),
+                        "Untitled 2"
+                    );
+                    f.workspace.update(cx, |ws, _| ws.simulate_crash_for_test());
+                });
+                vcx.update(|window, _| window.remove_window());
+                vcx.run_until_parked();
+            }
+
+            // Case B: Two crashed "Untitled 1" entries assign distinct "Untitled 1" / "Untitled 2".
+            {
+                let root = TempDir::new("uk14_two_untitled");
+                let recovery_dir = root.path().join("recovery");
+                let mut doc1 = Doc::new();
+                doc1.apply(place_resistor_cmd("R1", 0)).unwrap();
+                let (bytes1, _) = files::serialize_doc(&doc1).unwrap();
+                let mut doc2 = Doc::new();
+                doc2.apply(place_resistor_cmd("R2", 6)).unwrap();
+                let (bytes2, _) = files::serialize_doc(&doc2).unwrap();
+                write_recovery_copy(
+                    &recovery_dir,
+                    &next_recovery_id(),
+                    &bytes1,
+                    &RecoveryMeta {
+                        origin: RecoveryOrigin::Untitled,
+                        display_name: "Untitled 1".to_owned(),
+                        saved_at: UNIX_EPOCH + Duration::from_secs(600),
+                    },
+                    &cancel,
+                )
+                .unwrap();
+                write_recovery_copy(
+                    &recovery_dir,
+                    &next_recovery_id(),
+                    &bytes2,
+                    &RecoveryMeta {
+                        origin: RecoveryOrigin::Untitled,
+                        display_name: "Untitled 1".to_owned(),
+                        saved_at: UNIX_EPOCH + Duration::from_secs(500),
+                    },
+                    &cancel,
+                )
+                .unwrap();
+
+                let (f, vcx) = open_shell_with_recovery(&recovery_dir, Vec::new(), cx);
+                click_on(vcx, "dialog-recovery-restore-all");
+                vcx.update(|_, cx| {
+                    let ws = f.workspace.read(cx);
+                    let names: Vec<String> = ws
+                        .documents()
+                        .iter()
+                        .map(|d| d.read(cx).name().to_string())
+                        .collect();
+                    assert_eq!(names, vec!["Untitled 1", "Untitled 2"]);
+                });
+                keys(vcx, "ctrl-n");
+                vcx.update(|_, cx| {
+                    assert_eq!(
+                        f.workspace
+                            .read(cx)
+                            .active_document()
+                            .unwrap()
+                            .read(cx)
+                            .name()
+                            .as_ref(),
+                        "Untitled 3"
+                    );
+                });
+            }
         }
     }
 }
