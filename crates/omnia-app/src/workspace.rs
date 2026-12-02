@@ -3908,197 +3908,221 @@ mod tests {
         }
     }
 
+    fn run_uinv8_tab_op_sequence(ops: Vec<TabOp>) {
+        let mut app = TestAppContext::single();
+        let (h, cx) = open(&mut app);
+        keys(cx, "ctrl-n ctrl-n");
+        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 3);
+
+        let docs: Vec<Entity<Document>> =
+            cx.update(|_, cx| h.workspace.read(cx).documents().to_vec());
+        // Seed each tab with 3 distinct parts so selection & undo/redo are meaningful.
+        let mut items_by_doc: Vec<Vec<omnia_doc::ItemId>> = vec![Vec::new(); 3];
+        cx.update(|_, cx| {
+            for (i, doc) in docs.iter().enumerate() {
+                let raw = doc.read(cx).doc().clone();
+                raw.update(cx, |d, cx| {
+                    for k in 0..3 {
+                        let des = format!("R{}_{}", i + 1, k + 1);
+                        let ch = d
+                            .apply(place_symbol_cmd("Resistor-IEEE-Standard", &des, k * 8))
+                            .unwrap();
+                        items_by_doc[i].push(ch.added[0]);
+                    }
+                    cx.notify();
+                });
+                doc.update(cx, |d, cx| d.mark_saved(cx));
+            }
+        });
+        cx.run_until_parked();
+
+        let mut oracle: Vec<DocOracle> =
+            cx.update(|_, cx| docs.iter().map(|d| snapshot_doc(d, cx)).collect());
+        let mut active = 2usize;
+        let mut next_part_x = 30i32;
+
+        for op in ops {
+            match op {
+                TabOp::Switch(target) => {
+                    let sel = tab_selector(target);
+                    click_on(cx, &sel);
+                    active = target;
+                }
+                TabOp::Next => {
+                    keys(cx, "ctrl-tab");
+                    active = (active + 1) % 3;
+                }
+                TabOp::Prev => {
+                    keys(cx, "ctrl-shift-tab");
+                    active = if active == 0 { 2 } else { active - 1 };
+                }
+                TabOp::Pan(dx, dy) => {
+                    if dx != 0 || dy != 0 {
+                        cx.simulate_mouse_down(SHEET_POINT, MouseButton::Middle, Modifiers::none());
+                        let to = point(
+                            SHEET_POINT.x + px(f32::from(dx)),
+                            SHEET_POINT.y + px(f32::from(dy)),
+                        );
+                        cx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::none());
+                        cx.simulate_mouse_up(to, MouseButton::Middle, Modifiers::none());
+                        cx.run_until_parked();
+                    }
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Zoom(notches) => {
+                    cx.simulate_event(gpui::ScrollEvent {
+                        position: SHEET_POINT,
+                        delta: gpui::ScrollDelta::Lines(point(0.0, f32::from(notches) * 3.0)),
+                        ..Default::default()
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Select(mask) => {
+                    let items: Vec<_> = items_by_doc[active]
+                        .iter()
+                        .enumerate()
+                        .filter(|&(idx, _)| {
+                            u32::try_from(idx)
+                                .ok()
+                                .and_then(|shift| mask.checked_shr(shift))
+                                .is_some_and(|bits| bits & 1 == 1)
+                        })
+                        .map(|(_, item)| *item)
+                        .collect();
+                    cx.update(|_, cx| {
+                        let overlay = docs[active].read(cx).canvas().read(cx).overlay().unwrap();
+                        overlay.update(cx, |o, cx| o.set_selection(items, cx));
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::SetTool(kind) => {
+                    let tool = match kind % 3 {
+                        0 => Tool::Select,
+                        1 => Tool::Wire,
+                        _ => Tool::Place(
+                            SymbolLibrary::builtin()
+                                .by_name("Resistor-IEEE-Standard")
+                                .unwrap(),
+                        ),
+                    };
+                    cx.update(|_, cx| {
+                        let canvas = docs[active].read(cx).canvas().clone();
+                        canvas.update(cx, |c, cx| c.set_tool(tool, cx));
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Apply => {
+                    next_part_x += 8;
+                    let x = next_part_x;
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            let des = format!("RX_{x}");
+                            let ch = d
+                                .apply(place_symbol_cmd("Capacitor-IEEE-NonPolarized", &des, x))
+                                .unwrap();
+                            items_by_doc[active].push(ch.added[0]);
+                            cx.notify();
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Undo => {
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            if d.undo().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+                TabOp::Redo => {
+                    cx.update(|_, cx| {
+                        let raw = docs[active].read(cx).doc().clone();
+                        raw.update(cx, |d, cx| {
+                            if d.redo().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    });
+                    cx.run_until_parked();
+                    oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
+                }
+            }
+
+            // Every document (active and inactive) must match its oracle after every step.
+            cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                assert_eq!(ws.active_index(), Some(active));
+                for (i, doc) in docs.iter().enumerate() {
+                    let actual = snapshot_doc(doc, cx);
+                    assert_eq!(actual.zoom, oracle[i].zoom, "tab {i} zoom");
+                    assert_eq!(actual.origin, oracle[i].origin, "tab {i} origin");
+                    assert_eq!(actual.selection, oracle[i].selection, "tab {i} selection");
+                    assert_eq!(actual.tool, oracle[i].tool, "tab {i} tool");
+                    assert_eq!(actual.cursor, oracle[i].cursor, "tab {i} cursor");
+                    assert_eq!(actual.can_undo, oracle[i].can_undo, "tab {i} can_undo");
+                    assert_eq!(actual.can_redo, oracle[i].can_redo, "tab {i} can_redo");
+                    assert_eq!(actual.modified, oracle[i].modified, "tab {i} modified");
+                }
+                let state = ws.command_state().unwrap().read(cx);
+                assert_eq!(state.modified, oracle[active].modified);
+                assert_eq!(state.can_undo, oracle[active].can_undo);
+                assert_eq!(state.can_redo, oracle[active].can_redo);
+                assert_eq!(ws.active_counts(), Some(docs[active].read(cx).counts(cx)));
+                assert_eq!(
+                    ws.toolbar()
+                        .unwrap()
+                        .read(cx)
+                        .picker()
+                        .read(cx)
+                        .in_use_total(),
+                    docs[active].read(cx).part_count(cx)
+                );
+                let strip = ws.tab_strip().unwrap().read(cx);
+                assert_eq!(strip.active(), active);
+                for (i, tab) in strip.tabs().iter().enumerate() {
+                    assert_eq!(tab.modified, oracle[i].modified);
+                }
+                let expected_title = crate::chrome::title_bar::window_title(
+                    Some(docs[active].read(cx).name().as_ref()),
+                    oracle[active].modified,
+                );
+                assert_eq!(
+                    ws.title_bar().unwrap().read(cx).title().as_ref(),
+                    expected_title
+                );
+            });
+        }
+
+        app.quit();
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::test_runner::Config::with_cases(32))]
         #[test]
         fn uinv8_random_tab_switches_preserve_every_documents_state(
             ops in proptest::collection::vec(op_strategy(), 1..25)
         ) {
-            let mut app = TestAppContext::single();
-            let (h, cx) = open(&mut app);
-            keys(cx, "ctrl-n ctrl-n");
-            assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 3);
-
-            let docs: Vec<Entity<Document>> =
-                cx.update(|_, cx| h.workspace.read(cx).documents().to_vec());
-            // Seed each tab with 3 distinct parts so selection & undo/redo are meaningful.
-            let mut items_by_doc: Vec<Vec<omnia_doc::ItemId>> = vec![Vec::new(); 3];
-            cx.update(|_, cx| {
-                for (i, doc) in docs.iter().enumerate() {
-                    let raw = doc.read(cx).doc().clone();
-                    raw.update(cx, |d, cx| {
-                        for k in 0..3 {
-                            let des = format!("R{}_{}", i + 1, k + 1);
-                            let ch = d
-                                .apply(place_symbol_cmd("Resistor-IEEE-Standard", &des, k * 8))
-                                .unwrap();
-                            items_by_doc[i].push(ch.added[0]);
-                        }
-                        cx.notify();
-                    });
-                    doc.update(cx, |d, cx| d.mark_saved(cx));
-                }
-            });
-            cx.run_until_parked();
-
-            let mut oracle: Vec<DocOracle> =
-                cx.update(|_, cx| docs.iter().map(|d| snapshot_doc(d, cx)).collect());
-            let mut active = 2usize;
-            let mut next_part_x = 30i32;
-
-            for op in ops {
-                match op {
-                    TabOp::Switch(target) => {
-                        let sel = tab_selector(target);
-                        click_on(cx, &sel);
-                        active = target;
-                    }
-                    TabOp::Next => {
-                        keys(cx, "ctrl-tab");
-                        active = (active + 1) % 3;
-                    }
-                    TabOp::Prev => {
-                        keys(cx, "ctrl-shift-tab");
-                        active = if active == 0 { 2 } else { active - 1 };
-                    }
-                    TabOp::Pan(dx, dy) => {
-                        if dx != 0 || dy != 0 {
-                            cx.simulate_mouse_down(SHEET_POINT, MouseButton::Middle, Modifiers::none());
-                            let to = point(
-                                SHEET_POINT.x + px(f32::from(dx)),
-                                SHEET_POINT.y + px(f32::from(dy)),
-                            );
-                            cx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::none());
-                            cx.simulate_mouse_up(to, MouseButton::Middle, Modifiers::none());
-                            cx.run_until_parked();
-                        }
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::Zoom(notches) => {
-                        cx.simulate_event(gpui::ScrollEvent {
-                            position: SHEET_POINT,
-                            delta: gpui::ScrollDelta::Lines(point(0.0, f32::from(notches) * 3.0)),
-                            ..Default::default()
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::Select(mask) => {
-                        let items: Vec<_> = items_by_doc[active]
-                            .iter()
-                            .enumerate()
-                            .filter(|(idx, _)| (mask >> idx) & 1 == 1)
-                            .map(|(_, item)| *item)
-                            .collect();
-                        cx.update(|_, cx| {
-                            let overlay = docs[active].read(cx).canvas().read(cx).overlay().unwrap();
-                            overlay.update(cx, |o, cx| o.set_selection(items, cx));
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::SetTool(kind) => {
-                        let tool = match kind % 3 {
-                            0 => Tool::Select,
-                            1 => Tool::Wire,
-                            _ => Tool::Place(
-                                SymbolLibrary::builtin()
-                                    .by_name("Resistor-IEEE-Standard")
-                                    .unwrap(),
-                            ),
-                        };
-                        cx.update(|_, cx| {
-                            let canvas = docs[active].read(cx).canvas().clone();
-                            canvas.update(cx, |c, cx| c.set_tool(tool, cx));
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::Apply => {
-                        next_part_x += 8;
-                        let x = next_part_x;
-                        cx.update(|_, cx| {
-                            let raw = docs[active].read(cx).doc().clone();
-                            raw.update(cx, |d, cx| {
-                                let des = format!("RX_{x}");
-                                let ch = d
-                                    .apply(place_symbol_cmd("Capacitor-IEEE-NonPolarized", &des, x))
-                                    .unwrap();
-                                items_by_doc[active].push(ch.added[0]);
-                                cx.notify();
-                            });
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::Undo => {
-                        cx.update(|_, cx| {
-                            let raw = docs[active].read(cx).doc().clone();
-                            raw.update(cx, |d, cx| {
-                                if d.undo().is_some() {
-                                    cx.notify();
-                                }
-                            });
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                    TabOp::Redo => {
-                        cx.update(|_, cx| {
-                            let raw = docs[active].read(cx).doc().clone();
-                            raw.update(cx, |d, cx| {
-                                if d.redo().is_some() {
-                                    cx.notify();
-                                }
-                            });
-                        });
-                        cx.run_until_parked();
-                        oracle[active] = cx.update(|_, cx| snapshot_doc(&docs[active], cx));
-                    }
-                }
-
-                // Every document (active and inactive) must match its oracle after every step.
-                cx.update(|_, cx| {
-                    let ws = h.workspace.read(cx);
-                    assert_eq!(ws.active_index(), Some(active));
-                    for (i, doc) in docs.iter().enumerate() {
-                        let actual = snapshot_doc(doc, cx);
-                        assert_eq!(actual.zoom, oracle[i].zoom, "tab {i} zoom");
-                        assert_eq!(actual.origin, oracle[i].origin, "tab {i} origin");
-                        assert_eq!(actual.selection, oracle[i].selection, "tab {i} selection");
-                        assert_eq!(actual.tool, oracle[i].tool, "tab {i} tool");
-                        assert_eq!(actual.cursor, oracle[i].cursor, "tab {i} cursor");
-                        assert_eq!(actual.can_undo, oracle[i].can_undo, "tab {i} can_undo");
-                        assert_eq!(actual.can_redo, oracle[i].can_redo, "tab {i} can_redo");
-                        assert_eq!(actual.modified, oracle[i].modified, "tab {i} modified");
-                    }
-                    let state = ws.command_state().unwrap().read(cx);
-                    assert_eq!(state.modified, oracle[active].modified);
-                    assert_eq!(state.can_undo, oracle[active].can_undo);
-                    assert_eq!(state.can_redo, oracle[active].can_redo);
-                    assert_eq!(
-                        ws.active_counts(),
-                        Some(docs[active].read(cx).counts(cx))
-                    );
-                    assert_eq!(
-                        ws.toolbar().unwrap().read(cx).picker().read(cx).in_use_total(),
-                        docs[active].read(cx).part_count(cx)
-                    );
-                    let strip = ws.tab_strip().unwrap().read(cx);
-                    assert_eq!(strip.active(), active);
-                    for (i, tab) in strip.tabs().iter().enumerate() {
-                        assert_eq!(tab.modified, oracle[i].modified);
-                    }
-                    let expected_title = crate::chrome::title_bar::window_title(
-                        Some(docs[active].read(cx).name().as_ref()),
-                        oracle[active].modified,
-                    );
-                    assert_eq!(ws.title_bar().unwrap().read(cx).title().as_ref(), expected_title);
-                });
-            }
-
-            app.quit();
+            run_uinv8_tab_op_sequence(ops);
         }
+    }
+
+    #[test]
+    fn uinv8_select_mask_does_not_overflow_past_eight_items() {
+        // 3 seeded parts + 6 Apply ops = 9 items, exercising idx == 8 against a u8 mask.
+        let mut ops = vec![TabOp::Apply; 6];
+        ops.push(TabOp::Select(0b11));
+        ops.push(TabOp::Switch(0));
+        ops.push(TabOp::Switch(2));
+        run_uinv8_tab_op_sequence(ops);
     }
 
     struct TestTempDir {
