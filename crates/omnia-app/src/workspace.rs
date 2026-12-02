@@ -46,6 +46,7 @@ use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
     collections::VecDeque,
+    fs::File,
     num::NonZeroU64,
     path::{Path, PathBuf},
     rc::Rc,
@@ -2095,6 +2096,31 @@ impl Workspace {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_in_flight_autosave(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.recovery.has_in_flight())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_autosave_timer_now_for_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet
+                .recovery
+                .trigger_due_now_for_test(&docs, &toast_layer, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_crash_for_test(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.release_locks_for_test();
+        }
+    }
+
     pub(crate) fn on_autosave_timer(&mut self, generation: u64, cx: &mut Context<Self>) {
         if let Some(sheet) = &mut self.sheet {
             let docs = sheet.documents.clone();
@@ -2114,6 +2140,12 @@ impl Workspace {
             sheet
                 .recovery
                 .on_write_finished(finished, &docs, &toast_layer, cx);
+        }
+    }
+
+    pub(crate) fn on_autosave_delete_finished(&mut self, id: &str) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.on_delete_finished(id);
         }
     }
 
@@ -2161,7 +2193,16 @@ impl Workspace {
         }) else {
             return;
         };
-        delete_entry_files(&entry, cx);
+        let dir = entry
+            .doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        if let Some(dir) = dir
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+        }
         self.emit_recovery_offer_update(cx);
     }
 
@@ -2176,8 +2217,18 @@ impl Workspace {
             }
             std::mem::take(&mut sheet.pending_recovery)
         };
-        for entry in entries {
-            delete_entry_files(&entry, cx);
+        let fallback_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
+        if let Some(sheet) = &mut self.sheet {
+            for entry in entries {
+                if let Some(dir) = entry
+                    .doc_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .or_else(|| fallback_dir.clone())
+                {
+                    sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+                }
+            }
         }
         cx.emit(WorkspaceEvent::RecoveryOfferCleared);
     }
@@ -2207,6 +2258,22 @@ impl Workspace {
         }
     }
 
+    fn reinsert_pending_recovery(&mut self, entry: RecoveryEntry) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.iter().any(|e| e.id == entry.id) {
+            return;
+        }
+        sheet.pending_recovery.push(entry);
+        sheet.pending_recovery.sort_by(|a, b| {
+            b.meta
+                .saved_at
+                .cmp(&a.meta.saved_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
     fn begin_restore_entry(
         &mut self,
         entry: RecoveryEntry,
@@ -2226,13 +2293,34 @@ impl Workspace {
         self.add_document(placeholder.clone(), window, cx);
 
         let doc_path = entry.doc_path.clone();
+        let lock_dir = doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        let entry_id = entry.id.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let outcome = cx
                 .background_executor()
-                .spawn(async move { files::load_doc(&doc_path, &library) })
+                .spawn(async move {
+                    let Some(dir) = lock_dir else {
+                        return RestoreOutcome::Failed(FileError::Read {
+                            kind: std::io::ErrorKind::NotFound,
+                            message: "missing recovery directory".to_owned(),
+                        });
+                    };
+                    let lock = match recovery::try_lock_recovery_id(&dir, &entry_id) {
+                        Ok(Some(file)) => file,
+                        Ok(None) => return RestoreOutcome::LockedElsewhere,
+                        Err(err) => return RestoreOutcome::Failed(FileError::from_read_io(err)),
+                    };
+                    match files::load_doc(&doc_path, &library) {
+                        Ok(doc) => RestoreOutcome::Loaded(Box::new(doc), lock),
+                        Err(err) => RestoreOutcome::Failed(err),
+                    }
+                })
                 .await;
             let _ = this.update_in(cx, |ws, window, cx| {
-                ws.finish_restore_result(&placeholder, entry, result, window, cx);
+                ws.finish_restore_result(&placeholder, entry, outcome, window, cx);
             });
         })
         .detach();
@@ -2242,7 +2330,7 @@ impl Workspace {
         &mut self,
         doc_handle: &Entity<Document>,
         entry: RecoveryEntry,
-        result: Result<Doc, FileError>,
+        outcome: RestoreOutcome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2254,8 +2342,8 @@ impl Workspace {
             return;
         };
 
-        match result {
-            Ok(loaded_doc) => {
+        match outcome {
+            RestoreOutcome::Loaded(loaded_doc, lock) => {
                 let (target_path, name, camera) = match &entry.meta.origin {
                     RecoveryOrigin::Path(orig_path) => {
                         let existing_idx = self.sheet.as_ref().and_then(|sheet| {
@@ -2273,13 +2361,20 @@ impl Workspace {
                                 dup.state() != DocState::Loading && dup.is_modified(cx)
                             };
                             if dup_dirty {
+                                let conflict_path = orig_path.clone();
+                                self.reinsert_pending_recovery(entry);
                                 self.remove_document_at(idx, window, cx);
                                 self.surface_file_error(
-                                    FileErrorReport::for_open(
-                                        orig_path,
-                                        FileError::AlreadyOpen(orig_path.clone()),
-                                        false,
-                                    ),
+                                    FileErrorReport {
+                                        title: "File already open with unsaved changes".into(),
+                                        path: Some(conflict_path.clone()),
+                                        rejected_paths: Vec::new(),
+                                        file_name: files::display_file_name(&conflict_path),
+                                        reason: "Save or close the open document before restoring its recovery copy.".into(),
+                                        detail: None,
+                                        error: FileError::AlreadyOpen(conflict_path),
+                                        actions: vec![ErrorAction::Cancel],
+                                    },
                                     None,
                                     cx,
                                 );
@@ -2299,21 +2394,59 @@ impl Workspace {
                         )
                     }
                     RecoveryOrigin::Untitled => {
-                        if let Some(num) = parse_untitled_number(&entry.meta.display_name)
+                        let target_name = entry.meta.display_name.clone();
+                        let existing_idx = self.sheet.as_ref().and_then(|sheet| {
+                            sheet.documents.iter().position(|other| {
+                                other != doc_handle && other.read(cx).name().as_ref() == target_name
+                            })
+                        });
+                        let assigned_name = if let Some(dup_idx) = existing_idx {
+                            let pristine = {
+                                let dup = self.sheet.as_ref().unwrap().documents[dup_idx].read(cx);
+                                is_pristine_untitled(dup, cx)
+                            };
+                            if pristine {
+                                self.remove_document_at(dup_idx, window, cx);
+                                target_name
+                            } else {
+                                let mut next_num = self
+                                    .sheet
+                                    .as_ref()
+                                    .map_or(1, |sheet| sheet.next_untitled)
+                                    .max(parse_untitled_number(&target_name).unwrap_or(1));
+                                loop {
+                                    let candidate = Document::untitled_name(next_num);
+                                    let taken = self.sheet.as_ref().is_some_and(|sheet| {
+                                        sheet.documents.iter().any(|other| {
+                                            other != doc_handle
+                                                && other.read(cx).name().as_ref()
+                                                    == candidate.as_ref()
+                                        })
+                                    });
+                                    if !taken {
+                                        break candidate.to_string();
+                                    }
+                                    next_num = next_num.saturating_add(1);
+                                }
+                            }
+                        } else {
+                            target_name
+                        };
+                        if let Some(num) = parse_untitled_number(&assigned_name)
                             && let Some(sheet) = &mut self.sheet
                         {
                             sheet.next_untitled = sheet.next_untitled.max(num.saturating_add(1));
                         }
                         (
                             None,
-                            entry.meta.display_name.clone().into(),
+                            assigned_name.into(),
                             Camera::new(Pt::ZERO, 1.0, Bounds::default()),
                         )
                     }
                 };
 
                 let theme = theme::theme(cx);
-                let doc_entity = cx.new(|_| loaded_doc);
+                let doc_entity = cx.new(|_| *loaded_doc);
                 let cursor = doc_entity.read(cx).history_cursor();
                 doc_handle.update(cx, |doc, cx| {
                     doc.finish_recovering(doc_entity, target_path, name, camera, theme, cx);
@@ -2332,6 +2465,7 @@ impl Workspace {
                         doc_handle.entity_id(),
                         entry.id,
                         cursor,
+                        lock,
                         &docs,
                         cx,
                     );
@@ -2346,11 +2480,40 @@ impl Workspace {
                     self.sync_active_ui(Some(window), cx);
                 }
             }
-            Err(err) => {
+            RestoreOutcome::LockedElsewhere => {
+                self.remove_document_at(idx, window, cx);
+                self.push_toast(
+                    ToastKind::Warning,
+                    "Recovery copy is open in another Omnia window",
+                    None,
+                    cx,
+                );
+            }
+            RestoreOutcome::Failed(err) => {
                 doc_handle.update(cx, |doc, cx| doc.fail_loading(err.clone(), cx));
+                let display_name: SharedString = match &entry.meta.origin {
+                    RecoveryOrigin::Path(path) => files::display_file_name(path),
+                    RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+                };
+                let detail = match err.detail() {
+                    Some(inner) => {
+                        format!("Recovery file: {}\n{}", entry.doc_path.display(), inner)
+                    }
+                    None => format!("Recovery file: {}", entry.doc_path.display()),
+                };
+                self.reinsert_pending_recovery(entry);
                 self.remove_document_at(idx, window, cx);
                 self.surface_file_error(
-                    FileErrorReport::for_open(&entry.doc_path, err, false),
+                    FileErrorReport {
+                        title: "Could not restore recovery copy".into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: display_name,
+                        reason: err.reason().into(),
+                        detail: Some(detail.into()),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
                     None,
                     cx,
                 );
@@ -2422,19 +2585,24 @@ fn persist_recent_if_configured(cx: &mut App) {
         .detach();
 }
 
-fn parse_untitled_number(name: &str) -> Option<u32> {
-    name.strip_prefix("Untitled ")?.trim().parse::<u32>().ok()
+enum RestoreOutcome {
+    Loaded(Box<Doc>, File),
+    LockedElsewhere,
+    Failed(FileError),
 }
 
-fn delete_entry_files(entry: &RecoveryEntry, cx: &App) {
-    if let Some(dir) = entry.doc_path.parent().map(Path::to_path_buf) {
-        let id = entry.id.clone();
-        cx.background_executor()
-            .spawn(async move {
-                recovery::delete_recovery_files(&dir, &id);
-            })
-            .detach();
-    }
+fn is_pristine_untitled(doc: &Document, cx: &App) -> bool {
+    doc.path().is_none()
+        && doc.state() == DocState::Ready
+        && !doc.is_modified(cx)
+        && doc.part_count(cx) == 0
+        && doc.net_count(cx) == 0
+        && !doc.can_undo(cx)
+        && !doc.can_redo(cx)
+}
+
+fn parse_untitled_number(name: &str) -> Option<u32> {
+    name.strip_prefix("Untitled ")?.trim().parse::<u32>().ok()
 }
 
 fn register_mouse_input_capture<E: gpui::MouseEvent>(
@@ -2614,15 +2782,11 @@ impl Render for Workspace {
                 ),
             );
 
-        let input_clock_down = sheet.recovery.input_clock();
         let input_clock_up = sheet.recovery.input_clock();
         let input_clock_mouse = sheet.recovery.input_clock();
         let workspace_focus = sheet.focus_handle.clone();
         root.track_focus(&workspace_focus)
             .key_context(actions::KeyContext::Workspace.as_str())
-            .capture_key_down(move |_, _, cx| {
-                input_clock_down.set(Some(cx.background_executor().now()));
-            })
             .capture_key_up(move |_, _, cx| {
                 input_clock_up.set(Some(cx.background_executor().now()));
             })

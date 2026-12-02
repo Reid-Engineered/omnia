@@ -20,7 +20,10 @@ pub mod widgets;
 pub mod workspace;
 
 pub use files::{ErrorAction, FileError, FileErrorReport};
-pub use recovery::{RecoveryDir, RecoveryEntry, RecoveryMeta, RecoveryOrigin};
+pub use recovery::{
+    RECOVERY_LOCK_EXTENSION, RecoveryDir, RecoveryEntry, RecoveryMeta, RecoveryOrigin,
+    is_recovery_id_locked, recovery_lock_path, try_lock_recovery_id,
+};
 pub use shell::Shell;
 pub use workspace::{PrefsPath, RecentFilesPath, WindowStatePath, Workspace, WorkspaceEvent};
 

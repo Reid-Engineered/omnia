@@ -188,7 +188,7 @@ impl Shell {
                 ws_sub.update(cx, |ws, cx| {
                     ws.resolve_file_error(event.action, window, cx);
                 });
-                shell.open_front_workspace_error(&ws_sub, window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
             },
         );
         let shell_cancel = cx.weak_entity();
@@ -207,13 +207,25 @@ impl Shell {
                         ws.resolve_file_error(ErrorAction::Cancel, window, cx);
                     });
                     let _ = shell_cancel.update(cx, |shell, cx| {
-                        shell.open_front_workspace_error(&ws_cancel, window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
                     });
                 },
                 window,
                 cx,
             );
         });
+    }
+
+    fn drain_next_modal(
+        &mut self,
+        ws: &Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_front_workspace_error(ws, window, cx);
+        if !self.modal.read(cx).is_open() {
+            self.open_pending_recovery_if_any(ws, window, cx);
+        }
     }
 
     fn open_front_workspace_error(
@@ -403,7 +415,7 @@ impl Shell {
             move |shell, _, event: &UnsavedDialogEvent, window, cx| {
                 shell.close_modal(window, cx);
                 Self::resolve_unsaved(&ws_sub, kind, event.choice, window, cx);
-                shell.open_front_workspace_error(&ws_sub, window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
             },
         );
         let shell_cancel = cx.weak_entity();
@@ -420,7 +432,7 @@ impl Shell {
                     });
                     Self::resolve_unsaved(&ws_cancel, kind, UnsavedChoice::Cancel, window, cx);
                     let _ = shell_cancel.update(cx, |shell, cx| {
-                        shell.open_front_workspace_error(&ws_cancel, window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
                     });
                 },
                 window,
@@ -443,7 +455,7 @@ impl Shell {
             WorkspaceEvent::FileErrorDismissed(dismissed_id) => {
                 if self.modal_kind == Some(ModalKind::Error(*dismissed_id)) {
                     self.close_modal(window, cx);
-                    self.open_front_workspace_error(ws, window, cx);
+                    self.drain_next_modal(ws, window, cx);
                 }
             }
             WorkspaceEvent::CloseDirty(doc) => {
