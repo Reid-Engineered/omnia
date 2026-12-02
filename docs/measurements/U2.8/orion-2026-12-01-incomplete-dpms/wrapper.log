@@ -1,0 +1,10 @@
+wrapper: start 2026-12-02T03:31:58Z out=/tmp/omnia-u28-remote.3mBKWt
+Place your finger on the fingerprint reader
+Verification timed out
+wrapper: governor set to performance; settling 30s and waiting for Baloo idle
+Preflight ok (Orion, AC, performance governor, Wayland eDP-1 scale=1, clean tree)
+Invocation failed (124): s100/rep01-open-1k; incomplete campaign
+Campaign incomplete; retained in docs/measurements/U2.8/attempt-36WnP6l3
+wrapper: running post-timing Milestone U2 tests on Orion
+wrapper: DONE out=/tmp/omnia-u28-remote.3mBKWt run_rc=124
+drwx------ 3 marcus marcus 4096 Dec  1 22:35 /home/marcus/omnia/docs/measurements/U2.8/attempt-36WnP6l3
