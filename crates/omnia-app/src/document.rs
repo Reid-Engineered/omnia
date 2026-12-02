@@ -77,6 +77,15 @@ struct MountedCanvas {
     subscriptions: Vec<Subscription>,
 }
 
+/// Inputs for completing a background file load (`UD7`, `UB10`, `D8`).
+pub struct LoadedDoc {
+    pub doc: Entity<Doc>,
+    pub path: PathBuf,
+    pub camera: Camera,
+    pub theme: &'static Theme,
+    pub prepared_text: Option<PreparedTextCache>,
+}
+
 /// Inputs for completing a background recovery load (`UD9`, `UB10`, `D8`).
 pub struct RecoveredDoc {
     pub doc: Entity<Doc>,
@@ -255,15 +264,13 @@ impl Document {
         prepared_text: Option<PreparedTextCache>,
         cx: &mut Context<Self>,
     ) -> MountedCanvas {
-        let overlay = cx.new(|cx| match prepared_text {
-            Some(prepared) => {
-                OverlayView::with_prepared_text(doc.clone(), camera.clone(), theme, prepared, cx)
-            }
-            None => OverlayView::new(doc.clone(), camera.clone(), theme, cx),
-        });
+        let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
         let canvas = cx.new(|cx| {
             let mut canvas = SheetCanvas::new(camera, theme, cx);
-            canvas.set_doc(Some(doc.clone()), cx);
+            match prepared_text {
+                Some(prepared) => canvas.set_doc_prepared(doc.clone(), prepared, cx),
+                None => canvas.set_doc(Some(doc.clone()), cx),
+            }
             canvas.set_overlay(Some(overlay.clone()), cx);
             canvas.set_place_provider(
                 Some(Rc::new(|request| {
@@ -411,42 +418,31 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) {
-        self.finish_loading_with_prepared_text(doc, path, camera, theme, None, cx);
+        self.finish_loading_prepared(
+            LoadedDoc {
+                doc,
+                path,
+                camera,
+                theme,
+                prepared_text: None,
+            },
+            cx,
+        );
     }
 
-    /// Completes a background load using a [`PreparedTextCache`] built on the background executor
+    /// Completes a background load using an optional background-prepared [`PreparedTextCache`]
     /// so the first paint avoids re-running part-label placement on the UI thread (`UB10`, `B5`, `D8`).
-    pub fn finish_loading_prepared(
-        &mut self,
-        doc: Entity<Doc>,
-        path: PathBuf,
-        camera: Camera,
-        theme: &'static Theme,
-        prepared_text: PreparedTextCache,
-        cx: &mut Context<Self>,
-    ) {
-        self.finish_loading_with_prepared_text(doc, path, camera, theme, Some(prepared_text), cx);
-    }
-
-    fn finish_loading_with_prepared_text(
-        &mut self,
-        doc: Entity<Doc>,
-        path: PathBuf,
-        camera: Camera,
-        theme: &'static Theme,
-        prepared_text: Option<PreparedTextCache>,
-        cx: &mut Context<Self>,
-    ) {
-        let name = Self::name_for_path(&path);
+    pub fn finish_loading_prepared(&mut self, loaded: LoadedDoc, cx: &mut Context<Self>) {
+        let name = Self::name_for_path(&loaded.path);
         self.apply_loaded(
             MountedDoc {
-                doc,
-                path: Some(path),
+                doc: loaded.doc,
+                path: Some(loaded.path),
                 name,
-                camera,
+                camera: loaded.camera,
                 recovered: false,
-                theme,
-                prepared_text,
+                theme: loaded.theme,
+                prepared_text: loaded.prepared_text,
             },
             cx,
         );

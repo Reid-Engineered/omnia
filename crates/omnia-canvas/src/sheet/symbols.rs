@@ -29,8 +29,9 @@ pub(crate) struct Masks {
 impl Masks {
     /// Returns the process-wide immutable symbol mask table (`UB10`, `B10`).
     ///
-    /// Mask SVGs depend only on the static [`SymbolLibrary::builtin`] definitions, so sharing one
-    /// instance avoids regenerating every symbol bucket on each document open.
+    /// Mask SVGs depend only on the static [`SymbolLibrary::builtin`] definitions, so the table is
+    /// bounded by the built-in library and intentionally retained for the lifetime of the process
+    /// rather than regenerated on each document open.
     pub(crate) fn shared() -> Arc<Self> {
         static SHARED: OnceLock<Arc<Masks>> = OnceLock::new();
         Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
@@ -152,5 +153,28 @@ impl Shape<'_> {
                 ],
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_masks_match_fresh_masks_and_reuse_allocation() {
+        let shared_a = Masks::shared();
+        let shared_b = Masks::shared();
+        assert!(Arc::ptr_eq(&shared_a, &shared_b));
+
+        let fresh = Masks::new();
+        assert_eq!(shared_a.symbols.len(), fresh.symbols.len());
+        for (a, b) in shared_a.symbols.iter().zip(fresh.symbols.iter()) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.svg, b.svg);
+            assert_eq!(a.side, b.side);
+        }
+        assert_eq!(shared_a.dot.key, fresh.dot.key);
+        assert_eq!(shared_a.dot.svg, fresh.dot.svg);
+        assert_eq!(shared_a.dot.side, fresh.dot.side);
     }
 }

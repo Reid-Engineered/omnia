@@ -29,7 +29,9 @@ use std::{cmp::Reverse, sync::Arc};
 use gpui::{
     Bounds, Font, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point, px,
 };
-use omnia_doc::{Doc, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, SymbolId};
+use omnia_doc::{
+    Doc, DocLineage, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, SymbolId,
+};
 use omnia_symbols::{SymbolDef, SymbolLibrary};
 
 use crate::{
@@ -333,11 +335,14 @@ pub(crate) struct TextCache {
     /// Max world-space overhang `(left, right, top, bottom)` of any placed part label beyond the
     /// part's visual body, computed once per revision so edge-crossing labels are never missed.
     max_part_overhang_nm: (i32, i32, i32, i32),
+    doc_lineage: Option<DocLineage>,
     doc_revision: Option<u64>,
     semibold: Font,
     medium: Font,
     #[cfg(test)]
     shape_count: u64,
+    #[cfg(test)]
+    placement_runs: u64,
 }
 
 impl TextCache {
@@ -369,6 +374,7 @@ impl TextCache {
             rail_pills: Vec::new(),
             max_net_chars: 0,
             max_part_overhang_nm: (0, 0, 0, 0),
+            doc_lineage: None,
             doc_revision: None,
             semibold: Font {
                 weight: FontWeight::SEMIBOLD,
@@ -380,7 +386,18 @@ impl TextCache {
             },
             #[cfg(test)]
             shape_count: 0,
+            #[cfg(test)]
+            placement_runs: 0,
         }
+    }
+
+    pub(crate) fn is_synced_for(&self, doc: &Doc) -> bool {
+        self.doc_revision == Some(doc.revision()) && self.doc_lineage == Some(doc.lineage())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placement_runs(&self) -> u64 {
+        self.placement_runs
     }
 
     /// Releases cached `ShapedLine`s for deleted, emptied, or edited items on `Doc::revision`
@@ -388,8 +405,10 @@ impl TextCache {
     /// and computes deterministic part-label placements once per revision (B10).
     fn sync(&mut self, doc: &Doc) {
         let revision = doc.revision();
-        if self.doc_revision != Some(revision) {
+        let lineage = doc.lineage();
+        if self.doc_revision != Some(revision) || self.doc_lineage != Some(lineage) {
             self.doc_revision = Some(revision);
+            self.doc_lineage = Some(lineage);
             let total_items = doc.part_count() + doc.wires().count() + doc.labels().count();
             self.query_buf.clear();
             self.query_buf.reserve(total_items);
@@ -441,6 +460,10 @@ impl TextCache {
     /// per document revision using local `Doc::query` checks against neighbouring symbols, wires,
     /// labels, and already-placed sibling part labels.
     fn place_part_labels(&mut self, doc: &Doc) {
+        #[cfg(test)]
+        {
+            self.placement_runs += 1;
+        }
         let doc_bounds = document_visual_bounds(doc, &self.library);
         let pad_nm = (4.0 * PX_TO_NM_100).round() as i32;
 
@@ -3043,7 +3066,10 @@ mod tests {
         synced.sync(&doc);
 
         assert_eq!(prepared.0.doc_revision, Some(doc.revision()));
+        assert_eq!(prepared.0.doc_lineage, Some(doc.lineage()));
+        assert!(prepared.0.is_synced_for(&doc));
         assert_eq!(prepared.0.doc_revision, synced.doc_revision);
+        assert_eq!(prepared.0.doc_lineage, synced.doc_lineage);
         assert_eq!(prepared.0.max_net_chars, synced.max_net_chars);
         assert_eq!(prepared.0.max_part_overhang_nm, synced.max_part_overhang_nm);
         assert_eq!(prepared.0.part_lines.len(), synced.part_lines.len());
@@ -3057,5 +3083,24 @@ mod tests {
         for (a, b) in prepared.0.label_lines.iter().zip(synced.label_lines.iter()) {
             assert_eq!(a.display, b.display);
         }
+
+        // A different Doc with the same revision must NOT match lineage.
+        let mut other = Doc::new();
+        for _ in 0..doc.revision() {
+            other
+                .apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt::ZERO,
+                    text: "OTHER".into(),
+                }))
+                .unwrap();
+        }
+        assert_eq!(other.revision(), doc.revision());
+        assert_ne!(other.lineage(), doc.lineage());
+        assert!(!prepared.0.is_synced_for(&other));
+        let mut prepared_cache = prepared.0;
+        let runs_before = prepared_cache.placement_runs();
+        prepared_cache.sync(&other);
+        assert_eq!(prepared_cache.placement_runs(), runs_before + 1);
+        assert!(prepared_cache.is_synced_for(&other));
     }
 }

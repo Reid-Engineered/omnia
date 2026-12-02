@@ -21,7 +21,7 @@ use crate::{
         toolbar::TOOLBAR_HEIGHT,
     },
     dialogs::{UnsavedChoice, UnsavedItem},
-    document::{DocState, Document, DocumentEvent, RecoveredDoc},
+    document::{DocState, Document, DocumentEvent, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
@@ -698,11 +698,13 @@ impl Workspace {
                 let doc_entity = cx.new(|_| *loaded_doc);
                 doc_handle.update(cx, |doc, cx| {
                     doc.finish_loading_prepared(
-                        doc_entity,
-                        path,
-                        camera,
-                        theme,
-                        *prepared_text,
+                        LoadedDoc {
+                            doc: doc_entity,
+                            path,
+                            camera,
+                            theme,
+                            prepared_text: Some(*prepared_text),
+                        },
                         cx,
                     );
                 });
@@ -5800,5 +5802,80 @@ mod tests {
                 spec.id
             );
         }
+    }
+
+    #[gpui::test]
+    fn ub10_open_and_restore_seed_painted_canvas_text_cache(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("ub10_prepared");
+        let file_path = dir.path.join("sample.omnia");
+        let recovery_dir = dir.path.join("recovery");
+        std::fs::create_dir_all(&recovery_dir).unwrap();
+
+        let mut raw = Doc::new();
+        for i in 0..5 {
+            raw.apply(place_symbol_cmd(
+                "Resistor-IEEE-Standard",
+                &format!("R{}", i + 1),
+                i * 4,
+            ))
+            .unwrap();
+        }
+        let (bytes, _) = files::serialize_doc(&raw).unwrap();
+        files::save_bytes(&file_path, &bytes).unwrap();
+
+        // Also seed a crash-recovery entry so we test the restore path too.
+        let rec_meta = recovery::RecoveryMeta {
+            origin: recovery::RecoveryOrigin::Untitled,
+            display_name: "Untitled 1".to_owned(),
+            saved_at: SystemTime::now(),
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        recovery::write_recovery_copy(&recovery_dir, "ub10-rec-1", &bytes, &rec_meta, &cancel)
+            .unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+        });
+
+        // 1. Open path: after background load completes (without drawing), the painted
+        // SheetCanvas must already hold a synced TextCache.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![file_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "open_paths must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
+
+        // 2. Recovery restore path: restore must also seed SheetCanvas's painted SheetDocument.
+        let scanned = recovery::scan_recovery_dir(&recovery_dir);
+        assert_eq!(scanned.len(), 1);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.begin_restore_entry(scanned[0].clone(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "begin_restore_entry must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
     }
 }

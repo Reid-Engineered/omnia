@@ -128,11 +128,37 @@ impl SheetDocument {
     /// Creates a [`SheetDocument`] seeded with a background-prepared [`PreparedTextCache`]
     /// so the first paint of a freshly loaded sheet does not recompute label placements on the
     /// UI thread (`UB10`, `B5`, `D8`).
-    pub fn with_prepared_text(doc: Entity<Doc>, prepared: PreparedTextCache) -> Self {
+    ///
+    /// Verifies that `prepared` matches `doc`'s lineage and revision; if it does not match
+    /// (asserted in debug builds), falls back to a fresh cache rather than serving stale layout.
+    pub fn with_prepared_text(doc: Entity<Doc>, prepared: PreparedTextCache, cx: &App) -> Self {
+        let matches = prepared.0.is_synced_for(doc.read(cx));
+        debug_assert!(
+            matches,
+            "PreparedTextCache lineage/revision must match the mounted Doc"
+        );
+        let cache = if matches {
+            DocumentCache::with_text_cache(prepared.0)
+        } else {
+            DocumentCache::default()
+        };
         Self {
             doc,
-            cache: Rc::new(DocumentCache::with_text_cache(prepared.0)),
+            cache: Rc::new(cache),
         }
+    }
+
+    pub(crate) fn doc(&self) -> &Entity<Doc> {
+        &self.doc
+    }
+
+    pub(crate) fn is_text_synced(&self, cx: &App) -> bool {
+        self.cache.text.borrow().is_synced_for(self.doc.read(cx))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_placement_runs(&self) -> u64 {
+        self.cache.text.borrow().placement_runs()
     }
 
     /// Shared symbol sprite masks for overlay ghosts (T5.3, zero duplicate atlas buffers).
