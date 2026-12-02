@@ -28,11 +28,11 @@ use crate::sheet::{PreparedTextCache, SheetDocument, SheetView, grid_level};
 use crate::tool::{self, CanvasEdit, CanvasHistoryEvent, CanvasZoomArea};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, EntityId, EventEmitter,
-    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    KeyDownEvent, KeyUpEvent, LayoutId, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, PinchEvent, Pixels, Point, Render, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Styled, Subscription, TouchPhase, WeakEntity, Window,
-    div, point, prelude::*,
+    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, HitboxId, InspectorElementId,
+    IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PinchEvent, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, ScrollSource, SharedString, StyleRefinement, Styled, Subscription,
+    TouchPhase, WeakEntity, Window, div, point, prelude::*,
 };
 use omnia_doc::{Doc, ItemId, Pt, Rect, prefs::WiringPrefs};
 use omnia_theme::Theme;
@@ -240,12 +240,15 @@ pub struct SheetCanvas {
     current_doc_key: Rc<Cell<Option<u64>>>,
     sheet_doc: Option<SheetDocument>,
     nav: Navigator,
+    nav_capture: Option<HitboxId>,
     /// T6.2: Space press was consumed to flip the wire corner; suppress key-repeat from arming
     /// Space-pan until Space is released (WK3).
     space_consumed_by_wire: bool,
     /// T5.2: the gesture owner. Tool, cancel, undo and redo go to it (`set_overlay`).
     overlay: Option<Entity<OverlayView>>,
     overlay_subscriptions: Vec<Subscription>,
+    mount_overlay: bool,
+    mounted_focus: Option<FocusHandle>,
     /// T5.3: shell-supplied placement provider (`parts-plan.md` section 14), forwarded to the
     /// attached gesture owner regardless of `set_place_provider`/`set_overlay` call order.
     place_provider: Option<tool::PlaceProvider>,
@@ -292,9 +295,12 @@ impl SheetCanvas {
             current_doc_key,
             sheet_doc: None,
             nav: Navigator::default(),
+            nav_capture: None,
             space_consumed_by_wire: false,
             overlay: None,
             overlay_subscriptions: Vec::new(),
+            mount_overlay: false,
+            mounted_focus: None,
             place_provider: None,
             wiring_prefs: WiringPrefs::default(),
             has_wiring_prefs: false,
@@ -390,7 +396,46 @@ impl SheetCanvas {
 
     /// The sheet's focus: keys resolve in the `Sheet` context only while it holds focus (UD3).
     pub fn focus_handle(&self) -> &FocusHandle {
-        &self.focus
+        self.mounted_focus.as_ref().unwrap_or(&self.focus)
+    }
+
+    /// Mounts the attached gesture owner as the sheet renderer and shares its hitbox
+    /// with navigation (D7, U5.1). Call before focusing the canvas for the first time.
+    pub fn mount_overlay(&mut self, cx: &mut Context<Self>) {
+        if !self.mount_overlay {
+            self.mount_overlay = true;
+            self.sync_overlay_mount(cx);
+        }
+    }
+
+    fn sync_overlay_mount(&mut self, cx: &mut Context<Self>) {
+        if !self.mount_overlay {
+            return;
+        }
+        let canvas = cx.weak_entity();
+        self.mounted_focus = self.overlay.as_ref().map(|overlay| {
+            overlay.update(cx, |overlay, cx| {
+                overlay.set_navigation(Some(canvas.clone()), cx);
+                overlay.focus_handle().clone()
+            })
+        });
+        cx.notify();
+    }
+
+    /// Ends pointer input before switching tabs, preserving the tab's tool and selection.
+    pub fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav.set_space(false);
+        self.space_consumed_by_wire = false;
+        self.nav.drag = None;
+        self.nav.gesture_start = None;
+        if let Some(hitbox) = self.nav_capture.take()
+            && window.captured_hitbox() == Some(hitbox)
+        {
+            window.release_pointer();
+        }
+        if let Some(overlay) = self.gesture_owner(cx) {
+            overlay.update(cx, |overlay, cx| overlay.end_pointer_input(window, cx));
+        }
     }
 
     /// T5.2: attaches the gesture owner, an [`OverlayView`]. Attaching aligns the documents
@@ -407,6 +452,7 @@ impl SheetCanvas {
         {
             old.update(cx, |o, cx| {
                 o.end_gesture(GestureEndReason::Detach, None, Some(cx));
+                o.set_navigation(None, cx);
             });
         }
         if let Some(overlay) = &overlay {
@@ -473,6 +519,7 @@ impl SheetCanvas {
         }
         self.overlay = overlay;
         self.sync_overlay_doc(cx);
+        self.sync_overlay_mount(cx);
         if let Some(overlay) = self.overlay.clone() {
             let prefs = self.wiring_prefs;
             let push_prefs = self.has_wiring_prefs;
@@ -548,8 +595,10 @@ impl SheetCanvas {
             None => {
                 self.overlay_subscriptions.clear();
                 self.overlay = None;
+                self.mounted_focus = None;
                 overlay.update(cx, |o, cx| {
                     o.end_gesture(GestureEndReason::Detach, None, Some(cx));
+                    o.set_navigation(None, cx);
                 });
             }
         }
@@ -792,6 +841,16 @@ impl SheetCanvas {
         self.nav.mouse_up(event)
     }
 
+    fn owns_pan_capture(&self, window: &Window) -> bool {
+        self.nav_capture
+            .is_some_and(|id| window.captured_hitbox() == Some(id))
+    }
+
+    fn clear_pan(&mut self) {
+        self.nav.drag = None;
+        self.nav_capture = None;
+    }
+
     fn on_scroll(&mut self, event: &ScrollEvent, viewport: Bounds<Pixels>, cx: &mut Context<Self>) {
         // A touch pan reports where it started, not the pointer (G9).
         let pointer = (event.source == ScrollSource::Pointer).then(|| to_f64(event.position));
@@ -844,22 +903,25 @@ impl Render for SheetCanvas {
                 window.request_animation_frame();
             }
         }
-        let sheet = match &self.sheet_doc {
-            Some(document) => {
-                SheetView::with_document(self.camera.clone(), self.theme, document.clone())
-            }
-            None => SheetView::new(self.camera.clone(), self.theme),
+        let mounted = self.mount_overlay.then(|| self.gesture_owner(cx)).flatten();
+        let root = if let Some(overlay) = &mounted {
+            overlay.update(cx, |overlay, cx| {
+                overlay.set_camera(self.camera.clone(), cx)
+            });
+            div()
+        } else {
+            tool::sheet_key_context(div(), cx)
+                .track_focus(&self.focus)
+                .on_modifiers_changed(cx.listener(
+                    |this, event: &ModifiersChangedEvent, window, cx| {
+                        if let Some(overlay) = this.gesture_owner(cx) {
+                            overlay.update(cx, |o, cx| o.on_modifiers_changed(event, window, cx));
+                        }
+                    },
+                ))
         };
-        tool::sheet_key_context(div(), cx)
+        let root = root
             .size_full()
-            .track_focus(&self.focus)
-            .on_modifiers_changed(
-                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
-                    if let Some(overlay) = this.gesture_owner(cx) {
-                        overlay.update(cx, |o, cx| o.on_modifiers_changed(event, window, cx));
-                    }
-                }),
-            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "space" {
                     if this.is_editing_label(cx) {
@@ -893,13 +955,21 @@ impl Render for SheetCanvas {
                     this.nav.set_space(false);
                     cx.stop_propagation();
                 }
-            }))
-            .child(CanvasInput {
-                sheet,
-                canvas: cx.entity().downgrade(),
-                focus: self.focus.clone(),
-                dragging: self.nav.is_dragging(),
-            })
+            }));
+        if let Some(overlay) = mounted {
+            return root.child(overlay.cached(StyleRefinement::default().size_full()));
+        }
+        let sheet = match &self.sheet_doc {
+            Some(document) => {
+                SheetView::with_document(self.camera.clone(), self.theme, document.clone())
+            }
+            None => SheetView::new(self.camera.clone(), self.theme),
+        };
+        root.child(CanvasInput {
+            sheet,
+            canvas: cx.entity().downgrade(),
+            focus: self.focus.clone(),
+        })
     }
 }
 
@@ -909,8 +979,6 @@ struct CanvasInput {
     sheet: SheetView,
     canvas: WeakEntity<SheetCanvas>,
     focus: FocusHandle,
-    /// A pan is under way: hold the pointer capture on this frame's hitbox.
-    dragging: bool,
 }
 
 impl Element for CanvasInput {
@@ -946,12 +1014,7 @@ impl Element for CanvasInput {
     ) -> Self::PrepaintState {
         // Keep the entity's camera on the painted bounds, so `camera()` maps what is shown.
         // No notify: the bounds are already the ones being painted.
-        self.canvas
-            .update(cx, |canvas, _| {
-                canvas.viewport = bounds;
-                canvas.camera.set_viewport(bounds);
-            })
-            .ok();
+        resize_navigation(&self.canvas, bounds, cx);
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
@@ -974,72 +1037,147 @@ impl Element for CanvasInput {
             window,
             cx,
         );
-        if self.dragging {
-            // Hitbox ids are never reused, so a pan step that repaints the sheet must move
-            // the capture to the new hitbox or the drag stops at the sheet's edge. A cached
-            // replay keeps the old hitbox and its id, so it needs nothing.
-            window.capture_pointer(hitbox.id);
-        }
+        register_navigation(&self.canvas, &self.focus, hitbox, false, window, cx);
+    }
+}
 
-        let (canvas, hit, focus) = (self.canvas.clone(), hitbox.clone(), self.focus.clone());
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hit.is_hovered(window) {
-                return;
+pub(crate) fn resize_navigation(
+    canvas: &WeakEntity<SheetCanvas>,
+    bounds: Bounds<Pixels>,
+    cx: &mut App,
+) {
+    let _ = canvas.update(cx, |canvas, _| {
+        canvas.viewport = bounds;
+        canvas.camera.set_viewport(bounds);
+    });
+}
+
+pub(crate) fn register_navigation(
+    owner: &WeakEntity<SheetCanvas>,
+    focus: &FocusHandle,
+    hitbox: &Hitbox,
+    shared: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let bounds = hitbox.bounds;
+    // A repaint replaces the hitbox. Move a capture only while navigation still owns it.
+    let _ = owner.update(cx, |canvas, _| {
+        if let Some(previous) = canvas.nav_capture {
+            if window.captured_hitbox() == Some(previous) {
+                window.capture_pointer(hitbox.id);
+                canvas.nav_capture = Some(hitbox.id);
+            } else {
+                canvas.clear_pan();
             }
-            window.focus(&focus, cx);
-            let started = canvas
-                .update(cx, |canvas, cx| canvas.on_mouse_down(event, bounds, cx))
-                .unwrap_or(false);
-            if started {
-                window.capture_pointer(hit.id);
+        }
+    });
+
+    let (canvas, hit, focus) = (owner.clone(), hitbox.clone(), focus.clone());
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !hit.is_hovered(window) {
+            return;
+        }
+        // Keep a second press out of the editor while panning. A document gesture that
+        // already owns the shared hitbox takes priority over starting a new pan.
+        if shared && window.captured_hitbox().is_some() {
+            if canvas
+                .read_with(cx, |canvas, _| canvas.owns_pan_capture(window))
+                .unwrap_or(false)
+            {
                 cx.stop_propagation();
             }
-        });
+            return;
+        }
+        let started = canvas
+            .update(cx, |canvas, cx| {
+                if !canvas.owns_pan_capture(window) {
+                    canvas.clear_pan();
+                }
+                let started = canvas.on_mouse_down(event, bounds, cx);
+                if started {
+                    canvas.nav_capture = Some(hit.id);
+                }
+                started
+            })
+            .unwrap_or(false);
+        if started || !shared {
+            window.focus(&focus, cx);
+        }
+        if started {
+            window.capture_pointer(hit.id);
+            cx.stop_propagation();
+        }
+    });
 
-        let (canvas, hit) = (self.canvas.clone(), hitbox.clone());
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            // While a pan holds the capture, `is_hovered` is true wherever the pointer is.
-            if phase == DispatchPhase::Bubble && hit.is_hovered(window) {
-                canvas
-                    .update(cx, |canvas, cx| canvas.on_mouse_move(event, bounds, cx))
-                    .ok();
-            }
-        });
-
-        let (canvas, hit) = (self.canvas.clone(), hitbox.clone());
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            let ended = canvas
-                .update(cx, |canvas, _| canvas.on_mouse_up(event))
+    let (canvas, hit) = (owner.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        // While a pan holds the capture, `is_hovered` is true wherever the pointer is.
+        if phase == DispatchPhase::Bubble && hit.is_hovered(window) {
+            let panning = canvas
+                .update(cx, |canvas, cx| {
+                    let panning = canvas.owns_pan_capture(window);
+                    if !panning {
+                        canvas.clear_pan();
+                    }
+                    canvas.on_mouse_move(event, bounds, cx);
+                    panning
+                })
                 .unwrap_or(false);
-            // GPUI also releases any capture after a mouse up; this keeps it explicit.
-            if ended && window.captured_hitbox() == Some(hit.id) {
+            if shared && panning {
+                cx.stop_propagation();
+            }
+        }
+    });
+
+    let (canvas, hit) = (owner.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let ended = canvas
+            .update(cx, |canvas, _| {
+                if !canvas.owns_pan_capture(window) {
+                    canvas.clear_pan();
+                    return false;
+                }
+                let ended = canvas.on_mouse_up(event);
+                if ended {
+                    canvas.nav_capture = None;
+                }
+                ended
+            })
+            .unwrap_or(false);
+        // GPUI also releases any capture after a mouse up; this keeps it explicit.
+        if ended {
+            if window.captured_hitbox() == Some(hit.id) {
                 window.release_pointer();
             }
-        });
-
-        let (canvas, hit) = (self.canvas.clone(), hitbox.clone());
-        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hit.should_handle_scroll(window) {
-                canvas
-                    .update(cx, |canvas, cx| canvas.on_scroll(event, bounds, cx))
-                    .ok();
+            if shared {
                 cx.stop_propagation();
             }
-        });
+        }
+    });
 
-        let (canvas, hit) = (self.canvas.clone(), hitbox.clone());
-        window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hit.is_hovered(window) {
-                canvas
-                    .update(cx, |canvas, cx| canvas.on_pinch(event, bounds, cx))
-                    .ok();
-                cx.stop_propagation();
-            }
-        });
-    }
+    let (canvas, hit) = (owner.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if phase == DispatchPhase::Bubble && hit.should_handle_scroll(window) {
+            canvas
+                .update(cx, |canvas, cx| canvas.on_scroll(event, bounds, cx))
+                .ok();
+            cx.stop_propagation();
+        }
+    });
+
+    let (canvas, hit) = (owner.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+        if phase == DispatchPhase::Bubble && hit.is_hovered(window) {
+            canvas
+                .update(cx, |canvas, cx| canvas.on_pinch(event, bounds, cx))
+                .ok();
+            cx.stop_propagation();
+        }
+    });
 }
 
 #[cfg(test)]

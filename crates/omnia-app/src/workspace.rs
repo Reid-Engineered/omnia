@@ -21,7 +21,7 @@ use crate::{
         toolbar::TOOLBAR_HEIGHT,
     },
     dialogs::{UnsavedChoice, UnsavedItem},
-    document::{DocState, Document, DocumentEvent, LoadedDoc, RecoveredDoc},
+    document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
     instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
@@ -40,7 +40,11 @@ use gpui::{
     PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
     prelude::*, px,
 };
-use omnia_canvas::{Camera, PreparedTextCache, SheetCanvas, tool::Tool};
+use omnia_canvas::{
+    Camera, PreparedTextCache, SheetCanvas,
+    keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
+    tool::{CanvasHistory, Tool, doc_key},
+};
 use omnia_doc::{Doc, Pt};
 use omnia_symbols::SymbolLibrary;
 use std::{
@@ -210,6 +214,10 @@ struct Sheet {
     active_counts: (usize, usize),
     focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
+    history_subscription: Option<Subscription>,
+    /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
+    #[cfg(test)]
+    toolbox_focus: Option<FocusHandle>,
     tab_strip_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
@@ -290,6 +298,9 @@ impl Workspace {
             }
             None => (false, false, (0, 0), None),
         };
+        if let Some(canvas) = &canvas {
+            canvas.update(cx, |canvas, cx| canvas.mount_overlay(cx));
+        }
         let state = cx.new(|_| CommandState {
             screen: ScreenKind::Workspace,
             has_document,
@@ -346,6 +357,9 @@ impl Workspace {
             active_counts: counts,
             focus_handle: cx.focus_handle(),
             doc_subscriptions,
+            history_subscription: None,
+            #[cfg(test)]
+            toolbox_focus: None,
             tab_strip_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
@@ -414,6 +428,10 @@ impl Workspace {
                 clock.set(Some(cx.background_executor().now()));
             }
         }));
+        sheet.history_subscription = sheet
+            .canvas
+            .as_ref()
+            .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
         sheet.window_subscriptions_bound = true;
     }
 
@@ -527,6 +545,17 @@ impl Workspace {
             let doc = sheet.documents.get(index)?.read(cx);
             (doc.state() != DocState::Loading).then(|| doc.canvas().clone())
         });
+        if old_canvas != new_canvas {
+            if let Some(canvas) = &old_canvas {
+                canvas.update(cx, |canvas, cx| canvas.end_pointer_input(window, cx));
+            }
+            if let Some(canvas) = &new_canvas {
+                canvas.update(cx, |canvas, cx| canvas.mount_overlay(cx));
+            }
+            sheet.history_subscription = new_canvas
+                .as_ref()
+                .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
+        }
         sheet.canvas = new_canvas.clone();
         let should_focus = old_canvas
             .as_ref()
@@ -1736,6 +1765,33 @@ impl Workspace {
         self.activate(prev, window, cx);
     }
 
+    fn on_canvas_history(&mut self, history: &CanvasHistory, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let Some(document) = sheet.active.and_then(|index| sheet.documents.get(index)) else {
+            return;
+        };
+        let document = document.read(cx);
+        // The canvas subscription checks its own document (C2). The active tab can also
+        // change while history is queued, or a later edit can supersede this cursor.
+        let doc = document.doc();
+        if doc_key(doc) != history.doc || doc.read(cx).history_cursor() != history.cursor {
+            return;
+        }
+        let modified = document.saved_mark() != HistoryMark::Cursor(history.cursor);
+        sheet.state.update(cx, |state, cx| {
+            if (state.can_undo, state.can_redo, state.modified)
+                != (history.can_undo, history.can_redo, modified)
+            {
+                state.can_undo = history.can_undo;
+                state.can_redo = history.can_redo;
+                state.modified = modified;
+                cx.notify();
+            }
+        });
+    }
+
     fn on_document_event(
         &mut self,
         emitter: &Entity<Document>,
@@ -1887,62 +1943,22 @@ impl Workspace {
         actions::action_spec(id).is_some_and(|spec| (spec.enabled)(&state))
     }
 
-    /// Undoes one edit on the active document through [`Doc::undo`] (`U2.5`, `UINV5`, `UINV6`).
+    /// Undoes one edit through the active canvas (U5.1, UINV14).
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history_step(false, window, cx);
-    }
-
-    /// Redoes one edit on the active document through [`Doc::redo`] (`U2.5`, `UINV5`, `UINV6`).
-    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history_step(true, window, cx);
-    }
-
-    fn history_step(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let action_id = if redo { "edit.redo" } else { "edit.undo" };
-        if !self.action_enabled(action_id, cx) {
-            return;
-        }
-        let Some(doc_handle) = self.active_document().cloned() else {
-            return;
-        };
-        if !matches!(
-            doc_handle.read(cx).state(),
-            DocState::Ready | DocState::Saving
-        ) {
-            return;
-        }
-        let (doc_entity, canvas) = {
-            let d = doc_handle.read(cx);
-            (d.doc().clone(), d.canvas().clone())
-        };
-        // A live canvas gesture holds previews/hidden items against the pre-step document (C4).
-        canvas.update(cx, |canvas, cx| {
-            canvas.cancel(window, cx);
-        });
-        let change = doc_entity.update(cx, |doc, cx| {
-            let change = if redo { doc.redo() } else { doc.undo() };
-            if change.is_some() {
-                cx.notify();
-            }
-            change
-        });
-        let Some(change) = change else {
-            return;
-        };
-        if let Some(overlay) = canvas.read(cx).overlay() {
-            overlay.update(cx, |o, cx| o.on_doc_change(&change, cx));
-        }
-        canvas.update(cx, |_, cx| cx.notify());
-        doc_handle.update(cx, |doc, cx| doc.sync(cx));
-        if let Some(sheet) = &self.sheet
-            && let Some(index) = sheet.active
+        if self.action_enabled("edit.undo", cx)
+            && let Some(canvas) = self.canvas()
         {
-            let tab_info = doc_handle.read(cx).tab_info(cx);
-            sheet
-                .tab_strip
-                .update(cx, |strip, cx| strip.set_tab(index, tab_info, cx));
+            canvas.update(cx, |canvas, cx| canvas.undo(window, cx));
         }
-        self.sync_active_metadata(Some(window), true, cx);
+    }
+
+    /// Redoes one edit through the active canvas (U5.1, UINV14).
+    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.action_enabled("edit.redo", cx)
+            && let Some(canvas) = self.canvas()
+        {
+            canvas.update(cx, |canvas, cx| canvas.redo(window, cx));
+        }
     }
 
     /// Cuts the active selection when `edit.cut` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
@@ -1975,7 +1991,7 @@ impl Workspace {
         }
     }
 
-    /// Deletes the active selection when `edit.delete` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    /// Deletes the active selection when `edit.delete` is enabled (U5.1, UINV5).
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.action_enabled("edit.delete", cx) {
             return;
@@ -1985,7 +2001,7 @@ impl Workspace {
         }
     }
 
-    /// Selects all items on the active sheet when `edit.select_all` is enabled (`U2.5`, `UINV5`; gated off until `U5.1`).
+    /// Selects all items on the active sheet when `edit.select_all` is enabled (U5.1, UINV5).
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         if !self.action_enabled("edit.select_all", cx) {
             return;
@@ -3009,6 +3025,62 @@ fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {
         .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
 }
 
+struct DispatchGuard(Rc<Cell<bool>>);
+
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+/// Guard the shared canvas actions on the workspace path (UINV5). A menu dispatch
+/// bubbles here when focus is in the chrome, so route it to the sheet's own listener.
+fn canvas_action<A: gpui::Action>(
+    root: gpui::Div,
+    sheet: &Sheet,
+    id: &str,
+    focus_sheet: bool,
+) -> gpui::Div {
+    let enabled = actions::action_spec(id).unwrap().enabled;
+    let state = sheet.state.clone();
+    let canvas_capture = sheet.canvas.as_ref().map(Entity::downgrade);
+    let canvas_bubble = sheet.canvas.as_ref().map(Entity::downgrade);
+    let dispatching = Rc::new(Cell::new(false));
+    root.capture_action(move |_: &A, _, cx| {
+        let editing_label = canvas_capture
+            .as_ref()
+            .and_then(|canvas| canvas.upgrade())
+            .is_some_and(|canvas| canvas.read(cx).is_editing_label(cx));
+        if !enabled(state.read(cx)) || editing_label {
+            cx.stop_propagation();
+        }
+    })
+    .on_action(move |action: &A, window, cx| {
+        if dispatching.get() {
+            return;
+        }
+        let Some(canvas) = canvas_bubble.as_ref().and_then(|canvas| canvas.upgrade()) else {
+            return;
+        };
+        if canvas.read(cx).is_editing_label(cx) {
+            return;
+        }
+        let focus = canvas.read(cx).focus_handle().clone();
+        // If focus is already inside the canvas, the action already traversed its
+        // listeners without being handled; re-dispatching would recurse endlessly.
+        if focus.contains_focused(window, cx) {
+            return;
+        }
+        dispatching.set(true);
+        let _guard = DispatchGuard(dispatching.clone());
+        // Starting a tool from the dock restores the sheet's single-key context (UQ14).
+        if focus_sheet {
+            window.focus(&focus, cx);
+        }
+        focus.dispatch_action(action, window, cx);
+    })
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
@@ -3108,14 +3180,18 @@ impl Render for Workspace {
             .min_h_0()
             .w_full()
             .when_some(toolbox, |row, width| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .w(px(width))
-                        .h_full()
-                        .child(cached_panel(&sheet.panels[Panel::Toolbox as usize])),
-                )
-                .child(splitter(Panel::Toolbox, cx))
+                let toolbox = div()
+                    .flex_none()
+                    .w(px(width))
+                    .h_full()
+                    .child(cached_panel(&sheet.panels[Panel::Toolbox as usize]));
+                // The stub has no controls. Tests can mount a focused node in its dock.
+                #[cfg(test)]
+                let toolbox = toolbox.when_some(sheet.toolbox_focus.as_ref(), |dock, focus| {
+                    dock.track_focus(focus)
+                        .key_context(actions::KeyContext::Panel.as_str())
+                });
+                row.child(toolbox).child(splitter(Panel::Toolbox, cx))
             })
             .child(sheet_area);
         let docks = sheet.docks;
@@ -3165,6 +3241,10 @@ impl Render for Workspace {
         let input_clock_up = sheet.recovery.input_clock();
         let input_clock_mouse = sheet.recovery.input_clock();
         let workspace_focus = sheet.focus_handle.clone();
+        let root = canvas_action::<Rotate>(root, sheet, "edit.rotate", false);
+        let root = canvas_action::<MirrorHorizontal>(root, sheet, "edit.mirror_horizontal", false);
+        let root = canvas_action::<MirrorVertical>(root, sheet, "edit.mirror_vertical", false);
+        let root = canvas_action::<PlaceWire>(root, sheet, "place.wire", true);
         root.track_focus(&workspace_focus)
             .key_context(actions::KeyContext::Workspace.as_str())
             .capture_key_up(move |_, _, cx| {
@@ -3550,6 +3630,13 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (h, cx) = open(cx);
+        let overlay = cx.update(|_, cx| h.canvas.read(cx).overlay().unwrap());
+        let static_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        assert!(
+            static_paints(cx) > 0,
+            "the mounted overlay renders the sheet"
+        );
         // Ctrl+1 is the first key in a fresh, mouse-modality window: one modality switch.
         let (mut modality_paints, mut modality_switches) = to_keyboard(&h, cx);
         for (key, panel) in [
@@ -3559,6 +3646,7 @@ mod tests {
         ] {
             assert!(cx.debug_bounds(panel.selector()).is_none());
             let before = h.sheet_paints(cx);
+            let static_before = static_paints(cx);
             keys(cx, key);
             assert!(
                 cx.debug_bounds(panel.selector()).is_some(),
@@ -3566,6 +3654,10 @@ mod tests {
             );
             let paints = h.sheet_paints(cx) - before;
             assert!(paints <= 1, "{key}: {paints} sheet paints for one frame");
+            assert!(
+                static_paints(cx) - static_before <= 1,
+                "{key}: D7 static sheet"
+            );
             let sheet = rect(bounds(cx, "sheet-area"));
             assert!(sheet.2 >= SHEET_MIN_WIDTH && sheet.3 >= SHEET_MIN_HEIGHT);
         }
@@ -3599,11 +3691,16 @@ mod tests {
         let mut at = splitter;
         for frame in 0..20 {
             let before = h.sheet_paints(cx);
+            let static_before = static_paints(cx);
             at = point(at.x, at.y - px(5.0));
             cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
             cx.run_until_parked();
             let paints = h.sheet_paints(cx) - before;
             assert!(paints <= 1, "frame {frame}: {paints} sheet paints");
+            assert!(
+                static_paints(cx) - static_before <= 1,
+                "frame {frame}: D7 static sheet"
+            );
             let sheet = rect(bounds(cx, "sheet-area"));
             assert!(
                 sheet.2 >= SHEET_MIN_WIDTH && sheet.3 >= SHEET_MIN_HEIGHT,
@@ -5690,18 +5787,16 @@ mod tests {
             });
         };
 
-        // Check both with CanvasEdits flags off (U2.5 default) and with flags on + no selection/clip.
+        // Check both with the flags off and with them on + no selection/clip (UTC-disabled).
         for enable_flags in [false, true] {
-            if enable_flags {
-                cx.update(|_, cx| {
-                    state_entity.update(cx, |s, cx| {
-                        s.canvas_edits.delete = true;
-                        s.canvas_edits.clipboard = true;
-                        cx.notify();
-                    });
+            cx.update(|_, cx| {
+                state_entity.update(cx, |s, cx| {
+                    s.canvas_edits.delete = enable_flags;
+                    s.canvas_edits.clipboard = enable_flags;
+                    cx.notify();
                 });
-                cx.run_until_parked();
-            }
+            });
+            cx.run_until_parked();
 
             let (rev, cursor, state_snapshot) = cx.update(|_, cx| {
                 let d = raw_doc.read(cx);
@@ -5775,6 +5870,298 @@ mod tests {
                 click_on(cx, selector);
                 assert_unchanged(cx, rev, cursor, state_snapshot);
             }
+        }
+    }
+
+    fn focus_toolbox(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> FocusHandle {
+        let focus = cx.update(|_, cx| {
+            workspace.update(cx, |ws, cx| {
+                let focus = cx.focus_handle();
+                ws.sheet.as_mut().unwrap().toolbox_focus = Some(focus.clone());
+                ws.toggle_panel(Panel::Toolbox, cx);
+                focus
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(focus.is_rendered(window));
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        focus
+    }
+
+    #[gpui::test]
+    fn u5_1_inv5_menu_undo_and_dock_shortcuts_step_canvas_drag_once(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("u5_1_drag");
+        let path = dir.file("drag.omnia");
+        write_omnia_with_parts(&path, 1);
+        let (workspace, cx) = open_with_workspace(cx, move |cx| {
+            Workspace::new(None).with_paths(vec![path], cx)
+        });
+        let (canvas, raw) = cx.update(|_, cx| {
+            let doc = workspace.read(cx).active_document().unwrap().read(cx);
+            assert_eq!(doc.state(), DocState::Ready);
+            (doc.canvas().clone(), doc.doc().clone())
+        });
+
+        let end = Pt {
+            x: 6 * omnia_doc::GRID_NM,
+            y: 2 * omnia_doc::GRID_NM,
+        };
+        let (start_px, end_px, revision) = cx.update(|_, cx| {
+            let camera = canvas.read(cx).camera();
+            (
+                camera.world_to_pixels(Pt::ZERO),
+                camera.world_to_pixels(end),
+                raw.read(cx).revision(),
+            )
+        });
+        let assert_history = |cx: &mut VisualTestContext, at, modified, undo, redo| {
+            cx.update(|_, cx| {
+                let ws = workspace.read(cx);
+                let state = ws.command_state().unwrap().read(cx);
+                assert_eq!(
+                    (state.modified, state.can_undo, state.can_redo),
+                    (modified, undo, redo)
+                );
+                assert_eq!(raw.read(cx).parts().next().unwrap().1.at, at);
+                assert_eq!(raw.read(cx).part_count(), 1);
+                assert_eq!(
+                    ws.tab_strip().unwrap().read(cx).tabs()[0].modified,
+                    modified
+                );
+                let title = ws.title_bar().unwrap().read(cx).title();
+                assert_eq!(
+                    title.as_ref(),
+                    crate::chrome::title_bar::window_title(Some("drag"), modified)
+                );
+            });
+        };
+        assert_history(cx, Pt::ZERO, false, false, false);
+        cx.simulate_mouse_move(start_px, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(start_px, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(end_px, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let state = canvas.read(cx).tool_state(cx);
+            assert!(
+                matches!(state, omnia_canvas::tool::ToolState::Dragging(_)),
+                "expected drag from {start_px:?} to {end_px:?}, got {state:?}"
+            );
+            assert_eq!(raw.read(cx).revision(), revision);
+        });
+        cx.simulate_mouse_up(end_px, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| raw.read(cx).revision()), revision + 1);
+        assert_history(cx, end, true, true, false);
+
+        let dock = focus_toolbox(&workspace, cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.undo");
+        assert!(cx.update(|window, _| dock.is_focused(window)));
+        assert_history(cx, Pt::ZERO, false, false, true);
+
+        keys(cx, "ctrl-y");
+        assert_history(cx, end, true, true, false);
+        click_on(cx, "menu-edit");
+        keys(cx, "ctrl-z");
+        assert_history(cx, Pt::ZERO, false, false, true);
+        assert!(cx.update(|window, _| dock.is_focused(window)));
+        keys(cx, "escape");
+
+        // A tab switch while the pointer is captured ends the gesture with no edit (C4).
+        let at = cx.update(|_, cx| canvas.read(cx).camera().world_to_pixels(Pt::ZERO));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        assert!(cx.update(|window, _| window.captured_hitbox().is_some()));
+        keys(cx, "ctrl-n");
+        cx.update(|window, cx| {
+            assert!(window.captured_hitbox().is_none());
+            assert_eq!(workspace.read(cx).active_index(), Some(1));
+            assert_eq!(
+                canvas.read(cx).tool_state(cx).phase(),
+                omnia_canvas::tool::ToolPhase::Idle
+            );
+            let active_state = workspace.read(cx).command_state().unwrap().read(cx);
+            assert!(!active_state.modified && !active_state.can_undo && !active_state.can_redo);
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        click_on(cx, "tab-0");
+        assert_history(cx, Pt::ZERO, false, false, true);
+    }
+
+    #[gpui::test]
+    fn u5_1_edit_and_wire_actions_work_from_menus_and_shortcuts(cx: &mut TestAppContext) {
+        use omnia_doc::Orient;
+
+        let (h, cx) = open(cx);
+        let doc = doc_at(&h, 0, cx);
+        let (raw, sheet_focus) = cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 8))
+                    .unwrap();
+                cx.notify();
+            });
+            let focus = h.canvas.read(cx).focus_handle().clone();
+            (raw, focus)
+        });
+        let dock = focus_toolbox(&h.workspace, cx);
+
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.select_all");
+        cx.update(|_, cx| {
+            let overlay = h.canvas.read(cx).overlay().unwrap();
+            assert_eq!(overlay.read(cx).selection().len(), 2);
+        });
+
+        let assert_orientation = |cx: &mut VisualTestContext, expected| {
+            cx.update(|_, cx| {
+                let raw = raw.read(cx);
+                assert_eq!(raw.part_count(), 2);
+                assert!(raw.parts().all(|(_, part)| part.orient == expected));
+            });
+        };
+        keys(cx, "r x y w");
+        assert_orientation(cx, Orient::IDENTITY);
+        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Select);
+        let actions = [
+            ("r", "menu-item-edit.rotate", Orient::ROT_90),
+            ("x", "menu-item-edit.mirror_horizontal", Orient::FLIP_X),
+            ("y", "menu-item-edit.mirror_vertical", Orient::FLIP_Y),
+        ];
+        let mut expected = Orient::IDENTITY;
+        for (_, item, by) in actions {
+            click_on(cx, "menu-edit");
+            click_on(cx, item);
+            expected = expected.then(by);
+            assert_orientation(cx, expected);
+            assert!(cx.update(|window, _| dock.is_focused(window)));
+        }
+
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.delete");
+        assert_eq!(cx.update(|_, cx| raw.read(cx).part_count()), 0);
+        keys(cx, "ctrl-z ctrl-a");
+        cx.update(|_, cx| {
+            let overlay = h.canvas.read(cx).overlay().unwrap();
+            assert_eq!(overlay.read(cx).selection().len(), 2);
+        });
+
+        click_on(cx, "menu-place");
+        click_on(cx, "menu-item-place.wire");
+        assert!(cx.update(|window, _| sheet_focus.is_focused(window)));
+        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Wire);
+        keys(cx, "escape");
+        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Select);
+        keys(cx, "w");
+        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Wire);
+        keys(cx, "escape");
+
+        keys(cx, "ctrl-a");
+        for (key, _, by) in actions {
+            keys(cx, key);
+            expected = expected.then(by);
+            assert_orientation(cx, expected);
+        }
+        keys(cx, "delete");
+        assert_eq!(cx.update(|_, cx| raw.read(cx).part_count()), 0);
+
+        keys(cx, "w");
+        let a = Pt::ZERO;
+        let b = Pt {
+            x: 4 * omnia_doc::GRID_NM,
+            y: 0,
+        };
+        let (start, end, revision) = cx.update(|_, cx| {
+            let camera = h.canvas.read(cx).camera();
+            (
+                camera.world_to_pixels(a),
+                camera.world_to_pixels(b),
+                raw.read(cx).revision(),
+            )
+        });
+        cx.simulate_click(start, Modifiers::none());
+        cx.simulate_mouse_move(end, None, Modifiers::none());
+        cx.simulate_click(end, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let raw = raw.read(cx);
+            assert_eq!(raw.revision(), revision + 1);
+            assert_eq!(
+                raw.wires().map(|(_, wire)| *wire).collect::<Vec<_>>(),
+                [omnia_doc::Wire { a, b }]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn u5_1_menu_canvas_actions_do_not_recurse_while_editing_label(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let doc = doc_at(&h, 0, cx);
+        let (raw, label_pos, revision) = cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 8))
+                    .unwrap();
+                doc.apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt::ZERO,
+                    text: "VIN".into(),
+                }))
+                .unwrap();
+                cx.notify();
+            });
+            let pos = h.canvas.read(cx).camera().world_to_pixels(Pt::ZERO);
+            let revision = raw.read(cx).revision();
+            (raw, pos, revision)
+        });
+        cx.run_until_parked();
+
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: label_pos,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(label_pos, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| h.canvas.read(cx).is_editing_label(cx)),
+            "double-clicking a net label must open the inline label editor"
+        );
+
+        let menu_items = [
+            ("menu-edit", "menu-item-edit.rotate"),
+            ("menu-edit", "menu-item-edit.mirror_horizontal"),
+            ("menu-edit", "menu-item-edit.mirror_vertical"),
+            ("menu-place", "menu-item-place.wire"),
+        ];
+        // With focus inside the label editor (on the canvas focus handle), clicking any of the
+        // four menu actions must neither stack-overflow nor alter the document/tool.
+        for (menu, item) in menu_items {
+            click_on(cx, menu);
+            click_on(cx, item);
+            cx.update(|_, cx| {
+                assert!(h.canvas.read(cx).is_editing_label(cx));
+                assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+                assert_eq!(raw.read(cx).revision(), revision);
+            });
+        }
+
+        // Same guard when focus is in a dock while the label editor is still open.
+        let _dock = focus_toolbox(&h.workspace, cx);
+        for (menu, item) in menu_items {
+            click_on(cx, menu);
+            click_on(cx, item);
+            cx.update(|_, cx| {
+                assert!(h.canvas.read(cx).is_editing_label(cx));
+                assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+                assert_eq!(raw.read(cx).revision(), revision);
+            });
         }
     }
 
@@ -5898,10 +6285,10 @@ mod tests {
         assert!(h.sheet_paints(cx) > paints_before);
         assert_state(cx, 4, true, true, false);
 
-        // 7. Undo via Workspace::undo directly and verify same-frame update before run_until_parked,
-        //    then Redo via Ctrl+Shift+Z (3 -> 4).
-        cx.update(|window, cx| {
-            h.workspace.update(cx, |ws, cx| ws.undo(window, cx));
+        // 7. Undo directly and check metadata after GPUI delivers CanvasHistory,
+        //    before the test drives another frame. Then Redo via Ctrl+Shift+Z (3 -> 4).
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.undo(window, cx)));
+        cx.update(|_, cx| {
             let ws = h.workspace.read(cx);
             let s = ws.command_state().unwrap().read(cx);
             assert!(s.modified);
@@ -6053,8 +6440,8 @@ mod tests {
             });
             cx.run_until_parked();
 
-            let (rev, cursor, counts, state_snap, docks, cam_zoom, cam_origin, disk_snap) = cx
-                .update(|_, cx| {
+            let (rev, cursor, counts, state_snap, docks, cam_zoom, cam_origin, tool, disk_snap) =
+                cx.update(|_, cx| {
                     let ws_ref = ws.read(cx);
                     let doc = ws_ref.active_document().unwrap().read(cx);
                     let raw = doc.doc().read(cx);
@@ -6067,6 +6454,7 @@ mod tests {
                         ws_ref.docks(),
                         cam.zoom(),
                         cam.world_to_screen(Pt::ZERO),
+                        doc.canvas().read(cx).tool(cx),
                         disk_snapshot(&dir.path),
                     )
                 });
@@ -6097,6 +6485,7 @@ mod tests {
                     let cam = doc.canvas().read(cx).camera();
                     assert_eq!(cam.zoom(), cam_zoom, "{}", spec.id);
                     assert_eq!(cam.world_to_screen(Pt::ZERO), cam_origin, "{}", spec.id);
+                    assert_eq!(doc.canvas().read(cx).tool(cx), tool, "{}", spec.id);
                 });
             }
         }
