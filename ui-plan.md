@@ -1017,6 +1017,7 @@ impl Workspace {
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn place_part(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>);
     pub fn documents(&self) -> &[Entity<Document>];
     pub fn active_index(&self) -> Option<usize>;
     pub fn active_document(&self) -> Option<&Entity<Document>>;

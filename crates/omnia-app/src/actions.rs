@@ -251,13 +251,14 @@ pub struct CanvasEdits {
 }
 
 impl CanvasEdits {
-    /// Edit gates active in a live workspace before U5.1/U5.2/U5.3 wire canvas editing (`U2.5`).
+    /// Edit gates active in a live workspace (`U2.5` undo, `U5.2` place; `U5.1`/`U5.3` keep
+    /// delete and clipboard off until they land).
     pub const fn workspace() -> Self {
         Self {
             undo: true,
             delete: false,
             clipboard: false,
-            place: false,
+            place: true,
         }
     }
 }
@@ -1600,12 +1601,12 @@ mod tests {
     }
 
     #[test]
-    fn workspace_canvas_edits_enables_only_undo_and_redo() {
+    fn workspace_canvas_edits_enables_undo_and_place_only() {
         let edits = CanvasEdits::workspace();
         assert!(edits.undo);
         assert!(!edits.delete);
         assert!(!edits.clipboard);
-        assert!(!edits.place);
+        assert!(edits.place);
 
         let state = CommandState {
             screen: ScreenKind::Workspace,
@@ -1632,7 +1633,7 @@ mod tests {
                 "{id} must remain disabled until U5.1/U5.3"
             );
         }
-        assert!(!place_part_enabled(&state));
+        assert!(place_part_enabled(&state));
     }
 
     #[test]

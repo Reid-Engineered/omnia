@@ -19,8 +19,9 @@
 //! - The "In use · N parts" picker lists the symbols already in the active document with their
 //!   counts ([`in_use_entries`]); it is disabled while the document has no parts.
 //! - Choosing a symbol dispatches [`PlacePart`]. Its enabled state is
-//!   [`place_part_enabled`], which reads `CanvasEdits::place`; that flag stays off until U5.2,
-//!   so until then every symbol row is drawn disabled and choosing one changes nothing (UINV5).
+//!   [`place_part_enabled`], which reads `CanvasEdits::place` (enabled in a live workspace by
+//!   `U5.2`; when `false`, every symbol row is drawn disabled and choosing one changes nothing
+//!   under `UINV5`).
 //! - Place > Part in the menu bar (U1.5) mirrors both lists through [`part_menu`] and
 //!   [`in_use_entries`], so the menu and the popovers cannot drift apart.
 //!
@@ -470,17 +471,18 @@ impl PartPicker {
         }
     }
 
-    /// Chooses `symbol`: dispatches [`PlacePart`] when placing is enabled, else does nothing.
+    /// Chooses `symbol`: closes any open popover and dispatches [`PlacePart`] when placing is
+    /// enabled, else does nothing.
     fn choose(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>) {
         // Re-check `enabled` first (UINV5): a disabled row never reaches here, but the flag
         // may have flipped since the frame was drawn.
         if !place_part_enabled(self.state.read(cx)) {
             return;
         }
-        window.dispatch_action(Box::new(PlacePart { symbol }), cx);
         if self.open.is_some() {
             self.dismiss(cx);
         }
+        window.dispatch_action(Box::new(PlacePart { symbol }), cx);
     }
 
     fn symbol_row(
