@@ -28,25 +28,30 @@ use crate::{
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
     persist::{RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
+    recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme,
     toast::{ToastKind, ToastLayer},
     widgets::splitter::{Splitter, SplitterDragEvent},
 };
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, FontWeight, Global,
-    PathPromptOptions, SharedString, StyleRefinement, Subscription, Window, div, point, prelude::*,
-    px,
+    App, Bounds, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
+    prelude::*, px,
 };
 use omnia_canvas::{Camera, SheetCanvas, tool::Tool};
 use omnia_doc::{Doc, Pt};
 use omnia_symbols::SymbolLibrary;
 use std::{
+    cell::Cell,
     collections::VecDeque,
+    fs::File,
     num::NonZeroU64,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 /// The sheet's offset below the toolbar (UK4).
@@ -117,8 +122,8 @@ pub struct WindowStatePath(pub PathBuf);
 
 impl Global for WindowStatePath {}
 
-/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`: error dialog, dirty-tab close,
-/// and dirty-window quit).
+/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`, `U2.7`: error dialog, dirty-tab
+/// close, dirty-window quit, and launch-time recovery offer).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
     FileError(FileErrorReport),
@@ -126,6 +131,8 @@ pub enum WorkspaceEvent {
     CloseDirty(Entity<Document>),
     CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
+    RecoveryOffer(Vec<RecoveryEntry>),
+    RecoveryOfferCleared,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -177,6 +184,8 @@ struct Sheet {
     pending_close_dirty: Option<Entity<Document>>,
     pending_close_flow: Option<PendingCloseFlow>,
     pending_quit: bool,
+    pending_recovery: Vec<RecoveryEntry>,
+    recovery: AutosaveState,
     library: Arc<SymbolLibrary>,
     state: Entity<CommandState>,
     title_bar: Entity<TitleBar>,
@@ -197,6 +206,7 @@ struct Sheet {
     focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
     tab_strip_subscription: Option<Subscription>,
+    input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
 }
 
@@ -310,6 +320,8 @@ impl Workspace {
             pending_close_dirty: None,
             pending_close_flow: None,
             pending_quit: false,
+            pending_recovery: Vec::new(),
+            recovery: AutosaveState::new(),
             library,
             state,
             title_bar,
@@ -328,15 +340,26 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             doc_subscriptions,
             tab_strip_subscription: None,
+            input_subscription: None,
             window_subscriptions_bound: false,
         });
         self
     }
 
-    /// Shows the document name in the drawn and the window title (UD1) and opens any pending
-    /// CLI paths; `Shell` calls this once the window exists.
+    /// Shows the document name in the drawn and the window title (UD1), scans for leftover recovery
+    /// files (`UD9`), and opens any pending CLI paths; `Shell` calls this once the window exists.
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.bind_window_subscriptions(window, cx);
+        let entries = cx
+            .try_global::<RecoveryDir>()
+            .map(|dir| recovery::scan_recovery_dir(&dir.0))
+            .unwrap_or_default();
+        if !entries.is_empty() {
+            if let Some(sheet) = &mut self.sheet {
+                sheet.pending_recovery = entries.clone();
+            }
+            cx.emit(WorkspaceEvent::RecoveryOffer(entries));
+        }
         let pending = self
             .sheet
             .as_mut()
@@ -377,6 +400,13 @@ impl Workspace {
                 TabStripEvent::Close(index) => this.close_tab(index, window, cx),
             },
         ));
+        let window_handle = window.window_handle();
+        let clock = sheet.recovery.input_clock();
+        sheet.input_subscription = Some(cx.intercept_keystrokes(move |_, event_window, cx| {
+            if event_window.window_handle() == window_handle {
+                clock.set(Some(cx.background_executor().now()));
+            }
+        }));
         sheet.window_subscriptions_bound = true;
     }
 
@@ -919,6 +949,10 @@ impl Workspace {
                     }
                     doc.mark_saved_at(cursor, cx);
                 });
+                if let Some(sheet) = &mut self.sheet {
+                    let docs = sheet.documents.clone();
+                    sheet.recovery.on_doc_saved(doc_handle, &docs, cx);
+                }
                 self.sync_active_ui(Some(window), cx);
                 self.record_recent_for_doc(doc_handle, cx);
                 let file_name = files::display_file_name(&target);
@@ -1059,6 +1093,10 @@ impl Workspace {
             };
             sheet.documents.remove(index);
             let _ = sheet.doc_subscriptions.remove(index);
+            let docs = sheet.documents.clone();
+            sheet
+                .recovery
+                .on_doc_removed(doc_handle.entity_id(), &docs, cx);
             if sheet.documents.is_empty() {
                 None
             } else {
@@ -1430,10 +1468,12 @@ impl Workspace {
         }
     }
 
-    /// Writes `recent.ron` and `window.ron` synchronously when their paths are configured (`UD7`,
-    /// `UD10`).
-    pub fn persist_state_on_close(&self, window: &Window, cx: &mut Context<Self>) {
-        if let Some(sheet) = &self.sheet {
+    /// Deletes autosave recovery files and writes `recent.ron` and `window.ron` synchronously
+    /// when their paths are configured (`UD7`, `UD9`, `UD10`).
+    pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let recovery_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.clean_quit(recovery_dir.as_deref());
             let docs = sheet.documents.clone();
             for doc in &docs {
                 self.refresh_recent_camera_in_global(doc, cx);
@@ -1597,6 +1637,10 @@ impl Workspace {
         sheet
             .tab_strip
             .update(cx, |strip, cx| strip.set_tab(index, tab_info, cx));
+        if matches!(event, DocumentEvent::Modified(_) | DocumentEvent::Changed) {
+            let docs = sheet.documents.clone();
+            sheet.recovery.on_doc_changed(emitter, &docs, cx);
+        }
         if !is_active {
             return;
         }
@@ -2023,6 +2067,467 @@ impl Workspace {
         self.sheet.as_ref().map(|sheet| sheet.docks)
     }
 
+    /// Pending launch-time recovery entries awaiting user action (`UD9`).
+    pub fn pending_recovery(&self) -> &[RecoveryEntry] {
+        self.sheet
+            .as_ref()
+            .map_or(&[], |sheet| sheet.pending_recovery.as_slice())
+    }
+
+    /// Whether the autosave timer is currently armed (`UINV9`).
+    pub fn has_active_autosave_timer(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.recovery.has_active_timer())
+    }
+
+    /// Re-syncs the autosave timer after `Prefs::autosave` changes (`UD14`, `UINV9`).
+    pub fn sync_autosave_prefs(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            sheet.recovery.sync_prefs(&docs, cx);
+        }
+    }
+
+    /// Records user input at the current executor clock to keep UK12's idle window accurate.
+    pub fn record_user_input(&self, cx: &App) {
+        if let Some(sheet) = &self.sheet {
+            sheet.recovery.record_user_input(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_in_flight_autosave(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.recovery.has_in_flight())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_autosave_count(&self) -> usize {
+        self.sheet
+            .as_ref()
+            .map_or(0, |sheet| sheet.recovery.in_flight_count())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_autosave_timer_now_for_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet
+                .recovery
+                .trigger_due_now_for_test(&docs, &toast_layer, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_crash_for_test(&mut self) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.release_locks_for_test();
+        }
+    }
+
+    pub(crate) fn on_autosave_timer(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet.recovery.on_timer(generation, &docs, &toast_layer, cx);
+        }
+    }
+
+    pub(crate) fn on_autosave_write_finished(
+        &mut self,
+        finished: WriteFinished,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            let docs = sheet.documents.clone();
+            let toast_layer = sheet.toast_layer.clone();
+            sheet
+                .recovery
+                .on_write_finished(finished, &docs, &toast_layer, cx);
+        }
+    }
+
+    pub(crate) fn on_autosave_delete_finished(&mut self, id: &str) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.recovery.on_delete_finished(id);
+        }
+    }
+
+    /// Restores recovery entry `id` as a modified document bound to its original path (or untitled)
+    /// (`UD9`, `UTC-recovery`).
+    pub fn restore_recovery(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let entry = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            let Some(pos) = sheet.pending_recovery.iter().position(|e| e.id == id) else {
+                return;
+            };
+            sheet.pending_recovery.remove(pos)
+        };
+        self.emit_recovery_offer_update(cx);
+        self.begin_restore_entry(entry, window, cx);
+    }
+
+    /// Restores every pending launch-time recovery entry (`UD9`).
+    pub fn restore_all_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bind_window_subscriptions(window, cx);
+        let entries = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            if sheet.pending_recovery.is_empty() {
+                return;
+            }
+            std::mem::take(&mut sheet.pending_recovery)
+        };
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+        for entry in entries {
+            self.begin_restore_entry(entry, window, cx);
+        }
+    }
+
+    /// Deletes both recovery files for entry `id` and removes it from the pending offer (`UD9`,
+    /// `UTC-recovery`).
+    pub fn discard_recovery(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = self.sheet.as_mut().and_then(|sheet| {
+            let pos = sheet.pending_recovery.iter().position(|e| e.id == id)?;
+            Some(sheet.pending_recovery.remove(pos))
+        }) else {
+            return;
+        };
+        let dir = entry
+            .doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        if let Some(dir) = dir
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+        }
+        self.emit_recovery_offer_update(cx);
+    }
+
+    /// Deletes both recovery files for every pending launch-time entry (`UD9`).
+    pub fn discard_all_recovery(&mut self, cx: &mut Context<Self>) {
+        let entries = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            if sheet.pending_recovery.is_empty() {
+                return;
+            }
+            std::mem::take(&mut sheet.pending_recovery)
+        };
+        let fallback_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
+        if let Some(sheet) = &mut self.sheet {
+            for entry in entries {
+                if let Some(dir) = entry
+                    .doc_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .or_else(|| fallback_dir.clone())
+                {
+                    sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+                }
+            }
+        }
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+    }
+
+    /// Dismisses the launch-time recovery dialog without deleting the recovery files (`UD9`).
+    pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.is_empty() {
+            return;
+        }
+        sheet.pending_recovery.clear();
+        cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+    }
+
+    fn emit_recovery_offer_update(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.is_empty() {
+            cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+        } else {
+            cx.emit(WorkspaceEvent::RecoveryOffer(
+                sheet.pending_recovery.clone(),
+            ));
+        }
+    }
+
+    fn reinsert_pending_recovery(&mut self, entry: RecoveryEntry, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        if sheet.pending_recovery.iter().any(|e| e.id == entry.id) {
+            return;
+        }
+        sheet.pending_recovery.push(entry);
+        sheet.pending_recovery.sort_by(|a, b| {
+            b.meta
+                .saved_at
+                .cmp(&a.meta.saved_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.emit_recovery_offer_update(cx);
+    }
+
+    fn begin_restore_entry(
+        &mut self,
+        entry: RecoveryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let theme = theme::theme(cx);
+        let library = sheet.library.clone();
+        let placeholder_name: SharedString = match &entry.meta.origin {
+            RecoveryOrigin::Path(path) => Document::name_for_path(path),
+            RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+        };
+        let placeholder = cx.new(|cx| Document::loading_named(None, placeholder_name, theme, cx));
+        self.add_document(placeholder.clone(), window, cx);
+
+        let doc_path = entry.doc_path.clone();
+        let lock_dir = doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        let entry_id = entry.id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(dir) = lock_dir else {
+                        return RestoreOutcome::Failed(FileError::Read {
+                            kind: std::io::ErrorKind::NotFound,
+                            message: "missing recovery directory".to_owned(),
+                        });
+                    };
+                    let lock = match recovery::try_lock_recovery_id(&dir, &entry_id) {
+                        Ok(Some(file)) => file,
+                        Ok(None) => return RestoreOutcome::LockedElsewhere,
+                        Err(err) => return RestoreOutcome::Failed(FileError::from_read_io(err)),
+                    };
+                    match files::load_doc(&doc_path, &library) {
+                        Ok(doc) => RestoreOutcome::Loaded(Box::new(doc), lock),
+                        Err(err) => RestoreOutcome::Failed(err),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.finish_restore_result(&placeholder, entry, outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_restore_result(
+        &mut self,
+        doc_handle: &Entity<Document>,
+        entry: RecoveryEntry,
+        outcome: RestoreOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+        else {
+            return;
+        };
+
+        match outcome {
+            RestoreOutcome::Loaded(loaded_doc, lock) => {
+                let (target_path, name, camera) = match &entry.meta.origin {
+                    RecoveryOrigin::Path(orig_path) => {
+                        let existing_idx = self.sheet.as_ref().and_then(|sheet| {
+                            sheet.documents.iter().position(|other| {
+                                other != doc_handle
+                                    && other
+                                        .read(cx)
+                                        .path()
+                                        .is_some_and(|p| files::paths_match(p, orig_path))
+                            })
+                        });
+                        if let Some(dup_idx) = existing_idx {
+                            let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
+                                let dup = sheet.documents[dup_idx].read(cx);
+                                dup.state() != DocState::Loading && dup.is_modified(cx)
+                            });
+                            if dup_dirty {
+                                let conflict_path = orig_path.clone();
+                                self.remove_document_at(idx, window, cx);
+                                self.surface_file_error(
+                                    FileErrorReport {
+                                        title: "File already open with unsaved changes".into(),
+                                        path: Some(conflict_path.clone()),
+                                        rejected_paths: Vec::new(),
+                                        file_name: files::display_file_name(&conflict_path),
+                                        reason: "Save or close the open document before restoring its recovery copy.".into(),
+                                        detail: None,
+                                        error: FileError::AlreadyOpen(conflict_path),
+                                        actions: vec![ErrorAction::Cancel],
+                                    },
+                                    None,
+                                    cx,
+                                );
+                                self.reinsert_pending_recovery(entry, cx);
+                                return;
+                            }
+                            self.remove_document_at(dup_idx, window, cx);
+                        }
+                        let camera = cx
+                            .try_global::<RecentFiles>()
+                            .and_then(|recent| find_recent_entry(recent, orig_path))
+                            .and_then(|recent_entry| recent_entry.camera(Bounds::default()).ok())
+                            .unwrap_or_else(|| Camera::new(Pt::ZERO, 1.0, Bounds::default()));
+                        (
+                            Some(orig_path.clone()),
+                            Document::name_for_path(orig_path),
+                            camera,
+                        )
+                    }
+                    RecoveryOrigin::Untitled => {
+                        let target_name = entry.meta.display_name.clone();
+                        let existing_idx = self.sheet.as_ref().and_then(|sheet| {
+                            sheet.documents.iter().position(|other| {
+                                other != doc_handle && other.read(cx).name().as_ref() == target_name
+                            })
+                        });
+                        let assigned_name = if let Some(dup_idx) = existing_idx {
+                            let pristine = self.sheet.as_ref().is_some_and(|sheet| {
+                                is_pristine_untitled(sheet.documents[dup_idx].read(cx), cx)
+                            });
+                            if pristine {
+                                self.remove_document_at(dup_idx, window, cx);
+                                target_name
+                            } else {
+                                let mut next_num = self
+                                    .sheet
+                                    .as_ref()
+                                    .map_or(1, |sheet| sheet.next_untitled)
+                                    .max(parse_untitled_number(&target_name).unwrap_or(1));
+                                loop {
+                                    let candidate = Document::untitled_name(next_num);
+                                    let taken = self.sheet.as_ref().is_some_and(|sheet| {
+                                        sheet.documents.iter().any(|other| {
+                                            other != doc_handle
+                                                && other.read(cx).name().as_ref()
+                                                    == candidate.as_ref()
+                                        })
+                                    });
+                                    if !taken {
+                                        break candidate.to_string();
+                                    }
+                                    next_num = next_num.saturating_add(1);
+                                }
+                            }
+                        } else {
+                            target_name
+                        };
+                        if let Some(num) = parse_untitled_number(&assigned_name)
+                            && let Some(sheet) = &mut self.sheet
+                        {
+                            sheet.next_untitled = sheet.next_untitled.max(num.saturating_add(1));
+                        }
+                        (
+                            None,
+                            assigned_name.into(),
+                            Camera::new(Pt::ZERO, 1.0, Bounds::default()),
+                        )
+                    }
+                };
+
+                let theme = theme::theme(cx);
+                let doc_entity = cx.new(|_| *loaded_doc);
+                let cursor = doc_entity.read(cx).history_cursor();
+                doc_handle.update(cx, |doc, cx| {
+                    doc.finish_recovering(doc_entity, target_path, name, camera, theme, cx);
+                });
+
+                let Some(current_idx) = self
+                    .sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.documents.iter().position(|d| d == doc_handle))
+                else {
+                    return;
+                };
+                if let Some(sheet) = &mut self.sheet {
+                    let docs = sheet.documents.clone();
+                    sheet.recovery.adopt_recovered(
+                        doc_handle.entity_id(),
+                        entry.id,
+                        cursor,
+                        lock,
+                        &docs,
+                        cx,
+                    );
+                }
+                let is_active = self
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.active == Some(current_idx));
+                if is_active {
+                    self.apply_active_index(Some(current_idx), window, cx);
+                } else {
+                    self.sync_active_ui(Some(window), cx);
+                }
+            }
+            RestoreOutcome::LockedElsewhere => {
+                self.remove_document_at(idx, window, cx);
+                self.push_toast(
+                    ToastKind::Warning,
+                    "Recovery copy is open in another Omnia window",
+                    None,
+                    cx,
+                );
+            }
+            RestoreOutcome::Failed(err) => {
+                doc_handle.update(cx, |doc, cx| doc.fail_loading(err.clone(), cx));
+                let display_name: SharedString = match &entry.meta.origin {
+                    RecoveryOrigin::Path(path) => files::display_file_name(path),
+                    RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+                };
+                let detail = match err.detail() {
+                    Some(inner) => {
+                        format!("Recovery file: {}\n{}", entry.doc_path.display(), inner)
+                    }
+                    None => format!("Recovery file: {}", entry.doc_path.display()),
+                };
+                self.remove_document_at(idx, window, cx);
+                self.surface_file_error(
+                    FileErrorReport {
+                        title: "Could not restore recovery copy".into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: display_name,
+                        reason: err.reason().into(),
+                        detail: Some(detail.into()),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
+                    None,
+                    cx,
+                );
+                self.reinsert_pending_recovery(entry, cx);
+            }
+        }
+    }
+
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
@@ -2085,6 +2590,38 @@ fn persist_recent_if_configured(cx: &mut App) {
             let _ = snapshot.save(&path);
         })
         .detach();
+}
+
+enum RestoreOutcome {
+    Loaded(Box<Doc>, File),
+    LockedElsewhere,
+    Failed(FileError),
+}
+
+fn is_pristine_untitled(doc: &Document, cx: &App) -> bool {
+    doc.path().is_none()
+        && doc.state() == DocState::Ready
+        && !doc.is_modified(cx)
+        && doc.part_count(cx) == 0
+        && doc.net_count(cx) == 0
+        && !doc.can_undo(cx)
+        && !doc.can_redo(cx)
+}
+
+fn parse_untitled_number(name: &str) -> Option<u32> {
+    name.strip_prefix("Untitled ")?.trim().parse::<u32>().ok()
+}
+
+fn register_mouse_input_capture<E: gpui::MouseEvent>(
+    window: &mut Window,
+    clock: &Rc<Cell<Option<Instant>>>,
+) {
+    let clock = clock.clone();
+    window.on_mouse_event(move |_: &E, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            clock.set(Some(cx.background_executor().now()));
+        }
+    });
 }
 
 fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
@@ -2252,9 +2789,28 @@ impl Render for Workspace {
                 ),
             );
 
+        let input_clock_up = sheet.recovery.input_clock();
+        let input_clock_mouse = sheet.recovery.input_clock();
         let workspace_focus = sheet.focus_handle.clone();
         root.track_focus(&workspace_focus)
             .key_context(actions::KeyContext::Workspace.as_str())
+            .capture_key_up(move |_, _, cx| {
+                input_clock_up.set(Some(cx.background_executor().now()));
+            })
+            .child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        register_mouse_input_capture::<MouseDownEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<MouseMoveEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<MouseUpEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<ScrollEvent>(window, &input_clock_mouse);
+                        register_mouse_input_capture::<PinchEvent>(window, &input_clock_mouse);
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.handle_drop(paths.paths(), window, cx);
             }))

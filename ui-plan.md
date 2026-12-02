@@ -125,7 +125,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK9 | First boot | Frameless except the window controls. Hero panel 588 wide at (12, 12), radius 18. Setup column at x = 640, 760 wide. Footer buttons "Open a sample" and "Start designing" (primary). |
 | UK10 | Floating instrument frame | `bg/card`, 1 px `rule`, radius 12, drop shadow offset (0, 14) blur 36 in `shadow`. Header 38 high: designator Source Code Pro 11, title Inter SemiBold 13, close button. Default size per instrument; the oscilloscope is 576x468. |
 | UK11 | Docks (chosen) | Toolbox: left of the sheet, default 260 wide, 200 to 480. Bottom dock (Spreadsheet, Results): default 240 high, 120 to 60% of the body. Sheet area never below 320x240: a dock that would push it below collapses. Splitter hit area 6 px, drawn as 1 px `rule`. |
-| UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture. Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
+| UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
 | UK13 | Lists (chosen) | Recent files kept: 20. Home shows 6 cards; the list view shows all 20. Window menu lists every open tab. |
 | UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `window.ron`; recovery under `recovery/`. Locations in UD10. |
 
@@ -468,17 +468,25 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 ### UD9 Autosave writes recovery copies; recovery is offered at the next launch. DECIDED
 
 - Autosave never writes the user's file. When a document has unsaved changes, UK12's timer
-  serialises it (on the UI thread, outside gestures) and the background executor writes
-  `recovery/<id>.omnia` plus `recovery/<id>.ron` (original path or "untitled", display name,
-  time). `<id>` is the process id, launch time and a counter, so no new dependency is needed.
-- Saving, discarding at close, or closing an unmodified document deletes that document's
-  recovery files. A clean quit leaves none.
-- At launch, any recovery file left over is shown on Home as a "Recovered" card with Restore and
-  Discard; when the app opens straight into the workspace, a dialog offers the same choice
-  first. Restore opens the copy as a modified document bound to its original path (or untitled),
-  so the next Save writes it there.
-- The timer exists only while some document has unsaved, un-autosaved changes (UINV9). A failed
-  autosave shows one toast and retries at the next interval.
+  serialises it (on the UI thread, outside pointer-held gestures and saves, retrying every 500 ms
+  when deferred by one) and the background executor acquires an exclusive `<id>.lock` (`File::try_lock`)
+  and writes `recovery/<id>.omnia` plus `recovery/<id>.ron` (original path or "untitled", display
+  name, time). `<id>` is the process id, launch time and a counter, so no new dependency is needed.
+- An OS crash drops `<id>.lock` automatically; a live second instance skips any recovery id whose
+  `<id>.lock` is still held so active autosave copies are neither stolen nor discarded across
+  processes.
+- Saving, undoing back to clean, discarding at close, closing an unmodified document deletes that
+  document's recovery files and lock. A clean quit removes every recovery copy owned or discarded
+  by the quitting session synchronously.
+- At launch, any unlocked recovery file left over is shown on Home as a "Recovered" card with
+  Restore and Discard; when the app opens straight into the workspace, a dialog offers Restore and
+  Discard per item, Restore All / Discard All when multiple entries exist, and Later (`Esc`, leaving
+  files intact for the next launch). Restore locks the id, opens the copy as a modified document
+  bound to its original path (or untitled, replacing an empty untitled tab of the same name or
+  advancing per UK14), so the next Save writes it there.
+- The timer exists only while some document has unsaved, un-autosaved changes (UINV9). Failed
+  autosaves in the same window coalesce into one toast per toast lifetime and retry at the next
+  interval.
 - Preference "Autosave recovery copies" (UD14), on by default (UQ5).
 
 ### UD10 Where state lives. DECIDED
@@ -834,7 +842,7 @@ impl KeyTargetRouter {                   // a plain entity; changing the target 
 pub struct Document { /* doc: Entity<Doc>, canvas: Entity<SheetCanvas>, path: Option<PathBuf>,
                          name: SharedString, saved: HistoryMark, state: DocState */ }
 pub enum DocState { Loading, Ready, Saving, Failed }
-pub enum HistoryMark { Cursor(u64) }
+pub enum HistoryMark { Cursor(u64), Unsaved }
 pub enum DocumentEvent {
     Modified(bool), HistoryChanged { can_undo: bool, can_redo: bool },
     CountsChanged { parts: usize, nets: usize }, SelectionChanged(bool),
@@ -845,10 +853,14 @@ impl Document {
     pub fn name_for_path(path: &Path) -> SharedString;
     pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn loading_named(path: Option<PathBuf>, name: SharedString,
+                         theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc_with_camera(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                                 camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn from_recovered(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                          camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
     pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
     pub fn path(&self) -> Option<&Path>;
@@ -866,6 +878,8 @@ impl Document {
     pub fn tab_info(&self, cx: &App) -> TabInfo;
     pub fn finish_loading(&mut self, doc: Entity<Doc>, path: PathBuf, camera: Camera,
                           theme: &'static Theme, cx: &mut Context<Self>);
+    pub fn finish_recovering(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                             camera: Camera, theme: &'static Theme, cx: &mut Context<Self>);
     pub fn fail_loading(&mut self, error: FileError, cx: &mut Context<Self>);
     pub fn set_state(&mut self, state: DocState, cx: &mut Context<Self>);
     pub fn mark_saved(&mut self, cx: &mut Context<Self>);
@@ -948,6 +962,7 @@ pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
+    RecoveryOffer(Vec<RecoveryEntry>), RecoveryOfferCleared,
 }
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
@@ -983,8 +998,17 @@ impl Workspace {
     pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>);
     pub fn resolve_close_dirty(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
     pub fn resolve_quit(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
-    pub fn persist_state_on_close(&self, window: &Window, cx: &mut Context<Self>);
+    pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>);
     pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn pending_recovery(&self) -> &[RecoveryEntry];
+    pub fn has_active_autosave_timer(&self) -> bool;                       // UINV9
+    pub fn sync_autosave_prefs(&mut self, cx: &mut Context<Self>);
+    pub fn record_user_input(&self, cx: &App);
+    pub fn restore_recovery(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    pub fn restore_all_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn discard_recovery(&mut self, id: &str, cx: &mut Context<Self>);
+    pub fn discard_all_recovery(&mut self, cx: &mut Context<Self>);
+    pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
     pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
@@ -1051,6 +1075,31 @@ impl ToastLayer {
     pub fn toasts(&self) -> &[Toast];
     pub fn has_active_timer(&self) -> bool;                                // UINV9
 }
+
+// ---- recovery.rs ----
+pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);       // UK12
+pub const INPUT_IDLE_DEFER: Duration = Duration::from_secs(2);         // UK12
+pub const GESTURE_RETRY_DELAY: Duration = Duration::from_millis(500);
+pub const RECOVERY_META_EXTENSION: &str = "ron";
+pub const RECOVERY_LOCK_EXTENSION: &str = "lock";
+pub struct RecoveryDir(pub PathBuf);
+pub enum RecoveryOrigin { Path(PathBuf), Untitled }
+pub struct RecoveryMeta { pub origin: RecoveryOrigin, pub display_name: String, pub saved_at: SystemTime }
+pub struct RecoveryEntry { pub id: String, pub meta: RecoveryMeta, pub doc_path: PathBuf, pub meta_path: PathBuf }
+pub fn next_recovery_id() -> String;
+pub fn recovery_paths(dir: &Path, id: &str) -> (PathBuf, PathBuf);
+pub fn recovery_lock_path(dir: &Path, id: &str) -> PathBuf;
+pub fn try_lock_recovery_id(dir: &Path, id: &str) -> io::Result<Option<File>>;
+pub fn is_recovery_id_locked(dir: &Path, id: &str) -> bool;
+pub fn write_recovery_copy(dir: &Path, id: &str, doc_bytes: &[u8], meta: &RecoveryMeta, cancelled: &AtomicBool) -> io::Result<bool>;
+pub fn delete_recovery_files(dir: &Path, id: &str);
+pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry>;
+pub fn canvas_has_active_gesture(canvas: &SheetCanvas, cx: &App) -> bool;
+pub fn autosave_enabled(cx: &App) -> bool;
+pub enum RecoveryAction { Restore(String), Discard(String), RestoreAll, DiscardAll, Later }
+pub struct RecoveryDialogEvent { pub action: RecoveryAction }
+pub struct RecoveryDialog { /* single/multi launch recovery offer; Restore/Restore All default */ }
+impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
 
 // ---- instruments/layer.rs ----
 pub enum InstrumentKind { Multimeter, FunctionGenerator, Wattmeter, Oscilloscope, FourChannelScope,
