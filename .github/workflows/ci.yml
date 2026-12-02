@@ -99,6 +99,48 @@ jobs:
       - name: Run Clippy on omnia-bench with scene-counts and readback
         run: cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings
 
+      # Cached checksum-pinned SD12 libngspice artifact (sim-plan.md SD12, SQ9, S1.6).
+      # Built via MSYS2 UCRT64 on cache miss, audited for zero forbidden GPL/LGPL DLLs,
+      # and wired to OMNIA_NGSPICE_LIB so S1.6/S2.1/S2.2 run real ngspice tests in CI.
+      - name: Cache SD12 libngspice artifact
+        id: ngspice-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\omnia-ngspice-artifact
+          key: windows-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
+
+      - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
+        if: steps.ngspice-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            make
+            bison
+            flex
+            diffutils
+
+      - name: Build and audit SD12 libngspice-0.dll (cache miss only)
+        if: steps.ngspice-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 `
+            -OutDir "${{ runner.temp }}\omnia-ngspice-artifact"
+
+      - name: Verify SD12 libngspice artifact is present
+        shell: pwsh
+        run: |
+          $dll = Join-Path "${{ runner.temp }}\omnia-ngspice-artifact" "libngspice-0.dll"
+          if (-not (Test-Path $dll)) {
+            throw "Expected libngspice-0.dll at $dll"
+          }
+          Write-Host "Using libngspice: $dll"
+          Get-Content (Join-Path "${{ runner.temp }}\omnia-ngspice-artifact" "libngspice.sha256")
+
       # Headless limitation: this runs on a hosted runner with no
       # interactive desktop, where GPUI refuses to open windows. Only
       # window-free tests run here; any future test that opens a window or
@@ -107,7 +149,11 @@ jobs:
       - name: Run tests (headless hosted runner - window tests skip themselves)
         env:
           OMNIA_HEADLESS_CI: "1"
-        run: cargo test --workspace
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: |
+          cargo build --locked --bin omnia-ngspice-worker
+          cargo test --workspace
 
       # Pinned to the cargo-deny version used for the local audit in the
       # T0.7 log entry; deny.toml holds the section-10 licence allow-list.

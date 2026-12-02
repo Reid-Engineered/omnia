@@ -3966,6 +3966,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-ngspice-worker"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "omnia-sim-ngspice",
+]
+
+[[package]]
 name = "omnia-parts"
 version = "0.1.0"
 dependencies = [
@@ -4004,6 +4012,17 @@ dependencies = [
  "omnia-symbols",
  "proptest",
  "smallvec",
+]
+
+[[package]]
+name = "omnia-sim-ngspice"
+version = "0.1.0"
+dependencies = [
+ "omnia-circuit",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-sim",
+ "omnia-symbols",
 ]
 
 [[package]]
