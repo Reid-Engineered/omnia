@@ -816,7 +816,7 @@ impl Flattener<'_> {
                     end: start + s.len() as u32,
                 }
             };
-            let fast = parse_dot_fast(raw, dot.joined, |r| {
+            let fast = parse_dot_fast(raw, |r| {
                 self.scratch_spans.push(span_of(&raw[r]));
             });
             match fast {
@@ -967,21 +967,24 @@ impl Flattener<'_> {
                 let has_hp = !self.scratch_spans.is_empty();
                 let id = self.define(mk_def(DefKind::Subckt, name, scope, has_hp))?;
                 let hp_start = self.open_header_params.len();
+                let texts = &self.file_texts;
                 for i in 0..self.scratch_spans.len() {
                     let p = self.scratch_spans[i];
-                    let p_str = p.as_str(&self.file_texts);
-                    if self.open_header_params[hp_start..]
-                        .iter()
-                        .any(|prev| prev.as_str(&self.file_texts).eq_ignore_ascii_case(p_str))
-                    {
-                        let dup = p_str.to_owned();
-                        let file = self.file_name(dot.start_chunk);
-                        return Err(SpiceError::Duplicate {
-                            file,
-                            line: dot.line_first as usize,
-                            kind: DefKind::Param,
-                            name: dup,
-                        });
+                    if i > 0 {
+                        let p_str = p.as_str(texts);
+                        if self.open_header_params[hp_start..]
+                            .iter()
+                            .any(|prev| prev.as_str(texts).eq_ignore_ascii_case(p_str))
+                        {
+                            let dup = p_str.to_owned();
+                            let file = self.file_name(dot.start_chunk);
+                            return Err(SpiceError::Duplicate {
+                                file,
+                                line: dot.line_first as usize,
+                                kind: DefKind::Param,
+                                name: dup,
+                            });
+                        }
                     }
                     self.open_header_params.push(p);
                 }
@@ -1112,54 +1115,96 @@ impl Flattener<'_> {
             let mut n = 0usize;
             loop {
                 n += 1;
-                let (line_start, line_end, done) = {
-                    let tail = &self.file_texts[text_id as usize][pos..body_end];
-                    match tail.find('\n') {
+                let (line_start, line_end, done, fast_kind, next_cannot_continue) = {
+                    let full_text = &self.file_texts[text_id as usize];
+                    let tail = &full_text[pos..body_end];
+                    let (ls, le, done) = match tail.find('\n') {
                         Some(rel) => (pos, pos + rel, false),
                         None => (pos, body_end, true),
+                    };
+                    let mut fast_kind = 0u8; // 0 = slow, 1 = fast non-dot, 2 = fast dot
+                    let mut next_no_cont = false;
+                    if !has_ctrl && !screened_rest {
+                        let raw_bytes = &full_text.as_bytes()[ls..le];
+                        if let Some(&b0) = raw_bytes.first()
+                            && b0 != b'*'
+                            && b0 != b'\''
+                            && ascii_prefix_definitely_safe(raw_bytes)
+                        {
+                            if b0 == b'.' {
+                                fast_kind = 2;
+                                let next_pos = le + 1;
+                                next_no_cont = done
+                                    || (next_pos < body_end && {
+                                        let nb = full_text.as_bytes()[next_pos];
+                                        nb.is_ascii_alphabetic() || nb == b'.'
+                                    });
+                            } else {
+                                fast_kind = 1;
+                            }
+                        }
                     }
+                    (ls, le, done, fast_kind, next_no_cont)
                 };
                 pos = line_end + 1;
 
                 let emitting = want.is_none() || matches!(in_section, Some((true, _)));
 
-                // Hot path for ordinary non-dot body lines (R*, C*, G*, D*, etc.) when the file
-                // has no control characters: proves safe screen + Normal + !is_inc + !starts_dot
-                // in one check without trimming or re-scanning.
-                if !has_ctrl && !screened_rest {
-                    let raw_bytes =
-                        &self.file_texts[text_id as usize].as_bytes()[line_start..line_end];
-                    if let Some(&b0) = raw_bytes.first()
-                        && b0 != b'.'
-                        && b0 != b'*'
-                        && b0 != b'\''
-                        && ascii_prefix_definitely_safe(raw_bytes)
-                    {
-                        if emitting {
-                            if let Some(idx) = active_chunk {
-                                self.chunks[idx as usize].end_byte = line_end as u32;
-                            } else {
-                                active_chunk = Some(self.record_chunk(
-                                    fid,
-                                    text_id,
-                                    n as u32,
-                                    line_start as u32,
-                                    line_end as u32,
-                                ));
-                            }
-                            self.emitted_normal = true;
-                            if self.dot_cur.is_some() {
-                                self.flush_dot();
-                            }
+                // Hot path for clean ASCII normal lines (body lines and safe dot directives like
+                // `.model`, `.subckt`, `.ends`, `.param`) when the file has no control bytes.
+                if fast_kind != 0 {
+                    if emitting {
+                        let chunk_idx = if let Some(idx) = active_chunk {
+                            self.chunks[idx as usize].end_byte = line_end as u32;
+                            idx
                         } else {
-                            active_chunk = None;
+                            let idx = self.record_chunk(
+                                fid,
+                                text_id,
+                                n as u32,
+                                line_start as u32,
+                                line_end as u32,
+                            );
+                            active_chunk = Some(idx);
+                            idx
+                        };
+                        self.emitted_normal = true;
+                        if self.dot_cur.is_some() {
+                            self.flush_dot();
                         }
-                        prev = Prev::Line;
-                        if done {
-                            break;
+                        if fast_kind == 2 {
+                            let dot = DotLine {
+                                start_chunk: chunk_idx,
+                                start_byte: line_start as u32,
+                                end_chunk: chunk_idx,
+                                end_byte: line_end as u32,
+                                line_first: n as u32,
+                                line_last: n as u32,
+                                span: TextSpan {
+                                    text_id,
+                                    start: line_start as u32,
+                                    end: line_end as u32,
+                                },
+                                joined: false,
+                            };
+                            if next_cannot_continue {
+                                if self.first_parse_err.is_none()
+                                    && let Err(err) = self.parse_dot(dot)
+                                {
+                                    self.first_parse_err = Some(err);
+                                }
+                            } else {
+                                self.dot_cur = Some(dot);
+                            }
                         }
-                        continue;
+                    } else {
+                        active_chunk = None;
                     }
+                    prev = Prev::Line;
+                    if done {
+                        break;
+                    }
+                    continue;
                 }
 
                 let (class, is_inc, trimmed_start, starts_dot) = {
@@ -1499,6 +1544,65 @@ enum FastDot {
     Slow,
 }
 
+const TOKEN_CLASS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = if i >= 0x80 || i == 0x0B || matches!(i as u8, b';' | b'"' | b'$' | b'/') {
+            2
+        } else if (i as u8).is_ascii_whitespace() {
+            1
+        } else {
+            0
+        };
+        i += 1;
+    }
+    t
+};
+
+const PORT_CLASS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = if i >= 0x80
+            || i == 0x0B
+            || matches!(
+                i as u8,
+                b';' | b'"' | b'\'' | b'$' | b'/' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
+            ) {
+            3
+        } else if i as u8 == b'=' {
+            2
+        } else if (i as u8).is_ascii_whitespace() {
+            1
+        } else {
+            0
+        };
+        i += 1;
+    }
+    t
+};
+
+const PARAM_CLASS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = if i >= 0x80 || i == 0x0B || matches!(i as u8, b';' | b'"' | b'\'' | b'$' | b'/') {
+            4
+        } else if matches!(i as u8, b'}' | b')' | b']') {
+            3
+        } else if matches!(i as u8, b'{' | b'(' | b'[') {
+            2
+        } else if i as u8 == b'=' {
+            1
+        } else {
+            0
+        };
+        i += 1;
+    }
+    t
+};
+
 #[inline]
 fn skip_ascii_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && b[i].is_ascii_whitespace() {
@@ -1511,16 +1615,11 @@ fn skip_ascii_ws(b: &[u8], mut i: usize) -> usize {
 fn scan_token_clean(b: &[u8], start: usize) -> Option<usize> {
     let mut i = start;
     while i < b.len() {
-        let c = b[i];
-        if c.is_ascii_whitespace() {
-            return Some(i);
+        match TOKEN_CLASS[b[i] as usize] {
+            0 => i += 1,
+            1 => return Some(i),
+            _ => return None,
         }
-        // Bail on inline comments, quotes, non-ASCII (e.g. NBSP/U+3000) or vertical tab
-        // so `code_part(..).trim()` handles Unicode/VT whitespace identically to the general path.
-        if c >= 0x80 || c == 0x0B || matches!(c, b';' | b'"' | b'$' | b'/') {
-            return None;
-        }
-        i += 1;
     }
     Some(i)
 }
@@ -1533,11 +1632,7 @@ fn next_is_tricky(b: &[u8], idx: usize) -> bool {
 /// Single-pass fast parser for `.model`, `.ends` and `.subckt` dot lines. Returns `FastDot::Slow`
 /// whenever inline comments, quotes, non-ASCII/VT whitespace, tricky port punctuation or
 /// `=`-merging edge cases require the general parser.
-fn parse_dot_fast(
-    raw: &str,
-    joined: bool,
-    mut on_subckt_param: impl FnMut(Range<usize>),
-) -> FastDot {
+fn parse_dot_fast(raw: &str, mut on_subckt_param: impl FnMut(Range<usize>)) -> FastDot {
     let b = raw.as_bytes();
     if b.first() != Some(&b'.') {
         return FastDot::Slow;
@@ -1607,21 +1702,19 @@ fn parse_dot_fast(
         while i < b.len() {
             let tok_start = i;
             let mut has_eq = false;
-            while i < b.len() && !b[i].is_ascii_whitespace() {
-                let c = b[i];
-                if c >= 0x80
-                    || c == 0x0B
-                    || matches!(
-                        c,
-                        b';' | b'"' | b'\'' | b'$' | b'/' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
-                    )
-                {
-                    return FastDot::Slow;
+            loop {
+                if i == b.len() {
+                    break;
                 }
-                if c == b'=' {
-                    has_eq = true;
+                match PORT_CLASS[b[i] as usize] {
+                    0 => i += 1,
+                    1 => break,
+                    2 => {
+                        has_eq = true;
+                        i += 1;
+                    }
+                    _ => return FastDot::Slow,
                 }
-                i += 1;
             }
             let tok_end = i;
             let after = skip_ascii_ws(b, tok_end);
@@ -1629,7 +1722,10 @@ fn parse_dot_fast(
                 param_start = Some(tok_start);
                 break;
             }
-            if raw[tok_start..tok_end].eq_ignore_ascii_case("params:") {
+            if tok_end - tok_start == 7
+                && (b[tok_start] | 0x20) == b'p'
+                && raw[tok_start..tok_end].eq_ignore_ascii_case("params:")
+            {
                 param_start = Some(tok_end);
                 break;
             }
@@ -1641,57 +1737,49 @@ fn parse_dot_fast(
         if has_params_prefix(&raw[pstart..]) {
             pstart += 7;
         }
-        // Phase 2: single-pass scan over the parameter tail for `name=value` locals; bail to slow
-        // path on inline comments, quotes, non-ASCII/VT whitespace or a trailing `=`.
+        // Phase 2: single-pass LUT scan over the parameter tail for `name=value` locals; bail to
+        // slow path on comments, quotes, non-ASCII/VT whitespace, trailing `=` or space-separated
+        // comparison operators (`g = = =1`).
         let mut depth = 0i32;
         let mut j = pstart;
         while j < b.len() {
-            let c = b[j];
-            if c >= 0x80 || c == 0x0B {
-                return FastDot::Slow;
-            }
-            if !joined {
-                match c {
-                    b';' | b'"' | b'\'' => return FastDot::Slow,
-                    b'$' if (j == pstart || b[j - 1].is_ascii_whitespace())
-                        && (j + 1 == b.len() || b[j + 1].is_ascii_whitespace()) =>
-                    {
+            match PARAM_CLASS[b[j] as usize] {
+                0 => {}
+                1 if depth == 0 => {
+                    let next_non_ws = skip_ascii_ws(b, j + 1);
+                    if next_non_ws == b.len() {
                         return FastDot::Slow;
                     }
-                    b'/' if (j == pstart || b[j - 1].is_ascii_whitespace())
-                        && b.get(j + 1) == Some(&b'/') =>
-                    {
+                    if b[next_non_ws] == b'=' {
+                        if next_non_ws == j + 1 {
+                            j += 1;
+                            continue;
+                        }
                         return FastDot::Slow;
                     }
-                    _ => {}
-                }
-            } else if matches!(c, b'"' | b'\'') {
-                return FastDot::Slow;
-            }
-            match c {
-                b'{' | b'(' | b'[' => depth += 1,
-                b'}' | b')' | b']' => depth -= 1,
-                b'=' if depth == 0 => {
-                    let comparison = (j > pstart && matches!(b[j - 1], b'<' | b'>' | b'!' | b'='))
-                        || b.get(j + 1) == Some(&b'=');
-                    if !comparison {
-                        if skip_ascii_ws(b, j + 1) == b.len() {
-                            return FastDot::Slow;
+                    let mut end = j;
+                    while end > pstart && b[end - 1].is_ascii_whitespace() {
+                        end -= 1;
+                    }
+                    if end > pstart && matches!(b[end - 1], b'<' | b'>' | b'!' | b'=') {
+                        if end == j {
+                            j += 1;
+                            continue;
                         }
-                        let mut end = j;
-                        while end > pstart && b[end - 1].is_ascii_whitespace() {
-                            end -= 1;
-                        }
-                        let mut start = end;
-                        while start > pstart && is_name_byte(b[start - 1]) {
-                            start -= 1;
-                        }
-                        if start < end {
-                            on_subckt_param(start..end);
-                        }
+                        return FastDot::Slow;
+                    }
+                    let mut start = end;
+                    while start > pstart && is_name_byte(b[start - 1]) {
+                        start -= 1;
+                    }
+                    if start < end {
+                        on_subckt_param(start..end);
                     }
                 }
-                _ => {}
+                1 => {}
+                2 => depth += 1,
+                3 => depth -= 1,
+                _ => return FastDot::Slow,
             }
             j += 1;
         }
@@ -3599,6 +3687,13 @@ mod tests {
             .err()
             .map(|e| e.code()),
             Some("duplicate")
+        );
+        // N1 (PR #215 review): space-separated `= =` in `.subckt` header merges like `tokens()`.
+        assert_eq!(
+            run(&[("a.lib", ".subckt 1 g=1 g = = =1\n")], "1", S)
+                .err()
+                .map(|e| e.code()),
+            Some("unterminated_subckt")
         );
     }
 }
