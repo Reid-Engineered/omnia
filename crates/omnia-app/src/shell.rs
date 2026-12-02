@@ -21,6 +21,7 @@ use crate::{
     files::{ErrorAction, FileErrorReport},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
+    recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
     theme,
     workspace::{Workspace, WorkspaceEvent},
 };
@@ -45,6 +46,7 @@ enum ModalKind {
     Error(u64),
     CloseDirty,
     QuitDirty,
+    RecoveryOffer { restored: bool },
 }
 
 /// The window root (UD4).
@@ -53,6 +55,7 @@ pub struct Shell {
     screen: Screen,
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
+    recovery_dialog: Option<Entity<RecoveryDialog>>,
     _workspace_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
@@ -93,16 +96,19 @@ impl Shell {
         );
         let modal = cx.new(|_| ModalLayer::default());
 
-        workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
-        Self {
+        let mut shell = Self {
             router,
-            screen: Screen::Workspace(workspace),
+            screen: Screen::Workspace(workspace.clone()),
             modal,
             modal_kind: None,
+            recovery_dialog: None,
             _workspace_subscription: workspace_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
-        }
+        };
+        workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
+        shell.open_pending_recovery_if_any(&workspace, window, cx);
+        shell
     }
 
     pub fn router(&self) -> &Entity<KeyTargetRouter> {
@@ -142,6 +148,7 @@ impl Shell {
 
     fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal_kind = None;
+        self.recovery_dialog = None;
         self._modal_subscriptions.clear();
         self.modal
             .update(cx, |modal, cx| modal.close_and_restore(window, cx));
@@ -238,8 +245,145 @@ impl Shell {
         ws.update(cx, |ws, cx| match kind {
             ModalKind::CloseDirty => ws.resolve_close_dirty(choice, window, cx),
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
-            ModalKind::Error(_) => {}
+            ModalKind::Error(_) | ModalKind::RecoveryOffer { .. } => {}
         });
+    }
+
+    fn open_pending_recovery_if_any(
+        &mut self,
+        ws: &Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.read(cx).is_open() {
+            return;
+        }
+        let entries = ws.read(cx).pending_recovery().to_vec();
+        if !entries.is_empty() {
+            self.open_recovery_dialog(ws, entries, window, cx);
+        }
+    }
+
+    fn open_recovery_dialog(
+        &mut self,
+        ws: &Entity<Workspace>,
+        entries: Vec<RecoveryEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        if matches!(self.modal_kind, Some(ModalKind::RecoveryOffer { .. }))
+            && let Some(dialog) = &self.recovery_dialog
+        {
+            let unchanged = dialog.read(cx).entries() == entries;
+            if !unchanged {
+                dialog.update(cx, |dialog, cx| dialog.set_entries(entries, window, cx));
+            }
+            return;
+        }
+        if self.modal.read(cx).is_open() {
+            return;
+        }
+        self.prepare_for_modal(ws, window, cx);
+        let dialog = cx.new(|cx| RecoveryDialog::new(entries, cx));
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &RecoveryDialogEvent, window, cx| {
+                shell.handle_recovery_action(&ws_sub, &event.action, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws.clone();
+        self.modal_kind = Some(ModalKind::RecoveryOffer { restored: false });
+        self.recovery_dialog = Some(dialog.clone());
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.handle_recovery_action(
+                            &ws_cancel,
+                            &RecoveryAction::Later,
+                            window,
+                            cx,
+                        );
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn handle_recovery_action(
+        &mut self,
+        ws: &Entity<Workspace>,
+        action: &RecoveryAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            RecoveryAction::Restore(id) => {
+                if let Some(ModalKind::RecoveryOffer { restored }) = &mut self.modal_kind {
+                    *restored = true;
+                }
+                let id = id.clone();
+                ws.update(cx, |ws, cx| ws.restore_recovery(&id, window, cx));
+            }
+            RecoveryAction::Discard(id) => {
+                let id = id.clone();
+                ws.update(cx, |ws, cx| ws.discard_recovery(&id, cx));
+            }
+            RecoveryAction::RestoreAll => {
+                if let Some(ModalKind::RecoveryOffer { restored }) = &mut self.modal_kind {
+                    *restored = true;
+                }
+                ws.update(cx, |ws, cx| ws.restore_all_recovery(window, cx));
+            }
+            RecoveryAction::DiscardAll => {
+                ws.update(cx, |ws, cx| ws.discard_all_recovery(cx));
+            }
+            RecoveryAction::Later => {
+                ws.update(cx, |ws, cx| ws.dismiss_recovery_offer(cx));
+            }
+        }
+        let remaining = ws.read(cx).pending_recovery().to_vec();
+        if remaining.is_empty() {
+            if let Some(ModalKind::RecoveryOffer { restored }) = self.modal_kind {
+                self.finish_recovery_modal(ws, restored, window, cx);
+            }
+        } else if let Some(dialog) = &self.recovery_dialog {
+            let unchanged = dialog.read(cx).entries() == remaining;
+            if !unchanged {
+                dialog.update(cx, |dialog, cx| dialog.set_entries(remaining, window, cx));
+            }
+        }
+    }
+
+    fn finish_recovery_modal(
+        &mut self,
+        ws: &Entity<Workspace>,
+        restored: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_modal(window, cx);
+        if restored {
+            if let Some(canvas) = ws.read(cx).canvas().cloned() {
+                let focus = canvas.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            } else if let Some(focus) = ws.read(cx).focus_handle().cloned() {
+                window.focus(&focus, cx);
+            }
+        }
+        self.open_front_workspace_error(ws, window, cx);
     }
 
     fn open_unsaved_dialog(
@@ -337,6 +481,14 @@ impl Shell {
                 }
                 let dialog = cx.new(|cx| UnsavedDialog::multiple(items.clone(), cx));
                 self.open_unsaved_dialog(ws, ModalKind::QuitDirty, dialog, window, cx);
+            }
+            WorkspaceEvent::RecoveryOffer(entries) => {
+                self.open_recovery_dialog(ws, entries.clone(), window, cx);
+            }
+            WorkspaceEvent::RecoveryOfferCleared => {
+                if let Some(ModalKind::RecoveryOffer { restored }) = self.modal_kind {
+                    self.finish_recovery_modal(ws, restored, window, cx);
+                }
             }
         }
     }

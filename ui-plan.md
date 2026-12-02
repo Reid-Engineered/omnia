@@ -834,7 +834,7 @@ impl KeyTargetRouter {                   // a plain entity; changing the target 
 pub struct Document { /* doc: Entity<Doc>, canvas: Entity<SheetCanvas>, path: Option<PathBuf>,
                          name: SharedString, saved: HistoryMark, state: DocState */ }
 pub enum DocState { Loading, Ready, Saving, Failed }
-pub enum HistoryMark { Cursor(u64) }
+pub enum HistoryMark { Cursor(u64), Unsaved }
 pub enum DocumentEvent {
     Modified(bool), HistoryChanged { can_undo: bool, can_redo: bool },
     CountsChanged { parts: usize, nets: usize }, SelectionChanged(bool),
@@ -845,10 +845,14 @@ impl Document {
     pub fn name_for_path(path: &Path) -> SharedString;
     pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn loading_named(path: Option<PathBuf>, name: SharedString,
+                         theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc_with_camera(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                                 camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn from_recovered(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                          camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
     pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
     pub fn path(&self) -> Option<&Path>;
@@ -866,6 +870,8 @@ impl Document {
     pub fn tab_info(&self, cx: &App) -> TabInfo;
     pub fn finish_loading(&mut self, doc: Entity<Doc>, path: PathBuf, camera: Camera,
                           theme: &'static Theme, cx: &mut Context<Self>);
+    pub fn finish_recovering(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                             camera: Camera, theme: &'static Theme, cx: &mut Context<Self>);
     pub fn fail_loading(&mut self, error: FileError, cx: &mut Context<Self>);
     pub fn set_state(&mut self, state: DocState, cx: &mut Context<Self>);
     pub fn mark_saved(&mut self, cx: &mut Context<Self>);
@@ -948,6 +954,7 @@ pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
+    RecoveryOffer(Vec<RecoveryEntry>), RecoveryOfferCleared,
 }
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
@@ -983,8 +990,17 @@ impl Workspace {
     pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>);
     pub fn resolve_close_dirty(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
     pub fn resolve_quit(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
-    pub fn persist_state_on_close(&self, window: &Window, cx: &mut Context<Self>);
+    pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>);
     pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn pending_recovery(&self) -> &[RecoveryEntry];
+    pub fn has_active_autosave_timer(&self) -> bool;                       // UINV9
+    pub fn sync_autosave_prefs(&mut self, cx: &mut Context<Self>);
+    pub fn record_user_input(&self, cx: &App);
+    pub fn restore_recovery(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    pub fn restore_all_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn discard_recovery(&mut self, id: &str, cx: &mut Context<Self>);
+    pub fn discard_all_recovery(&mut self, cx: &mut Context<Self>);
+    pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
     pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
@@ -1051,6 +1067,27 @@ impl ToastLayer {
     pub fn toasts(&self) -> &[Toast];
     pub fn has_active_timer(&self) -> bool;                                // UINV9
 }
+
+// ---- recovery.rs ----
+pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);       // UK12
+pub const INPUT_IDLE_DEFER: Duration = Duration::from_secs(2);         // UK12
+pub const GESTURE_RETRY_DELAY: Duration = Duration::from_millis(500);
+pub const RECOVERY_META_EXTENSION: &str = "ron";
+pub struct RecoveryDir(pub PathBuf);
+pub enum RecoveryOrigin { Path(PathBuf), Untitled }
+pub struct RecoveryMeta { pub origin: RecoveryOrigin, pub display_name: String, pub saved_at: SystemTime }
+pub struct RecoveryEntry { pub id: String, pub meta: RecoveryMeta, pub doc_path: PathBuf, pub meta_path: PathBuf }
+pub fn next_recovery_id() -> String;
+pub fn recovery_paths(dir: &Path, id: &str) -> (PathBuf, PathBuf);
+pub fn write_recovery_copy(dir: &Path, id: &str, doc_bytes: &[u8], meta: &RecoveryMeta, cancelled: &AtomicBool) -> io::Result<bool>;
+pub fn delete_recovery_files(dir: &Path, id: &str);
+pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry>;
+pub fn canvas_has_active_gesture(canvas: &SheetCanvas, cx: &App) -> bool;
+pub fn autosave_enabled(cx: &App) -> bool;
+pub enum RecoveryAction { Restore(String), Discard(String), RestoreAll, DiscardAll, Later }
+pub struct RecoveryDialogEvent { pub action: RecoveryAction }
+pub struct RecoveryDialog { /* single/multi launch recovery offer; Restore/Restore All default */ }
+impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
 
 // ---- instruments/layer.rs ----
 pub enum InstrumentKind { Multimeter, FunctionGenerator, Wattmeter, Oscilloscope, FourChannelScope,
