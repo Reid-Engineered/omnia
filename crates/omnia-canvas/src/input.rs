@@ -27,11 +27,11 @@ use crate::overlay::{GestureEndReason, OverlayView};
 use crate::sheet::{PreparedTextCache, SheetDocument, SheetView, grid_level};
 use crate::tool::{self, CanvasEdit, CanvasHistoryEvent, CanvasZoomArea};
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, EntityId, EventEmitter,
-    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, HitboxId, InspectorElementId,
-    IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PinchEvent, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, ScrollSource, SharedString, StyleRefinement, Styled, Subscription,
+    AnyView, App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, EntityId,
+    EventEmitter, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, HitboxId,
+    InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PinchEvent, Pixels,
+    Point, Render, ScrollDelta, ScrollEvent, ScrollSource, SharedString, Styled, Subscription,
     TouchPhase, WeakEntity, Window, div, point, prelude::*,
 };
 use omnia_doc::{Doc, ItemId, Pt, Rect, prefs::WiringPrefs};
@@ -267,6 +267,9 @@ pub struct SheetCanvas {
     status: CanvasStatus,
     viewport: Bounds<Pixels>,
     anim: Option<ViewAnimation>,
+    /// True when `window.on_next_frame` already stepped `anim` for this frame so `render`
+    /// reuses that camera sample rather than sampling `anim` twice per frame.
+    anim_stepped_this_frame: bool,
     renders: u64,
 }
 
@@ -309,6 +312,7 @@ impl SheetCanvas {
             pointer: None,
             viewport: Bounds::default(),
             anim: None,
+            anim_stepped_this_frame: false,
             renders: 0,
         }
     }
@@ -399,8 +403,10 @@ impl SheetCanvas {
         self.mounted_focus.as_ref().unwrap_or(&self.focus)
     }
 
-    /// Mounts the attached gesture owner as the sheet renderer and shares its hitbox
-    /// with navigation (D7, U5.1). Call before focusing the canvas for the first time.
+    /// Mounts the attached gesture owner for overlay input/rendering and shares its hitbox
+    /// with navigation (D7, U5.1). Call before focusing the canvas for the first time, and mount
+    /// [`Self::static_sheet_view`] as a `.cached()` sibling directly below `SheetCanvas.cached()`
+    /// so GPUI's cache-miss `window.refreshing` never repaints the static sheet on overlay updates.
     pub fn mount_overlay(&mut self, cx: &mut Context<Self>) {
         if !self.mount_overlay {
             self.mount_overlay = true;
@@ -408,18 +414,40 @@ impl SheetCanvas {
         }
     }
 
+    /// The static schematic sheet view owned by the mounted gesture owner when
+    /// [`Self::mount_overlay`] is active (D7, INV11). Mount this as a sibling `.cached()` view
+    /// directly below `SheetCanvas.cached()` rather than nesting `.cached()` views.
+    pub fn static_sheet_view(&self, cx: &App) -> Option<AnyView> {
+        self.mount_overlay
+            .then(|| self.gesture_owner(cx))
+            .flatten()
+            .map(|overlay| overlay.read(cx).sheet_entity().clone().into())
+    }
+
     fn sync_overlay_mount(&mut self, cx: &mut Context<Self>) {
         if !self.mount_overlay {
             return;
         }
         let canvas = cx.weak_entity();
+        let camera = self.camera.clone();
         self.mounted_focus = self.overlay.as_ref().map(|overlay| {
             overlay.update(cx, |overlay, cx| {
                 overlay.set_navigation(Some(canvas.clone()), cx);
+                overlay.set_external_sheet(true, cx);
+                overlay.set_camera(camera.clone(), cx);
                 overlay.focus_handle().clone()
             })
         });
         cx.notify();
+    }
+
+    fn sync_mounted_camera(&self, cx: &mut Context<Self>) {
+        if self.mount_overlay
+            && let Some(overlay) = self.gesture_owner(cx)
+        {
+            let camera = self.camera.clone();
+            overlay.update(cx, |overlay, cx| overlay.set_camera(camera, cx));
+        }
     }
 
     /// Ends pointer input before switching tabs, preserving the tab's tool and selection.
@@ -453,6 +481,7 @@ impl SheetCanvas {
             old.update(cx, |o, cx| {
                 o.end_gesture(GestureEndReason::Detach, None, Some(cx));
                 o.set_navigation(None, cx);
+                o.set_external_sheet(false, cx);
             });
         }
         if let Some(overlay) = &overlay {
@@ -599,6 +628,7 @@ impl SheetCanvas {
                 overlay.update(cx, |o, cx| {
                     o.end_gesture(GestureEndReason::Detach, None, Some(cx));
                     o.set_navigation(None, cx);
+                    o.set_external_sheet(false, cx);
                 });
             }
         }
@@ -648,6 +678,7 @@ impl SheetCanvas {
 
     /// Cancels any active view animation immediately from the current camera position (K13).
     pub fn cancel_animation(&mut self) -> bool {
+        self.anim_stepped_this_frame = false;
         self.anim.take().is_some()
     }
 
@@ -673,6 +704,7 @@ impl SheetCanvas {
             return;
         }
         self.anim = Some(ViewAnimation::start(anim, cx));
+        self.anim_stepped_this_frame = false;
         cx.notify();
     }
 
@@ -790,6 +822,7 @@ impl SheetCanvas {
         }
         let (changed, result) = f(&mut self.nav, &mut self.camera, &mut self.anim);
         if changed {
+            self.sync_mounted_camera(cx);
             cx.notify();
         }
         self.emit_status_if_changed(cx);
@@ -893,21 +926,38 @@ impl SheetCanvas {
 impl Render for SheetCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        if let Some(anim) = &self.anim {
+        let stepped = std::mem::take(&mut self.anim_stepped_this_frame);
+        if !stepped && let Some(anim) = &self.anim {
             let (next_cam, finished) = anim.step(self.viewport, cx);
             self.camera = next_cam;
+            self.sync_mounted_camera(cx);
             self.emit_status_if_changed(cx);
             if finished {
                 self.anim = None;
-            } else {
-                window.request_animation_frame();
+            }
+        }
+        if self.anim.is_some() {
+            window.request_animation_frame();
+            if self.mount_overlay {
+                let canvas = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    let _ = canvas.update(cx, |canvas, cx| {
+                        if let Some(anim) = &canvas.anim {
+                            let (next_cam, finished) = anim.step(canvas.viewport, cx);
+                            canvas.camera = next_cam;
+                            canvas.sync_mounted_camera(cx);
+                            canvas.emit_status_if_changed(cx);
+                            if finished {
+                                canvas.anim = None;
+                            }
+                            canvas.anim_stepped_this_frame = true;
+                        }
+                    });
+                });
             }
         }
         let mounted = self.mount_overlay.then(|| self.gesture_owner(cx)).flatten();
-        let root = if let Some(overlay) = &mounted {
-            overlay.update(cx, |overlay, cx| {
-                overlay.set_camera(self.camera.clone(), cx)
-            });
+        let root = if mounted.is_some() {
             div()
         } else {
             tool::sheet_key_context(div(), cx)
@@ -957,7 +1007,9 @@ impl Render for SheetCanvas {
                 }
             }));
         if let Some(overlay) = mounted {
-            return root.child(overlay.cached(StyleRefinement::default().size_full()));
+            // Do not nest `.cached()` inside `SheetCanvas.cached()`; the static `CachedSheet`
+            // is mounted as a sibling `.cached()` view via `static_sheet_view` (D7, INV11).
+            return root.child(overlay);
         }
         let sheet = match &self.sheet_doc {
             Some(document) => {
