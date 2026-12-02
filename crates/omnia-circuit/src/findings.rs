@@ -216,6 +216,8 @@ pub(crate) struct Tier0State {
     pub(crate) query_buf: Vec<ItemId>,
     pub(crate) fold_buf: String,
     pub(crate) handle_buf: String,
+    pub(crate) handle_string_pool: Vec<String>,
+    pub(crate) value_unparsed_cache: LookupMap<(StrId, u8), bool>,
 }
 
 impl Circuit {
@@ -315,8 +317,8 @@ impl Circuit {
                 self.tier0.dup_groups[slot as usize].members.push(part_row);
             }
 
-            let val = self.interner.resolve(self.part_values[pr]);
-            if is_value_unparsed(doc, symbols, part_id, sym_class, val) {
+            let val_id = self.part_values[pr];
+            if self.tier0_is_value_unparsed_cached(doc, symbols, part_id, sym_class, val_id) {
                 self.tier0.part_unparsed_active[pr] = true;
                 staged.push((
                     FindingSlotKey {
@@ -860,8 +862,14 @@ impl Circuit {
             let new_folded = if is_blank_designator(des) {
                 if !matches!(sym_class, SymbolClass::Ground | SymbolClass::PowerRail) {
                     self.tier0.part_blank_active[pr] = true;
-                    let mut item = self.tier0_take_pooled_item();
-                    fill_single_part_finding(&mut item, Tier0Rule::DesignatorBlank, part_id);
+                    let mut item = self.tier0_take_pooled_item_for(Tier0Rule::DesignatorBlank, 1);
+                    fill_single_part_finding(
+                        &mut item,
+                        Tier0Rule::DesignatorBlank,
+                        part_id,
+                        &mut self.tier0.handle_string_pool,
+                        &mut self.tier0.handle_buf,
+                    );
                     self.tier0_insert_finding(
                         doc,
                         symbols,
@@ -905,11 +913,17 @@ impl Circuit {
                 self.tier0.part_folded_des[pr] = new_folded;
             }
 
-            let val = self.interner.resolve(self.part_values[pr]);
-            if is_value_unparsed(doc, symbols, part_id, sym_class, val) {
+            let val_id = self.part_values[pr];
+            if self.tier0_is_value_unparsed_cached(doc, symbols, part_id, sym_class, val_id) {
                 self.tier0.part_unparsed_active[pr] = true;
-                let mut item = self.tier0_take_pooled_item();
-                fill_single_part_finding(&mut item, Tier0Rule::ValueUnparsed, part_id);
+                let mut item = self.tier0_take_pooled_item_for(Tier0Rule::ValueUnparsed, 1);
+                fill_single_part_finding(
+                    &mut item,
+                    Tier0Rule::ValueUnparsed,
+                    part_id,
+                    &mut self.tier0.handle_string_pool,
+                    &mut self.tier0.handle_buf,
+                );
                 self.tier0_insert_finding(
                     doc,
                     symbols,
@@ -988,8 +1002,13 @@ impl Circuit {
 
             if is_label_dangling(doc, label_id, &mut self.tier0.query_buf) {
                 self.tier0.label_dangling_active[l_idx] = true;
-                let mut item = self.tier0_take_pooled_item();
-                fill_label_finding(&mut item, label_id);
+                let mut item = self.tier0_take_pooled_item_for(Tier0Rule::LabelDangling, 1);
+                fill_label_finding(
+                    &mut item,
+                    label_id,
+                    &mut self.tier0.handle_string_pool,
+                    &mut self.tier0.handle_buf,
+                );
                 self.tier0_insert_finding(
                     doc,
                     symbols,
@@ -1026,7 +1045,8 @@ impl Circuit {
             } else if self.tier0.dup_groups[slot as usize].members.len() >= 2 {
                 let mut members = std::mem::take(&mut self.tier0.dup_groups[slot as usize].members);
                 members.sort_unstable_by(|&a, &b| cmp_part_canonical(self, doc, symbols, a, b));
-                let mut item = self.tier0_take_pooled_item();
+                let mut item =
+                    self.tier0_take_pooled_item_for(Tier0Rule::DesignatorDuplicate, members.len());
                 item.id.push_str(Tier0Rule::DesignatorDuplicate.id());
                 item.tier = 0;
                 item.severity = Tier0Rule::DesignatorDuplicate.severity();
@@ -1038,7 +1058,10 @@ impl Circuit {
                         "part:{}",
                         self.part_ids[pr.index()].0
                     );
-                    item.handles.push(self.tier0.handle_buf.clone());
+                    item.handles.push(take_pooled_handle_string_copy(
+                        &mut self.tier0.handle_string_pool,
+                        &self.tier0.handle_buf,
+                    ));
                 }
                 self.tier0.dup_groups[slot as usize].members = members;
                 self.tier0.dup_groups[slot as usize].active = true;
@@ -1084,7 +1107,7 @@ impl Circuit {
                 members.sort_unstable_by(|&a, &b| {
                     make_label_sort_key(doc, a).cmp_cd18(&make_label_sort_key(doc, b))
                 });
-                let mut item = self.tier0_take_pooled_item();
+                let mut item = self.tier0_take_pooled_item_for(Tier0Rule::NamesCase, members.len());
                 item.id.push_str(Tier0Rule::NamesCase.id());
                 item.tier = 0;
                 item.severity = Tier0Rule::NamesCase.severity();
@@ -1092,7 +1115,10 @@ impl Circuit {
                 for &lid in &members {
                     self.tier0.handle_buf.clear();
                     let _ = write!(self.tier0.handle_buf, "label:{}", lid.0);
-                    item.handles.push(self.tier0.handle_buf.clone());
+                    item.handles.push(take_pooled_handle_string_copy(
+                        &mut self.tier0.handle_string_pool,
+                        &self.tier0.handle_buf,
+                    ));
                 }
                 self.tier0.case_groups[slot as usize].members = members;
                 self.tier0.case_groups[slot as usize].active = true;
@@ -1126,8 +1152,14 @@ impl Circuit {
             match pin_len {
                 0 => {
                     self.tier0.net_no_pins_active[nr] = true;
-                    let mut item = self.tier0_take_pooled_item();
-                    fill_net_finding(&mut item, Tier0Rule::NetNoPins, &self.net_keys[nr]);
+                    let mut item = self.tier0_take_pooled_item_for(Tier0Rule::NetNoPins, 1);
+                    fill_net_finding(
+                        &mut item,
+                        Tier0Rule::NetNoPins,
+                        &self.net_keys[nr],
+                        &mut self.tier0.handle_string_pool,
+                        &mut self.tier0.handle_buf,
+                    );
                     self.tier0_insert_finding(
                         doc,
                         symbols,
@@ -1142,8 +1174,14 @@ impl Circuit {
                     let pin_row = self.csr_pin_rows[self.net_pin_ranges[nr].start as usize];
                     self.tier0.net_single_pin_row[nr] = pin_row.0;
 
-                    let mut net_item = self.tier0_take_pooled_item();
-                    fill_net_finding(&mut net_item, Tier0Rule::NetSinglePin, &self.net_keys[nr]);
+                    let mut net_item = self.tier0_take_pooled_item_for(Tier0Rule::NetSinglePin, 1);
+                    fill_net_finding(
+                        &mut net_item,
+                        Tier0Rule::NetSinglePin,
+                        &self.net_keys[nr],
+                        &mut self.tier0.handle_string_pool,
+                        &mut self.tier0.handle_buf,
+                    );
                     self.tier0_insert_finding(
                         doc,
                         symbols,
@@ -1156,8 +1194,15 @@ impl Circuit {
 
                     let part_id = self.pin_part_id(pin_row);
                     let pin_idx = self.pin_index(pin_row);
-                    let mut pin_item = self.tier0_take_pooled_item();
-                    fill_pin_finding(&mut pin_item, part_id, pin_idx);
+                    let mut pin_item =
+                        self.tier0_take_pooled_item_for(Tier0Rule::PinUnconnected, 1);
+                    fill_pin_finding(
+                        &mut pin_item,
+                        part_id,
+                        pin_idx,
+                        &mut self.tier0.handle_string_pool,
+                        &mut self.tier0.handle_buf,
+                    );
                     self.tier0_insert_finding(
                         doc,
                         symbols,
@@ -1173,17 +1218,21 @@ impl Circuit {
 
             if self.net_candidate_ranges[nr].len > 0 {
                 self.tier0.net_names_multiple_active[nr] = true;
-                let mut item = self.tier0_take_pooled_item();
+                let start = self.net_label_ranges[nr].start as usize;
+                let end = start + self.net_label_ranges[nr].len as usize;
+                let mut item =
+                    self.tier0_take_pooled_item_for(Tier0Rule::NamesMultiple, end - start);
                 item.id.push_str(Tier0Rule::NamesMultiple.id());
                 item.tier = 0;
                 item.severity = Tier0Rule::NamesMultiple.severity();
                 item.evidence = Tier0Rule::NamesMultiple.evidence();
-                let start = self.net_label_ranges[nr].start as usize;
-                let end = start + self.net_label_ranges[nr].len as usize;
                 for li in start..end {
                     self.tier0.handle_buf.clear();
                     let _ = write!(self.tier0.handle_buf, "label:{}", self.csr_labels[li].0);
-                    item.handles.push(self.tier0.handle_buf.clone());
+                    item.handles.push(take_pooled_handle_string_copy(
+                        &mut self.tier0.handle_string_pool,
+                        &self.tier0.handle_buf,
+                    ));
                 }
                 self.tier0_insert_finding(
                     doc,
@@ -1198,8 +1247,14 @@ impl Circuit {
 
             if !new_gnd_ref && self.tier0.net_ground_name_hint[nr] {
                 self.tier0.net_ground_name_only_active[nr] = true;
-                let mut item = self.tier0_take_pooled_item();
-                fill_net_finding(&mut item, Tier0Rule::GroundNameOnly, &self.net_keys[nr]);
+                let mut item = self.tier0_take_pooled_item_for(Tier0Rule::GroundNameOnly, 1);
+                fill_net_finding(
+                    &mut item,
+                    Tier0Rule::GroundNameOnly,
+                    &self.net_keys[nr],
+                    &mut self.tier0.handle_string_pool,
+                    &mut self.tier0.handle_buf,
+                );
                 self.tier0_insert_finding(
                     doc,
                     symbols,
@@ -1242,15 +1297,27 @@ impl Circuit {
                         .position(|k| k.rule == Tier0Rule::GroundMissing)
                         .expect("ground.missing active flag matches keys");
                     if self.tier0.findings[idx].handles.first() != Some(&self.tier0.handle_buf) {
-                        self.tier0.findings[idx].handles.clear();
-                        self.tier0.findings[idx]
-                            .handles
-                            .push(self.tier0.handle_buf.clone());
+                        if let Some(existing) = self.tier0.findings[idx].handles.first_mut() {
+                            existing.clear();
+                            existing.push_str(&self.tier0.handle_buf);
+                        } else {
+                            let h = take_pooled_handle_string_copy(
+                                &mut self.tier0.handle_string_pool,
+                                &self.tier0.handle_buf,
+                            );
+                            self.tier0.findings[idx].handles.push(h);
+                        }
                     }
                 } else {
                     self.tier0.ground_missing_active = true;
-                    let mut item = self.tier0_take_pooled_item();
-                    fill_single_part_finding(&mut item, Tier0Rule::GroundMissing, part_id);
+                    let mut item = self.tier0_take_pooled_item_for(Tier0Rule::GroundMissing, 1);
+                    fill_single_part_finding(
+                        &mut item,
+                        Tier0Rule::GroundMissing,
+                        part_id,
+                        &mut self.tier0.handle_string_pool,
+                        &mut self.tier0.handle_buf,
+                    );
                     self.tier0_insert_finding(
                         doc,
                         symbols,
@@ -1271,23 +1338,45 @@ impl Circuit {
         }
     }
 
-    fn tier0_take_pooled_item(&mut self) -> FindingItem {
-        if let Some(mut item) = self.tier0.pool.pop() {
+    fn tier0_take_pooled_item_for(&mut self, rule: Tier0Rule, min_handles: usize) -> FindingItem {
+        let min_id = rule.id().len();
+        // Best-fit selection prevents shorter-id rules (`net.single_pin` = 14) from stealing
+        // longer-id pooled items (`pin.unconnected` = 15) across interleaved update steps.
+        let pos = self
+            .tier0
+            .pool
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.handles.capacity() >= min_handles && item.id.capacity() >= min_id
+            })
+            .min_by_key(|(_, item)| (item.handles.capacity(), item.id.capacity()))
+            .map(|(idx, _)| idx);
+        if let Some(idx) = pos {
+            const MAX_POOLED_HANDLES: usize = 8192;
+            let mut item = self.tier0.pool.swap_remove(idx);
             item.id.clear();
-            item.handles.clear();
+            while let Some(mut h) = item.handles.pop() {
+                if self.tier0.handle_string_pool.len() < MAX_POOLED_HANDLES {
+                    h.clear();
+                    self.tier0.handle_string_pool.push(h);
+                }
+            }
             item
         } else {
             FindingItem {
-                id: String::new(),
+                id: String::with_capacity(min_id),
                 tier: 0,
                 severity: FindingSeverity::Info,
                 evidence: EvidenceTier::Declared,
-                handles: Vec::new(),
+                handles: Vec::with_capacity(min_handles),
             }
         }
     }
 
     fn tier0_remove_finding_key(&mut self, target: FindingSlotKey) {
+        const MAX_POOLED_HANDLES: usize = 8192;
+        const MAX_POOLED_FINDINGS: usize = 4096;
         let start = self
             .tier0
             .keys
@@ -1297,9 +1386,14 @@ impl Circuit {
             if self.tier0.keys[idx].entity == target.entity {
                 self.tier0.keys.remove(idx);
                 let mut removed = self.tier0.findings.remove(idx);
-                if self.tier0.pool.len() < 64 {
+                while let Some(mut h) = removed.handles.pop() {
+                    if self.tier0.handle_string_pool.len() < MAX_POOLED_HANDLES {
+                        h.clear();
+                        self.tier0.handle_string_pool.push(h);
+                    }
+                }
+                if self.tier0.pool.len() < MAX_POOLED_FINDINGS {
                     removed.id.clear();
-                    removed.handles.clear();
                     self.tier0.pool.push(removed);
                 }
                 return;
@@ -1339,49 +1433,57 @@ pub(crate) fn fold_ascii_into(text: &str, out: &mut String) {
 }
 
 /// Shared `PK4` numeric unit list for legacy unmodelled `Component` symbols (`§9.4` ERC003 row).
-pub(crate) fn legacy_numeric_units(symbol_name: &str) -> Option<&'static [Option<&'static str>]> {
+fn legacy_numeric_units_tagged(symbol_name: &str) -> Option<(u8, &'static [Option<&'static str>])> {
     match symbol_name {
-        "Resistor-IEEE-Standard" => Some(&[Some("ohm")]),
-        "Resistor-IEEE-Potentiometer" => Some(&[Some("ohm"), Some("ratio")]),
-        "Capacitor-IEEE-NonPolarized" => Some(&[Some("F")]),
-        "Inductor-COM-Air" => Some(&[Some("H")]),
-        "Source-COM-DC" | "Source-COM-AC" | "Source-COM-Square" => Some(&[Some("V")]),
-        "Source-COM-Current" => Some(&[Some("A")]),
-        "Source-Omnia-VCVS" => Some(&[None]),
-        "Source-Omnia-VCCS" => Some(&[Some("S"), None]),
+        "Resistor-IEEE-Standard" => Some((1, &[Some("ohm")])),
+        "Resistor-IEEE-Potentiometer" => Some((2, &[Some("ohm"), Some("ratio")])),
+        "Capacitor-IEEE-NonPolarized" => Some((3, &[Some("F")])),
+        "Inductor-COM-Air" => Some((4, &[Some("H")])),
+        "Source-COM-DC" | "Source-COM-AC" | "Source-COM-Square" => Some((5, &[Some("V")])),
+        "Source-COM-Current" => Some((6, &[Some("A")])),
+        "Source-Omnia-VCVS" => Some((7, &[None])),
+        "Source-Omnia-VCCS" => Some((8, &[Some("S"), None])),
         _ => None,
     }
 }
 
-/// `value.unparsed` predicate (`§9.4`, `XD2`, `XD6`): legacy unmodelled `Component` on a
-/// numeric-value symbol whose value fails the shared `PK4` parser (matching `omnia-sim` `ERC003`,
-/// including empty/whitespace strings).
-pub(crate) fn is_value_unparsed(
-    doc: &Doc,
-    symbols: &SymbolLibrary,
-    part_id: PartId,
-    sym_class: SymbolClass,
-    value: &str,
-) -> bool {
-    if sym_class != SymbolClass::Component {
-        return false;
+impl Circuit {
+    /// `value.unparsed` predicate (`§9.4`, `XD2`, `XD6`), cached per `(StrId, unit_tag)` (`CINV6`).
+    pub(crate) fn tier0_is_value_unparsed_cached(
+        &mut self,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        part_id: PartId,
+        sym_class: SymbolClass,
+        val_id: StrId,
+    ) -> bool {
+        if sym_class != SymbolClass::Component {
+            return false;
+        }
+        let Some(part) = doc.part(part_id) else {
+            return false;
+        };
+        let Some(sym) = symbols.try_get(part.symbol) else {
+            return false;
+        };
+        let Some((tag, units)) = legacy_numeric_units_tagged(sym.name) else {
+            return false;
+        };
+        let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id)) else {
+            return false;
+        };
+        if !def.is_unmodelled() {
+            return false;
+        }
+        let cache_key = (val_id, tag);
+        if let Some(&cached) = self.tier0.value_unparsed_cache.get(&cache_key) {
+            return cached;
+        }
+        let value = self.interner.resolve(val_id);
+        let unparsed = !units.iter().any(|&unit| parse_value(value, unit).is_ok());
+        self.tier0.value_unparsed_cache.insert(cache_key, unparsed);
+        unparsed
     }
-    let Some(part) = doc.part(part_id) else {
-        return false;
-    };
-    let Some(sym) = symbols.try_get(part.symbol) else {
-        return false;
-    };
-    let Some(units) = legacy_numeric_units(sym.name) else {
-        return false;
-    };
-    let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id)) else {
-        return false;
-    };
-    if !def.is_unmodelled() {
-        return false;
-    }
-    !units.iter().any(|&unit| parse_value(value, unit).is_ok())
 }
 
 /// `label.dangling` predicate (`§9.4`, `CD11`): live label whose anchor point touches no wire
@@ -1555,14 +1657,36 @@ fn make_single_part_finding(rule: Tier0Rule, part_id: PartId) -> FindingItem {
     }
 }
 
-fn fill_single_part_finding(item: &mut FindingItem, rule: Tier0Rule, part_id: PartId) {
+fn take_pooled_handle_string_copy(handle_pool: &mut Vec<String>, src: &str) -> String {
+    let mut h = if let Some((idx, _)) = handle_pool
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.capacity() >= src.len())
+        .min_by_key(|(_, s)| s.capacity())
+    {
+        handle_pool.swap_remove(idx)
+    } else {
+        String::with_capacity(src.len())
+    };
+    h.push_str(src);
+    h
+}
+
+fn fill_single_part_finding(
+    item: &mut FindingItem,
+    rule: Tier0Rule,
+    part_id: PartId,
+    handle_pool: &mut Vec<String>,
+    handle_buf: &mut String,
+) {
     item.id.push_str(rule.id());
     item.tier = 0;
     item.severity = rule.severity();
     item.evidence = rule.evidence();
-    let mut h = String::new();
-    let _ = write!(h, "part:{}", part_id.0);
-    item.handles.push(h);
+    handle_buf.clear();
+    let _ = write!(handle_buf, "part:{}", part_id.0);
+    item.handles
+        .push(take_pooled_handle_string_copy(handle_pool, handle_buf));
 }
 
 fn make_net_finding(rule: Tier0Rule, net_key_str: &str) -> FindingItem {
@@ -1575,14 +1699,21 @@ fn make_net_finding(rule: Tier0Rule, net_key_str: &str) -> FindingItem {
     }
 }
 
-fn fill_net_finding(item: &mut FindingItem, rule: Tier0Rule, net_key: &crate::keys::CircuitKey) {
+fn fill_net_finding(
+    item: &mut FindingItem,
+    rule: Tier0Rule,
+    net_key: &crate::keys::CircuitKey,
+    handle_pool: &mut Vec<String>,
+    handle_buf: &mut String,
+) {
     item.id.push_str(rule.id());
     item.tier = 0;
     item.severity = rule.severity();
     item.evidence = rule.evidence();
-    let mut h = String::new();
-    let _ = write!(h, "{net_key}");
-    item.handles.push(h);
+    handle_buf.clear();
+    let _ = write!(handle_buf, "{net_key}");
+    item.handles
+        .push(take_pooled_handle_string_copy(handle_pool, handle_buf));
 }
 
 fn make_pin_finding(part_id: PartId, pin_index: u32) -> FindingItem {
@@ -1595,14 +1726,21 @@ fn make_pin_finding(part_id: PartId, pin_index: u32) -> FindingItem {
     }
 }
 
-fn fill_pin_finding(item: &mut FindingItem, part_id: PartId, pin_index: u32) {
+fn fill_pin_finding(
+    item: &mut FindingItem,
+    part_id: PartId,
+    pin_index: u32,
+    handle_pool: &mut Vec<String>,
+    handle_buf: &mut String,
+) {
     item.id.push_str(Tier0Rule::PinUnconnected.id());
     item.tier = 0;
     item.severity = Tier0Rule::PinUnconnected.severity();
     item.evidence = Tier0Rule::PinUnconnected.evidence();
-    let mut h = String::new();
-    let _ = write!(h, "part:{}#{pin_index}", part_id.0);
-    item.handles.push(h);
+    handle_buf.clear();
+    let _ = write!(handle_buf, "part:{}#{pin_index}", part_id.0);
+    item.handles
+        .push(take_pooled_handle_string_copy(handle_pool, handle_buf));
 }
 
 fn make_label_finding(label_id: LabelId) -> FindingItem {
@@ -1615,14 +1753,20 @@ fn make_label_finding(label_id: LabelId) -> FindingItem {
     }
 }
 
-fn fill_label_finding(item: &mut FindingItem, label_id: LabelId) {
+fn fill_label_finding(
+    item: &mut FindingItem,
+    label_id: LabelId,
+    handle_pool: &mut Vec<String>,
+    handle_buf: &mut String,
+) {
     item.id.push_str(Tier0Rule::LabelDangling.id());
     item.tier = 0;
     item.severity = Tier0Rule::LabelDangling.severity();
     item.evidence = Tier0Rule::LabelDangling.evidence();
-    let mut h = String::new();
-    let _ = write!(h, "label:{}", label_id.0);
-    item.handles.push(h);
+    handle_buf.clear();
+    let _ = write!(handle_buf, "label:{}", label_id.0);
+    item.handles
+        .push(take_pooled_handle_string_copy(handle_pool, handle_buf));
 }
 
 /// Canonical handle comparison helper used by `view/findings.rs` so external or cloned finding

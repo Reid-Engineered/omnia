@@ -5,14 +5,17 @@ use std::{borrow::Cow, fmt::Write as _};
 
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{Circuit, NetKind, NetRow, PinRow};
+use crate::{
+    graph::{Circuit, NetKind, NetRow, PinRow},
+    render::ScratchPool,
+};
 
 use super::{
     Entity, Resolution, ViewError,
     cursor::TextTarget,
     handle::EntityKinds,
     outline::TextTruncationJson,
-    text::{fit_document_string, write_ck9_possibly_truncated},
+    text::{fit_document_string_cow, fit_document_string_into, write_ck9_possibly_truncated},
 };
 
 #[inline]
@@ -91,7 +94,7 @@ pub(crate) fn format_member_pin_token(
     let des = circuit.part_designator(part_row);
     let inner_budget = max_channel_bytes.saturating_sub(24);
     let (des_text, trunc) =
-        fit_document_string(des, TextTarget::PartDesignator(part_id), inner_budget);
+        fit_document_string_cow(des, TextTarget::PartDesignator(part_id), inner_budget);
     write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
     match circuit.pin_number(pin_row) {
         Some(num) => {
@@ -105,33 +108,42 @@ pub(crate) fn format_member_pin_token(
     trunc.map(|t| TextTruncationJson::from_trunc("designator", &t))
 }
 
-/// Builds a [`NetMemberJson`] for `pin_row`, applying `CK15` preview truncation if needed.
-pub(crate) fn build_member_json(
+/// Builds a [`NetMemberJson`] reusing pre-allocated strings/vectors (`CINV6`).
+pub(crate) fn build_member_json_with(
     circuit: &Circuit,
     pin_row: PinRow,
     max_channel_bytes: usize,
+    pool: &mut ScratchPool,
 ) -> NetMemberJson {
     let part_row = circuit.pin_part_row(pin_row);
     let part_id = circuit.part_id(part_row);
     let pin_idx = circuit.pin_index(pin_row);
     let des = circuit.part_designator(part_row);
-    let mut text_handles = Vec::new();
-    let (des_text, trunc) = fit_document_string(
+    let mut text_handles = pool.take_trunc_vec();
+    let mut designator = pool.take_string();
+    if let Some(t) = fit_document_string_into(
         des,
         TextTarget::PartDesignator(part_id),
         max_channel_bytes.saturating_sub(64),
-    );
-    if let Some(t) = trunc {
+        &mut designator,
+    ) {
         text_handles.push(TextTruncationJson::from_trunc("designator", &t));
     }
-    let pin = match circuit.pin_number(pin_row) {
-        Some(num) => num.to_owned(),
-        None => format!("#{pin_idx}"),
-    };
+    let mut pin = pool.take_string();
+    match circuit.pin_number(pin_row) {
+        Some(num) => pin.push_str(num),
+        None => {
+            let _ = write!(pin, "#{pin_idx}");
+        }
+    }
+    let mut handle = pool.take_string();
+    let _ = write!(handle, "part:{}#{pin_idx}", part_id.0);
+    let mut part = pool.take_string();
+    let _ = write!(part, "part:{}", part_id.0);
     NetMemberJson {
-        handle: format!("part:{}#{pin_idx}", part_id.0),
-        part: format!("part:{}", part_id.0),
-        designator: des_text,
+        handle,
+        part,
+        designator,
         pin,
         index: pin_idx,
         text_handles,
