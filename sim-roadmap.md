@@ -185,7 +185,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: add `https://github.com/Reid-Engineered/RIS-C` to `deny.toml` `allow-git` pinned to a reviewed SHA (`SQ4`, decided at `HS1`; `RIS-C` is public, so CI needs no credentials), and create GPUI-free `omnia-sim-risc` wrapping `risc-c` (pinned commit SHA) behind `RiscEngine: SimEngine`; wire `OP`, single-source `DC`, `AC`, and live-streaming `TRAN` (`transient_with` pushing into `SampleRingProducer`, pause gate, `ControlFlow::Break(())` cancellation within `SK11`); map `risc_c::RunError` through `SourceMap` to typed `SimError`; enforce `SINV7` (missing signal name returns error, never `0.0`).
 - Done when: `STC-lin-01` (`OP`/`DC`), `STC-ac-01` (`AC`), `STC-tran-01` (`TRAN`), and `SINV5` cancel test pass on `RIS-C`; `SINV1`, `SINV7`, and `cargo deny check` pass in CI.
 
-### S1.6 `omnia-sim-ngspice`: worker IPC, `libngspice` backend, and CI artifact wiring (`OP`/`DC`/`AC`/`TRAN`) · todo
+### S1.6 `omnia-sim-ngspice`: worker IPC, `libngspice` backend, and CI artifact wiring (`OP`/`DC`/`AC`/`TRAN`) · done
 - Lane: sim-ngspice · Depends: S0.3, S1.4 · Read: `sim-plan.md` SD1, SD2, SD5, SD12, SD13, SQ9, SINV1, SINV5, SINV7, SINV11
 - Owns: `crates/omnia-sim-ngspice/`, `crates/omnia-ngspice-worker/`, `scripts/build-ngspice.*`, `.github/workflows/ci.yml` (cached `SD12` `libngspice` CI artifact)
 - Do: implement `omnia-ngspice-worker` dynamically loading replaceable `libngspice` (`SD12`) and speaking binary framed IPC over stdio; implement `NgspiceEngine: SimEngine` for `OP`, `DC`, `AC`, and live-streaming `TRAN` (via `SendData` callback into `SampleRingProducer`), with `SK2` options, `pause`/`resume` (`bg_halt`/`bg_run`), `SourceMap`-mapped error parsing, and `SK11` cancel/kill cleanup (killing the worker directly on Stop per `SD5`); automate the checksum-pinned `SD12` `libngspice` CI artifact (`SQ9`, using `S0.3`'s verified configure flags) so `S1.6`, `S2.1`, and `S2.2` run real `ngspice` tests in CI.
@@ -847,4 +847,30 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        Locked `SK8` at **`60 Hz`** in `sim-plan.md`, archived raw artifacts under
                        `docs/measurements/S0.4/orion-2026-12-02/`, and marked `S0.4` `done`
                        (unblocking `S3.3`).
+2026-12-02 S1.6 done — Implemented `crates/omnia-sim-ngspice/` (`NgspiceEngine: SimEngine`,
+                       `NgspiceConfig`, bounded binary framed stdio IPC `protocol`, `SD13`
+                       `SourceMap`-attributed error mapping, `SK2` options, `pause`/`resume`
+                       via `bg_halt`/`bg_resume`, direct worker kill + guaranteed child reap
+                       on `Stop`/cancel and `Drop` per `SD5`/`SK11`/`SINV5`),
+                       `crates/omnia-ngspice-worker/` (isolated executable loading replaceable
+                       `libngspice` via `libloading` 0.8.9, `!Sync` `&mut self` FFI with safe
+                       `Drop` pinning, `OP`/`DC`/`AC`/streaming-`TRAN` `SendData`, `SINV7`
+                       missing-vector refusal), checksum-pinned `SD12` build & dynamic-library
+                       audit scripts `scripts/build-ngspice.{sh,ps1}`, and cached `windows-latest`
+                       CI artifact wiring in `.github/workflows/ci.yml` (`SQ9`,
+                       `OMNIA_NGSPICE_LIB` + `OMNIA_NGSPICE_REQUIRED=1`). Verified locally on
+                       macOS (Apple M1 Max) against `scripts/build-ngspice.sh`-built
+                       `libngspice.dylib` (`otool -L` clean: only `libSystem.B.dylib` and
+                       `libc++.1.dylib`): `cargo fmt --all --check`, `cargo clippy -p
+                       omnia-sim-ngspice -p omnia-ngspice-worker --all-targets -- -D warnings`,
+                       6 unit + 8 live integration tests (`STC-lin-01` OP/DC/diff/branch to
+                       `SK4`, `STC-ac-01` RC low-pass + RLC bandpass, `STC-tran-01` step +
+                       live `SampleRing`, pause/resume, `SINV5` cancel+drop 0 orphans, `SINV7`
+                       OP/DC/AC/TRAN, `SD13` singular matrix + `EngineUnavailable`, `SINV1`
+                       zero-GPUI `cargo tree` on both crates), `cargo deny check`, and 35 wiki
+                       tests all passed. Left to CI (`windows-latest`):
+                       `cargo clippy --workspace --all-targets -- -D warnings`,
+                       `cargo clippy -p omnia-bench --all-targets --features
+                       scene-counts,readback -- -D warnings`, `cargo test --workspace`, and
+                       the Windows `scripts/build-ngspice.ps1` + live `libngspice-0.dll` run.
 ```
