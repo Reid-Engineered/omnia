@@ -30,7 +30,10 @@ use std::fmt;
 use std::io::{self, Read};
 use std::ops::Range;
 
-use omnia_doc::spice_screen::{ScreenError, screen_embedded, subckt_ports};
+use omnia_doc::spice_screen::{
+    ScreenError, ascii_prefix_definitely_safe, has_ctrl_bytes, screen_embedded,
+    screen_embedded_line_checked, subckt_ports,
+};
 
 /// Deepest `.include` / `.lib` nesting followed, counting the root file.
 pub const MAX_INCLUDE_DEPTH: usize = 16;
@@ -284,6 +287,11 @@ pub trait DeckSource {
     fn contains(&self, path: &str) -> bool;
     /// Opens the file at `path` for reading. The extractor bounds what it reads.
     fn open(&self, path: &str) -> io::Result<Box<dyn Read + '_>>;
+    /// Optional fast path returning the full file bytes directly when within `max_bytes`,
+    /// avoiding a second copy through [`Self::open`]. Returns `Ok(None)` to fall back to `open`.
+    fn read_bounded(&self, _path: &str, _max_bytes: u64) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
 }
 
 /// An in-memory [`DeckSource`].
@@ -351,11 +359,27 @@ pub fn extract(
     Deck::load(source, root)?.extract(entry, kind)
 }
 
-#[derive(Clone, Debug)]
-struct PhysLine {
-    file: usize,
-    line: usize,
-    text: String,
+/// One contiguous run of emitted physical lines from a single decoded file read.
+#[derive(Clone, Copy, Debug)]
+struct Chunk {
+    file: u32,
+    text_id: u32,
+    start_byte: u32,
+    end_byte: u32,
+    start_line: u32,
+}
+
+/// One logical dot-directive line (plus any `+` continuations) collected during flattening.
+#[derive(Clone, Copy, Debug)]
+struct DotLine {
+    start_chunk: u32,
+    start_byte: u32,
+    end_chunk: u32,
+    end_byte: u32,
+    line_first: u32,
+    line_last: u32,
+    span: TextSpan,
+    joined: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,17 +390,31 @@ enum LineClass {
     Normal,
 }
 
-fn classify(raw: &str) -> LineClass {
-    let t = raw.trim_start();
-    if t.starts_with('*') {
-        LineClass::Comment
-    } else if t.starts_with('+') {
-        LineClass::Continuation
-    } else if code_part(t).trim().is_empty() {
-        LineClass::Blank
-    } else {
-        LineClass::Normal
+#[inline]
+fn trim_start_fast(s: &str) -> &str {
+    match s.as_bytes().first() {
+        Some(&b) if b > b' ' && b < 0x80 => s,
+        _ => s.trim_start(),
     }
+}
+
+#[inline]
+fn classify_trimmed(t: &str) -> LineClass {
+    let b = t.as_bytes();
+    match b.first().copied() {
+        None => LineClass::Blank,
+        Some(b'*') => LineClass::Comment,
+        Some(b'+') => LineClass::Continuation,
+        Some(b';') => LineClass::Blank,
+        Some(b'$') if b.len() == 1 || b[1].is_ascii_whitespace() => LineClass::Blank,
+        Some(b'/') if b.get(1) == Some(&b'/') => LineClass::Blank,
+        _ => LineClass::Normal,
+    }
+}
+
+#[inline]
+fn classify(raw: &str) -> LineClass {
+    classify_trimmed(trim_start_fast(raw))
 }
 
 /// Cuts an inline comment: `;` anywhere, `$` or `//` after whitespace (or at the start), with
@@ -467,6 +505,74 @@ fn is_include_head(head: &str) -> bool {
     matches!(head, ".include" | ".inc" | ".lib" | ".endl")
 }
 
+fn is_include_head_ci(head: &str) -> bool {
+    head.eq_ignore_ascii_case(".include")
+        || head.eq_ignore_ascii_case(".inc")
+        || head.eq_ignore_ascii_case(".lib")
+        || head.eq_ignore_ascii_case(".endl")
+}
+
+/// Zero-allocation check for whether a normal physical line starts with `.include`, `.inc`,
+/// `.lib` or `.endl`, matching `directive_args(code_part(raw)).first()`.
+fn is_include_head_raw(raw: &str) -> bool {
+    let t = raw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let b = t.as_bytes();
+    match b.first().copied() {
+        Some(b'.') => {
+            let mut end = 1;
+            while end < b.len() {
+                let c = b[end];
+                if c.is_ascii_whitespace() || c == b';' {
+                    return is_include_head_ci(&t[..end]);
+                }
+                if c == b'"' {
+                    return directive_args(code_part(raw))
+                        .first()
+                        .is_some_and(|h| is_include_head_ci(h));
+                }
+                end += 1;
+            }
+            is_include_head_ci(t)
+        }
+        Some(b'"' | b'\'') => directive_args(code_part(raw))
+            .first()
+            .is_some_and(|h| is_include_head_ci(h)),
+        _ => false,
+    }
+}
+
+/// Fast path for reading the first two tokens of a logical line under `tokens()`'s `=`-merging
+/// rules. Returns `None` if an `=` merge involves token 0 or token 1, in which case the caller
+/// falls back to `tokens(code)`.
+fn head_and_second(code: &str) -> Option<(&str, Option<(&str, &str)>)> {
+    let s = code.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    if s.is_empty() {
+        return None;
+    }
+    let head_end = s.find(|c: char| c.is_ascii_whitespace()).unwrap_or(s.len());
+    let head = &s[..head_end];
+    if head.ends_with('=') {
+        return None;
+    }
+    let after_head = s[head_end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+    if after_head.is_empty() {
+        return Some((head, None));
+    }
+    if after_head.starts_with('=') {
+        return None;
+    }
+    let tok1_end = after_head
+        .find(|c: char| c.is_ascii_whitespace())
+        .unwrap_or(after_head.len());
+    let tok1 = &after_head[..tok1_end];
+    let rest = &after_head[tok1_end..];
+    let next = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    if (tok1.ends_with('=') && !next.is_empty()) || next.starts_with('=') {
+        return None;
+    }
+    Some((head, Some((tok1, rest))))
+}
+
 fn has_params_prefix(token: &str) -> bool {
     token
         .get(..7)
@@ -518,32 +624,96 @@ struct Flattener<'a> {
     source: &'a dyn DeckSource,
     budget_used: u64,
     files: Vec<String>,
-    out: Vec<PhysLine>,
+    file_texts: Vec<String>,
+    chunks: Vec<Chunk>,
+    dot_cur: Option<DotLine>,
+    emitted_normal: bool,
+    joined_buf: String,
+    defs: Vec<Def>,
+    index: DefIndex,
+    /// Active open subcircuits: `(def_id, start_index_in_open_header_params)`.
+    subckt_stack: Vec<(usize, usize)>,
+    /// Flat stack of `PARAMS:` local names for currently open subcircuits (truncated on `.ends`).
+    open_header_params: Vec<TextSpan>,
+    scratch_spans: Vec<TextSpan>,
+    scratch_owned: Vec<String>,
+    /// Deferred first parse error so whole-file screen/include errors keep precedence.
+    first_parse_err: Option<SpiceError>,
 }
 
 impl Flattener<'_> {
-    fn file_id(&mut self, path: &str) -> usize {
+    fn file_id(&mut self, path: &str) -> u32 {
         if let Some(i) = self.files.iter().position(|f| f == path) {
-            return i;
+            return i as u32;
         }
         self.files.push(path.to_owned());
-        self.files.len() - 1
+        (self.files.len() - 1) as u32
+    }
+
+    fn file_name(&self, chunk: u32) -> String {
+        self.files[self.chunks[chunk as usize].file as usize].clone()
+    }
+
+    fn push_owned_text(&mut self, s: String) -> TextSpan {
+        let text_id = self.file_texts.len() as u32;
+        let end = s.len() as u32;
+        self.file_texts.push(s);
+        TextSpan {
+            text_id,
+            start: 0,
+            end,
+        }
+    }
+
+    fn define(&mut self, mut def: Def) -> Result<usize, SpiceError> {
+        let name = def.name.as_str(&self.file_texts);
+        let hash = def_hash(def.scope, def.kind, name);
+        def.hash = hash;
+        let key = DefKey {
+            scope: def.scope,
+            kind: def.kind,
+            name,
+            hash,
+        };
+        let new_id = self.defs.len();
+        if self
+            .index
+            .insert_unique(&self.defs, &self.file_texts, key, new_id)
+            .is_some()
+        {
+            let name = name.to_owned();
+            let file = self.file_name(def.start_chunk);
+            return Err(SpiceError::Duplicate {
+                file,
+                line: def.line_first as usize,
+                kind: def.kind,
+                name,
+            });
+        }
+        self.defs.push(def);
+        Ok(new_id)
     }
 
     /// Reads one file within the load's byte budget and decodes it (`PD3`, `PD10`).
-    fn read(&mut self, path: &str) -> Result<Vec<String>, SpiceError> {
+    fn read(&mut self, path: &str) -> Result<(String, usize, bool), SpiceError> {
         let io_err = |e: io::Error| SpiceError::Io {
             file: path.to_owned(),
             kind: e.kind(),
         };
         let remaining = MAX_DECK_BYTES - self.budget_used;
-        let mut bytes = Vec::new();
-        self.source
-            .open(path)
-            .map_err(io_err)?
-            .take(remaining + 1)
-            .read_to_end(&mut bytes)
-            .map_err(io_err)?;
+        let bytes =
+            if let Some(bytes) = self.source.read_bounded(path, remaining).map_err(io_err)? {
+                bytes
+            } else {
+                let mut bytes = Vec::new();
+                self.source
+                    .open(path)
+                    .map_err(io_err)?
+                    .take(remaining + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(io_err)?;
+                bytes
+            };
         let len = bytes.len() as u64;
         if len > remaining {
             return Err(SpiceError::TooLarge {
@@ -552,7 +722,7 @@ impl Flattener<'_> {
             });
         }
         self.budget_used += len;
-        decode(path, &bytes)
+        decode(path, bytes)
     }
 
     fn check_include(&self, from: &str, line: usize, raw_path: &str) -> Result<String, SpiceError> {
@@ -573,14 +743,361 @@ impl Flattener<'_> {
         Ok(target)
     }
 
+    #[inline]
+    fn flush_dot(&mut self) {
+        let Some(mut d) = self.dot_cur.take() else {
+            return;
+        };
+        if self.first_parse_err.is_some() {
+            return;
+        }
+        if d.joined {
+            let text_id = self.file_texts.len() as u32;
+            let s = std::mem::take(&mut self.joined_buf);
+            let end = s.len() as u32;
+            self.file_texts.push(s);
+            d.span = TextSpan {
+                text_id,
+                start: 0,
+                end,
+            };
+        }
+        if let Err(err) = self.parse_dot(d) {
+            self.first_parse_err = Some(err);
+        }
+    }
+
+    fn parse_dot(&mut self, dot: DotLine) -> Result<(), SpiceError> {
+        let scope = self
+            .subckt_stack
+            .last()
+            .map_or(NO_SCOPE, |&(id, _)| id as u32);
+        let mk_def = |kind, name: TextSpan, scope, has_header_params| Def {
+            kind,
+            has_header_params,
+            name,
+            hash: 0,
+            scope,
+            start_chunk: dot.start_chunk,
+            start_byte: dot.start_byte,
+            end_chunk: dot.end_chunk,
+            end_byte: dot.end_byte,
+            line_first: dot.line_first,
+            line_last: dot.line_last,
+        };
+        let malformed = |this: &Self, what| SpiceError::Malformed {
+            file: this.file_name(dot.start_chunk),
+            line: dot.line_first as usize,
+            what,
+        };
+
+        enum ParsedDirective {
+            Subckt { name: TextSpan, owned: bool },
+            Ends { close: Option<TextSpan> },
+            ModelOrFunc { kind: DefKind, name: TextSpan },
+            Param,
+            Other,
+        }
+
+        self.scratch_spans.clear();
+        self.scratch_owned.clear();
+        let tid = dot.span.text_id;
+        let mut owned_name: Option<String> = None;
+
+        let parsed = {
+            let texts = &self.file_texts;
+            let raw = dot.span.as_str(texts);
+            let span_of = |s: &str| {
+                let base = texts[tid as usize].as_ptr() as usize;
+                let start = (s.as_ptr() as usize - base) as u32;
+                TextSpan {
+                    text_id: tid,
+                    start,
+                    end: start + s.len() as u32,
+                }
+            };
+            let fast = parse_dot_fast(raw, dot.joined, |r| {
+                self.scratch_spans.push(span_of(&raw[r]));
+            });
+            match fast {
+                FastDot::Model(Some(r)) => ParsedDirective::ModelOrFunc {
+                    kind: DefKind::Model,
+                    name: span_of(&raw[r]),
+                },
+                FastDot::Model(None) => return Err(malformed(self, "definition without a name")),
+                FastDot::Ends(close) => ParsedDirective::Ends {
+                    close: close.map(|r| span_of(&raw[r])),
+                },
+                FastDot::Subckt(Some(r)) => ParsedDirective::Subckt {
+                    name: span_of(&raw[r]),
+                    owned: false,
+                },
+                FastDot::Subckt(None) => return Err(malformed(self, ".subckt without a name")),
+                FastDot::Other => ParsedDirective::Other,
+                FastDot::Slow => {
+                    self.scratch_spans.clear();
+                    let code = if dot.joined {
+                        raw
+                    } else {
+                        code_part(raw).trim()
+                    };
+                    if let Some((head_raw, second)) = head_and_second(code) {
+                        if head_raw.eq_ignore_ascii_case(".model")
+                            || head_raw.eq_ignore_ascii_case(".func")
+                        {
+                            let Some((tok1, _)) = second else {
+                                return Err(malformed(self, "definition without a name"));
+                            };
+                            let name = tok1.split('(').next().unwrap_or_default();
+                            if name.is_empty() {
+                                return Err(malformed(self, "definition without a name"));
+                            }
+                            let kind = if head_raw.eq_ignore_ascii_case(".model") {
+                                DefKind::Model
+                            } else {
+                                DefKind::Func
+                            };
+                            ParsedDirective::ModelOrFunc {
+                                kind,
+                                name: span_of(name),
+                            }
+                        } else if head_raw.eq_ignore_ascii_case(".subckt") {
+                            let Some((name, rest)) = second else {
+                                return Err(malformed(self, ".subckt without a name"));
+                            };
+                            if rest.contains('=') {
+                                if rest.trim_end().ends_with('=') {
+                                    let toks = tokens(code);
+                                    self.scratch_owned.extend(split_header(&toks[2..]).1);
+                                } else {
+                                    for_each_assignment_name(rest, |r| {
+                                        self.scratch_spans.push(span_of(&rest[r]));
+                                    });
+                                }
+                            }
+                            ParsedDirective::Subckt {
+                                name: span_of(name),
+                                owned: false,
+                            }
+                        } else if head_raw.eq_ignore_ascii_case(".ends") {
+                            ParsedDirective::Ends {
+                                close: second.map(|(c, _)| span_of(c)),
+                            }
+                        } else if head_raw.eq_ignore_ascii_case(".param")
+                            || head_raw.eq_ignore_ascii_case(".params")
+                        {
+                            let rest = after_head(code);
+                            for_each_assignment_name(rest, |r| {
+                                self.scratch_spans.push(span_of(&rest[r]));
+                            });
+                            ParsedDirective::Param
+                        } else {
+                            ParsedDirective::Other
+                        }
+                    } else {
+                        let toks = tokens(code);
+                        let head = lc(&toks[0]);
+                        match head.as_str() {
+                            ".subckt" => {
+                                let name = toks
+                                    .get(1)
+                                    .ok_or_else(|| malformed(self, ".subckt without a name"))?
+                                    .clone();
+                                self.scratch_owned.extend(split_header(&toks[2..]).1);
+                                owned_name = Some(name);
+                                ParsedDirective::Subckt {
+                                    name: TextSpan {
+                                        text_id: 0,
+                                        start: 0,
+                                        end: 0,
+                                    },
+                                    owned: true,
+                                }
+                            }
+                            ".ends" => {
+                                owned_name = toks.get(1).cloned();
+                                ParsedDirective::Ends { close: None }
+                            }
+                            ".model" | ".func" => {
+                                let raw_tok = toks
+                                    .get(1)
+                                    .ok_or_else(|| malformed(self, "definition without a name"))?;
+                                let name = raw_tok.split('(').next().unwrap_or_default();
+                                if name.is_empty() {
+                                    return Err(malformed(self, "definition without a name"));
+                                }
+                                let kind = if head == ".model" {
+                                    DefKind::Model
+                                } else {
+                                    DefKind::Func
+                                };
+                                owned_name = Some(name.to_owned());
+                                ParsedDirective::ModelOrFunc {
+                                    kind,
+                                    name: TextSpan {
+                                        text_id: 0,
+                                        start: 0,
+                                        end: 0,
+                                    },
+                                }
+                            }
+                            ".param" | ".params" => {
+                                let rest = after_head(code);
+                                for_each_assignment_name(rest, |r| {
+                                    self.scratch_spans.push(span_of(&rest[r]));
+                                });
+                                ParsedDirective::Param
+                            }
+                            _ => ParsedDirective::Other,
+                        }
+                    }
+                }
+            }
+        };
+
+        if !self.scratch_owned.is_empty() {
+            let owned = std::mem::take(&mut self.scratch_owned);
+            for s in owned {
+                let span = self.push_owned_text(s);
+                self.scratch_spans.push(span);
+            }
+        }
+
+        match parsed {
+            ParsedDirective::Subckt { name, owned } => {
+                let name = if owned {
+                    self.push_owned_text(owned_name.take().unwrap())
+                } else {
+                    name
+                };
+                let has_hp = !self.scratch_spans.is_empty();
+                let id = self.define(mk_def(DefKind::Subckt, name, scope, has_hp))?;
+                let hp_start = self.open_header_params.len();
+                for i in 0..self.scratch_spans.len() {
+                    let p = self.scratch_spans[i];
+                    let p_str = p.as_str(&self.file_texts);
+                    if self.open_header_params[hp_start..]
+                        .iter()
+                        .any(|prev| prev.as_str(&self.file_texts).eq_ignore_ascii_case(p_str))
+                    {
+                        let dup = p_str.to_owned();
+                        let file = self.file_name(dot.start_chunk);
+                        return Err(SpiceError::Duplicate {
+                            file,
+                            line: dot.line_first as usize,
+                            kind: DefKind::Param,
+                            name: dup,
+                        });
+                    }
+                    self.open_header_params.push(p);
+                }
+                self.subckt_stack.push((id, hp_start));
+            }
+            ParsedDirective::Ends { close } => {
+                let Some((id, hp_start)) = self.subckt_stack.pop() else {
+                    let file = self.file_name(dot.start_chunk);
+                    return Err(SpiceError::UnmatchedEnds {
+                        file,
+                        line: dot.line_first as usize,
+                    });
+                };
+                self.open_header_params.truncate(hp_start);
+                let close_str = close
+                    .map(|c| c.as_str(&self.file_texts))
+                    .or(owned_name.as_deref());
+                if let Some(close_str) = close_str {
+                    let open_str = self.defs[id].name.as_str(&self.file_texts);
+                    if !close_str.eq_ignore_ascii_case(open_str) {
+                        let open = open_str.to_owned();
+                        let close = close_str.to_owned();
+                        let file = self.file_name(dot.start_chunk);
+                        return Err(SpiceError::EndsNameMismatch {
+                            file,
+                            line: dot.line_first as usize,
+                            open,
+                            close,
+                        });
+                    }
+                }
+                self.defs[id].end_chunk = dot.end_chunk;
+                self.defs[id].end_byte = dot.end_byte;
+                self.defs[id].line_last = dot.line_last;
+            }
+            ParsedDirective::ModelOrFunc { kind, name } => {
+                let name = match owned_name.take() {
+                    Some(s) => self.push_owned_text(s),
+                    None => name,
+                };
+                self.define(mk_def(kind, name, scope, false))?;
+            }
+            ParsedDirective::Param => {
+                let hp_start = self.subckt_stack.last().map(|&(_, s)| s);
+                for i in 0..self.scratch_spans.len() {
+                    let name = self.scratch_spans[i];
+                    if let Some(hp_start) = hp_start
+                        && hp_start < self.open_header_params.len()
+                    {
+                        let n_str = name.as_str(&self.file_texts);
+                        if self.open_header_params[hp_start..]
+                            .iter()
+                            .any(|hp| hp.as_str(&self.file_texts).eq_ignore_ascii_case(n_str))
+                        {
+                            let dup = n_str.to_owned();
+                            let file = self.file_name(dot.start_chunk);
+                            return Err(SpiceError::Duplicate {
+                                file,
+                                line: dot.line_first as usize,
+                                kind: DefKind::Param,
+                                name: dup,
+                            });
+                        }
+                    }
+                    self.define(mk_def(DefKind::Param, name, scope, false))?;
+                }
+            }
+            ParsedDirective::Other => {}
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn record_chunk(&mut self, file: u32, text_id: u32, line: u32, start: u32, end: u32) -> u32 {
+        if let Some(last) = self.chunks.last_mut()
+            && last.file == file
+            && last.text_id == text_id
+            && last.end_byte + 1 == start
+        {
+            last.end_byte = end;
+            return (self.chunks.len() - 1) as u32;
+        }
+        let idx = self.chunks.len() as u32;
+        self.chunks.push(Chunk {
+            file,
+            text_id,
+            start_byte: start,
+            end_byte: end,
+            start_line: line,
+        });
+        idx
+    }
+
     fn file(
         &mut self,
         stack: &mut Vec<String>,
         path: &str,
         section: Option<&str>,
     ) -> Result<(), SpiceError> {
-        let lines = self.read(path)?;
-        screen_file(path, &lines)?;
+        let (text, body_start, has_ctrl) = self.read(path)?;
+        let slice = &text[body_start..];
+        let has_lines = !slice.is_empty();
+        let body_end = body_start + slice.strip_suffix('\n').unwrap_or(slice).len();
+        if self.defs.is_empty() && self.index.buckets.is_empty() {
+            let est_defs = (slice.len() / 140).clamp(16, 16_384);
+            self.defs.reserve(est_defs);
+            self.index = DefIndex::with_capacity(est_defs);
+        }
+        let text_id = self.file_texts.len() as u32;
+        self.file_texts.push(text);
         let fid = self.file_id(path);
         stack.push(path.to_owned());
         let want = section.map(lc);
@@ -589,104 +1106,381 @@ impl Flattener<'_> {
         let mut in_section: Option<(bool, usize)> = None;
         let mut found = want.is_none();
         let mut prev = Prev::Start;
+        let mut screened_rest = false;
+        let mut active_chunk: Option<u32> = None;
         let malformed = |line, what| SpiceError::Malformed {
             file: path.to_owned(),
             line,
             what,
         };
-        for (i, raw) in lines.iter().enumerate() {
-            let n = i + 1;
-            let emitting = want.is_none() || matches!(in_section, Some((true, _)));
-            match classify(raw) {
-                LineClass::Blank | LineClass::Comment => {
+        if has_lines {
+            let mut pos = body_start;
+            let mut n = 0usize;
+            loop {
+                n += 1;
+                let (line_start, line_end, done) = {
+                    let tail = &self.file_texts[text_id as usize][pos..body_end];
+                    match tail.find('\n') {
+                        Some(rel) => (pos, pos + rel, false),
+                        None => (pos, body_end, true),
+                    }
+                };
+                pos = line_end + 1;
+
+                let emitting = want.is_none() || matches!(in_section, Some((true, _)));
+
+                // Hot path for ordinary non-dot body lines (R*, C*, G*, D*, etc.) when the file
+                // has no control characters: proves safe screen + Normal + !is_inc + !starts_dot
+                // in one check without trimming or re-scanning.
+                if !has_ctrl && !screened_rest {
+                    let raw_bytes =
+                        &self.file_texts[text_id as usize].as_bytes()[line_start..line_end];
+                    if let Some(&b0) = raw_bytes.first()
+                        && b0 != b'.'
+                        && b0 != b'*'
+                        && b0 != b'\''
+                        && ascii_prefix_definitely_safe(raw_bytes)
+                    {
+                        if emitting {
+                            if let Some(idx) = active_chunk {
+                                self.chunks[idx as usize].end_byte = line_end as u32;
+                            } else {
+                                active_chunk = Some(self.record_chunk(
+                                    fid,
+                                    text_id,
+                                    n as u32,
+                                    line_start as u32,
+                                    line_end as u32,
+                                ));
+                            }
+                            self.emitted_normal = true;
+                            if self.dot_cur.is_some() {
+                                self.flush_dot();
+                            }
+                        } else {
+                            active_chunk = None;
+                        }
+                        prev = Prev::Line;
+                        if done {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+
+                let (class, is_inc, trimmed_start, starts_dot) = {
+                    let full_text = &self.file_texts[text_id as usize];
+                    let raw = &full_text[line_start..line_end];
+                    let trimmed = trim_start_fast(raw);
+                    let trimmed_start = line_start + (raw.len() - trimmed.len());
+                    let first_b = trimmed.as_bytes().first().copied();
+                    if !screened_rest {
+                        match screen_embedded_line_checked(n, raw, has_ctrl) {
+                            Ok(()) => {
+                                let class = classify_trimmed(trimmed);
+                                let is_inc = class == LineClass::Normal
+                                    && matches!(first_b, Some(b'"' | b'\''))
+                                    && is_include_head_raw(raw);
+                                (class, is_inc, trimmed_start, first_b == Some(b'.'))
+                            }
+                            Err(error @ ScreenError::Include { .. }) => {
+                                let class = classify_trimmed(trimmed);
+                                if class == LineClass::Normal && is_include_head_raw(raw) {
+                                    (class, true, trimmed_start, first_b == Some(b'.'))
+                                } else {
+                                    return Err(SpiceError::Screen {
+                                        file: path.to_owned(),
+                                        error,
+                                    });
+                                }
+                            }
+                            Err(error) => {
+                                return Err(SpiceError::Screen {
+                                    file: path.to_owned(),
+                                    error,
+                                });
+                            }
+                        }
+                    } else {
+                        let class = classify_trimmed(trimmed);
+                        let is_inc = class == LineClass::Normal && is_include_head_raw(raw);
+                        (class, is_inc, trimmed_start, first_b == Some(b'.'))
+                    }
+                };
+
+                // Helper to preserve whole-file screen precedence before returning a non-screen
+                // error or recursing into an included file.
+                let fail_after_screen = |texts: &[String], err: SpiceError| -> SpiceError {
+                    if !done
+                        && !screened_rest
+                        && let Err(screen_err) = screen_remaining(
+                            path,
+                            &texts[text_id as usize],
+                            pos,
+                            body_end,
+                            n,
+                            has_ctrl,
+                        )
+                    {
+                        return screen_err;
+                    }
+                    err
+                };
+
+                match class {
+                    LineClass::Blank | LineClass::Comment => {
+                        if emitting {
+                            if let Some(idx) = active_chunk {
+                                self.chunks[idx as usize].end_byte = line_end as u32;
+                            } else {
+                                active_chunk = Some(self.record_chunk(
+                                    fid,
+                                    text_id,
+                                    n as u32,
+                                    line_start as u32,
+                                    line_end as u32,
+                                ));
+                            }
+                        } else {
+                            active_chunk = None;
+                        }
+                        if done {
+                            break;
+                        }
+                        continue;
+                    }
+                    LineClass::Continuation => {
+                        match prev {
+                            Prev::Start => {
+                                return Err(fail_after_screen(
+                                    &self.file_texts,
+                                    SpiceError::OrphanContinuation {
+                                        file: path.to_owned(),
+                                        line: n,
+                                    },
+                                ));
+                            }
+                            Prev::Directive => {
+                                return Err(fail_after_screen(
+                                    &self.file_texts,
+                                    malformed(n, "continued include or section line"),
+                                ));
+                            }
+                            Prev::Line => {}
+                        }
+                        if emitting {
+                            if !self.emitted_normal {
+                                return Err(fail_after_screen(
+                                    &self.file_texts,
+                                    SpiceError::OrphanContinuation {
+                                        file: path.to_owned(),
+                                        line: n,
+                                    },
+                                ));
+                            }
+                            let chunk_idx = if let Some(idx) = active_chunk {
+                                self.chunks[idx as usize].end_byte = line_end as u32;
+                                idx
+                            } else {
+                                let idx = self.record_chunk(
+                                    fid,
+                                    text_id,
+                                    n as u32,
+                                    line_start as u32,
+                                    line_end as u32,
+                                );
+                                active_chunk = Some(idx);
+                                idx
+                            };
+                            if let Some(d) = self.dot_cur.as_mut() {
+                                let body =
+                                    &self.file_texts[text_id as usize][trimmed_start..line_end];
+                                let body = body.strip_prefix('+').unwrap_or(body);
+                                let extra = code_part(body).trim();
+                                if !d.joined {
+                                    self.joined_buf.clear();
+                                    let base = code_part(d.span.as_str(&self.file_texts)).trim();
+                                    self.joined_buf.push_str(base);
+                                    d.joined = true;
+                                }
+                                self.joined_buf.push(' ');
+                                self.joined_buf.push_str(extra);
+                                d.end_chunk = chunk_idx;
+                                d.end_byte = line_end as u32;
+                                d.line_last = n as u32;
+                            }
+                        } else {
+                            active_chunk = None;
+                        }
+                        if done {
+                            break;
+                        }
+                        continue;
+                    }
+                    LineClass::Normal => {}
+                }
+                if !is_inc {
                     if emitting {
-                        self.push(fid, n, raw);
+                        let chunk_idx = if let Some(idx) = active_chunk {
+                            self.chunks[idx as usize].end_byte = line_end as u32;
+                            idx
+                        } else {
+                            let idx = self.record_chunk(
+                                fid,
+                                text_id,
+                                n as u32,
+                                line_start as u32,
+                                line_end as u32,
+                            );
+                            active_chunk = Some(idx);
+                            idx
+                        };
+                        self.emitted_normal = true;
+                        if self.dot_cur.is_some() {
+                            self.flush_dot();
+                        }
+                        if starts_dot {
+                            self.dot_cur = Some(DotLine {
+                                start_chunk: chunk_idx,
+                                start_byte: line_start as u32,
+                                end_chunk: chunk_idx,
+                                end_byte: line_end as u32,
+                                line_first: n as u32,
+                                line_last: n as u32,
+                                span: TextSpan {
+                                    text_id,
+                                    start: trimmed_start as u32,
+                                    end: line_end as u32,
+                                },
+                                joined: false,
+                            });
+                        }
+                    } else {
+                        active_chunk = None;
+                    }
+                    prev = Prev::Line;
+                    if done {
+                        break;
                     }
                     continue;
                 }
-                LineClass::Continuation => {
-                    match prev {
-                        Prev::Start => {
-                            return Err(SpiceError::OrphanContinuation {
+                active_chunk = None;
+                self.flush_dot();
+                let args = {
+                    let raw = &self.file_texts[text_id as usize][line_start..line_end];
+                    directive_args(code_part(raw))
+                };
+                let head = args.first().map(|h| lc(h)).unwrap_or_default();
+                debug_assert!(is_include_head(&head));
+                prev = Prev::Directive;
+                match (head.as_str(), args.len()) {
+                    (".lib", 2) => {
+                        // A section start: only meaningful in a file included by section (gap 4).
+                        if want.is_none() {
+                            return Err(fail_after_screen(
+                                &self.file_texts,
+                                SpiceError::SectionOutsideLibInclude {
+                                    file: path.to_owned(),
+                                    line: n,
+                                },
+                            ));
+                        }
+                        if in_section.is_some() {
+                            return Err(fail_after_screen(
+                                &self.file_texts,
+                                malformed(n, "nested .lib section"),
+                            ));
+                        }
+                        let hit = want.as_deref() == Some(lc(&args[1]).as_str());
+                        found |= hit;
+                        in_section = Some((hit, n));
+                    }
+                    (".endl", 1 | 2) => {
+                        if in_section.is_none() {
+                            return Err(fail_after_screen(
+                                &self.file_texts,
+                                SpiceError::SectionOutsideLibInclude {
+                                    file: path.to_owned(),
+                                    line: n,
+                                },
+                            ));
+                        }
+                        in_section = None;
+                    }
+                    (".include" | ".inc", 2) | (".lib", 3) => {
+                        // Every include path in the file is checked, selected or not (gap 14);
+                        // only selected ones are followed.
+                        let target = match self.check_include(path, n, &args[1]) {
+                            Ok(t) => t,
+                            Err(err) => return Err(fail_after_screen(&self.file_texts, err)),
+                        };
+                        if !emitting {
+                            if done {
+                                break;
+                            }
+                            continue;
+                        }
+                        if !done && !screened_rest {
+                            screen_remaining(
+                                path,
+                                &self.file_texts[text_id as usize],
+                                pos,
+                                body_end,
+                                n,
+                                has_ctrl,
+                            )?;
+                            screened_rest = true;
+                        }
+                        if stack.contains(&target) {
+                            return Err(SpiceError::IncludeCycle {
+                                file: path.to_owned(),
+                                line: n,
+                                path: target,
+                            });
+                        }
+                        if stack.len() >= MAX_INCLUDE_DEPTH {
+                            return Err(SpiceError::IncludeTooDeep {
                                 file: path.to_owned(),
                                 line: n,
                             });
                         }
-                        Prev::Directive => {
-                            return Err(malformed(n, "continued include or section line"));
-                        }
-                        Prev::Line => {}
+                        let section = (head == ".lib").then(|| args[2].as_str());
+                        self.file(stack, &target, section)?;
                     }
-                    if emitting {
-                        self.push(fid, n, raw);
+                    (".endl", _) => {
+                        return Err(fail_after_screen(
+                            &self.file_texts,
+                            malformed(n, ".endl with extra arguments"),
+                        ));
                     }
-                    continue;
+                    (".lib", 1) => {
+                        return Err(fail_after_screen(
+                            &self.file_texts,
+                            malformed(n, ".lib without a file or section"),
+                        ));
+                    }
+                    (".lib", _) => {
+                        return Err(fail_after_screen(
+                            &self.file_texts,
+                            malformed(n, ".lib with extra arguments"),
+                        ));
+                    }
+                    (_, 1) => {
+                        return Err(fail_after_screen(
+                            &self.file_texts,
+                            malformed(n, "include without a path"),
+                        ));
+                    }
+                    _ => {
+                        return Err(fail_after_screen(
+                            &self.file_texts,
+                            malformed(n, "include with extra arguments"),
+                        ));
+                    }
                 }
-                LineClass::Normal => {}
-            }
-            let args = directive_args(code_part(raw));
-            let head = args.first().map(|h| lc(h)).unwrap_or_default();
-            if !is_include_head(&head) {
-                if emitting {
-                    self.push(fid, n, raw);
+                if done {
+                    break;
                 }
-                prev = Prev::Line;
-                continue;
-            }
-            prev = Prev::Directive;
-            match (head.as_str(), args.len()) {
-                (".lib", 2) => {
-                    // A section start: only meaningful in a file included by section (gap 4).
-                    if want.is_none() {
-                        return Err(SpiceError::SectionOutsideLibInclude {
-                            file: path.to_owned(),
-                            line: n,
-                        });
-                    }
-                    if in_section.is_some() {
-                        return Err(malformed(n, "nested .lib section"));
-                    }
-                    let hit = want.as_deref() == Some(lc(&args[1]).as_str());
-                    found |= hit;
-                    in_section = Some((hit, n));
-                }
-                (".endl", 1 | 2) => {
-                    if in_section.is_none() {
-                        return Err(SpiceError::SectionOutsideLibInclude {
-                            file: path.to_owned(),
-                            line: n,
-                        });
-                    }
-                    in_section = None;
-                }
-                (".include" | ".inc", 2) | (".lib", 3) => {
-                    // Every include path in the file is checked, selected or not (gap 14);
-                    // only selected ones are followed.
-                    let target = self.check_include(path, n, &args[1])?;
-                    if !emitting {
-                        continue;
-                    }
-                    if stack.contains(&target) {
-                        return Err(SpiceError::IncludeCycle {
-                            file: path.to_owned(),
-                            line: n,
-                            path: target,
-                        });
-                    }
-                    if stack.len() >= MAX_INCLUDE_DEPTH {
-                        return Err(SpiceError::IncludeTooDeep {
-                            file: path.to_owned(),
-                            line: n,
-                        });
-                    }
-                    let section = (head == ".lib").then(|| args[2].as_str());
-                    self.file(stack, &target, section)?;
-                }
-                (".endl", _) => return Err(malformed(n, ".endl with extra arguments")),
-                (".lib", 1) => return Err(malformed(n, ".lib without a file or section")),
-                (".lib", _) => return Err(malformed(n, ".lib with extra arguments")),
-                (_, 1) => return Err(malformed(n, "include without a path")),
-                _ => return Err(malformed(n, "include with extra arguments")),
             }
         }
         if let Some((_, line)) = in_section {
@@ -701,89 +1495,412 @@ impl Flattener<'_> {
         }
         Ok(())
     }
+}
 
-    fn push(&mut self, file: usize, line: usize, text: &str) {
-        self.out.push(PhysLine {
-            file,
-            line,
-            text: text.to_owned(),
-        });
+enum FastDot {
+    Model(Option<Range<usize>>),
+    Ends(Option<Range<usize>>),
+    Subckt(Option<Range<usize>>),
+    Other,
+    Slow,
+}
+
+#[inline]
+fn skip_ascii_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
     }
+    i
+}
+
+#[inline]
+fn scan_token_clean(b: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            return Some(i);
+        }
+        if matches!(c, b';' | b'"' | b'$' | b'/') {
+            return None;
+        }
+        i += 1;
+    }
+    Some(i)
+}
+
+/// Single-pass fast parser for `.model`, `.ends` and `.subckt` dot lines. Returns `FastDot::Slow`
+/// whenever inline comments, quotes or `=`-merging edge cases require the general parser.
+fn parse_dot_fast(
+    raw: &str,
+    joined: bool,
+    mut on_subckt_param: impl FnMut(Range<usize>),
+) -> FastDot {
+    let b = raw.as_bytes();
+    if b.first() != Some(&b'.') {
+        return FastDot::Slow;
+    }
+    let Some(kw_end) = scan_token_clean(b, 1) else {
+        return FastDot::Slow;
+    };
+    let kw = &raw[..kw_end];
+    if kw.as_bytes().last() == Some(&b'=') {
+        return FastDot::Slow;
+    }
+    let t1_start = skip_ascii_ws(b, kw_end);
+    if t1_start < b.len() && b[t1_start] == b'=' {
+        return FastDot::Slow;
+    }
+
+    if kw.eq_ignore_ascii_case(".model") {
+        if t1_start == b.len() {
+            return FastDot::Model(None);
+        }
+        let Some(t1_end) = scan_token_clean(b, t1_start) else {
+            return FastDot::Slow;
+        };
+        let next = skip_ascii_ws(b, t1_end);
+        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+            return FastDot::Slow;
+        }
+        let mut name_end = t1_start;
+        while name_end < t1_end && b[name_end] != b'(' {
+            name_end += 1;
+        }
+        if name_end == t1_start {
+            return FastDot::Model(None);
+        }
+        return FastDot::Model(Some(t1_start..name_end));
+    }
+
+    if kw.eq_ignore_ascii_case(".ends") {
+        if t1_start == b.len() {
+            return FastDot::Ends(None);
+        }
+        let Some(t1_end) = scan_token_clean(b, t1_start) else {
+            return FastDot::Slow;
+        };
+        let next = skip_ascii_ws(b, t1_end);
+        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+            return FastDot::Slow;
+        }
+        return FastDot::Ends(Some(t1_start..t1_end));
+    }
+
+    if kw.eq_ignore_ascii_case(".subckt") {
+        if t1_start == b.len() {
+            return FastDot::Subckt(None);
+        }
+        let Some(t1_end) = scan_token_clean(b, t1_start) else {
+            return FastDot::Slow;
+        };
+        let next = skip_ascii_ws(b, t1_end);
+        if (b[t1_end - 1] == b'=' && next < b.len()) || (next < b.len() && b[next] == b'=') {
+            return FastDot::Slow;
+        }
+        // Single-pass scan over the header tail for `name=value` locals; bail to slow path on
+        // inline comments, quotes or a trailing `=`.
+        let mut depth = 0i32;
+        let mut i = t1_end;
+        while i < b.len() {
+            let c = b[i];
+            if !joined {
+                match c {
+                    b';' | b'"' | b'\'' => return FastDot::Slow,
+                    b'$' if (i == t1_end || b[i - 1].is_ascii_whitespace())
+                        && (i + 1 == b.len() || b[i + 1].is_ascii_whitespace()) =>
+                    {
+                        return FastDot::Slow;
+                    }
+                    b'/' if (i == t1_end || b[i - 1].is_ascii_whitespace())
+                        && b.get(i + 1) == Some(&b'/') =>
+                    {
+                        return FastDot::Slow;
+                    }
+                    _ => {}
+                }
+            } else if matches!(c, b'"' | b'\'') {
+                return FastDot::Slow;
+            }
+            match c {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => depth -= 1,
+                b'=' if depth == 0 => {
+                    let comparison = (i > t1_end && matches!(b[i - 1], b'<' | b'>' | b'!' | b'='))
+                        || b.get(i + 1) == Some(&b'=');
+                    if !comparison {
+                        if skip_ascii_ws(b, i + 1) == b.len() {
+                            return FastDot::Slow;
+                        }
+                        let mut end = i;
+                        while end > t1_end && b[end - 1].is_ascii_whitespace() {
+                            end -= 1;
+                        }
+                        let mut start = end;
+                        while start > t1_end && is_name_byte(b[start - 1]) {
+                            start -= 1;
+                        }
+                        if start < end {
+                            on_subckt_param(start..end);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        return FastDot::Subckt(Some(t1_start..t1_end));
+    }
+
+    if kw.eq_ignore_ascii_case(".param")
+        || kw.eq_ignore_ascii_case(".params")
+        || kw.eq_ignore_ascii_case(".func")
+    {
+        return FastDot::Slow;
+    }
+
+    FastDot::Other
+}
+
+/// Screens the remaining lines of a file starting at `pos` (after 1-based line `line_so_far`) so
+/// whole-file screen errors keep precedence over later flattener/include errors.
+fn screen_remaining(
+    path: &str,
+    text: &str,
+    pos: usize,
+    body_end: usize,
+    line_so_far: usize,
+    has_ctrl: bool,
+) -> Result<(), SpiceError> {
+    let mut n = line_so_far;
+    for raw in text[pos..body_end].split('\n') {
+        n += 1;
+        match screen_embedded_line_checked(n, raw, has_ctrl) {
+            Ok(()) => {}
+            Err(ScreenError::Include { .. })
+                if classify(raw) == LineClass::Normal && is_include_head_raw(raw) => {}
+            Err(error) => {
+                return Err(SpiceError::Screen {
+                    file: path.to_owned(),
+                    error,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// UTF-8 decode, leading byte-order mark dropped, CRLF → LF; nothing else (`PD3`, `PD10`).
-fn decode(file: &str, bytes: &[u8]) -> Result<Vec<String>, SpiceError> {
-    let text = std::str::from_utf8(bytes).map_err(|e| SpiceError::NotUtf8 {
+fn decode(file: &str, bytes: Vec<u8>) -> Result<(String, usize, bool), SpiceError> {
+    let text = String::from_utf8(bytes).map_err(|e| SpiceError::NotUtf8 {
         file: file.to_owned(),
-        offset: e.valid_up_to(),
+        offset: e.utf8_error().valid_up_to(),
     })?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.is_empty() {
-        return Ok(Vec::new());
+    let start = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let has_ctrl = has_ctrl_bytes(&text.as_bytes()[start..]);
+    if has_ctrl && text[start..].contains("\r\n") {
+        let normalized = text[start..].replace("\r\n", "\n");
+        let norm_ctrl = has_ctrl_bytes(normalized.as_bytes());
+        return Ok((normalized, 0, norm_ctrl));
     }
-    let text = text.replace("\r\n", "\n");
-    let body = text.strip_suffix('\n').unwrap_or(&text);
-    Ok(body.split('\n').map(str::to_owned).collect())
+    Ok((text, start, has_ctrl))
 }
 
-/// Screens a whole decoded file with the one `PK10` screen. The include and section lines this
-/// module follows are blanked first (keeping line numbers); everything else, unselected `.lib`
-/// sections included, goes through the embedded rules unchanged. A line carrying a CR, NUL or
-/// byte-order mark is never blanked, so the stored-form rules hold on every line, include
-/// lines included (review of #142).
-fn screen_file(path: &str, lines: &[String]) -> Result<(), SpiceError> {
-    let mut text = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
-    for raw in lines {
-        let blank = !raw.contains(['\r', '\0', '\u{feff}'])
-            && classify(raw) == LineClass::Normal
-            && directive_args(code_part(raw))
-                .first()
-                .is_some_and(|h| is_include_head(&lc(h)));
-        if !blank {
-            text.push_str(raw);
-        }
-        text.push('\n');
+/// Compact `Copy` byte span into `Deck::file_texts` (`text_id`, `start..end`).
+#[derive(Clone, Copy, Debug)]
+struct TextSpan {
+    text_id: u32,
+    start: u32,
+    end: u32,
+}
+
+impl TextSpan {
+    #[inline]
+    fn as_str(self, texts: &[String]) -> &str {
+        &texts[self.text_id as usize][self.start as usize..self.end as usize]
     }
-    screen_embedded(&text).map_err(|error| SpiceError::Screen {
-        file: path.to_owned(),
-        error,
-    })
 }
 
-/// A joined logical line: one normal line plus its continuations.
-#[derive(Clone, Debug)]
-struct Logical {
-    first: usize,
-    last: usize,
-    code: String,
-    scope: Option<usize>,
+const NO_SCOPE: u32 = u32::MAX;
+
+#[inline]
+fn opt_scope(raw: u32) -> Option<usize> {
+    (raw != NO_SCOPE).then_some(raw as usize)
 }
 
-/// One definition in the scoped table.
-#[derive(Clone, Debug)]
+/// One definition in the scoped table (`Copy`, no per-definition heap allocation).
+#[derive(Clone, Copy, Debug)]
 struct Def {
     kind: DefKind,
-    name: String,
-    scope: Option<usize>,
-    /// Physical line span (inclusive) in the flattened deck.
-    first: usize,
-    last: usize,
-    /// Logical line span (inclusive).
-    lfirst: usize,
-    llast: usize,
-    ports: Vec<String>,
-    /// A `PARAMS:` name on a subcircuit header: a local, never emitted on its own.
-    header_local: bool,
+    /// Whether a `.subckt` header carries `PARAMS:` / `name=value` locals.
+    has_header_params: bool,
+    name: TextSpan,
+    hash: u32,
+    scope: u32,
+    /// Physical span (inclusive) in `Deck::chunks`.
+    start_chunk: u32,
+    start_byte: u32,
+    end_chunk: u32,
+    end_byte: u32,
+    line_first: u32,
+    line_last: u32,
+}
+
+#[derive(Clone, Copy)]
+struct DefKey<'a> {
+    scope: u32,
+    kind: DefKind,
+    name: &'a str,
+    hash: u32,
+}
+
+#[inline]
+fn def_hash(scope: u32, kind: DefKind, name: &str) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h: u64 = ((scope as u64) << 8) ^ (kind as u64) ^ K;
+    let bytes = name.as_bytes();
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let w = u64::from_le_bytes(*chunk) | 0x2020_2020_2020_2020;
+        h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+    }
+    for &b in rem {
+        h = (h.rotate_left(5) ^ (b | 0x20) as u64).wrapping_mul(K);
+    }
+    ((h >> 32) ^ h) as u32
+}
+
+/// Zero-allocation open-addressed lookup table over `Deck::defs`, keyed by
+/// `(scope, kind, ascii_lowercase(name))`. Point-lookup only; never iterated (`PINV2`).
+///
+/// Each non-zero bucket packs a 10-bit hash tag in the upper bits and `def_id + 1` in the lower
+/// 22 bits (an 8 MiB deck cannot hold more than `2^21` definitions), rejecting ~99.9% of probe
+/// collisions without touching `Deck::defs` or `Deck::file_texts`.
+#[derive(Clone, Debug, Default)]
+struct DefIndex {
+    buckets: Vec<u32>,
+    len: usize,
+}
+
+const DEF_ID_BITS: u32 = 22;
+const DEF_ID_MASK: u32 = (1 << DEF_ID_BITS) - 1;
+const DEF_TAG_MASK: u32 = !DEF_ID_MASK;
+
+impl DefIndex {
+    fn with_capacity(expected_entries: usize) -> Self {
+        let cap = (expected_entries.saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        Self {
+            buckets: vec![0u32; cap],
+            len: 0,
+        }
+    }
+
+    fn find(&self, defs: &[Def], texts: &[String], key: DefKey<'_>) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let tag = key.hash & DEF_TAG_MASK;
+        let mut idx = (key.hash as usize) & mask;
+        loop {
+            let slot = self.buckets[idx];
+            if slot == 0 {
+                return None;
+            }
+            if (slot & DEF_TAG_MASK) == tag {
+                let id = ((slot & DEF_ID_MASK) - 1) as usize;
+                let d = &defs[id];
+                if d.hash == key.hash
+                    && d.scope == key.scope
+                    && d.kind == key.kind
+                    && d.name.as_str(texts).eq_ignore_ascii_case(key.name)
+                {
+                    return Some(id);
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn grow(&mut self, defs: &[Def]) {
+        let new_cap = (self.buckets.len() * 2).max(64);
+        let mask = new_cap - 1;
+        let mut next = vec![0u32; new_cap];
+        for &slot in &self.buckets {
+            if slot == 0 {
+                continue;
+            }
+            let id = ((slot & DEF_ID_MASK) - 1) as usize;
+            let mut idx = (defs[id].hash as usize) & mask;
+            while next[idx] != 0 {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = slot;
+        }
+        self.buckets = next;
+    }
+
+    /// Inserts `new_id` if no matching `key` exists; returns `Some(existing_id)` on duplicate
+    /// without modifying the table.
+    fn insert_unique(
+        &mut self,
+        defs: &[Def],
+        texts: &[String],
+        key: DefKey<'_>,
+        new_id: usize,
+    ) -> Option<usize> {
+        debug_assert!(new_id < DEF_ID_MASK as usize);
+        if (self.len + 1) * 2 > self.buckets.len() {
+            self.grow(defs);
+        }
+        let mask = self.buckets.len() - 1;
+        let tag = key.hash & DEF_TAG_MASK;
+        let mut idx = (key.hash as usize) & mask;
+        loop {
+            let slot = self.buckets[idx];
+            if slot == 0 {
+                self.buckets[idx] = tag | ((new_id as u32) + 1);
+                self.len += 1;
+                return None;
+            }
+            if (slot & DEF_TAG_MASK) == tag {
+                let id = ((slot & DEF_ID_MASK) - 1) as usize;
+                let d = &defs[id];
+                if d.hash == key.hash
+                    && d.scope == key.scope
+                    && d.kind == key.kind
+                    && d.name.as_str(texts).eq_ignore_ascii_case(key.name)
+                {
+                    return Some(id);
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
+
+/// Resolution result for a name in scope: either an indexed [`Def`] or a `.subckt` header
+/// `PARAMS:` local that shadows outer definitions without emitting a top-level block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolvedRef {
+    Def(usize),
+    HeaderLocal,
 }
 
 /// A read, screened, flattened and parsed deck.
 #[derive(Clone, Debug)]
 pub struct Deck {
     files: Vec<String>,
-    lines: Vec<PhysLine>,
-    logical: Vec<Logical>,
+    file_texts: Vec<String>,
+    chunks: Vec<Chunk>,
     defs: Vec<Def>,
-    index: BTreeMap<(Option<usize>, DefKind, String), usize>,
+    index: DefIndex,
 }
 
 impl Deck {
@@ -801,191 +1918,193 @@ impl Deck {
             source,
             budget_used: 0,
             files: Vec::new(),
-            out: Vec::new(),
+            file_texts: Vec::new(),
+            chunks: Vec::new(),
+            dot_cur: None,
+            emitted_normal: false,
+            joined_buf: String::new(),
+            defs: Vec::new(),
+            index: DefIndex::default(),
+            subckt_stack: Vec::new(),
+            open_header_params: Vec::new(),
+            scratch_spans: Vec::new(),
+            scratch_owned: Vec::new(),
+            first_parse_err: None,
         };
         fl.file(&mut Vec::new(), &root_path, None)?;
-        let mut deck = Deck {
+        fl.flush_dot();
+        if let Some(err) = fl.first_parse_err {
+            return Err(err);
+        }
+        if let Some(&(open, _)) = fl.subckt_stack.last() {
+            let file = fl.file_name(fl.defs[open].start_chunk);
+            return Err(SpiceError::UnterminatedSubckt {
+                file,
+                line: fl.defs[open].line_first as usize,
+                name: fl.defs[open].name.as_str(&fl.file_texts).to_owned(),
+            });
+        }
+        Ok(Deck {
             files: fl.files,
-            lines: fl.out,
-            logical: Vec::new(),
-            defs: Vec::new(),
-            index: BTreeMap::new(),
-        };
-        deck.join()?;
-        deck.parse()?;
-        Ok(deck)
+            file_texts: fl.file_texts,
+            chunks: fl.chunks,
+            defs: fl.defs,
+            index: fl.index,
+        })
     }
 
     /// Top-level definition names of `kind`, as written, in source order.
     pub fn top_level(&self, kind: DefKind) -> Vec<&str> {
         self.defs
             .iter()
-            .filter(|d| d.scope.is_none() && d.kind == kind && !d.header_local)
-            .map(|d| d.name.as_str())
+            .filter(|d| d.scope == NO_SCOPE && d.kind == kind)
+            .map(|d| d.name.as_str(&self.file_texts))
             .collect()
     }
 
-    fn at(&self, phys: usize) -> (String, usize) {
-        let l = &self.lines[phys];
-        (self.files[l.file].clone(), l.line)
+    fn file_name(&self, chunk: u32) -> String {
+        self.files[self.chunks[chunk as usize].file as usize].clone()
     }
 
-    fn join(&mut self) -> Result<(), SpiceError> {
-        let mut cur: Option<Logical> = None;
-        for (i, l) in self.lines.iter().enumerate() {
-            match classify(&l.text) {
-                LineClass::Blank | LineClass::Comment => {}
-                LineClass::Continuation => {
-                    let Some(c) = cur.as_mut() else {
-                        return Err(SpiceError::OrphanContinuation {
-                            file: self.files[l.file].clone(),
-                            line: l.line,
-                        });
-                    };
-                    let body = l.text.trim_start();
-                    let body = body.strip_prefix('+').unwrap_or(body);
-                    c.code.push(' ');
-                    c.code.push_str(code_part(body).trim());
-                    c.last = i;
-                }
-                LineClass::Normal => {
-                    if let Some(c) = cur.take() {
-                        self.logical.push(c);
+    /// Reconstructs the opening logical line (plus any `+` continuations) of `def`. Only runs on
+    /// extracted `.subckt` headers.
+    fn opening_logical(&self, def: &Def) -> String {
+        let mut out = String::new();
+        let mut started = false;
+        for ci in def.start_chunk..=def.end_chunk {
+            let c = self.chunks[ci as usize];
+            let seg_start = if ci == def.start_chunk {
+                def.start_byte as usize
+            } else {
+                c.start_byte as usize
+            };
+            let seg_end = if ci == def.end_chunk {
+                def.end_byte as usize
+            } else {
+                c.end_byte as usize
+            };
+            let text = &self.file_texts[c.text_id as usize];
+            for raw in text[seg_start..seg_end].split('\n') {
+                let trimmed = trim_start_fast(raw);
+                match classify_trimmed(trimmed) {
+                    LineClass::Blank | LineClass::Comment => {}
+                    LineClass::Continuation => {
+                        let body = trimmed.strip_prefix('+').unwrap_or(trimmed);
+                        out.push(' ');
+                        out.push_str(code_part(body).trim());
                     }
-                    cur = Some(Logical {
-                        first: i,
-                        last: i,
-                        code: code_part(l.text.trim_start()).trim().to_owned(),
-                        scope: None,
-                    });
+                    LineClass::Normal => {
+                        if started {
+                            return out;
+                        }
+                        out.push_str(code_part(trimmed).trim());
+                        started = true;
+                    }
                 }
             }
         }
-        self.logical.extend(cur);
-        Ok(())
+        out
     }
 
-    fn define(&mut self, def: Def) -> Result<usize, SpiceError> {
-        let key = (def.scope, def.kind, lc(&def.name));
-        if self.index.contains_key(&key) {
-            let (file, line) = self.at(def.first);
-            return Err(SpiceError::Duplicate {
-                file,
-                line,
-                kind: def.kind,
-                name: def.name,
-            });
+    fn subckt_has_header_param(&self, subckt_id: usize, name: &str) -> bool {
+        if !self.defs[subckt_id].has_header_params {
+            return false;
         }
-        self.defs.push(def);
-        let id = self.defs.len() - 1;
-        self.index.insert(key, id);
-        Ok(id)
-    }
-
-    fn parse(&mut self) -> Result<(), SpiceError> {
-        let mut stack: Vec<usize> = Vec::new();
-        for li in 0..self.logical.len() {
-            let (first, last) = (self.logical[li].first, self.logical[li].last);
-            let code = self.logical[li].code.clone();
-            let toks = tokens(&code);
-            let head = lc(&toks[0]);
-            let scope = stack.last().copied();
-            self.logical[li].scope = scope;
-            let def = |kind, name: String, scope, header_local| Def {
-                kind,
-                name,
-                scope,
-                first,
-                last,
-                lfirst: li,
-                llast: li,
-                ports: Vec::new(),
-                header_local,
-            };
-            let malformed = |what| {
-                let (file, line) = self.at(first);
-                SpiceError::Malformed { file, line, what }
-            };
-            match head.as_str() {
-                ".subckt" => {
-                    let name = toks
-                        .get(1)
-                        .ok_or_else(|| malformed(".subckt without a name"))?
-                        .clone();
-                    let (ports, params) = split_header(&toks[2..]);
-                    let mut d = def(DefKind::Subckt, name, scope, false);
-                    d.ports = ports;
-                    let id = self.define(d)?;
-                    for p in params {
-                        self.define(def(DefKind::Param, p, Some(id), true))?;
-                    }
-                    stack.push(id);
-                    self.logical[li].scope = Some(id);
-                }
-                ".ends" => {
-                    let Some(id) = stack.pop() else {
-                        let (file, line) = self.at(first);
-                        return Err(SpiceError::UnmatchedEnds { file, line });
-                    };
-                    if let Some(close) = toks.get(1)
-                        && lc(close) != lc(&self.defs[id].name)
-                    {
-                        let (file, line) = self.at(first);
-                        return Err(SpiceError::EndsNameMismatch {
-                            file,
-                            line,
-                            open: self.defs[id].name.clone(),
-                            close: close.clone(),
-                        });
-                    }
-                    self.defs[id].last = last;
-                    self.defs[id].llast = li;
-                    self.logical[li].scope = Some(id);
-                }
-                ".model" | ".func" => {
-                    let raw = toks
-                        .get(1)
-                        .ok_or_else(|| malformed("definition without a name"))?;
-                    let name = raw.split('(').next().unwrap_or_default();
-                    if name.is_empty() {
-                        return Err(malformed("definition without a name"));
-                    }
-                    let kind = if head == ".model" {
-                        DefKind::Model
-                    } else {
-                        DefKind::Func
-                    };
-                    self.define(def(kind, name.to_owned(), scope, false))?;
-                }
-                ".param" | ".params" => {
-                    let rest = after_head(&code);
-                    for span in assignment_names(rest) {
-                        self.define(def(DefKind::Param, rest[span].to_owned(), scope, false))?;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(&open) = stack.last() {
-            let (file, line) = self.at(self.defs[open].first);
-            return Err(SpiceError::UnterminatedSubckt {
-                file,
-                line,
-                name: self.defs[open].name.clone(),
-            });
-        }
-        Ok(())
+        let code = self.opening_logical(&self.defs[subckt_id]);
+        let toks = tokens(&code);
+        split_header(&toks[2..])
+            .1
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(name))
     }
 
     /// Resolves `name` of `kind` from `scope` outwards; the innermost definition wins (gap 2).
-    fn resolve(&self, name: &str, kind: DefKind, scope: Option<usize>) -> Option<usize> {
-        let key = lc(name);
+    fn resolve(&self, name: &str, kind: DefKind, scope: u32) -> Option<ResolvedRef> {
         let mut s = scope;
         loop {
-            if let Some(&d) = self.index.get(&(s, kind, key.clone())) {
-                return Some(d);
+            let key = DefKey {
+                scope: s,
+                kind,
+                name,
+                hash: def_hash(s, kind, name),
+            };
+            if let Some(d) = self.index.find(&self.defs, &self.file_texts, key) {
+                return Some(ResolvedRef::Def(d));
             }
-            s = self.defs[s?].scope;
+            let sid = opt_scope(s)?;
+            if kind == DefKind::Param && self.subckt_has_header_param(sid, name) {
+                return Some(ResolvedRef::HeaderLocal);
+            }
+            s = self.defs[sid].scope;
+        }
+    }
+
+    /// Reconstructs joined logical lines (`file_idx`, `line_no`, `code`) for a single extracted
+    /// definition's physical span. Only runs on the small set of extracted blocks.
+    fn collect_block_logical(&self, def: &Def) -> Vec<(u32, usize, String)> {
+        let mut out: Vec<(u32, usize, String)> = Vec::new();
+        for ci in def.start_chunk..=def.end_chunk {
+            let c = self.chunks[ci as usize];
+            let seg_start = if ci == def.start_chunk {
+                def.start_byte as usize
+            } else {
+                c.start_byte as usize
+            };
+            let seg_end = if ci == def.end_chunk {
+                def.end_byte as usize
+            } else {
+                c.end_byte as usize
+            };
+            let text = &self.file_texts[c.text_id as usize];
+            let start_line_no = if ci == def.start_chunk {
+                def.line_first as usize
+            } else {
+                c.start_line as usize
+            };
+            for (offset, raw) in text[seg_start..seg_end].split('\n').enumerate() {
+                let line_no = start_line_no + offset;
+                let trimmed = trim_start_fast(raw);
+                match classify_trimmed(trimmed) {
+                    LineClass::Blank | LineClass::Comment => {}
+                    LineClass::Continuation => {
+                        if let Some((_, _, code)) = out.last_mut() {
+                            let body = trimmed.strip_prefix('+').unwrap_or(trimmed);
+                            code.push(' ');
+                            code.push_str(code_part(body).trim());
+                        }
+                    }
+                    LineClass::Normal => {
+                        out.push((c.file, line_no, code_part(trimmed).trim().to_owned()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Emits the verbatim physical lines of `(start_chunk, start_byte)..=(end_chunk, end_byte)`.
+    fn emit_span(
+        &self,
+        out: &mut String,
+        start_chunk: u32,
+        start_byte: u32,
+        end_chunk: u32,
+        end_byte: u32,
+    ) {
+        for ci in start_chunk..=end_chunk {
+            let c = self.chunks[ci as usize];
+            let s = if ci == start_chunk {
+                start_byte as usize
+            } else {
+                c.start_byte as usize
+            };
+            let e = if ci == end_chunk {
+                end_byte as usize
+            } else {
+                c.end_byte as usize
+            };
+            out.push_str(&self.file_texts[c.text_id as usize][s..e]);
+            out.push('\n');
         }
     }
 
@@ -993,60 +2112,82 @@ impl Deck {
     /// (`.model`, `.subckt`, `.param`, `.func`), screened under the embedded rules (`PD3`,
     /// `PINV9`). The entry name is ASCII case-insensitive.
     pub fn extract(&self, entry: &str, kind: EntryKind) -> Result<Extraction, SpiceError> {
-        let root = self.resolve(entry, kind.def_kind(), None).ok_or_else(|| {
-            SpiceError::EntryNotFound {
+        let Some(ResolvedRef::Def(root)) = self.resolve(entry, kind.def_kind(), NO_SCOPE) else {
+            return Err(SpiceError::EntryNotFound {
                 name: entry.to_owned(),
                 kind,
-            }
-        })?;
+            });
+        };
         let mut included: BTreeSet<usize> = BTreeSet::from([root]);
         let mut queue = vec![root];
         while let Some(d) = queue.pop() {
-            for l in &self.logical[self.defs[d].lfirst..=self.defs[d].llast] {
-                self.check_slots(l)?;
-                for (t, k) in references(&l.code) {
-                    if let Some(x) = self.resolve(&t, k, l.scope)
-                        && self.defs[x].scope.is_none()
+            let def = self.defs[d];
+            let logical_lines = self.collect_block_logical(&def);
+            let mut cur_scope = def.scope;
+            for (file_idx, line_no, code) in &logical_lines {
+                let mut line_scope = cur_scope;
+                let mut exit_after = false;
+                if code.as_bytes().first() == Some(&b'.') {
+                    let toks = tokens(code);
+                    if toks[0].eq_ignore_ascii_case(".subckt") {
+                        if let Some(sub_name) = toks.get(1)
+                            && let Some(ResolvedRef::Def(sid)) =
+                                self.resolve(sub_name, DefKind::Subckt, cur_scope)
+                        {
+                            cur_scope = sid as u32;
+                            line_scope = cur_scope;
+                        }
+                    } else if toks[0].eq_ignore_ascii_case(".ends") {
+                        exit_after = true;
+                    }
+                }
+                self.check_slots(*file_idx, *line_no, code, line_scope)?;
+                for (t, k) in references(code) {
+                    if let Some(ResolvedRef::Def(x)) = self.resolve(&t, k, line_scope)
+                        && self.defs[x].scope == NO_SCOPE
                         && included.insert(x)
                     {
                         queue.push(x);
                     }
+                }
+                if exit_after && let Some(sid) = opt_scope(cur_scope) {
+                    cur_scope = self.defs[sid].scope;
                 }
             }
         }
         // One block per physical span, in flattened source order. A span lists every
         // top-level definition on it (one `.param` line may define several names; the
         // closure above already followed every right-hand side on that line).
-        let emitted: BTreeSet<(usize, usize)> = included
+        let emitted: BTreeSet<(u32, u32, u32, u32)> = included
             .iter()
-            .map(|&d| (self.defs[d].first, self.defs[d].last))
+            .map(|&d| {
+                let def = self.defs[d];
+                (def.start_chunk, def.start_byte, def.end_chunk, def.end_byte)
+            })
             .collect();
-        let mut spans: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        let mut spans: BTreeMap<(u32, u32, u32, u32), Vec<usize>> = BTreeMap::new();
         for (d, def) in self.defs.iter().enumerate() {
-            let span = (def.first, def.last);
-            if def.scope.is_none() && emitted.contains(&span) {
+            let span = (def.start_chunk, def.start_byte, def.end_chunk, def.end_byte);
+            if def.scope == NO_SCOPE && emitted.contains(&span) {
                 spans.entry(span).or_default().push(d);
             }
         }
         let mut text = String::new();
         let mut blocks = Vec::new();
-        for (&(first, last), ds) in &spans {
-            for l in &self.lines[first..=last] {
-                text.push_str(&l.text);
-                text.push('\n');
-            }
-            let (file, line_first) = self.at(first);
+        for (&(sc, sb, ec, eb), ds) in &spans {
+            self.emit_span(&mut text, sc, sb, ec, eb);
+            let file = self.file_name(sc);
             for &d in ds {
                 blocks.push(Block {
                     kind: self.defs[d].kind,
-                    name: self.defs[d].name.clone(),
+                    name: self.defs[d].name.as_str(&self.file_texts).to_owned(),
                     file: file.clone(),
-                    line_first,
-                    line_last: self.lines[last].line,
+                    line_first: self.defs[d].line_first as usize,
+                    line_last: self.defs[d].line_last as usize,
                 });
             }
         }
-        let name = self.defs[root].name.clone();
+        let name = self.defs[root].name.as_str(&self.file_texts).to_owned();
         if text.len() > MAX_EXTRACTED_BYTES {
             return Err(SpiceError::OutputTooLarge {
                 entry: name,
@@ -1057,7 +2198,11 @@ impl Deck {
             file: format!("<extracted {name}>"),
             error,
         })?;
-        let ports = (kind == EntryKind::Subckt).then(|| self.defs[root].ports.clone());
+        let ports = (kind == EntryKind::Subckt).then(|| {
+            let code = self.opening_logical(&self.defs[root]);
+            let toks = tokens(&code);
+            split_header(&toks[2..]).0
+        });
         debug_assert_eq!(
             ports.as_ref().map(Vec::len),
             ports.as_ref().and_then(|_| subckt_ports(&text, &name)),
@@ -1075,8 +2220,14 @@ impl Deck {
     /// Positional model and subcircuit slots that must resolve (gap 3): `D` 4th token, `J`/`Z`
     /// 5th, `M` 6th, `Q` 5th else 6th, and the subcircuit of `X` (the last token before
     /// `PARAMS:` or the first `name=value`).
-    fn check_slots(&self, l: &Logical) -> Result<(), SpiceError> {
-        let toks = tokens(&l.code);
+    fn check_slots(
+        &self,
+        file_idx: u32,
+        line_no: usize,
+        code: &str,
+        scope: u32,
+    ) -> Result<(), SpiceError> {
+        let toks = tokens(code);
         let Some(c) = toks[0].chars().next().map(|c| c.to_ascii_lowercase()) else {
             return Ok(());
         };
@@ -1091,11 +2242,11 @@ impl Deck {
                     .position(|t| is_params_boundary(t))
                     .unwrap_or(toks.len());
                 if end < 2 {
-                    return Err(self.unresolved(l, "", DefKind::Subckt));
+                    return Err(self.unresolved(file_idx, line_no, "", DefKind::Subckt));
                 }
                 let name = &toks[end - 1];
-                if self.resolve(name, DefKind::Subckt, l.scope).is_none() {
-                    return Err(self.unresolved(l, name, DefKind::Subckt));
+                if self.resolve(name, DefKind::Subckt, scope).is_none() {
+                    return Err(self.unresolved(file_idx, line_no, name, DefKind::Subckt));
                 }
                 return Ok(());
             }
@@ -1105,19 +2256,23 @@ impl Deck {
         for &s in model_slots {
             if let Some(t) = toks.get(s) {
                 let name = t.split('(').next().unwrap_or_default();
-                if self.resolve(name, DefKind::Model, l.scope).is_some() {
+                if self.resolve(name, DefKind::Model, scope).is_some() {
                     return Ok(());
                 }
                 tried.get_or_insert_with(|| name.to_owned());
             }
         }
-        Err(self.unresolved(l, tried.as_deref().unwrap_or(""), DefKind::Model))
+        Err(self.unresolved(
+            file_idx,
+            line_no,
+            tried.as_deref().unwrap_or(""),
+            DefKind::Model,
+        ))
     }
 
-    fn unresolved(&self, l: &Logical, name: &str, kind: DefKind) -> SpiceError {
-        let (file, line) = self.at(l.first);
+    fn unresolved(&self, file_idx: u32, line: usize, name: &str, kind: DefKind) -> SpiceError {
         SpiceError::Unresolved {
-            file,
+            file: self.files[file_idx as usize].clone(),
             line,
             name: name.to_owned(),
             kind,
@@ -1157,12 +2312,9 @@ fn is_name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'$' | b'#' | b'@')
 }
 
-/// Byte ranges of the names assigned by `name=value` pairs. An `=` is an assignment only at
-/// nesting depth 0 (outside `{}`, `()`, `[]` and quotes) and never part of `==`, `!=`, `<=` or
-/// `>=`, so `.param GAIN={ LIMIT>=1 }` assigns `GAIN` and leaves `LIMIT` a reference (gap 13).
-fn assignment_names(text: &str) -> Vec<Range<usize>> {
+/// Visits byte ranges of names assigned by `name=value` pairs without allocating a `Vec`.
+fn for_each_assignment_name(text: &str, mut f: impl FnMut(Range<usize>)) {
     let b = text.as_bytes();
-    let mut out = Vec::new();
     let mut depth = 0i32;
     let mut quote: Option<u8> = None;
     for i in 0..b.len() {
@@ -1192,12 +2344,20 @@ fn assignment_names(text: &str) -> Vec<Range<usize>> {
                     start -= 1;
                 }
                 if start < end {
-                    out.push(start..end);
+                    f(start..end);
                 }
             }
             _ => {}
         }
     }
+}
+
+/// Byte ranges of the names assigned by `name=value` pairs. An `=` is an assignment only at
+/// nesting depth 0 (outside `{}`, `()`, `[]` and quotes) and never part of `==`, `!=`, `<=` or
+/// `>=`, so `.param GAIN={ LIMIT>=1 }` assigns `GAIN` and leaves `LIMIT` a reference (gap 13).
+fn assignment_names(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    for_each_assignment_name(text, |r| out.push(r));
     out
 }
 
