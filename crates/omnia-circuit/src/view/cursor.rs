@@ -190,13 +190,13 @@ impl CursorPayload {
         }
     }
 
-    /// Encodes this payload into an opaque `c1_<base64url>` cursor string.
-    pub fn encode(&self) -> String {
-        let mut raw = Vec::with_capacity(44);
+    /// Encodes this payload into `out` reusing `raw` and `out` buffers (`CINV6`).
+    pub fn encode_into(&self, raw: &mut Vec<u8>, out: &mut String) {
+        raw.clear();
         raw.push(CURSOR_VERSION);
         raw.extend_from_slice(&self.lineage_tag.to_le_bytes());
-        write_var_u64(self.revision, &mut raw);
-        encode_target(&self.target, &mut raw);
+        write_var_u64(self.revision, raw);
+        encode_target(&self.target, raw);
 
         // 4-byte integrity tag so malformed or truncated cursor strings fail cleanly.
         let mut hasher = FxHasher::default();
@@ -204,22 +204,32 @@ impl CursorPayload {
         let mac = (hasher.finish() as u32).to_le_bytes();
         raw.extend_from_slice(&mac);
 
-        let mut out = String::with_capacity(CURSOR_PREFIX.len() + raw.len().div_ceil(3) * 4);
+        out.clear();
         out.push_str(CURSOR_PREFIX);
-        encode_base64url(&raw, &mut out);
+        encode_base64url(raw, out);
+    }
+
+    /// Encodes this payload into an opaque `c1_<base64url>` cursor string.
+    pub fn encode(&self) -> String {
+        let mut raw = Vec::with_capacity(44);
+        let mut out = String::with_capacity(72);
+        self.encode_into(&mut raw, &mut out);
         out
     }
 
-    /// Decodes an opaque cursor string without validating against a circuit revision.
-    pub fn decode(token: &str) -> Result<Self, ViewError> {
+    /// Decodes an opaque cursor string reusing `raw` scratch (`CINV6`).
+    pub(crate) fn decode_with_buf(token: &str, raw: &mut Vec<u8>) -> Result<Self, ViewError> {
         let encoded = token
             .strip_prefix(CURSOR_PREFIX)
             .ok_or(ViewError::InvalidCursor {
                 reason: "missing cursor version prefix",
             })?;
-        let raw = decode_base64url(encoded).ok_or(ViewError::InvalidCursor {
-            reason: "invalid base64url cursor payload",
-        })?;
+        raw.clear();
+        if !decode_base64url_into(encoded, raw) {
+            return Err(ViewError::InvalidCursor {
+                reason: "invalid base64url cursor payload",
+            });
+        }
         if raw.len() < 1 + 8 + 1 + 1 + 4 {
             return Err(ViewError::InvalidCursor {
                 reason: "cursor payload too short",
@@ -255,10 +265,20 @@ impl CursorPayload {
         })
     }
 
-    /// Decodes a cursor string and checks that it matches `(circuit.lineage(), circuit.revision())`
-    /// (`CK14`, `CINV7`).
-    pub fn decode_checked(circuit: &Circuit, token: &str) -> Result<Self, ViewError> {
-        let payload = Self::decode(token)?;
+    /// Decodes an opaque cursor string without validating against a circuit revision.
+    pub fn decode(token: &str) -> Result<Self, ViewError> {
+        let mut raw = Vec::with_capacity(44);
+        Self::decode_with_buf(token, &mut raw)
+    }
+
+    /// Decodes a cursor string reusing `raw` and checks `(circuit.lineage(), circuit.revision())`
+    /// (`CK14`, `CINV7`, `CINV6`).
+    pub(crate) fn decode_checked_with_buf(
+        circuit: &Circuit,
+        token: &str,
+        raw: &mut Vec<u8>,
+    ) -> Result<Self, ViewError> {
+        let payload = Self::decode_with_buf(token, raw)?;
         let current_tag = lineage_tag(circuit.lineage());
         if payload.lineage_tag != current_tag || payload.revision != circuit.revision() {
             return Err(ViewError::StaleCursor {
@@ -268,6 +288,13 @@ impl CursorPayload {
             });
         }
         Ok(payload)
+    }
+
+    /// Decodes a cursor string and checks that it matches `(circuit.lineage(), circuit.revision())`
+    /// (`CK14`, `CINV7`).
+    pub fn decode_checked(circuit: &Circuit, token: &str) -> Result<Self, ViewError> {
+        let mut raw = Vec::with_capacity(44);
+        Self::decode_checked_with_buf(circuit, token, &mut raw)
     }
 }
 
@@ -704,18 +731,25 @@ fn encode_base64url(input: &[u8], out: &mut String) {
     }
 }
 
-fn decode_base64url(input: &str) -> Option<Vec<u8>> {
+fn decode_base64url_into(input: &str, out: &mut Vec<u8>) -> bool {
     let bytes = input.as_bytes();
     if bytes.len() % 4 == 1 {
-        return None;
+        return false;
     }
-    let mut out = Vec::with_capacity((bytes.len() * 3) / 4);
     let mut i = 0usize;
     while i + 4 <= bytes.len() {
-        let a = b64_val(bytes[i])?;
-        let b = b64_val(bytes[i + 1])?;
-        let c = b64_val(bytes[i + 2])?;
-        let d = b64_val(bytes[i + 3])?;
+        let Some(a) = b64_val(bytes[i]) else {
+            return false;
+        };
+        let Some(b) = b64_val(bytes[i + 1]) else {
+            return false;
+        };
+        let Some(c) = b64_val(bytes[i + 2]) else {
+            return false;
+        };
+        let Some(d) = b64_val(bytes[i + 3]) else {
+            return false;
+        };
         let n = (a << 18) | (b << 12) | (c << 6) | d;
         out.push((n >> 16) as u8);
         out.push((n >> 8) as u8);
@@ -724,22 +758,32 @@ fn decode_base64url(input: &str) -> Option<Vec<u8>> {
     }
     match bytes.len() - i {
         2 => {
-            let a = b64_val(bytes[i])?;
-            let b = b64_val(bytes[i + 1])?;
+            let Some(a) = b64_val(bytes[i]) else {
+                return false;
+            };
+            let Some(b) = b64_val(bytes[i + 1]) else {
+                return false;
+            };
             let n = (a << 18) | (b << 12);
             out.push((n >> 16) as u8);
         }
         3 => {
-            let a = b64_val(bytes[i])?;
-            let b = b64_val(bytes[i + 1])?;
-            let c = b64_val(bytes[i + 2])?;
+            let Some(a) = b64_val(bytes[i]) else {
+                return false;
+            };
+            let Some(b) = b64_val(bytes[i + 1]) else {
+                return false;
+            };
+            let Some(c) = b64_val(bytes[i + 2]) else {
+                return false;
+            };
             let n = (a << 18) | (b << 12) | (c << 6);
             out.push((n >> 16) as u8);
             out.push((n >> 8) as u8);
         }
         _ => {}
     }
-    Some(out)
+    true
 }
 
 #[inline]

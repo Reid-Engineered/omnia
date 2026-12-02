@@ -1,5 +1,7 @@
 //! `since` view over `(&Circuit, &Journal)` (`CD6`, `CK8`, `CTC-since-01`..`06`, section 9.1).
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 use omnia_doc::{LabelId, PartId};
@@ -9,16 +11,17 @@ use crate::{
     graph::Circuit,
     journal::{Journal, JournalEvent, MemberDisplay, NetEndpoint, SinceScratch, SinceView},
     keys::{CircuitKey, push_ck9_field},
+    render::ScratchPool,
 };
 
 use super::{
     STRING_TRUNCATE_THRESHOLD, ViewError,
     cursor::TextTarget,
     handle::json_encoded_string_len,
-    outline::{TextTruncationJson, format_net_key_bounded, format_net_name_budgeted},
+    outline::{TextTruncationJson, format_net_key_bounded_into, format_net_name_budgeted},
     text::{
-        ck9_field_json_escaped_len, fit_document_string, split_utf8_chunks,
-        write_ck9_possibly_truncated,
+        ck9_field_json_escaped_len, fit_document_string_cow, fit_document_string_into,
+        split_utf8_chunks, write_ck9_possibly_truncated,
     },
 };
 
@@ -410,6 +413,7 @@ fn live_endpoint_name_target(circuit: &Circuit, ep: &NetEndpoint) -> Option<Text
 }
 
 /// Lossless `lines/1` token stream element for a `since` event (`CK9`, `CK15`, `CINV7`).
+#[derive(Debug, Clone)]
 pub(crate) enum SinceLineToken {
     /// Already CK9-formatted token (keyword, `->`, entity handle, `N(...)`, or `text`-handle field).
     Raw(String),
@@ -426,7 +430,6 @@ pub(crate) enum SinceLineToken {
 
 impl SinceLineToken {
     pub(crate) fn write_ck9(&self, out: &mut String) {
-        use std::fmt::Write as _;
         match self {
             Self::Raw(s) => out.push_str(s),
             Self::Ck9Field(s) => push_ck9_field(out, s),
@@ -442,6 +445,14 @@ impl SinceLineToken {
             }
         }
     }
+
+    pub(crate) fn recycle(self, pool: &mut ScratchPool) {
+        match self {
+            Self::Raw(s) | Self::Ck9Field(s) | Self::Frag { text: s, .. } => {
+                pool.recycle_string(s);
+            }
+        }
+    }
 }
 
 fn push_nonlive_string_tokens(
@@ -449,16 +460,21 @@ fn push_nonlive_string_tokens(
     s: &str,
     token_cap: usize,
     is_id: bool,
+    pool: &mut ScratchPool,
 ) {
     if token_cap == usize::MAX || ck9_field_json_escaped_len(s) <= token_cap {
-        out.push(SinceLineToken::Ck9Field(s.to_owned()));
+        let mut buf = pool.take_string();
+        buf.push_str(s);
+        out.push(SinceLineToken::Ck9Field(buf));
         return;
     }
     let chunks = split_utf8_chunks(s, token_cap - 24);
     let tot = chunks.len() as u32;
     for (idx, chunk) in chunks.into_iter().enumerate() {
+        let mut buf = pool.take_string();
+        buf.push_str(chunk);
         out.push(SinceLineToken::Frag {
-            text: chunk.to_owned(),
+            text: buf,
             part: (idx + 1) as u32,
             of: tot,
             is_id,
@@ -472,14 +488,15 @@ fn push_optional_live_tokens(
     live_target: Option<TextTarget>,
     live_field_budget: usize,
     nonlive_cap: usize,
+    pool: &mut ScratchPool,
 ) {
     if let Some(target) = live_target {
-        let (txt, trunc) = fit_document_string(s, target, live_field_budget);
-        let mut buf = String::new();
+        let (txt, trunc) = fit_document_string_cow(s, target, live_field_budget);
+        let mut buf = pool.take_string();
         write_ck9_possibly_truncated(&mut buf, &txt, trunc.as_ref());
         out.push(SinceLineToken::Raw(buf));
     } else {
-        push_nonlive_string_tokens(out, s, nonlive_cap, false);
+        push_nonlive_string_tokens(out, s, nonlive_cap, false, pool);
     }
 }
 
@@ -489,11 +506,12 @@ fn push_endpoint_tokens(
     live_field_budget: usize,
     nonlive_cap: usize,
     out: &mut Vec<SinceLineToken>,
+    pool: &mut ScratchPool,
 ) {
     if let Some(net_ref) = circuit.net_by_key(&ep.key)
         && circuit.net_display_name(net_ref.row()) == ep.name.as_ref()
     {
-        let mut buf = String::new();
+        let mut buf = pool.take_string();
         format_net_name_budgeted(circuit, net_ref.row(), live_field_budget, &mut buf);
         out.push(SinceLineToken::Raw(buf));
         return;
@@ -502,9 +520,11 @@ fn push_endpoint_tokens(
         && ep.name.len() <= STRING_TRUNCATE_THRESHOLD
         && ck9_field_json_escaped_len(&ep.name) <= nonlive_cap
     {
-        out.push(SinceLineToken::Raw(ep.name.to_string()));
+        let mut buf = pool.take_string();
+        buf.push_str(&ep.name);
+        out.push(SinceLineToken::Raw(buf));
     } else {
-        push_nonlive_string_tokens(out, &ep.name, nonlive_cap, false);
+        push_nonlive_string_tokens(out, &ep.name, nonlive_cap, false, pool);
     }
 }
 
@@ -514,8 +534,8 @@ fn push_member_tokens(
     live_field_budget: usize,
     nonlive_cap: usize,
     out: &mut Vec<SinceLineToken>,
+    pool: &mut ScratchPool,
 ) {
-    use std::fmt::Write as _;
     match member {
         MemberDisplay::Pin {
             part,
@@ -524,9 +544,9 @@ fn push_member_tokens(
             pin_number,
         } => {
             let live = live_part_designator_target(circuit, *part, designator);
-            let mut full_tok = String::new();
+            let mut full_tok = pool.take_string();
             if let Some(target) = live {
-                let (d, dt) = fit_document_string(designator, target, live_field_budget);
+                let (d, dt) = fit_document_string_cow(designator, target, live_field_budget);
                 write_ck9_possibly_truncated(&mut full_tok, &d, dt.as_ref());
             } else {
                 push_ck9_field(&mut full_tok, designator);
@@ -546,25 +566,38 @@ fn push_member_tokens(
             {
                 out.push(SinceLineToken::Raw(full_tok));
             } else {
-                push_nonlive_string_tokens(out, &full_tok, nonlive_cap, false);
+                push_nonlive_string_tokens(out, &full_tok, nonlive_cap, false, pool);
+                pool.recycle_string(full_tok);
             }
         }
         MemberDisplay::Label { id, .. } => {
-            out.push(SinceLineToken::Raw(format!("label:{}", id.0)));
+            let mut buf = pool.take_string();
+            let _ = write!(buf, "label:{}", id.0);
+            out.push(SinceLineToken::Raw(buf));
         }
     }
 }
 
-/// Builds the complete lossless CK9 token stream for `events[idx]` (`CK15`, `CINV7`).
-///
-/// The returned `Vec` always begins with `[Raw("E"), Raw(<event_kind>), ...]`.
-pub(crate) fn build_since_line_tokens(
+fn push_raw_str(out: &mut Vec<SinceLineToken>, s: &str, pool: &mut ScratchPool) {
+    let mut buf = pool.take_string();
+    buf.push_str(s);
+    out.push(SinceLineToken::Raw(buf));
+}
+
+/// Builds the complete lossless CK9 token stream for `events[idx]` (`CK15`, `CINV7`), reusing
+/// `out` and `pool` (`CINV6`). Returns `min_prefix_tokens`.
+pub(crate) fn build_since_line_tokens_with(
     circuit: &Circuit,
     events: &[JournalEvent],
     idx: usize,
     live_field_budget: usize,
     view_budget: usize,
-) -> (Vec<SinceLineToken>, usize) {
+    out: &mut Vec<SinceLineToken>,
+    pool: &mut ScratchPool,
+) -> usize {
+    while let Some(tok) = out.pop() {
+        tok.recycle(pool);
+    }
     let event = &events[idx];
     let later = &events[idx + 1..];
     let nonlive_cap = if view_budget == usize::MAX {
@@ -572,38 +605,38 @@ pub(crate) fn build_since_line_tokens(
     } else {
         SINCE_LINES_TOKEN_CAP
     };
-    let mut out = vec![SinceLineToken::Raw("E".to_owned())];
+    push_raw_str(out, "E", pool);
     let mut min_prefix_tokens = 3usize;
 
     match event {
         JournalEvent::Split { from, to } => {
-            out.push(SinceLineToken::Raw("split".to_owned()));
-            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, &mut out);
-            out.push(SinceLineToken::Raw("->".to_owned()));
+            push_raw_str(out, "split", pool);
+            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, out, pool);
+            push_raw_str(out, "->", pool);
             for dst in to {
-                push_endpoint_tokens(circuit, dst, live_field_budget, nonlive_cap, &mut out);
+                push_endpoint_tokens(circuit, dst, live_field_budget, nonlive_cap, out, pool);
             }
         }
         JournalEvent::Merge { from, to } => {
-            out.push(SinceLineToken::Raw("merge".to_owned()));
+            push_raw_str(out, "merge", pool);
             for src in from {
-                push_endpoint_tokens(circuit, src, live_field_budget, nonlive_cap, &mut out);
+                push_endpoint_tokens(circuit, src, live_field_budget, nonlive_cap, out, pool);
             }
-            out.push(SinceLineToken::Raw("->".to_owned()));
-            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, &mut out);
+            push_raw_str(out, "->", pool);
+            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, out, pool);
         }
         JournalEvent::Rename { from, to } => {
-            out.push(SinceLineToken::Raw("rename".to_owned()));
-            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, &mut out);
-            out.push(SinceLineToken::Raw("->".to_owned()));
-            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, &mut out);
+            push_raw_str(out, "rename", pool);
+            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, out, pool);
+            push_raw_str(out, "->", pool);
+            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, out, pool);
         }
         JournalEvent::Move { member, from, to } => {
-            out.push(SinceLineToken::Raw("move".to_owned()));
-            push_member_tokens(circuit, member, live_field_budget, nonlive_cap, &mut out);
-            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, &mut out);
-            out.push(SinceLineToken::Raw("->".to_owned()));
-            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, &mut out);
+            push_raw_str(out, "move", pool);
+            push_member_tokens(circuit, member, live_field_budget, nonlive_cap, out, pool);
+            push_endpoint_tokens(circuit, from, live_field_budget, nonlive_cap, out, pool);
+            push_raw_str(out, "->", pool);
+            push_endpoint_tokens(circuit, to, live_field_budget, nonlive_cap, out, pool);
         }
         JournalEvent::Value {
             part,
@@ -611,22 +644,24 @@ pub(crate) fn build_since_line_tokens(
             from,
             to,
         } => {
-            out.push(SinceLineToken::Raw("value".to_owned()));
+            push_raw_str(out, "value", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 designator,
                 live_part_designator_target(circuit, *part, designator),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
-            push_nonlive_string_tokens(&mut out, from, nonlive_cap, false);
-            out.push(SinceLineToken::Raw("->".to_owned()));
+            push_nonlive_string_tokens(out, from, nonlive_cap, false, pool);
+            push_raw_str(out, "->", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 to,
                 live_part_value_target(circuit, *part, to),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
         }
         JournalEvent::Param {
@@ -636,18 +671,25 @@ pub(crate) fn build_since_line_tokens(
             from,
             to,
         } => {
-            out.push(SinceLineToken::Raw("param".to_owned()));
+            push_raw_str(out, "param", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 designator,
                 live_part_designator_target(circuit, *part, designator),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
-            push_nonlive_string_tokens(&mut out, name, nonlive_cap, false);
-            push_nonlive_string_tokens(&mut out, from.as_deref().unwrap_or(""), nonlive_cap, false);
-            out.push(SinceLineToken::Raw("->".to_owned()));
-            push_nonlive_string_tokens(&mut out, to.as_deref().unwrap_or(""), nonlive_cap, false);
+            push_nonlive_string_tokens(out, name, nonlive_cap, false, pool);
+            push_nonlive_string_tokens(
+                out,
+                from.as_deref().unwrap_or(""),
+                nonlive_cap,
+                false,
+                pool,
+            );
+            push_raw_str(out, "->", pool);
+            push_nonlive_string_tokens(out, to.as_deref().unwrap_or(""), nonlive_cap, false, pool);
         }
         JournalEvent::Def {
             part,
@@ -656,41 +698,46 @@ pub(crate) fn build_since_line_tokens(
             to_source_id,
             ..
         } => {
-            out.push(SinceLineToken::Raw("def".to_owned()));
+            push_raw_str(out, "def", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 designator,
                 live_part_designator_target(circuit, *part, designator),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
-            push_nonlive_string_tokens(&mut out, from_source_id, nonlive_cap, false);
-            out.push(SinceLineToken::Raw("->".to_owned()));
-            push_nonlive_string_tokens(&mut out, to_source_id, nonlive_cap, false);
+            push_nonlive_string_tokens(out, from_source_id, nonlive_cap, false, pool);
+            push_raw_str(out, "->", pool);
+            push_nonlive_string_tokens(out, to_source_id, nonlive_cap, false, pool);
         }
         JournalEvent::Designator { part, from, to } => {
-            out.push(SinceLineToken::Raw("designator".to_owned()));
-            push_nonlive_string_tokens(&mut out, from, nonlive_cap, false);
-            out.push(SinceLineToken::Raw("->".to_owned()));
+            push_raw_str(out, "designator", pool);
+            push_nonlive_string_tokens(out, from, nonlive_cap, false, pool);
+            push_raw_str(out, "->", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 to,
                 live_part_designator_target(circuit, *part, to),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
         }
         JournalEvent::Label { label, from, to } => {
-            out.push(SinceLineToken::Raw("label".to_owned()));
-            out.push(SinceLineToken::Raw(format!("label:{}", label.0)));
-            push_nonlive_string_tokens(&mut out, from, nonlive_cap, false);
-            out.push(SinceLineToken::Raw("->".to_owned()));
+            push_raw_str(out, "label", pool);
+            let mut lbuf = pool.take_string();
+            let _ = write!(lbuf, "label:{}", label.0);
+            out.push(SinceLineToken::Raw(lbuf));
+            push_nonlive_string_tokens(out, from, nonlive_cap, false, pool);
+            push_raw_str(out, "->", pool);
             push_optional_live_tokens(
-                &mut out,
+                out,
                 to,
                 live_label_target(later, *label),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
             min_prefix_tokens = 4;
         }
@@ -699,21 +746,25 @@ pub(crate) fn build_since_line_tokens(
             designator,
             value,
         } => {
-            out.push(SinceLineToken::Raw("add".to_owned()));
-            out.push(SinceLineToken::Raw(format!("part:{}", part.0)));
+            push_raw_str(out, "add", pool);
+            let mut pbuf = pool.take_string();
+            let _ = write!(pbuf, "part:{}", part.0);
+            out.push(SinceLineToken::Raw(pbuf));
             push_optional_live_tokens(
-                &mut out,
+                out,
                 designator,
                 live_part_designator_target(circuit, *part, designator),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
             push_optional_live_tokens(
-                &mut out,
+                out,
                 value,
                 live_part_value_target(circuit, *part, value),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
             min_prefix_tokens = 4;
         }
@@ -722,55 +773,60 @@ pub(crate) fn build_since_line_tokens(
             designator,
             value,
         } => {
-            out.push(SinceLineToken::Raw("remove".to_owned()));
-            out.push(SinceLineToken::Raw(format!("part:{}", part.0)));
-            push_nonlive_string_tokens(&mut out, designator, nonlive_cap, false);
-            push_nonlive_string_tokens(&mut out, value, nonlive_cap, false);
+            push_raw_str(out, "remove", pool);
+            let mut pbuf = pool.take_string();
+            let _ = write!(pbuf, "part:{}", part.0);
+            out.push(SinceLineToken::Raw(pbuf));
+            push_nonlive_string_tokens(out, designator, nonlive_cap, false, pool);
+            push_nonlive_string_tokens(out, value, nonlive_cap, false, pool);
             min_prefix_tokens = 4;
         }
         JournalEvent::AddLabel { label, text, net } => {
-            out.push(SinceLineToken::Raw("add".to_owned()));
-            out.push(SinceLineToken::Raw(format!("label:{}", label.0)));
+            push_raw_str(out, "add", pool);
+            let mut lbuf = pool.take_string();
+            let _ = write!(lbuf, "label:{}", label.0);
+            out.push(SinceLineToken::Raw(lbuf));
             push_optional_live_tokens(
-                &mut out,
+                out,
                 text,
                 live_label_target(later, *label),
                 live_field_budget,
                 nonlive_cap,
+                pool,
             );
             if let Some(ep) = net {
-                push_endpoint_tokens(circuit, ep, live_field_budget, nonlive_cap, &mut out);
+                push_endpoint_tokens(circuit, ep, live_field_budget, nonlive_cap, out, pool);
             }
             min_prefix_tokens = 4;
         }
         JournalEvent::RemoveLabel { label, text, net } => {
-            out.push(SinceLineToken::Raw("remove".to_owned()));
-            out.push(SinceLineToken::Raw(format!("label:{}", label.0)));
-            push_nonlive_string_tokens(&mut out, text, nonlive_cap, false);
+            push_raw_str(out, "remove", pool);
+            let mut lbuf = pool.take_string();
+            let _ = write!(lbuf, "label:{}", label.0);
+            out.push(SinceLineToken::Raw(lbuf));
+            push_nonlive_string_tokens(out, text, nonlive_cap, false, pool);
             if let Some(ep) = net {
-                push_endpoint_tokens(circuit, ep, live_field_budget, nonlive_cap, &mut out);
+                push_endpoint_tokens(circuit, ep, live_field_budget, nonlive_cap, out, pool);
             }
             min_prefix_tokens = 4;
         }
         JournalEvent::Finding { added, id, handles } => {
-            out.push(SinceLineToken::Raw("finding".to_owned()));
-            out.push(SinceLineToken::Raw(
-                if *added { "added" } else { "cleared" }.to_owned(),
-            ));
+            push_raw_str(out, "finding", pool);
+            push_raw_str(out, if *added { "added" } else { "cleared" }, pool);
             let f_cap = if nonlive_cap == usize::MAX {
                 usize::MAX
             } else {
                 380
             };
-            push_nonlive_string_tokens(&mut out, id, f_cap, true);
+            push_nonlive_string_tokens(out, id, f_cap, true, pool);
             for h in handles {
-                push_nonlive_string_tokens(&mut out, h, f_cap, false);
+                push_nonlive_string_tokens(out, h, f_cap, false, pool);
             }
             min_prefix_tokens = 4;
         }
     }
 
-    (out, min_prefix_tokens)
+    min_prefix_tokens
 }
 
 fn ep_plain(key: String, name: String) -> NetEndpointJson {
@@ -785,62 +841,89 @@ fn ep_plain(key: String, name: String) -> NetEndpointJson {
 }
 
 /// Converts `events[idx]` to [`SinceRowJson`] applying `CK15` truncation ONLY where a live
-/// document `TextTarget` still matches the exact field; non-live strings are preserved intact so
-/// either unsplit fitting or [`build_since_json_frags`] handles them losslessly.
-pub(crate) fn event_to_json(
+/// document `TextTarget` still matches the exact field and reusing `pool` (`CINV6`).
+pub(crate) fn event_to_json_with(
     circuit: &Circuit,
     events: &[JournalEvent],
     idx: usize,
     max_field_bytes: usize,
+    pool: &mut ScratchPool,
 ) -> SinceRowJson {
     let event = &events[idx];
     let later = &events[idx + 1..];
 
-    let conv_ep = |ep: &NetEndpoint, handles: &mut Vec<TextTruncationJson>| -> NetEndpointJson {
+    let conv_ep = |ep: &NetEndpoint,
+                   handles: &mut Vec<TextTruncationJson>,
+                   pool: &mut ScratchPool|
+     -> NetEndpointJson {
+        let mut key = pool.take_string();
+        let mut name = pool.take_string();
         if let Some(net_ref) = circuit.net_by_key(&ep.key)
             && circuit.net_display_name(net_ref.row()) == ep.name.as_ref()
         {
             let nr = net_ref.row();
-            let (key, kt) = format_net_key_bounded(circuit, nr, max_field_bytes);
-            if let Some(t) = kt {
+            if let Some(t) = format_net_key_bounded_into(circuit, nr, max_field_bytes, &mut key) {
                 handles.push(TextTruncationJson::from_trunc("key", &t));
             }
-            let name = if let Some(target) = live_endpoint_name_target(circuit, ep) {
-                let (n, nt) = fit_document_string(&ep.name, target, max_field_bytes);
-                if let Some(t) = nt {
+            if let Some(target) = live_endpoint_name_target(circuit, ep) {
+                if let Some(t) =
+                    fit_document_string_into(&ep.name, target, max_field_bytes, &mut name)
+                {
                     handles.push(TextTruncationJson::from_trunc("name", &t));
                 }
-                n
             } else {
-                ep.name.to_string()
-            };
-            ep_plain(key, name)
+                name.push_str(&ep.name);
+            }
         } else {
-            ep_plain(ep.key.to_string(), ep.name.to_string())
+            let _ = write!(key, "{}", ep.key);
+            name.push_str(&ep.name);
         }
+        ep_plain(key, name)
     };
 
     let fit_or_full = |raw: &str,
                        field: &'static str,
                        live: Option<TextTarget>,
-                       handles: &mut Vec<TextTruncationJson>|
+                       handles: &mut Vec<TextTruncationJson>,
+                       pool: &mut ScratchPool|
      -> String {
+        let mut s = pool.take_string();
         if let Some(target) = live {
-            let (s, t) = fit_document_string(raw, target, max_field_bytes);
-            if let Some(tr) = t {
+            if let Some(tr) = fit_document_string_into(raw, target, max_field_bytes, &mut s) {
                 handles.push(TextTruncationJson::from_trunc(field, &tr));
             }
-            s
         } else {
-            raw.to_owned()
+            s.push_str(raw);
         }
+        s
+    };
+
+    let fmt_part = |part: PartId, pool: &mut ScratchPool| -> String {
+        let mut s = pool.take_string();
+        let _ = write!(s, "part:{}", part.0);
+        s
+    };
+
+    let fmt_label = |label: LabelId, pool: &mut ScratchPool| -> String {
+        let mut s = pool.take_string();
+        let _ = write!(s, "label:{}", label.0);
+        s
+    };
+
+    let copy_str = |raw: &str, pool: &mut ScratchPool| -> String {
+        let mut s = pool.take_string();
+        s.push_str(raw);
+        s
     };
 
     match event {
         JournalEvent::Split { from, to } => {
-            let mut text_handles = Vec::new();
-            let from_j = conv_ep(from, &mut text_handles);
-            let to_j = to.iter().map(|e| conv_ep(e, &mut text_handles)).collect();
+            let mut text_handles = pool.take_trunc_vec();
+            let from_j = conv_ep(from, &mut text_handles, pool);
+            let mut to_j = pool.take_ep_vec();
+            for e in to {
+                to_j.push(conv_ep(e, &mut text_handles, pool));
+            }
             SinceRowJson::Split {
                 key: None,
                 part: None,
@@ -855,9 +938,12 @@ pub(crate) fn event_to_json(
             }
         }
         JournalEvent::Merge { from, to } => {
-            let mut text_handles = Vec::new();
-            let from_j = from.iter().map(|e| conv_ep(e, &mut text_handles)).collect();
-            let to_j = conv_ep(to, &mut text_handles);
+            let mut text_handles = pool.take_trunc_vec();
+            let mut from_j = pool.take_ep_vec();
+            for e in from {
+                from_j.push(conv_ep(e, &mut text_handles, pool));
+            }
+            let to_j = conv_ep(to, &mut text_handles, pool);
             SinceRowJson::Merge {
                 key: None,
                 part: None,
@@ -872,9 +958,9 @@ pub(crate) fn event_to_json(
             }
         }
         JournalEvent::Rename { from, to } => {
-            let mut text_handles = Vec::new();
-            let from_j = conv_ep(from, &mut text_handles);
-            let to_j = conv_ep(to, &mut text_handles);
+            let mut text_handles = pool.take_trunc_vec();
+            let from_j = conv_ep(from, &mut text_handles, pool);
+            let to_j = conv_ep(to, &mut text_handles, pool);
             SinceRowJson::Rename {
                 key: None,
                 part: None,
@@ -885,29 +971,43 @@ pub(crate) fn event_to_json(
             }
         }
         JournalEvent::Move { member, from, to } => {
-            let mut text_handles = Vec::new();
-            let m_str = match member {
+            let mut text_handles = pool.take_trunc_vec();
+            let mut m_str = pool.take_string();
+            match member {
                 MemberDisplay::Pin {
                     part,
                     pin,
                     designator,
                     pin_number,
                 } => {
-                    let des_fit = fit_or_full(
-                        designator,
-                        "member",
-                        live_part_designator_target(circuit, *part, designator),
-                        &mut text_handles,
-                    );
+                    if let Some(target) = live_part_designator_target(circuit, *part, designator) {
+                        if let Some(tr) = fit_document_string_into(
+                            designator,
+                            target,
+                            max_field_bytes,
+                            &mut m_str,
+                        ) {
+                            text_handles.push(TextTruncationJson::from_trunc("member", &tr));
+                        }
+                    } else {
+                        m_str.push_str(designator);
+                    }
                     match pin_number.as_deref() {
-                        Some(num) => format!("{des_fit}.{num}"),
-                        None => format!("{des_fit}#{pin}"),
+                        Some(num) => {
+                            m_str.push('.');
+                            m_str.push_str(num);
+                        }
+                        None => {
+                            let _ = write!(m_str, "#{pin}");
+                        }
                     }
                 }
-                MemberDisplay::Label { id, .. } => format!("label:{}", id.0),
+                MemberDisplay::Label { id, .. } => {
+                    let _ = write!(m_str, "label:{}", id.0);
+                }
             };
-            let from_j = conv_ep(from, &mut text_handles);
-            let to_j = conv_ep(to, &mut text_handles);
+            let from_j = conv_ep(from, &mut text_handles, pool);
+            let to_j = conv_ep(to, &mut text_handles, pool);
             SinceRowJson::Move {
                 key: None,
                 part: None,
@@ -926,28 +1026,30 @@ pub(crate) fn event_to_json(
             from,
             to,
         } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let d = fit_or_full(
                 designator,
                 "designator",
                 live_part_designator_target(circuit, *part, designator),
                 &mut text_handles,
+                pool,
             );
             let t_str = fit_or_full(
                 to,
                 "to",
                 live_part_value_target(circuit, *part, to),
                 &mut text_handles,
+                pool,
             );
             SinceRowJson::Value {
                 key: None,
                 frag_part: None,
                 frag_of: None,
-                part: format!("part:{}", part.0),
+                part: fmt_part(*part, pool),
                 designator: d,
                 designator_part: None,
                 designator_of: None,
-                from: from.to_string(),
+                from: copy_str(from, pool),
                 from_part: None,
                 from_of: None,
                 to: t_str,
@@ -963,28 +1065,29 @@ pub(crate) fn event_to_json(
             from,
             to,
         } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let d = fit_or_full(
                 designator,
                 "designator",
                 live_part_designator_target(circuit, *part, designator),
                 &mut text_handles,
+                pool,
             );
             SinceRowJson::Param {
                 key: None,
                 frag_part: None,
                 frag_of: None,
-                part: format!("part:{}", part.0),
+                part: fmt_part(*part, pool),
                 designator: d,
                 designator_part: None,
                 designator_of: None,
-                name: name.to_string(),
+                name: copy_str(name, pool),
                 name_part: None,
                 name_of: None,
-                from: from.as_deref().map(str::to_owned),
+                from: from.as_deref().map(|s| copy_str(s, pool)),
                 from_part: None,
                 from_of: None,
-                to: to.as_deref().map(str::to_owned),
+                to: to.as_deref().map(|s| copy_str(s, pool)),
                 to_part: None,
                 to_of: None,
                 text_handles,
@@ -997,43 +1100,46 @@ pub(crate) fn event_to_json(
             to_source_id,
             ..
         } => {
-            let mut dummy = Vec::new();
+            let mut dummy = pool.take_trunc_vec();
             let d = fit_or_full(
                 designator,
                 "designator",
                 live_part_designator_target(circuit, *part, designator),
                 &mut dummy,
+                pool,
             );
+            pool.recycle_trunc_vec(dummy);
             SinceRowJson::Def {
                 key: None,
                 frag_part: None,
                 frag_of: None,
-                part: format!("part:{}", part.0),
+                part: fmt_part(*part, pool),
                 designator: d,
                 designator_part: None,
                 designator_of: None,
-                from_source_id: from_source_id.to_string(),
+                from_source_id: copy_str(from_source_id, pool),
                 from_part: None,
                 from_of: None,
-                to_source_id: to_source_id.to_string(),
+                to_source_id: copy_str(to_source_id, pool),
                 to_part: None,
                 to_of: None,
             }
         }
         JournalEvent::Designator { part, from, to } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let t_str = fit_or_full(
                 to,
                 "to",
                 live_part_designator_target(circuit, *part, to),
                 &mut text_handles,
+                pool,
             );
             SinceRowJson::Designator {
                 key: None,
                 frag_part: None,
                 frag_of: None,
-                part: format!("part:{}", part.0),
-                from: from.to_string(),
+                part: fmt_part(*part, pool),
+                from: copy_str(from, pool),
                 from_part: None,
                 from_of: None,
                 to: t_str,
@@ -1043,19 +1149,20 @@ pub(crate) fn event_to_json(
             }
         }
         JournalEvent::Label { label, from, to } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let t_str = fit_or_full(
                 to,
                 "to",
                 live_label_target(later, *label),
                 &mut text_handles,
+                pool,
             );
             SinceRowJson::Label {
                 key: None,
                 part: None,
                 of: None,
-                label: format!("label:{}", label.0),
-                from: from.to_string(),
+                label: fmt_label(*label, pool),
+                from: copy_str(from, pool),
                 from_part: None,
                 from_of: None,
                 to: t_str,
@@ -1069,24 +1176,26 @@ pub(crate) fn event_to_json(
             designator,
             value,
         } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let d = fit_or_full(
                 designator,
                 "designator",
                 live_part_designator_target(circuit, *part, designator),
                 &mut text_handles,
+                pool,
             );
             let v = fit_or_full(
                 value,
                 "value",
                 live_part_value_target(circuit, *part, value),
                 &mut text_handles,
+                pool,
             );
             SinceRowJson::AddPart {
                 key: None,
                 frag_part: None,
                 frag_of: None,
-                part: format!("part:{}", part.0),
+                part: fmt_part(*part, pool),
                 designator: d,
                 designator_part: None,
                 designator_of: None,
@@ -1104,28 +1213,29 @@ pub(crate) fn event_to_json(
             key: None,
             frag_part: None,
             frag_of: None,
-            part: format!("part:{}", part.0),
-            designator: designator.to_string(),
+            part: fmt_part(*part, pool),
+            designator: copy_str(designator, pool),
             designator_part: None,
             designator_of: None,
-            value: value.to_string(),
+            value: copy_str(value, pool),
             value_part: None,
             value_of: None,
         },
         JournalEvent::AddLabel { label, text, net } => {
-            let mut text_handles = Vec::new();
+            let mut text_handles = pool.take_trunc_vec();
             let t_str = fit_or_full(
                 text,
                 "text",
                 live_label_target(later, *label),
                 &mut text_handles,
+                pool,
             );
-            let net_j = net.as_ref().map(|n| conv_ep(n, &mut text_handles));
+            let net_j = net.as_ref().map(|n| conv_ep(n, &mut text_handles, pool));
             SinceRowJson::AddLabel {
                 key: None,
                 part: None,
                 of: None,
-                label: format!("label:{}", label.0),
+                label: fmt_label(*label, pool),
                 text: t_str,
                 text_part: None,
                 text_of: None,
@@ -1134,31 +1244,38 @@ pub(crate) fn event_to_json(
             }
         }
         JournalEvent::RemoveLabel { label, text, net } => {
-            let mut dummy = Vec::new();
-            let net_j = net.as_ref().map(|n| conv_ep(n, &mut dummy));
+            let mut dummy = pool.take_trunc_vec();
+            let net_j = net.as_ref().map(|n| conv_ep(n, &mut dummy, pool));
+            pool.recycle_trunc_vec(dummy);
             SinceRowJson::RemoveLabel {
                 key: None,
                 part: None,
                 of: None,
-                label: format!("label:{}", label.0),
-                text: text.to_string(),
+                label: fmt_label(*label, pool),
+                text: copy_str(text, pool),
                 text_part: None,
                 text_of: None,
                 net: net_j,
             }
         }
-        JournalEvent::Finding { added, id, handles } => SinceRowJson::Finding {
-            added: *added,
-            key: None,
-            part: None,
-            of: None,
-            id: id.to_string(),
-            id_part: None,
-            id_of: None,
-            handles: handles.iter().map(|h| h.to_string()).collect(),
-            handle_part: None,
-            handle_of: None,
-        },
+        JournalEvent::Finding { added, id, handles } => {
+            let mut hs = pool.take_lines_vec();
+            for h in handles {
+                hs.push(copy_str(h, pool));
+            }
+            SinceRowJson::Finding {
+                added: *added,
+                key: None,
+                part: None,
+                of: None,
+                id: copy_str(id, pool),
+                id_part: None,
+                id_of: None,
+                handles: hs,
+                handle_part: None,
+                handle_of: None,
+            }
+        }
     }
 }
 

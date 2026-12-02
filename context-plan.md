@@ -951,6 +951,7 @@ impl Circuit {
     pub fn render_with_context(ctx: &mut ViewContext<'_>, req: &ViewRequest, out: &mut Vec<u8>) -> Result<Rendered, ViewError>;     // CB4, CB5, CINV5
     pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
     pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
+    pub fn render_since_with(&self, journal: &Journal, req: SinceRequest<'_>, scratch: &mut RenderScratch, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CINV6 zero-alloc warm variant
     pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
     pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
@@ -974,16 +975,21 @@ pub enum ViewSpec {
 }
 pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
 pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
+pub struct SinceRequest<'a> { pub revision: u64, pub budget: RenderBudget, pub format: Format, pub cursor: Option<&'a str> }
+pub struct RenderScratch { /* reusable view/render/since scratch pools and formatting buffers (CINV6) */ }
+impl RenderScratch { pub fn new() -> Self; }
 pub struct ViewContext<'a> {
     pub circuit: &'a Circuit, pub doc: &'a Doc, pub symbols: &'a SymbolLibrary,
     pub journal: Option<&'a Journal>, pub findings: &'a [FindingItem],
     pub outline_cache: Option<&'a mut OutlineCache>,
+    pub scratch: Option<&'a mut RenderScratch>,
 }
 impl<'a> ViewContext<'a> {
     pub fn new(circuit: &'a Circuit, doc: &'a Doc, symbols: &'a SymbolLibrary) -> Self;
     pub fn with_journal(self, journal: &'a Journal) -> Self;
     pub fn with_findings(self, findings: &'a [FindingItem]) -> Self;
     pub fn with_outline_cache(self, cache: &'a mut OutlineCache) -> Self;
+    pub fn with_scratch(self, scratch: &'a mut RenderScratch) -> Self;
     pub fn check_fresh(&self) -> Result<(), ViewError>;                           // CINV5
 }
 pub struct OutlineCache { /* CD7, CB6: lineage, revision, byte arena, part ranges, ordered_parts */ }
@@ -1063,7 +1069,7 @@ pub enum SinceView<'a> {
     Truncated { requested: u64, base: u64, current: u64 },
     UnknownRevision { requested: u64, current: u64 },
 }
-pub struct SinceScratch { /* reuses retained Vec storage; maps/heap await C1.7 CINV6 pass */ }
+pub struct SinceScratch { /* reuses retained Vec and consolidation buffer storage; CINV6 zero-alloc once warm */ }
 
 // Read-only interface for simulation lowering (XD4). Borrowed, so a read allocates nothing.
 pub struct Bindings<'a> { /* lineage, revision, nets, pins, ground evidence */ }

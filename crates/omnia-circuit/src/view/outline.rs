@@ -16,7 +16,7 @@ use crate::{
 use super::{
     STRING_TRUNCATE_THRESHOLD,
     cursor::TextTarget,
-    text::{TextTruncation, fit_document_string, write_ck9_possibly_truncated},
+    text::{TextTruncation, fit_document_string_cow, write_ck9_possibly_truncated},
 };
 
 /// JSON representation of a truncated field inside a JSON row (`CK15`).
@@ -82,8 +82,12 @@ pub struct OutlineCache {
     lineage: DocLineage,
     revision: u64,
     arena: Vec<u8>,
+    compact_buf: Vec<u8>,
     /// Byte `(start, end)` in `arena` per `PartRow`; `None` when removed or dirty.
     part_ranges: Vec<Option<(u32, u32)>>,
+    /// Reserved reusable byte slot `(start, cap_end)` in `arena` per `PartRow` so fixed edit
+    /// cycles can overwrite part lines in place without appending to `arena` (`CINV6`).
+    part_caps: Vec<Option<(u32, u32)>>,
     /// Per `PartRow` flag indicating whether the part has a >1,024-byte field or special CK15
     /// handling that requires budgeted preview formatting instead of direct arena copy.
     part_has_long_field: Vec<bool>,
@@ -92,6 +96,9 @@ pub struct OutlineCache {
     /// Last seen display name `StrId` per `NetRow` so display-name renames mark attached parts
     /// dirty (`CD5`, `CTC-key-04`).
     net_display_names: Vec<StrId>,
+    dirty_parts: Vec<PartRow>,
+    line_buf: String,
+    live_bytes: usize,
     dead_bytes: usize,
 }
 
@@ -101,11 +108,16 @@ impl OutlineCache {
         let mut cache = Self {
             lineage: circuit.lineage(),
             revision: circuit.revision(),
-            arena: Vec::with_capacity(circuit.part_count() * 48),
+            arena: Vec::with_capacity(circuit.part_count() * 64),
+            compact_buf: Vec::new(),
             part_ranges: Vec::new(),
+            part_caps: Vec::new(),
             part_has_long_field: Vec::new(),
             ordered_parts: Vec::with_capacity(circuit.part_count()),
             net_display_names: Vec::new(),
+            dirty_parts: Vec::new(),
+            line_buf: String::with_capacity(256),
+            live_bytes: 0,
             dead_bytes: 0,
         };
         cache.rebuild_inner(circuit, doc, symbols);
@@ -184,10 +196,11 @@ impl OutlineCache {
         let max_part_slots = circuit.part_ids.len();
         if self.part_ranges.len() < max_part_slots {
             self.part_ranges.resize(max_part_slots, None);
+            self.part_caps.resize(max_part_slots, None);
             self.part_has_long_field.resize(max_part_slots, false);
         }
 
-        let mut dirty_parts: Vec<PartRow> = Vec::new();
+        self.dirty_parts.clear();
         let mut need_reorder = false;
 
         // 1. Removed parts.
@@ -201,7 +214,7 @@ impl OutlineCache {
             let pid = circuit.part_id(row);
             let live = circuit.part_row(pid) == Some(row);
             if !live && let Some((s, e)) = self.part_ranges[row.index()].take() {
-                self.dead_bytes += (e - s) as usize;
+                self.live_bytes = self.live_bytes.saturating_sub((e - s) as usize);
                 self.part_has_long_field[row.index()] = false;
             }
             live
@@ -212,7 +225,7 @@ impl OutlineCache {
             if let ItemId::Part(pid) = item
                 && let Some(row) = circuit.part_row(pid)
             {
-                self.mark_part_dirty(row, &mut dirty_parts);
+                self.mark_part_dirty(row);
                 self.ordered_parts.push(row);
                 need_reorder = true;
             }
@@ -221,7 +234,7 @@ impl OutlineCache {
         // 3. Edited / modified parts (`CD5`).
         for &pid in change.edited_parts.iter().chain(change.modified.iter()) {
             if let Some(row) = circuit.part_row(pid) {
-                self.mark_part_dirty(row, &mut dirty_parts);
+                self.mark_part_dirty(row);
                 need_reorder = true;
             }
         }
@@ -231,7 +244,7 @@ impl OutlineCache {
             if let omnia_doc::NetMember::Pin { part, .. } = moved.member
                 && let Some(row) = circuit.part_row(part)
             {
-                self.mark_part_dirty(row, &mut dirty_parts);
+                self.mark_part_dirty(row);
             }
         }
 
@@ -249,12 +262,8 @@ impl OutlineCache {
                 if name_changed {
                     for &pin_row in circuit.net_pin_rows(net_row) {
                         let part_row = circuit.pin_part_row(pin_row);
-                        self.mark_part_dirty(part_row, &mut dirty_parts);
+                        self.mark_part_dirty(part_row);
                     }
-                } else {
-                    // Display name unchanged (e.g. a pin joined/left a labelled net); still ensure
-                    // any newly attached pins' parts were marked above, and check any net whose key
-                    // stayed the same while display name changed.
                 }
             }
         }
@@ -268,20 +277,33 @@ impl OutlineCache {
             }
         }
 
-        // Reformat dirty parts.
-        let mut line_buf = String::with_capacity(128);
-        for row in dirty_parts {
+        // Reformat dirty parts, reusing existing arena slot capacity in place when possible.
+        for idx in 0..self.dirty_parts.len() {
+            let row = self.dirty_parts[idx];
             let pr = row.index();
             if let Some((s, e)) = self.part_ranges[pr].take() {
-                self.dead_bytes += (e - s) as usize;
+                self.live_bytes = self.live_bytes.saturating_sub((e - s) as usize);
             }
-            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut line_buf);
-            let start = u32::try_from(self.arena.len()).expect("outline arena overflow");
-            self.arena.extend_from_slice(line_buf.as_bytes());
-            let end = u32::try_from(self.arena.len()).expect("outline arena overflow");
-            self.part_ranges[pr] = Some((start, end));
+            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut self.line_buf);
+            let bytes = self.line_buf.as_bytes();
+            let len_u32 = u32::try_from(bytes.len()).expect("outline arena overflow");
+            if let Some((cap_s, cap_e)) = self.part_caps[pr]
+                && len_u32 <= cap_e - cap_s
+            {
+                let start_idx = cap_s as usize;
+                self.arena[start_idx..start_idx + bytes.len()].copy_from_slice(bytes);
+                self.part_ranges[pr] = Some((cap_s, cap_s + len_u32));
+            } else {
+                let start = u32::try_from(self.arena.len()).expect("outline arena overflow");
+                self.arena.extend_from_slice(bytes);
+                let end = u32::try_from(self.arena.len()).expect("outline arena overflow");
+                self.part_ranges[pr] = Some((start, end));
+                self.part_caps[pr] = Some((start, end));
+            }
+            self.live_bytes += bytes.len();
             self.part_has_long_field[pr] = has_long;
         }
+        self.dead_bytes = self.arena.len().saturating_sub(self.live_bytes);
 
         if need_reorder {
             self.ordered_parts
@@ -299,30 +321,39 @@ impl OutlineCache {
         self.revision = circuit.revision();
     }
 
-    fn mark_part_dirty(&mut self, row: PartRow, dirty: &mut Vec<PartRow>) {
+    fn mark_part_dirty(&mut self, row: PartRow) {
         let pr = row.index();
         if self.part_ranges[pr].is_some() {
             if let Some((s, e)) = self.part_ranges[pr].take() {
-                self.dead_bytes += (e - s) as usize;
+                self.live_bytes = self.live_bytes.saturating_sub((e - s) as usize);
             }
-            dirty.push(row);
-        } else if !dirty.contains(&row) {
-            dirty.push(row);
+            self.dirty_parts.push(row);
+        } else if !self.dirty_parts.contains(&row) {
+            self.dirty_parts.push(row);
         }
     }
 
     fn compact_arena(&mut self) {
-        let mut new_arena = Vec::with_capacity(self.arena.len().saturating_sub(self.dead_bytes));
+        self.part_caps.fill(None);
+        self.compact_buf.clear();
+        let needed = self.live_bytes;
+        if self.compact_buf.capacity() < needed {
+            self.compact_buf
+                .reserve(needed - self.compact_buf.capacity());
+        }
         for &row in &self.ordered_parts {
             let pr = row.index();
             if let Some((s, e)) = self.part_ranges[pr] {
-                let start = u32::try_from(new_arena.len()).expect("outline arena overflow");
-                new_arena.extend_from_slice(&self.arena[s as usize..e as usize]);
-                let end = u32::try_from(new_arena.len()).expect("outline arena overflow");
+                let start = u32::try_from(self.compact_buf.len()).expect("outline arena overflow");
+                self.compact_buf
+                    .extend_from_slice(&self.arena[s as usize..e as usize]);
+                let end = u32::try_from(self.compact_buf.len()).expect("outline arena overflow");
                 self.part_ranges[pr] = Some((start, end));
+                self.part_caps[pr] = Some((start, end));
             }
         }
-        self.arena = new_arena;
+        std::mem::swap(&mut self.arena, &mut self.compact_buf);
+        self.compact_buf.clear();
         self.dead_bytes = 0;
     }
 
@@ -330,6 +361,7 @@ impl OutlineCache {
         self.lineage = circuit.lineage();
         self.revision = circuit.revision();
         self.arena.clear();
+        self.live_bytes = 0;
         self.dead_bytes = 0;
         self.ordered_parts.clear();
         self.ordered_parts.extend(circuit.part_rows());
@@ -339,6 +371,8 @@ impl OutlineCache {
         let part_slots = circuit.part_ids.len();
         self.part_ranges.clear();
         self.part_ranges.resize(part_slots, None);
+        self.part_caps.clear();
+        self.part_caps.resize(part_slots, None);
         self.part_has_long_field.clear();
         self.part_has_long_field.resize(part_slots, false);
 
@@ -349,13 +383,14 @@ impl OutlineCache {
             self.net_display_names[net_row.index()] = circuit.net_display_name_id(net_row);
         }
 
-        let mut line_buf = String::with_capacity(128);
         for &row in &self.ordered_parts {
-            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut line_buf);
+            let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut self.line_buf);
             let start = u32::try_from(self.arena.len()).expect("outline arena overflow");
-            self.arena.extend_from_slice(line_buf.as_bytes());
+            self.arena.extend_from_slice(self.line_buf.as_bytes());
             let end = u32::try_from(self.arena.len()).expect("outline arena overflow");
             self.part_ranges[row.index()] = Some((start, end));
+            self.part_caps[row.index()] = Some((start, end));
+            self.live_bytes += (end - start) as usize;
             self.part_has_long_field[row.index()] = has_long;
         }
     }
@@ -415,17 +450,6 @@ pub(crate) fn part_symbol_name<'a>(
     symbols.try_get(sym).map_or("unknown", |def| def.name)
 }
 
-/// Computes ordered `PartRow`s for `outline` without mutating an [`OutlineCache`].
-pub(crate) fn ordered_part_rows(
-    circuit: &Circuit,
-    doc: &Doc,
-    symbols: &SymbolLibrary,
-) -> Vec<PartRow> {
-    let mut rows: Vec<PartRow> = circuit.part_rows().collect();
-    rows.sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
-    rows
-}
-
 /// Formats one unbudgeted `P ...` line into `out` and returns `true` if any field exceeds 1,024
 /// bytes (`CK15`).
 pub(crate) fn format_part_outline_line(
@@ -449,9 +473,11 @@ pub(crate) fn format_part_outline_line(
     out.push(' ');
     crate::keys::push_ck9_field(out, val);
 
-    let pins: Vec<PinRow> = circuit.part_pin_rows(row).collect();
-    if !pins.is_empty() {
+    let mut pins = circuit.part_pin_rows(row);
+    if let Some(first_pin) = pins.next() {
         out.push_str(" |");
+        out.push(' ');
+        has_long |= push_pin_net_pair(circuit, first_pin, out);
         for pin_row in pins {
             out.push(' ');
             has_long |= push_pin_net_pair(circuit, pin_row, out);
@@ -499,15 +525,15 @@ pub(crate) fn format_net_name_budgeted(
     net_row: NetRow,
     max_channel_bytes: usize,
     out: &mut String,
-) -> Option<(String, TextTruncation)> {
+) -> Option<TextTruncation> {
     let name = circuit.net_display_name(net_row);
     match circuit.net_key(net_row) {
         CircuitKey::Label(_) => {
             if let Some(lid) = circuit.net_labels(net_row).first().copied() {
                 let (text, trunc) =
-                    fit_document_string(name, TextTarget::LabelText(lid), max_channel_bytes);
+                    fit_document_string_cow(name, TextTarget::LabelText(lid), max_channel_bytes);
                 write_ck9_possibly_truncated(out, &text, trunc.as_ref());
-                trunc.map(|t| (text, t))
+                trunc
             } else {
                 crate::keys::push_ck9_field(out, name);
                 None
@@ -524,7 +550,7 @@ pub(crate) fn format_net_name_budgeted(
                 let des = circuit.part_designator(part_row);
                 let inner_budget = max_channel_bytes.saturating_sub(16);
                 let (des_text, trunc) =
-                    fit_document_string(des, TextTarget::PartDesignator(*part), inner_budget);
+                    fit_document_string_cow(des, TextTarget::PartDesignator(*part), inner_budget);
                 out.push_str("N(");
                 write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
                 if let Some(pin_row) = circuit.pin_row(*part, *pin)
@@ -536,7 +562,7 @@ pub(crate) fn format_net_name_budgeted(
                     let _ = write!(out, "#{pin}");
                 }
                 out.push(')');
-                trunc.map(|t| (des_text, t))
+                trunc
             } else {
                 out.push_str(name);
                 None
@@ -549,20 +575,21 @@ pub(crate) fn format_net_name_budgeted(
     }
 }
 
-/// Formats a bounded net key for `lines/1` and JSON (`CK15`: uses `net:label:<id>` when a
-/// label key is too large to fit inside `max_channel_bytes`).
-pub(crate) fn format_net_key_bounded(
+/// Writes a bounded net key directly into `out` (`CK15`), reusing `out`'s existing buffer.
+pub(crate) fn format_net_key_bounded_into(
     circuit: &Circuit,
     net_row: NetRow,
     max_channel_bytes: usize,
-) -> (String, Option<TextTruncation>) {
+    out: &mut String,
+) -> Option<TextTruncation> {
+    out.clear();
     let key = circuit.net_key(net_row);
-    let full = key.to_string();
-    if full.len() <= STRING_TRUNCATE_THRESHOLD
-        && super::text::ck9_field_json_escaped_len(&full) <= max_channel_bytes
-        && super::handle::json_encoded_string_len(&full) <= max_channel_bytes
+    let _ = write!(out, "{key}");
+    if out.len() <= STRING_TRUNCATE_THRESHOLD
+        && super::text::ck9_field_json_escaped_len(out) <= max_channel_bytes
+        && super::handle::json_encoded_string_len(out) <= max_channel_bytes
     {
-        return (full, None);
+        return None;
     }
     if let CircuitKey::Label(text) = key
         && let Some(&label_id) = circuit.net_labels(net_row).first()
@@ -575,7 +602,148 @@ pub(crate) fn format_net_key_bounded(
             preview_bytes: 0,
             omitted_bytes: text.len(),
         };
-        return (format!("net:label:{}", label_id.0), Some(trunc));
+        out.clear();
+        let _ = write!(out, "net:label:{}", label_id.0);
+        return Some(trunc);
     }
-    (full, None)
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use omnia_doc::{Command, Doc, ItemId, Orient, Params, Part, PlaceDef, Pt, Rect};
+    use omnia_symbols::SymbolLibrary;
+
+    use super::*;
+    use crate::{Format, RenderBudget, ViewContext, ViewRequest, ViewSpec};
+
+    #[test]
+    fn outline_cache_compact_arena_clears_freed_part_caps_before_slot_reuse() {
+        let symbols = SymbolLibrary::builtin();
+        let sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        let local_pins = vec![
+            Pt {
+                x: -2 * omnia_doc::GRID_NM,
+                y: 0,
+            },
+            Pt {
+                x: 2 * omnia_doc::GRID_NM,
+                y: 0,
+            },
+        ];
+        let local_bounds = Rect::new(
+            Pt {
+                x: -2 * omnia_doc::GRID_NM,
+                y: -omnia_doc::GRID_NM,
+            },
+            Pt {
+                x: 2 * omnia_doc::GRID_NM,
+                y: omnia_doc::GRID_NM,
+            },
+        )
+        .unwrap();
+
+        // Place 90 parts with ~100-byte values so the outline arena grows well past 4,096 bytes.
+        let long_val: Arc<str> = Arc::from("VAL_".repeat(25));
+        let mut cmds = Vec::with_capacity(90);
+        for i in 0..90i32 {
+            cmds.push(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: Pt {
+                        x: (i % 15) * 10 * omnia_doc::GRID_NM,
+                        y: (i / 15) * 10 * omnia_doc::GRID_NM,
+                    },
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(format!("R{}", i + 1)),
+                    value: Arc::clone(&long_val),
+                },
+                local_pins: local_pins.clone(),
+                local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            });
+        }
+        let c_init = doc.apply(Command::Batch(cmds)).unwrap();
+        let part_ids: Vec<_> = c_init
+            .added
+            .into_iter()
+            .map(|id| match id {
+                ItemId::Part(p) => p,
+                other => panic!("expected part, got {other:?}"),
+            })
+            .collect();
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut cache = OutlineCache::build(&circuit, &doc, &symbols);
+        assert!(cache.arena.len() > 8_192);
+
+        // Delete 75 parts (> 50% of arena + > 4,096 dead bytes) so `compact_arena()` shrinks it.
+        let freed_row = circuit.part_row(part_ids[74]).unwrap();
+        let arena_before_compact = cache.arena.len();
+        let del_items: Vec<ItemId> = part_ids[..75].iter().copied().map(ItemId::Part).collect();
+        let c_del = doc
+            .apply(Command::Delete {
+                items: del_items,
+                with_wires: false,
+            })
+            .unwrap();
+        circuit.update(&doc, &symbols, &c_del);
+        cache.update(&circuit, &doc, &symbols, &c_del);
+        assert_eq!(cache.dead_bytes, 0);
+        assert!(cache.arena.len() < arena_before_compact);
+        assert!(cache.part_caps[freed_row.index()].is_none());
+
+        // Re-add a new short-value part reusing `freed_row` and ensure no stale cap corrupts arena.
+        let c_readd = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: Pt {
+                        x: 0,
+                        y: 100 * omnia_doc::GRID_NM,
+                    },
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R900"),
+                    value: Arc::from("1k"),
+                },
+                local_pins,
+                local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            })
+            .unwrap();
+        let reused_id = match c_readd.added[..] {
+            [ItemId::Part(p)] => p,
+            ref other => panic!("expected re-added part, got {other:?}"),
+        };
+        circuit.update(&doc, &symbols, &c_readd);
+        cache.update(&circuit, &doc, &symbols, &c_readd);
+        assert_eq!(circuit.part_row(reused_id), Some(freed_row));
+
+        let mut fresh_cache = OutlineCache::build(&circuit, &doc, &symbols);
+        for fmt in [Format::Lines, Format::Json] {
+            let req = ViewRequest {
+                views: vec![ViewSpec::Outline { limit: None }],
+                budget: RenderBudget::Unlimited,
+                format: fmt,
+            };
+            let mut got = Vec::new();
+            let mut ctx_got =
+                ViewContext::new(&circuit, &doc, &symbols).with_outline_cache(&mut cache);
+            Circuit::render_with_context(&mut ctx_got, &req, &mut got).unwrap();
+
+            let mut expected = Vec::new();
+            let mut ctx_exp =
+                ViewContext::new(&circuit, &doc, &symbols).with_outline_cache(&mut fresh_cache);
+            Circuit::render_with_context(&mut ctx_exp, &req, &mut expected).unwrap();
+            assert_eq!(
+                got, expected,
+                "outline mismatch for {fmt:?} after compact+reuse"
+            );
+        }
+    }
 }
