@@ -11,8 +11,8 @@ use crate::{
     actions::{
         self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
         NextTab, Open, OpenRecent, Paste, PreviousTab, Redo, Save, SaveAs, ScreenKind, SelectAll,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit, ZoomIn,
-        ZoomOut,
+        ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit,
+        ZoomIn, ZoomOut,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar,
@@ -122,8 +122,8 @@ pub struct WindowStatePath(pub PathBuf);
 
 impl Global for WindowStatePath {}
 
-/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`, `U2.7`: error dialog, dirty-tab
-/// close, dirty-window quit, and launch-time recovery offer).
+/// Events emitted by [`Workspace`] for modal dialogs and screen transitions (`U2.4`, `U2.7`,
+/// `U3.4`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
     FileError(FileErrorReport),
@@ -133,6 +133,9 @@ pub enum WorkspaceEvent {
     QuitDirty(Vec<UnsavedItem>),
     RecoveryOffer(Vec<RecoveryEntry>),
     RecoveryOfferCleared,
+    ShowHome,
+    ShowWorkspace,
+    RecentFilesChanged,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -467,6 +470,7 @@ impl Workspace {
         sheet.documents.push(document);
         sheet.doc_subscriptions.push(sub);
         let index = sheet.documents.len() - 1;
+        cx.emit(WorkspaceEvent::ShowWorkspace);
         self.activate(index, window, cx);
     }
 
@@ -477,7 +481,11 @@ impl Workspace {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if index >= sheet.documents.len() || sheet.active == Some(index) {
+        if index >= sheet.documents.len() {
+            return;
+        }
+        cx.emit(WorkspaceEvent::ShowWorkspace);
+        if sheet.active == Some(index) {
             return;
         }
         self.apply_active_index(Some(index), window, cx);
@@ -1134,6 +1142,13 @@ impl Workspace {
             self.sync_active_ui(Some(window), cx);
             cx.notify();
         }
+        if self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.documents.is_empty())
+        {
+            cx.emit(WorkspaceEvent::ShowHome);
+        }
     }
 
     fn surface_file_error(
@@ -1536,6 +1551,7 @@ impl Workspace {
         }
         recent.record(entry);
         persist_recent_if_configured(cx);
+        cx.emit(WorkspaceEvent::RecentFilesChanged);
     }
 
     fn refresh_recent_camera_in_global(
@@ -1594,7 +1610,34 @@ impl Workspace {
         let target = matched.as_deref().unwrap_or(path);
         if cx.global_mut::<RecentFiles>().remove(target) {
             persist_recent_if_configured(cx);
+            cx.emit(WorkspaceEvent::RecentFilesChanged);
         }
+    }
+
+    /// Removes `path` from [`RecentFiles`] and persists `recent.ron` if configured (`UD7`, `U3.4`).
+    pub fn remove_recent_path(&self, path: &Path, cx: &mut Context<Self>) {
+        self.remove_from_recent(path, cx);
+    }
+
+    /// Updates the shared [`CommandState::screen`] when `Shell` switches screens (`U3.4`).
+    pub fn set_screen_kind(&mut self, screen: ScreenKind, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        sheet.state.update(cx, |state, cx| {
+            if state.screen != screen {
+                state.screen = screen;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Transitions to the Home screen while keeping open documents intact (`UD15`, `UINV5`).
+    pub fn show_home(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("file.home", cx) {
+            return;
+        }
+        cx.emit(WorkspaceEvent::ShowHome);
     }
 
     /// Activates the next tab, wrapping around (Window > Next Tab, Ctrl+Tab).
@@ -1668,7 +1711,7 @@ impl Workspace {
         self.sync_active_metadata(window, follow_parts, cx);
     }
 
-    fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(crate) fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -2266,6 +2309,78 @@ impl Workspace {
         cx.emit(WorkspaceEvent::RecoveryOfferCleared);
     }
 
+    /// Restores a recovery card selected on the Home screen (`UD9`, `UD15`).
+    pub fn restore_entry_from_home(
+        &mut self,
+        entry: RecoveryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_recovery.retain(|e| e.id != entry.id);
+        }
+        self.begin_restore_entry(entry, window, cx);
+    }
+
+    /// Discards a recovery card selected on the Home screen (`UD9`, `UD15`).
+    pub fn discard_recovery_entry_from_home(
+        &mut self,
+        entry: RecoveryEntry,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_recovery.retain(|e| e.id != entry.id);
+        }
+        let dir = entry
+            .doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        if let Some(dir) = dir
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+        }
+    }
+
+    /// Opens a bundled template as a new untitled document (`UD15`).
+    pub fn open_template(
+        &mut self,
+        title: SharedString,
+        bytes: &[u8],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let library = sheet.library.clone();
+        match files::load_doc_from_bytes(bytes, &library) {
+            Ok(doc) => {
+                let doc_entity = cx.new(|_| doc);
+                self.open_doc(doc_entity, None, title, window, cx);
+            }
+            Err(err) => {
+                self.surface_file_error(
+                    FileErrorReport {
+                        title: err.dialog_title().into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: title,
+                        reason: err.reason().into(),
+                        detail: err.detail().map(Into::into),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
+                    None,
+                    cx,
+                );
+            }
+        }
+    }
+
     fn emit_recovery_offer_update(&self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
@@ -2858,6 +2973,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowHome, _, cx| {
+                this.show_home(cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.next_tab(window, cx);

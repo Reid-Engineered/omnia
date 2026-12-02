@@ -4,6 +4,7 @@ pub mod chrome;
 pub mod dialogs;
 pub mod document;
 pub mod files;
+pub mod home;
 pub mod instruments;
 pub mod key_target;
 pub mod keymap;
@@ -20,6 +21,7 @@ pub mod widgets;
 pub mod workspace;
 
 pub use files::{ErrorAction, FileError, FileErrorReport};
+pub use home::HomeScreen;
 pub use recovery::{
     RECOVERY_LOCK_EXTENSION, RecoveryDir, RecoveryEntry, RecoveryMeta, RecoveryOrigin,
     is_recovery_id_locked, recovery_lock_path, try_lock_recovery_id,
@@ -64,6 +66,17 @@ pub fn application() -> gpui::Application {
     gpui_platform::application().with_assets(assets::Assets)
 }
 
+/// Opens the main window per `UD15`: on Home when `home` is set or `paths` is empty, and on
+/// the workspace opening `paths` when files were passed without `--home`.
+pub fn open_app(
+    cx: &mut App,
+    frames: Option<NonZeroU64>,
+    home: bool,
+    paths: Vec<PathBuf>,
+) -> gpui::Result<WindowHandle<Shell>> {
+    open_shell_window(cx, frames, home || paths.is_empty(), paths)
+}
+
 /// Opens the main window: `Shell` over a `Workspace` with one untitled document, at UK1's
 /// default size, with the shell's keymap (UD3). The canvas's standalone keymap is not bound
 /// beside it (UINV4; `omnia_canvas::keymap`): Esc reaches `SheetCanvas::cancel` through the
@@ -75,13 +88,22 @@ pub fn open_workspace(
     open_workspace_with_paths(cx, frames, Vec::new())
 }
 
-/// Opens the main window with optional CLI file `paths` (`UD7`, `UD15`, section 10).
+/// Opens the main window on `Workspace` with optional CLI file `paths` (`UD7`, `UD15`, section 10).
 ///
 /// When `paths` is empty, opens one untitled document (`"Untitled 1"`). When `paths` is non-empty,
 /// opens each path in a loading tab without creating a stray untitled document.
 pub fn open_workspace_with_paths(
     cx: &mut App,
     frames: Option<NonZeroU64>,
+    paths: Vec<PathBuf>,
+) -> gpui::Result<WindowHandle<Shell>> {
+    open_shell_window(cx, frames, false, paths)
+}
+
+fn open_shell_window(
+    cx: &mut App,
+    frames: Option<NonZeroU64>,
+    start_on_home: bool,
     paths: Vec<PathBuf>,
 ) -> gpui::Result<WindowHandle<Shell>> {
     ActiveTheme::install(cx);
@@ -99,7 +121,9 @@ pub fn open_workspace_with_paths(
     .detach();
     let bounds = chrome::title_bar::default_window_bounds(cx);
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
-        let workspace = if paths.is_empty() {
+        let workspace = if start_on_home {
+            cx.new(|cx| Workspace::new(None).with_empty_sheet(cx))
+        } else if paths.is_empty() {
             cx.new(|cx| Workspace::new(frames).with_sheet(cx))
         } else {
             cx.new(|cx| Workspace::new(frames).with_paths(paths, cx))
@@ -109,7 +133,11 @@ pub fn open_workspace_with_paths(
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
             });
         }
-        cx.new(|cx| Shell::new(workspace, window, cx))
+        if start_on_home {
+            cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx))
+        } else {
+            cx.new(|cx| Shell::new(workspace, window, cx))
+        }
     })?;
     cx.activate(true);
     Ok(window)

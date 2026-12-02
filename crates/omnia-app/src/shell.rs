@@ -15,10 +15,11 @@
 //! children, the sheet among them, replay unless they changed themselves (D7, G6).
 
 use crate::{
-    actions::{KeyContext, Quit},
+    actions::{CommandState, KeyContext, Quit, ScreenKind},
     chrome::{MenuBar, title_bar},
     dialogs::{ErrorDialog, ErrorDialogEvent, UnsavedChoice, UnsavedDialog, UnsavedDialogEvent},
     files::{ErrorAction, FileErrorReport},
+    home::{HomeEvent, HomeScreen},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
@@ -26,18 +27,19 @@ use crate::{
     workspace::{Workspace, WorkspaceEvent},
 };
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, IntoElement, Render, Role, StyleRefinement,
-    Subscription, Window, deferred, div, prelude::*,
+    AnyView, App, Context, Entity, FocusHandle, Focusable as _, IntoElement, Render, Role,
+    StyleRefinement, Subscription, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
-use std::rc::Rc;
+use std::{num::NonZeroU64, rc::Rc};
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
 
-/// The screen `Shell` shows. `Home` and `FirstBoot` arrive with U3.4 and U3.5 and reuse the
-/// router outside any `Workspace`.
+/// The screen `Shell` shows. `Home` reuses the `Shell`-hosted router outside any `Workspace`
+/// (`U3.4`, `UD15`); `FirstBoot` arrives with `U3.5`.
 pub enum Screen {
+    Home(Entity<HomeScreen>),
     Workspace(Entity<Workspace>),
 }
 
@@ -52,33 +54,34 @@ enum ModalKind {
 /// The window root (UD4).
 pub struct Shell {
     router: Entity<KeyTargetRouter>,
+    workspace: Entity<Workspace>,
+    home: Entity<HomeScreen>,
     screen: Screen,
+    frames_remaining: Option<NonZeroU64>,
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
     recovery_dialog: Option<Entity<RecoveryDialog>>,
     _workspace_subscription: Subscription,
+    _home_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
 }
 
 impl Shell {
-    /// Installs the window's router, makes `workspace` the screen, wires close/quit and modal
-    /// handlers, and focuses its sheet.
-    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn build(
+        workspace: Entity<Workspace>,
+        start_on_home: bool,
+        frames_remaining: Option<NonZeroU64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let router = KeyTargetRouter::install(window, cx);
-        let canvas = workspace.read(cx).canvas().cloned();
-        if let Some(canvas) = &canvas {
-            let sheet = canvas.downgrade();
-            router.update(cx, |router, _| {
-                router.set_sheet_cancel(move |window, cx| {
-                    let _ = sheet.update(cx, |canvas, cx| canvas.cancel(window, cx));
-                });
-            });
-            let focus = canvas.read(cx).focus_handle().clone();
-            window.focus(&focus, cx);
-        } else if let Some(focus) = workspace.read(cx).focus_handle().cloned() {
-            window.focus(&focus, cx);
-        }
+        let (command_state, toast_layer) = {
+            let ws = workspace.read(cx);
+            (ws.command_state().cloned(), ws.toast_layer().cloned())
+        };
+        let command_state = command_state.unwrap_or_else(|| cx.new(|_| CommandState::default()));
+        let home = cx.new(|cx| HomeScreen::new(command_state, toast_layer, cx));
 
         let shell_weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -94,30 +97,114 @@ impl Shell {
                 shell.on_workspace_event(ws, event, window, cx);
             },
         );
+        let home_subscription =
+            cx.subscribe_in(&home, window, |shell, _, event: &HomeEvent, window, cx| {
+                shell.on_home_event(event, window, cx);
+            });
         let modal = cx.new(|_| ModalLayer::default());
+
+        let initial_screen = if start_on_home {
+            Screen::Home(home.clone())
+        } else {
+            Screen::Workspace(workspace.clone())
+        };
 
         let mut shell = Self {
             router,
-            screen: Screen::Workspace(workspace.clone()),
+            workspace: workspace.clone(),
+            home: home.clone(),
+            screen: initial_screen,
+            frames_remaining: start_on_home.then_some(frames_remaining).flatten(),
             modal,
             modal_kind: None,
             recovery_dialog: None,
             _workspace_subscription: workspace_subscription,
+            _home_subscription: home_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
         };
-        workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
-        shell.open_pending_recovery_if_any(&workspace, window, cx);
+
+        if start_on_home {
+            shell.apply_home_state(window, cx);
+        } else {
+            shell.apply_workspace_focus(&workspace, window, cx);
+            workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
+            shell.open_pending_recovery_if_any(&workspace, window, cx);
+        }
         shell
+    }
+
+    /// Installs the window's router, makes `workspace` the screen, wires close/quit and modal
+    /// handlers, and focuses its sheet.
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(workspace, false, None, window, cx)
+    }
+
+    /// Installs the window's router and opens on [`Screen::Home`] while keeping `workspace` ready
+    /// for opening/creating documents (`UD15`, `U3.4`).
+    pub fn new_on_home(
+        workspace: Entity<Workspace>,
+        frames_remaining: Option<NonZeroU64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(workspace, true, frames_remaining, window, cx)
+    }
+
+    fn apply_workspace_focus(
+        &self,
+        workspace: &Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let canvas = workspace.read(cx).canvas().cloned();
+        if let Some(canvas) = &canvas {
+            let sheet = canvas.downgrade();
+            self.router.update(cx, |router, _| {
+                router.set_sheet_cancel(move |window, cx| {
+                    let _ = sheet.update(cx, |canvas, cx| canvas.cancel(window, cx));
+                });
+            });
+            let focus = canvas.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        } else if let Some(focus) = workspace.read(cx).focus_handle().cloned() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn apply_home_state(&self, window: &mut Window, cx: &mut App) {
+        self.workspace
+            .update(cx, |ws, cx| ws.set_screen_kind(ScreenKind::Home, cx));
+        self.router.update(cx, |router, _| {
+            router.set_sheet_cancel(|_, _| {});
+        });
+        self.home.update(cx, |home, cx| {
+            home.refresh(cx);
+            home.title_bar()
+                .update(cx, |bar, cx| bar.set_document(None, false, window, cx));
+        });
+        if !self.modal.read(cx).is_open() {
+            let focus = self.home.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
     }
 
     pub fn router(&self) -> &Entity<KeyTargetRouter> {
         &self.router
     }
 
+    pub fn home(&self) -> &Entity<HomeScreen> {
+        &self.home
+    }
+
+    pub fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
     pub fn workspace(&self) -> Option<&Entity<Workspace>> {
         match &self.screen {
             Screen::Workspace(workspace) => Some(workspace),
+            Screen::Home(_) => None,
         }
     }
 
@@ -130,13 +217,34 @@ impl Shell {
         self.renders
     }
 
+    /// Switches the active screen to [`Screen::Home`], keeping open documents intact (`UD15`).
+    pub fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Workspace::close_overlays(&self.workspace, cx);
+        self.screen = Screen::Home(self.home.clone());
+        self.apply_home_state(window, cx);
+        cx.notify();
+    }
+
+    /// Switches the active screen to [`Screen::Workspace`].
+    pub fn show_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home.update(cx, |home, cx| home.close_overlays(cx));
+        self.screen = Screen::Workspace(self.workspace.clone());
+        let ws = self.workspace.clone();
+        ws.update(cx, |ws, cx| {
+            ws.set_screen_kind(ScreenKind::Workspace, cx);
+            ws.sync_active_ui(Some(window), cx);
+        });
+        if !self.modal.read(cx).is_open() {
+            self.apply_workspace_focus(&ws, window, cx);
+        }
+        cx.notify();
+    }
+
     fn handle_window_should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.modal.read(cx).is_open() {
             return false;
         }
-        let Some(ws) = self.workspace().cloned() else {
-            return true;
-        };
+        let ws = self.workspace.clone();
         let dirty = ws.read(cx).dirty_documents(cx);
         if dirty.is_empty() {
             ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
@@ -156,6 +264,7 @@ impl Shell {
 
     fn prepare_for_modal(&self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
         Workspace::close_overlays(ws, cx);
+        self.home.update(cx, |home, cx| home.close_overlays(cx));
         if let Some(canvas) = ws.read(cx).canvas().cloned()
             && matches!(
                 canvas.read(cx).tool_state(cx),
@@ -388,7 +497,10 @@ impl Shell {
     ) {
         self.close_modal(window, cx);
         if restored {
-            if let Some(canvas) = ws.read(cx).canvas().cloned() {
+            if matches!(self.screen, Screen::Home(_)) {
+                let focus = self.home.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            } else if let Some(canvas) = ws.read(cx).canvas().cloned() {
                 let focus = canvas.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
             } else if let Some(focus) = ws.read(cx).focus_handle().cloned() {
@@ -457,6 +569,9 @@ impl Shell {
                     self.close_modal(window, cx);
                     self.drain_next_modal(ws, window, cx);
                 }
+                if matches!(self.screen, Screen::Home(_)) {
+                    self.home.update(cx, |home, cx| home.refresh(cx));
+                }
             }
             WorkspaceEvent::CloseDirty(doc) => {
                 if self.modal.read(cx).is_open() {
@@ -477,7 +592,10 @@ impl Shell {
             WorkspaceEvent::CloseDirtyCleared => {
                 if self.modal_kind == Some(ModalKind::CloseDirty) {
                     self.close_modal(window, cx);
-                    if let Some(canvas) = ws.read(cx).canvas().cloned() {
+                    if matches!(self.screen, Screen::Home(_)) {
+                        let focus = self.home.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    } else if let Some(canvas) = ws.read(cx).canvas().cloned() {
                         let focus = canvas.read(cx).focus_handle().clone();
                         window.focus(&focus, cx);
                     } else if let Some(focus) = ws.read(cx).focus_handle().cloned() {
@@ -502,6 +620,65 @@ impl Shell {
                     self.finish_recovery_modal(ws, restored, window, cx);
                 }
             }
+            WorkspaceEvent::ShowHome => {
+                if !matches!(self.screen, Screen::Home(_)) {
+                    self.show_home(window, cx);
+                }
+            }
+            WorkspaceEvent::ShowWorkspace => {
+                if !matches!(self.screen, Screen::Workspace(_)) {
+                    self.show_workspace(window, cx);
+                }
+            }
+            WorkspaceEvent::RecentFilesChanged => {
+                if matches!(self.screen, Screen::Home(_)) {
+                    self.home.update(cx, |home, cx| home.refresh(cx));
+                }
+            }
+        }
+    }
+
+    fn on_home_event(&mut self, event: &HomeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.workspace.clone();
+        match event {
+            HomeEvent::NewDesign => {
+                ws.update(cx, |ws, cx| {
+                    ws.new_document(window, cx);
+                });
+            }
+            HomeEvent::OpenPrompt => {
+                ws.update(cx, |ws, cx| ws.open_prompt(window, cx));
+            }
+            HomeEvent::OpenPaths(paths) => {
+                ws.update(cx, |ws, cx| ws.open_paths(paths.clone(), window, cx));
+            }
+            HomeEvent::OpenRecent(path) => {
+                ws.update(cx, |ws, cx| ws.open_recent_path(path.clone(), window, cx));
+            }
+            HomeEvent::OpenRecentIndex(index) => {
+                ws.update(cx, |ws, cx| ws.open_recent_index(*index, window, cx));
+            }
+            HomeEvent::RestoreRecovery(entry) => {
+                ws.update(cx, |ws, cx| {
+                    ws.restore_entry_from_home(entry.clone(), window, cx);
+                });
+            }
+            HomeEvent::DiscardRecovery(entry) => {
+                self.home
+                    .update(cx, |home, cx| home.remove_recovery_entry(&entry.id, cx));
+                ws.update(cx, |ws, cx| {
+                    ws.discard_recovery_entry_from_home(entry.clone(), cx);
+                });
+            }
+            HomeEvent::RemoveRecent(path) => {
+                ws.update(cx, |ws, cx| ws.remove_recent_path(path, cx));
+                self.home.update(cx, |home, cx| home.refresh(cx));
+            }
+            HomeEvent::OpenTemplate(tpl) => {
+                ws.update(cx, |ws, cx| {
+                    ws.open_template(tpl.title.clone(), tpl.bytes, window, cx);
+                });
+            }
         }
     }
 }
@@ -509,20 +686,35 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        if matches!(self.screen, Screen::Home(_))
+            && let Some(remaining) = self.frames_remaining
+        {
+            self.frames_remaining = NonZeroU64::new(remaining.get() - 1);
+            if self.frames_remaining.is_some() {
+                window.request_animation_frame();
+            } else {
+                window.on_next_frame(|_, cx| cx.quit());
+            }
+        }
         let active = theme::theme(cx);
         let modal_open = self.modal.read(cx).is_open();
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
         if !modal_open {
             root = root.on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if !this.modal.read(cx).is_open()
-                    && let Some(ws) = this.workspace().cloned()
-                {
-                    ws.update(cx, |ws, cx| ws.request_quit(window, cx));
+                if !this.modal.read(cx).is_open() {
+                    this.workspace
+                        .update(cx, |ws, cx| ws.request_quit(window, cx));
                 }
             }));
         }
         let screen = match &self.screen {
+            Screen::Home(home) => {
+                if !modal_open {
+                    root = MenuBar::attach_actions(home.read(cx).menu_bar(), root);
+                }
+                home.clone().into()
+            }
             Screen::Workspace(workspace) => {
                 if !modal_open && let Some(menu_bar) = workspace.read(cx).menu_bar() {
                     root = MenuBar::attach_actions(menu_bar, root);
