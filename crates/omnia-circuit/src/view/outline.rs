@@ -334,6 +334,7 @@ impl OutlineCache {
     }
 
     fn compact_arena(&mut self) {
+        self.part_caps.fill(None);
         self.compact_buf.clear();
         let needed = self.live_bytes;
         if self.compact_buf.capacity() < needed {
@@ -606,4 +607,143 @@ pub(crate) fn format_net_key_bounded_into(
         return Some(trunc);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use omnia_doc::{Command, Doc, ItemId, Orient, Params, Part, PlaceDef, Pt, Rect};
+    use omnia_symbols::SymbolLibrary;
+
+    use super::*;
+    use crate::{Format, RenderBudget, ViewContext, ViewRequest, ViewSpec};
+
+    #[test]
+    fn outline_cache_compact_arena_clears_freed_part_caps_before_slot_reuse() {
+        let symbols = SymbolLibrary::builtin();
+        let sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        let local_pins = vec![
+            Pt {
+                x: -2 * omnia_doc::GRID_NM,
+                y: 0,
+            },
+            Pt {
+                x: 2 * omnia_doc::GRID_NM,
+                y: 0,
+            },
+        ];
+        let local_bounds = Rect::new(
+            Pt {
+                x: -2 * omnia_doc::GRID_NM,
+                y: -omnia_doc::GRID_NM,
+            },
+            Pt {
+                x: 2 * omnia_doc::GRID_NM,
+                y: omnia_doc::GRID_NM,
+            },
+        )
+        .unwrap();
+
+        // Place 90 parts with ~100-byte values so the outline arena grows well past 4,096 bytes.
+        let long_val: Arc<str> = Arc::from("VAL_".repeat(25));
+        let mut cmds = Vec::with_capacity(90);
+        for i in 0..90i32 {
+            cmds.push(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: Pt {
+                        x: (i % 15) * 10 * omnia_doc::GRID_NM,
+                        y: (i / 15) * 10 * omnia_doc::GRID_NM,
+                    },
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(format!("R{}", i + 1)),
+                    value: Arc::clone(&long_val),
+                },
+                local_pins: local_pins.clone(),
+                local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            });
+        }
+        let c_init = doc.apply(Command::Batch(cmds)).unwrap();
+        let part_ids: Vec<_> = c_init
+            .added
+            .into_iter()
+            .map(|id| match id {
+                ItemId::Part(p) => p,
+                other => panic!("expected part, got {other:?}"),
+            })
+            .collect();
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut cache = OutlineCache::build(&circuit, &doc, &symbols);
+        assert!(cache.arena.len() > 8_192);
+
+        // Delete 75 parts (> 50% of arena + > 4,096 dead bytes) so `compact_arena()` shrinks it.
+        let freed_row = circuit.part_row(part_ids[74]).unwrap();
+        let arena_before_compact = cache.arena.len();
+        let del_items: Vec<ItemId> = part_ids[..75].iter().copied().map(ItemId::Part).collect();
+        let c_del = doc
+            .apply(Command::Delete {
+                items: del_items,
+                with_wires: false,
+            })
+            .unwrap();
+        circuit.update(&doc, &symbols, &c_del);
+        cache.update(&circuit, &doc, &symbols, &c_del);
+        assert_eq!(cache.dead_bytes, 0);
+        assert!(cache.arena.len() < arena_before_compact);
+        assert!(cache.part_caps[freed_row.index()].is_none());
+
+        // Re-add a new short-value part reusing `freed_row` and ensure no stale cap corrupts arena.
+        let c_readd = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: sym,
+                    at: Pt {
+                        x: 0,
+                        y: 100 * omnia_doc::GRID_NM,
+                    },
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R900"),
+                    value: Arc::from("1k"),
+                },
+                local_pins,
+                local_bounds,
+                def: PlaceDef::Unmodelled,
+                params: Params::new(),
+            })
+            .unwrap();
+        let reused_id = match c_readd.added[..] {
+            [ItemId::Part(p)] => p,
+            ref other => panic!("expected re-added part, got {other:?}"),
+        };
+        circuit.update(&doc, &symbols, &c_readd);
+        cache.update(&circuit, &doc, &symbols, &c_readd);
+        assert_eq!(circuit.part_row(reused_id), Some(freed_row));
+
+        let mut fresh_cache = OutlineCache::build(&circuit, &doc, &symbols);
+        for fmt in [Format::Lines, Format::Json] {
+            let req = ViewRequest {
+                views: vec![ViewSpec::Outline { limit: None }],
+                budget: RenderBudget::Unlimited,
+                format: fmt,
+            };
+            let mut got = Vec::new();
+            let mut ctx_got =
+                ViewContext::new(&circuit, &doc, &symbols).with_outline_cache(&mut cache);
+            Circuit::render_with_context(&mut ctx_got, &req, &mut got).unwrap();
+
+            let mut expected = Vec::new();
+            let mut ctx_exp =
+                ViewContext::new(&circuit, &doc, &symbols).with_outline_cache(&mut fresh_cache);
+            Circuit::render_with_context(&mut ctx_exp, &req, &mut expected).unwrap();
+            assert_eq!(
+                got, expected,
+                "outline mismatch for {fmt:?} after compact+reuse"
+            );
+        }
+    }
 }

@@ -786,22 +786,29 @@ coordinator-authorized `CINV6` scope, fixed warm-path heap allocations across
 updated for dev-dep; pre-sized scratch/free-range coalescing, label-slot preference, Tier-0
 `value_unparsed_cache` + best-fit/sized pools, scratch-backed view/render/since paths across all
 views and both `Lines`/`Json` pagination probes, and focus frontier slice reuse without
-ping-pong). All 3 `alloc_circuit` proofs pass in both debug (`44.07s` in full suite) and
-`--release` (`4.13s`)
-with negative controls (`> 0` allocs), zero warm allocations/reallocs (`alloc == 0 && realloc == 0`)
-across queries/views/`bindings`/edits, and single-Vec oversized `CK8` storage (`> 262,144` facts,
-lossless multi-page `Lines`/`Json` continuation, truncation/eviction, and `0`-alloc next ordinary
-edits). M1 Max dev measurements (non-certifying) pass `CB3` (`<= 0.042 us` vs `50 us`), `CB4`
-(`<= 154 us` vs `500 us`), `CB5` (`<= 169 us` vs `2 ms`), `CB6 Lines` (`1.43 ms` vs `5 ms`), and
-`XD9` (`35–44 us`), while surfacing `C1.8` triage findings: `CB10` resident `10k` heap `56,813,879`
-bytes (`54.18 MiB` vs `40 MiB`, dominated by `Journal` `32.70 MB` with eager `262,144`-slot
-`facts_ring` + `Circuit` `22.44 MB`), `CB1` `move_100_parts_10k` `p99 = 69.4 ms` (`Circuit::update`
-`~45.5 ms`; `Journal::record` `0.10–0.24 ms`; `OutlineCache::update` `0.20–0.23 ms`), `CB2` `build`
-`p99 = 64.4 ms`, and `CB6 Json` `8.01 ms`. Verified `cargo fmt --all --check`, `cargo clippy` across
-all 11 non-GPUI crates `--all-targets -- -D warnings`, `cargo test -p omnia-circuit` (`37` unit +
-`3` alloc + `8` bindings + `12` findings + `10` graph + `3` invariants + `25` views + `4` doc =
-`102` passed), `cargo test --release -p omnia-circuit --test alloc_circuit`, `cargo deny check`,
-`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check`; `benches/circuit`
-was verified locally with `-D warnings`, `--test`, and `circuit-mem-probe` via a scratch runner
-because `gpui_apple` lacks macOS Metal toolchain (full `omnia-bench` CI build/test runs on
-`windows-latest`). Rule-1 and zero-`#[allow]`/`#[expect]` scans clean.
+ping-pong, `OutlineCache::compact_arena` `part_caps.fill(None)` with unit regression test
+`outline_cache_compact_arena_clears_freed_part_caps_before_slot_reuse`). All 3 `alloc_circuit`
+proofs pass in both debug (`44.16s` in full suite) and `--release` (`4.15s`) with negative controls
+(`> 0` allocs), zero warm allocations/reallocs (`alloc == 0 && realloc == 0`) across
+queries/views/`bindings`/edits (including real `doc.undo()`, real `names.case` `"SIG"`/`"bus"`
+collision against `"BUS"`, and byte-identity vs non-scratch `render_with_context`/`render_since`),
+and single-Vec oversized `CK8` storage (`> 262,144` facts, lossless multi-page `Lines`/`Json`
+continuation, truncation/eviction, and `0`-alloc next ordinary edits). In `benches/circuit.rs`,
+`cb4_since` populates the full `1,024`-revision bounded journal (`journal.base_revision()`), and
+`CB4`/`CB5` pre-build `ViewRequest` pools outside timed sections. M1 Max dev measurements
+(non-certifying) pass `CB3` (`<= 0.042 us` vs `50 us`), `CB4` (`<= 0.465 ms` vs `0.5 ms` including
+whole `1,024`-revision `since` at `0.465 ms` `Lines` / `0.446 ms` `Json`), `CB5` (`<= 0.158 ms` vs
+`2 ms`), `CB6 Lines` (`1.40 ms` vs `5 ms`), and `XD9` (`0.048–0.050 ms`), while surfacing `C1.8`
+triage findings: `CB10` resident `10k` heap `56,813,879` bytes (`54.18 MiB` vs `40 MiB`, dominated by
+`Journal` `32.70 MB` with eager `262,144`-slot `facts_ring` + `Circuit` `22.44 MB`), `CB1`
+`move_100_parts_10k` `p99 = 68.03 ms` (`Circuit::update` `~45.5 ms`; `Journal::record`
+`0.10–0.24 ms`; `OutlineCache::update` `0.20–0.23 ms`), `CB2` `build` `p99 = 63.50 ms`, and
+`CB6 Json` `8.00 ms`. Verified `cargo fmt --all --check`, `cargo clippy` across all 11 non-GPUI
+crates `--all-targets -- -D warnings`, `cargo test -p omnia-circuit` (`38` unit + `3` alloc + `8`
+bindings + `12` findings + `10` graph + `3` invariants + `25` views + `4` doc = `103` passed),
+`cargo test --release -p omnia-circuit --test alloc_circuit` (`3` passed), `cargo deny check`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check`;
+`benches/circuit` was verified locally with `-D warnings`, `--test`, `--bench`, and
+`circuit-mem-probe` via a scratch runner because `gpui_apple` lacks macOS Metal toolchain (full
+`omnia-bench` CI build/test runs on `windows-latest`). Merged current `origin/main` cleanly;
+Rule-1 and zero-`#[allow]`/`#[expect]` scans clean.

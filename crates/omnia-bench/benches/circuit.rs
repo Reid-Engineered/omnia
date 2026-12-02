@@ -158,6 +158,7 @@ mod mem_probe {
 #[cfg(not(feature = "circuit-mem-probe"))]
 mod timing {
     use std::hint::black_box;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use criterion::Criterion;
@@ -165,11 +166,12 @@ mod timing {
     use omnia_bench::generate::{StressSheet, generate};
     use omnia_bench::stats::Summary;
     use omnia_circuit::{
-        Circuit, CircuitKey, EntityKinds, Format, Journal, NetRow, OutlineCache, RenderBudget,
-        RenderScratch, SinceRequest, ViewContext, ViewRequest, ViewSpec,
+        Circuit, CircuitKey, EntityKinds, Format, JOURNAL_MAX_REVISIONS, Journal, NetRow,
+        OutlineCache, RenderBudget, RenderScratch, SinceRequest, ViewContext, ViewRequest,
+        ViewSpec,
     };
     use omnia_doc::prefs::FollowPolicy;
-    use omnia_doc::{Command, GRID_NM, ItemId, PartId, Pt, WireId};
+    use omnia_doc::{Command, GRID_NM, ItemId, PartId, Pt, TextField, WireId};
     use omnia_symbols::SymbolLibrary;
 
     const SEED: u64 = 42;
@@ -581,29 +583,40 @@ mod timing {
 
     pub fn bench_cb4_cb5_cb6_views(c: &mut Criterion) {
         let symbols = SymbolLibrary::builtin();
-        let follow = FollowPolicy::new(false, 10, false).expect("valid policy");
         let mut doc = generate(StressSheet::Parts10k, SEED);
         let mut circuit = Circuit::build(&doc, &symbols);
         let mut journal = Journal::open(&circuit, &doc);
         let mut outline_cache = OutlineCache::build(&circuit, &doc, &symbols);
-        let targets = build_targets(&circuit);
 
-        // Apply one real incremental edit so `journal` carries live `since` history.
-        let base_rev = doc.revision();
-        let moved: Vec<ItemId> = (0..10).map(|i| ItemId::Part(PartId(i))).collect();
-        let ch = doc
-            .apply(Command::Move {
-                follow,
-                items: moved,
-                delta: Pt {
-                    x: GRID_NM,
-                    y: GRID_NM,
-                },
-            })
-            .expect("setup edit");
-        circuit.update(&doc, &symbols, &ch);
-        journal.record(&circuit, &doc, &ch);
-        outline_cache.update(&circuit, &doc, &symbols, &ch);
+        // Populate the full journal ring (`JOURNAL_MAX_REVISIONS = 1_024`) with varied single-part
+        // edits so `CB4` `since` consolidates across the entire bounded journal (`base_revision()`).
+        let part_ids: Vec<PartId> = circuit.part_rows().map(|r| circuit.part_id(r)).collect();
+        let val_a: Arc<str> = Arc::from("10k");
+        let val_b: Arc<str> = Arc::from("22k");
+        for step in 0..JOURNAL_MAX_REVISIONS {
+            let pid = part_ids[(step * 7) % 256.min(part_ids.len())];
+            let next_val = if doc
+                .part(pid)
+                .is_some_and(|p| p.value.as_ref() == val_a.as_ref())
+            {
+                Arc::clone(&val_b)
+            } else {
+                Arc::clone(&val_a)
+            };
+            let ch = doc
+                .apply(Command::SetText {
+                    item: ItemId::Part(pid),
+                    field: TextField::Value,
+                    text: next_val,
+                })
+                .expect("populate full journal revision");
+            circuit.update(&doc, &symbols, &ch);
+            journal.record(&circuit, &doc, &ch);
+            outline_cache.update(&circuit, &doc, &symbols, &ch);
+        }
+        assert_eq!(journal.retained_revisions(), JOURNAL_MAX_REVISIONS);
+        let since_base = journal.base_revision();
+        let targets = build_targets(&circuit);
 
         let mut scratch = RenderScratch::new();
         let mut out = Vec::with_capacity(512 * 1024);
@@ -621,6 +634,49 @@ mod timing {
                 budget: RenderBudget::default(),
                 format: fmt,
             };
+            let focus_reqs: Vec<ViewRequest> = targets
+                .focus_handles
+                .iter()
+                .map(|at| ViewRequest {
+                    views: vec![ViewSpec::Focus {
+                        at: at.clone(),
+                        depth: Some(2),
+                    }],
+                    budget: RenderBudget::default(),
+                    format: fmt,
+                })
+                .collect();
+            let net_reqs: Vec<ViewRequest> = targets
+                .net_handles
+                .iter()
+                .map(|name| ViewRequest {
+                    views: vec![ViewSpec::Net { name: name.clone() }],
+                    budget: RenderBudget::default(),
+                    format: fmt,
+                })
+                .collect();
+            let context_reqs: Vec<ViewRequest> = targets
+                .focus_handles
+                .iter()
+                .zip(targets.net_handles.iter())
+                .map(|(at, name)| ViewRequest {
+                    views: vec![
+                        ViewSpec::Outline { limit: Some(120) },
+                        ViewSpec::Focus {
+                            at: at.clone(),
+                            depth: Some(2),
+                        },
+                        ViewSpec::Net { name: name.clone() },
+                        ViewSpec::Findings {
+                            tier: None,
+                            handle: None,
+                        },
+                    ],
+                    budget: RenderBudget::default(),
+                    format: fmt,
+                })
+                .collect();
+
             time_query_loop(
                 &format!("cb4_outline_page_{fmt_tag}_10k"),
                 "CB4",
@@ -642,21 +698,13 @@ mod timing {
                 "CB4",
                 n_views,
                 |i| {
-                    let req = ViewRequest {
-                        views: vec![ViewSpec::Focus {
-                            at: targets.focus_handles[i].clone(),
-                            depth: Some(2),
-                        }],
-                        budget: RenderBudget::default(),
-                        format: fmt,
-                    };
                     out.clear();
                     let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
                         .with_journal(&journal)
                         .with_outline_cache(&mut outline_cache)
                         .with_scratch(&mut scratch);
-                    let res =
-                        Circuit::render_with_context(&mut ctx, &req, &mut out).expect("focus");
+                    let res = Circuit::render_with_context(&mut ctx, &focus_reqs[i], &mut out)
+                        .expect("focus");
                     black_box(res.bytes);
                 },
             );
@@ -666,19 +714,13 @@ mod timing {
                 "CB4",
                 n_views,
                 |i| {
-                    let req = ViewRequest {
-                        views: vec![ViewSpec::Net {
-                            name: targets.net_handles[i].clone(),
-                        }],
-                        budget: RenderBudget::default(),
-                        format: fmt,
-                    };
                     out.clear();
                     let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
                         .with_journal(&journal)
                         .with_outline_cache(&mut outline_cache)
                         .with_scratch(&mut scratch);
-                    let res = Circuit::render_with_context(&mut ctx, &req, &mut out).expect("net");
+                    let res = Circuit::render_with_context(&mut ctx, &net_reqs[i], &mut out)
+                        .expect("net");
                     black_box(res.bytes);
                 },
             );
@@ -689,7 +731,7 @@ mod timing {
                     .render_since_with(
                         &journal,
                         SinceRequest {
-                            revision: base_rev,
+                            revision: since_base,
                             budget: RenderBudget::default(),
                             format: fmt,
                             cursor: None,
@@ -731,30 +773,12 @@ mod timing {
                 "CB5",
                 n_views,
                 |i| {
-                    let req = ViewRequest {
-                        views: vec![
-                            ViewSpec::Outline { limit: Some(120) },
-                            ViewSpec::Focus {
-                                at: targets.focus_handles[i].clone(),
-                                depth: Some(2),
-                            },
-                            ViewSpec::Net {
-                                name: targets.net_handles[i].clone(),
-                            },
-                            ViewSpec::Findings {
-                                tier: None,
-                                handle: None,
-                            },
-                        ],
-                        budget: RenderBudget::default(),
-                        format: fmt,
-                    };
                     out.clear();
                     let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
                         .with_journal(&journal)
                         .with_outline_cache(&mut outline_cache)
                         .with_scratch(&mut scratch);
-                    let res = Circuit::render_with_context(&mut ctx, &req, &mut out)
+                    let res = Circuit::render_with_context(&mut ctx, &context_reqs[i], &mut out)
                         .expect("context 4-view");
                     black_box(res.bytes);
                 },

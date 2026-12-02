@@ -563,6 +563,118 @@ fn cinv6_warm_queries_views_and_renders_zero_allocs() {
         },
         "CINV6/CB9: warm queries, bindings, views, and renders must perform zero heap allocs/reallocs"
     );
+
+    assert_scratch_byte_identical(
+        &circuit,
+        &fix,
+        &journal,
+        &mut outline_cache,
+        &mut render_scratch,
+        &requests,
+        fix.initial_rev,
+    );
+}
+
+fn assert_scratch_byte_identical(
+    circuit: &Circuit,
+    fix: &Fixture,
+    journal: &Journal,
+    outline_cache: &mut OutlineCache,
+    render_scratch: &mut RenderScratch,
+    requests: &[ViewRequest],
+    since_rev: u64,
+) {
+    let mut with_scratch_out = Vec::new();
+    let mut without_scratch_out = Vec::new();
+    for req in requests {
+        with_scratch_out.clear();
+        let mut ctx_s = ViewContext::new(circuit, &fix.doc, &fix.symbols)
+            .with_journal(journal)
+            .with_outline_cache(outline_cache)
+            .with_scratch(render_scratch);
+        Circuit::render_with_context(&mut ctx_s, req, &mut with_scratch_out).unwrap();
+
+        without_scratch_out.clear();
+        let mut ctx_plain = ViewContext::new(circuit, &fix.doc, &fix.symbols)
+            .with_journal(journal)
+            .with_outline_cache(outline_cache);
+        Circuit::render_with_context(&mut ctx_plain, req, &mut without_scratch_out).unwrap();
+
+        assert_eq!(
+            with_scratch_out, without_scratch_out,
+            "scratch render_with_context drifted for {req:?}"
+        );
+    }
+
+    for fmt in [Format::Lines, Format::Json] {
+        with_scratch_out.clear();
+        circuit
+            .render_since_with(
+                journal,
+                SinceRequest {
+                    revision: since_rev,
+                    budget: RenderBudget::Bytes(4_096),
+                    format: fmt,
+                    cursor: None,
+                },
+                render_scratch,
+                &mut with_scratch_out,
+            )
+            .unwrap();
+
+        without_scratch_out.clear();
+        circuit
+            .render_since(
+                journal,
+                since_rev,
+                RenderBudget::Bytes(4_096),
+                fmt,
+                None,
+                &mut without_scratch_out,
+            )
+            .unwrap();
+
+        assert_eq!(
+            with_scratch_out, without_scratch_out,
+            "render_since_with drifted from render_since for {fmt:?}"
+        );
+
+        let mut cursor_buf = String::new();
+        if fmt == Format::Lines && copy_first_cursor_from_lines(&with_scratch_out, &mut cursor_buf)
+        {
+            with_scratch_out.clear();
+            circuit
+                .render_since_with(
+                    journal,
+                    SinceRequest {
+                        revision: since_rev,
+                        budget: RenderBudget::Bytes(4_096),
+                        format: fmt,
+                        cursor: Some(cursor_buf.as_str()),
+                    },
+                    render_scratch,
+                    &mut with_scratch_out,
+                )
+                .unwrap();
+
+            without_scratch_out.clear();
+            circuit
+                .render_since(
+                    journal,
+                    since_rev,
+                    RenderBudget::Bytes(4_096),
+                    fmt,
+                    Some(cursor_buf.as_str()),
+                    &mut without_scratch_out,
+                )
+                .unwrap();
+
+            assert_eq!(
+                with_scratch_out, without_scratch_out,
+                "cursor continuation render_since_with drifted from render_since"
+            );
+        }
+    }
 }
 
 #[test]
@@ -621,73 +733,163 @@ fn cinv6_warm_incremental_updates_zero_allocs() {
     let mut out = Vec::new();
     let mut active_branch = fix.branch_wire;
 
+    let measure_change = |change: &omnia_doc::Change,
+                          doc: &Doc,
+                          symbols: &SymbolLibrary,
+                          circuit: &mut Circuit,
+                          journal: &mut Journal,
+                          outline_cache: &mut OutlineCache|
+     -> AllocCounts {
+        let (_, counts) = measure(&guard, || {
+            circuit.update(doc, symbols, change);
+            journal.record(circuit, doc, change);
+            outline_cache.update(circuit, doc, symbols, change);
+            assert!(circuit.bindings(doc).is_ok());
+        });
+        counts
+    };
+
+    let apply_step = |doc: &mut Doc,
+                      symbols: &SymbolLibrary,
+                      circuit: &mut Circuit,
+                      journal: &mut Journal,
+                      outline_cache: &mut OutlineCache,
+                      cmd: Command|
+     -> AllocCounts {
+        let change = doc.apply(cmd).unwrap();
+        measure_change(&change, doc, symbols, circuit, journal, outline_cache)
+    };
+
     // Pass 0 (warm-up) runs one complete pass of the fixed edit/render sequence; passes 1..3
     // verify zero heap allocations/reallocs once warm (`CINV6`, `CB1`, `CB9`).
     for cycle in 0..4 {
-        let mut run_step = |cmd: Command| -> AllocCounts {
-            let change = fix.doc.apply(cmd).unwrap();
-            let (_, counts) = measure(&guard, || {
-                circuit.update(&fix.doc, &fix.symbols, &change);
-                journal.record(&circuit, &fix.doc, &change);
-                outline_cache.update(&circuit, &fix.doc, &fix.symbols, &change);
-                assert!(circuit.bindings(&fix.doc).is_ok());
-            });
-            counts
-        };
-
-        // Step 1: Move part R2 vertically off SIG/GND and restore cleanly.
-        let c_move = run_step(Command::Move {
-            follow: preserve,
-            items: vec![ItemId::Part(fix.r2)],
-            delta: pt(0, 1),
-        });
-        let c_unmove = run_step(Command::Move {
-            follow: preserve,
-            items: vec![ItemId::Part(fix.r2)],
-            delta: pt(0, -1),
-        });
+        // Step 1: Move part R2 vertically off SIG/GND and restore via real `doc.undo()`.
+        let c_move = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::Move {
+                follow: preserve,
+                items: vec![ItemId::Part(fix.r2)],
+                delta: pt(0, 1),
+            },
+        );
+        let undo_change = fix.doc.undo().unwrap();
+        let c_undo = measure_change(
+            &undo_change,
+            &fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+        );
 
         // Step 2: Value edit toggling ERC003 finding cleanly.
-        let c_val1 = run_step(Command::SetText {
-            item: ItemId::Part(fix.r3),
-            field: TextField::Value,
-            text: Arc::from("22k"),
-        });
-        let c_val2 = run_step(Command::SetText {
-            item: ItemId::Part(fix.r3),
-            field: TextField::Value,
-            text: Arc::from("not_a_value"),
-        });
+        let c_val1 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("22k"),
+            },
+        );
+        let c_val2 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("not_a_value"),
+            },
+        );
 
         // Step 3: Designator edit clearing and re-adding duplicate designator finding.
-        let c_des1 = run_step(Command::SetText {
-            item: ItemId::Part(fix.dup_b),
-            field: TextField::Designator,
-            text: Arc::from("R10"),
-        });
-        let c_des2 = run_step(Command::SetText {
-            item: ItemId::Part(fix.dup_b),
-            field: TextField::Designator,
-            text: Arc::from("R9"),
-        });
+        let c_des1 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Part(fix.dup_b),
+                field: TextField::Designator,
+                text: Arc::from("R10"),
+            },
+        );
+        let c_des2 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Part(fix.dup_b),
+                field: TextField::Designator,
+                text: Arc::from("R9"),
+            },
+        );
 
-        // Step 4: Label rename re-keying named net and restoring.
-        let c_lbl1 = run_step(Command::SetText {
-            item: ItemId::Label(fix.sig_label),
-            field: TextField::Label,
-            text: Arc::from("SIG_B"),
-        });
-        let c_lbl2 = run_step(Command::SetText {
-            item: ItemId::Label(fix.sig_label),
-            field: TextField::Label,
-            text: Arc::from("SIG"),
-        });
+        // Step 4: Label rename triggering and clearing `names.case` against `_bus_label` ("BUS").
+        let c_lbl1 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Label(fix.sig_label),
+                field: TextField::Label,
+                text: Arc::from("bus"),
+            },
+        );
+        assert!(
+            circuit
+                .tier0_findings()
+                .iter()
+                .any(|f| f.id == "names.case"),
+            "expected names.case finding when renaming SIG -> bus against BUS"
+        );
+        let c_lbl2 = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetText {
+                item: ItemId::Label(fix.sig_label),
+                field: TextField::Label,
+                text: Arc::from("SIG"),
+            },
+        );
+        assert!(
+            !circuit
+                .tier0_findings()
+                .iter()
+                .any(|f| f.id == "names.case"),
+            "expected names.case finding to clear on restoring SIG"
+        );
 
         // Step 5: Delete wire splitting net, then re-add wire merging net.
-        let c_del_w = run_step(Command::Delete {
-            items: vec![ItemId::Wire(active_branch)],
-            with_wires: false,
-        });
+        let c_del_w = apply_step(
+            &mut fix.doc,
+            &fix.symbols,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::Delete {
+                items: vec![ItemId::Wire(active_branch)],
+                with_wires: false,
+            },
+        );
         let wire_change = fix
             .doc
             .apply(Command::AddWires(vec![Wire {
@@ -745,7 +947,7 @@ fn cinv6_warm_incremental_updates_zero_allocs() {
         };
         if cycle == 0 {
             let warm_total = c_move.total_calls()
-                + c_unmove.total_calls()
+                + c_undo.total_calls()
                 + c_val1.total_calls()
                 + c_des1.total_calls()
                 + c_lbl1.total_calls()
@@ -756,7 +958,7 @@ fn cinv6_warm_incremental_updates_zero_allocs() {
             );
         } else {
             assert_eq!(c_move, zero, "cycle {cycle} move");
-            assert_eq!(c_unmove, zero, "cycle {cycle} unmove");
+            assert_eq!(c_undo, zero, "cycle {cycle} undo");
             assert_eq!(c_val1, zero, "cycle {cycle} value fix");
             assert_eq!(c_val2, zero, "cycle {cycle} value unparsed");
             assert_eq!(c_des1, zero, "cycle {cycle} desig rename");
@@ -768,6 +970,17 @@ fn cinv6_warm_incremental_updates_zero_allocs() {
             assert_eq!(c_render, zero, "cycle {cycle} render after update");
         }
     }
+
+    let final_since_rev = fix.doc.revision().saturating_sub(1);
+    assert_scratch_byte_identical(
+        &circuit,
+        &fix,
+        &journal,
+        &mut outline_cache,
+        &mut render_scratch,
+        &requests,
+        final_since_rev,
+    );
 }
 
 fn collect_since_pages(
