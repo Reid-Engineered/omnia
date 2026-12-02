@@ -929,6 +929,7 @@ pub enum DefKind { Model, Subckt, Param, Func }              // separate namespa
 pub trait DeckSource {                                       // archive, folder or memory
     fn contains(&self, path: &str) -> bool;                  // archive-relative, `/` separators
     fn open(&self, path: &str) -> io::Result<Box<dyn Read + '_>>;
+    fn read_bounded(&self, path: &str, max_bytes: u64) -> io::Result<Option<Vec<u8>>>; // default None
 }
 pub struct MemSource { /* BTreeMap<String, Vec<u8>> */ }      // impl DeckSource
 pub struct Deck { /* read, screened, flattened, parsed */ }
