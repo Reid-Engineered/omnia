@@ -5926,7 +5926,23 @@ mod tests {
 
         let (h, cx) = open(cx);
         let layer = cx.update(|_, cx| h.workspace.read(cx).instrument_layer().unwrap().clone());
+        let strip = cx.update(|_, cx| h.workspace.read(cx).instrument_strip().unwrap().clone());
         let router = cx.update(|window, cx| KeyTargetRouter::for_window(window, cx).unwrap());
+
+        // 0. Resizing with no frames open does not re-render InstrumentLayer via redundant notify.
+        let renders_before_empty_resize = cx.update(|_, cx| layer.read(cx).render_count());
+        cx.simulate_resize(size(px(1400.0), px(900.0)));
+        cx.run_until_parked();
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        let renders_after_empty_resize = cx.update(|_, cx| layer.read(cx).render_count());
+        assert_eq!(
+            renders_after_empty_resize - renders_before_empty_resize,
+            2,
+            "each window resize renders the layer once for its new bounds with 0 extra clamp_to notifies"
+        );
+
+        let strip_renders_before_open = cx.update(|_, cx| strip.read(cx).render_count());
 
         fn click_selector(cx: &mut VisualTestContext, selector: &str) {
             let center = bounds(cx, selector).center();
@@ -5960,6 +5976,10 @@ mod tests {
             assert_eq!(
                 router.read(cx).target(),
                 instrument_key_target(InstrumentKind::Wattmeter)
+            );
+            assert!(
+                strip.read(cx).render_count() > strip_renders_before_open,
+                "opening frames notifies InstrumentStrip to display placed dots (UK4)"
             );
         });
 
@@ -6078,6 +6098,7 @@ mod tests {
 
         // 7. Close button closes only that frame without dragging and returns key target to Sheet.
         let paints_before_close = h.sheet_paints(cx);
+        let strip_renders_before_close = cx.update(|_, cx| strip.read(cx).render_count());
         click_selector(cx, "instrument-frame-function_generator-close");
         assert_eq!(
             h.sheet_paints(cx),
@@ -6090,6 +6111,10 @@ mod tests {
             assert!(!l.is_open(InstrumentKind::FunctionGenerator));
             assert_eq!(l.top_kind(), Some(InstrumentKind::Wattmeter));
             assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
+            assert!(
+                strip.read(cx).render_count() > strip_renders_before_close,
+                "closing a frame notifies InstrumentStrip to clear its placed dot (UK4)"
+            );
         });
 
         // 8. Resizing the window clamps open frames so their headers stay inside sheet-area (UD5).

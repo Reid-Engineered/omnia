@@ -210,14 +210,16 @@ impl InstrumentLayer {
         cx.notify();
     }
 
-    fn move_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn move_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
-            return;
+            return false;
         }
-        let Some(drag) = &self.drag else { return };
+        let Some(drag) = &self.drag else {
+            return false;
+        };
         let Some(frame) = self.frames.iter_mut().find(|frame| frame.kind == drag.kind) else {
-            return;
+            return false;
         };
         let origin = clamp_origin(
             event.position - drag.pointer_offset,
@@ -228,6 +230,7 @@ impl InstrumentLayer {
             frame.origin = origin;
             cx.notify();
         }
+        true
     }
 }
 
@@ -297,10 +300,12 @@ impl Render for InstrumentLayer {
             |_, owner, window, _| {
                 let moving = owner.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture {
-                        moving
+                    if phase == DispatchPhase::Capture
+                        && moving
                             .update(cx, |layer, cx| layer.move_pointer(event, cx))
-                            .ok();
+                            .unwrap_or(false)
+                    {
+                        cx.stop_propagation();
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
