@@ -11,8 +11,8 @@ use crate::{
     actions::{
         self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
         NextTab, Open, OpenRecent, Paste, PreviousTab, Redo, Save, SaveAs, ScreenKind, SelectAll,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit, ZoomIn,
-        ZoomOut,
+        ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit,
+        ZoomIn, ZoomOut,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar,
@@ -127,8 +127,8 @@ pub struct WindowStatePath(pub PathBuf);
 
 impl Global for WindowStatePath {}
 
-/// Events emitted by [`Workspace`] for modal dialogs (`U2.4`, `U2.7`: error dialog, dirty-tab
-/// close, dirty-window quit, and launch-time recovery offer).
+/// Events emitted by [`Workspace`] for modal dialogs and screen transitions (`U2.4`, `U2.7`,
+/// `U3.4`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
     FileError(FileErrorReport),
@@ -138,6 +138,9 @@ pub enum WorkspaceEvent {
     QuitDirty(Vec<UnsavedItem>),
     RecoveryOffer(Vec<RecoveryEntry>),
     RecoveryOfferCleared,
+    ShowHome,
+    ShowWorkspace,
+    RecentFilesChanged,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -475,6 +478,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.add_document_with_visibility(document, true, window, cx);
+    }
+
+    fn add_document_with_visibility(
+        &mut self,
+        document: Entity<Document>,
+        show_workspace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.bind_window_subscriptions(window, cx);
         let Some(sheet) = &mut self.sheet else {
             return;
@@ -489,7 +502,12 @@ impl Workspace {
         sheet.documents.push(document);
         sheet.doc_subscriptions.push(sub);
         let index = sheet.documents.len() - 1;
-        self.activate(index, window, cx);
+        if show_workspace {
+            cx.emit(WorkspaceEvent::ShowWorkspace);
+            self.activate(index, window, cx);
+        } else {
+            self.apply_active_index(Some(index), window, cx);
+        }
     }
 
     /// Activates tab `index`, preserving each document's canvas, camera, selection, tool state
@@ -499,7 +517,11 @@ impl Workspace {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if index >= sheet.documents.len() || sheet.active == Some(index) {
+        if index >= sheet.documents.len() {
+            return;
+        }
+        cx.emit(WorkspaceEvent::ShowWorkspace);
+        if sheet.active == Some(index) {
             return;
         }
         self.apply_active_index(Some(index), window, cx);
@@ -614,13 +636,29 @@ impl Workspace {
     /// Already-open paths activate their existing tab (`UTC-open-twice`). Non-`.omnia` files are
     /// rejected without opening tabs (`UTC-open-drop`, `UG4`).
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_paths_inner(paths, false, window, cx);
+        self.open_paths_inner(paths, false, true, window, cx);
+    }
+
+    /// Opens any startup CLI paths in the background without leaving Home (`--home paths...`).
+    pub(crate) fn open_pending_paths_in_background(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self
+            .sheet
+            .as_mut()
+            .map(|sheet| std::mem::take(&mut sheet.pending_paths))
+            .unwrap_or_default();
+        if !pending.is_empty() {
+            self.open_paths_inner(pending, false, false, window, cx);
+        }
     }
 
     /// Opens a recent-file `path`; if missing on disk, the surfaced error offers
     /// [`ErrorAction::RemoveFromRecent`] (`UTC-open-bad`, `UD7`).
     pub fn open_recent_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_paths_inner(vec![path], true, window, cx);
+        self.open_paths_inner(vec![path], true, true, window, cx);
     }
 
     /// Opens entry `index` from [`RecentFiles`] (`OpenRecent`).
@@ -642,13 +680,14 @@ impl Workspace {
     }
 
     fn handle_drop(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        self.open_paths_inner(paths.to_vec(), false, window, cx);
+        self.open_paths_inner(paths.to_vec(), false, true, window, cx);
     }
 
     fn open_paths_inner(
         &mut self,
         paths: Vec<PathBuf>,
         from_recent: bool,
+        show_workspace: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -656,6 +695,10 @@ impl Workspace {
         if self.sheet.is_none() {
             return;
         }
+        let on_home = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.state.read(cx).screen == ScreenKind::Home);
         let theme = theme::theme(cx);
         let mut rejected = Vec::new();
         for raw_path in paths {
@@ -672,13 +715,34 @@ impl Workspace {
                 })
             });
             if let Some(idx) = existing {
-                self.activate(idx, window, cx);
+                if show_workspace {
+                    self.activate(idx, window, cx);
+                } else {
+                    self.apply_active_index(Some(idx), window, cx);
+                }
+                continue;
+            }
+            // On Home, report a missing recent file directly without adding a loading tab or
+            // switching/flashing to the workspace (even when other tabs are open).
+            if from_recent && on_home && !path.is_file() {
+                self.surface_file_error(
+                    FileErrorReport::for_open(
+                        &path,
+                        FileError::Read {
+                            kind: std::io::ErrorKind::NotFound,
+                            message: "No such file or directory".to_owned(),
+                        },
+                        true,
+                    ),
+                    None,
+                    cx,
+                );
                 continue;
             }
 
             let library = self.sheet.as_ref().expect("checked above").library.clone();
             let placeholder = cx.new(|cx| Document::loading(path.clone(), theme, cx));
-            self.add_document(placeholder.clone(), window, cx);
+            self.add_document_with_visibility(placeholder.clone(), show_workspace, window, cx);
 
             let load_path = path.clone();
             cx.spawn_in(window, async move |this, cx| {
@@ -1167,6 +1231,13 @@ impl Workspace {
             self.sync_active_ui(Some(window), cx);
             cx.notify();
         }
+        if self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.documents.is_empty())
+        {
+            cx.emit(WorkspaceEvent::ShowHome);
+        }
     }
 
     fn surface_file_error(
@@ -1569,6 +1640,7 @@ impl Workspace {
         }
         recent.record(entry);
         persist_recent_if_configured(cx);
+        cx.emit(WorkspaceEvent::RecentFilesChanged);
     }
 
     fn refresh_recent_camera_in_global(
@@ -1627,7 +1699,34 @@ impl Workspace {
         let target = matched.as_deref().unwrap_or(path);
         if cx.global_mut::<RecentFiles>().remove(target) {
             persist_recent_if_configured(cx);
+            cx.emit(WorkspaceEvent::RecentFilesChanged);
         }
+    }
+
+    /// Removes `path` from [`RecentFiles`] and persists `recent.ron` if configured (`UD7`, `U3.4`).
+    pub fn remove_recent_path(&self, path: &Path, cx: &mut Context<Self>) {
+        self.remove_from_recent(path, cx);
+    }
+
+    /// Updates the shared [`CommandState::screen`] when `Shell` switches screens (`U3.4`).
+    pub fn set_screen_kind(&mut self, screen: ScreenKind, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        sheet.state.update(cx, |state, cx| {
+            if state.screen != screen {
+                state.screen = screen;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Transitions to the Home screen while keeping open documents intact (`UD15`, `UINV5`).
+    pub fn show_home(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("file.home", cx) {
+            return;
+        }
+        cx.emit(WorkspaceEvent::ShowHome);
     }
 
     /// Activates the next tab, wrapping around (Window > Next Tab, Ctrl+Tab).
@@ -1728,7 +1827,7 @@ impl Workspace {
         self.sync_active_metadata(window, follow_parts, cx);
     }
 
-    fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(crate) fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -2311,6 +2410,212 @@ impl Workspace {
         }
         sheet.pending_recovery.clear();
         cx.emit(WorkspaceEvent::RecoveryOfferCleared);
+    }
+
+    /// Restores a recovery card selected on the Home screen (`UD9`, `UD15`).
+    ///
+    /// Loads and locks the recovery copy off-thread before adding a tab or switching away from
+    /// Home, so a corrupt/locked/conflicting recovery copy surfaces its error directly on Home
+    /// with no Workspace flash and without opening the workspace-only modal `RecoveryDialog`.
+    pub fn restore_entry_from_home(
+        &mut self,
+        entry: RecoveryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.pending_recovery.retain(|e| e.id != entry.id);
+        let library = sheet.library.clone();
+        let doc_path = entry.doc_path.clone();
+        let lock_dir = doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        let entry_id = entry.id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(dir) = lock_dir else {
+                        return RestoreOutcome::Failed(FileError::Read {
+                            kind: std::io::ErrorKind::NotFound,
+                            message: "missing recovery directory".to_owned(),
+                        });
+                    };
+                    let lock = match recovery::try_lock_recovery_id(&dir, &entry_id) {
+                        Ok(Some(file)) => file,
+                        Ok(None) => return RestoreOutcome::LockedElsewhere,
+                        Err(err) => return RestoreOutcome::Failed(FileError::from_read_io(err)),
+                    };
+                    match files::load_doc(&doc_path, &library) {
+                        Ok(doc) => {
+                            let prepared = PreparedTextCache::prepare(&doc);
+                            RestoreOutcome::Loaded(Box::new(doc), Box::new(prepared), lock)
+                        }
+                        Err(err) => RestoreOutcome::Failed(err),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.finish_home_restore_result(entry, outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_home_restore_result(
+        &mut self,
+        entry: RecoveryEntry,
+        outcome: RestoreOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            RestoreOutcome::Loaded(loaded_doc, prepared_text, lock) => {
+                // Check dirty duplicate before adding a tab so conflicts stay on Home cleanly.
+                if let RecoveryOrigin::Path(orig_path) = &entry.meta.origin {
+                    let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
+                        sheet.documents.iter().any(|other| {
+                            let dup = other.read(cx);
+                            dup.path().is_some_and(|p| files::paths_match(p, orig_path))
+                                && dup.state() != DocState::Loading
+                                && dup.is_modified(cx)
+                        })
+                    });
+                    if dup_dirty {
+                        let conflict_path = orig_path.clone();
+                        self.surface_file_error(
+                            FileErrorReport {
+                                title: "File already open with unsaved changes".into(),
+                                path: Some(conflict_path.clone()),
+                                rejected_paths: Vec::new(),
+                                file_name: files::display_file_name(&conflict_path),
+                                reason: "Save or close the open document before restoring its recovery copy.".into(),
+                                detail: None,
+                                error: FileError::AlreadyOpen(conflict_path),
+                                actions: vec![ErrorAction::Cancel],
+                            },
+                            None,
+                            cx,
+                        );
+                        cx.emit(WorkspaceEvent::RecentFilesChanged);
+                        return;
+                    }
+                }
+                let theme = theme::theme(cx);
+                let placeholder_name: SharedString = match &entry.meta.origin {
+                    RecoveryOrigin::Path(path) => Document::name_for_path(path),
+                    RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+                };
+                let placeholder =
+                    cx.new(|cx| Document::loading_named(None, placeholder_name, theme, cx));
+                self.add_document(placeholder.clone(), window, cx);
+                self.finish_restore_result(
+                    &placeholder,
+                    entry,
+                    RestoreOutcome::Loaded(loaded_doc, prepared_text, lock),
+                    window,
+                    cx,
+                );
+            }
+            RestoreOutcome::LockedElsewhere => {
+                self.push_toast(
+                    ToastKind::Warning,
+                    "Recovery copy is open in another Omnia window",
+                    None,
+                    cx,
+                );
+                cx.emit(WorkspaceEvent::RecentFilesChanged);
+            }
+            RestoreOutcome::Failed(err) => {
+                let display_name: SharedString = match &entry.meta.origin {
+                    RecoveryOrigin::Path(path) => files::display_file_name(path),
+                    RecoveryOrigin::Untitled => entry.meta.display_name.clone().into(),
+                };
+                let detail = match err.detail() {
+                    Some(inner) => {
+                        format!("Recovery file: {}\n{}", entry.doc_path.display(), inner)
+                    }
+                    None => format!("Recovery file: {}", entry.doc_path.display()),
+                };
+                self.surface_file_error(
+                    FileErrorReport {
+                        title: "Could not restore recovery copy".into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: display_name,
+                        reason: err.reason().into(),
+                        detail: Some(detail.into()),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
+                    None,
+                    cx,
+                );
+                cx.emit(WorkspaceEvent::RecentFilesChanged);
+            }
+        }
+    }
+
+    /// Discards a recovery card selected on the Home screen (`UD9`, `UD15`).
+    pub fn discard_recovery_entry_from_home(
+        &mut self,
+        entry: RecoveryEntry,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.pending_recovery.retain(|e| e.id != entry.id);
+        }
+        let dir = entry
+            .doc_path
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| cx.try_global::<RecoveryDir>().map(|d| d.0.clone()));
+        if let Some(dir) = dir
+            && let Some(sheet) = &mut self.sheet
+        {
+            sheet.recovery.delete_discarded_entry(dir, entry.id, cx);
+        }
+    }
+
+    /// Opens a bundled template as a new untitled document (`UD15`).
+    pub fn open_template(
+        &mut self,
+        title: SharedString,
+        bytes: &[u8],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_window_subscriptions(window, cx);
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let library = sheet.library.clone();
+        match files::load_doc_from_bytes(bytes, &library) {
+            Ok(doc) => {
+                let doc_entity = cx.new(|_| doc);
+                self.open_doc(doc_entity, None, title, window, cx);
+            }
+            Err(err) => {
+                self.surface_file_error(
+                    FileErrorReport {
+                        title: err.dialog_title().into(),
+                        path: None,
+                        rejected_paths: Vec::new(),
+                        file_name: title,
+                        reason: err.reason().into(),
+                        detail: err.detail().map(Into::into),
+                        error: err,
+                        actions: vec![ErrorAction::Cancel],
+                    },
+                    None,
+                    cx,
+                );
+            }
+        }
     }
 
     fn emit_recovery_offer_update(&self, cx: &mut Context<Self>) {
@@ -2992,6 +3297,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowHome, _, cx| {
+                this.show_home(cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.next_tab(window, cx);
