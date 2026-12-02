@@ -145,7 +145,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: build `SD12`-compliant `libngspice` (zero GPL, all optional GPL/LGPL/MPL modules disabled, zero third-party GPL/LGPL dynamic libraries, system C/compiler runtimes excepted) on Windows and Orion Linux; benchmark worker-process IPC vs in-process `libngspice` for startup latency (`SB3`), binary double streaming rate, and kill-on-cancel reliability (`SB4`); audit linked shared libs and upstream source licences, and record exact configure flags.
 - Done when: `docs/measurements/S0.3.md` records numbers and binary library audit on both Windows and Orion and flips `SD5` from `HYPOTHESIS` to `DECIDED`; if Orion measurements have not run yet, record Windows diagnostics and set `needs-human`.
 
-### S0.4 Spike SS2: live oscilloscope ring-buffer overhead · needs-human
+### S0.4 Spike SS2: live oscilloscope ring-buffer overhead · done (Orion certified 2026-12-02; `SK8 = 60 Hz`)
 - Lane: bench · Depends: S0.2 · Read: `sim-plan.md` SB5, SB6, SK6, SK8, SINV9; `canvas-plan.md` D7, D8, G6
 - Owns: `crates/omnia-bench/src/spike/sim_scope.rs`, `docs/measurements/S0.4.md`
 - Do: prototype a 2-channel SPSC `SampleRing` fed at 100 kS/s by a background thread and drained by a cached floating scope view over a `1k` sheet at `30 Hz` and `60 Hz`; measure frame times, sheet paint count, and warm Omnia allocations on Orion.
@@ -830,4 +830,21 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `worker-cold-wien-first` 3.465 ms vs `SB3 < 150 ms`, `511,532 pts/s`
                        streaming, `worker-cancel-coop-kill` 11.677 ms / `hard-kill` 0.445 ms vs
                        `SB4 < 100 ms`, 0 orphans). Marked `S0.3` `done`, unblocking `S1.6`.
+2026-12-02 S0.4 done — Completed the Orion Linux (`i5-7300U`, Intel HD 620 / `Mesa 26.2.3-arch1.1`,
+                       Arch Linux `7.2.7-arch1-1`, Wayland fullscreen eDP-1 `1920x1080 @ 60.008 Hz`,
+                       AC `Mains=1`, `4x performance` governors restored to `powersave` at
+                       `20:24:07Z`, `balooctl6` idle, disclosed remote SSH via `--allow-remote`
+                       and `docs/measurements/S0.4/orion-remote-wrapper.sh` with owner approval,
+                       `tailscaled` 0.75 s total CPU) `SS2` campaign (`c5bf094`, `omnia-bench`
+                       SHA-256 `8439ccc3…`, 40/40 runs complete, 10 rotating reps × 600 warmup +
+                       600 measured frames at 100% and 125% scaling): `s100` 30 Hz median run
+                       p99 **1.195 ms** (`1.181–1.267`, max `1.704 ms`), `s100` 60 Hz **1.201 ms**
+                       (`1.186–1.209`, max `1.567 ms`), `s125` 30 Hz **0.925 ms** (`0.904–0.941`,
+                       max `3.435 ms`), `s125` 60 Hz **0.934 ms** (`0.912–0.987`, max `1.448 ms`),
+                       with `0` raw misses, `0` B3 counted misses, `0` `SheetView` paints, `0.0`
+                       warm Omnia allocs/frame, `0` dropped pairs, `0` empty scope updates, and
+                       peak memory `92.59 MiB` (`102.53 MiB` working set) across all 40 runs.
+                       Locked `SK8` at **`60 Hz`** in `sim-plan.md`, archived raw artifacts under
+                       `docs/measurements/S0.4/orion-2026-12-02/`, and marked `S0.4` `done`
+                       (unblocking `S3.3`).
 ```
