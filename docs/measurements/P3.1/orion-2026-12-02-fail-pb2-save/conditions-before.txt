@@ -1,0 +1,445 @@
+2026-12-02T01:58:56-05:00
+{
+    "features": 255,
+    "outputs": [
+        {
+            "brightness": 0.3,
+            "clones": [
+            ],
+            "connected": true,
+            "currentModeId": "1",
+            "edrPolicy": 1,
+            "enabled": true,
+            "followPreferredMode": false,
+            "iccProfilePath": "",
+            "icon": "",
+            "id": 1,
+            "maxBpc": 0,
+            "modes": [
+                {
+                    "id": "1",
+                    "name": "1920x1080@60",
+                    "refreshRate": 60.007999420166016,
+                    "size": {
+                        "height": 1080,
+                        "width": 1920
+                    }
+                },
+                {
+                    "id": "10",
+                    "name": "1368x768@60",
+                    "refreshRate": 59.88199996948242,
+                    "size": {
+                        "height": 768,
+                        "width": 1368
+                    }
+                },
+                {
+                    "id": "11",
+                    "name": "1368x768@60",
+                    "refreshRate": 59.88199996948242,
+                    "size": {
+                        "height": 768,
+                        "width": 1368
+                    }
+                },
+                {
+                    "id": "12",
+                    "name": "1280x720@60",
+                    "refreshRate": 59.85499954223633,
+                    "size": {
+                        "height": 720,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "13",
+                    "name": "1280x720@60",
+                    "refreshRate": 59.85499954223633,
+                    "size": {
+                        "height": 720,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "2",
+                    "name": "1280x1024@60",
+                    "refreshRate": 59.89500045776367,
+                    "size": {
+                        "height": 1024,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "3",
+                    "name": "1280x1024@60",
+                    "refreshRate": 59.89500045776367,
+                    "size": {
+                        "height": 1024,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "4",
+                    "name": "1024x768@60",
+                    "refreshRate": 59.91999816894531,
+                    "size": {
+                        "height": 768,
+                        "width": 1024
+                    }
+                },
+                {
+                    "id": "5",
+                    "name": "1024x768@60",
+                    "refreshRate": 59.91999816894531,
+                    "size": {
+                        "height": 768,
+                        "width": 1024
+                    }
+                },
+                {
+                    "id": "6",
+                    "name": "1280x800@60",
+                    "refreshRate": 59.810001373291016,
+                    "size": {
+                        "height": 800,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "7",
+                    "name": "1280x800@60",
+                    "refreshRate": 59.810001373291016,
+                    "size": {
+                        "height": 800,
+                        "width": 1280
+                    }
+                },
+                {
+                    "id": "8",
+                    "name": "1600x900@60",
+                    "refreshRate": 59.94599914550781,
+                    "size": {
+                        "height": 900,
+                        "width": 1600
+                    }
+                },
+                {
+                    "id": "9",
+                    "name": "1600x900@60",
+                    "refreshRate": 59.94599914550781,
+                    "size": {
+                        "height": 900,
+                        "width": 1600
+                    }
+                }
+            ],
+            "name": "eDP-1",
+            "pos": {
+                "x": 0,
+                "y": 0
+            },
+            "preferredModes": [
+                "1"
+            ],
+            "priority": 1,
+            "replicationSource": 0,
+            "rgbRange": 0,
+            "rotation": 1,
+            "scale": 1,
+            "size": {
+                "height": 1080,
+                "width": 1920
+            },
+            "sizeMM": {
+                "height": 173,
+                "width": 309
+            },
+            "type": 7
+        }
+    ],
+    "screen": {
+        "currentSize": {
+            "height": 1080,
+            "width": 1920
+        },
+        "id": 0,
+        "maxActiveOutputsCount": 1,
+        "maxSize": {
+            "height": 64000,
+            "width": 64000
+        },
+        "minSize": {
+            "height": 0,
+            "width": 0
+        }
+    },
+    "tabletModeAvailable": false,
+    "tabletModeEngaged": false
+}
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=AC
+POWER_SUPPLY_TYPE=Mains
+POWER_SUPPLY_ONLINE=1
+POWER_SUPPLY_TYPE=Mains
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT0
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-ion
+POWER_SUPPLY_CYCLE_COUNT=200
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11550000
+POWER_SUPPLY_VOLTAGE_NOW=12570000
+POWER_SUPPLY_POWER_NOW=0
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24020000
+POWER_SUPPLY_ENERGY_FULL=16230000
+POWER_SUPPLY_ENERGY_NOW=15920000
+POWER_SUPPLY_CAPACITY=98
+POWER_SUPPLY_CAPACITY_LEVEL=Normal
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV419
+POWER_SUPPLY_MANUFACTURER=SANYO
+POWER_SUPPLY_SERIAL_NUMBER=  603
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT1
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-poly
+POWER_SUPPLY_CYCLE_COUNT=437
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11400000
+POWER_SUPPLY_VOLTAGE_NOW=12609000
+POWER_SUPPLY_POWER_NOW=0
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24050000
+POWER_SUPPLY_ENERGY_FULL=19140000
+POWER_SUPPLY_ENERGY_NOW=18450000
+POWER_SUPPLY_CAPACITY=96
+POWER_SUPPLY_CAPACITY_LEVEL=Normal
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV424
+POWER_SUPPLY_MANUFACTURER=Celxpert
+POWER_SUPPLY_SERIAL_NUMBER= 4601
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=ucsi-source-psy-USBC000:001
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_CHARGE_TYPE=N/A
+POWER_SUPPLY_ONLINE=0
+POWER_SUPPLY_VOLTAGE_MAX=0
+POWER_SUPPLY_VOLTAGE_MIN=0
+POWER_SUPPLY_VOLTAGE_NOW=0
+POWER_SUPPLY_CURRENT_MAX=0
+POWER_SUPPLY_CURRENT_NOW=0
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_USB_TYPE=[C] PD PD_PPS
+POWER_SUPPLY_SCOPE=Device
+performance
+performance
+performance
+performance
+power profile: unavailable
+1.41 1.24 0.64 2/573 196015
+    PID    PPID COMMAND         %CPU COMMAND
+   1001     922 baloo_file       1.3 /usr/lib/kf6/baloo_file
+   1126     922 plasmashell      0.3 /usr/bin/plasmashell --no-respawn
+   1002     996 kwin_wayland     0.2 /usr/bin/kwin_wayland --wayland-fd 7 --socket wayland-0 --xwayland-fd 8 --xwayland-fd 9 --xwayland-display :0 --xwayland-xauthority /run/user/1000/xauth_cunkJq --xwayland
+ 195835  195807 bash             0.2 bash docs/measurements/P3.1/run.sh
+    414       1 tailscaled       0.1 /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641
+ 183504       2 kworker/1:2-eve  0.0 [kworker/1:2-events]
+ 194978       2 kworker/3:0-eve  0.0 [kworker/3:0-events]
+ 194899       2 kworker/2:2-eve  0.0 [kworker/2:2-events]
+ 194834       2 kworker/1:0-eve  0.0 [kworker/1:0-events]
+ 183765       2 kworker/3:2-eve  0.0 [kworker/3:2-events]
+ 183749       2 kworker/2:0-eve  0.0 [kworker/2:0-events]
+ 194869       2 kworker/0:0-eve  0.0 [kworker/0:0-events]
+   1184     922 org_kde_powerde  0.0 /usr/lib/org_kde_powerdevil
+     68       2 kswapd0          0.0 [kswapd0]
+    608       1 upowerd          0.0 /usr/lib/upowerd
+ 195226       2 kworker/0:1-cgr  0.0 [kworker/0:1-cgroup_free]
+     58       2 irq/9-acpi       0.0 [irq/9-acpi]
+ 195570       2 kworker/u16:4-e  0.0 [kworker/u16:4-events_unbound]
+    569       1 polkitd          0.0 /usr/lib/polkit-1/polkitd --no-debug --log-level=notice
+    363       1 NetworkManager   0.0 /usr/bin/NetworkManager --no-daemon
+   1115     922 kded6            0.0 /usr/bin/kded6
+ 195723     922 bash             0.0 /usr/bin/bash /tmp/omnia-p31-wrapper.sh
+   2446     922 krunner          0.0 /usr/bin/krunner --daemon
+   1337     922 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal
+      1       0 systemd          0.0 /usr/lib/systemd/systemd --switched-root --system --deserialize=55
+   1010       1 udisksd          0.0 /usr/lib/udisks2/udisksd
+     52       2 kcompactd0       0.0 [kcompactd0]
+ 173665       2 kworker/u17:2-r  0.0 [kworker/u17:2-rb_allocator]
+    985     984 dbus-broker      0.0 dbus-broker --log 11 --controller 10 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 100000000000000 --max-fds 25000000000000 --max-matches 5000000000
+ 194931       2 kworker/u16:2-e  0.0 [kworker/u16:2-events_unbound]
+   1429     922 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal-kde
+     73       2 hwrng            0.0 [hwrng]
+    362     360 dbus-broker      0.0 dbus-broker --log 10 --controller 9 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 536870912 --max-fds 4096 --max-matches 131072 --audit
+ 195023       2 kworker/u16:0-e  0.0 [kworker/u16:0-events_power_efficient]
+    154       2 kworker/0:1H-kb  0.0 [kworker/0:1H-kblockd]
+    228       1 systemd-journal  0.0 /usr/lib/systemd/systemd-journald
+    147       2 usb-storage      0.0 [usb-storage]
+ 195741       2 kworker/u16:5-f  0.0 [kworker/u16:5-flush-8:0]
+     16       2 rcu_preempt      0.0 [rcu_preempt]
+     54       2 khugepaged       0.0 [khugepaged]
+   1361     922 kalendarac       0.0 /usr/bin/kalendarac
+   1336     922 spotlight-runne  0.0 /home/marcus/.local/bin/spotlight-runner --daemon
+    164       2 kworker/1:1H-kb  0.0 [kworker/1:1H-kblockd]
+ 195005       2 kworker/u16:1-f  0.0 [kworker/u16:1-flush-8:0]
+    165       2 jbd2/sda3-8      0.0 [jbd2/sda3-8]
+    337       2 irq/131-iwlwifi  0.0 [irq/131-iwlwifi]
+   1390     922 xdg-desktop-por  0.0 /usr/lib/xdg-desktop-portal-gtk
+     91       2 kworker/2:1H-kb  0.0 [kworker/2:1H-kblockd]
+    172       2 kworker/3:1H-kb  0.0 [kworker/3:1H-kblockd]
+    922       1 systemd          0.0 /usr/lib/systemd/systemd --user
+   1491     922 akonadi_control  0.0 /usr/bin/akonadi_control
+ 195358       2 kworker/u16:3-e  0.0 [kworker/u16:3-events_freezable_pwr_efficient]
+   1497    1491 akonadiserver    0.0 /usr/bin/akonadiserver
+     27       2 ksoftirqd/1      0.0 [ksoftirqd/1]
+    415       1 wpa_supplicant   0.0 /usr/bin/wpa_supplicant -u -s -O /run/wpa_supplicant
+   1507    1491 akonadi_archive  0.0 /usr/bin/akonadi_archivemail_agent --identifier akonadi_archivemail_agent
+   1515    1491 akonadi_mailfil  0.0 /usr/bin/akonadi_mailfilter_agent --identifier akonadi_mailfilter_agent
+   1519    1491 akonadi_sendlat  0.0 /usr/bin/akonadi_sendlater_agent --identifier akonadi_sendlater_agent
+   1520    1491 akonadi_unified  0.0 /usr/bin/akonadi_unifiedmailbox_agent --identifier akonadi_unifiedmailbox_agent
+   1127     922 at-spi2-registr  0.0 /usr/lib/at-spi2-registryd --use-gnome-session
+    261       1 systemd-udevd    0.0 /usr/lib/systemd/systemd-udevd
+   1107    1101 dbus-broker      0.0 dbus-broker --log 10 --controller 9 --machine-id 86e3f24ad20745b595d24a9d23427f29 --max-bytes 100000000000000 --max-fds 6400000 --max-matches 5000000000
+   1321     922 kdeconnectd      0.0 /usr/bin/kdeconnectd
+    366       1 systemd-logind   0.0 /usr/lib/systemd/systemd-logind
+   1373     922 xdg-document-po  0.0 /usr/lib/xdg-document-portal
+    364       1 python3          0.0 python3 /usr/lib/python-validity/dbus-service
+   1177     922 kaccess          0.0 /usr/bin/kaccess
+   1113     922 ksmserver        0.0 /usr/bin/ksmserver
+   1174     922 gmenudbusmenupr  0.0 /usr/bin/gmenudbusmenuproxy
+   1365     922 kmix             0.0 /usr/bin/kmix --keepvisibility
+   1043     922 wireplumber      0.0 /usr/bin/wireplumber
+   1518    1491 akonadi_newmail  0.0 /usr/bin/akonadi_newmailnotifier_agent --identifier akonadi_newmailnotifier_agent
+   1185     922 xembedsniproxy   0.0 /usr/bin/xembedsniproxy
+   1063    1002 Xwayland         0.0 /usr/bin/Xwayland :0 -auth /run/user/1000/xauth_cunkJq -listenfd 8 -listenfd 9 -displayfd 84 -wm 88 -rootless
+   1516    1491 akonadi_mailmer  0.0 /usr/bin/akonadi_mailmerge_agent --identifier akonadi_mailmerge_agent
+   1514    1491 akonadi_maildis  0.0 /usr/bin/akonadi_maildispatcher_agent --identifier akonadi_maildispatcher_agent
+   1510    1491 akonadi_followu  0.0 /usr/bin/akonadi_followupreminder_agent --identifier akonadi_followupreminder_agent
+   1517    1491 akonadi_migrati  0.0 /usr/bin/akonadi_migration_agent --identifier akonadi_migration_agent
+   1079     922 at-spi-bus-laun  0.0 /usr/lib/at-spi-bus-launcher
+   1342     922 DiscoverNotifie  0.0 /usr/lib/DiscoverNotifier --check-delay 20
+   1178     922 polkit-kde-auth  0.0 /usr/lib/polkit-kde-authentication-agent-1
+    253       1 systemd-userdbd  0.0 /usr/lib/systemd/systemd-userdbd
+   1327     922 kunifiedpush-di  0.0 /usr/bin/kunifiedpush-distributor
+    935       1 ksecretd         0.0 /usr/bin/ksecretd --pam-login 10 11
+     26       2 migration/1      0.0 [migration/1]
+    528       1 open-fprintd     0.0 /usr/bin/python3 /usr/lib/open-fprintd/open-fprintd
+     38       2 migration/3      0.0 [migration/3]
+   2505     922 baloorunner      0.0 /usr/lib/baloorunner
+     15       2 ksoftirqd/0      0.0 [ksoftirqd/0]
+     32       2 migration/2      0.0 [migration/2]
+     39       2 ksoftirqd/3      0.0 [ksoftirqd/3]
+   1512    1491 akonadi_indexin  0.0 /usr/bin/akonadi_indexing_agent --identifier akonadi_indexing_agent
+   1513    1491 akonadi_maildir  0.0 /usr/bin/akonadi_maildir_resource --identifier akonadi_maildir_resource_0
+    461       2 psimon           0.0 [psimon]
+     20       2 migration/0      0.0 [migration/0]
+   1511    1491 akonadi_ical_re  0.0 /usr/bin/akonadi_ical_resource --identifier akonadi_ical_resource_0
+   1362     922 xdg-permission-  0.0 /usr/lib/xdg-permission-store
+   1508    1491 akonadi_birthda  0.0 /usr/bin/akonadi_birthdays_resource --identifier akonadi_birthdays_resource
+   1509    1491 akonadi_contact  0.0 /usr/bin/akonadi_contacts_resource --identifier akonadi_contacts_resource_0
+   1171     922 kactivitymanage  0.0 /usr/lib/kactivitymanagerd
+     47       2 khungtaskd       0.0 [khungtaskd]
+     33       2 ksoftirqd/2      0.0 [ksoftirqd/2]
+   1042     922 pipewire         0.0 /usr/bin/pipewire
+    360       1 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --scope system --audit
+   1320     922 kclockd          0.0 /usr/bin/kclockd
+    430       1 plasmalogin      0.0 /usr/bin/plasmalogin
+    915     430 plasmalogin-hel  0.0 /usr/lib/plasmalogin-helper --socket /tmp/plasmalogin-auth-8b515a4c-4b7a-495e-aa9e-7c45d4a2d043 --id 1 --start /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland --user marcus
+   1137     922 pipewire-pulse   0.0 /usr/bin/pipewire-pulse
+    937     915 startplasma-way  0.0 /usr/bin/startplasma-wayland
+     66       2 ksgxd            0.0 [ksgxd]
+    996     922 kwin_wayland_wr  0.0 /usr/bin/kwin_wayland_wrapper --xwayland
+    984     922 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --scope user
+      2       0 kthreadd         0.0 [kthreadd]
+   1209     922 dconf-service    0.0 /usr/lib/dconf-service
+      3       2 pool_workqueue_  0.0 [pool_workqueue_release]
+      4       2 kworker/R-rcu_g  0.0 [kworker/R-rcu_gp]
+      5       2 kworker/R-sync_  0.0 [kworker/R-sync_wq]
+      6       2 kworker/R-kvfre  0.0 [kworker/R-kvfree_rcu_reclaim]
+      7       2 kworker/R-slub_  0.0 [kworker/R-slub_flushwq]
+      8       2 kworker/R-netns  0.0 [kworker/R-netns]
+     10       2 kworker/0:0H-kb  0.0 [kworker/0:0H-kblockd]
+     13       2 kworker/R-mm_pe  0.0 [kworker/R-mm_percpu_wq]
+     17       2 rcub/0           0.0 [rcub/0]
+     18       2 rcu_exp_par_gp_  0.0 [rcu_exp_par_gp_kthread_worker/0]
+     19       2 rcu_exp_gp_kthr  0.0 [rcu_exp_gp_kthread_worker]
+     21       2 kprobe-optimize  0.0 [kprobe-optimizer]
+     22       2 idle_inject/0    0.0 [idle_inject/0]
+     23       2 cpuhp/0          0.0 [cpuhp/0]
+     24       2 cpuhp/1          0.0 [cpuhp/1]
+     25       2 idle_inject/1    0.0 [idle_inject/1]
+     29       2 kworker/1:0H-kb  0.0 [kworker/1:0H-kblockd]
+     30       2 cpuhp/2          0.0 [cpuhp/2]
+     31       2 idle_inject/2    0.0 [idle_inject/2]
+     35       2 kworker/2:0H-kb  0.0 [kworker/2:0H-kblockd]
+     36       2 cpuhp/3          0.0 [cpuhp/3]
+     37       2 idle_inject/3    0.0 [idle_inject/3]
+     41       2 kworker/3:0H-kb  0.0 [kworker/3:0H-kblockd]
+     42       2 kdevtmpfs        0.0 [kdevtmpfs]
+     43       2 kworker/R-inet_  0.0 [kworker/R-inet_frag_wq]
+     44       2 rcu_tasks_kthre  0.0 [rcu_tasks_kthread]
+     45       2 rcu_tasks_rude_  0.0 [rcu_tasks_rude_kthread]
+     46       2 kauditd          0.0 [kauditd]
+     48       2 oom_reaper       0.0 [oom_reaper]
+     51       2 kworker/R-write  0.0 [kworker/R-writeback]
+     53       2 ksmd             0.0 [ksmd]
+     55       2 kworker/R-kbloc  0.0 [kworker/R-kblockd]
+     56       2 kworker/R-blkcg  0.0 [kworker/R-blkcg_punt_bio]
+     57       2 kworker/R-kinte  0.0 [kworker/R-kintegrityd]
+     59       2 kworker/R-tpm_d  0.0 [kworker/R-tpm_dev_wq]
+     60       2 kworker/R-ata_s  0.0 [kworker/R-ata_sff]
+     61       2 kworker/R-edac-  0.0 [kworker/R-edac-poller]
+     62       2 kworker/R-devfr  0.0 [kworker/R-devfreq_wq]
+     63       2 watchdogd        0.0 [watchdogd]
+     65       2 kworker/R-quota  0.0 [kworker/R-quota_events_unbound]
+     69       2 kworker/R-kthro  0.0 [kworker/R-kthrotld]
+     70       2 kworker/R-acpi_  0.0 [kworker/R-acpi_thermal_pm]
+     74       2 scsi_eh_0        0.0 [scsi_eh_0]
+     75       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_0]
+     76       2 scsi_eh_1        0.0 [scsi_eh_1]
+     77       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_1]
+     78       2 scsi_eh_2        0.0 [scsi_eh_2]
+     79       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_2]
+     81       2 kworker/R-mld    0.0 [kworker/R-mld]
+     82       2 kworker/R-ipv6_  0.0 [kworker/R-ipv6_addrconf]
+     83       2 kworker/R-kstrp  0.0 [kworker/R-kstrp]
+     87       2 kworker/R-zswap  0.0 [kworker/R-zswap-shrink]
+    145       2 scsi_eh_3        0.0 [scsi_eh_3]
+    146       2 kworker/R-scsi_  0.0 [kworker/R-scsi_tmf_3]
+    149       2 kworker/R-uas    0.0 [kworker/R-uas]
+    156       2 kworker/R-ktpac  0.0 [kworker/R-ktpacpid]
+    166       2 kworker/R-ext4-  0.0 [kworker/R-ext4-rsv-conversion]
+    168       2 kworker/R-ttm    0.0 [kworker/R-ttm]
+    169       2 card1-crtc0      0.0 [card1-crtc0]
+    170       2 card1-crtc1      0.0 [card1-crtc1]
+    171       2 card1-crtc2      0.0 [card1-crtc2]
+    257       2 psimon           0.0 [psimon]
+    266       2 psimon           0.0 [psimon]
+    323       2 irq/130-mei_me   0.0 [irq/130-mei_me]
+    326       2 kworker/R-cfg80  0.0 [kworker/R-cfg80211]
+    330       2 kworker/R-USBC0  0.0 [kworker/R-USBC000:00-con1]
+    925     922 (sd-pam)         0.0 (sd-pam)
+   1101    1079 dbus-broker-lau  0.0 /usr/bin/dbus-broker-launch --config-file=/usr/share/defaults/at-spi2/accessibility.conf --scope user
+   1288     922 xsettingsd       0.0 /usr/bin/xsettingsd
+   1385    1373 fusermount3      0.0 fusermount3 -o rw,nosuid,nodev,fsname=portal,auto_unmount,subtype=portal -- /run/user/1000/doc
+ 185180       2 kworker/u17:0-r  0.0 [kworker/u17:0-rb_allocator]
+ 195216       2 kworker/2:3-eve  0.0 [kworker/2:3-events]
+ 195225       2 kworker/3:3-mm_  0.0 [kworker/3:3-mm_percpu_wq]
+ 195680       2 kworker/2:1-eve  0.0 [kworker/2:1-events]
+ 195713     414 tailscaled       0.0 /usr/bin/tailscaled be-child ssh --login-shell=/bin/bash --uid=1000 --gid=1000 --groups=1000,998 --local-user=marcus --home-dir=/home/marcus --remote-user=marcusereid7@gmail.com --remote-ip=100.125.4.121 --has-tty=false --tty-name= --force-v1-behavior --cmd=export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"; systemd-run --user --collect --wait --pipe --unit=omnia-p31-orion -E OWNER_RUN_PASSFILE="$XDG_RUNTIME_DIR/p31-pw" bash /tmp/omnia-p31-wrapper.sh
+ 195720  195713 systemd-run      0.0 systemd-run --user --collect --wait --pipe --unit=omnia-p31-orion -E OWNER_RUN_PASSFILE=/run/user/1000/p31-pw bash /tmp/omnia-p31-wrapper.sh
+ 195725  195723 tee              0.0 tee -a /tmp/omnia-p31-remote.lNs4BH/wrapper.log
+ 195742     253 systemd-userwor  0.0 systemd-userwork: waiting...
+ 195743     253 systemd-userwor  0.0 systemd-userwork: waiting...
+ 195744     253 systemd-userwor  0.0 systemd-userwork: waiting...
+ 195752  195723 sudo             0.0 sudo -n env GOVERNORS=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu3/cpufreq/scaling_governor:powersave WRAPPER=195723 bash -c      trap "" HUP INT TERM     restore() {         while IFS=: read -r path value; do             printf "%s\n" "$value" > "$path" || true         done <<< "$GOVERNORS"         echo "restored governors $(date -u +%FT%TZ)"     }     for path in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do         echo performance > "$path"     done     ok=1     for path in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do         [[ $(cat "$path" 2>/dev/null) == performance ]] || ok=0     done     if (( ok == 0 )); then         echo failed; restore; exit 1     fi     echo ready     python3 -I -c " import os, select, sys try:     select.select([os.pidfd_open(int(sys.argv[1]))], [], []) except ProcessLookupError:     pass " "$WRAPPER"     restore 
+ 195756  195752 bash             0.0 bash -c      trap "" HUP INT TERM     restore() {         while IFS=: read -r path value; do             printf "%s\n" "$value" > "$path" || true         done <<< "$GOVERNORS"         echo "restored governors $(date -u +%FT%TZ)"     }     for path in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do         echo performance > "$path"     done     ok=1     for path in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do         [[ $(cat "$path" 2>/dev/null) == performance ]] || ok=0     done     if (( ok == 0 )); then         echo failed; restore; exit 1     fi     echo ready     python3 -I -c " import os, select, sys try:     select.select([os.pidfd_open(int(sys.argv[1]))], [], []) except ProcessLookupError:     pass " "$WRAPPER"     restore 
+ 195765  195756 python3          0.0 python3 -I -c  import os, select, sys try:     select.select([os.pidfd_open(int(sys.argv[1]))], [], []) except ProcessLookupError:     pass  195723
+ 195797  195723 kde-inhibit      0.0 kde-inhibit --power --screenSaver --colorCorrect --notifications bash -c      kscreen-doctor --dpms on     sleep 6     {         echo "DPMS: $(cat /sys/class/drm/card1-eDP-1/dpms 2>/dev/null || echo unknown)"         echo "PowerManagement.HasInhibit: $(qdbus6 org.freedesktop.PowerManagement /org/freedesktop/PowerManagement/Inhibit HasInhibit 2>&1 || true)"         echo "PolicyAgent.HasInhibition(1): $(qdbus6 org.kde.Solid.PowerManagement.PolicyAgent /org/kde/Solid/PowerManagement/PolicyAgent HasInhibition 1 2>&1 || true)"         echo "PolicyAgent.HasInhibition(4): $(qdbus6 org.kde.Solid.PowerManagement.PolicyAgent /org/kde/Solid/PowerManagement/PolicyAgent HasInhibition 4 2>&1 || true)"         echo "Brightness/dimming:"         kscreen-doctor -o 2>&1 | grep -iE "brightness|dim" || true     } > "$1/inhibit.txt"     cd "$2"     bash docs/measurements/P3.1/run.sh     echo $? > "$1/run-exit.txt"  p31-run /tmp/omnia-p31-remote.lNs4BH /home/marcus/omnia
+ 195807  195797 bash             0.0 /usr/bin/bash -c      kscreen-doctor --dpms on     sleep 6     {         echo "DPMS: $(cat /sys/class/drm/card1-eDP-1/dpms 2>/dev/null || echo unknown)"         echo "PowerManagement.HasInhibit: $(qdbus6 org.freedesktop.PowerManagement /org/freedesktop/PowerManagement/Inhibit HasInhibit 2>&1 || true)"         echo "PolicyAgent.HasInhibition(1): $(qdbus6 org.kde.Solid.PowerManagement.PolicyAgent /org/kde/Solid/PowerManagement/PolicyAgent HasInhibition 1 2>&1 || true)"         echo "PolicyAgent.HasInhibition(4): $(qdbus6 org.kde.Solid.PowerManagement.PolicyAgent /org/kde/Solid/PowerManagement/PolicyAgent HasInhibition 4 2>&1 || true)"         echo "Brightness/dimming:"         kscreen-doctor -o 2>&1 | grep -iE "brightness|dim" || true     } > "$1/inhibit.txt"     cd "$2"     bash docs/measurements/P3.1/run.sh     echo $? > "$1/run-exit.txt"  p31-run /tmp/omnia-p31-remote.lNs4BH /home/marcus/omnia
+ 195908       2 kworker/0:2      0.0 [kworker/0:2]
+ 195909       2 kworker/0:3-cgr  0.0 [kworker/0:3-cgroup_free]
+ 196016  195835 ps               0.0 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu

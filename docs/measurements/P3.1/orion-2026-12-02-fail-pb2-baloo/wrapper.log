@@ -1,0 +1,43 @@
+wrapper: start 2026-12-02T17:33:48Z out=/tmp/omnia-p31-remote.6yJ6Or
+Place your finger on the fingerprint reader
+Verification timed out
+wrapper: governor set to performance; waking DPMS, settling 30s and waiting for Baloo idle
+P3.1 campaign summary (threshold comparisons only; HP1 certifies)
+
+pb1_builtin_init: median_p99_ms=0.000024 range_ms=0.000020..0.000030 median_p50_ms=0.000019
+pb2_opart_opamp: median_p99_ms=0.140209 range_ms=0.118842..0.179831 median_p50_ms=0.107565
+pb2_opart_1mib: median_p99_ms=5.362742 range_ms=4.558371..7.430734 median_p50_ms=4.275852
+pb3_olib_500_index: median_p99_ms=14.581090 range_ms=12.284125..18.418086 median_p50_ms=12.353387
+pb3_dir_500_index: median_p99_ms=20.977048 range_ms=19.940210..31.795173 median_p50_ms=18.585563
+pb4_save_embedded_10k: median_p99_ms=17.441243 range_ms=16.035946..25.515679 median_p50_ms=14.784736
+pb4_save_unmodelled_10k: median_p99_ms=17.421987 range_ms=14.289421..22.611340 median_p50_ms=14.609413
+pb4_load_embedded_10k: median_p99_ms=87.541067 range_ms=81.319907..89.721183 median_p50_ms=77.283438
+pb4_load_unmodelled_10k: median_p99_ms=83.662491 range_ms=76.254081..90.632367 median_p50_ms=75.355367
+pb5_set_param_embedded_10k: median_p99_ms=0.001462 range_ms=0.001236..0.001851 median_p50_ms=0.000734
+preview_move_100_10k: median_p99_ms=4.088666 range_ms=3.193993..5.222553 median_p50_ms=3.223920
+
+PB1 pb1_builtin_init < 1 ms: PASS (median_p99=0.000024 ms)
+PB2 pb2_opart_opamp < 5 ms: PASS (median_p99=0.140209 ms)
+PB2 pb2_opart_1mib < 5 ms: FAIL (median_p99=5.362742 ms)
+PB3 pb3_olib_500_index < 50 ms: PASS (median_p99=14.581090 ms)
+PB3 pb3_dir_500_index < 50 ms: PASS (median_p99=20.977048 ms)
+PB4/UB10 pb4_save_embedded_10k < 33.3 ms: PASS (median_p99=17.441243 ms)
+PB4 load embedded < +5% over unmodelled: PASS (embedded=87.541067 ms baseline=83.662491 ms delta=+4.64%)
+PB5 pb5_set_param_embedded_10k < 0.05 ms: PASS (median_p99=0.001462 ms)
+AB2 preview_move_100_10k < 25 ms: PASS (median_p99=4.088666 ms)
+AB2 peak extra heap: 3170004 B (3.02 MiB), recorded against B9 (< 300 MiB sheet total)
+B1 s100: PASS (start medians range 198.727..226.750 ms)
+INV7/B9 s100 pan: PASS (worst allocs=0.0, memory_mb=186.1367)
+INV7/B9 s100 zoom: PASS (worst allocs=0.0, memory_mb=205.3516)
+UB10/B5 s100 embedded-10k open <= 50 ms: PASS (worst=24.232 ms, median=21.864 [21.594, 24.232] ms)
+UB10 s100 embedded-10k save p99 < 33.3 ms: PASS (median_p99=23.276 [14.982, 27.069] ms)
+UB10 s100 embedded-10k autosave p99 < 33.3 ms: PASS (median_p99=22.717 [14.399, 28.726] ms, predicate_and_uinv9=ok)
+B1 s125: PASS (start medians range 194.386..231.398 ms)
+INV7/B9 s125 pan: PASS (worst allocs=0.0, memory_mb=184.582)
+INV7/B9 s125 zoom: PASS (worst allocs=0.0, memory_mb=206.1563)
+UB10/B5 s125 embedded-10k open <= 50 ms: PASS (worst=38.339 ms, median=21.914 [20.791, 38.339] ms)
+UB10 s125 embedded-10k save p99 < 33.3 ms: PASS (median_p99=20.358 [14.585, 40.970] ms)
+UB10 s125 embedded-10k autosave p99 < 33.3 ms: PASS (median_p99=21.184 [14.469, 24.014] ms, predicate_and_uinv9=ok)
+Campaign retained in docs/measurements/P3.1/attempt-kmeeeGqp
+wrapper: DONE out=/tmp/omnia-p31-remote.6yJ6Or run_rc=0
+drwx------ 5 marcus marcus 4096 Dec  2 12:51 /home/marcus/omnia/docs/measurements/P3.1/attempt-kmeeeGqp
