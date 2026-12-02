@@ -10,11 +10,23 @@ use serde::{Deserialize, Serialize};
 use crate::graph::{Circuit, NetRow, PartRow};
 
 use super::{
-    Entity, MAX_FOCUS_DEPTH, Resolution, ViewError, cd18_net_ranks,
+    Entity, MAX_FOCUS_DEPTH, Resolution, ViewError, cd18_net_ranks_into,
     handle::EntityKinds,
     net::NetMemberJson,
     outline::{PartRowJson, TextTruncationJson, cmp_part_outline_order},
 };
+
+/// Reusable BFS buffers for `focus` (`CINV6`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FocusScratch {
+    net_ranks: Vec<u32>,
+    visited_parts: Vec<bool>,
+    visited_nets: Vec<bool>,
+    frontier_parts: Vec<PartRow>,
+    frontier_nets: Vec<NetRow>,
+    next_nets: Vec<NetRow>,
+    adj_nets: Vec<NetRow>,
+}
 
 /// One item in the deterministic `focus` BFS sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,146 +92,161 @@ pub(crate) fn validate_focus_depth(depth: Option<u8>) -> Result<u8, ViewError> {
 }
 
 /// Computes the deterministic BFS step list for `focus` starting at `root` up to `depth` hops,
-/// never traversing through hubs (`CK7`, `CINV3`).
-pub(crate) fn collect_focus_steps(
+/// never traversing through hubs (`CK7`, `CINV3`), reusing `steps` and `scratch` (`CINV6`).
+pub(crate) fn collect_focus_steps_with(
     circuit: &Circuit,
     doc: &Doc,
     symbols: &SymbolLibrary,
     root: Entity,
     depth: u8,
-) -> (Vec<FocusStep>, usize, usize) {
-    let net_ranks = cd18_net_ranks(circuit);
-    let mut visited_parts = vec![false; circuit.part_ids.len()];
-    let mut visited_nets = vec![false; circuit.net_ids.len()];
-    let mut steps = Vec::new();
+    steps: &mut Vec<FocusStep>,
+    scratch: &mut FocusScratch,
+) -> (usize, usize) {
+    cd18_net_ranks_into(circuit, &mut scratch.net_ranks);
+    scratch.visited_parts.clear();
+    scratch.visited_parts.resize(circuit.part_ids.len(), false);
+    scratch.visited_nets.clear();
+    scratch.visited_nets.resize(circuit.net_ids.len(), false);
+    steps.clear();
     let mut part_count = 0usize;
     let mut net_count = 0usize;
 
-    let mut frontier_parts: Vec<PartRow> = Vec::new();
-    let mut frontier_nets: Vec<NetRow> = Vec::new();
+    scratch.frontier_parts.clear();
+    scratch.frontier_nets.clear();
 
     match root {
         Entity::Part(p0) => {
-            visited_parts[p0.index()] = true;
+            scratch.visited_parts[p0.index()] = true;
             steps.push(FocusStep::Part(p0));
             part_count += 1;
 
-            let mut adj_nets: Vec<NetRow> = Vec::new();
+            scratch.adj_nets.clear();
             for pin_row in circuit.part_pin_rows(p0) {
                 let nr = circuit.pin_net_row(pin_row);
-                if !visited_nets[nr.index()] {
-                    visited_nets[nr.index()] = true;
-                    adj_nets.push(nr);
+                if !scratch.visited_nets[nr.index()] {
+                    scratch.visited_nets[nr.index()] = true;
+                    scratch.adj_nets.push(nr);
                 }
             }
-            adj_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
-            for nr in adj_nets {
+            scratch
+                .adj_nets
+                .sort_unstable_by_key(|nr| scratch.net_ranks[nr.index()]);
+            for &nr in &scratch.adj_nets {
                 steps.push(FocusStep::Net(nr));
                 net_count += 1;
                 if !circuit.net_is_hub(nr) {
-                    frontier_nets.push(nr);
+                    scratch.frontier_nets.push(nr);
                 }
             }
 
             // Additional hops for depth 2..=3.
-            for _hop in 1..depth {
-                frontier_parts.clear();
-                for &nr in &frontier_nets {
+            for hop in 1..depth {
+                scratch.frontier_parts.clear();
+                for &nr in &scratch.frontier_nets {
                     for &pin_row in circuit.net_pin_rows(nr) {
                         let pr = circuit.pin_part_row(pin_row);
-                        if !visited_parts[pr.index()] {
-                            visited_parts[pr.index()] = true;
-                            frontier_parts.push(pr);
+                        if !scratch.visited_parts[pr.index()] {
+                            scratch.visited_parts[pr.index()] = true;
+                            scratch.frontier_parts.push(pr);
                         }
                     }
                 }
-                if frontier_parts.is_empty() {
+                if scratch.frontier_parts.is_empty() {
                     break;
                 }
-                frontier_parts
+                scratch
+                    .frontier_parts
                     .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
 
-                let mut next_nets: Vec<NetRow> = Vec::new();
-                for &pr in &frontier_parts {
+                scratch.next_nets.clear();
+                for pi in 0..scratch.frontier_parts.len() {
+                    let pr = scratch.frontier_parts[pi];
                     steps.push(FocusStep::Part(pr));
                     part_count += 1;
-                    let mut p_nets: Vec<NetRow> = Vec::new();
+                    scratch.adj_nets.clear();
                     for pin_row in circuit.part_pin_rows(pr) {
                         let nr = circuit.pin_net_row(pin_row);
-                        if !visited_nets[nr.index()] {
-                            visited_nets[nr.index()] = true;
-                            p_nets.push(nr);
+                        if !scratch.visited_nets[nr.index()] {
+                            scratch.visited_nets[nr.index()] = true;
+                            scratch.adj_nets.push(nr);
                         }
                     }
-                    p_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
-                    for nr in p_nets {
+                    scratch
+                        .adj_nets
+                        .sort_unstable_by_key(|nr| scratch.net_ranks[nr.index()]);
+                    for &nr in &scratch.adj_nets {
                         steps.push(FocusStep::Net(nr));
                         net_count += 1;
                         if !circuit.net_is_hub(nr) {
-                            next_nets.push(nr);
+                            scratch.next_nets.push(nr);
                         }
                     }
                 }
-                frontier_nets = next_nets;
-                if frontier_nets.is_empty() {
+                if hop + 1 >= depth || scratch.next_nets.is_empty() {
                     break;
                 }
+                scratch.frontier_nets.clear();
+                scratch.frontier_nets.extend_from_slice(&scratch.next_nets);
             }
         }
         Entity::Net(n0) => {
-            visited_nets[n0.index()] = true;
+            scratch.visited_nets[n0.index()] = true;
             steps.push(FocusStep::Net(n0));
             net_count += 1;
             if !circuit.net_is_hub(n0) {
-                frontier_nets.push(n0);
-                for _hop in 0..depth {
-                    frontier_parts.clear();
-                    for &nr in &frontier_nets {
+                scratch.frontier_nets.push(n0);
+                for hop in 0..depth {
+                    scratch.frontier_parts.clear();
+                    for &nr in &scratch.frontier_nets {
                         for &pin_row in circuit.net_pin_rows(nr) {
                             let pr = circuit.pin_part_row(pin_row);
-                            if !visited_parts[pr.index()] {
-                                visited_parts[pr.index()] = true;
-                                frontier_parts.push(pr);
+                            if !scratch.visited_parts[pr.index()] {
+                                scratch.visited_parts[pr.index()] = true;
+                                scratch.frontier_parts.push(pr);
                             }
                         }
                     }
-                    if frontier_parts.is_empty() {
+                    if scratch.frontier_parts.is_empty() {
                         break;
                     }
-                    frontier_parts.sort_unstable_by(|&a, &b| {
+                    scratch.frontier_parts.sort_unstable_by(|&a, &b| {
                         cmp_part_outline_order(circuit, doc, symbols, a, b)
                     });
 
-                    let mut next_nets: Vec<NetRow> = Vec::new();
-                    for &pr in &frontier_parts {
+                    scratch.next_nets.clear();
+                    for pi in 0..scratch.frontier_parts.len() {
+                        let pr = scratch.frontier_parts[pi];
                         steps.push(FocusStep::Part(pr));
                         part_count += 1;
-                        let mut p_nets: Vec<NetRow> = Vec::new();
+                        scratch.adj_nets.clear();
                         for pin_row in circuit.part_pin_rows(pr) {
                             let nr = circuit.pin_net_row(pin_row);
-                            if !visited_nets[nr.index()] {
-                                visited_nets[nr.index()] = true;
-                                p_nets.push(nr);
+                            if !scratch.visited_nets[nr.index()] {
+                                scratch.visited_nets[nr.index()] = true;
+                                scratch.adj_nets.push(nr);
                             }
                         }
-                        p_nets.sort_unstable_by_key(|nr| net_ranks[nr.index()]);
-                        for nr in p_nets {
+                        scratch
+                            .adj_nets
+                            .sort_unstable_by_key(|nr| scratch.net_ranks[nr.index()]);
+                        for &nr in &scratch.adj_nets {
                             steps.push(FocusStep::Net(nr));
                             net_count += 1;
                             if !circuit.net_is_hub(nr) {
-                                next_nets.push(nr);
+                                scratch.next_nets.push(nr);
                             }
                         }
                     }
-                    frontier_nets = next_nets;
-                    if frontier_nets.is_empty() {
+                    if hop + 1 >= depth || scratch.next_nets.is_empty() {
                         break;
                     }
+                    scratch.frontier_nets.clear();
+                    scratch.frontier_nets.extend_from_slice(&scratch.next_nets);
                 }
             }
         }
         _ => unreachable!("focus root is Part or Net"),
     }
 
-    (steps, part_count, net_count)
+    (part_count, net_count)
 }

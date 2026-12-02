@@ -24,18 +24,28 @@ use crate::{
     graph::{Circuit, NetRow},
     journal::Journal,
     render::{
-        RenderedDocument, render_since_standalone_inner, render_views_inner,
-        render_views_structured_inner,
+        RenderedDocument, render_since_standalone_inner, render_since_with_inner,
+        render_views_inner, render_views_structured_inner,
     },
 };
+
+pub use crate::render::RenderScratch;
+
+/// Fills `ranks` with a `net_row.index() -> CD18 rank` table so sorting and tie-breaking reuse
+/// `ranks`'s backing allocation (`CINV2`, `CINV3`, `CINV6`).
+pub(crate) fn cd18_net_ranks_into(circuit: &Circuit, ranks: &mut Vec<u32>) {
+    ranks.clear();
+    ranks.resize(circuit.net_ids.len(), u32::MAX);
+    for (rank, nr) in circuit.net_rows().enumerate() {
+        ranks[nr.index()] = rank as u32;
+    }
+}
 
 /// Builds a `net_row.index() -> CD18 rank` table so sorting and tie-breaking never rely on
 /// recycled [`NetRow`] slot indices (`CINV2`, `CINV3`).
 pub(crate) fn cd18_net_ranks(circuit: &Circuit) -> Vec<u32> {
-    let mut ranks = vec![u32::MAX; circuit.net_ids.len()];
-    for (rank, nr) in circuit.net_rows().enumerate() {
-        ranks[nr.index()] = rank as u32;
-    }
+    let mut ranks = Vec::with_capacity(circuit.net_ids.len());
+    cd18_net_ranks_into(circuit, &mut ranks);
     ranks
 }
 
@@ -411,6 +421,7 @@ pub struct ViewContext<'a> {
     pub journal: Option<&'a Journal>,
     pub findings: &'a [FindingItem],
     pub outline_cache: Option<&'a mut OutlineCache>,
+    pub scratch: Option<&'a mut RenderScratch>,
 }
 
 impl<'a> ViewContext<'a> {
@@ -422,6 +433,7 @@ impl<'a> ViewContext<'a> {
             journal: None,
             findings: circuit.tier0_findings(),
             outline_cache: None,
+            scratch: None,
         }
     }
 
@@ -437,6 +449,11 @@ impl<'a> ViewContext<'a> {
 
     pub fn with_outline_cache(mut self, cache: &'a mut OutlineCache) -> Self {
         self.outline_cache = Some(cache);
+        self
+    }
+
+    pub fn with_scratch(mut self, scratch: &'a mut RenderScratch) -> Self {
+        self.scratch = Some(scratch);
         self
     }
 
@@ -473,6 +490,16 @@ pub(crate) fn verify_doc_state(circuit: &Circuit, doc: &Doc) -> Result<(), ViewE
         }));
     }
     Ok(())
+}
+
+/// Parameters for doc-free `since` rendering via [`Circuit::render_since_with`] (`CD6`, `CK8`,
+/// `CINV6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SinceRequest<'a> {
+    pub revision: u64,
+    pub budget: RenderBudget,
+    pub format: Format,
+    pub cursor: Option<&'a str>,
 }
 
 impl Circuit {
@@ -520,5 +547,25 @@ impl Circuit {
         out: &mut Vec<u8>,
     ) -> Result<Rendered, ViewError> {
         render_since_standalone_inner(self, journal, revision, budget, format, cursor, out)
+    }
+
+    /// Zero-allocation warm-path variant of [`Circuit::render_since`] reusing caller-owned
+    /// [`RenderScratch`] buffers (`CINV6`).
+    pub fn render_since_with(
+        &self,
+        journal: &Journal,
+        req: SinceRequest<'_>,
+        scratch: &mut RenderScratch,
+        out: &mut Vec<u8>,
+    ) -> Result<Rendered, ViewError> {
+        render_since_with_inner(
+            self,
+            journal,
+            req.revision,
+            req.budget,
+            (req.format, req.cursor),
+            scratch,
+            out,
+        )
     }
 }

@@ -1,7 +1,7 @@
 //! Handle parsing, resolution, `ambiguous_handle` bounded prefixes, and closeness-ordered
 //! unknown-handle suggestions (`CK13`, `CINV13`, `CTC-handle-01`, `CTC-handle-02`).
 
-use std::{fmt::Write as _, sync::Arc};
+use std::{borrow::Cow, fmt::Write as _};
 
 use omnia_doc::{Doc, LabelId, PartId, WireId};
 use smallvec::SmallVec;
@@ -96,19 +96,26 @@ pub enum Resolution {
 
 /// Parsed unambiguous typed handle (`CK13`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ParsedTypedHandle {
+enum ParsedTypedHandle<'a> {
     Part(PartId),
     Pin { part: PartId, pin: u32 },
     Wire(WireId),
     Label(LabelId),
     Net(CircuitKey),
+    NetLabel(Cow<'a, str>),
 }
 
 /// Parsed pin alias (`<des>.<num>` or `<des>#<idx>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum PinAlias {
-    Number { designator: String, number: String },
-    Index { designator: String, index: u32 },
+enum PinAlias<'a> {
+    Number {
+        designator: Cow<'a, str>,
+        number: Cow<'a, str>,
+    },
+    Index {
+        designator: Cow<'a, str>,
+        index: u32,
+    },
 }
 
 impl Circuit {
@@ -174,11 +181,21 @@ impl Circuit {
                         suggestions: self.collect_suggestions(doc, handle, allowed),
                     };
                 }
+                ParsedTypedHandle::NetLabel(ref label_name) => {
+                    if let Some(&net_row) = self.nets_by_name(label_name.as_ref()).iter().find(
+                        |&&row| matches!(self.net_key(row), CircuitKey::Label(l) if l.as_ref() == label_name.as_ref()),
+                    ) {
+                        return Resolution::One(Entity::Net(net_row));
+                    }
+                    return Resolution::None {
+                        suggestions: self.collect_suggestions(doc, handle, allowed),
+                    };
+                }
             }
         }
 
         // Alias collection: collect every entity of the allowed kinds whose alias matches.
-        let mut matched: Vec<Entity> = Vec::new();
+        let mut matched: SmallVec<[Entity; 4]> = SmallVec::new();
 
         if allowed.contains(EntityKinds::PART) {
             for part_row in self.part_rows() {
@@ -194,9 +211,9 @@ impl Circuit {
             match pin_alias {
                 PinAlias::Number { designator, number } => {
                     for part_row in self.part_rows() {
-                        if self.part_designator(part_row) == designator {
+                        if self.part_designator(part_row) == designator.as_ref() {
                             for pin_row in self.part_pin_rows(part_row) {
-                                if self.pin_number(pin_row) == Some(number.as_str()) {
+                                if self.pin_number(pin_row) == Some(number.as_ref()) {
                                     matched.push(Entity::Pin(pin_row));
                                 }
                             }
@@ -205,7 +222,7 @@ impl Circuit {
                 }
                 PinAlias::Index { designator, index } => {
                     for part_row in self.part_rows() {
-                        if self.part_designator(part_row) == designator {
+                        if self.part_designator(part_row) == designator.as_ref() {
                             for pin_row in self.part_pin_rows(part_row) {
                                 if self.pin_index(pin_row) == index {
                                     matched.push(Entity::Pin(pin_row));
@@ -262,6 +279,14 @@ impl Circuit {
                 .filter(|&raw| raw != ROW_NONE)
                 .map(|_| Entity::Label(id)),
             ParsedTypedHandle::Net(key) => self.net_by_key(&key).map(|r| Entity::Net(r.row())),
+            ParsedTypedHandle::NetLabel(label_name) => self
+                .nets_by_name(label_name.as_ref())
+                .iter()
+                .copied()
+                .find(
+                    |&row| matches!(self.net_key(row), CircuitKey::Label(l) if l.as_ref() == label_name.as_ref()),
+                )
+                .map(Entity::Net),
         }
     }
 
@@ -382,17 +407,19 @@ pub(crate) fn json_encoded_string_len(s: &str) -> usize {
     len
 }
 
-fn typed_handle_allowed(parsed: &ParsedTypedHandle, allowed: EntityKinds) -> bool {
+fn typed_handle_allowed(parsed: &ParsedTypedHandle<'_>, allowed: EntityKinds) -> bool {
     match parsed {
         ParsedTypedHandle::Part(_) => allowed.contains(EntityKinds::PART),
         ParsedTypedHandle::Pin { .. } => allowed.contains(EntityKinds::PIN),
-        ParsedTypedHandle::Net(_) => allowed.contains(EntityKinds::NET),
+        ParsedTypedHandle::Net(_) | ParsedTypedHandle::NetLabel(_) => {
+            allowed.contains(EntityKinds::NET)
+        }
         ParsedTypedHandle::Wire(_) => allowed.contains(EntityKinds::WIRE),
         ParsedTypedHandle::Label(_) => allowed.contains(EntityKinds::LABEL),
     }
 }
 
-fn parse_typed_handle(s: &str) -> Option<ParsedTypedHandle> {
+fn parse_typed_handle(s: &str) -> Option<ParsedTypedHandle<'_>> {
     if let Some(rest) = s.strip_prefix("part:") {
         if let Some((part_str, pin_str)) = rest.split_once('#') {
             let part = parse_strict_u32(part_str)?;
@@ -428,9 +455,9 @@ fn parse_typed_handle(s: &str) -> Option<ParsedTypedHandle> {
             return Some(ParsedTypedHandle::Net(CircuitKey::Wire(WireId(wire))));
         }
         if rest.starts_with('"') {
-            let (text, rem) = parse_ck9_quoted_prefix(rest)?;
+            let (text, rem) = parse_ck9_quoted_prefix_cow(rest)?;
             if rem.is_empty() {
-                return Some(ParsedTypedHandle::Net(CircuitKey::Label(Arc::from(text))));
+                return Some(ParsedTypedHandle::NetLabel(text));
             }
         }
     }
@@ -448,12 +475,12 @@ fn parse_strict_u32(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
-fn parse_pin_alias(s: &str) -> Option<PinAlias> {
+fn parse_pin_alias(s: &str) -> Option<PinAlias<'_>> {
     // First try CK9 compound pin reference (`"A.B".C`, `A."B.C"`, `R3.2`, `R3#1`).
     if s.contains('"') {
-        let (des, rest) = parse_ck9_field_prefix(s)?;
+        let (des, rest) = parse_ck9_field_prefix_cow(s)?;
         if let Some(after_dot) = rest.strip_prefix('.') {
-            let (num, tail) = parse_ck9_field_prefix(after_dot)?;
+            let (num, tail) = parse_ck9_field_prefix_cow(after_dot)?;
             if tail.is_empty() {
                 return Some(PinAlias::Number {
                     designator: des,
@@ -478,7 +505,7 @@ fn parse_pin_alias(s: &str) -> Option<PinAlias> {
         && let Some(index) = parse_strict_u32(idx_str)
     {
         return Some(PinAlias::Index {
-            designator: des.to_owned(),
+            designator: Cow::Borrowed(des),
             index,
         });
     }
@@ -489,18 +516,17 @@ fn parse_pin_alias(s: &str) -> Option<PinAlias> {
         && !num.contains('.')
     {
         return Some(PinAlias::Number {
-            designator: des.to_owned(),
-            number: num.to_owned(),
+            designator: Cow::Borrowed(des),
+            number: Cow::Borrowed(num),
         });
     }
 
     None
 }
 
-/// Parses one CK9 field (either `"..."` quoted or bare `[A-Za-z0-9_+-]{1,64}`) at the start of `s`.
-pub(crate) fn parse_ck9_field_prefix(s: &str) -> Option<(String, &str)> {
+fn parse_ck9_field_prefix_cow(s: &str) -> Option<(Cow<'_, str>, &str)> {
     if s.starts_with('"') {
-        return parse_ck9_quoted_prefix(s);
+        return parse_ck9_quoted_prefix_cow(s);
     }
     let end = s
         .bytes()
@@ -508,18 +534,32 @@ pub(crate) fn parse_ck9_field_prefix(s: &str) -> Option<(String, &str)> {
         .unwrap_or(s.len());
     let tok = &s[..end];
     if is_ck9_bare_component(tok) {
-        Some((tok.to_owned(), &s[end..]))
+        Some((Cow::Borrowed(tok), &s[end..]))
     } else {
         None
     }
 }
 
-/// Parses a CK9 `"..."` quoted string at the start of `s`, returning the unescaped string and
-/// remaining slice.
-pub(crate) fn parse_ck9_quoted_prefix(s: &str) -> Option<(String, &str)> {
+/// Parses one CK9 field (either `"..."` quoted or bare `[A-Za-z0-9_+-]{1,64}`) at the start of `s`.
+pub(crate) fn parse_ck9_field_prefix(s: &str) -> Option<(String, &str)> {
+    parse_ck9_field_prefix_cow(s).map(|(c, rem)| (c.into_owned(), rem))
+}
+
+fn parse_ck9_quoted_prefix_cow(s: &str) -> Option<(Cow<'_, str>, &str)> {
     let bytes = s.as_bytes();
     if bytes.first().copied() != Some(b'"') {
         return None;
+    }
+    // Fast zero-alloc path when no backslash escapes appear before the closing quote.
+    let mut scan = 1usize;
+    while scan < bytes.len() {
+        let b = bytes[scan];
+        match b {
+            b'"' => return Some((Cow::Borrowed(&s[1..scan]), &s[scan + 1..])),
+            b'\\' => break,
+            0x20..=0x7E => scan += 1,
+            _ => return None,
+        }
     }
     let mut out = String::new();
     let mut i = 1usize;
@@ -527,7 +567,7 @@ pub(crate) fn parse_ck9_quoted_prefix(s: &str) -> Option<(String, &str)> {
         let b = bytes[i];
         match b {
             b'"' => {
-                return Some((out, &s[i + 1..]));
+                return Some((Cow::Owned(out), &s[i + 1..]));
             }
             b'\\' => {
                 i += 1;
@@ -574,6 +614,12 @@ pub(crate) fn parse_ck9_quoted_prefix(s: &str) -> Option<(String, &str)> {
         }
     }
     None
+}
+
+/// Parses a CK9 `"..."` quoted string at the start of `s`, returning the unescaped string and
+/// remaining slice.
+pub(crate) fn parse_ck9_quoted_prefix(s: &str) -> Option<(String, &str)> {
+    parse_ck9_quoted_prefix_cow(s).map(|(c, rem)| (c.into_owned(), rem))
 }
 
 fn alias_closeness(query: &str, query_lower: &str, alias: &str, typed: &str) -> u32 {

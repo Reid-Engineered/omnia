@@ -234,10 +234,9 @@ journal and the views, so that sim S1.2 can start.
   CTC-gnd-01 pass; section 9.4's case folding and blank-designator rules have unit tests; tier 0
   findings and the outline cache are in CINV2.
 
-### C1.7 Benches and allocation proofs · todo
+### C1.7 Benches and allocation proofs · done
 - Lane: bench · Depends: C1.6 · Read: CB1 to CB6, CB9, CB10, CINV6; canvas plan section 2.1
-- Owns: `crates/omnia-bench/benches/circuit.rs` and its `[[bench]]` entry; allocation tests in
-  `crates/omnia-circuit/tests/alloc_*.rs`
+- Owns: `crates/omnia-bench/benches/circuit.rs`, `crates/omnia-bench/Cargo.toml` (`circuit` `[[bench]]`, `omnia-circuit` dev-dep, `circuit-mem-probe`), `Cargo.lock`, `crates/omnia-circuit/tests/alloc_circuit.rs`, `docs/measurements/C1.7.md`, and coordinator-authorized `CINV6` warm-path zero-alloc fixes in `crates/omnia-circuit/src/{lib.rs,graph.rs,journal.rs,findings.rs,render.rs,view/*}` (`context-plan.md` §12 synced)
 - Do: per-query timing into `hdrhistogram` with varied, seeded targets that include the
   largest net and the densest neighbourhood; whole-sheet outline; `update` timed paired with
   the command-boundary cases; resident memory by the counting allocator (CB10); the
@@ -775,3 +774,34 @@ warnings`, `python3 -m unittest discover -s .github/wiki` (`35` tests), and `git
 on macOS (arm64) (the platform shader compiler is unavailable locally, so `omnia-canvas`,
 `omnia-app`, `omnia-bench`, and workspace GPUI crates are left to CI; certifies no budgets);
 rule-1 scan and zero `#[allow]`/`#[expect]` scan clean.
+
+2026-12-01 C1.7 done — implemented `CINV6`/`CB9`/`CK8` allocation proofs in
+`crates/omnia-circuit/tests/alloc_circuit.rs` and `CB1`–`CB6`/`CB10`/`XD9` benchmarks in
+`crates/omnia-bench/benches/circuit.rs` (plus `[[bench]]` entry, `omnia-circuit` dev-dep, and
+`circuit-mem-probe` feature in `crates/omnia-bench/Cargo.toml`), recorded Apple M1 Max dev-machine
+results in `docs/measurements/C1.7.md`, and synced `context-plan.md` §12 (`SinceRequest`,
+`RenderScratch`, `ViewContext::with_scratch`, `Circuit::render_since_with`, `SinceScratch`). Under
+coordinator-authorized `CINV6` scope, fixed warm-path heap allocations across
+`crates/omnia-circuit/src/{lib.rs,graph.rs,journal.rs,findings.rs,render.rs,view/*}` (`Cargo.lock`
+updated for dev-dep; pre-sized scratch/free-range coalescing, label-slot preference, Tier-0
+`value_unparsed_cache` + best-fit/sized pools, scratch-backed view/render/since paths across all
+views and both `Lines`/`Json` pagination probes, and focus frontier slice reuse without
+ping-pong). All 3 `alloc_circuit` proofs pass in both debug (`44.07s` in full suite) and
+`--release` (`4.13s`)
+with negative controls (`> 0` allocs), zero warm allocations/reallocs (`alloc == 0 && realloc == 0`)
+across queries/views/`bindings`/edits, and single-Vec oversized `CK8` storage (`> 262,144` facts,
+lossless multi-page `Lines`/`Json` continuation, truncation/eviction, and `0`-alloc next ordinary
+edits). M1 Max dev measurements (non-certifying) pass `CB3` (`<= 0.042 us` vs `50 us`), `CB4`
+(`<= 154 us` vs `500 us`), `CB5` (`<= 169 us` vs `2 ms`), `CB6 Lines` (`1.43 ms` vs `5 ms`), and
+`XD9` (`35–44 us`), while surfacing `C1.8` triage findings: `CB10` resident `10k` heap `56,813,879`
+bytes (`54.18 MiB` vs `40 MiB`, dominated by `Journal` `32.70 MB` with eager `262,144`-slot
+`facts_ring` + `Circuit` `22.44 MB`), `CB1` `move_100_parts_10k` `p99 = 69.4 ms` (`Circuit::update`
+`~45.5 ms`; `Journal::record` `0.10–0.24 ms`; `OutlineCache::update` `0.20–0.23 ms`), `CB2` `build`
+`p99 = 64.4 ms`, and `CB6 Json` `8.01 ms`. Verified `cargo fmt --all --check`, `cargo clippy` across
+all 11 non-GPUI crates `--all-targets -- -D warnings`, `cargo test -p omnia-circuit` (`37` unit +
+`3` alloc + `8` bindings + `12` findings + `10` graph + `3` invariants + `25` views + `4` doc =
+`102` passed), `cargo test --release -p omnia-circuit --test alloc_circuit`, `cargo deny check`,
+`python3 -m unittest discover -s .github/wiki` (`35` tests), and `git diff --check`; `benches/circuit`
+was verified locally with `-D warnings`, `--test`, and `circuit-mem-probe` via a scratch runner
+because `gpui_apple` lacks macOS Metal toolchain (full `omnia-bench` CI build/test runs on
+`windows-latest`). Rule-1 and zero-`#[allow]`/`#[expect]` scans clean.
