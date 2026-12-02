@@ -21,7 +21,7 @@ use crate::{
         toolbar::TOOLBAR_HEIGHT,
     },
     dialogs::{UnsavedChoice, UnsavedItem},
-    document::{DocState, Document, DocumentEvent},
+    document::{DocState, Document, DocumentEvent, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
     instruments::{InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
@@ -40,7 +40,7 @@ use gpui::{
     PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
     prelude::*, px,
 };
-use omnia_canvas::{Camera, SheetCanvas, tool::Tool};
+use omnia_canvas::{Camera, PreparedTextCache, SheetCanvas, tool::Tool};
 use omnia_doc::{Doc, Pt};
 use omnia_symbols::SymbolLibrary;
 use std::{
@@ -651,7 +651,12 @@ impl Workspace {
             cx.spawn_in(window, async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { files::load_doc(&load_path, &library) })
+                    .spawn(async move {
+                        files::load_doc(&load_path, &library).map(|doc| {
+                            let prepared = PreparedTextCache::prepare(&doc);
+                            (Box::new(doc), Box::new(prepared))
+                        })
+                    })
                     .await;
                 let _ = this.update_in(cx, |ws, window, cx| {
                     ws.finish_open_result(&placeholder, path, from_recent, result, window, cx);
@@ -669,7 +674,7 @@ impl Workspace {
         doc_handle: &Entity<Document>,
         path: PathBuf,
         from_recent: bool,
-        result: Result<Doc, FileError>,
+        result: Result<(Box<Doc>, Box<PreparedTextCache>), FileError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -683,16 +688,25 @@ impl Workspace {
         };
 
         match result {
-            Ok(loaded_doc) => {
+            Ok((loaded_doc, prepared_text)) => {
                 let camera = cx
                     .try_global::<RecentFiles>()
                     .and_then(|recent| find_recent_entry(recent, &path))
                     .and_then(|entry| entry.camera(Bounds::default()).ok())
                     .unwrap_or_else(|| Camera::new(Pt::ZERO, 1.0, Bounds::default()));
                 let theme = theme::theme(cx);
-                let doc_entity = cx.new(|_| loaded_doc);
+                let doc_entity = cx.new(|_| *loaded_doc);
                 doc_handle.update(cx, |doc, cx| {
-                    doc.finish_loading(doc_entity, path, camera, theme, cx);
+                    doc.finish_loading_prepared(
+                        LoadedDoc {
+                            doc: doc_entity,
+                            path,
+                            camera,
+                            theme,
+                            prepared_text: Some(*prepared_text),
+                        },
+                        cx,
+                    );
                 });
                 let is_active = self
                     .sheet
@@ -2322,7 +2336,10 @@ impl Workspace {
                         Err(err) => return RestoreOutcome::Failed(FileError::from_read_io(err)),
                     };
                     match files::load_doc(&doc_path, &library) {
-                        Ok(doc) => RestoreOutcome::Loaded(Box::new(doc), lock),
+                        Ok(doc) => {
+                            let prepared = PreparedTextCache::prepare(&doc);
+                            RestoreOutcome::Loaded(Box::new(doc), Box::new(prepared), lock)
+                        }
                         Err(err) => RestoreOutcome::Failed(err),
                     }
                 })
@@ -2351,7 +2368,7 @@ impl Workspace {
         };
 
         match outcome {
-            RestoreOutcome::Loaded(loaded_doc, lock) => {
+            RestoreOutcome::Loaded(loaded_doc, prepared_text, lock) => {
                 let (target_path, name, camera) = match &entry.meta.origin {
                     RecoveryOrigin::Path(orig_path) => {
                         let existing_idx = self.sheet.as_ref().and_then(|sheet| {
@@ -2456,7 +2473,17 @@ impl Workspace {
                 let doc_entity = cx.new(|_| *loaded_doc);
                 let cursor = doc_entity.read(cx).history_cursor();
                 doc_handle.update(cx, |doc, cx| {
-                    doc.finish_recovering(doc_entity, target_path, name, camera, theme, cx);
+                    doc.finish_recovering_prepared(
+                        RecoveredDoc {
+                            doc: doc_entity,
+                            path: target_path,
+                            name,
+                            camera,
+                            theme,
+                            prepared_text: Some(*prepared_text),
+                        },
+                        cx,
+                    );
                 });
 
                 let Some(current_idx) = self
@@ -2593,7 +2620,7 @@ fn persist_recent_if_configured(cx: &mut App) {
 }
 
 enum RestoreOutcome {
-    Loaded(Box<Doc>, File),
+    Loaded(Box<Doc>, Box<PreparedTextCache>, File),
     LockedElsewhere,
     Failed(FileError),
 }
@@ -5775,5 +5802,80 @@ mod tests {
                 spec.id
             );
         }
+    }
+
+    #[gpui::test]
+    fn ub10_open_and_restore_seed_painted_canvas_text_cache(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("ub10_prepared");
+        let file_path = dir.path.join("sample.omnia");
+        let recovery_dir = dir.path.join("recovery");
+        std::fs::create_dir_all(&recovery_dir).unwrap();
+
+        let mut raw = Doc::new();
+        for i in 0..5 {
+            raw.apply(place_symbol_cmd(
+                "Resistor-IEEE-Standard",
+                &format!("R{}", i + 1),
+                i * 4,
+            ))
+            .unwrap();
+        }
+        let (bytes, _) = files::serialize_doc(&raw).unwrap();
+        files::save_bytes(&file_path, &bytes).unwrap();
+
+        // Also seed a crash-recovery entry so we test the restore path too.
+        let rec_meta = recovery::RecoveryMeta {
+            origin: recovery::RecoveryOrigin::Untitled,
+            display_name: "Untitled 1".to_owned(),
+            saved_at: SystemTime::now(),
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        recovery::write_recovery_copy(&recovery_dir, "ub10-rec-1", &bytes, &rec_meta, &cancel)
+            .unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+        });
+
+        // 1. Open path: after background load completes (without drawing), the painted
+        // SheetCanvas must already hold a synced TextCache.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.open_paths(vec![file_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "open_paths must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
+
+        // 2. Recovery restore path: restore must also seed SheetCanvas's painted SheetDocument.
+        let scanned = recovery::scan_recovery_dir(&recovery_dir);
+        assert_eq!(scanned.len(), 1);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.begin_restore_entry(scanned[0].clone(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let doc = ws.active_document().unwrap();
+            assert_eq!(doc.read(cx).state(), DocState::Ready);
+            assert_eq!(doc.read(cx).part_count(cx), 5);
+            assert!(
+                doc.read(cx).canvas().read(cx).text_cache_synced(cx),
+                "begin_restore_entry must seed SheetCanvas's painted SheetDocument text cache (UB10)"
+            );
+        });
     }
 }

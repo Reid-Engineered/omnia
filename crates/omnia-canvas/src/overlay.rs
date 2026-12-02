@@ -1080,6 +1080,17 @@ impl OverlayView {
         cx.notify();
     }
 
+    /// Shares the owning [`SheetCanvas`]'s [`SheetDocument`] cache with this overlay when both
+    /// display the same document so follow-label and ghost rendering reuse the prepared caches
+    /// without duplicating `TextCache` (`UB10`, `B10`).
+    pub(crate) fn share_sheet_document(&mut self, document: SheetDocument, cx: &mut Context<Self>) {
+        if self.doc == *document.doc() {
+            self.sheet.update(cx, |sheet, _| {
+                sheet.document = Some(document);
+            });
+        }
+    }
+
     /// Replaces the displayed document, clearing transient state and invalidating both views.
     pub fn set_document(&mut self, doc: Entity<Doc>, cx: &mut Context<Self>) {
         self.anim = None;
