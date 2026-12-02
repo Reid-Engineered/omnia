@@ -459,7 +459,7 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - `ngspice` core is **BSD-3-Clause**; upstream `ngspice-47` also unconditionally compiles
   `src/frontend/numparam` (`libnumparam.la`, **LGPLv2 or newer**) statically into `libngspice`
   with no `./configure` disable switch (`docs/measurements/S0.3.md`).
-- **Owner policy (2026-12-02):**
+- **Owner policy (approved in session 2026-12-02, recorded in PR #216):**
   - Zero GPL code anywhere in Omnia or bundled `libngspice`.
   - Zero LGPL code in any Rust crate or Omnia executable (`deny.toml` stays unchanged).
   - Bundled `libngspice` is shipped strictly as a user-replaceable shared library loaded at
@@ -677,7 +677,7 @@ Every new crate must pass `cargo deny check` (`MIT`, `Apache-2.0`, `BSD-2-Clause
 | --- | --- | --- | --- |
 | `risc-c` (`git = "https://github.com/Reid-Engineered/RIS-C"`, pinned `--rev 24710eaf…`) | `omnia-sim-risc` | First-party pure-Rust SPICE engine (`OP`, `DC`, `AC`, `TRAN`, streaming + cancel) | BSD-3-Clause (transitive deps `faer`, `peroxide`, `num-complex`, `thiserror` verified by `cargo deny` in S1.5). Admitted through `deny.toml` `allow-git` at a reviewed SHA (`SQ4`); the repository is public (2026-11-23), so CI needs no token. |
 | `libngspice` (bundled replaceable shared library, `SD12` build) | `omnia-sim-ngspice` | Reference SPICE backend & differential oracle | BSD-3-Clause core + upstream LGPLv2+ `src/frontend/numparam`, dynamically loaded via `libloading` in `omnia-ngspice-worker` (`SD12`, owner decision 2026-12-02; final release audit at `HS2`) |
-| `libloading` | `omnia-sim-ngspice` | Runtime dynamic loading of `ngspice.dll` / `libngspice.so` | ISC |
+| `libloading` | `omnia-sim-ngspice` | Runtime dynamic loading of `libngspice-0.dll` / `libngspice.so` | ISC |
 | `omnia-doc`, `omnia-circuit` (workspace) | `omnia-sim` | `Doc` snapshot, embedded definitions and typed parameters (parts `PD8`); read-only pin-to-net bindings and ground evidence (`XD4`) | This repository |
 | `smallvec` | `omnia-sim` | `SourceMap` node-to-nets lists | Already in `Cargo.lock` (canvas plan section 10) |
 

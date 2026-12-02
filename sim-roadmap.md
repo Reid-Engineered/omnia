@@ -34,8 +34,12 @@ Statuses: `todo`, `doing`, `done`, `blocked (reason)`, `needs-human`.
    and never copy internal solver equations into Omnia (`SD6`, `RIS-C` contract rule 8).
 3. **Zero GPUI in simulation crates.** `omnia-sim`, `omnia-sim-ngspice`, and `omnia-sim-risc`
    never depend on GPUI or `omnia-app` (`SINV1`).
-4. **Zero bundled or static GPL/LGPL.** Bundled `ngspice` uses strictly its BSD-3-Clause core
-   build (system C/compiler runtimes excepted; `SD12`, `SINV11`). `cargo deny check` stays green.
+4. **Licence hygiene (`SD12`, `SINV11`).** Zero GPL code anywhere; zero GPL/LGPL code in any
+   Rust crate or Omnia executable (`cargo deny check` stays green). Bundled `libngspice` disables
+   all optional GPL/LGPL/MPL modules, links zero third-party GPL/LGPL dynamic libraries (system
+   C/compiler runtimes excepted), and ships strictly as a user-replaceable shared library loaded
+   dynamically via `libloading` inside `omnia-ngspice-worker` (LGPLv2.1 §6 for upstream
+   `src/frontend/numparam`, owner decision 2026-12-02, PR #216).
 5. **Keep plans true.** Any change to a constant (`SK`), decision (`SD`), budget (`SB`) or
    signature updates `sim-plan.md` in the same pull request.
 
@@ -72,7 +76,7 @@ Notice that `sim-risc` and `sim-ngspice` own completely disjoint crates and run 
 | Milestone S1 | v1 analog symbols & symbol class, `omnia-sim` bindings/lowering/ERC/netlist/rings, contributed library definitions, full `OP`/`DC`/`AC`/`TRAN` adapters for both `RIS-C` and `ngspice` | S1.5 & S1.6 | `SINV1`–`SINV7`, `SINV12`, `STC-erc-01`/`STC-erc-03` |
 | Milestone S2 | Full dual-engine differential parity (`lin`, `nl`, `ac`, `tran`, `err`), modelled Wien bridge oscillator fixture (`723.4 Hz`), and Orion solver bench | S2.3 | `SB1`–`SB4`, `SB7`, `SINV8`, `SINV10`, S2.1 and S2.2 reference circuits, `STC-erc-01`/`STC-erc-03` |
 | Milestone S3 | Live ERC, toolbar Run controls, on-sheet probes/rails/instrument blocks, Oscilloscope (`XSC1`), Multimeter (`XMM1`), Bode Plotter (`XBP1`), Results dock | S3.6 | `SINV9`, `HS3` (plus non-reference `SB5`/`SB6`/`SB8` checks; Orion certification in `S4.4`) |
-| Milestone S4 | Agent/MCP simulation tools, BSD-3-Clause `ngspice` bundling, First-boot self-test, final Orion gate | S4.4 | `SINV11`, `HS2`, `HS4`, all `SB1`–`SB8` on Orion |
+| Milestone S4 | Agent/MCP simulation tools, `SD12` `ngspice` bundling, First-boot self-test, final Orion gate | S4.4 | `SINV11`, `HS2`, `HS4`, all `SB1`–`SB8` on Orion |
 
 ## Where each task fits (cross-roadmap dependencies)
 
@@ -811,8 +815,9 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                               `HYPOTHESIS`) solely awaiting the owner's `src/frontend/numparam`
                               LGPLv2+ static-source decision (`SD12`/`SINV11`) in
                               `docs/measurements/S0.3.md`.
-2026-12-02 S0.3 done — Owner accepted Option 1 for `src/frontend/numparam` (LGPLv2+) in
-                       `docs/measurements/S0.3.md`: amended `SD12` and `SINV11` in `sim-plan.md`
+2026-12-02 S0.3 done — Owner approved Option 1 in session on 2026-12-02 (recorded in PR #216)
+                       for `src/frontend/numparam` (LGPLv2+) in `docs/measurements/S0.3.md`:
+                       amended `SD12` and `SINV11` in `sim-plan.md` (and roadmap rule 4 / S4 row)
                        to ship unmodified `libngspice` strictly as a user-replaceable shared
                        library dynamically loaded via `libloading` inside the isolated
                        `omnia-ngspice-worker` subprocess (satisfying LGPLv2.1 §6 while keeping
