@@ -9,7 +9,7 @@ use crate::{chrome::tab_strip::TabInfo, files::FileError};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, SharedString, Subscription,
 };
-use omnia_canvas::{Camera, OverlayEvent, OverlayView, SheetCanvas};
+use omnia_canvas::{Camera, OverlayEvent, OverlayView, PreparedTextCache, SheetCanvas};
 use omnia_doc::{Doc, Pt};
 use omnia_theme::Theme;
 use std::{
@@ -26,10 +26,12 @@ pub enum DocState {
     Failed,
 }
 
-/// Save point in the document's undo history (UD6, U2.1).
+/// Save point in the document's undo history (UD6, U2.1, UD9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryMark {
     Cursor(u64),
+    /// Restored from an autosave recovery copy (`UD9`, `UTC-recovery`): modified until saved.
+    Unsaved,
 }
 
 /// Events emitted by [`Document`] when its modified flag, history, counts, name or file state change.
@@ -75,6 +77,35 @@ struct MountedCanvas {
     subscriptions: Vec<Subscription>,
 }
 
+/// Inputs for completing a background file load (`UD7`, `UB10`, `D8`).
+pub struct LoadedDoc {
+    pub doc: Entity<Doc>,
+    pub path: PathBuf,
+    pub camera: Camera,
+    pub theme: &'static Theme,
+    pub prepared_text: Option<PreparedTextCache>,
+}
+
+/// Inputs for completing a background recovery load (`UD9`, `UB10`, `D8`).
+pub struct RecoveredDoc {
+    pub doc: Entity<Doc>,
+    pub path: Option<PathBuf>,
+    pub name: SharedString,
+    pub camera: Camera,
+    pub theme: &'static Theme,
+    pub prepared_text: Option<PreparedTextCache>,
+}
+
+struct MountedDoc {
+    doc: Entity<Doc>,
+    path: Option<PathBuf>,
+    name: SharedString,
+    camera: Camera,
+    recovered: bool,
+    theme: &'static Theme,
+    prepared_text: Option<PreparedTextCache>,
+}
+
 impl Document {
     /// Display name of the `n`-th untitled document in a session (UK14).
     pub fn untitled_name(n: u32) -> SharedString {
@@ -100,13 +131,23 @@ impl Document {
     /// Creates a loading placeholder document for `path` (`UD7`, `D8`).
     pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self {
         let name = Self::name_for_path(&path);
+        Self::loading_named(Some(path), name, theme, cx)
+    }
+
+    /// Creates a loading placeholder document with an explicit tab `name` (`UD9`).
+    pub fn loading_named(
+        path: Option<PathBuf>,
+        name: SharedString,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let doc = cx.new(|_| Doc::new());
         let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
         let canvas = cx.new(|cx| SheetCanvas::new(camera, theme, cx));
         Self {
             doc,
             canvas,
-            path: Some(path),
+            path,
             name,
             saved: HistoryMark::Cursor(0),
             state: DocState::Loading,
@@ -139,6 +180,36 @@ impl Document {
         )
     }
 
+    fn from_mounted(spec: MountedDoc, cx: &mut Context<Self>) -> Self {
+        let mounted = Self::build_canvas_and_subscriptions(
+            &spec.doc,
+            spec.camera,
+            spec.theme,
+            spec.prepared_text,
+            cx,
+        );
+        let saved = if spec.recovered {
+            HistoryMark::Unsaved
+        } else {
+            HistoryMark::Cursor(mounted.cursor)
+        };
+        Self {
+            doc: spec.doc,
+            canvas: mounted.canvas,
+            path: spec.path,
+            name: spec.name,
+            saved,
+            state: DocState::Ready,
+            last_cursor: mounted.cursor,
+            last_modified: spec.recovered,
+            last_can_undo: mounted.can_undo,
+            last_can_redo: mounted.can_redo,
+            last_counts: mounted.counts,
+            last_has_selection: mounted.has_selection,
+            _subscriptions: mounted.subscriptions,
+        }
+    }
+
     /// Wraps an existing `Doc` entity in a ready [`Document`] with the given initial `camera`.
     pub fn from_doc_with_camera(
         doc: Entity<Doc>,
@@ -148,34 +219,58 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mounted = Self::build_canvas_and_subscriptions(&doc, camera, theme, cx);
-        Self {
-            doc,
-            canvas: mounted.canvas,
-            path,
-            name,
-            saved: HistoryMark::Cursor(mounted.cursor),
-            state: DocState::Ready,
-            last_cursor: mounted.cursor,
-            last_modified: false,
-            last_can_undo: mounted.can_undo,
-            last_can_redo: mounted.can_redo,
-            last_counts: mounted.counts,
-            last_has_selection: mounted.has_selection,
-            _subscriptions: mounted.subscriptions,
-        }
+        Self::from_mounted(
+            MountedDoc {
+                doc,
+                path,
+                name,
+                camera,
+                recovered: false,
+                theme,
+                prepared_text: None,
+            },
+            cx,
+        )
+    }
+
+    /// Wraps a recovered `Doc` entity in a ready [`Document`] bound to `path` (or untitled when
+    /// `None`), starting modified until explicitly saved (`UD9`, `UTC-recovery`).
+    pub fn from_recovered(
+        doc: Entity<Doc>,
+        path: Option<PathBuf>,
+        name: SharedString,
+        camera: Camera,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::from_mounted(
+            MountedDoc {
+                doc,
+                path,
+                name,
+                camera,
+                recovered: true,
+                theme,
+                prepared_text: None,
+            },
+            cx,
+        )
     }
 
     fn build_canvas_and_subscriptions(
         doc: &Entity<Doc>,
         camera: Camera,
         theme: &'static Theme,
+        prepared_text: Option<PreparedTextCache>,
         cx: &mut Context<Self>,
     ) -> MountedCanvas {
         let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
         let canvas = cx.new(|cx| {
             let mut canvas = SheetCanvas::new(camera, theme, cx);
-            canvas.set_doc(Some(doc.clone()), cx);
+            match prepared_text {
+                Some(prepared) => canvas.set_doc_prepared(doc.clone(), prepared, cx),
+                None => canvas.set_doc(Some(doc.clone()), cx),
+            }
             canvas.set_overlay(Some(overlay.clone()), cx);
             canvas.set_place_provider(
                 Some(Rc::new(|request| {
@@ -264,6 +359,7 @@ impl Document {
         }
         match self.saved {
             HistoryMark::Cursor(saved) => self.doc.read(cx).history_cursor() != saved,
+            HistoryMark::Unsaved => true,
         }
     }
 
@@ -303,6 +399,16 @@ impl Document {
         }
     }
 
+    fn apply_loaded(&mut self, spec: MountedDoc, cx: &mut Context<Self>) {
+        let recovered = spec.recovered;
+        *self = Self::from_mounted(spec, cx);
+        cx.emit(DocumentEvent::Loaded);
+        if recovered {
+            cx.emit(DocumentEvent::Modified(true));
+        }
+        cx.notify();
+    }
+
     /// Completes a background load by mounting the parsed `doc`, `camera`, and canvas (`UD7`, `D8`).
     pub fn finish_loading(
         &mut self,
@@ -312,22 +418,74 @@ impl Document {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) {
-        let mounted = Self::build_canvas_and_subscriptions(&doc, camera, theme, cx);
-        self.doc = doc;
-        self.canvas = mounted.canvas;
-        self.path = Some(path.clone());
-        self.name = Self::name_for_path(&path);
-        self.saved = HistoryMark::Cursor(mounted.cursor);
-        self.state = DocState::Ready;
-        self.last_cursor = mounted.cursor;
-        self.last_modified = false;
-        self.last_can_undo = mounted.can_undo;
-        self.last_can_redo = mounted.can_redo;
-        self.last_counts = mounted.counts;
-        self.last_has_selection = mounted.has_selection;
-        self._subscriptions = mounted.subscriptions;
-        cx.emit(DocumentEvent::Loaded);
-        cx.notify();
+        self.finish_loading_prepared(
+            LoadedDoc {
+                doc,
+                path,
+                camera,
+                theme,
+                prepared_text: None,
+            },
+            cx,
+        );
+    }
+
+    /// Completes a background load using an optional background-prepared [`PreparedTextCache`]
+    /// so the first paint avoids re-running part-label placement on the UI thread (`UB10`, `B5`, `D8`).
+    pub fn finish_loading_prepared(&mut self, loaded: LoadedDoc, cx: &mut Context<Self>) {
+        let name = Self::name_for_path(&loaded.path);
+        self.apply_loaded(
+            MountedDoc {
+                doc: loaded.doc,
+                path: Some(loaded.path),
+                name,
+                camera: loaded.camera,
+                recovered: false,
+                theme: loaded.theme,
+                prepared_text: loaded.prepared_text,
+            },
+            cx,
+        );
+    }
+
+    /// Completes a background recovery load, keeping the document modified until saved (`UD9`).
+    pub fn finish_recovering(
+        &mut self,
+        doc: Entity<Doc>,
+        path: Option<PathBuf>,
+        name: SharedString,
+        camera: Camera,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_recovering_prepared(
+            RecoveredDoc {
+                doc,
+                path,
+                name,
+                camera,
+                theme,
+                prepared_text: None,
+            },
+            cx,
+        );
+    }
+
+    /// Completes a background recovery load using an optional background-prepared
+    /// [`PreparedTextCache`] (`UD9`, `UB10`, `D8`).
+    pub fn finish_recovering_prepared(&mut self, recovered: RecoveredDoc, cx: &mut Context<Self>) {
+        self.apply_loaded(
+            MountedDoc {
+                doc: recovered.doc,
+                path: recovered.path,
+                name: recovered.name,
+                camera: recovered.camera,
+                recovered: true,
+                theme: recovered.theme,
+                prepared_text: recovered.prepared_text,
+            },
+            cx,
+        );
     }
 
     /// Transitions a loading document to `Failed` and emits [`DocumentEvent::Failed`].
@@ -396,6 +554,7 @@ impl Document {
         };
         let modified = match self.saved {
             HistoryMark::Cursor(saved) => cursor != saved,
+            HistoryMark::Unsaved => true,
         };
         let doc_changed = cursor != self.last_cursor || (parts, nets) != self.last_counts;
         self.last_cursor = cursor;
@@ -580,5 +739,56 @@ mod tests {
         assert!(cx.update(|_, cx| document.read(cx).is_modified(cx)));
         assert_eq!(cx.update(|_, cx| document.read(cx).counts(cx)), (1, 2));
         assert!(events.borrow().contains(&DocumentEvent::Modified(true)));
+    }
+
+    #[gpui::test]
+    fn ud9_from_recovered_starts_modified_until_saved(cx: &mut TestAppContext) {
+        let doc_entity = cx.new(|_| Doc::new());
+        let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+        let orig_path = PathBuf::from("/tmp/recovered.omnia");
+        let document = cx.new(|cx| {
+            Document::from_recovered(
+                doc_entity.clone(),
+                Some(orig_path.clone()),
+                Document::name_for_path(&orig_path),
+                camera,
+                &GRAPHITE,
+                cx,
+            )
+        });
+
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(
+            cx.read(|cx| document.read(cx).saved_mark()),
+            HistoryMark::Unsaved
+        );
+
+        // Applying an edit and undoing back to cursor 0 keeps a recovered doc modified.
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.apply(place_resistor_cmd("R1", 0)).unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+
+        cx.update(|cx| {
+            doc_entity.update(cx, |doc, cx| {
+                doc.undo().unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| document.read(cx).is_modified(cx)));
+
+        // Saving clears the modified state and moves HistoryMark to Cursor.
+        cx.update(|cx| document.update(cx, |d, cx| d.mark_saved(cx)));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| document.read(cx).is_modified(cx)));
+        assert_eq!(
+            cx.read(|cx| document.read(cx).saved_mark()),
+            HistoryMark::Cursor(0)
+        );
     }
 }

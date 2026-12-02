@@ -23,6 +23,7 @@ pub mod start;
 pub mod stats;
 pub mod sys;
 mod trace;
+pub mod ui;
 
 pub use alloc::{CountingAlloc, count_allocs};
 

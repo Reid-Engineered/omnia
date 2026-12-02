@@ -1,0 +1,36 @@
+P3.1 campaign summary (threshold comparisons only; HP1 certifies)
+
+pb1_builtin_init: median_p99_ms=0.000024 range_ms=0.000020..0.000031 median_p50_ms=0.000019
+pb2_opart_opamp: median_p99_ms=0.126356 range_ms=0.119806..0.146417 median_p50_ms=0.103970
+pb2_opart_1mib: median_p99_ms=3.962006 range_ms=3.589849..6.618810 median_p50_ms=3.630211
+pb3_olib_500_index: median_p99_ms=13.735085 range_ms=12.004886..29.977890 median_p50_ms=12.407479
+pb3_dir_500_index: median_p99_ms=20.251183 range_ms=17.951670..33.707337 median_p50_ms=18.552523
+pb4_save_embedded_10k: median_p99_ms=16.585614 range_ms=14.392198..38.686762 median_p50_ms=14.807604
+pb4_save_unmodelled_10k: median_p99_ms=15.204846 range_ms=14.024355..20.631954 median_p50_ms=13.887529
+pb4_load_embedded_10k: median_p99_ms=84.081324 range_ms=74.101979..101.255762 median_p50_ms=76.918638
+pb4_load_unmodelled_10k: median_p99_ms=86.350364 range_ms=71.237242..118.117329 median_p50_ms=75.471313
+pb5_set_param_embedded_10k: median_p99_ms=0.001487 range_ms=0.001259..0.001662 median_p50_ms=0.000731
+preview_move_100_10k: median_p99_ms=3.152691 range_ms=3.098997..3.357790 median_p50_ms=3.044611
+
+PB1 pb1_builtin_init < 1 ms: PASS (median_p99=0.000024 ms)
+PB2 pb2_opart_opamp < 5 ms: PASS (median_p99=0.126356 ms)
+PB2 pb2_opart_1mib < 5 ms: PASS (median_p99=3.962006 ms)
+PB3 pb3_olib_500_index < 50 ms: PASS (median_p99=13.735085 ms)
+PB3 pb3_dir_500_index < 50 ms: PASS (median_p99=20.251183 ms)
+PB4/UB10 pb4_save_embedded_10k < 33.3 ms: PASS (median_p99=16.585614 ms)
+PB4 load embedded < +5% over unmodelled: PASS (embedded=84.081324 ms baseline=86.350364 ms delta=-2.63%)
+PB5 pb5_set_param_embedded_10k < 0.05 ms: PASS (median_p99=0.001487 ms)
+AB2 preview_move_100_10k < 25 ms: PASS (median_p99=3.152691 ms)
+AB2 peak extra heap: 3170004 B (3.02 MiB), recorded against B9 (< 300 MiB sheet total)
+B1 s100: PASS (start medians range 190.083..221.342 ms)
+INV7/B9 s100 pan: PASS (worst allocs=0.0, memory_mb=186.7617)
+INV7/B9 s100 zoom: PASS (worst allocs=0.0, memory_mb=207.2383)
+UB10/B5 s100 embedded-10k open <= 50 ms: PASS (worst=22.004 ms, median=21.578 [21.283, 22.004] ms)
+UB10 s100 embedded-10k save p99 < 33.3 ms: PASS (median_p99=13.994 [13.814, 16.637] ms)
+UB10 s100 embedded-10k autosave p99 < 33.3 ms: PASS (median_p99=14.180 [13.892, 15.627] ms, predicate_and_uinv9=ok)
+B1 s125: PASS (start medians range 188.429..203.880 ms)
+INV7/B9 s125 pan: PASS (worst allocs=0.0, memory_mb=185.3438)
+INV7/B9 s125 zoom: PASS (worst allocs=0.0, memory_mb=206.8672)
+UB10/B5 s125 embedded-10k open <= 50 ms: PASS (worst=21.987 ms, median=20.767 [19.956, 21.987] ms)
+UB10 s125 embedded-10k save p99 < 33.3 ms: PASS (median_p99=14.306 [13.911, 15.322] ms)
+UB10 s125 embedded-10k autosave p99 < 33.3 ms: PASS (median_p99=14.153 [13.936, 16.690] ms, predicate_and_uinv9=ok)

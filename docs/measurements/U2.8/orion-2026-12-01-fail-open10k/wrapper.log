@@ -1,0 +1,41 @@
+wrapper: start 2026-12-02T03:57:38Z out=/tmp/omnia-u28-remote.HBsHA5
+Place your finger on the fingerprint reader
+Verification timed out
+wrapper: governor set to performance; waking DPMS, settling 30s and waiting for Baloo idle
+Preflight ok (Orion, AC, performance governor, Wayland eDP-1 scale=1, clean tree)
+U2.8 Orion Reference Summary (attempt-DhEC2Iaa)
+Binary SHA-256: ddc849345d15d3d74aedd659a8a94d336cac13466c8e76326ef50782a5f71b3b  /home/marcus/omnia/target/release/omnia-bench
+
+s100 (1920x1080 logical, 100% scale):
+PASS   UB10/B5 open-1k worst UI frame/gap <= 33.3 ms: worst=24.920 ms, median=22.077 [21.299, 24.920] ms (load_wall p99 17.312 [16.550, 749.963] ms)
+FAIL   UB10/B5 open-10k worst UI frame/gap <= 50.0 ms: worst=60.654 ms, median=51.413 [41.517, 60.654] ms (load_wall p99 137.580 [100.131, 1306.525] ms)
+PASS   UB10 save-1k ui_stall_ms p99 < 33.3 ms: median_p99=3.239 [2.031, 4.416] ms
+PASS   UB10 save-10k ui_stall_ms p99 < 33.3 ms: median_p99=27.936 [25.094, 46.538] ms
+PASS   UB10 autosave-1k ui_stall_ms p99 < 33.3 ms & predicate/UINV9: median_p99=3.385 [2.478, 5.491] ms, predicate_and_uinv9=ok
+PASS   UB10 autosave-10k ui_stall_ms p99 < 33.3 ms & predicate/UINV9: median_p99=29.075 [23.179, 33.737] ms, predicate_and_uinv9=ok
+PASS   UB2 tabs-1k dirty_to_present p99 <= 16.664 ms: median_p99=6.236 [3.949, 8.978] ms, uinv8=ok
+PASS   UB2/B3 tabs-1k frame_ms p99 < 16.7 ms: median_p99=5.311 [3.371, 8.294] ms
+PASS   UINV8 tabs-10k state preservation: preserved=10/10
+RECORD UB6 tabs-10k dirty_to_present p99 (invalidation-to-present; end-to-end UB6 gated in U5.6 < 50 ms): median_p99=7.596 [4.960, 11.436] ms
+RECORD UB9 tabs-10k private memory (target < 450 MB): median=242.744 [242.293, 243.184] MB
+PASS   UB4 idle-shell (2 docs, 1 modified, 10 s): max_frames=0, max_renders=0, shell_state=ok
+
+s125 (1536x864 logical, 125% scale):
+PASS   UB10/B5 open-1k worst UI frame/gap <= 33.3 ms: worst=24.052 ms, median=21.152 [19.677, 24.052] ms (load_wall p99 17.469 [16.805, 33.241] ms)
+FAIL   UB10/B5 open-10k worst UI frame/gap <= 50.0 ms: worst=53.215 ms, median=45.351 [40.927, 53.215] ms (load_wall p99 116.345 [96.995, 138.743] ms)
+PASS   UB10 save-1k ui_stall_ms p99 < 33.3 ms: median_p99=3.436 [3.167, 4.533] ms
+PASS   UB10 save-10k ui_stall_ms p99 < 33.3 ms: median_p99=30.447 [25.542, 41.698] ms
+PASS   UB10 autosave-1k ui_stall_ms p99 < 33.3 ms & predicate/UINV9: median_p99=3.646 [2.161, 4.832] ms, predicate_and_uinv9=ok
+PASS   UB10 autosave-10k ui_stall_ms p99 < 33.3 ms & predicate/UINV9: median_p99=31.876 [25.328, 39.548] ms, predicate_and_uinv9=ok
+PASS   UB2 tabs-1k dirty_to_present p99 <= 16.664 ms: median_p99=5.605 [5.091, 9.871] ms, uinv8=ok
+PASS   UB2/B3 tabs-1k frame_ms p99 < 16.7 ms: median_p99=4.864 [4.354, 8.593] ms
+PASS   UINV8 tabs-10k state preservation: preserved=10/10
+RECORD UB6 tabs-10k dirty_to_present p99 (invalidation-to-present; end-to-end UB6 gated in U5.6 < 50 ms): median_p99=7.506 [6.455, 11.395] ms
+RECORD UB9 tabs-10k private memory (target < 450 MB): median=241.008 [240.769, 241.453] MB
+PASS   UB4 idle-shell (2 docs, 1 modified, 10 s): max_frames=0, max_renders=0, shell_state=ok
+
+OVERALL: FAIL
+Campaign retained in docs/measurements/U2.8/attempt-DhEC2Iaa (status: FAIL)
+wrapper: DONE out=/tmp/omnia-u28-remote.HBsHA5 run_rc=1
+drwx------ 3 marcus marcus 4096 Dec  1 22:35 /home/marcus/omnia/docs/measurements/U2.8/attempt-36WnP6l3
+drwx------ 4 marcus marcus 4096 Dec  1 23:08 /home/marcus/omnia/docs/measurements/U2.8/attempt-DhEC2Iaa

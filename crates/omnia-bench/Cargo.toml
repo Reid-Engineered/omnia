@@ -15,8 +15,11 @@ headless = ["scene-counts", "gpui/test-support"]
 # Opt-in peak-heap allocator probe for `benches/agent.rs` (A1.10 AB2 memory record).
 # Default builds keep the standard System allocator so AB1/AB2 latency runs uninstrumented.
 agent-mem-probe = []
+# Opt-in resident-heap allocator probe for `benches/circuit.rs` (`CB10` 40 MB budget record).
+circuit-mem-probe = []
 
 [dependencies]
+omnia-app = { path = "../omnia-app" }
 omnia-doc = { path = "../omnia-doc" }
 omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
@@ -44,6 +47,7 @@ libc = "0.2"
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 omnia-agent = { path = "../omnia-agent" }
+omnia-circuit = { path = "../omnia-circuit" }
 
 [[bench]]
 name = "index"
@@ -87,4 +91,8 @@ harness = false
 
 [[bench]]
 name = "parts_doc"
+harness = false
+
+[[bench]]
+name = "circuit"
 harness = false

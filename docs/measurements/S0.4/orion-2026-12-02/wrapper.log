@@ -1,0 +1,58 @@
+wrapper: start 2026-12-02T20:09:37Z out=/tmp/omnia-s04-remote.uWke0j run_out=/tmp/omnia-s04-remote.uWke0j/orion-run
+wrapper: governor set to performance; waking DPMS, settling 30s and waiting for Baloo idle
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-bench` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.48s
+s100-01-30hz
+s100-01-60hz
+s100-02-60hz
+s100-02-30hz
+s100-03-30hz
+s100-03-60hz
+s100-04-60hz
+s100-04-30hz
+s100-05-30hz
+s100-05-60hz
+s100-06-60hz
+s100-06-30hz
+s100-07-30hz
+s100-07-60hz
+s100-08-60hz
+s100-08-30hz
+s100-09-30hz
+s100-09-60hz
+s100-10-60hz
+s100-10-30hz
+s125-01-30hz
+s125-01-60hz
+s125-02-60hz
+s125-02-30hz
+s125-03-30hz
+s125-03-60hz
+s125-04-60hz
+s125-04-30hz
+s125-05-30hz
+s125-05-60hz
+s125-06-60hz
+s125-06-30hz
+s125-07-30hz
+s125-07-60hz
+s125-08-60hz
+s125-08-30hz
+s125-09-30hz
+s125-09-60hz
+s125-10-60hz
+s125-10-30hz
+{"scale_tag": "s100", "hz": 30, "runs": 10, "frame_p99_median_ms": 1.1949999999999998, "frame_p99_range_ms": [1.1807, 1.2667], "max_frame_ms": 1.7039, "total_raw_misses": 0, "b3_counted_misses": 0, "unusable_traces": [], "max_sheet_paints": 0, "max_ours_allocs_per_frame": 0.0, "median_total_allocs_per_frame": 236.5017, "max_memory_mib": 92.5742, "max_working_set_mib": 102.4844, "stream_hz_range": [29.9895, 29.9984], "sample_rate_range": [99982.4431, 100014.2938], "total_dropped_pairs": 0, "total_empty_updates": 0, "unexpected_scope_paint_runs": 0}
+{"scale_tag": "s100", "hz": 60, "runs": 10, "frame_p99_median_ms": 1.2011500000000002, "frame_p99_range_ms": [1.1858, 1.2093], "max_frame_ms": 1.5667, "total_raw_misses": 0, "b3_counted_misses": 0, "unusable_traces": [], "max_sheet_paints": 0, "max_ours_allocs_per_frame": 0.0, "median_total_allocs_per_frame": 237.0017, "max_memory_mib": 92.5898, "max_working_set_mib": 102.5313, "stream_hz_range": [59.9779, 59.997], "sample_rate_range": [99987.1737, 100016.7645], "total_dropped_pairs": 0, "total_empty_updates": 0, "unexpected_scope_paint_runs": 0}
+{"scale_tag": "s125", "hz": 30, "runs": 10, "frame_p99_median_ms": 0.9252, "frame_p99_range_ms": [0.9037, 0.9411], "max_frame_ms": 3.4345, "total_raw_misses": 0, "b3_counted_misses": 0, "unusable_traces": [], "max_sheet_paints": 0, "max_ours_allocs_per_frame": 0.0, "median_total_allocs_per_frame": 236.5017, "max_memory_mib": 90.8984, "max_working_set_mib": 100.7734, "stream_hz_range": [29.9914, 30.0004], "sample_rate_range": [99994.0961, 100019.2979], "total_dropped_pairs": 0, "total_empty_updates": 0, "unexpected_scope_paint_runs": 0}
+{"scale_tag": "s125", "hz": 60, "runs": 10, "frame_p99_median_ms": 0.9339, "frame_p99_range_ms": [0.9119, 0.9866], "max_frame_ms": 1.4479, "total_raw_misses": 0, "b3_counted_misses": 0, "unusable_traces": [], "max_sheet_paints": 0, "max_ours_allocs_per_frame": 0.0, "median_total_allocs_per_frame": 237.0017, "max_memory_mib": 91.0508, "max_working_set_mib": 100.8555, "stream_hz_range": [59.9798, 59.996], "sample_rate_range": [99981.455, 100016.4175], "total_dropped_pairs": 0, "total_empty_updates": 0, "unexpected_scope_paint_runs": 0}
+wrapper: DONE out=/tmp/omnia-s04-remote.uWke0j run_rc=0
+drwxr-xr-x 2 marcus marcus 3380 Dec  2 15:24 /tmp/omnia-s04-remote.uWke0j/orion-run

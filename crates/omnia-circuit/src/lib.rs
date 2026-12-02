@@ -27,7 +27,7 @@ pub use journal::{
 };
 pub use keys::{CircuitKey, cmp_natural, write_ck9_quoted};
 pub use render::{
-    ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef,
+    ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef, RenderScratch,
     RenderedDocument, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson, parse_lines,
 };
 pub use view::{
@@ -35,7 +35,7 @@ pub use view::{
     EntityKinds, FindingItem, FindingSeverity, FindingTierCounts, Format, INLINE_MEMBER_LIMIT,
     MAX_BUDGET_BYTES, MAX_FOCUS_DEPTH, MAX_VIEWS_PER_REQUEST, MIN_BUDGET_BYTES,
     MIN_VIEW_SHARE_BYTES, OutlineCache, PartRowJson, PinNetJson, RenderBudget, Rendered,
-    Resolution, STRING_PREVIEW_MAX_BYTES, STRING_TRUNCATE_THRESHOLD, TextTarget,
+    Resolution, STRING_PREVIEW_MAX_BYTES, STRING_TRUNCATE_THRESHOLD, SinceRequest, TextTarget,
     TextTruncationJson, ViewContext, ViewError, ViewRequest, ViewSpec,
     bound_handles_for_json_budget,
 };

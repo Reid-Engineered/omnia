@@ -89,7 +89,8 @@ these are added.
 
 `bench` means `cargo run --release -p omnia-bench --`. `--shell` builds the full workspace
 (chrome, toolbar, tabs, strip, status bar, one untitled document) around the sheet instead of
-the bare sheet. `bench ui` is the new shell script runner (U1.10).
+the bare sheet. `bench ui` is the shell script runner (`U2.8` creates `ui.rs` with `open`,
+`save`, `autosave`, `tabs` and `idle --shell` per `UQ16`; `U1.10` extends it).
 
 | ID | Budget | Measured by |
 | --- | --- | --- |
@@ -125,7 +126,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK9 | First boot | Frameless except the window controls. Hero panel 588 wide at (12, 12), radius 18. Setup column at x = 640, 760 wide. Footer buttons "Open a sample" and "Start designing" (primary). |
 | UK10 | Floating instrument frame | `bg/card`, 1 px `rule`, radius 12, drop shadow offset (0, 14) blur 36 in `shadow`. Header 38 high: designator Source Code Pro 11, title Inter SemiBold 13, close button. Default size per instrument; the oscilloscope is 576x468. |
 | UK11 | Docks (chosen) | Toolbox: left of the sheet, default 260 wide, 200 to 480. Bottom dock (Spreadsheet, Results): default 240 high, 120 to 60% of the body. Sheet area never below 320x240: a dock that would push it below collapses. Splitter hit area 6 px, drawn as 1 px `rule`. |
-| UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture. Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
+| UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
 | UK13 | Lists (chosen) | Recent files kept: 20. Home shows 6 cards; the list view shows all 20. Window menu lists every open tab. |
 | UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `window.ron`; recovery under `recovery/`. Locations in UD10. |
 
@@ -468,17 +469,25 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 ### UD9 Autosave writes recovery copies; recovery is offered at the next launch. DECIDED
 
 - Autosave never writes the user's file. When a document has unsaved changes, UK12's timer
-  serialises it (on the UI thread, outside gestures) and the background executor writes
-  `recovery/<id>.omnia` plus `recovery/<id>.ron` (original path or "untitled", display name,
-  time). `<id>` is the process id, launch time and a counter, so no new dependency is needed.
-- Saving, discarding at close, or closing an unmodified document deletes that document's
-  recovery files. A clean quit leaves none.
-- At launch, any recovery file left over is shown on Home as a "Recovered" card with Restore and
-  Discard; when the app opens straight into the workspace, a dialog offers the same choice
-  first. Restore opens the copy as a modified document bound to its original path (or untitled),
-  so the next Save writes it there.
-- The timer exists only while some document has unsaved, un-autosaved changes (UINV9). A failed
-  autosave shows one toast and retries at the next interval.
+  serialises it (on the UI thread, outside pointer-held gestures and saves, retrying every 500 ms
+  when deferred by one) and the background executor acquires an exclusive `<id>.lock` (`File::try_lock`)
+  and writes `recovery/<id>.omnia` plus `recovery/<id>.ron` (original path or "untitled", display
+  name, time). `<id>` is the process id, launch time and a counter, so no new dependency is needed.
+- An OS crash drops `<id>.lock` automatically; a live second instance skips any recovery id whose
+  `<id>.lock` is still held so active autosave copies are neither stolen nor discarded across
+  processes.
+- Saving, undoing back to clean, discarding at close, closing an unmodified document deletes that
+  document's recovery files and lock. A clean quit removes every recovery copy owned or discarded
+  by the quitting session synchronously.
+- At launch, any unlocked recovery file left over is shown on Home as a "Recovered" card with
+  Restore and Discard; when the app opens straight into the workspace, a dialog offers Restore and
+  Discard per item, Restore All / Discard All when multiple entries exist, and Later (`Esc`, leaving
+  files intact for the next launch). Restore locks the id, opens the copy as a modified document
+  bound to its original path (or untitled, replacing an empty untitled tab of the same name or
+  advancing per UK14), so the next Save writes it there.
+- The timer exists only while some document has unsaved, un-autosaved changes (UINV9). Failed
+  autosaves in the same window coalesce into one toast per toast lifetime and retry at the next
+  interval.
 - Preference "Autosave recovery copies" (UD14), on by default (UQ5).
 
 ### UD10 Where state lives. DECIDED
@@ -753,7 +762,7 @@ crates/omnia-app/src/
   widgets/             button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
 crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows)
-crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for start, idle and run          (U1.10)
+crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for idle (U2.8), start/run (U1.10)
 xtask/src/golden.rs, tests/golden/shell/   golden harness and shell PNGs              (U1.9)
 ```
 
@@ -834,7 +843,7 @@ impl KeyTargetRouter {                   // a plain entity; changing the target 
 pub struct Document { /* doc: Entity<Doc>, canvas: Entity<SheetCanvas>, path: Option<PathBuf>,
                          name: SharedString, saved: HistoryMark, state: DocState */ }
 pub enum DocState { Loading, Ready, Saving, Failed }
-pub enum HistoryMark { Cursor(u64) }
+pub enum HistoryMark { Cursor(u64), Unsaved }
 pub enum DocumentEvent {
     Modified(bool), HistoryChanged { can_undo: bool, can_redo: bool },
     CountsChanged { parts: usize, nets: usize }, SelectionChanged(bool),
@@ -845,10 +854,14 @@ impl Document {
     pub fn name_for_path(path: &Path) -> SharedString;
     pub fn untitled(n: u32, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn loading(path: PathBuf, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn loading_named(path: Option<PathBuf>, name: SharedString,
+                         theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn from_doc_with_camera(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                                 camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
+    pub fn from_recovered(doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                          camera: Camera, theme: &'static Theme, cx: &mut Context<Self>) -> Self;
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
     pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
     pub fn path(&self) -> Option<&Path>;
@@ -866,6 +879,8 @@ impl Document {
     pub fn tab_info(&self, cx: &App) -> TabInfo;
     pub fn finish_loading(&mut self, doc: Entity<Doc>, path: PathBuf, camera: Camera,
                           theme: &'static Theme, cx: &mut Context<Self>);
+    pub fn finish_recovering(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
+                             camera: Camera, theme: &'static Theme, cx: &mut Context<Self>);
     pub fn fail_loading(&mut self, error: FileError, cx: &mut Context<Self>);
     pub fn set_state(&mut self, state: DocState, cx: &mut Context<Self>);
     pub fn mark_saved(&mut self, cx: &mut Context<Self>);
@@ -948,6 +963,7 @@ pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
     QuitDirty(Vec<UnsavedItem>),
+    RecoveryOffer(Vec<RecoveryEntry>), RecoveryOfferCleared,
 }
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 pub struct Workspace { /* documents: Vec<Entity<Document>>, active: Option<usize>, chrome entities,
@@ -983,8 +999,17 @@ impl Workspace {
     pub fn prompt_quit_dirty(&mut self, dirty: &[Entity<Document>], cx: &mut Context<Self>);
     pub fn resolve_close_dirty(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
     pub fn resolve_quit(&mut self, choice: UnsavedChoice, window: &mut Window, cx: &mut Context<Self>);
-    pub fn persist_state_on_close(&self, window: &Window, cx: &mut Context<Self>);
+    pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>);
     pub fn finish_quit(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn pending_recovery(&self) -> &[RecoveryEntry];
+    pub fn has_active_autosave_timer(&self) -> bool;                       // UINV9
+    pub fn sync_autosave_prefs(&mut self, cx: &mut Context<Self>);
+    pub fn record_user_input(&self, cx: &App);
+    pub fn restore_recovery(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    pub fn restore_all_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn discard_recovery(&mut self, id: &str, cx: &mut Context<Self>);
+    pub fn discard_all_recovery(&mut self, cx: &mut Context<Self>);
+    pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
     pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
@@ -1051,6 +1076,31 @@ impl ToastLayer {
     pub fn toasts(&self) -> &[Toast];
     pub fn has_active_timer(&self) -> bool;                                // UINV9
 }
+
+// ---- recovery.rs ----
+pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);       // UK12
+pub const INPUT_IDLE_DEFER: Duration = Duration::from_secs(2);         // UK12
+pub const GESTURE_RETRY_DELAY: Duration = Duration::from_millis(500);
+pub const RECOVERY_META_EXTENSION: &str = "ron";
+pub const RECOVERY_LOCK_EXTENSION: &str = "lock";
+pub struct RecoveryDir(pub PathBuf);
+pub enum RecoveryOrigin { Path(PathBuf), Untitled }
+pub struct RecoveryMeta { pub origin: RecoveryOrigin, pub display_name: String, pub saved_at: SystemTime }
+pub struct RecoveryEntry { pub id: String, pub meta: RecoveryMeta, pub doc_path: PathBuf, pub meta_path: PathBuf }
+pub fn next_recovery_id() -> String;
+pub fn recovery_paths(dir: &Path, id: &str) -> (PathBuf, PathBuf);
+pub fn recovery_lock_path(dir: &Path, id: &str) -> PathBuf;
+pub fn try_lock_recovery_id(dir: &Path, id: &str) -> io::Result<Option<File>>;
+pub fn is_recovery_id_locked(dir: &Path, id: &str) -> bool;
+pub fn write_recovery_copy(dir: &Path, id: &str, doc_bytes: &[u8], meta: &RecoveryMeta, cancelled: &AtomicBool) -> io::Result<bool>;
+pub fn delete_recovery_files(dir: &Path, id: &str);
+pub fn scan_recovery_dir(dir: &Path) -> Vec<RecoveryEntry>;
+pub fn canvas_has_active_gesture(canvas: &SheetCanvas, cx: &App) -> bool;
+pub fn autosave_enabled(cx: &App) -> bool;
+pub enum RecoveryAction { Restore(String), Discard(String), RestoreAll, DiscardAll, Later }
+pub struct RecoveryDialogEvent { pub action: RecoveryAction }
+pub struct RecoveryDialog { /* single/multi launch recovery offer; Restore/Restore All default */ }
+impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
 
 // ---- instruments/layer.rs ----
 pub struct InstrumentLayer { /* cached frames in z-order; positions relative to sheet */ }
@@ -1173,6 +1223,7 @@ kept every default and approved section 14 as written.
 | UQ13 | Print (toolbar, File)? | Shown disabled; no print plan exists. | Default kept (UH0, 2026-11-23). |
 | UQ14 | At the pinned revision `Window::focus` calls `refresh()`, which re-renders every cached view, and a mouse-down focuses a focusable element (UG15). Chrome clicks and popovers that take focus would therefore repaint `SheetView`, against UINV2, UB3, UTC-menu-keys and UTC-instrument. Accept the repaint and reword those, or keep pointer input in the chrome from moving focus? | None (raised by U4.2 after UH0's draft). | 2026-11-23 (UH0): keep UINV2, UB3 and their paint counts. Neither a pointer action in the chrome nor F10/Alt+letter calls `Window::focus`; mouse-down focus is suppressed on chrome controls (UG15). The Shell root holds a key target (`Sheet`, `Menu`, `Popover(id)`, `Instrument(id)`); menus, popovers and instrument frames become the key target, not the focused element, and receive arrows, Enter, Esc and Tab through `Nav*` actions bound once in `Shell` and routed by the root's `KeyTarget` router (Esc is no longer a `Sheet` binding; T5.2 provides `SheetCanvas::cancel` instead) (UD2, UD3, UD5; UTC-menu-keys and UTC-instrument reworded to say GPUI focus stays on the sheet, paint counts unchanged). Chrome controls activate from their own mouse-down and mouse-up handlers, never `Div::on_click` (UG16). A focused text field yields navigation keys while an overlay is the key target. GPUI focus moves only for keyboard traversal (Tab, UINV12), for dialogs and text fields, which need the input handler, and when a command starts a canvas tool while focus is outside the sheet (U5.2's `PlacePart`: the tool needs `Sheet`'s bindings; at most one sheet repaint). None of these is a shell-only change under UINV2. If U1.5 finds this cannot be built at the pinned revision, it is set to `blocked (UQ14)` and returns to the owner; the invariants are not reworded to fit. |
 | UQ15 | GPUI refreshes the whole window when input switches between mouse and keyboard (UG17), so a click then Esc (UTC-instrument), mouse input then F10 (UTC-menu-keys), or Tab then a pointer move repaints `SheetView` once, whatever the chrome does. Accept one sheet repaint per input-modality switch and say so in UINV2, UB3, UTC-menu-keys and UTC-instrument, or patch the pinned GPUI so a modality change refreshes only views that style on it? | Neither: UINV2, UB3 and the UTC rows stay as written. A task whose acceptance check fails only because of the UG17 refresh is set to `blocked (UQ15)`, records the counts with and without the modality-switch frame, and returns to the owner. | 2026-11-23, owner: accept. A switch between mouse and keyboard input may paint `SheetView` at most once (GPUI's refresh, UG17); shell-caused paints stay 0. UINV2, UB3, UTC-menu-keys and UTC-instrument say so, and every test and bench counts these as `modality_paints`, separately from shell paints, asserting `modality_paints <= modality_switches`. "Shell-caused sheet paints" means sheet paints minus modality paints; every roadmap check that says a sheet paint count is 0 means shell-caused paints, with modality paints bounded as above. GPUI is not patched. |
+| UQ16 | `U1.10` originally created `crates/omnia-bench/src/ui.rs` and `bench idle --shell`, behind Windows goldens `U1.9`/`UH2`, which would block `U2.8` (and downstream `P3.1`). Decouple `ui.rs` creation so `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell` first, and `U1.10` extends `ui.rs` later? | Keep `U1.10` creating `ui.rs`. | 2026-12-01, owner (PR #179 unblocking thread): decouple. `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell [--docs N] [--modified]`; `U1.10` extends `ui.rs` with `menus`, `panels`, `chrome-hover`, `resize`, and `--shell` for `start`/`run`. |
 
 ## 14. Changes to the canvas and wiring plans
 

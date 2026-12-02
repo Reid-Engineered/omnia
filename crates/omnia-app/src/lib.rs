@@ -11,6 +11,7 @@ pub mod panels;
 pub mod parts;
 pub mod persist;
 pub mod readout;
+pub mod recovery;
 pub mod shell;
 pub mod status_bar;
 pub mod theme;
@@ -19,6 +20,10 @@ pub mod widgets;
 pub mod workspace;
 
 pub use files::{ErrorAction, FileError, FileErrorReport};
+pub use recovery::{
+    RECOVERY_LOCK_EXTENSION, RecoveryDir, RecoveryEntry, RecoveryMeta, RecoveryOrigin,
+    is_recovery_id_locked, recovery_lock_path, try_lock_recovery_id,
+};
 pub use shell::Shell;
 pub use workspace::{PrefsPath, RecentFilesPath, WindowStatePath, Workspace, WorkspaceEvent};
 
@@ -82,6 +87,7 @@ pub fn open_workspace_with_paths(
     ActiveTheme::install(cx);
     install_recent_files(cx);
     install_window_state_path(cx);
+    install_recovery_dir(cx);
     let prefs_warning = install_prefs(cx);
     cx.bind_keys(keymap::default_bindings());
     load_fonts(cx)?;
@@ -129,6 +135,14 @@ fn install_window_state_path(cx: &mut App) {
         && let Some(dirs) = persist::Dirs::from_env()
     {
         cx.set_global(WindowStatePath(dirs.window_path()));
+    }
+}
+
+fn install_recovery_dir(cx: &mut App) {
+    if !cx.has_global::<RecoveryDir>()
+        && let Some(dirs) = persist::Dirs::from_env()
+    {
+        cx.set_global(RecoveryDir(dirs.recovery_dir()));
     }
 }
 

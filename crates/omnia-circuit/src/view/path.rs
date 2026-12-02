@@ -13,10 +13,23 @@ use crate::{
 };
 
 use super::{
-    Entity, Resolution, ViewError, cd18_net_ranks,
+    Entity, Resolution, ViewError, cd18_net_ranks_into,
     handle::EntityKinds,
     outline::{PartRowJson, cmp_part_outline_order, part_position},
 };
+
+/// Reusable BFS buffers for `path` (`CINV6`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PathScratch {
+    net_ranks: Vec<u32>,
+    part_ranks: Vec<u32>,
+    parts_sorted: Vec<PartRow>,
+    states: Vec<NodeState>,
+    queue: VecDeque<usize>,
+    neighbors: Vec<GraphNode>,
+    pa: Vec<GraphNode>,
+    pb: Vec<GraphNode>,
+}
 
 /// A node in the bipartite part / non-hub-net graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,16 +81,20 @@ struct NodeState {
 }
 
 /// Finds the shortest path of parts and non-hub nets between `from` and `to`, breaking ties by
-/// the sequence of designators and net names, then positions, then ids (section 9.1, `CINV3`).
+/// the sequence of designators and net names, then positions, then ids (section 9.1, `CINV3`),
+/// reusing `path` and `scratch` (`CINV6`).
 ///
-/// Returns `(found, hop_count, path_steps)`.
-pub(crate) fn shortest_non_hub_path(
+/// Returns `(found, hop_count)`.
+pub(crate) fn shortest_non_hub_path_with(
     circuit: &Circuit,
     doc: &Doc,
     symbols: &SymbolLibrary,
     from: Entity,
     to: Entity,
-) -> (bool, usize, Vec<GraphNode>) {
+    path: &mut Vec<GraphNode>,
+    scratch: &mut PathScratch,
+) -> (bool, usize) {
+    path.clear();
     let n_parts = circuit.part_ids.len();
     let n_nets = circuit.net_ids.len();
     let total_nodes = n_parts + n_nets;
@@ -96,16 +113,16 @@ pub(crate) fn shortest_non_hub_path(
         }
     };
 
-    let start_nodes: Vec<GraphNode> = match from {
-        Entity::Part(pr) => vec![GraphNode::Part(pr)],
-        Entity::Pin(pin) => vec![GraphNode::Part(circuit.pin_part_row(pin))],
-        Entity::Net(nr) => vec![GraphNode::Net(nr)],
+    let start_node = match from {
+        Entity::Part(pr) => GraphNode::Part(pr),
+        Entity::Pin(pin) => GraphNode::Part(circuit.pin_part_row(pin)),
+        Entity::Net(nr) => GraphNode::Net(nr),
         _ => unreachable!("path endpoint is Part, Pin, or Net"),
     };
-    let target_nodes: Vec<GraphNode> = match to {
-        Entity::Part(pr) => vec![GraphNode::Part(pr)],
-        Entity::Pin(pin) => vec![GraphNode::Part(circuit.pin_part_row(pin))],
-        Entity::Net(nr) => vec![GraphNode::Net(nr)],
+    let target_node = match to {
+        Entity::Part(pr) => GraphNode::Part(pr),
+        Entity::Pin(pin) => GraphNode::Part(circuit.pin_part_row(pin)),
+        Entity::Net(nr) => GraphNode::Net(nr),
         _ => unreachable!("path endpoint is Part, Pin, or Net"),
     };
 
@@ -114,117 +131,124 @@ pub(crate) fn shortest_non_hub_path(
         let net_a = circuit.pin_net_row(p_from);
         let net_b = circuit.pin_net_row(p_to);
         if p_from == p_to {
-            return (true, 0, vec![GraphNode::Part(circuit.pin_part_row(p_from))]);
+            path.push(GraphNode::Part(circuit.pin_part_row(p_from)));
+            return (true, 0);
         }
         if net_a == net_b {
             let part_a = circuit.pin_part_row(p_from);
             let part_b = circuit.pin_part_row(p_to);
             if part_a == part_b {
-                return (true, 0, vec![GraphNode::Part(part_a)]);
+                path.push(GraphNode::Part(part_a));
+                return (true, 0);
             }
             if !circuit.net_is_hub(net_a) {
-                return (
-                    true,
-                    2,
-                    vec![
-                        GraphNode::Part(part_a),
-                        GraphNode::Net(net_a),
-                        GraphNode::Part(part_b),
-                    ],
-                );
+                path.push(GraphNode::Part(part_a));
+                path.push(GraphNode::Net(net_a));
+                path.push(GraphNode::Part(part_b));
+                return (true, 2);
             }
         }
     }
 
-    for &sn in &start_nodes {
-        if target_nodes.contains(&sn) {
-            return (true, 0, vec![sn]);
-        }
+    if start_node == target_node {
+        path.push(start_node);
+        return (true, 0);
     }
 
     // If either endpoint is a Net that is a hub, hubs are excluded from traversal.
     if matches!(from, Entity::Net(nr) if circuit.net_is_hub(nr))
         || matches!(to, Entity::Net(nr) if circuit.net_is_hub(nr))
     {
-        return (false, 0, Vec::new());
+        return (false, 0);
     }
 
-    let net_ranks = cd18_net_ranks(circuit);
-    let mut part_ranks = vec![u32::MAX; circuit.part_ids.len()];
-    let mut parts_sorted: Vec<PartRow> = circuit.part_rows().collect();
-    parts_sorted.sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
-    for (rank, pr) in parts_sorted.into_iter().enumerate() {
-        part_ranks[pr.index()] = rank as u32;
+    cd18_net_ranks_into(circuit, &mut scratch.net_ranks);
+    scratch.part_ranks.clear();
+    scratch.part_ranks.resize(n_parts, u32::MAX);
+    scratch.parts_sorted.clear();
+    scratch.parts_sorted.extend(circuit.part_rows());
+    scratch
+        .parts_sorted
+        .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
+    for (rank, &pr) in scratch.parts_sorted.iter().enumerate() {
+        scratch.part_ranks[pr.index()] = rank as u32;
     }
 
-    let mut states = vec![
+    scratch.states.clear();
+    scratch.states.resize(
+        total_nodes,
         NodeState {
             dist: u32::MAX,
             parent: None,
-        };
-        total_nodes
-    ];
-    let mut queue = VecDeque::new();
+        },
+    );
+    scratch.queue.clear();
 
-    for &sn in &start_nodes {
-        let idx = to_idx(sn);
-        states[idx] = NodeState {
-            dist: 0,
-            parent: None,
-        };
-        queue.push_back(idx);
-    }
+    let start_idx = to_idx(start_node);
+    scratch.states[start_idx] = NodeState {
+        dist: 0,
+        parent: None,
+    };
+    scratch.queue.push_back(start_idx);
 
     let mut target_dist = u32::MAX;
     let mut best_target_idx: Option<usize> = None;
 
-    while let Some(u_idx) = queue.pop_front() {
-        let u_dist = states[u_idx].dist;
+    while let Some(u_idx) = scratch.queue.pop_front() {
+        let u_dist = scratch.states[u_idx].dist;
         if u_dist >= target_dist {
             continue;
         }
         let next_dist = u_dist + 1;
         let u_node = from_idx(u_idx);
 
-        let mut neighbors: Vec<GraphNode> = Vec::new();
+        scratch.neighbors.clear();
         match u_node {
             GraphNode::Part(pr) => {
                 for pin_row in circuit.part_pin_rows(pr) {
                     let nr = circuit.pin_net_row(pin_row);
                     if !circuit.net_is_hub(nr) {
-                        neighbors.push(GraphNode::Net(nr));
+                        scratch.neighbors.push(GraphNode::Net(nr));
                     }
                 }
             }
             GraphNode::Net(nr) => {
                 if !circuit.net_is_hub(nr) {
                     for &pin_row in circuit.net_pin_rows(nr) {
-                        neighbors.push(GraphNode::Part(circuit.pin_part_row(pin_row)));
+                        scratch
+                            .neighbors
+                            .push(GraphNode::Part(circuit.pin_part_row(pin_row)));
                     }
                 }
             }
         }
-        neighbors.sort_unstable_by_key(|&node| match node {
-            GraphNode::Part(pr) => (0u8, part_ranks[pr.index()]),
-            GraphNode::Net(nr) => (1u8, net_ranks[nr.index()]),
+        scratch.neighbors.sort_unstable_by_key(|&node| match node {
+            GraphNode::Part(pr) => (0u8, scratch.part_ranks[pr.index()]),
+            GraphNode::Net(nr) => (1u8, scratch.net_ranks[nr.index()]),
         });
-        neighbors.dedup();
+        scratch.neighbors.dedup();
 
-        for v_node in neighbors {
+        for ni in 0..scratch.neighbors.len() {
+            let v_node = scratch.neighbors[ni];
             let v_idx = to_idx(v_node);
-            let cur_v_dist = states[v_idx].dist;
+            let cur_v_dist = scratch.states[v_idx].dist;
             if next_dist < cur_v_dist {
-                states[v_idx] = NodeState {
+                scratch.states[v_idx] = NodeState {
                     dist: next_dist,
                     parent: Some(u_idx),
                 };
-                if target_nodes.contains(&v_node) {
+                if v_node == target_node {
                     target_dist = next_dist;
                     best_target_idx = Some(match best_target_idx {
                         None => v_idx,
                         Some(prev_t) => {
                             if cmp_paths_equal_len(
-                                circuit, doc, &net_ranks, &states, from_idx, v_idx, prev_t,
+                                circuit,
+                                doc,
+                                (&scratch.net_ranks, &scratch.states),
+                                (&mut scratch.pa, &mut scratch.pb),
+                                from_idx,
+                                (v_idx, prev_t),
                             ) == Ordering::Less
                             {
                                 v_idx
@@ -234,20 +258,30 @@ pub(crate) fn shortest_non_hub_path(
                         }
                     });
                 } else if next_dist < target_dist {
-                    queue.push_back(v_idx);
+                    scratch.queue.push_back(v_idx);
                 }
             } else if next_dist == cur_v_dist
-                && let Some(old_parent) = states[v_idx].parent
+                && let Some(old_parent) = scratch.states[v_idx].parent
                 && cmp_paths_equal_len(
-                    circuit, doc, &net_ranks, &states, from_idx, u_idx, old_parent,
+                    circuit,
+                    doc,
+                    (&scratch.net_ranks, &scratch.states),
+                    (&mut scratch.pa, &mut scratch.pb),
+                    from_idx,
+                    (u_idx, old_parent),
                 ) == Ordering::Less
             {
-                states[v_idx].parent = Some(u_idx);
-                if target_nodes.contains(&v_node)
+                scratch.states[v_idx].parent = Some(u_idx);
+                if v_node == target_node
                     && let Some(prev_t) = best_target_idx
                     && prev_t != v_idx
                     && cmp_paths_equal_len(
-                        circuit, doc, &net_ranks, &states, from_idx, v_idx, prev_t,
+                        circuit,
+                        doc,
+                        (&scratch.net_ranks, &scratch.states),
+                        (&mut scratch.pa, &mut scratch.pb),
+                        from_idx,
+                        (v_idx, prev_t),
                     ) == Ordering::Less
                 {
                     best_target_idx = Some(v_idx);
@@ -257,18 +291,17 @@ pub(crate) fn shortest_non_hub_path(
     }
 
     let Some(end_idx) = best_target_idx else {
-        return (false, 0, Vec::new());
+        return (false, 0);
     };
 
-    let mut path = Vec::with_capacity(target_dist as usize + 1);
     let mut cur = Some(end_idx);
     while let Some(idx) = cur {
         path.push(from_idx(idx));
-        cur = states[idx].parent;
+        cur = scratch.states[idx].parent;
     }
     path.reverse();
     let hops = path.len().saturating_sub(1);
-    (true, hops, path)
+    (true, hops)
 }
 
 /// Section 9.1 `path` tie-breaker: compare equal-length paths lexicographically by the whole
@@ -276,22 +309,24 @@ pub(crate) fn shortest_non_hub_path(
 fn cmp_paths_equal_len(
     circuit: &Circuit,
     doc: &Doc,
-    net_ranks: &[u32],
-    states: &[NodeState],
+    ranks_and_states: (&[u32], &[NodeState]),
+    pair_bufs: (&mut Vec<GraphNode>, &mut Vec<GraphNode>),
     from_idx: impl Fn(usize) -> GraphNode,
-    a_end: usize,
-    b_end: usize,
+    ends: (usize, usize),
 ) -> Ordering {
+    let (net_ranks, states) = ranks_and_states;
+    let (pa, pb) = pair_bufs;
+    let (a_end, b_end) = ends;
     if a_end == b_end {
         return Ordering::Equal;
     }
-    let mut pa = Vec::new();
+    pa.clear();
     let mut cur = Some(a_end);
     while let Some(idx) = cur {
         pa.push(from_idx(idx));
         cur = states[idx].parent;
     }
-    let mut pb = Vec::new();
+    pb.clear();
     let mut cur = Some(b_end);
     while let Some(idx) = cur {
         pb.push(from_idx(idx));

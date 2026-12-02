@@ -1,6 +1,8 @@
 //! Long-string `CK15` truncation, preview shortening, and `text` view paging (`CTC-view-03`,
 //! `CTC-view-05`).
 
+use std::borrow::Cow;
+
 use omnia_doc::Doc;
 
 use crate::{
@@ -122,25 +124,22 @@ fn decimal_digits_len(mut n: usize) -> usize {
     len
 }
 
-/// Fits a document string `raw` into `max_channel_bytes` (counting BOTH raw CK9/JSON bytes and
-/// JSON-escaped CK9 bytes), truncating with a UTF-8 scalar boundary preview (`<= 256` bytes) and
-/// a `text` handle when `raw.len() > 1_024` or when encoded expansion exceeds `max_channel_bytes`
-/// (`CK15`, `CTC-view-03`, `CTC-view-05`).
-pub(crate) fn fit_document_string(
-    raw: &str,
+/// Zero-alloc untruncated variant returning `Cow::Borrowed(raw)` when `raw` fits cleanly
+/// within thresholds (`CINV6`).
+pub(crate) fn fit_document_string_cow<'a>(
+    raw: &'a str,
     target: TextTarget,
     max_channel_bytes: usize,
-) -> (String, Option<TextTruncation>) {
+) -> (Cow<'a, str>, Option<TextTruncation>) {
     let full_ck9_json = ck9_field_json_escaped_len(raw);
     let full_raw_json = json_encoded_string_len(raw);
     let full_worst = full_ck9_json.max(full_raw_json);
 
     if raw.len() <= STRING_TRUNCATE_THRESHOLD && full_worst <= max_channel_bytes {
-        return (raw.to_owned(), None);
+        return (Cow::Borrowed(raw), None);
     }
 
     let handle = target.format_handle();
-    // Overhead of `+<omitted>(text:<handle>)` in lines/1 (and JSON truncation metadata).
     let suffix_overhead = 1 + decimal_digits_len(raw.len()) + 6 + handle.len() + 1;
     let preview_budget = max_channel_bytes.saturating_sub(suffix_overhead);
     let max_raw_preview = raw.len().min(STRING_PREVIEW_MAX_BYTES);
@@ -154,7 +153,21 @@ pub(crate) fn fit_document_string(
         preview_bytes: prefix_len,
         omitted_bytes: omitted,
     };
-    (preview, Some(trunc))
+    (Cow::Owned(preview), Some(trunc))
+}
+
+/// Writes the fitted document string directly into `out` so callers reusing pooled `String`s avoid
+/// allocations when untruncated (`CINV6`).
+pub(crate) fn fit_document_string_into(
+    raw: &str,
+    target: TextTarget,
+    max_channel_bytes: usize,
+    out: &mut String,
+) -> Option<TextTruncation> {
+    let (cow, trunc) = fit_document_string_cow(raw, target, max_channel_bytes);
+    out.clear();
+    out.push_str(cow.as_ref());
+    trunc
 }
 
 /// Formats a document string in CK9 `lines/1` form, emitting `"<preview>"+<n>(text:<handle>)`
