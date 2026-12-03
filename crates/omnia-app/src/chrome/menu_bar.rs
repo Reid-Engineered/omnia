@@ -289,6 +289,12 @@ impl MenuBar {
         }
     }
 
+    /// Shared bounds of the rendered top-level menu labels (`menu-bar-labels`), recorded at
+    /// prepaint so `TitleBar` can keep the window title clear of the menus at narrow widths.
+    pub(crate) fn labels_bounds(&self) -> Rc<RefCell<Bounds<Pixels>>> {
+        self.bar_bounds.clone()
+    }
+
     /// Registers the `Shell` root's handlers for F10 ([`FocusMenuBar`]) and Alt+letter
     /// ([`OpenMenu`]). They run from any focused control, since `Shell` is on every focus
     /// path, and move no focus.
@@ -1698,13 +1704,21 @@ mod tests {
         assert_eq!(bar.size.height, px(TITLE_BAR_HEIGHT));
         assert_eq!(bar.size.width, px(1440.0));
 
+        let expected_logo_x = if cfg!(target_os = "macos") {
+            crate::chrome::title_bar::MACOS_TRAFFIC_LIGHT_INSET
+        } else {
+            LOGO_X
+        };
+        let expected_menu_x = expected_logo_x + (MENU_BAR_X - LOGO_X);
+
         let logo = cx.debug_bounds("title-logo").expect("logo");
-        assert_eq!(logo.origin.x, px(LOGO_X));
+        assert_eq!(logo.origin.x, px(expected_logo_x));
         assert_eq!(logo.origin.y, px(LOGO_Y));
         assert_eq!(logo.size.width, px(LOGO_SIZE));
         assert_eq!(logo.size.height, px(LOGO_SIZE));
 
-        // Labels from x = 48 (text inside a 10 px pad), each label's width plus 20 apart.
+        // Labels from x = 48 on Windows/Linux (shifted by the traffic-light inset on macOS),
+        // each label's width plus 20 apart.
         let labels = [
             "menu-file",
             "menu-edit",
@@ -1716,7 +1730,7 @@ mod tests {
             "menu-window",
             "menu-help",
         ];
-        let mut right = px(MENU_BAR_X);
+        let mut right = px(expected_menu_x);
         for selector in labels {
             let label = cx.debug_bounds(selector).expect(selector);
             assert_eq!(
@@ -1729,25 +1743,36 @@ mod tests {
         }
         assert_eq!(
             cx.debug_bounds("menu-file").unwrap().origin.x + px(MENU_LABEL_PADDING),
-            px(48.0)
+            px(expected_menu_x + MENU_LABEL_PADDING)
         );
 
-        // Controls: minus, square, x; 30 apart from the right edge.
-        let mut previous: Option<Bounds<Pixels>> = None;
-        for control in WindowControl::ALL {
-            let bounds = cx.debug_bounds(control.selector()).expect("control");
-            assert_eq!(bounds.size.width, px(WINDOW_CONTROL_PITCH));
-            assert_eq!(bounds.size.height, px(TITLE_BAR_HEIGHT));
-            if let Some(previous) = previous {
-                assert_eq!(
-                    bounds.center().x - previous.center().x,
-                    px(WINDOW_CONTROL_PITCH)
+        // Controls: native traffic lights on macOS (no duplicate right-hand controls);
+        // minus, square, x 30 apart from the right edge on Windows/Linux.
+        if cfg!(target_os = "macos") {
+            for control in WindowControl::ALL {
+                assert!(
+                    cx.debug_bounds(control.selector()).is_none(),
+                    "macOS should not draw duplicate right-hand window control {}",
+                    control.selector()
                 );
             }
-            previous = Some(bounds);
+        } else {
+            let mut previous: Option<Bounds<Pixels>> = None;
+            for control in WindowControl::ALL {
+                let bounds = cx.debug_bounds(control.selector()).expect("control");
+                assert_eq!(bounds.size.width, px(WINDOW_CONTROL_PITCH));
+                assert_eq!(bounds.size.height, px(TITLE_BAR_HEIGHT));
+                if let Some(previous) = previous {
+                    assert_eq!(
+                        bounds.center().x - previous.center().x,
+                        px(WINDOW_CONTROL_PITCH)
+                    );
+                }
+                previous = Some(bounds);
+            }
+            let close = previous.unwrap();
+            assert_eq!(close.right(), px(1440.0 - WINDOW_CONTROL_MARGIN));
         }
-        let close = previous.unwrap();
-        assert_eq!(close.right(), px(1440.0 - WINDOW_CONTROL_MARGIN));
 
         // The title is centred on the row.
         let title = cx.debug_bounds("window-title").expect("title");
@@ -1771,6 +1796,120 @@ mod tests {
         assert_eq!(
             cx.update(|_, cx| title_bar.read(cx).title().to_string()),
             "amp \u{2022} \u{2014} Omnia"
+        );
+    }
+
+    #[gpui::test]
+    fn utc_small_title_bar_keeps_title_clear_of_menus_at_960x600(cx: &mut TestAppContext) {
+        use crate::chrome::title_bar::{MIN_WINDOW_SIZE, TITLE_GAP};
+
+        let (h, cx) = setup(cx);
+        cx.simulate_resize(MIN_WINDOW_SIZE);
+        cx.run_until_parked();
+
+        let bar = cx.debug_bounds("title-bar").expect("title bar");
+        assert_eq!(bar.size.width, MIN_WINDOW_SIZE.width);
+        let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
+        let right_limit = if cfg!(target_os = "macos") {
+            bar.right() - px(TITLE_GAP)
+        } else {
+            let min_btn = cx
+                .debug_bounds(WindowControl::Minimize.selector())
+                .expect("minimize control");
+            min_btn.origin.x - px(TITLE_GAP)
+        };
+
+        // Home title ("Omnia") must stay clear of menu labels and right controls at 960x600.
+        let home_title = cx.debug_bounds("window-title").expect("home title");
+        assert!(
+            home_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+            "home title {:?} overlaps menu labels {:?}",
+            home_title,
+            labels
+        );
+        assert!(
+            home_title.right() <= right_limit + px(0.5),
+            "home title {:?} exceeds right limit {:?}",
+            home_title,
+            right_limit
+        );
+
+        // A long document title must also stay clamped inside the remaining band.
+        let title_bar = cx.update(|_, cx| h.shell.read(cx).title_bar.clone());
+        cx.update(|window, cx| {
+            title_bar.update(cx, |bar, cx| {
+                bar.set_document(
+                    Some("wien-bridge-oscillator-differential-parity-reference-schematic"),
+                    true,
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+
+        let long_title = cx.debug_bounds("window-title").expect("long title");
+        assert!(
+            long_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+            "long title {:?} overlaps menu labels {:?}",
+            long_title,
+            labels
+        );
+        assert!(
+            long_title.right() <= right_limit + px(0.5),
+            "long title {:?} exceeds right limit {:?}",
+            long_title,
+            right_limit
+        );
+    }
+
+    #[gpui::test]
+    fn macos_fullscreen_updates_cached_title_bar_inset(cx: &mut TestAppContext) {
+        use crate::chrome::title_bar::{MACOS_TRAFFIC_LIGHT_INSET, TITLE_GAP};
+
+        let (_h, cx) = setup(cx);
+        let windowed_logo_x = if cfg!(target_os = "macos") {
+            MACOS_TRAFFIC_LIGHT_INSET
+        } else {
+            LOGO_X
+        };
+        let menu_gap = MENU_BAR_X - LOGO_X;
+
+        // Windowed: 78 on macOS, 12 on Windows/Linux.
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(windowed_logo_x)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(windowed_logo_x + menu_gap)
+        );
+
+        // Enter full screen: traffic lights hide on macOS, so logo collapses to 12.
+        cx.update(|window, _| window.toggle_fullscreen());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(LOGO_X)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(MENU_BAR_X)
+        );
+        let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
+        let title = cx.debug_bounds("window-title").expect("title");
+        assert!(title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5));
+
+        // Exit full screen: logo returns to 78 on macOS (12 on Windows/Linux).
+        cx.update(|window, _| window.toggle_fullscreen());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(windowed_logo_x)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(windowed_logo_x + menu_gap)
         );
     }
 }
