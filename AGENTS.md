@@ -39,8 +39,13 @@ Those are this repository's `omnia-doc`, `omnia-canvas` and `omnia-bench`.
 
 ## Hard rules
 
-1. **No other companies.** Do not name other companies or their products beyond a brief nod
-   to a feature. Scan every plan, doc and pull request for this before you commit it.
+1. **Neutral references and attribution.** Company, product and model names are allowed
+   when identifying or referencing a source, tool, dependency or reviewer. Keep mentions
+   limited to factual reference or attribution: do not use them to make claims about a
+   company, product or model, imply endorsement or affiliation, or include defamatory
+   statements. This replaces earlier blanket naming restrictions attributed to rule 1
+   (owner update, 2026-12-03). Scan every plan, doc and pull request for this before you
+   commit it.
 2. **Never make a check pass by weakening it.** No loosened thresholds, tolerances, budgets,
    property-test ranges, lints or `#[allow]` added to get green. If you cannot fix the
    cause, set the task to `blocked (reason)` and log what you measured.
