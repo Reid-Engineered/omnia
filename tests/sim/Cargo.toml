@@ -19,6 +19,9 @@ omnia-sim-ngspice = { path = "../../crates/omnia-sim-ngspice" }
 omnia-sim-risc = { path = "../../crates/omnia-sim-risc" }
 omnia-symbols = { path = "../../crates/omnia-symbols" }
 
+[dev-dependencies]
+risc-c = { workspace = true }
+
 [lints.clippy]
 # SINV2 / AGENTS.md determinism: reject all hash-map and hash-set iteration paths.
 iter_over_hash_type = "deny"
