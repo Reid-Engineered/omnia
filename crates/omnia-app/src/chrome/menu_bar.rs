@@ -289,6 +289,12 @@ impl MenuBar {
         }
     }
 
+    /// Shared bounds of the rendered top-level menu labels (`menu-bar-labels`), recorded at
+    /// prepaint so `TitleBar` can keep the window title clear of the menus at narrow widths.
+    pub(crate) fn labels_bounds(&self) -> Rc<RefCell<Bounds<Pixels>>> {
+        self.bar_bounds.clone()
+    }
+
     /// Registers the `Shell` root's handlers for F10 ([`FocusMenuBar`]) and Alt+letter
     /// ([`OpenMenu`]). They run from any focused control, since `Shell` is on every focus
     /// path, and move no focus.
@@ -1790,6 +1796,120 @@ mod tests {
         assert_eq!(
             cx.update(|_, cx| title_bar.read(cx).title().to_string()),
             "amp \u{2022} \u{2014} Omnia"
+        );
+    }
+
+    #[gpui::test]
+    fn utc_small_title_bar_keeps_title_clear_of_menus_at_960x600(cx: &mut TestAppContext) {
+        use crate::chrome::title_bar::{MIN_WINDOW_SIZE, TITLE_GAP};
+
+        let (h, cx) = setup(cx);
+        cx.simulate_resize(MIN_WINDOW_SIZE);
+        cx.run_until_parked();
+
+        let bar = cx.debug_bounds("title-bar").expect("title bar");
+        assert_eq!(bar.size.width, MIN_WINDOW_SIZE.width);
+        let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
+        let right_limit = if cfg!(target_os = "macos") {
+            bar.right() - px(TITLE_GAP)
+        } else {
+            let min_btn = cx
+                .debug_bounds(WindowControl::Minimize.selector())
+                .expect("minimize control");
+            min_btn.origin.x - px(TITLE_GAP)
+        };
+
+        // Home title ("Omnia") must stay clear of menu labels and right controls at 960x600.
+        let home_title = cx.debug_bounds("window-title").expect("home title");
+        assert!(
+            home_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+            "home title {:?} overlaps menu labels {:?}",
+            home_title,
+            labels
+        );
+        assert!(
+            home_title.right() <= right_limit + px(0.5),
+            "home title {:?} exceeds right limit {:?}",
+            home_title,
+            right_limit
+        );
+
+        // A long document title must also stay clamped inside the remaining band.
+        let title_bar = cx.update(|_, cx| h.shell.read(cx).title_bar.clone());
+        cx.update(|window, cx| {
+            title_bar.update(cx, |bar, cx| {
+                bar.set_document(
+                    Some("wien-bridge-oscillator-differential-parity-reference-schematic"),
+                    true,
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+
+        let long_title = cx.debug_bounds("window-title").expect("long title");
+        assert!(
+            long_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+            "long title {:?} overlaps menu labels {:?}",
+            long_title,
+            labels
+        );
+        assert!(
+            long_title.right() <= right_limit + px(0.5),
+            "long title {:?} exceeds right limit {:?}",
+            long_title,
+            right_limit
+        );
+    }
+
+    #[gpui::test]
+    fn macos_fullscreen_updates_cached_title_bar_inset(cx: &mut TestAppContext) {
+        use crate::chrome::title_bar::{MACOS_TRAFFIC_LIGHT_INSET, TITLE_GAP};
+
+        let (_h, cx) = setup(cx);
+        let windowed_logo_x = if cfg!(target_os = "macos") {
+            MACOS_TRAFFIC_LIGHT_INSET
+        } else {
+            LOGO_X
+        };
+        let menu_gap = MENU_BAR_X - LOGO_X;
+
+        // Windowed: 78 on macOS, 12 on Windows/Linux.
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(windowed_logo_x)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(windowed_logo_x + menu_gap)
+        );
+
+        // Enter full screen: traffic lights hide on macOS, so logo collapses to 12.
+        cx.update(|window, _| window.toggle_fullscreen());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(LOGO_X)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(MENU_BAR_X)
+        );
+        let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
+        let title = cx.debug_bounds("window-title").expect("title");
+        assert!(title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5));
+
+        // Exit full screen: logo returns to 78 on macOS (12 on Windows/Linux).
+        cx.update(|window, _| window.toggle_fullscreen());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("title-logo").expect("logo").origin.x,
+            px(windowed_logo_x)
+        );
+        assert_eq!(
+            cx.debug_bounds("menu-file").expect("menu-file").origin.x,
+            px(windowed_logo_x + menu_gap)
         );
     }
 }

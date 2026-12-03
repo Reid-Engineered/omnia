@@ -116,7 +116,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
-| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo tile 22x22 at (12, 7), radius 6. Menu labels Inter 13 from x = 48, each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title centred, Inter 12.5 `text/secondary`. Window controls minus, square, x at 16 px, 30 apart, from the right edge. |
+| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo tile 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11); radius 6. Menu labels Inter 13 starting 4 px after the logo tile (x = 48 on Windows/Linux), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
 | UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). |
 | UK4 | Sheet area and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
 | UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned, 32 high, `rule` stroke, label Inter 12, shortcut Source Code Pro 10.5. |
@@ -237,6 +237,15 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   on Orion KDE Plasma Wayland; the owner kept the client-drawn 36 px bar. If another compositor
   answers `Decorations::Server`, the shell hides its three buttons and keeps the row as a menu bar
   under the system title bar.
+- macOS: `TitlebarOptions { appears_transparent: true, traffic_light_position: Some((12, 11)) }`.
+  The system draws the native left-side traffic lights inside the 36 px row and handles dragging
+  and double-click title-bar actions, so the shell omits its right-hand `Min`/`Max`/`Close`
+  buttons and reserves a 78 px left inset before the logo tile while windowed, collapsing back to
+  12 px in full screen when the traffic lights hide (UK2).
+- Narrow widths: the title stays centred on the whole row whenever it fits without overlapping the
+  menu labels or right-hand controls; when the available band is narrower (for example at 960x600),
+  it clamps to the space beside the menus with a 12 px gap on each side and truncates with an
+  ellipsis rather than painting over the menus.
 - The window title (`set_window_title`) mirrors the drawn title so the task switcher shows it:
   `<file name> — Omnia`, with the modified dot after the file name when modified, `Omnia` on Home.
 - First boot uses the same window with only the controls drawn (UK9).
