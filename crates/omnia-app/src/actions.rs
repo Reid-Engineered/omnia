@@ -246,13 +246,14 @@ pub struct CanvasEdits {
 }
 
 impl CanvasEdits {
-    /// Edit gates active in a live workspace (U2.5, U5.1).
+    /// Edit gates active in a live workspace (`U2.5` undo, `U5.1` delete/select_all, `U5.2` place;
+    /// `U5.3` keeps clipboard off until it lands).
     pub const fn workspace() -> Self {
         Self {
             undo: true,
             delete: true,
             clipboard: false,
-            place: false,
+            place: true,
         }
     }
 }
@@ -1590,12 +1591,12 @@ mod tests {
     }
 
     #[test]
-    fn workspace_canvas_edits_enables_history_delete_and_select_all() {
+    fn workspace_canvas_edits_enables_history_delete_select_all_and_place() {
         let edits = CanvasEdits::workspace();
         assert!(edits.undo);
         assert!(edits.delete);
         assert!(!edits.clipboard);
-        assert!(!edits.place);
+        assert!(edits.place);
 
         let state = CommandState {
             screen: ScreenKind::Workspace,
@@ -1617,7 +1618,7 @@ mod tests {
                 "{id} must remain disabled until U5.3"
             );
         }
-        assert!(!place_part_enabled(&state));
+        assert!(place_part_enabled(&state));
     }
 
     #[test]

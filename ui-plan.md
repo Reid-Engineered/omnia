@@ -1018,6 +1018,7 @@ impl Workspace {
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn previous_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn place_part(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>);
     pub fn remove_recent_path(&self, path: &Path, cx: &mut Context<Self>);
     pub fn set_screen_kind(&mut self, screen: ScreenKind, cx: &mut Context<Self>);
     pub fn show_home(&mut self, cx: &mut Context<Self>);

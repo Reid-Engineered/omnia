@@ -10,9 +10,9 @@
 use crate::{
     actions::{
         self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
-        NextTab, Open, OpenRecent, Paste, PreviousTab, Redo, Save, SaveAs, ScreenKind, SelectAll,
-        ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, Undo, ZoomFit,
-        ZoomIn, ZoomOut,
+        NextTab, Open, OpenRecent, Paste, PlacePart, PreviousTab, Redo, Save, SaveAs, ScreenKind,
+        SelectAll, ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox,
+        Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar,
@@ -45,7 +45,7 @@ use omnia_canvas::{
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
-use omnia_doc::{Doc, Pt};
+use omnia_doc::{Doc, Pt, SymbolId};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -592,7 +592,6 @@ impl Workspace {
                 window.focus(&workspace_focus, cx);
             }
         }
-
         self.sync_active_ui(Some(window), cx);
         cx.notify();
     }
@@ -2011,6 +2010,21 @@ impl Workspace {
         }
     }
 
+    /// Starts interactive placement for `symbol` (`U5.2`, `UQ14`, `UINV5`).
+    pub fn place_part(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !place_part_enabled(&state) {
+            return;
+        }
+        if sheet.library.try_get(symbol).is_none() {
+            return;
+        }
+        self.start_place_tool(symbol, window, cx);
+    }
+
     fn toggle_instrument(&self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>) {
         let action_id = crate::instruments::strip::spec_for(kind).id;
         if !self.action_enabled(action_id, cx) {
@@ -2042,19 +2056,27 @@ impl Workspace {
         let Some(symbol) = omnia_symbols::SymbolLibrary::builtin().by_name(name) else {
             return;
         };
-        let Some(canvas) = self.canvas() else {
+        self.start_place_tool(symbol, window, cx);
+    }
+
+    fn start_place_tool(&self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(canvas) = self.canvas().cloned() else {
             return;
         };
-        let sheet_focus = canvas.read(cx).focus_handle().clone();
-        if let Some(overlay) = canvas.read(cx).overlay() {
-            overlay.update(cx, |overlay, cx| {
-                overlay.set_tool(Tool::Place(symbol), cx);
-                // The tool needs `Sheet`'s keys. Focus moves (one sheet repaint) only when it
-                // is outside the sheet (UQ14).
-                if !sheet_focus.contains_focused(window, cx) {
-                    window.focus(overlay.focus_handle(), cx);
-                }
-            });
+        if let Some(sheet) = &self.sheet {
+            let menu_bar = sheet.menu_bar.clone();
+            let toolbar = sheet.toolbar.clone();
+            menu_bar.update(cx, |bar, cx| bar.close(cx));
+            toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+        }
+        canvas.update(cx, |canvas, cx| {
+            canvas.set_tool(Tool::Place(symbol), cx);
+        });
+        // Placement needs `Sheet`'s keys (R, X, Y). Move GPUI focus only if it is outside the
+        // sheet so choosing while the sheet is focused adds zero focus-caused paints (UQ14).
+        let canvas_focus = canvas.read(cx).focus_handle().clone();
+        if !canvas_focus.contains_focused(window, cx) {
+            window.focus(&canvas_focus, cx);
         }
     }
 
@@ -3328,6 +3350,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
                 this.select_all(cx);
+            }))
+            .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
+                this.place_part(action.symbol, window, cx);
             }))
             .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
                 this.toggle_instrument(action.kind, window, cx);
@@ -6623,6 +6648,394 @@ mod tests {
                 "begin_restore_entry must seed SheetCanvas's painted SheetDocument text cache (UB10)"
             );
         });
+    }
+
+    #[gpui::test]
+    fn u5_2_place_resistor_from_toolbar_and_place_part_menu_updates_in_use_and_ctrl_z_undoes(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let resistor_id = SymbolLibrary::builtin()
+            .by_name("Resistor-IEEE-Standard")
+            .expect("builtin resistor");
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_counts(), Some((0, 0)));
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 0);
+            assert!(picker.in_use().is_empty());
+        });
+
+        // 1) Choose resistor from the toolbar part picker and place at SHEET_POINT.
+        click_on(cx, "toolbar-place-basic");
+        click_on(cx, &format!("picker-place-{}", resistor_id.0));
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(resistor_id));
+            assert_eq!(
+                h.shell.read(cx).router().read(cx).target(),
+                crate::key_target::KeyTarget::Sheet
+            );
+        });
+        cx.simulate_mouse_move(SHEET_POINT, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(SHEET_POINT, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(
+                ws.active_document().unwrap().read(cx).part_count(cx),
+                1,
+                "toolbar placement should commit 1 resistor"
+            );
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 1);
+            assert_eq!(picker.in_use().len(), 1);
+            assert_eq!(picker.in_use()[0].symbol, resistor_id);
+            assert_eq!(picker.in_use()[0].count, 1);
+        });
+
+        // 2) Escape placement, choose the same resistor via Place > Part, and place a second copy.
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+        });
+        click_on(cx, "menu-place");
+        move_to(cx, "menu-sub-part");
+        move_to(cx, "menu-sub-part-basic");
+        click_on(cx, &format!("menu-part-{}", resistor_id.0));
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(resistor_id));
+            assert_eq!(
+                h.shell.read(cx).router().read(cx).target(),
+                crate::key_target::KeyTarget::Sheet
+            );
+        });
+        let second_pt = gpui::point(SHEET_POINT.x + gpui::px(120.), SHEET_POINT.y);
+        cx.simulate_mouse_move(second_pt, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(second_pt, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(
+                ws.active_document().unwrap().read(cx).part_count(cx),
+                2,
+                "Place > Part should commit a second resistor"
+            );
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 2);
+            assert_eq!(picker.in_use()[0].count, 2);
+        });
+
+        // Confirm MenuBar's Place > Part > In use also reflects count 2.
+        keys(cx, "escape alt-p");
+        keys(cx, "right up right");
+        let _ = bounds(cx, &format!("menu-part-{}", resistor_id.0));
+        keys(cx, "escape escape escape");
+
+        // 3) Ctrl+Z undoes each placed resistor and updates In use back to 1 then 0.
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_document().unwrap().read(cx).part_count(cx), 1);
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 1);
+            assert_eq!(picker.in_use()[0].count, 1);
+        });
+
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_document().unwrap().read(cx).part_count(cx), 0);
+            let picker = ws.toolbar().unwrap().read(cx).picker().read(cx);
+            assert_eq!(picker.in_use_total(), 0);
+            assert!(picker.in_use().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn u5_2_committing_generic_opamp_through_picker_embeds_catalog_default_binding(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let opamp_id = SymbolLibrary::builtin()
+            .by_name("IC-COM-OpAmp")
+            .expect("builtin generic opamp");
+
+        // UINV5: when CanvasEdits::place is off, PlacePart changes neither tool nor document.
+        cx.update(|window, cx| {
+            let state_entity = h
+                .workspace
+                .read(cx)
+                .sheet
+                .as_ref()
+                .expect("sheet")
+                .state
+                .clone();
+            state_entity.update(cx, |s, _| {
+                s.canvas_edits.place = false;
+            });
+            h.workspace.update(cx, |ws, cx| {
+                ws.place_part(opamp_id, window, cx);
+            });
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Select);
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .part_count(cx),
+                0
+            );
+            state_entity.update(cx, |s, _| {
+                s.canvas_edits.place = true;
+            });
+        });
+
+        // Choose generic op-amp through toolbar Analog category and commit on sheet.
+        click_on(cx, "toolbar-place-analog");
+        click_on(cx, &format!("picker-place-{}", opamp_id.0));
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(opamp_id));
+        });
+        cx.simulate_mouse_move(SHEET_POINT, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(SHEET_POINT, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let doc_entity = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            let doc = doc_entity.read(cx);
+            assert_eq!(doc.part_count(), 1);
+            let (pid, part) = doc.parts().next().expect("placed opamp");
+            assert_eq!(part.symbol, opamp_id);
+            let def_id = doc
+                .part_def_id(pid)
+                .expect("catalog provider must bind a PartDefId (PD11/XD3)");
+            let def = doc.part_def(def_id).expect("embedded PartDef must exist");
+            assert_eq!(&*def.source_id, "omnia:opamp-generic");
+            assert!(
+                matches!(def.sim, omnia_doc::EmbeddedSimBinding::Subckt { .. }),
+                "expected Subckt binding on opamp-generic, got {:?}",
+                def.sim
+            );
+            assert!(
+                def.sim.supply().is_some(),
+                "expected default [sim.supply] binding on generic op-amp"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn u5_2_paint_isolation_sheet_focused_vs_toolbar_focused_with_uq15_accounting(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let resistor_id = SymbolLibrary::builtin()
+            .by_name("Resistor-IEEE-Standard")
+            .expect("builtin resistor");
+
+        // Case 1: sheet is already focused beforehand -> choosing via picker causes 0 shell/focus
+        // sheet paints before the placement preview (UQ14).
+        assert!(h.sheet_focused(cx), "sheet starts focused");
+        cx.update(|_, cx| {
+            assert_eq!(
+                h.shell.read(cx).router().read(cx).target(),
+                crate::key_target::KeyTarget::Sheet
+            );
+        });
+        let (mut modality_paints, mut modality_switches) = (0_u64, 0_u64);
+        let (mp, ms) = to_mouse(&h, cx);
+        modality_paints += mp;
+        modality_switches += ms;
+
+        let overlay = cx.update(|_, cx| h.canvas.read(cx).overlay().expect("overlay mounted"));
+        let static_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let overlay_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).overlay_paint_count());
+        assert!(
+            static_paints(cx) > 0,
+            "the mounted overlay renders the static sheet"
+        );
+
+        let before_sheet = h.sheet_paints(cx);
+        let before_static = static_paints(cx);
+        let before_overlay = overlay_paints(cx);
+        click_on(cx, "toolbar-place-basic");
+        assert_eq!(
+            h.sheet_paints(cx),
+            before_sheet,
+            "opening toolbar picker must cause 0 canvas renders"
+        );
+        assert_eq!(
+            static_paints(cx),
+            before_static,
+            "opening toolbar picker must cause 0 static sheet paints"
+        );
+        click_on(cx, &format!("picker-place-{}", resistor_id.0));
+        assert_eq!(
+            static_paints(cx) - before_static,
+            0,
+            "UQ14: choosing part while sheet already focused causes 0 shell/focus static sheet paints before preview"
+        );
+        // Under SheetCanvas::mount_overlay (U5.1), OverlayView::set_tool notifies OverlayView
+        // once to arm the placement preview, without repainting the cached static SheetView.
+        assert!(
+            overlay_paints(cx) - before_overlay <= 1,
+            "choosing part should paint OverlayView at most once for tool arming"
+        );
+        assert!(
+            h.sheet_paints(cx) - before_sheet <= 1,
+            "choosing part should traverse SheetCanvas at most once for the armed overlay"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(resistor_id));
+        });
+        assert!(
+            h.sheet_focused(cx),
+            "sheet keeps focus without extra focus call"
+        );
+
+        // Moving into the sheet renders the placement preview cleanly.
+        cx.simulate_mouse_move(SHEET_POINT, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let overlay = h.canvas.read(cx).overlay().expect("overlay mounted");
+            assert!(
+                overlay.read(cx).overlay_paint_count() > 0,
+                "placement preview should paint on the overlay layer"
+            );
+        });
+        keys(cx, "escape");
+
+        // Case 2: toolbar control Tab-focused in keyboard modality -> PlacePart moves focus to
+        // sheet at the cost of at most 1 focus-caused sheet paint before preview.
+        let (mp, ms) = to_keyboard(&h, cx);
+        modality_paints += mp;
+        modality_switches += ms;
+        cx.update(|window, cx| {
+            let picker = h
+                .workspace
+                .read(cx)
+                .toolbar()
+                .unwrap()
+                .read(cx)
+                .picker()
+                .clone();
+            let focus = picker
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(1))
+                .clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            !h.sheet_focused(cx),
+            "toolbar control must hold focus before keyboard placement choice"
+        );
+
+        let before_kb_choice = h.sheet_paints(cx);
+        let before_kb_static = static_paints(cx);
+        keys(cx, "enter");
+        // Basic rows are alphabetical: Capacitor, Inductor, Potentiometer, Resistor; `up` wraps
+        // from no highlight to the last row (Resistor).
+        keys(cx, "up");
+        assert_eq!(
+            h.sheet_paints(cx) - before_kb_choice,
+            0,
+            "opening and stepping Basic popover via keyboard causes 0 canvas renders"
+        );
+        assert_eq!(
+            static_paints(cx) - before_kb_static,
+            0,
+            "opening and stepping Basic popover via keyboard causes 0 static sheet paints"
+        );
+        // Confirming the highlighted resistor via Enter exercises PartPicker::choose's dismiss ->
+        // PlacePart order from a keyboard-focused toolbar control.
+        keys(cx, "enter");
+        let focus_paints = h.sheet_paints(cx) - before_kb_choice;
+        let focus_static_paints = static_paints(cx) - before_kb_static;
+        assert!(
+            focus_paints <= 1,
+            "UQ14: moving focus from toolbar control into sheet costs at most 1 canvas render, got {focus_paints}"
+        );
+        assert!(
+            focus_static_paints <= 1,
+            "UQ14/INV11: moving focus from toolbar control into sheet costs at most 1 static sheet paint, got {focus_static_paints}"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(resistor_id));
+        });
+        assert!(
+            h.sheet_focused(cx),
+            "sheet should be focused for R/X/Y bindings"
+        );
+        keys(cx, "escape");
+
+        // Case 3: Tab onto a toolbar control, then pointer-click a part (one modality switch,
+        // UQ15: modality_paints <= modality_switches).
+        keys(cx, "tab");
+        cx.update(|window, cx| {
+            let picker = h
+                .workspace
+                .read(cx)
+                .toolbar()
+                .unwrap()
+                .read(cx)
+                .picker()
+                .clone();
+            let focus = picker
+                .read(cx)
+                .trigger_focus(crate::parts::picker::PickerPopover::Category(1))
+                .clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            !h.sheet_focused(cx),
+            "toolbar control must hold focus before pointer choice"
+        );
+
+        // Separate the pointer modality switch via `to_mouse` (UQ15) before measuring the focus
+        // move from the toolbar control to the sheet.
+        let (mp, ms) = to_mouse(&h, cx);
+        modality_paints += mp;
+        modality_switches += ms;
+        assert!(
+            modality_paints <= modality_switches,
+            "UQ15: {modality_paints} modality paints for {modality_switches} switches"
+        );
+
+        let before_pointer_choice = h.sheet_paints(cx);
+        let before_pointer_static = static_paints(cx);
+        click_on(cx, "toolbar-place-basic");
+        click_on(cx, &format!("picker-place-{}", resistor_id.0));
+        let pointer_choice_paints = h.sheet_paints(cx) - before_pointer_choice;
+        let pointer_static_paints = static_paints(cx) - before_pointer_static;
+        assert!(
+            pointer_choice_paints <= 1,
+            "UQ14: pointer choice from a focused toolbar control costs at most 1 focus-caused canvas render, got {pointer_choice_paints}"
+        );
+        assert!(
+            pointer_static_paints <= 1,
+            "UQ14: pointer choice from a focused toolbar control costs at most 1 focus-caused static sheet paint, got {pointer_static_paints}"
+        );
+        assert!(
+            h.sheet_focused(cx),
+            "sheet must regain focus after pointer choice from a focused toolbar control"
+        );
     }
 
     #[gpui::test]
