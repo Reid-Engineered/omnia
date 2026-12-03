@@ -82,6 +82,7 @@ names! {
         Validate => "validate",
         Preview => "preview",
         Apply => "apply",
+        ApplyJob => "apply_job",
         Undo => "undo",
         Redo => "redo",
         Save => "save",
@@ -190,9 +191,11 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Snap
         | OpName::Hit
         | OpName::RenderSvg => true,
-        OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
-            false
-        }
+        OpName::Capabilities
+        | OpName::RequestStatus
+        | OpName::ApplyJob
+        | OpName::JobStatus
+        | OpName::JobCancel => false,
     }
 }
 
@@ -266,6 +269,13 @@ pub const fn spec(op: OpName) -> OpSpec {
             &[0],
             READ,
             "Apply edit operations to a fork and return the change, the diff and a preview_id.",
+        ),
+        OpName::ApplyJob => row(
+            op,
+            "omnia_apply_job",
+            &[1],
+            EDIT,
+            "Start an atomic edit batch job at the expected revision; return its job state.",
         ),
         OpName::Apply => row(
             op,
@@ -590,7 +600,13 @@ mod tests {
             .collect();
         assert_eq!(
             keyed,
-            [OpName::Apply, OpName::Undo, OpName::Redo, OpName::Save],
+            [
+                OpName::Apply,
+                OpName::ApplyJob,
+                OpName::Undo,
+                OpName::Redo,
+                OpName::Save
+            ],
             "section 11.2"
         );
     }

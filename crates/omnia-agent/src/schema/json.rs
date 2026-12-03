@@ -533,7 +533,7 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::Inspect => ("InspectArgs", inspect_args),
         OpName::Query => ("QueryArgs", query_args),
         OpName::Nets => ("NetsArgs", nets_args),
-        OpName::Validate | OpName::Preview => ("EditArgs", edit_args),
+        OpName::Validate | OpName::Preview | OpName::ApplyJob => ("EditArgs", edit_args),
         OpName::Apply => ("ApplyArgs", apply_args),
         OpName::Undo | OpName::Redo => ("RevArgs", rev_args),
         OpName::Save => ("SaveArgs", save_args),
@@ -1189,7 +1189,7 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::Snap => ("SnapResult", snap_result),
         OpName::Hit => ("HitResult", hit_result),
         OpName::RenderSvg => ("RenderSvgResult", render_svg_result),
-        OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
+        OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
     }
 }
 
@@ -1236,12 +1236,20 @@ fn success(g: &mut Gen, op: OpName) -> Value {
             ("result", g.r(name, build)),
             ("warnings", array(g.r("Warning", warning))),
         ],
-        &["schema", "doc_id", "revision", "result", "warnings"],
+        if spec(op).document {
+            &["schema", "doc_id", "revision", "result", "warnings"]
+        } else {
+            &["schema", "result", "warnings"]
+        },
     )
 }
 
 fn apply_success(g: &mut Gen) -> Value {
     success(g, OpName::Apply)
+}
+
+fn apply_job_success(g: &mut Gen) -> Value {
+    success(g, OpName::ApplyJob)
 }
 
 fn undo_success(g: &mut Gen) -> Value {
@@ -1261,6 +1269,7 @@ fn save_success(g: &mut Gen) -> Value {
 const fn success_def(op: OpName) -> Option<(&'static str, Build)> {
     match op {
         OpName::Apply => Some(("ApplySuccess", apply_success)),
+        OpName::ApplyJob => Some(("ApplyJobSuccess", apply_job_success)),
         OpName::Undo => Some(("UndoSuccess", undo_success)),
         OpName::Redo => Some(("RedoSuccess", redo_success)),
         OpName::Save => Some(("SaveSuccess", save_success)),

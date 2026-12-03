@@ -591,6 +591,7 @@ Tier is the AD7 tier. Annotations are MCP tool annotations.
 | `omnia_validate {doc_id, expected_revision, operations}` | 0 | read-only, idempotent | A1 |
 | `omnia_preview {doc_id, expected_revision, operations, circuit?}` | 0 | read-only, idempotent | A1 |
 | `omnia_apply {doc_id, expected_revision, operations, preview_id?, idempotency_key?, circuit?}` | 1 | not destructive, not idempotent | A1 |
+| `omnia_apply_job {doc_id, expected_revision, operations, idempotency_key?}` | 1 | not destructive, not idempotent | A3.3 |
 | `omnia_undo`, `omnia_redo {doc_id, expected_revision}` | 1 | not destructive | A1 |
 | `omnia_save {doc_id, path?, approval?}` | 2 or 3 | destructive | A1 |
 | `omnia_close {doc_id, discard_unsaved?, approval?}` | 0 or 3 | destructive | A1 |
@@ -713,7 +714,7 @@ only the storage lifetime of those handles (11.1): they expire when it exits.
 
 ### 11.2 Idempotency
 
-- `idempotency_key` is optional on apply, undo, redo and save, and refused on every other
+- `idempotency_key` is optional on apply, apply_job, undo, redo and save, and refused on every other
   operation. In the envelope it sits beside `op` and `params`; in MCP tool arguments it sits
   beside the params fields (9.1). `request_status` takes the key as its only param.
 - The session caches key, canonical request hash and full response for AK5 entries.
@@ -846,6 +847,27 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   token with its registry job through `enqueue_with_cancel` or
   `enqueue_on_doc_with_cancel`. The headless loop advances pending jobs while stdin
   is idle and between requests. Those background steps emit resource updates.
+
+A3.3 adds `apply_job {doc_id, expected_revision, operations}` (MCP
+`omnia_apply_job`, tier 1, keyed, mutating, non-destructive, non-idempotent annotation).
+It accepts the same edit operations and unchanged `AK2`/`AK3` limits as `apply`, without
+a `preview_id`, and returns a queued `JobState`. The start response includes the target
+document id and starting revision; subsequent status responses use the job resource.
+A replayed idempotency key returns the original start response and never queues a second job.
+
+The job captures a fork and session wiring preferences at enqueue. It prepares one command
+per step in request order, then validates the complete `Command::Batch` on the fork and
+returns that command for the registry's single guarded live commit. Progress has unit
+`steps`, total `operations.len() + 1`, and advances from zero through command preparation
+and final validation. The complete batch must be validated together to preserve document
+normalization semantics. Validation and live commit are indivisible `Doc::apply` calls;
+A3.3 makes no per-step latency or Orion budget claim. Cancellation requested during final
+validation is checked again before commit. Command errors end the job as `failed`;
+cancelled or stale jobs leave the live document unchanged. `apply` remains synchronous.
+Both MCP and JSON-lines session loops advance jobs while
+input is idle and between requests. JSON-lines emits only its request responses; clients
+read job state with `job_status`. EOF ends the session and cancels pending work; the one-shot
+`call` transport also ends its session after its response.
 
 ### 11.6 App mode (A4)
 
@@ -1031,7 +1053,7 @@ impl Request {
 }
 pub enum Operation { Capabilities, New, Open(OpenArgs), Close(CloseArgs), Inspect(InspectArgs),
                      Query(QueryArgs), Nets(NetsArgs), Validate(EditArgs), Preview(EditArgs),
-                     Apply(ApplyArgs), Undo(RevArgs), Redo(RevArgs), Save(SaveArgs),
+                     Apply(ApplyArgs), ApplyJob(EditArgs), Undo(RevArgs), Redo(RevArgs), Save(SaveArgs),
                      RequestStatus(KeyArgs), Route(RouteArgs), Snap(SnapArgs), Hit(HitArgs),
                      RenderSvg(RenderSvgArgs), JobStatus(JobArgs), JobCancel(JobArgs) }
 pub struct Response { /* private: schema, doc_id, revision, outcome, warnings */ }

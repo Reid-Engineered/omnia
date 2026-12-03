@@ -11,7 +11,11 @@
 //! parsed, or whose `id` is neither a string nor an integer, is answered without an `id`. A
 //! blank line is skipped. A bad line never ends the session.
 
-use std::io::{self, BufRead, ErrorKind as IoErrorKind, Write};
+use std::{
+    io::{self, BufRead, ErrorKind as IoErrorKind, Write},
+    sync::mpsc,
+    thread,
+};
 
 use omnia_agent::{
     AgentError, AgentService, ErrorKind, MAX_REQUEST_BYTES, Request, Response, SessionId,
@@ -123,7 +127,7 @@ pub(crate) fn refusal(error: AgentError) -> Response {
 /// closed either way.
 pub(crate) fn serve(
     service: &mut AgentService,
-    input: &mut dyn BufRead,
+    input: impl BufRead + Send + 'static,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let session = service.open_session();
@@ -135,10 +139,40 @@ pub(crate) fn serve(
 fn serve_session(
     service: &mut AgentService,
     session: SessionId,
-    input: &mut dyn BufRead,
+    mut input: impl BufRead + Send + 'static,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    while let Some(frame) = read_frame(input, Some(b'\n'))? {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    // As in MCP, a blocked stdin reader must not stop stdout-error shutdown.
+    thread::Builder::new()
+        .name("jsonl-stdin".into())
+        .spawn(move || {
+            loop {
+                match read_frame(&mut input, Some(b'\n')) {
+                    Ok(None) => break,
+                    frame => {
+                        let failed = frame.is_err();
+                        if sender.send(frame.map(|f| f.expect("not EOF"))).is_err() || failed {
+                            break;
+                        }
+                    }
+                }
+            }
+        })?;
+    loop {
+        let frame = match receiver.try_recv() {
+            Ok(frame) => frame?,
+            Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+            Err(mpsc::TryRecvError::Empty) => {
+                if advance_job(service, session) {
+                    continue;
+                }
+                match receiver.recv() {
+                    Ok(frame) => frame?,
+                    Err(_) => return Ok(()),
+                }
+            }
+        };
         let frame = frame.without_cr();
         if !frame.oversized() && frame.bytes().iter().all(|b| is_json_space(*b)) {
             continue;
@@ -147,8 +181,18 @@ fn serve_session(
         out.write_all(line.as_bytes())?;
         out.write_all(b"\n")?;
         out.flush()?;
+        advance_job(service, session);
     }
-    Ok(())
+}
+
+fn advance_job(service: &mut AgentService, session: SessionId) -> bool {
+    let cancel = omnia_agent::CancelToken::new();
+    service
+        .poll_job(
+            session,
+            &mut omnia_agent::CallContext::new(&cancel, &mut ()),
+        )
+        .is_some()
 }
 
 /// JSON's insignificant whitespace (RFC 8259 section 2).
@@ -209,5 +253,65 @@ fn echo(id: Option<&Value>, response: &str) -> String {
             let id = serde_json::to_string(id).expect("ids serialize");
             format!("{{\"id\":{id},{rest}")
         }
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+    use omnia_agent::{
+        CallContext, JobOutcome, StepJob, StepOutcome,
+        schema::{JobId, JobPhase},
+    };
+    use std::{io::Read, time::Duration};
+
+    struct WakeInput(mpsc::Sender<()>);
+    impl StepJob for WakeInput {
+        fn step(&mut self, _: &mut CallContext<'_>) -> Result<StepOutcome, AgentError> {
+            self.0.send(()).unwrap();
+            Ok(StepOutcome::Finish(JobOutcome::ReadOnly))
+        }
+    }
+
+    struct GatedInput {
+        gate: Option<mpsc::Receiver<()>>,
+        bytes: io::Cursor<Vec<u8>>,
+    }
+    impl Read for GatedInput {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if let Some(gate) = self.gate.take() {
+                gate.recv_timeout(Duration::from_secs(5))
+                    .map_err(io::Error::other)?;
+            }
+            self.bytes.read(out)
+        }
+    }
+
+    /// A3.3/D8: idle stdin cannot prevent an already queued job from advancing.
+    #[test]
+    fn a3_3_jsonl_advances_jobs_while_stdin_is_blocked() {
+        let mut service = AgentService::headless();
+        let session = service.open_session();
+        let (sender, receiver) = mpsc::channel();
+        service
+            .jobs_mut(session)
+            .unwrap()
+            .enqueue(Box::new(WakeInput(sender)), None)
+            .unwrap();
+        let input = io::BufReader::new(GatedInput {
+            gate: Some(receiver),
+            bytes: io::Cursor::new(
+                b"{\"op\":\"job_status\",\"params\":{\"job_id\":\"j1\"}}\n".to_vec(),
+            ),
+        });
+        let mut output = Vec::new();
+        serve_session(&mut service, session, input, &mut output).unwrap();
+        assert_eq!(
+            service.job_status(session, JobId(1)).unwrap().state,
+            JobPhase::Succeeded
+        );
+        let line: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(line["result"]["state"], "succeeded");
+        service.close_session(session);
     }
 }

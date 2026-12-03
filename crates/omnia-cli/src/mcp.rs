@@ -3559,6 +3559,133 @@ mod tests {
         }
     }
 
+    // A3.3: exercise the production starter, not the fixture dispatch hook.
+    #[test]
+    fn a3_3_atomic_batch_over_every_protocol_revision() {
+        for revision in omnia_agent::PROTOCOL_REVISIONS {
+            let stateless = revision == "2026-07-28";
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let mut server = Server::new(&mut service, session);
+            let pending = PendingCalls::default();
+            let mut out = Vec::new();
+            let request = |id, method: &str, params: Value| {
+                if stateless {
+                    stateless_req(id, method, params)
+                } else {
+                    json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})
+                }
+            };
+            let send = |server: &mut Server<'_>, message, out: &mut Vec<u8>| {
+                server
+                    .process(incoming(message, &pending), &pending, out)
+                    .unwrap();
+            };
+            if stateless {
+                send(
+                    &mut server,
+                    request(1, "server/discover", json!({})),
+                    &mut out,
+                );
+            } else {
+                send(&mut server, handshake_init(revision), &mut out);
+                send(&mut server, initialized_notif(), &mut out);
+            }
+            send(
+                &mut server,
+                request(2, "tools/call", json!({"name":"omnia_new"})),
+                &mut out,
+            );
+            let start = |id| {
+                request(
+                    id,
+                    "tools/call",
+                    json!({
+                        "name":"omnia_apply_job",
+                        "arguments":{"doc_id":"d1","expected_revision":0,
+                            "operations":[
+                                {"op":"add_label","at":[0,0],"text":"a"},
+                                {"op":"add_label","at":[2540000,0],"text":"b"}
+                            ]}
+                    }),
+                )
+            };
+            send(&mut server, start(3), &mut out);
+            let subscribe = if stateless {
+                request(
+                    4,
+                    "subscriptions/listen",
+                    json!({"notifications":{"resourceSubscriptions":["omnia://jobs/j1"]}}),
+                )
+            } else {
+                request(4, "resources/subscribe", json!({"uri":"omnia://jobs/j1"}))
+            };
+            send(&mut server, subscribe, &mut out);
+            let before_updates = out.len();
+            for _ in 0..3 {
+                assert!(server.advance_job(&mut out).unwrap());
+            }
+            assert_eq!(
+                server.service.job_status(session, JobId(1)).unwrap().state,
+                omnia_agent::JobPhase::Succeeded
+            );
+            assert_eq!(
+                server
+                    .service
+                    .document(session, DocId(1))
+                    .unwrap()
+                    .revision(),
+                1
+            );
+            let updates = String::from_utf8(out[before_updates..].to_vec()).unwrap();
+            assert!(updates.contains("notifications/resources/updated"));
+            send(
+                &mut server,
+                request(
+                    5,
+                    "tools/call",
+                    json!({"name":"omnia_undo",
+                "arguments":{"doc_id":"d1","expected_revision":1}}),
+                ),
+                &mut out,
+            );
+            // A second job targets the now-current revision, then is cancelled after one step.
+            let mut second = start(6);
+            second["params"]["arguments"]["expected_revision"] = json!(2);
+            send(&mut server, second, &mut out);
+            server.advance_job(&mut out).unwrap();
+            send(
+                &mut server,
+                request(
+                    7,
+                    "tools/call",
+                    json!({"name":"omnia_job_cancel",
+                "arguments":{"job_id":"j2"}}),
+                ),
+                &mut out,
+            );
+            server.advance_job(&mut out).unwrap();
+            assert_eq!(
+                server.service.job_status(session, JobId(2)).unwrap().state,
+                omnia_agent::JobPhase::CancelledByClient
+            );
+            assert_eq!(
+                server
+                    .service
+                    .document(session, DocId(1))
+                    .unwrap()
+                    .revision(),
+                2
+            );
+            // Every response and notification in this transcript is valid JSON.
+            for line in out.split(|&b| b == b'\n').filter(|line| !line.is_empty()) {
+                let message: Value = serde_json::from_slice(line).unwrap();
+                assert!(message.get("error").is_none(), "{message}");
+                assert_ne!(message["result"]["isError"], true, "{message}");
+            }
+        }
+    }
+
     #[test]
     fn a3_2_live_job_transcripts_in_both_eras() {
         for (era, stateless) in [("handshake", false), ("stateless", true)] {

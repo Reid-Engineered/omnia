@@ -1,5 +1,36 @@
 {
   "$defs": {
+    "ApplyJobSuccess": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "result": {
+          "$ref": "#/$defs/JobState"
+        },
+        "revision": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema": {
+          "const": "omnia.agent/1"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "result",
+        "warnings"
+      ],
+      "type": "object"
+    },
     "ApplySuccess": {
       "additionalProperties": false,
       "properties": {
@@ -1560,6 +1591,7 @@
         "validate",
         "preview",
         "apply",
+        "apply_job",
         "undo",
         "redo",
         "save",
@@ -1782,6 +1814,32 @@
             },
             "response": {
               "$ref": "#/$defs/ApplySuccess"
+            },
+            "revision": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "applied"
+            }
+          },
+          "required": [
+            "status",
+            "op",
+            "revision",
+            "response"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "apply_job"
+            },
+            "response": {
+              "$ref": "#/$defs/ApplyJobSuccess"
             },
             "revision": {
               "maximum": 18446744073709551615,
@@ -2295,10 +2353,10 @@
               "$ref": "#/$defs/Catalog"
             },
             {
-              "$ref": "#/$defs/RequestStatus"
+              "$ref": "#/$defs/JobState"
             },
             {
-              "$ref": "#/$defs/JobState"
+              "$ref": "#/$defs/RequestStatus"
             }
           ]
         }

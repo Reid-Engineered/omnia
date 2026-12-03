@@ -262,6 +262,7 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
         )
             .prop_map(|(doc_id, (at, wire))| Operation::Nets(NetsArgs { doc_id, at, wire }))
             .boxed(),
+        OpName::ApplyJob => edit_args().prop_map(Operation::ApplyJob).boxed(),
         OpName::Validate => edit_args().prop_map(Operation::Validate).boxed(),
         OpName::Preview => edit_args().prop_map(Operation::Preview).boxed(),
         OpName::Apply => (edit_args(), option::of(any::<u64>().prop_map(PreviewId)))
@@ -762,7 +763,9 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
         OpName::RenderSvg => text()
             .prop_map(|svg| Output::RenderSvg(RenderSvgResult { svg }))
             .boxed(),
-        OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
+        OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel => {
+            job_state().prop_map(Output::Job).boxed()
+        }
     }
 }
 

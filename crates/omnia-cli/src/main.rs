@@ -119,7 +119,7 @@ fn run(
             Err(message) => return usage_error(stderr, &message),
         },
         Command::Serve { roots } => match service(&roots) {
-            Ok(mut service) => jsonl::serve(&mut service, &mut stdin, stdout).map(|()| EXIT_OK),
+            Ok(mut service) => jsonl::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
             Err(message) => return usage_error(stderr, &message),
         },
         Command::Mcp { roots } => match service(&roots) {

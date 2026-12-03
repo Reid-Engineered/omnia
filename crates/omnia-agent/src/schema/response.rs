@@ -568,7 +568,9 @@ impl Output {
             OpName::Snap => Self::Snap(result_of(value)?),
             OpName::Hit => Self::Hit(result_of(value)?),
             OpName::RenderSvg => Self::RenderSvg(result_of(value)?),
-            OpName::JobStatus | OpName::JobCancel => Self::Job(result_of(value)?),
+            OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel => {
+                Self::Job(result_of(value)?)
+            }
         })
     }
 
@@ -614,7 +616,10 @@ impl Output {
                 | (Self::Snap(_), OpName::Snap)
                 | (Self::Hit(_), OpName::Hit)
                 | (Self::RenderSvg(_), OpName::RenderSvg)
-                | (Self::Job(_), OpName::JobStatus | OpName::JobCancel)
+                | (
+                    Self::Job(_),
+                    OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel
+                )
         )
     }
 }

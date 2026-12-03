@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 1b6c159dedc6738494571c6e797b4c291bff660d76a3c6f3aa43555dbbcf432a # shrinks to req = Request { op: RequestStatus(KeyArgs { idempotency_key: "" }), idempotency_key: None }, at = Index(0), m = AddField("aa")
 cc 3148725e0245ab2b2bdbe8872dd02990097c573f8c4110bb1d6a74554638d200 # shrinks to req = Request { op: RequestStatus(KeyArgs { idempotency_key: "" }), idempotency_key: None }
+cc 69cd65767b5df9b350fddaf6a180f749afd58760223c4d787a1eceb1d55c3fc2 # shrinks to (doc, revision, outcome) = (None, None, Ok(RequestStatus(Applied(StoredResponse { op: ApplyJob, revision: 376092124023229542, response: Response { schema: "omnia.agent/1", doc_id: None, revision: None, outcome: Ok(Job(JobState { job_id: JobId(14008957235009968881), state: Failed, progress: None, error: None })), warnings: [Warning { code: "\u{10e7a6}\u{36b99}", message: "$\0" }] } }))))
