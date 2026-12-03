@@ -22,14 +22,14 @@ use crate::actions::{
     place_part_enabled,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav};
-use crate::keymap::{self, OpenMenu};
+use crate::keymap::{self, NavCancel, NavConfirm, NavDown, NavLeft, NavRight, OpenMenu};
 use crate::parts::picker::{in_use_entries, part_menu};
 use crate::theme;
 use crate::widgets::{Icon, Popover, button::no_pointer_focus};
 use gpui::{
-    Bounds, Context, Div, Entity, FontWeight, IntoElement, MouseButton, OperatingSystem, Pixels,
-    Render, Role, SharedString, Subscription, WeakEntity, Window, canvas, div, point, prelude::*,
-    px, relative,
+    Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    OperatingSystem, Pixels, Render, Role, SharedString, Subscription, Toggled, WeakEntity, Window,
+    canvas, div, point, prelude::*, px, relative,
 };
 use omnia_doc::{Doc, SymbolId};
 use omnia_symbols::SymbolLibrary;
@@ -251,6 +251,7 @@ pub struct MenuBar {
     open: Option<OpenState>,
     /// Opened by keyboard: access letters are underlined (UD2).
     keyboard: bool,
+    focus: FocusHandle,
     router: Option<WeakEntity<KeyTargetRouter>>,
     /// The labels row's bounds and each open panel's, recorded at prepaint, for click-outside.
     bar_bounds: Rc<RefCell<Bounds<Pixels>>>,
@@ -280,6 +281,10 @@ impl MenuBar {
             armed: None,
             open: None,
             keyboard: false,
+            focus: cx
+                .focus_handle()
+                .tab_index(super::tab_order::MENU_BAR)
+                .tab_stop(true),
             router: None,
             bar_bounds: Rc::new(RefCell::new(Bounds::default())),
             panel_bounds: Rc::new(RefCell::new(Vec::new())),
@@ -293,6 +298,11 @@ impl MenuBar {
     /// prepaint so `TitleBar` can keep the window title clear of the menus at narrow widths.
     pub(crate) fn labels_bounds(&self) -> Rc<RefCell<Bounds<Pixels>>> {
         self.bar_bounds.clone()
+    }
+
+    /// Focus handle at the `MENU_BAR` tab stop (`UINV12`).
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// Registers the `Shell` root's handlers for F10 ([`FocusMenuBar`]) and Alt+letter
@@ -405,6 +415,13 @@ impl MenuBar {
         cx.notify();
     }
 
+    fn arm_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_key_target(window, cx);
+        self.keyboard = true;
+        self.armed = Some(index);
+        cx.notify();
+    }
+
     /// F10: arms the bar on the first menu without opening it or moving focus; F10 again
     /// closes it (UD2, UQ14).
     pub fn focus_menu_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,10 +429,7 @@ impl MenuBar {
             self.close(cx);
             return;
         }
-        self.take_key_target(window, cx);
-        self.keyboard = true;
-        self.armed = Some(0);
-        cx.notify();
+        self.arm_menu(0, window, cx);
     }
 
     /// Alt+letter: opens `menu` with its first enabled item highlighted (UD2).
@@ -656,11 +670,13 @@ impl MenuBar {
                     .child(first.to_owned()),
             )
             .child(rest.to_owned());
+        let open_here = self.open.as_ref().is_some_and(|open| open.menu == index);
         let mut wrapper = div().relative().flex_none().child(
             no_pointer_focus(div().id(SharedString::from(selector.clone())))
                 .debug_selector(move || selector)
                 .role(Role::MenuItem)
                 .aria_label(label)
+                .aria_expanded(open_here)
                 .flex()
                 .items_center()
                 .h(px(super::title_bar::TITLE_BAR_HEIGHT))
@@ -685,6 +701,7 @@ impl MenuBar {
             wrapper = wrapper.child(div().absolute().left_0().top(relative(1.0)).child(
                 self.panel(
                     format!("menu-{}-panel", menu.label().to_lowercase()),
+                    menu.label().into(),
                     &entries,
                     0,
                     window,
@@ -698,6 +715,7 @@ impl MenuBar {
     fn panel(
         &self,
         id: String,
+        label: SharedString,
         entries: &[MenuEntry],
         level: usize,
         window: &Window,
@@ -713,6 +731,7 @@ impl MenuBar {
         }
         let mut panel = Popover::new(SharedString::from(id))
             .role(Role::Menu)
+            .aria_label(label)
             .min_width(px(MENU_PANEL_MIN_WIDTH))
             .priority(MENU_PANEL_PRIORITY + level)
             .child(
@@ -743,6 +762,7 @@ impl MenuBar {
             let submenu = match entry {
                 MenuEntry::Submenu { entries, .. } if open_child == Some(row) => Some(self.panel(
                     format!("{}-panel", entry.row_id()),
+                    entry.label(),
                     entries,
                     level + 1,
                     window,
@@ -791,8 +811,12 @@ impl MenuBar {
         } else {
             active.text_muted
         };
+        let shortcut = match entry {
+            MenuEntry::Action(spec) => shortcut_text(spec, window),
+            _ => None,
+        };
         let trailing = match entry {
-            MenuEntry::Action(spec) => shortcut_text(spec, window).map(|shortcut| {
+            MenuEntry::Action(_) => shortcut.clone().map(|shortcut| {
                 div()
                     .font_family("Source Code Pro")
                     .text_size(px(11.0))
@@ -810,11 +834,16 @@ impl MenuBar {
         };
         let selector = entry.row_id();
         let debug = selector.clone();
+        let is_submenu = matches!(entry, MenuEntry::Submenu { .. });
+        let submenu_open = submenu.is_some();
         div()
             .id(SharedString::from(selector))
             .debug_selector(move || debug)
             .role(Role::MenuItem)
             .aria_label(entry.label())
+            .when_some(shortcut, |this, keys| this.aria_keyshortcuts(keys))
+            .when(checked, |this| this.aria_toggled(Toggled::True))
+            .when(is_submenu, |this| this.aria_expanded(submenu_open))
             .when(!enabled, |this| this.aria_description("unavailable"))
             .relative()
             .flex()
@@ -873,10 +902,58 @@ impl Render for MenuBar {
         // One recorded panel per open level; a closed submenu's area no longer counts as inside.
         let open_levels = self.open.as_ref().map_or(0, |open| open.levels.len());
         self.panel_bounds.borrow_mut().truncate(open_levels);
+        let active = theme::theme(cx);
+        let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let bar_bounds = self.bar_bounds.clone();
-        let mut labels = div()
-            .id("menu-bar-labels")
+        let mut labels = no_pointer_focus(div().id("menu-bar-labels"))
             .debug_selector(|| "menu-bar-labels".to_owned())
+            .role(Role::Group)
+            .aria_label("Menus")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NavConfirm, window, cx| {
+                if this.open.is_none() && this.armed.is_none() {
+                    cx.stop_propagation();
+                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavDown, window, cx| {
+                if this.open.is_none() && this.armed.is_none() {
+                    cx.stop_propagation();
+                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavRight, window, cx| {
+                if this.open.is_none() && this.armed.is_none() {
+                    cx.stop_propagation();
+                    this.focus_menu_bar(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavLeft, window, cx| {
+                if this.open.is_none() && this.armed.is_none() {
+                    cx.stop_propagation();
+                    this.arm_menu(TopMenu::ALL.len() - 1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavCancel, window, cx| {
+                if this.open.is_none()
+                    && this.armed.is_none()
+                    && this.focus.is_focused(window)
+                    && KeyTargetRouter::focus_sheet(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key.as_str() == "space"
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && this.open.is_none()
+                    && this.armed.is_none()
+                {
+                    cx.stop_propagation();
+                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                }
+            }))
             .relative()
             .flex()
             .flex_row()
@@ -893,6 +970,18 @@ impl Render for MenuBar {
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.press_outside(window, cx)));
         for (index, menu) in TopMenu::ALL.iter().enumerate() {
             labels = labels.child(self.label(index, *menu, window, cx));
+        }
+        if focus_visible {
+            labels = labels.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(px(6.0))
+                    .border_2()
+                    .border_color(theme::color(active.focus_ring)),
+            );
         }
         let bar = div()
             .id("menu-bar")

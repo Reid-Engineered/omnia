@@ -8,10 +8,13 @@
 
 use crate::{
     actions::{self, ActionSpec, InstrumentKind, ToggleInstrument},
+    chrome::tab_order,
     theme,
     widgets::IconButton,
 };
-use gpui::{App, Context, ElementId, IntoElement, Render, Role, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, ElementId, FocusHandle, IntoElement, Render, Role, Window, div, prelude::*, px,
+};
 
 /// Strip width (UK4).
 pub const STRIP_WIDTH: f32 = 52.0;
@@ -61,6 +64,7 @@ pub(crate) fn spec_for(kind: InstrumentKind) -> &'static ActionSpec {
 pub struct InstrumentStrip {
     items: Vec<(InstrumentKind, &'static ActionSpec)>,
     placed: Vec<InstrumentKind>,
+    item_focus: Vec<FocusHandle>,
     renders: u64,
 }
 
@@ -79,8 +83,28 @@ impl InstrumentStrip {
         Self {
             items,
             placed: Vec::new(),
+            item_focus: Vec::new(),
             renders: 0,
         }
+    }
+
+    fn ensure_focus(&mut self, cx: &mut Context<Self>) {
+        if self.item_focus.len() == self.items.len() {
+            return;
+        }
+        self.item_focus = (0..self.items.len())
+            .map(|index| {
+                cx.focus_handle()
+                    .tab_index(tab_order::INSTRUMENT_STRIP_BASE + index as isize)
+                    .tab_stop(true)
+            })
+            .collect();
+    }
+
+    /// Focus handle for instrument strip item `kind`, once rendered (`UINV12`).
+    pub fn item_focus(&self, kind: InstrumentKind) -> Option<&FocusHandle> {
+        let index = self.items.iter().position(|(k, _)| *k == kind)?;
+        self.item_focus.get(index)
     }
 
     /// Shows or hides the placed dot for `kind`; notifies only on a change.
@@ -102,7 +126,13 @@ impl InstrumentStrip {
         self.renders
     }
 
-    fn item(&self, kind: InstrumentKind, spec: &'static ActionSpec, cx: &App) -> impl IntoElement {
+    fn item(
+        &self,
+        index: usize,
+        kind: InstrumentKind,
+        spec: &'static ActionSpec,
+        cx: &App,
+    ) -> impl IntoElement {
         let active = theme::theme(cx);
         let placed = self.placed.contains(&kind);
         div()
@@ -117,9 +147,11 @@ impl InstrumentStrip {
                 .size(px(STRIP_ITEM_SIZE))
                 .radius(px(STRIP_ITEM_RADIUS))
                 .icon_size(px(STRIP_ICON_SIZE))
-                .active(placed)
+                .toggled(placed)
                 .aria_label(spec.label)
                 .tooltip(spec.label)
+                .focus_handle(&self.item_focus[index])
+                .tab_index(tab_order::INSTRUMENT_STRIP_BASE + index as isize)
                 .on_click(move |_, window, cx| {
                     window.dispatch_action(Box::new(ToggleInstrument { kind }), cx);
                 }),
@@ -141,6 +173,7 @@ impl InstrumentStrip {
 impl Render for InstrumentStrip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.ensure_focus(cx);
         let active = theme::theme(cx);
         let mut column = div()
             .id("instruments-strip")
@@ -156,8 +189,8 @@ impl Render for InstrumentStrip {
             .overflow_y_scroll()
             .rounded(px(STRIP_RADIUS))
             .bg(theme::color(active.bg_panel));
-        for &(kind, spec) in &self.items {
-            let item = self.item(kind, spec, cx);
+        for (index, &(kind, spec)) in self.items.iter().enumerate() {
+            let item = self.item(index, kind, spec, cx);
             column = if kind == InstrumentKind::Probe {
                 column
                     .child(
