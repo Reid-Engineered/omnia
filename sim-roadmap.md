@@ -927,4 +927,59 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        (pre-existing, not touched here). `cargo test -p omnia-sim-tests`: 2
                        unit + 10/13 parity tests pass. Left to CI (`windows-latest`, live
                        `libngspice-0.dll`): the Windows run of all standard checks.
+
+2026-12-03 S2.1 blocker fixes (S1.1 model and S1.5 adapter lanes) — Reproduced PR #230's
+10/13 parity result from `d2f3edd` with pinned Rust 1.98.1 and the local audited
+`libngspice.dylib`. Replaced the high-impedance midpoint divider in all three authored
+op-amp models with an ideal supply-derived midpoint VCVS and regenerated catalog contents
+and provenance hashes. The old output buffer returned load current into a 50 kΩ midpoint;
+the midpoint moved the clamps, causing saturation foldback and incorrect AC response.
+The stiff midpoint fixes both `STC-nl-04` and `STC-ac-02`, including the complex-solve
+residual rejection on this circuit, without a solver patch, pin change or relaxed tolerance.
+
+For `STC-err-01`, unnamed factorization failures now gain structural source-loop attribution
+through the existing `SourceMap`. Only cycle endpoints are reported; generic nonlinear
+convergence errors remain unattributed when no evidence is available. Added tests for
+parallel/shorted sources, attached tree branches, and reversed/shuffled graph input.
+With the same PR #230 suite and all assertions unchanged, all 13 parity tests pass
+locally (macOS development machine; no budget certified). The suite's separately recorded
+missing non-convergent fixture remains unfinished; these fixes do not mark S2.1 done.
+The fix PR targets main independently so its product fixes can land before #230.
+Validation: pinned Rust 1.98.1 `cargo fmt --all --check`, `cargo xtask parts --check`,
+`cargo test -p omnia-parts -p omnia-sim-risc` (87 tests), targeted Clippy with warnings
+denied, `cargo deny check`, and diff checks passed. Diagnostic variants of #230's op-amp
+DC/AC scenarios also pass for the generic and general-purpose models, using each model's
+declared GBW (3 MHz and 1 MHz). Standard workspace and feature-enabled bench Clippy stop
+on unchanged macOS `authenticate_host_handshake` dead code. Headless workspace tests stop
+on the same three pre-existing unsupported-macOS plugin-surface tests (67 bench tests pass,
+3 fail, 1 ignored). Standard Windows checks and independent review remain for the fix PR.
+Rule-1 scan passed; no dependency, solver pin, tolerance or budget changed.
+
+2026-12-03 S2.1 blocker-fix review follow-up (SD3, SD13, PD9) — Added `Rq vcc vee
+200k` to all three authored op-amp models, restoring their DC supply path and 120 µA
+idle current at a 24 V span. Documented that output load current returns entirely through
+`vee` and `vcc` carries only idle current, in SD3 and each model header; regenerated the
+catalog and hashes after all model edits. ERC is unchanged. Added six standalone RIS-C
+model regression tests: each model's loaded 2 V follower and capacitor-only `vcc` case.
+Against main's decks the followers fail at 1.857892 / 1.251610 / 1.499130 V (generic / GP /
+JFET); against reviewed head `1430f47` all three capacitor-only cases fail with singular
+empty equations. All six pass with these changes. Added a fixed non-reversal permutation
+of source-graph edges so the earlier SD13 shuffled-input claim is now covered. Verified
+no `UpdatePartDef` caller exists in `omnia-app` or `omnia-agent`; PR body records PD9's
+retained embedded models and the absence of a host library-update action.
+Validation on the macOS development machine with pinned Rust 1.98.1: all six new tests
+pass; workspace tests (`--no-fail-fast`) have exactly the three unchanged unsupported-macOS
+plugin-surface failures (bench 67 passed / 3 failed / 1 ignored), with every other target
+passing. Both standard Clippy variants report only unchanged `constant_time_eq` and
+`authenticate_host_handshake` dead code in that same file, verified byte-identical to main.
+Formatting, `cargo deny check`, catalog `--check`, and targeted adapter Clippy pass. Temporarily
+applied PR #230 commit `d2f3edd` without its roadmap changes and without assertion edits,
+built the worker, and ran the required local `libngspice.dylib` parity suite: 13/13 pass.
+Additional temporary public-document diagnostics for all three models confirm empty ERC
+results and both engines solving the capacitor-only case at `vcc = -12 V`; loaded ±2 V and
+single-supply 5 V cases agree, with VCC carrying only 120 µA / 60 µA idle current respectively.
+Removed the temporary parity code and diagnostics. No external dependency, tolerance, lint,
+solver pin or budget changed; no budget certified and S2.1 remains unfinished. Rule-1 scan
+passed. Standard Windows checks and independent review remain required before merge.
+
 ```

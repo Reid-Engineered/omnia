@@ -348,6 +348,7 @@ pub enum Operation {
     Validate(EditArgs),
     Preview(EditArgs),
     Apply(ApplyArgs),
+    ApplyJob(EditArgs),
     Undo(RevArgs),
     Redo(RevArgs),
     Save(SaveArgs),
@@ -374,6 +375,7 @@ impl Operation {
             Self::Validate(_) => OpName::Validate,
             Self::Preview(_) => OpName::Preview,
             Self::Apply(_) => OpName::Apply,
+            Self::ApplyJob(_) => OpName::ApplyJob,
             Self::Undo(_) => OpName::Undo,
             Self::Redo(_) => OpName::Redo,
             Self::Save(_) => OpName::Save,
@@ -403,6 +405,7 @@ impl Operation {
             OpName::Validate => Self::Validate(typed(params, base)?),
             OpName::Preview => Self::Preview(typed(params, base)?),
             OpName::Apply => Self::Apply(typed(params, base)?),
+            OpName::ApplyJob => Self::ApplyJob(typed(params, base)?),
             OpName::Undo => Self::Undo(typed(params, base)?),
             OpName::Redo => Self::Redo(typed(params, base)?),
             OpName::Save => Self::Save(typed(params, base)?),
@@ -434,7 +437,10 @@ fn typed<T: DeserializeOwned>(params: Value, base: &str) -> Result<T, AgentError
 /// `limit_exceeded`, never a schema violation, and is refused, never truncated.
 fn check_limits(op: OpName, params: &Value) -> Result<(), AgentError> {
     let exceeded = |limit, value| Err(AgentError::new(ErrorKind::LimitExceeded { limit, value }));
-    let edits = matches!(op, OpName::Validate | OpName::Preview | OpName::Apply);
+    let edits = matches!(
+        op,
+        OpName::Validate | OpName::Preview | OpName::Apply | OpName::ApplyJob
+    );
     let paged = matches!(op, OpName::Inspect | OpName::Query);
     if edits && let Some(ops) = params.get("operations").and_then(Value::as_array) {
         let count = u64::try_from(ops.len()).unwrap_or(u64::MAX);
@@ -722,7 +728,9 @@ impl Serialize for Params<'_> {
             Operation::Inspect(a) => a.serialize(s),
             Operation::Query(a) => a.serialize(s),
             Operation::Nets(a) => a.serialize(s),
-            Operation::Validate(a) | Operation::Preview(a) => a.serialize(s),
+            Operation::Validate(a) | Operation::Preview(a) | Operation::ApplyJob(a) => {
+                a.serialize(s)
+            }
             Operation::Apply(a) => a.serialize(s),
             Operation::Undo(a) | Operation::Redo(a) => a.serialize(s),
             Operation::Save(a) => a.serialize(s),

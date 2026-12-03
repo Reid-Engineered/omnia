@@ -110,6 +110,7 @@ const CANCEL_SYSTEM: u8 = CancelReason::System as u8;
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
     state: Arc<AtomicU8>,
+    parent: Option<Arc<CancelToken>>,
 }
 
 impl CancelToken {
@@ -118,9 +119,21 @@ impl CancelToken {
         Self::default()
     }
 
+    /// A job observes cancellation of its originating call, while its own cancellation
+    /// must not flow back to the caller or sideways into another job.
+    fn child(&self) -> Self {
+        Self {
+            state: Arc::new(AtomicU8::new(CANCEL_NONE)),
+            parent: Some(Arc::new(self.clone())),
+        }
+    }
+
     /// Requests cancellation with `reason`. Returns `true` if this call triggered cancellation,
     /// or `false` if the token was already cancelled.
     pub fn cancel(&self, reason: CancelReason) -> bool {
+        if self.reason().is_some() {
+            return false;
+        }
         self.state
             .compare_exchange(
                 CANCEL_NONE,
@@ -143,10 +156,14 @@ impl CancelToken {
 
     /// Returns the cancellation reason if cancelled, or `None`.
     pub fn reason(&self) -> Option<CancelReason> {
-        match self.state.load(Ordering::Acquire) {
-            CANCEL_CLIENT => Some(CancelReason::Client),
-            CANCEL_SYSTEM => Some(CancelReason::System),
-            _ => None,
+        let mut token = self;
+        loop {
+            match token.state.load(Ordering::Acquire) {
+                CANCEL_CLIENT => return Some(CancelReason::Client),
+                CANCEL_SYSTEM => return Some(CancelReason::System),
+                _ => {}
+            }
+            token = token.parent.as_deref()?;
         }
     }
 
@@ -477,7 +494,7 @@ impl JobRegistry {
         self.enqueue_with_cancel(job, initial_progress, &CancelToken::new())
     }
 
-    /// Enqueues a standalone job sharing the originating call's cooperative cancellation token.
+    /// Enqueues a standalone job observing the originating call's cancellation through a child token.
     pub fn enqueue_with_cancel(
         &mut self,
         job: Box<dyn StepJob>,
@@ -485,7 +502,7 @@ impl JobRegistry {
         cancel: &CancelToken,
     ) -> Result<JobId, AgentError> {
         let (id, _) =
-            self.insert_record(None, initial_progress, false, Some(job), cancel.clone())?;
+            self.insert_record(None, initial_progress, false, Some(job), cancel.child())?;
         Ok(id)
     }
 
@@ -505,7 +522,7 @@ impl JobRegistry {
         self.enqueue_on_doc_with_cancel(host, handle, initial_progress, &CancelToken::new(), build)
     }
 
-    /// Enqueues a document job sharing the originating call's cooperative cancellation token.
+    /// Enqueues a document job observing the originating call's cancellation through a child token.
     pub fn enqueue_on_doc_with_cancel<F, J>(
         &mut self,
         host: &dyn DocHost,
@@ -527,7 +544,7 @@ impl JobRegistry {
             initial_progress,
             false,
             Some(job),
-            cancel.clone(),
+            cancel.child(),
         )?;
         Ok(id)
     }
@@ -633,6 +650,19 @@ impl JobRegistry {
             rec.set_cancelled(effective);
         }
         Ok(rec.state())
+    }
+
+    /// Cancels work bound to a document being closed (A3.3). Registry-owned jobs
+    /// cannot be executing concurrently with the host; detached work observes its token.
+    pub fn cancel_document(&mut self, handle: DocHandle) {
+        for rec in self.jobs.values_mut() {
+            if !rec.phase.is_terminal() && rec.target.is_some_and(|t| t.handle == handle) {
+                rec.cancel.cancel(CancelReason::System);
+                if !rec.detached {
+                    rec.set_cancelled(rec.cancel.reason().expect("cancelled token"));
+                }
+            }
+        }
     }
 
     /// Advances `job_id` by one step against `host`.

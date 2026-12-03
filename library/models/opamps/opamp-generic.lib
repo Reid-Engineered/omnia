@@ -2,12 +2,15 @@
 * Generic behavioural voltage-feedback operational amplifier macromodel (authored for Omnia)
 * Specs (SQ8): A_OL = 100k, GBW = 3 MHz, R_in = 1 MOhm, R_out = 75 Ohm,
 * diode rail clamp referenced to vcc/vee using R, C, E, G, D only.
+* SD3 limitation: output load current returns entirely through vee.
+* vcc carries only idle current through Rq, none of the output load current.
 .model OPAMP_CLAMP D(IS=1e-12 N=1 RS=1)
 
 .subckt OPAMP_GENERIC inp inn vcc vee out
-* Mid-supply reference
-Rmid1 vcc mid 100k
-Rmid2 mid vee 100k
+* Stiff mid-supply reference: output return current must not shift the clamps.
+Emid mid vee vcc vee 0.5
+* DC supply path and 120 uA idle current at a 24 V supply span.
+Rq vcc vee 200k
 * Differential and common-mode input impedance
 Rin inp inn 1e6
 Ricm1 inp mid 1e9
