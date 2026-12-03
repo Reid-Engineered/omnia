@@ -1698,13 +1698,21 @@ mod tests {
         assert_eq!(bar.size.height, px(TITLE_BAR_HEIGHT));
         assert_eq!(bar.size.width, px(1440.0));
 
+        let expected_logo_x = if cfg!(target_os = "macos") {
+            crate::chrome::title_bar::MACOS_TRAFFIC_LIGHT_INSET
+        } else {
+            LOGO_X
+        };
+        let expected_menu_x = expected_logo_x + (MENU_BAR_X - LOGO_X);
+
         let logo = cx.debug_bounds("title-logo").expect("logo");
-        assert_eq!(logo.origin.x, px(LOGO_X));
+        assert_eq!(logo.origin.x, px(expected_logo_x));
         assert_eq!(logo.origin.y, px(LOGO_Y));
         assert_eq!(logo.size.width, px(LOGO_SIZE));
         assert_eq!(logo.size.height, px(LOGO_SIZE));
 
-        // Labels from x = 48 (text inside a 10 px pad), each label's width plus 20 apart.
+        // Labels from x = 48 on Windows/Linux (shifted by the traffic-light inset on macOS),
+        // each label's width plus 20 apart.
         let labels = [
             "menu-file",
             "menu-edit",
@@ -1716,7 +1724,7 @@ mod tests {
             "menu-window",
             "menu-help",
         ];
-        let mut right = px(MENU_BAR_X);
+        let mut right = px(expected_menu_x);
         for selector in labels {
             let label = cx.debug_bounds(selector).expect(selector);
             assert_eq!(
@@ -1729,25 +1737,36 @@ mod tests {
         }
         assert_eq!(
             cx.debug_bounds("menu-file").unwrap().origin.x + px(MENU_LABEL_PADDING),
-            px(48.0)
+            px(expected_menu_x + MENU_LABEL_PADDING)
         );
 
-        // Controls: minus, square, x; 30 apart from the right edge.
-        let mut previous: Option<Bounds<Pixels>> = None;
-        for control in WindowControl::ALL {
-            let bounds = cx.debug_bounds(control.selector()).expect("control");
-            assert_eq!(bounds.size.width, px(WINDOW_CONTROL_PITCH));
-            assert_eq!(bounds.size.height, px(TITLE_BAR_HEIGHT));
-            if let Some(previous) = previous {
-                assert_eq!(
-                    bounds.center().x - previous.center().x,
-                    px(WINDOW_CONTROL_PITCH)
+        // Controls: native traffic lights on macOS (no duplicate right-hand controls);
+        // minus, square, x 30 apart from the right edge on Windows/Linux.
+        if cfg!(target_os = "macos") {
+            for control in WindowControl::ALL {
+                assert!(
+                    cx.debug_bounds(control.selector()).is_none(),
+                    "macOS should not draw duplicate right-hand window control {}",
+                    control.selector()
                 );
             }
-            previous = Some(bounds);
+        } else {
+            let mut previous: Option<Bounds<Pixels>> = None;
+            for control in WindowControl::ALL {
+                let bounds = cx.debug_bounds(control.selector()).expect("control");
+                assert_eq!(bounds.size.width, px(WINDOW_CONTROL_PITCH));
+                assert_eq!(bounds.size.height, px(TITLE_BAR_HEIGHT));
+                if let Some(previous) = previous {
+                    assert_eq!(
+                        bounds.center().x - previous.center().x,
+                        px(WINDOW_CONTROL_PITCH)
+                    );
+                }
+                previous = Some(bounds);
+            }
+            let close = previous.unwrap();
+            assert_eq!(close.right(), px(1440.0 - WINDOW_CONTROL_MARGIN));
         }
-        let close = previous.unwrap();
-        assert_eq!(close.right(), px(1440.0 - WINDOW_CONTROL_MARGIN));
 
         // The title is centred on the row.
         let title = cx.debug_bounds("window-title").expect("title");

@@ -24,6 +24,10 @@ omnia-canvas = { path = "../../crates/omnia-canvas" }
 omnia-doc = { path = "../../crates/omnia-doc" }
 omnia-theme = { path = "../../crates/omnia-theme" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# gpui_platform leaves font-kit opt-in; without it gpui_macos uses NoopTextSystem and renders no text.
+gpui_platform = { workspace = true, features = ["font-kit"] }
+
 # GPUI must own the main thread, so the render test supplies its own main.
 [[test]]
 name = "sheet"

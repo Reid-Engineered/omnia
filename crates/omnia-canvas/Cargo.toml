@@ -22,6 +22,10 @@ gpui_platform = { workspace = true, features = ["test-support"] }
 # gpui_platform defaults to headless-only on Linux unless a display backend is selected.
 gpui_platform = { workspace = true, features = ["wayland"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# gpui_platform leaves font-kit opt-in; without it gpui_macos uses NoopTextSystem and renders no text.
+gpui_platform = { workspace = true, features = ["font-kit"] }
+
 [[test]]
 name = "sheet_render"
 harness = false
