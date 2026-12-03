@@ -1042,12 +1042,19 @@ impl Workspace {
 
 // ---- shell.rs ----
 pub const MODAL_PRIORITY: usize = 100;
-pub enum Screen { Home(Entity<HomeScreen>), Workspace(Entity<Workspace>) }
+pub enum Screen {
+    FirstBoot(Entity<FirstBootScreen>),
+    Home(Entity<HomeScreen>),
+    Workspace(Entity<Workspace>),
+}
 impl Shell {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self;
     pub fn new_on_home(workspace: Entity<Workspace>, frames_remaining: Option<NonZeroU64>,
                        window: &mut Window, cx: &mut Context<Self>) -> Self;
+    pub fn new_on_first_boot(workspace: Entity<Workspace>, frames_remaining: Option<NonZeroU64>,
+                             window: &mut Window, cx: &mut Context<Self>) -> Self;
     pub fn home(&self) -> &Entity<HomeScreen>;
+    pub fn first_boot(&self) -> Option<&Entity<FirstBootScreen>>;
     pub fn screen(&self) -> &Screen;
     pub fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn show_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -1088,6 +1095,31 @@ impl HomeScreen {
     pub fn set_templates(&mut self, templates: Vec<TemplateItem>, cx: &mut Context<Self>);
 }
 pub fn grid_columns(panel_width: f32) -> usize;                           // UD12: 3, 2, 1
+
+// ---- first_boot.rs ----
+pub const HERO_WIDTH: f32 = 588.0;                                        // UK9
+pub const HERO_INSET: f32 = 12.0;                                         // UK9
+pub const HERO_RADIUS: f32 = 18.0;                                        // UK9
+pub const SETUP_X: f32 = 640.0;                                           // UK9
+pub const SETUP_WIDTH: f32 = 760.0;                                       // UK9
+pub const SETUP_GAP: f32 = 40.0;                                          // UK9
+pub const SIMULATOR_UNAVAILABLE_TEXT: &str = "Simulator: not available in this build"; // UQ9
+pub enum FirstBootEvent { Accept(Prefs) }
+impl EventEmitter<FirstBootEvent> for FirstBootScreen {}
+impl FirstBootScreen {
+    // Layout switches column ratios at total_width < 1440 px / < 1200 px; compact card width
+    // triggers at setup_width < 660 px and compact height at total_height < 760 px so all four
+    // sections fit at UK1 960x600.
+    pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self;
+    pub fn prefs(&self) -> &Prefs;
+    pub fn theme_choice(&self) -> ThemeChoice;
+    pub fn symbol_style(&self) -> SymbolStyle;
+    pub fn builtin_symbol_count(&self) -> usize;
+    pub fn set_theme_choice(&mut self, choice: ThemeChoice, cx: &mut Context<Self>);
+    pub fn set_symbol_style(&mut self, style: SymbolStyle, cx: &mut Context<Self>);
+    pub fn accept(&mut self, cx: &mut Context<Self>);
+    pub fn render_count(&self) -> u64;
+}
 
 // ---- dialogs/mod.rs, dialogs/unsaved.rs, dialogs/error.rs, dialogs/prefs.rs,
 //      dialogs/shortcuts.rs & dialogs/about.rs ----
@@ -1214,7 +1246,15 @@ impl InstrumentLayer {
     pub fn render_count(&self) -> u64;
 }
 
-// ---- readout.rs ----
+// ---- status_bar.rs & readout.rs ----
+impl StatusBar {
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // temporary push until U3.2
+    pub fn theme(&self) -> &'static Theme;
+}
+impl Readouts {
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; temporary push until U3.2
+    pub fn theme(&self) -> &'static Theme;
+}
 pub struct ReadoutCache { /* one ShapedLine per character in "0123456789.,-%: —·" per size */ }
 pub struct Readout { /* text: ArrayString-like fixed buffer, cache: Rc<ReadoutCache>, color: Hsla */ }
 impl gpui::Element for Readout { /* layout: char count × advance; paint: cached glyph lines */ }

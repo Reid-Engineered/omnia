@@ -25,12 +25,13 @@ use crate::{
         UnsavedDialog, UnsavedDialogEvent,
     },
     files::{ErrorAction, FileErrorReport},
+    first_boot::{FirstBootEvent, FirstBootScreen},
     home::{HomeEvent, HomeScreen},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
     persist::Prefs,
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
-    theme,
+    theme::{self, ActiveTheme},
     toast::ToastKind,
     workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
@@ -44,11 +45,19 @@ use std::{num::NonZeroU64, rc::Rc};
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
 
-/// The screen `Shell` shows. `Home` reuses the `Shell`-hosted router outside any `Workspace`
-/// (`U3.4`, `UD15`); `FirstBoot` arrives with `U3.5`.
+/// The screen `Shell` shows. `FirstBoot` and `Home` reuse the `Shell`-hosted router outside any
+/// `Workspace` (`U3.4`, `U3.5`, `UD15`).
 pub enum Screen {
+    FirstBoot(Entity<FirstBootScreen>),
     Home(Entity<HomeScreen>),
     Workspace(Entity<Workspace>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartScreen {
+    FirstBoot,
+    Home,
+    Workspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +76,7 @@ pub struct Shell {
     router: Entity<KeyTargetRouter>,
     workspace: Entity<Workspace>,
     home: Entity<HomeScreen>,
+    first_boot: Option<Entity<FirstBootScreen>>,
     screen: Screen,
     frames_remaining: Option<NonZeroU64>,
     modal: Entity<ModalLayer>,
@@ -76,6 +86,8 @@ pub struct Shell {
     prefs_save_task: Option<Task<()>>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
+    _first_boot_subscription: Option<Subscription>,
+    _theme_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
 }
@@ -83,7 +95,7 @@ pub struct Shell {
 impl Shell {
     fn build(
         workspace: Entity<Workspace>,
-        start_on_home: bool,
+        start: StartScreen,
         frames_remaining: Option<NonZeroU64>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -94,8 +106,13 @@ impl Shell {
             (ws.command_state().cloned(), ws.toast_layer().cloned())
         };
         let command_state = command_state.unwrap_or_else(|| cx.new(|_| CommandState::default()));
-        // Defer Home's disk scans until Home is actually entered (`UB1`: workspace launch pays no
-        // Home startup I/O; `apply_home_state` immediately refreshes when `start_on_home` is true).
+        if let Some(active_theme) = cx.try_global::<ActiveTheme>().copied() {
+            command_state.update(cx, |state, _| {
+                state.theme = active_theme.choice;
+            });
+        }
+        // Defer Home's disk scans until Home is actually entered (`UB1`: workspace and first-boot
+        // launches pay no Home startup I/O; `apply_home_state` immediately refreshes on entry).
         let home = cx.new(|cx| HomeScreen::new_deferred(command_state, toast_layer, cx));
 
         let shell_weak = cx.weak_entity();
@@ -116,20 +133,37 @@ impl Shell {
             cx.subscribe_in(&home, window, |shell, _, event: &HomeEvent, window, cx| {
                 shell.on_home_event(event, window, cx);
             });
+        let theme_subscription = cx.observe_global::<ActiveTheme>(|_, cx| {
+            cx.notify();
+        });
         let modal = cx.new(|_| ModalLayer::default());
 
-        let initial_screen = if start_on_home {
-            Screen::Home(home.clone())
-        } else {
-            Screen::Workspace(workspace.clone())
+        let (first_boot, first_boot_subscription, initial_screen) = match start {
+            StartScreen::FirstBoot => {
+                let initial_prefs = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+                let fb = cx.new(|cx| FirstBootScreen::new(initial_prefs, cx));
+                let sub = cx.subscribe_in(
+                    &fb,
+                    window,
+                    |shell, _, event: &FirstBootEvent, window, cx| {
+                        shell.on_first_boot_event(event, window, cx);
+                    },
+                );
+                (Some(fb.clone()), Some(sub), Screen::FirstBoot(fb))
+            }
+            StartScreen::Home => (None, None, Screen::Home(home.clone())),
+            StartScreen::Workspace => (None, None, Screen::Workspace(workspace.clone())),
         };
 
         let mut shell = Self {
             router,
             workspace: workspace.clone(),
             home: home.clone(),
+            first_boot,
             screen: initial_screen,
-            frames_remaining: start_on_home.then_some(frames_remaining).flatten(),
+            frames_remaining: matches!(start, StartScreen::FirstBoot | StartScreen::Home)
+                .then_some(frames_remaining)
+                .flatten(),
             modal,
             modal_kind: None,
             recovery_dialog: None,
@@ -137,19 +171,27 @@ impl Shell {
             prefs_save_task: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
+            _first_boot_subscription: first_boot_subscription,
+            _theme_subscription: theme_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
         };
 
-        if start_on_home {
-            shell.apply_home_state(window, cx);
-            workspace.update(cx, |ws, cx| {
-                ws.open_pending_paths_in_background(window, cx);
-            });
-        } else {
-            shell.apply_workspace_focus(&workspace, window, cx);
-            workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
-            shell.open_pending_recovery_if_any(&workspace, window, cx);
+        match start {
+            StartScreen::FirstBoot => {
+                shell.apply_first_boot_state(window, cx);
+            }
+            StartScreen::Home => {
+                shell.apply_home_state(window, cx);
+                workspace.update(cx, |ws, cx| {
+                    ws.open_pending_paths_in_background(window, cx);
+                });
+            }
+            StartScreen::Workspace => {
+                shell.apply_workspace_focus(&workspace, window, cx);
+                workspace.update(cx, |workspace, cx| workspace.show_title(window, cx));
+                shell.open_pending_recovery_if_any(&workspace, window, cx);
+            }
         }
         shell
     }
@@ -157,7 +199,7 @@ impl Shell {
     /// Installs the window's router, makes `workspace` the screen, wires close/quit and modal
     /// handlers, and focuses its sheet.
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(workspace, false, None, window, cx)
+        Self::build(workspace, StartScreen::Workspace, None, window, cx)
     }
 
     /// Installs the window's router and opens on [`Screen::Home`] while keeping `workspace` ready
@@ -168,7 +210,24 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(workspace, true, frames_remaining, window, cx)
+        Self::build(workspace, StartScreen::Home, frames_remaining, window, cx)
+    }
+
+    /// Installs the window's router and opens on [`Screen::FirstBoot`] while keeping `home` and
+    /// `workspace` ready for after setup finishes (`UD15`, `U3.5`).
+    pub fn new_on_first_boot(
+        workspace: Entity<Workspace>,
+        frames_remaining: Option<NonZeroU64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            workspace,
+            StartScreen::FirstBoot,
+            frames_remaining,
+            window,
+            cx,
+        )
     }
 
     fn apply_workspace_focus(
@@ -188,6 +247,21 @@ impl Shell {
             let focus = canvas.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         } else if let Some(focus) = workspace.read(cx).focus_handle().cloned() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn apply_first_boot_state(&self, window: &mut Window, cx: &mut App) {
+        self.workspace
+            .update(cx, |ws, cx| ws.set_screen_kind(ScreenKind::FirstBoot, cx));
+        self.router.update(cx, |router, _| {
+            router.set_sheet_cancel(|_, _| {});
+        });
+        window.set_window_title(title_bar::APP_NAME);
+        if !self.modal.read(cx).is_open()
+            && let Some(first_boot) = &self.first_boot
+        {
+            let focus = first_boot.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
         }
     }
@@ -217,6 +291,10 @@ impl Shell {
         &self.home
     }
 
+    pub fn first_boot(&self) -> Option<&Entity<FirstBootScreen>> {
+        self.first_boot.as_ref()
+    }
+
     pub fn screen(&self) -> &Screen {
         &self.screen
     }
@@ -224,7 +302,7 @@ impl Shell {
     pub fn workspace(&self) -> Option<&Entity<Workspace>> {
         match &self.screen {
             Screen::Workspace(workspace) => Some(workspace),
-            Screen::Home(_) => None,
+            Screen::FirstBoot(_) | Screen::Home(_) => None,
         }
     }
 
@@ -418,8 +496,11 @@ impl Shell {
         if self.modal.read(cx).is_open() {
             return;
         }
-        // UD9: Home already renders recovery cards inline; never open the workspace-only modal
-        // RecoveryDialog on Home.
+        // UD9: Home already renders recovery cards inline, and First boot completes before Home
+        // shows recovery; never open the workspace-only modal RecoveryDialog on either screen.
+        if matches!(self.screen, Screen::FirstBoot(_)) {
+            return;
+        }
         if matches!(self.screen, Screen::Home(_)) {
             self.home.update(cx, |home, cx| home.refresh(cx));
             return;
@@ -854,7 +935,7 @@ impl Shell {
                 // when on the Workspace screen.
                 if matches!(self.screen, Screen::Home(_)) {
                     self.home.update(cx, |home, cx| home.refresh(cx));
-                } else {
+                } else if matches!(self.screen, Screen::Workspace(_)) {
                     self.open_recovery_dialog(ws, entries.clone(), window, cx);
                 }
             }
@@ -877,6 +958,45 @@ impl Shell {
                 if matches!(self.screen, Screen::Home(_)) {
                     self.home.update(cx, |home, cx| home.refresh(cx));
                 }
+            }
+        }
+    }
+
+    fn on_first_boot_event(
+        &mut self,
+        event: &FirstBootEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.screen, Screen::FirstBoot(_)) {
+            return;
+        }
+        match event {
+            FirstBootEvent::Accept(prefs) => {
+                let prefs = prefs.clone();
+                cx.set_global(ActiveTheme::new(prefs.theme));
+                let accepted_theme = theme::theme(cx);
+                let ws = self.workspace.clone();
+                ws.update(cx, |ws, cx| {
+                    if let Some(status_bar) = ws.status_bar().cloned() {
+                        status_bar.update(cx, |bar, cx| bar.set_theme(accepted_theme, cx));
+                    }
+                    if let Some(readouts) = ws.readouts().cloned() {
+                        readouts.update(cx, |readouts, cx| readouts.set_theme(accepted_theme, cx));
+                    }
+                    if let Some(state) = ws.command_state().cloned() {
+                        state.update(cx, |state, cx| {
+                            if state.theme != prefs.theme {
+                                state.theme = prefs.theme;
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+                self.apply_preferences_change(&ws, prefs, cx);
+                self.first_boot = None;
+                self._first_boot_subscription = None;
+                self.show_home(window, cx);
             }
         }
     }
@@ -929,7 +1049,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        if matches!(self.screen, Screen::Home(_))
+        if matches!(self.screen, Screen::FirstBoot(_) | Screen::Home(_))
             && let Some(remaining) = self.frames_remaining
         {
             self.frames_remaining = NonZeroU64::new(remaining.get() - 1);
@@ -962,6 +1082,7 @@ impl Render for Shell {
                 }));
         }
         let screen = match &self.screen {
+            Screen::FirstBoot(first_boot) => first_boot.clone().into(),
             Screen::Home(home) => {
                 if !modal_open {
                     root = MenuBar::attach_actions(home.read(cx).menu_bar(), root);

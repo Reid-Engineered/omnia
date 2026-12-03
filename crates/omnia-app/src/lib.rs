@@ -4,6 +4,7 @@ pub mod chrome;
 pub mod dialogs;
 pub mod document;
 pub mod files;
+pub mod first_boot;
 pub mod home;
 pub mod instruments;
 pub mod key_target;
@@ -21,6 +22,7 @@ pub mod widgets;
 pub mod workspace;
 
 pub use files::{ErrorAction, FileError, FileErrorReport};
+pub use first_boot::FirstBootScreen;
 pub use home::HomeScreen;
 pub use recovery::{
     RECOVERY_LOCK_EXTENSION, RecoveryDir, RecoveryEntry, RecoveryMeta, RecoveryOrigin,
@@ -66,15 +68,17 @@ pub fn application() -> gpui::Application {
     gpui_platform::application().with_assets(assets::Assets)
 }
 
-/// Opens the main window per `UD15`: on Home when `home` is set or `paths` is empty, and on
-/// the workspace opening `paths` when files were passed without `--home`.
+/// Opens the main window per `UD15`: on First boot when `prefs.ron` is missing and neither
+/// `--home` nor file `paths` were passed; on Home when `home` is set or `paths` is empty with
+/// an existing `prefs.ron`; and on the workspace opening `paths` when files were passed without
+/// `--home`.
 pub fn open_app(
     cx: &mut App,
     frames: Option<NonZeroU64>,
     home: bool,
     paths: Vec<PathBuf>,
 ) -> gpui::Result<WindowHandle<Shell>> {
-    open_shell_window(cx, frames, home || paths.is_empty(), paths)
+    open_shell_window(cx, frames, OpenMode::App { force_home: home }, paths)
 }
 
 /// Opens the main window: `Shell` over a `Workspace` with one untitled document, at UK1's
@@ -97,20 +101,58 @@ pub fn open_workspace_with_paths(
     frames: Option<NonZeroU64>,
     paths: Vec<PathBuf>,
 ) -> gpui::Result<WindowHandle<Shell>> {
-    open_shell_window(cx, frames, false, paths)
+    open_shell_window(cx, frames, OpenMode::Workspace, paths)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMode {
+    App { force_home: bool },
+    Workspace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaunchTarget {
+    FirstBoot,
+    Home,
+    Workspace,
+}
+
+struct PrefsInstallOutcome {
+    missing: bool,
+    warning: Option<(SharedString, SharedString)>,
 }
 
 fn open_shell_window(
     cx: &mut App,
     frames: Option<NonZeroU64>,
-    start_on_home: bool,
+    mode: OpenMode,
     paths: Vec<PathBuf>,
 ) -> gpui::Result<WindowHandle<Shell>> {
-    ActiveTheme::install(cx);
+    let had_active_theme = cx.has_global::<ActiveTheme>();
     install_recent_files(cx);
     install_window_state_path(cx);
     install_recovery_dir(cx);
-    let prefs_warning = install_prefs(cx);
+    let prefs_outcome = install_prefs(cx);
+    if !had_active_theme {
+        let choice = cx
+            .try_global::<persist::Prefs>()
+            .map_or(theme::ThemeChoice::default(), |prefs| prefs.theme);
+        cx.set_global(ActiveTheme::new(choice));
+    }
+    let target = match mode {
+        OpenMode::Workspace => LaunchTarget::Workspace,
+        OpenMode::App { force_home } => {
+            if force_home {
+                LaunchTarget::Home
+            } else if !paths.is_empty() {
+                LaunchTarget::Workspace
+            } else if prefs_outcome.missing {
+                LaunchTarget::FirstBoot
+            } else {
+                LaunchTarget::Home
+            }
+        }
+    };
     cx.bind_keys(keymap::default_bindings());
     load_fonts(cx)?;
     cx.on_window_closed(|cx, _| {
@@ -121,26 +163,33 @@ fn open_shell_window(
     .detach();
     let bounds = chrome::title_bar::default_window_bounds(cx);
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
-        let workspace = if start_on_home {
-            if paths.is_empty() {
-                cx.new(|cx| Workspace::new(None).with_empty_sheet(cx))
-            } else {
-                cx.new(|cx| Workspace::new(None).with_paths(paths, cx))
+        let workspace = match target {
+            LaunchTarget::FirstBoot | LaunchTarget::Home => {
+                if paths.is_empty() {
+                    cx.new(|cx| Workspace::new(None).with_empty_sheet(cx))
+                } else {
+                    cx.new(|cx| Workspace::new(None).with_paths(paths, cx))
+                }
             }
-        } else if paths.is_empty() {
-            cx.new(|cx| Workspace::new(frames).with_sheet(cx))
-        } else {
-            cx.new(|cx| Workspace::new(frames).with_paths(paths, cx))
+            LaunchTarget::Workspace => {
+                if paths.is_empty() {
+                    cx.new(|cx| Workspace::new(frames).with_sheet(cx))
+                } else {
+                    cx.new(|cx| Workspace::new(frames).with_paths(paths, cx))
+                }
+            }
         };
-        if let Some((title, detail)) = prefs_warning {
+        if let Some((title, detail)) = prefs_outcome.warning {
             workspace.update(cx, |ws, cx| {
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
             });
         }
-        if start_on_home {
-            cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx))
-        } else {
-            cx.new(|cx| Shell::new(workspace, window, cx))
+        match target {
+            LaunchTarget::FirstBoot => {
+                cx.new(|cx| Shell::new_on_first_boot(workspace, frames, window, cx))
+            }
+            LaunchTarget::Home => cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx)),
+            LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
         }
     })?;
     cx.activate(true);
@@ -178,31 +227,48 @@ fn install_recovery_dir(cx: &mut App) {
     }
 }
 
-fn install_prefs(cx: &mut App) -> Option<(SharedString, SharedString)> {
+fn install_prefs(cx: &mut App) -> PrefsInstallOutcome {
     let prefs_path = cx
         .try_global::<PrefsPath>()
         .map(|p| p.0.clone())
         .or_else(|| persist::Dirs::from_env().map(|d| d.prefs_path()));
     let Some(path) = prefs_path else {
-        if !cx.has_global::<persist::Prefs>() {
+        let had_prefs = cx.has_global::<persist::Prefs>();
+        if !had_prefs {
             cx.set_global(persist::Prefs::default());
         }
-        return None;
+        return PrefsInstallOutcome {
+            missing: !had_prefs,
+            warning: None,
+        };
     };
     if !cx.has_global::<PrefsPath>() {
         cx.set_global(PrefsPath(path.clone()));
     }
     match persist::Prefs::load_or_default(&path) {
-        persist::LoadOutcome::Loaded(prefs) | persist::LoadOutcome::Missing(prefs) => {
+        persist::LoadOutcome::Loaded(prefs) => {
             cx.set_global(prefs);
-            None
+            PrefsInstallOutcome {
+                missing: false,
+                warning: None,
+            }
+        }
+        persist::LoadOutcome::Missing(prefs) => {
+            cx.set_global(prefs);
+            PrefsInstallOutcome {
+                missing: true,
+                warning: None,
+            }
         }
         persist::LoadOutcome::Unreadable { fallback, error } => {
             cx.set_global(fallback);
-            Some((
-                "Preferences file unreadable; using defaults.".into(),
-                error.to_string().into(),
-            ))
+            PrefsInstallOutcome {
+                missing: false,
+                warning: Some((
+                    "Preferences file unreadable; using defaults.".into(),
+                    error.to_string().into(),
+                )),
+            }
         }
     }
 }
