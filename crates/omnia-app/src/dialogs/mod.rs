@@ -1,18 +1,25 @@
 //! Modal dialogs hosted inside [`crate::shell::ModalLayer`] (`UD5`, `UD7`, `UD11`, `UINV13`).
 
+pub mod about;
 pub mod error;
+pub mod prefs;
+pub mod shortcuts;
 pub mod unsaved;
 
+pub use about::{AboutDialog, AboutDialogEvent, NoticeSection};
 pub use error::{ErrorDialog, ErrorDialogEvent};
+pub use prefs::{PreferencesDialog, PreferencesDialogEvent};
+pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsDialog, ShortcutsDialogEvent};
 pub use unsaved::{UnsavedChoice, UnsavedDialog, UnsavedDialogEvent, UnsavedItem};
 
 use crate::{
-    keymap::{NavCancel, NavConfirm, NavLeft, NavNext, NavPrev, NavRight},
+    keymap::{NavCancel, NavConfirm, NavDown, NavLeft, NavNext, NavPrev, NavRight, NavUp},
     theme,
 };
 use gpui::{
-    App, BoxShadow, Div, FocusHandle, InteractiveElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    App, BoxShadow, Div, FocusHandle, InteractiveElement as _, KeyDownEvent, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, point, px,
 };
 use omnia_theme::Theme;
 use std::rc::Rc;
@@ -110,5 +117,61 @@ pub(crate) fn attach_dialog_nav(
             .position(|h| h.is_focused(window))
             .unwrap_or_else(|| safe_index.min(confirm_handles.len() - 1));
         on_activate(idx, cx);
+    })
+}
+
+/// Vertical step (in pixels) used for keyboard `Up`/`Down` scrolling in scrollable dialogs.
+const KEYBOARD_SCROLL_LINE_PX: f32 = 40.0;
+
+fn apply_scroll_y(
+    scroll: &ScrollHandle,
+    next_y: Pixels,
+    on_scrolled: &dyn Fn(&mut App),
+    cx: &mut App,
+) {
+    let current = scroll.offset();
+    let max_y = scroll.max_offset().y;
+    let clamped = next_y.clamp(-max_y, px(0.0));
+    if clamped != current.y {
+        scroll.set_offset(point(current.x, clamped));
+        on_scrolled(cx);
+    }
+}
+
+/// Wires keyboard scrolling (`Up`, `Down`, `PageUp`, `PageDown`, `Home`, `End`) onto a modal
+/// dialog card that hosts a scrollable region (`UINV12`, WCAG 2.1.1).
+pub(crate) fn attach_scroll_keys(
+    card: Stateful<Div>,
+    scroll: ScrollHandle,
+    on_scrolled: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let on_scrolled: Rc<dyn Fn(&mut App)> = Rc::new(on_scrolled);
+    let up_scroll = scroll.clone();
+    let up_notify = Rc::clone(&on_scrolled);
+    let down_scroll = scroll.clone();
+    let down_notify = Rc::clone(&on_scrolled);
+    card.on_action(move |_: &NavUp, _, cx| {
+        let next_y = up_scroll.offset().y + px(KEYBOARD_SCROLL_LINE_PX);
+        apply_scroll_y(&up_scroll, next_y, up_notify.as_ref(), cx);
+    })
+    .on_action(move |_: &NavDown, _, cx| {
+        let next_y = down_scroll.offset().y - px(KEYBOARD_SCROLL_LINE_PX);
+        apply_scroll_y(&down_scroll, next_y, down_notify.as_ref(), cx);
+    })
+    .on_key_down(move |event: &KeyDownEvent, _, cx| {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.shift || mods.function {
+            return;
+        }
+        let page = (scroll.bounds().size.height - px(32.0)).max(px(120.0));
+        let next_y = match event.keystroke.key.as_str() {
+            "pageup" => scroll.offset().y + page,
+            "pagedown" => scroll.offset().y - page,
+            "home" => px(0.0),
+            "end" => -scroll.max_offset().y,
+            _ => return,
+        };
+        apply_scroll_y(&scroll, next_y, on_scrolled.as_ref(), cx);
+        cx.stop_propagation();
     })
 }
