@@ -231,6 +231,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `R_out`, diode rail-clamped output stage built strictly from `R`/`C`/`E`/`G`/`D` — zero
   behavioral expressions so it runs identically on both `RIS-C` and `ngspice`) plus built-in
   standard macromodels (`TL072`, `LM741` classes) authored from public datasheet parameters.
+- **Op-amp reference (S2.1 correction, 2026-12-03):** the internal midpoint is held by an
+  ideal VCVS at half the supply span (`Emid mid vee vcc vee 0.5`), so buffer return current
+  cannot move the gain-stage reference or rail clamps. A passive high-impedance divider is
+  insufficient: it caused saturation foldback and corrupted AC response under load.
 - **Model resolution (`XD3`):** the placed part's embedded definition decides. A `Primitive`
   binding (parts `PK6`) is lowered from its kind, its terminal order (parts `PD5`) and the
   resolved parameters; a `Model` or `Subckt` binding is lowered from the deck embedded in the
@@ -489,6 +493,12 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - Because the source map is many-to-many (`SD7`, `XD4`), a diagnostic on a solver node names
   every net mapped to it, and a diagnostic on a device names the part it was expanded from.
   Solver `NodeId`s are never shown to the user or used as a net identity outside `omnia-sim`.
+
+For an unnamed singular-factorization error, the RIS-C adapter also checks for structural
+loops of independent ideal voltage sources (`SD13`, corrected 2026-12-03). It attributes
+only non-ground endpoints of edges with an alternate source-only path, then maps them
+through `SourceMap`. Parallel sources and shorted sources count; attached tree branches do
+not. It does not fabricate node attribution for generic nonlinear convergence failures.
 
 ### SD14 Agent / MCP integration. DECIDED (HS1, 2026-11-23; amended per XD8)
 

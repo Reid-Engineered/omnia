@@ -873,4 +873,31 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `cargo clippy -p omnia-bench --all-targets --features
                        scene-counts,readback -- -D warnings`, `cargo test --workspace`, and
                        the Windows `scripts/build-ngspice.ps1` + live `libngspice-0.dll` run.
+
+2026-12-03 S2.1 blocker fixes (S1.1 model and S1.5 adapter lanes) — Reproduced PR #230's
+10/13 parity result from `d2f3edd` with pinned Rust 1.98.1 and the local audited
+`libngspice.dylib`. Replaced the high-impedance midpoint divider in all three authored
+op-amp models with an ideal supply-derived midpoint VCVS and regenerated catalog contents
+and provenance hashes. The old output buffer returned load current into a 50 kΩ midpoint;
+the midpoint moved the clamps, causing saturation foldback and incorrect AC response.
+The stiff midpoint fixes both `STC-nl-04` and `STC-ac-02`, including the complex-solve
+residual rejection on this circuit, without a solver patch, pin change or relaxed tolerance.
+
+For `STC-err-01`, unnamed factorization failures now gain structural source-loop attribution
+through the existing `SourceMap`. Only cycle endpoints are reported; generic nonlinear
+convergence errors remain unattributed when no evidence is available. Added tests for
+parallel/shorted sources, attached tree branches, and reversed/shuffled graph input.
+With the same PR #230 suite and all assertions unchanged, all 13 parity tests pass
+locally (macOS development machine; no budget certified). The suite's separately recorded
+missing non-convergent fixture remains unfinished; these fixes do not mark S2.1 done.
+The fix PR targets main independently so its product fixes can land before #230.
+Validation: pinned Rust 1.98.1 `cargo fmt --all --check`, `cargo xtask parts --check`,
+`cargo test -p omnia-parts -p omnia-sim-risc` (87 tests), targeted Clippy with warnings
+denied, `cargo deny check`, and diff checks passed. Diagnostic variants of #230's op-amp
+DC/AC scenarios also pass for the generic and general-purpose models, using each model's
+declared GBW (3 MHz and 1 MHz). Standard workspace and feature-enabled bench Clippy stop
+on unchanged macOS `authenticate_host_handshake` dead code. Headless workspace tests stop
+on the same three pre-existing unsupported-macOS plugin-surface tests (67 bench tests pass,
+3 fail, 1 ignored). Standard Windows checks and independent review remain for the fix PR.
+Rule-1 scan passed; no dependency, solver pin, tolerance or budget changed.
 ```

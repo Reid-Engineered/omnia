@@ -2248,9 +2248,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "opamp-generic",
         source_id: "omnia:opamp-generic",
         content_hash: [
-            0xb9, 0xd0, 0x76, 0x44, 0x15, 0xd2, 0x88, 0x76, 0x28, 0x94, 0x2d, 0x3c, 0x11, 0x16,
-            0xb1, 0x2f, 0x95, 0x6f, 0x32, 0x77, 0xf9, 0x72, 0xa8, 0xba, 0x95, 0xc4, 0xdc, 0x4b,
-            0x47, 0x48, 0xdd, 0x15,
+            0xad, 0x7b, 0x71, 0xe6, 0x15, 0xeb, 0x58, 0x57, 0x74, 0x02, 0x9e, 0x54, 0xfe, 0xbf,
+            0xbe, 0xbc, 0xb1, 0xeb, 0x4a, 0x48, 0xd9, 0x45, 0x9d, 0x37, 0x15, 0x3d, 0xc5, 0xb8,
+            0xd5, 0x66, 0x2d, 0x40,
         ],
         name: "Op-amp (generic)",
         category: "Op-Amps",
@@ -2277,7 +2277,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GENERIC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: ".model OPAMP_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_GENERIC inp inn vcc vee out\n* Mid-supply reference\nRmid1 vcc mid 100k\nRmid2 mid vee 100k\n* Differential and common-mode input impedance\nRin inp inn 1e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 100 MOhm -> A_OL = 1e5,\n* f_p = 30 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 1e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps\nEhi vhi mid vcc mid 0.9\nElo vlo mid vee mid 0.9\nDcp gain vhi OPAMP_CLAMP\nDcn vlo gain OPAMP_CLAMP\n* Buffered output stage with 75 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OPAMP_GENERIC\n",
+            spice: ".model OPAMP_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_GENERIC inp inn vcc vee out\n* Stiff mid-supply reference: output return current must not shift the clamps.\nEmid mid vee vcc vee 0.5\n* Differential and common-mode input impedance\nRin inp inn 1e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 100 MOhm -> A_OL = 1e5,\n* f_p = 30 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 1e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps\nEhi vhi mid vcc mid 0.9\nElo vlo mid vee mid 0.9\nDcp gain vhi OPAMP_CLAMP\nDcn vlo gain OPAMP_CLAMP\n* Buffered output stage with 75 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OPAMP_GENERIC\n",
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -2293,9 +2293,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "opamp-gp",
         source_id: "omnia:opamp-gp",
         content_hash: [
-            0x3e, 0xb8, 0x99, 0x6c, 0x34, 0xce, 0x4c, 0xec, 0xfd, 0x0f, 0xfb, 0x51, 0xea, 0xe1,
-            0x05, 0x7f, 0x1a, 0x92, 0x80, 0x6e, 0x87, 0xb7, 0x2e, 0x5e, 0xbd, 0xaf, 0x52, 0x7c,
-            0xd3, 0x23, 0xb0, 0x43,
+            0x37, 0xf4, 0xf8, 0xe0, 0x4f, 0x9c, 0x97, 0x8a, 0x1b, 0x08, 0x4d, 0x33, 0xbc, 0x54,
+            0xd6, 0x4c, 0x72, 0x8e, 0xef, 0x3b, 0x6c, 0x8d, 0x1e, 0x74, 0x1a, 0x5a, 0x27, 0xcf,
+            0x6c, 0xe8, 0xf6, 0xe5,
         ],
         name: "Op-amp (general-purpose BJT)",
         category: "Op-Amps",
@@ -2322,7 +2322,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GP",
             terminals: &[0, 1, 3, 4, 2],
-            spice: ".model OPAMP_GP_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_GP inp inn vcc vee out\n* Mid-supply reference\nRmid1 vcc mid 100k\nRmid2 mid vee 100k\n* Differential and common-mode input impedance\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 5 Hz -> Cgain = 159.1549 pF -> GBW = 1 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.1549e-12\n* Supply-referenced rail clamps (~2 V headroom on +/-15 V supplies)\nEhi vhi mid vcc mid 0.85\nElo vlo mid vee mid 0.85\nDcp gain vhi OPAMP_GP_CLAMP\nDcn vlo gain OPAMP_GP_CLAMP\n* Buffered output stage with 75 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OPAMP_GP\n",
+            spice: ".model OPAMP_GP_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_GP inp inn vcc vee out\n* Stiff mid-supply reference: output return current must not shift the clamps.\nEmid mid vee vcc vee 0.5\n* Differential and common-mode input impedance\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 5 Hz -> Cgain = 159.1549 pF -> GBW = 1 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.1549e-12\n* Supply-referenced rail clamps (~2 V headroom on +/-15 V supplies)\nEhi vhi mid vcc mid 0.85\nElo vlo mid vee mid 0.85\nDcp gain vhi OPAMP_GP_CLAMP\nDcn vlo gain OPAMP_GP_CLAMP\n* Buffered output stage with 75 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OPAMP_GP\n",
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -2338,9 +2338,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "opamp-jfet",
         source_id: "omnia:opamp-jfet",
         content_hash: [
-            0x86, 0xb1, 0x48, 0xa0, 0x37, 0x76, 0x29, 0x56, 0xe1, 0x98, 0x1e, 0xa5, 0x8f, 0xe4,
-            0x0b, 0x98, 0x8d, 0x32, 0xd3, 0x31, 0x1b, 0x6e, 0x10, 0x4e, 0xdb, 0x3c, 0x31, 0x2b,
-            0x97, 0x83, 0x4f, 0x83,
+            0x22, 0x63, 0xdc, 0x3f, 0x75, 0x01, 0xe2, 0xde, 0xcd, 0x9a, 0x82, 0xc9, 0xa3, 0x59,
+            0x77, 0x73, 0x91, 0xa8, 0x10, 0xe1, 0x66, 0x3d, 0xed, 0xb0, 0x61, 0xbb, 0x08, 0xde,
+            0x14, 0x07, 0x92, 0xf2,
         ],
         name: "Op-amp (JFET-input)",
         category: "Op-Amps",
@@ -2367,7 +2367,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_JFET",
             terminals: &[0, 1, 3, 4, 2],
-            spice: ".model OPAMP_JFET_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_JFET inp inn vcc vee out\n* Mid-supply reference\nRmid1 vcc mid 100k\nRmid2 mid vee 100k\n* High-impedance JFET input stage\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 15 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps (~1.5 V headroom on +/-12 V supplies)\nEhi vhi mid vcc mid 0.875\nElo vlo mid vee mid 0.875\nDcp gain vhi OPAMP_JFET_CLAMP\nDcn vlo gain OPAMP_JFET_CLAMP\n* Buffered output stage with 100 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 100\n.ends OPAMP_JFET\n",
+            spice: ".model OPAMP_JFET_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_JFET inp inn vcc vee out\n* Stiff mid-supply reference: output return current must not shift the clamps.\nEmid mid vee vcc vee 0.5\n* High-impedance JFET input stage\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 15 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps (~1.5 V headroom on +/-12 V supplies)\nEhi vhi mid vcc mid 0.875\nElo vlo mid vee mid 0.875\nDcp gain vhi OPAMP_JFET_CLAMP\nDcn vlo gain OPAMP_JFET_CLAMP\n* Buffered output stage with 100 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 100\n.ends OPAMP_JFET\n",
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
