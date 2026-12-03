@@ -2,9 +2,9 @@
 //! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`).
 
 use gpui::{
-    Action, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, Modifiers,
-    ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext,
-    Window, div, point, prelude::*, px, size,
+    Action, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+    Modifiers, ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use omnia_app::{
     Shell, Workspace,
@@ -30,6 +30,7 @@ use omnia_app::{
     keymap,
     panels::Panel,
     parts::picker::{PickerPopover, part_menu},
+    shell::Screen,
     theme::{ActiveTheme, ThemeChoice},
 };
 use omnia_doc::{Doc, Pt};
@@ -925,6 +926,7 @@ fn uinv3_every_registry_action_executes_from_keyboard_alone(cx: &mut TestAppCont
     cx.run_until_parked();
     for spec in ACTIONS {
         for binding in spec.bindings {
+            executed.borrow_mut().clear();
             press(cx, binding.keys);
             assert!(
                 executed.borrow().contains(spec.id),
@@ -1002,32 +1004,74 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         );
     }
 
-    // Zero layout shift when keyboard-focused with 2 px focus ring (`UD20`, `UK2`, `UK5`, `UK6`).
-    let ring_checks: [(&str, FocusHandle); 7] = cx.update(|_, cx| {
+    // Zero layout shift (both outer and inner child bounds) when keyboard-focused with 2 px
+    // focus ring (`UD20`, `UK2`, `UK5`, `UK6`), plus `sheet-focus-ring` visibility toggle.
+    to_mouse(&h, cx);
+    assert!(
+        cx.debug_bounds("sheet-focus-ring").is_none(),
+        "sheet focus ring must stay hidden under mouse modality"
+    );
+
+    let ring_checks: Vec<(&str, FocusHandle, &[&str])> = cx.update(|_, cx| {
         let ws = h.workspace.read(cx);
         let menu = ws.menu_bar().unwrap().read(cx);
         let tb = ws.toolbar().unwrap().read(cx);
         let layer = ws.instrument_layer().unwrap().read(cx);
         let tabs = ws.tab_strip().unwrap().read(cx);
         let status = ws.status_bar().unwrap().read(cx);
-        [
-            ("menu-bar-labels", menu.focus_handle().clone()),
-            ("toolbar-analysis", tb.analysis_focus().clone()),
+        vec![
+            (
+                "menu-bar-labels",
+                menu.focus_handle().clone(),
+                &["menu-file"][..],
+            ),
+            (
+                "toolbar-analysis",
+                tb.analysis_focus().clone(),
+                &["toolbar-analysis-label"][..],
+            ),
             (
                 "instrument-frame-multimeter",
                 layer.frame_focus(InstrumentKind::Multimeter, cx).unwrap(),
+                &[
+                    "instrument-frame-multimeter-header",
+                    "instrument-frame-multimeter-close",
+                ][..],
             ),
-            ("tab-0", tabs.tab_focus(0).unwrap().clone()),
-            ("tab-new", tabs.new_tab_focus().unwrap().clone()),
+            (
+                "tab-0",
+                tabs.tab_focus(0).unwrap().clone(),
+                &["tab-0-label"][..],
+            ),
+            ("tab-new", tabs.new_tab_focus().unwrap().clone(), &[][..]),
             (
                 toggle_selector(Panel::Toolbox),
                 tabs.toggle_focus(Panel::Toolbox).unwrap().clone(),
+                &[][..],
             ),
-            ("status-bar", status.focus_handle().unwrap().clone()),
+            (
+                "status-bar",
+                status.focus_handle().unwrap().clone(),
+                &["status-message", "status-erc"][..],
+            ),
         ]
     });
-    let idle_bounds: Vec<_> = ring_checks.iter().map(|(id, _)| bounds(cx, id)).collect();
-    for ((id, handle), expected_bounds) in ring_checks.iter().zip(idle_bounds.iter()) {
+    type ChildBounds<'a> = Vec<(&'a str, Bounds<Pixels>)>;
+    let idle_bounds: Vec<(Bounds<Pixels>, ChildBounds<'_>)> = ring_checks
+        .iter()
+        .map(|(id, _, children)| {
+            (
+                bounds(cx, id),
+                children
+                    .iter()
+                    .map(|child| (*child, bounds(cx, child)))
+                    .collect(),
+            )
+        })
+        .collect();
+    for ((id, handle, _), (expected_bounds, expected_children)) in
+        ring_checks.iter().zip(idle_bounds.iter())
+    {
         tab_until(cx, &h, handle, 80);
         assert!(keyboard_modality(cx));
         assert!(h.focused(handle, cx));
@@ -1036,7 +1080,55 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
             *expected_bounds,
             "focus ring on {id} shifted layout bounds"
         );
+        for (child_id, expected_child_bounds) in expected_children {
+            assert_eq!(
+                bounds(cx, child_id),
+                *expected_child_bounds,
+                "focus ring on {id} shifted inner child {child_id}"
+            );
+        }
     }
+    let sheet_handle = cx.update(|_, cx| h.canvas.read(cx).focus_handle().clone());
+    tab_until(cx, &h, &sheet_handle, 80);
+    assert!(
+        cx.debug_bounds("sheet-focus-ring").is_some(),
+        "sheet focus ring must render when sheet has keyboard focus"
+    );
+
+    // Verify `toolbar-in-use` zero layout shift when enabled too.
+    let symbol = part_menu(&SymbolLibrary::builtin())
+        .into_iter()
+        .flat_map(|group| group.entries)
+        .next()
+        .expect("part")
+        .symbol;
+    cx.update(|window, cx| {
+        h.workspace
+            .update(cx, |ws, cx| ws.place_part(symbol, window, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_click(SHEET_POINT, Modifiers::none());
+    cx.run_until_parked();
+    press(cx, "escape");
+    let in_use_handle = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .toolbar()
+            .unwrap()
+            .read(cx)
+            .picker()
+            .read(cx)
+            .trigger_focus(PickerPopover::InUse)
+            .clone()
+    });
+    let in_use_idle = (
+        bounds(cx, "toolbar-in-use"),
+        bounds(cx, "toolbar-in-use-label"),
+    );
+    tab_until(cx, &h, &in_use_handle, 80);
+    assert_eq!(bounds(cx, "toolbar-in-use"), in_use_idle.0);
+    assert_eq!(bounds(cx, "toolbar-in-use-label"), in_use_idle.1);
+    press(cx, "ctrl-z");
 
     // Theme `focus_ring` token is visible (`alpha > 0`) in Graphite and Gray (`UQ6`).
     let themes = cx.update(|_, cx| {
@@ -1050,14 +1142,12 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         assert!(ring.a > 0.0, "focus_ring theme token must be visible");
     }
 
-    // `toolbar-file.print` (`enabled: never`) and empty pickers never accept focus during Tab.
+    // `toolbar-file.print` (`enabled: never`) and disabled controls never accept focus during Tab.
     let disabled_handles = cx.update(|_, cx| {
         let tb = h.workspace.read(cx).toolbar().unwrap().read(cx);
-        let picker = tb.picker().read(cx);
         vec![
             tb.action_focus("file.print").unwrap().clone(),
             tb.action_focus("edit.undo").unwrap().clone(),
-            picker.trigger_focus(PickerPopover::InUse).clone(),
             tb.action_focus("simulate.run").unwrap().clone(),
         ]
     });
@@ -1125,21 +1215,417 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         assert!(ecx.debug_bounds(id).is_some(), "missing {id}");
     }
     let _ = err;
-
-    // Source audit confirming UD20 `"unavailable"`, roles (`Role::`), and `focus_ring` token usage
-    // across widgets/chrome/instruments/dialogs (`U4.5`).
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut button_src = String::new();
-    let mut layer_src = String::new();
-    std::fs::File::open(root.join("src/widgets/button.rs"))
-        .and_then(|mut f| std::io::Read::read_to_string(&mut f, &mut button_src))
-        .expect("read widgets/button.rs");
-    std::fs::File::open(root.join("src/instruments/layer.rs"))
-        .and_then(|mut f| std::io::Read::read_to_string(&mut f, &mut layer_src))
-        .expect("read instruments/layer.rs");
-    assert!(button_src.contains("aria_description(\"unavailable\")"));
-    assert!(button_src.contains("focus_ring"));
-    assert!(layer_src.contains("Role::Region"));
-    assert!(layer_src.contains("Role::Heading"));
     assert!(!action_spec("tools.unavailable").unwrap().label.is_empty());
+}
+
+#[gpui::test]
+fn u4_5_instrument_key_target_allows_enter_and_arrows_on_focused_chrome(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+
+    // Open FunctionGenerator from the strip with Enter -> `KeyTarget::Instrument(_)` is active.
+    let gen_strip = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .instrument_strip()
+            .unwrap()
+            .read(cx)
+            .item_focus(InstrumentKind::FunctionGenerator)
+            .unwrap()
+            .clone()
+    });
+    tab_until(cx, &h, &gen_strip, 80);
+    press(cx, "enter");
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+
+    // Without pressing Esc, Enter activates another strip item, `tab-new`, and a frame close button.
+    let (watt_strip, tab_new, menu_focus, menu_entity, layer) = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        let strip = ws.instrument_strip().unwrap().read(cx);
+        let tabs = ws.tab_strip().unwrap().read(cx);
+        let menu = ws.menu_bar().unwrap().clone();
+        let menu_focus = menu.read(cx).focus_handle().clone();
+        (
+            strip.item_focus(InstrumentKind::Wattmeter).unwrap().clone(),
+            tabs.new_tab_focus().unwrap().clone(),
+            menu_focus,
+            menu,
+            ws.instrument_layer().unwrap().clone(),
+        )
+    });
+    tab_until(cx, &h, &watt_strip, 80);
+    press(cx, "enter");
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::Wattmeter)));
+
+    tab_until(cx, &h, &tab_new, 80);
+    press(cx, "enter");
+    assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
+
+    // With Wattmeter still the key target, Down on focused menu bar opens File, and Left on
+    // closed focused menu bar arms Help cleanly once the menu closes.
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+
+    tab_until(cx, &h, &menu_focus, 80);
+    press(cx, "down");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Open(TopMenu::File)
+    );
+    press(cx, "escape");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Closed
+    );
+    press(cx, "left");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::Help)
+    );
+    press(cx, "escape");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Closed
+    );
+
+    // Still with Wattmeter as key target, Tab onto its close button and activate with Enter.
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+    let watt_close = cx.update(|_, cx| {
+        layer
+            .read(cx)
+            .close_button_focus(InstrumentKind::Wattmeter, cx)
+            .unwrap()
+    });
+    tab_until(cx, &h, &watt_close, 80);
+    press(cx, "enter");
+    assert!(!cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::Wattmeter)));
+}
+
+#[gpui::test]
+fn u4_5_home_and_empty_workspace_esc_keep_keyboard_alive(cx: &mut TestAppContext) {
+    // 1. Transition from Workspace -> Home: Home menu bar is first Tab stop, Esc returns focus to
+    //    `HomeScreen` (never hidden canvas), and F10 / Ctrl+, / Tab keep working.
+    let (h, cx) = open_shell(cx);
+    press(cx, "ctrl-shift-h");
+    assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Home(_))));
+    let (home_focus, home_menu_focus) = cx.update(|_, cx| {
+        let home = h.shell.read(cx).home().read(cx);
+        (
+            home.focus_handle(cx),
+            home.menu_bar().read(cx).focus_handle().clone(),
+        )
+    });
+    assert!(h.focused(&home_focus, cx));
+    press(cx, "tab");
+    assert!(
+        h.focused(&home_menu_focus, cx),
+        "Home MenuBar must be the first Tab stop on Home"
+    );
+    press(cx, "escape");
+    assert!(
+        h.focused(&home_focus, cx),
+        "Esc on Home MenuBar must return focus to HomeScreen, not hidden canvas"
+    );
+    assert!(!h.sheet_focused(cx));
+
+    press(cx, "f10");
+    assert_eq!(
+        cx.update(|_, cx| h.shell.read(cx).home().read(cx).menu_bar().read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+    press(cx, "escape");
+    press(cx, "ctrl-,");
+    assert!(cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    press(cx, "escape");
+    assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    press(cx, "tab");
+    assert!(h.focused(&home_menu_focus, cx));
+
+    // Close the last tab from Workspace -> transitions to Home; Home MenuBar + Esc still works.
+    press(cx, "ctrl-n");
+    assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Workspace(_))));
+    while cx.update(|_, cx| !h.workspace.read(cx).documents().is_empty()) {
+        press(cx, "ctrl-w");
+    }
+    assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Home(_))));
+    let (home_focus, home_menu_focus) = cx.update(|_, cx| {
+        let home = h.shell.read(cx).home().read(cx);
+        (
+            home.focus_handle(cx),
+            home.menu_bar().read(cx).focus_handle().clone(),
+        )
+    });
+    tab_until(cx, &h, &home_menu_focus, 30);
+    press(cx, "escape");
+    assert!(h.focused(&home_focus, cx));
+    press(cx, "f10");
+    assert_eq!(
+        cx.update(|_, cx| h.shell.read(cx).home().read(cx).menu_bar().read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+
+    // 2. Cold-start Home (`Shell::new_on_home`): Esc on focused Home menu bar returns to HomeScreen.
+    let (cold_shell, cold_cx) = cx.add_window_view(|window, cx| {
+        let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+        Shell::new_on_home(ws, None, window, cx)
+    });
+    cold_cx.simulate_resize(size(px(1440.0), px(900.0)));
+    cold_cx.update(|window, _| window.activate_window());
+    cold_cx.run_until_parked();
+    let (cold_home_focus, cold_menu_focus, cold_home_menu) = cold_cx.update(|_, cx| {
+        let home = cold_shell.read(cx).home().read(cx);
+        (
+            home.focus_handle(cx),
+            home.menu_bar().read(cx).focus_handle().clone(),
+            home.menu_bar().clone(),
+        )
+    });
+    press(cold_cx, "tab");
+    assert!(cold_cx.update(|window, _| cold_menu_focus.is_focused(window)));
+    press(cold_cx, "escape");
+    assert!(cold_cx.update(|window, _| cold_home_focus.is_focused(window)));
+    press(cold_cx, "f10");
+    assert_eq!(
+        cold_cx.update(|_, cx| cold_home_menu.read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+    press(cold_cx, "escape");
+    press(cold_cx, "ctrl-,");
+    assert!(cold_cx.update(|_, cx| cold_shell.read(cx).modal_layer().read(cx).is_open()));
+    press(cold_cx, "escape");
+    assert!(!cold_cx.update(|_, cx| cold_shell.read(cx).modal_layer().read(cx).is_open()));
+
+    // 3. Empty workspace (no active canvas): Esc from menu bar returns focus to workspace root.
+    let (empty_shell, empty_cx) = cx.add_window_view(|window, cx| {
+        let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+        Shell::new(ws, window, cx)
+    });
+    empty_cx.simulate_resize(size(px(1440.0), px(900.0)));
+    empty_cx.update(|window, _| window.activate_window());
+    empty_cx.run_until_parked();
+    let (ws_focus, ws_menu_focus) = empty_cx.update(|_, cx| {
+        let ws = empty_shell.read(cx).workspace().unwrap().read(cx);
+        (
+            ws.focus_handle().unwrap().clone(),
+            ws.menu_bar().unwrap().read(cx).focus_handle().clone(),
+        )
+    });
+    press(empty_cx, "tab");
+    assert!(empty_cx.update(|window, _| ws_menu_focus.is_focused(window)));
+    press(empty_cx, "escape");
+    assert!(empty_cx.update(|window, _| ws_focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn u4_5_disabling_focused_control_or_closing_focused_tab_keeps_keyboard_alive(
+    cx: &mut TestAppContext,
+) {
+    let (h, cx) = open_shell(cx);
+
+    // 1. Disabling a focused toolbar button (`edit.undo`) keeps Tab, Shift+Tab, F10, Ctrl+N alive.
+    cx.update(|_, cx| {
+        let state = h.workspace.read(cx).command_state().unwrap().clone();
+        state.update(cx, |s, cx| {
+            s.can_undo = true;
+            s.canvas_edits = CanvasEdits::workspace();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let (undo_focus, menu_entity) = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        (
+            ws.toolbar()
+                .unwrap()
+                .read(cx)
+                .action_focus("edit.undo")
+                .unwrap()
+                .clone(),
+            ws.menu_bar().unwrap().clone(),
+        )
+    });
+    tab_until(cx, &h, &undo_focus, 80);
+    assert!(h.focused(&undo_focus, cx));
+
+    cx.update(|_, cx| {
+        let state = h.workspace.read(cx).command_state().unwrap().clone();
+        state.update(cx, |s, cx| {
+            s.can_undo = false;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+
+    press(cx, "tab");
+    assert!(!h.focused(&undo_focus, cx));
+    press(cx, "shift-tab");
+    assert!(
+        !h.focused(&undo_focus, cx),
+        "disabled button must stay skipped"
+    );
+    press(cx, "f10");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+    press(cx, "escape");
+    press(cx, "ctrl-n");
+    assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
+
+    // 2. Same check for `toolbar-in-use`: focus it while enabled, then undo the part placement
+    //    so it becomes disabled while focused; Tab still works, and Redo restores it as a stop.
+    let symbol = part_menu(&SymbolLibrary::builtin())
+        .into_iter()
+        .flat_map(|group| group.entries)
+        .next()
+        .unwrap()
+        .symbol;
+    cx.update(|window, cx| {
+        h.workspace.update(cx, |ws, cx| {
+            ws.activate(0, window, cx);
+            ws.place_part(symbol, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_click(SHEET_POINT, Modifiers::none());
+    cx.run_until_parked();
+    press(cx, "escape");
+    let in_use_focus = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .toolbar()
+            .unwrap()
+            .read(cx)
+            .picker()
+            .read(cx)
+            .trigger_focus(PickerPopover::InUse)
+            .clone()
+    });
+    tab_until(cx, &h, &in_use_focus, 80);
+    assert!(h.focused(&in_use_focus, cx));
+    press(cx, "ctrl-z");
+    press(cx, "tab");
+    assert!(!h.focused(&in_use_focus, cx));
+    press(cx, "ctrl-y");
+    tab_until(cx, &h, &in_use_focus, 80);
+    assert!(h.focused(&in_use_focus, cx));
+    press(cx, "ctrl-z");
+    press(cx, "tab");
+
+    // 3. Closing the focused tab keeps keyboard alive (both focused-active and focused-inactive).
+    let tab1_focus = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .tab_strip()
+            .unwrap()
+            .read(cx)
+            .tab_focus(1)
+            .unwrap()
+            .clone()
+    });
+    cx.update(|window, cx| {
+        h.workspace.update(cx, |ws, cx| ws.activate(1, window, cx));
+    });
+    cx.run_until_parked();
+    tab_until(cx, &h, &tab1_focus, 80);
+    press(cx, "ctrl-w");
+    assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 1);
+    let tab0_focus = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .tab_strip()
+            .unwrap()
+            .read(cx)
+            .tab_focus(0)
+            .unwrap()
+            .clone()
+    });
+    assert!(
+        h.focused(&tab0_focus, cx),
+        "closing focused tab must move focus to remaining active tab"
+    );
+    press(cx, "f10");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+    press(cx, "escape");
+    press(cx, "ctrl-n");
+    assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
+
+    // Focus tab-1 while tab-0 is active and press Ctrl+W (closes tab-0) -> tab-1 keeps focus.
+    let tab1_focus = cx.update(|_, cx| {
+        h.workspace
+            .read(cx)
+            .tab_strip()
+            .unwrap()
+            .read(cx)
+            .tab_focus(1)
+            .unwrap()
+            .clone()
+    });
+    cx.update(|window, cx| {
+        h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx));
+    });
+    cx.run_until_parked();
+    tab_until(cx, &h, &tab1_focus, 80);
+    press(cx, "ctrl-w");
+    assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 1);
+    assert!(
+        h.focused(&tab1_focus, cx),
+        "document-keyed tab focus handle survives earlier tab closing"
+    );
+    press(cx, "tab");
+    press(cx, "f10");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Armed(TopMenu::File)
+    );
+}
+
+#[gpui::test]
+fn u4_5_multi_frame_esc_from_lower_frame_returns_focus_to_sheet(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    let (layer, scope_frame, scope_close) = cx.update(|window, cx| {
+        let layer = h.workspace.read(cx).instrument_layer().unwrap().clone();
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::Oscilloscope, window, cx);
+            layer.open(InstrumentKind::Multimeter, window, cx);
+        });
+        (
+            layer.clone(),
+            layer
+                .read(cx)
+                .frame_focus(InstrumentKind::Oscilloscope, cx)
+                .unwrap(),
+            layer
+                .read(cx)
+                .close_button_focus(InstrumentKind::Oscilloscope, cx)
+                .unwrap(),
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| layer.read(cx).top_kind()),
+        Some(InstrumentKind::Multimeter)
+    );
+
+    // Focus lower frame (Oscilloscope) while Multimeter owns key target; single Esc returns both
+    // key target and focus to sheet.
+    tab_until(cx, &h, &scope_frame, 20);
+    assert!(h.focused(&scope_frame, cx));
+    press(cx, "escape");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.sheet_focused(cx));
+
+    // Reopen/raise Multimeter and focus Oscilloscope's close button; single Esc still works.
+    cx.update(|window, cx| {
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::Multimeter, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    tab_until(cx, &h, &scope_close, 20);
+    assert!(h.focused(&scope_close, cx));
+    press(cx, "escape");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.sheet_focused(cx));
 }

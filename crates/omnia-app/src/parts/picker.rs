@@ -620,7 +620,7 @@ impl PartPicker {
         wrapper
     }
 
-    fn in_use_trigger(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn in_use_trigger(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = theme::theme(cx);
         let popover = PickerPopover::InUse;
         let enabled = self.in_use_total > 0;
@@ -631,13 +631,16 @@ impl PartPicker {
             active.text_muted
         };
         let open_here = self.open == Some(popover);
-        let _ = self.in_use_focus.clone().tab_stop(enabled);
+        let focus_visible =
+            enabled && self.in_use_focus.is_focused(window) && window.last_input_was_keyboard();
+        let in_use_focus = self.in_use_focus.clone().tab_stop(enabled);
         let trigger = div()
             .id("toolbar-in-use")
             .debug_selector(|| "toolbar-in-use".to_owned())
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_expanded(open_here)
+            .relative()
             .flex()
             .flex_row()
             .flex_none()
@@ -652,6 +655,8 @@ impl PartPicker {
             .border_color(theme::color(active.rule))
             .child(
                 div()
+                    .id("toolbar-in-use-label")
+                    .debug_selector(|| "toolbar-in-use-label".to_owned())
                     .font_family("Inter")
                     .text_size(px(12.0))
                     .text_color(theme::color(text_color))
@@ -662,16 +667,10 @@ impl PartPicker {
             } else {
                 active.text_muted
             }));
-        let trigger = no_pointer_focus(trigger);
+        let trigger = no_pointer_focus(trigger).track_focus(&in_use_focus);
         let trigger = if enabled {
             trigger
-                .track_focus(&self.in_use_focus)
                 .cursor_pointer()
-                .focus_visible(|style| {
-                    style
-                        .border_2()
-                        .border_color(theme::color(active.focus_ring))
-                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -690,11 +689,20 @@ impl PartPicker {
                     }
                 }))
         } else {
-            trigger
-                .tab_stop(false)
-                .cursor_default()
-                .aria_description("unavailable")
-        };
+            trigger.cursor_default().aria_description("unavailable")
+        }
+        .when(focus_visible, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(px(9.0))
+                    .border_2()
+                    .border_color(theme::color(active.focus_ring)),
+            )
+        });
         let mut wrapper = div().relative().flex_none().child(trigger);
         if open_here {
             let mut panel =
@@ -729,7 +737,7 @@ fn step_highlight(current: Option<usize>, rows: usize, forward: bool) -> Option<
 }
 
 impl Render for PartPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let bounds = self.bounds.clone();
         let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
@@ -753,7 +761,7 @@ impl Render for PartPicker {
             )
             .child(strip)
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(self.in_use_trigger(cx))
+            .child(self.in_use_trigger(window, cx))
     }
 }
 

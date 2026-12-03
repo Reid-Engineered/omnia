@@ -15,7 +15,7 @@ use crate::{
         Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
     chrome::{
-        MenuBar, TitleBar, Toolbar,
+        MenuBar, TitleBar, Toolbar, tab_order,
         tab_strip::{TAB_ROW_HEIGHT, TabInfo, TabStrip, TabStripEvent},
         title_bar::TITLE_BAR_HEIGHT,
         toolbar::TOOLBAR_HEIGHT,
@@ -285,7 +285,10 @@ impl Workspace {
     ) -> Self {
         let theme = theme::theme(cx);
         let library = SymbolLibrary::builtin();
-        let tabs: Vec<TabInfo> = documents.iter().map(|d| d.read(cx).tab_info(cx)).collect();
+        let tabs: Vec<(u64, TabInfo)> = documents
+            .iter()
+            .map(|d| (d.entity_id().as_u64(), d.read(cx).tab_info(cx)))
+            .collect();
         let active_doc = active.and_then(|i| documents.get(i));
         let (has_document, untitled, counts, canvas) = match active_doc {
             Some(doc) => {
@@ -300,6 +303,7 @@ impl Workspace {
             None => (false, false, (0, 0), None),
         };
         if let Some(canvas) = &canvas {
+            tab_order::configure_sheet_focus(canvas.read(cx).focus_handle());
             canvas.update(cx, |canvas, cx| canvas.mount_overlay(cx));
         }
         let state = cx.new(|cx| CommandState {
@@ -316,7 +320,7 @@ impl Workspace {
         let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
         let strip = cx.new(|_| InstrumentStrip::new());
         let instruments = cx.new(|_| InstrumentLayer::new(&strip));
-        let tab_strip = cx.new(|_| TabStrip::new(tabs));
+        let tab_strip = cx.new(|_| TabStrip::with_doc_tabs(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
@@ -562,12 +566,14 @@ impl Workspace {
                 .as_ref()
                 .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
         }
+        let on_workspace = sheet.state.read(cx).screen == ScreenKind::Workspace;
         sheet.canvas = new_canvas.clone();
-        let should_focus = old_canvas
-            .as_ref()
-            .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
-            || workspace_focus.is_focused(window)
-            || window.focused(cx).is_none();
+        let should_focus = on_workspace
+            && (old_canvas
+                .as_ref()
+                .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
+                || workspace_focus.is_focused(window)
+                || window.focused(cx).is_none());
 
         // U1.8: the status views follow the incoming canvas instead of being rebuilt
         // (StatusBar resets message/hint; Readouts replaces its status subscription).
@@ -576,22 +582,27 @@ impl Workspace {
             sheet
                 .readouts
                 .update(cx, |readouts, cx| readouts.follow(new_canvas, cx));
-            if let Some(router) = KeyTargetRouter::for_window(window, cx) {
-                let weak = new_canvas.downgrade();
-                router.update(cx, |router, _| {
-                    router.set_sheet_cancel(move |window, cx| {
-                        let _ = weak.update(cx, |canvas, cx| canvas.cancel(window, cx));
+            let focus = new_canvas.read(cx).focus_handle().clone();
+            tab_order::configure_sheet_focus(&focus);
+            if on_workspace {
+                if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+                    let weak = new_canvas.downgrade();
+                    router.update(cx, |router, _| {
+                        router.set_sheet_cancel(move |window, cx| {
+                            let _ = weak.update(cx, |canvas, cx| canvas.cancel(window, cx));
+                        });
+                        router.set_sheet_focus(&focus);
                     });
-                });
+                }
+                if should_focus {
+                    window.focus(&focus, cx);
+                }
             }
-            if should_focus {
-                let focus = new_canvas.read(cx).focus_handle().clone();
-                window.focus(&focus, cx);
-            }
-        } else {
+        } else if on_workspace {
             if let Some(router) = KeyTargetRouter::for_window(window, cx) {
                 router.update(cx, |router, _| {
                     router.set_sheet_cancel(|_, _| {});
+                    router.set_sheet_focus(&workspace_focus);
                 });
             }
             if should_focus {
@@ -1832,19 +1843,23 @@ impl Workspace {
         self.sync_active_metadata(window, follow_parts, cx);
     }
 
-    pub(crate) fn sync_active_ui(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(crate) fn sync_active_ui(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
-        let tabs: Vec<TabInfo> = sheet
+        let tabs: Vec<(u64, TabInfo)> = sheet
             .documents
             .iter()
-            .map(|doc| doc.read(cx).tab_info(cx))
+            .map(|doc| (doc.entity_id().as_u64(), doc.read(cx).tab_info(cx)))
             .collect();
         let active = sheet.active.unwrap_or(0);
-        sheet
-            .tab_strip
-            .update(cx, |strip, cx| strip.set_tabs(tabs, active, cx));
+        sheet.tab_strip.update(cx, |strip, cx| {
+            strip.set_tabs_for_docs(tabs, active, window.as_deref_mut(), cx);
+        });
         self.sync_active_metadata(window, true, cx);
     }
 
@@ -3198,6 +3213,9 @@ impl Render for Workspace {
             let doc = sheet.documents.get(idx)?.read(cx);
             (doc.state() == DocState::Loading).then(|| doc.name().clone())
         });
+        let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
+            canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
+        });
         let sheet_area = div()
             .id("sheet-area")
             .debug_selector(|| "sheet-area".to_owned())
@@ -3238,6 +3256,20 @@ impl Render for Workspace {
                     area.child(sheet_view.cached(fill.clone()))
                 })
                 .child(canvas.cached(fill))
+            })
+            .when(sheet_focus_visible, |area| {
+                area.child(
+                    div()
+                        .id("sheet-focus-ring")
+                        .debug_selector(|| "sheet-focus-ring".to_owned())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(SHEET_RADIUS))
+                        .border_2()
+                        .border_color(theme::color(active.focus_ring)),
+                )
             })
             .child(
                 sheet.instruments.clone().cached(
@@ -8052,5 +8084,47 @@ mod tests {
         click_on(cx, "toolbar-edit.cut");
         assert_edit_intact(cx, "dock + toolbar-edit.cut");
         assert!(!cx.update(|_, cx| SheetCanvas::has_clip(cx)));
+    }
+
+    #[gpui::test]
+    fn u4_5_switching_to_loading_tab_updates_router_sheet_focus(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let first_canvas_focus = cx.update(|_, cx| h.canvas.read(cx).focus_handle().clone());
+        let (loading_doc, ws_focus, menu_focus) = cx.update(|window, cx| {
+            let theme = theme::theme(cx);
+            let loading_doc = cx.new(|cx| {
+                Document::loading(PathBuf::from("/tmp/u4_5_loading_tab.omnia"), theme, cx)
+            });
+            h.workspace.update(cx, |ws, cx| {
+                ws.add_document(loading_doc.clone(), window, cx);
+            });
+            let ws = h.workspace.read(cx);
+            (
+                loading_doc,
+                ws.focus_handle().unwrap().clone(),
+                ws.menu_bar().unwrap().read(cx).focus_handle().clone(),
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| loading_doc.read(cx).state()),
+            DocState::Loading
+        );
+        assert!(cx.update(|window, _| ws_focus.is_focused(window)));
+
+        for _ in 0..80 {
+            if cx.update(|window, _| menu_focus.is_focused(window)) {
+                break;
+            }
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+        }
+        assert!(cx.update(|window, _| menu_focus.is_focused(window)));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            assert!(ws_focus.is_focused(window));
+            assert!(!first_canvas_focus.is_focused(window));
+        });
     }
 }
