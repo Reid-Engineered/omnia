@@ -41,7 +41,7 @@ use gpui::{
     prelude::*, px,
 };
 use omnia_canvas::{
-    Camera, PlaceProvider, PreparedTextCache, SheetCanvas,
+    Camera, PreparedTextCache, SheetCanvas,
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
@@ -319,12 +319,6 @@ impl Workspace {
         let status_bar = cx.new(|_| StatusBar::new(theme));
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
         let toast_layer = cx.new(|_| ToastLayer::new());
-        for doc in &documents {
-            let doc_canvas = doc.read(cx).canvas().clone();
-            doc_canvas.update(cx, |canvas, cx| {
-                canvas.set_place_provider(Some(catalog_place_provider()), cx);
-            });
-        }
         let doc_subscriptions = documents
             .iter()
             .map(|doc| {
@@ -399,7 +393,7 @@ impl Workspace {
         }
     }
 
-    fn bind_window_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn bind_window_subscriptions(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -495,10 +489,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.bind_window_subscriptions(window, cx);
-        let doc_canvas = document.read(cx).canvas().clone();
-        doc_canvas.update(cx, |canvas, cx| {
-            canvas.set_place_provider(Some(catalog_place_provider()), cx);
-        });
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -567,14 +557,10 @@ impl Workspace {
                 .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
         }
         sheet.canvas = new_canvas.clone();
-        let should_focus = old_canvas.as_ref().is_some_and(|old| {
-            let c_focus = old.read(cx).focus_handle().contains_focused(window, cx);
-            let o_focus = old
-                .read(cx)
-                .overlay()
-                .is_some_and(|o| o.read(cx).focus_handle().contains_focused(window, cx));
-            c_focus || o_focus
-        }) || workspace_focus.is_focused(window)
+        let should_focus = old_canvas
+            .as_ref()
+            .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
+            || workspace_focus.is_focused(window)
             || window.focused(cx).is_none();
 
         // U1.8: the status views follow the incoming canvas instead of being rebuilt
@@ -1812,12 +1798,6 @@ impl Workspace {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, DocumentEvent::Loaded) {
-            let doc_canvas = emitter.read(cx).canvas().clone();
-            doc_canvas.update(cx, |canvas, cx| {
-                canvas.set_place_provider(Some(catalog_place_provider()), cx);
-            });
-        }
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -2975,20 +2955,6 @@ impl Workspace {
                     .child("grid 2.54  zoom 100% — Source Code Pro Medium 13 px"),
             )
     }
-}
-
-fn catalog_place_provider() -> PlaceProvider {
-    Rc::new(|request| {
-        omnia_parts::Catalog::builtin()
-            .place_symbol(
-                request.symbol,
-                request.at,
-                request.orient,
-                request.designator,
-                None,
-            )
-            .ok()
-    })
 }
 
 fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
@@ -6981,27 +6947,33 @@ mod tests {
         );
 
         let before_kb_choice = h.sheet_paints(cx);
+        let before_kb_static = static_paints(cx);
         keys(cx, "enter");
+        // Basic rows are alphabetical: Capacitor, Inductor, Potentiometer, Resistor; `up` wraps
+        // from no highlight to the last row (Resistor).
+        keys(cx, "up");
         assert_eq!(
             h.sheet_paints(cx) - before_kb_choice,
             0,
-            "opening Basic popover via keyboard causes 0 sheet paints"
+            "opening and stepping Basic popover via keyboard causes 0 canvas renders"
         );
-        cx.update(|window, cx| {
-            // Confirming the resistor inside the popover dispatches PlacePart and returns focus
-            // from the toolbar control to the sheet.
-            window.dispatch_action(
-                Box::new(crate::actions::PlacePart {
-                    symbol: resistor_id,
-                }),
-                cx,
-            );
-        });
-        cx.run_until_parked();
+        assert_eq!(
+            static_paints(cx) - before_kb_static,
+            0,
+            "opening and stepping Basic popover via keyboard causes 0 static sheet paints"
+        );
+        // Confirming the highlighted resistor via Enter exercises PartPicker::choose's dismiss ->
+        // PlacePart order from a keyboard-focused toolbar control.
+        keys(cx, "enter");
         let focus_paints = h.sheet_paints(cx) - before_kb_choice;
+        let focus_static_paints = static_paints(cx) - before_kb_static;
         assert!(
             focus_paints <= 1,
-            "UQ14: moving focus from toolbar control into sheet costs at most 1 sheet paint, got {focus_paints}"
+            "UQ14: moving focus from toolbar control into sheet costs at most 1 canvas render, got {focus_paints}"
+        );
+        assert!(
+            focus_static_paints <= 1,
+            "UQ14/INV11: moving focus from toolbar control into sheet costs at most 1 static sheet paint, got {focus_static_paints}"
         );
         cx.update(|_, cx| {
             assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(resistor_id));
@@ -7014,9 +6986,7 @@ mod tests {
 
         // Case 3: Tab onto a toolbar control, then pointer-click a part (one modality switch,
         // UQ15: modality_paints <= modality_switches).
-        let before_tab = h.sheet_paints(cx);
         keys(cx, "tab");
-        let _tab_focus_paints = h.sheet_paints(cx) - before_tab;
         cx.update(|window, cx| {
             let picker = h
                 .workspace
@@ -7033,23 +7003,38 @@ mod tests {
             window.focus(&focus, cx);
         });
         cx.run_until_parked();
-
-        // Pointer choice from a keyboard-focused toolbar control is one pointer modality switch.
-        let before_pointer_choice = h.sheet_paints(cx);
-        click_on(cx, "toolbar-place-basic");
-        click_on(cx, &format!("picker-place-{}", resistor_id.0));
-        let pointer_choice_paints = h.sheet_paints(cx) - before_pointer_choice;
-        modality_switches += 1;
         assert!(
-            pointer_choice_paints <= 2,
-            "Tab-focused toolbar -> pointer choice should cause at most 1 modality + 1 focus sheet paint, got {pointer_choice_paints}"
+            !h.sheet_focused(cx),
+            "toolbar control must hold focus before pointer choice"
         );
-        if pointer_choice_paints > 1 {
-            modality_paints += 1;
-        }
+
+        // Separate the pointer modality switch via `to_mouse` (UQ15) before measuring the focus
+        // move from the toolbar control to the sheet.
+        let (mp, ms) = to_mouse(&h, cx);
+        modality_paints += mp;
+        modality_switches += ms;
         assert!(
             modality_paints <= modality_switches,
             "UQ15: {modality_paints} modality paints for {modality_switches} switches"
+        );
+
+        let before_pointer_choice = h.sheet_paints(cx);
+        let before_pointer_static = static_paints(cx);
+        click_on(cx, "toolbar-place-basic");
+        click_on(cx, &format!("picker-place-{}", resistor_id.0));
+        let pointer_choice_paints = h.sheet_paints(cx) - before_pointer_choice;
+        let pointer_static_paints = static_paints(cx) - before_pointer_static;
+        assert!(
+            pointer_choice_paints <= 1,
+            "UQ14: pointer choice from a focused toolbar control costs at most 1 focus-caused canvas render, got {pointer_choice_paints}"
+        );
+        assert!(
+            pointer_static_paints <= 1,
+            "UQ14: pointer choice from a focused toolbar control costs at most 1 focus-caused static sheet paint, got {pointer_static_paints}"
+        );
+        assert!(
+            h.sheet_focused(cx),
+            "sheet must regain focus after pointer choice from a focused toolbar control"
         );
     }
 
