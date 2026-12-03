@@ -8,25 +8,28 @@
 //! registers, on the root element:
 //!
 //! - a `capture_action` listener for every `Nav*` action. The capture phase runs root first,
-//!   before any focused control's `on_action`, so while an overlay is the key target the router
-//!   hands it the key and stops propagation: a Tab-focused toolbar button cannot swallow Enter
-//!   meant for an open menu, and GPUI focus never moves;
-//! - an `on_action` (bubble) listener for every `Nav*` action, which runs only with the key target
-//!   [`KeyTarget::Sheet`] and nothing deeper handling the action. `NavCancel` calls the sheet's
-//!   cancel hook (`SheetCanvas::cancel` once T5.2 provides it) and `NavNext`/`NavPrev` move focus
-//!   (UINV12). Every other key propagates, so a focused control's own key-down listener (Enter on
-//!   a Tab-focused button) still sees it.
+//!   before any focused control's `on_action`: while a menu or popover is the key target, the
+//!   router hands every `Nav*` key to it and stops propagation so a Tab-focused toolbar button
+//!   cannot swallow keys meant for the open menu or popover and GPUI focus never moves; while a
+//!   floating instrument frame is the key target, the router intercepts only [`Nav::Cancel`]
+//!   (`Esc`) and lets `Tab`/`Shift+Tab` (`UINV12`), `Enter`, and arrows reach focused controls
+//!   through GPUI focus;
+//! - an `on_action` (bubble) listener for every `Nav*` action, which runs only when capture did
+//!   not intercept the action and nothing deeper handled it. `NavCancel` calls the sheet's cancel
+//!   hook (`SheetCanvas::cancel`) and `NavNext`/`NavPrev` move focus (`UINV12`). Every other key
+//!   propagates, so a focused control's own key-down listener (`Enter` on a Tab-focused button)
+//!   still sees it.
 //!
 //! The router is a plain entity, not a view: changing the key target notifies nothing, so it
 //! never re-renders the root or the sheet (UINV2). It is registered per window, so widgets that
-//! open overlays and the text field, which yields navigation keys while an overlay is the key
-//! target, find it with [`KeyTargetRouter::for_window`] without being handed it. `Home` and
+//! open overlays and the text field, which yields navigation keys while a menu or popover overlay is
+//! the key target, find it with [`KeyTargetRouter::for_window`] without being handed it. `Home` and
 //! `FirstBoot` reuse the same router outside any `Workspace` (U3.4, U3.5).
 
 use crate::keymap::{NavCancel, NavConfirm, NavDown, NavLeft, NavNext, NavPrev, NavRight, NavUp};
 use gpui::{
-    Action, AnyWeakEntity, App, AppContext as _, Div, Entity, Global, InteractiveElement as _,
-    WeakEntity, Window, WindowId,
+    Action, AnyWeakEntity, App, AppContext as _, Div, Entity, FocusHandle, Global,
+    InteractiveElement as _, WeakEntity, WeakFocusHandle, Window, WindowId,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -87,6 +90,7 @@ impl Layer {
 pub struct KeyTargetRouter {
     layers: Vec<Layer>,
     sheet_cancel: Option<SheetHook>,
+    sheet_focus: Option<WeakFocusHandle>,
     routed: u64,
 }
 
@@ -103,6 +107,7 @@ impl KeyTargetRouter {
         let router = cx.new(|_| Self {
             layers: Vec::new(),
             sheet_cancel: None,
+            sheet_focus: None,
             routed: 0,
         });
         let id = window.window_handle().window_id();
@@ -120,11 +125,16 @@ impl KeyTargetRouter {
             .upgrade()
     }
 
-    /// Whether an overlay (menu, popover or instrument frame) is this window's key target.
-    /// A focused text field reads this to yield its navigation keys (UD3).
+    /// Whether a menu or popover overlay is this window's key target.
+    /// A focused text field reads this to yield its navigation keys (UD3); floating instrument
+    /// frames intercept only [`Nav::Cancel`] and do not take text-field editing keys.
     pub fn overlay_active(window: &Window, cx: &App) -> bool {
-        Self::for_window(window, cx)
-            .is_some_and(|router| router.read(cx).target() != KeyTarget::Sheet)
+        Self::for_window(window, cx).is_some_and(|router| {
+            matches!(
+                router.read(cx).target(),
+                KeyTarget::Menu | KeyTarget::Popover(_)
+            )
+        })
     }
 
     /// The current key target: the topmost overlay whose owner is alive, else the sheet.
@@ -143,10 +153,16 @@ impl KeyTargetRouter {
             .any(|layer| layer.target == target && layer.live())
     }
 
-    /// Drops every layer whose owner no longer exists, then returns the topmost live one.
-    fn top_live(&mut self) -> Option<NavHandler> {
+    /// Drops every layer whose owner no longer exists, then returns the topmost live handler
+    /// when it intercepts `nav`. Floating instrument frames intercept only [`Nav::Cancel`]
+    /// (`Esc`) so `Tab`/`Shift+Tab` (`UINV12`), `Enter`, and arrows reach focused controls.
+    fn top_live_for(&mut self, nav: Nav) -> Option<NavHandler> {
         self.layers.retain(Layer::live);
-        self.layers.last().map(|layer| layer.handler.clone())
+        let layer = self.layers.last()?;
+        if matches!(layer.target, KeyTarget::Instrument(_)) && nav != Nav::Cancel {
+            return None;
+        }
+        Some(layer.handler.clone())
     }
 
     /// How many `Nav*` actions the router handed to an overlay (tests).
@@ -183,10 +199,57 @@ impl KeyTargetRouter {
         self.layers.len() != before
     }
 
+    /// Removes every [`KeyTarget::Instrument`] layer without closing the floating frames
+    /// themselves (called when a modal dialog opens or the screen switches to Home, `UD3`,
+    /// `UINV12`). Returns whether any instrument layer was removed.
+    pub fn close_instruments(&mut self) -> bool {
+        let before = self.layers.len();
+        self.layers
+            .retain(|layer| !matches!(layer.target, KeyTarget::Instrument(_)));
+        self.layers.len() != before
+    }
+
     /// The action `NavCancel` runs with the sheet as the key target (`SheetCanvas::cancel`,
     /// T5.2; a no-op until then).
     pub fn set_sheet_cancel(&mut self, hook: impl Fn(&mut Window, &mut App) + 'static) {
         self.sheet_cancel = Some(Rc::new(hook));
+    }
+
+    /// Records the active schematic sheet's (or active screen root's) focus handle for this window.
+    pub fn set_sheet_focus(&mut self, handle: &FocusHandle) {
+        self.sheet_focus = Some(handle.downgrade());
+    }
+
+    /// Clears the registered return-focus handle (for windows with no live sheet target).
+    pub fn clear_sheet_focus(&mut self) {
+        self.sheet_focus = None;
+    }
+
+    /// Registers `handle` on the router installed for `window`, if any.
+    pub fn set_sheet_focus_for_window(window: &Window, handle: &FocusHandle, cx: &mut App) {
+        if let Some(router) = Self::for_window(window, cx) {
+            router.update(cx, |this, _| this.set_sheet_focus(handle));
+        }
+    }
+
+    /// The active schematic sheet's focus handle, if still live.
+    pub fn sheet_focus(&self) -> Option<FocusHandle> {
+        self.sheet_focus.as_ref().and_then(WeakFocusHandle::upgrade)
+    }
+
+    /// Moves GPUI focus back to the registered return target if it is live and not already
+    /// focused; returns whether focus actually moved.
+    pub fn focus_sheet(window: &mut Window, cx: &mut App) -> bool {
+        let Some(handle) =
+            Self::for_window(window, cx).and_then(|router| router.read(cx).sheet_focus())
+        else {
+            return false;
+        };
+        if !handle.is_focused(window) {
+            window.focus(&handle, cx);
+            return true;
+        }
+        false
     }
 
     /// Registers the router's capture and bubble listeners for every `Nav*` action on the
@@ -214,7 +277,7 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         // Dead layers (an overlay view dropped without closing) are pruned first, so the next
         // live layer, or the sheet and focus path, receives this very key.
         let handler = router.update(cx, |router, _| {
-            let handler = router.top_live();
+            let handler = router.top_live_for(nav);
             if handler.is_some() {
                 router.routed += 1;
             }
@@ -266,7 +329,8 @@ mod tests {
     impl Render for Root {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders += 1;
-            let log = self.button_log.clone();
+            let log_confirm = self.button_log.clone();
+            let log_down = self.button_log.clone();
             let key_log = self.button_log.clone();
             KeyTargetRouter::attach(
                 &self.router,
@@ -280,7 +344,10 @@ mod tests {
                             .id("button")
                             .track_focus(&self.button)
                             .on_action(move |_: &NavConfirm, _, _| {
-                                log.borrow_mut().push("NavConfirm");
+                                log_confirm.borrow_mut().push("NavConfirm");
+                            })
+                            .on_action(move |_: &NavDown, _, _| {
+                                log_down.borrow_mut().push("NavDown");
                             })
                             .on_key_down(move |event: &KeyDownEvent, _, _| {
                                 if event.keystroke.key == "enter" {
@@ -539,5 +606,74 @@ mod tests {
             assert!(!router.read(cx).is_open(popover));
         });
         assert_eq!(popover_keys.borrow().len(), 2);
+    }
+
+    #[gpui::test]
+    fn instrument_target_intercepts_only_cancel_and_focus_sheet_reports_move(
+        cx: &mut TestAppContext,
+    ) {
+        let (root, cx) = setup(cx);
+        let (router, button, sheet, log) = cx.update(|_, cx| {
+            let root = root.read(cx);
+            (
+                root.router.clone(),
+                root.button.clone(),
+                root.sheet.clone(),
+                root.button_log.clone(),
+            )
+        });
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = received.clone();
+        let owner = router.downgrade();
+        cx.update(|window, cx| {
+            router.update(cx, |r, _| {
+                r.set_sheet_focus(&sheet);
+                r.open(
+                    KeyTarget::Instrument(InstrumentId(0)),
+                    owner.clone(),
+                    Rc::new(move |nav, _, _| sink.borrow_mut().push(nav)),
+                );
+            });
+            assert!(!KeyTargetRouter::overlay_active(window, cx));
+            window.focus(&button, cx);
+        });
+        cx.run_until_parked();
+
+        // Enter, Down, Tab, Shift+Tab bypass KeyTarget::Instrument and reach focused controls.
+        cx.simulate_keystrokes("enter down tab shift-tab");
+        assert!(
+            received.borrow().is_empty(),
+            "Instrument target must only intercept Nav::Cancel"
+        );
+        assert_eq!(*log.borrow(), ["NavConfirm", "NavDown"]);
+
+        // Esc goes to the instrument handler only, and focus_sheet returns bool accurately.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(*received.borrow(), [Nav::Cancel]);
+        cx.update(|window, cx| {
+            assert!(KeyTargetRouter::focus_sheet(window, cx));
+            assert!(sheet.is_focused(window));
+            assert!(!KeyTargetRouter::focus_sheet(window, cx));
+
+            // Re-open an instrument target and verify close_instruments clears it cleanly.
+            router.update(cx, |r, _| {
+                r.open(
+                    KeyTarget::Instrument(InstrumentId(1)),
+                    owner,
+                    Rc::new(|_, _, _| {}),
+                );
+            });
+            assert_eq!(
+                router.read(cx).target(),
+                KeyTarget::Instrument(InstrumentId(1))
+            );
+            assert!(router.update(cx, |r, _| r.close_instruments()));
+            assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
+            assert!(!router.update(cx, |r, _| r.close_instruments()));
+
+            router.update(cx, |r, _| r.clear_sheet_focus());
+            window.focus(&button, cx);
+            assert!(!KeyTargetRouter::focus_sheet(window, cx));
+        });
     }
 }

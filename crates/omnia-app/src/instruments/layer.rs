@@ -3,14 +3,16 @@
 use super::strip::{InstrumentStrip, spec_for};
 use crate::{
     actions::InstrumentKind,
+    chrome::tab_order,
     key_target::{InstrumentId, KeyTarget, KeyTargetRouter, Nav},
+    keymap::NavCancel,
     theme,
     widgets::{IconButton, button::no_pointer_focus},
 };
 use gpui::{
-    AnyView, Bounds, BoxShadow, Context, DispatchPhase, Entity, FontWeight, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Size, StyleRefinement, WeakEntity, Window,
-    canvas, div, point, prelude::*, px, size,
+    AnyView, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId, Entity, FocusHandle,
+    FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, Size,
+    StyleRefinement, WeakEntity, Window, canvas, div, point, prelude::*, px, size,
 };
 use std::rc::Rc;
 
@@ -76,6 +78,54 @@ impl InstrumentLayer {
         self.renders
     }
 
+    /// Focus handle of the floating frame for `kind`, if open (`UINV12`).
+    pub fn frame_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle> {
+        self.frames
+            .iter()
+            .find(|frame| frame.kind == kind)
+            .map(|frame| frame.view.read(cx).focus.clone())
+    }
+
+    /// Focus handle of the close button inside `kind`'s floating frame, if open (`UINV12`).
+    pub fn close_button_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle> {
+        self.frames
+            .iter()
+            .find(|frame| frame.kind == kind)
+            .map(|frame| frame.view.read(cx).close_focus.clone())
+    }
+
+    fn frame_has_focus(&self, kind: InstrumentKind, window: &Window, cx: &App) -> bool {
+        self.frames
+            .iter()
+            .find(|frame| frame.kind == kind)
+            .is_some_and(|frame| {
+                let view = frame.view.read(cx);
+                view.focus.is_focused(window)
+                    || view.close_focus.is_focused(window)
+                    || view.focus.contains_focused(window, cx)
+            })
+    }
+
+    fn any_frame_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.frames
+            .iter()
+            .any(|frame| self.frame_has_focus(frame.kind, window, cx))
+    }
+
+    fn sync_tab_indices(&self, cx: &mut Context<Self>) {
+        for (rank, frame) in self.frames.iter().enumerate() {
+            let base = tab_order::INSTRUMENT_FRAME_BASE + (rank as isize) * 10;
+            if frame.view.read(cx).tab_base != base {
+                frame.view.update(cx, |view, cx| {
+                    view.tab_base = base;
+                    let _ = view.focus.clone().tab_index(base).tab_stop(true);
+                    let _ = view.close_focus.clone().tab_index(base + 1).tab_stop(true);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
     /// Cancels any active header drag without closing open frames (e.g. when a modal opens).
     pub fn cancel_drag(&mut self) {
         self.drag = None;
@@ -89,9 +139,13 @@ impl InstrumentLayer {
                 let offset = px(24.0 + 24.0 * self.frames.len() as f32);
                 let origin = clamp_origin(point(offset, offset), preferred_size(kind), self.area);
                 let owner = cx.weak_entity();
-                let view = cx.new(|_| FloatingFrame {
+                let tab_base = tab_order::INSTRUMENT_FRAME_BASE + (self.frames.len() as isize) * 10;
+                let view = cx.new(|cx| FloatingFrame {
                     kind,
                     owner,
+                    focus: cx.focus_handle().tab_index(tab_base).tab_stop(true),
+                    close_focus: cx.focus_handle().tab_index(tab_base + 1).tab_stop(true),
+                    tab_base,
                     content: None,
                 });
                 self.frames.push(Frame { kind, origin, view });
@@ -161,6 +215,7 @@ impl InstrumentLayer {
         if index + 1 != self.frames.len() {
             let frame = self.frames.remove(index);
             self.frames.push(frame);
+            self.sync_tab_indices(cx);
             cx.notify();
         }
         if let Some(router) = KeyTargetRouter::for_window(window, cx) {
@@ -174,12 +229,17 @@ impl InstrumentLayer {
                     owner.clone(),
                     Rc::new(move |nav, window, cx| {
                         if nav == Nav::Cancel {
-                            owner
+                            let return_sheet = owner
                                 .update(cx, |this, cx| {
+                                    let had_focus = this.any_frame_has_focus(window, cx);
                                     this.drag = None;
                                     this.release_key_target(kind, window, cx);
+                                    had_focus
                                 })
-                                .ok();
+                                .unwrap_or(false);
+                            if return_sheet {
+                                let _ = KeyTargetRouter::focus_sheet(window, cx);
+                            }
                         }
                     }),
                 );
@@ -204,6 +264,7 @@ impl InstrumentLayer {
             self.drag = None;
         }
         self.release_key_target(kind, window, cx);
+        self.sync_tab_indices(cx);
         self.strip
             .update(cx, |strip, cx| strip.set_placed(kind, false, cx))
             .ok();
@@ -338,19 +399,27 @@ impl Render for InstrumentLayer {
 struct FloatingFrame {
     kind: InstrumentKind,
     owner: WeakEntity<InstrumentLayer>,
+    focus: FocusHandle,
+    close_focus: FocusHandle,
+    tab_base: isize,
     content: Option<AnyView>,
 }
 
 impl Render for FloatingFrame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
         let spec = spec_for(kind);
         let active = theme::theme(cx);
+        let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let body_owner = self.owner.clone();
         let header_owner = self.owner.clone();
         let close_owner = self.owner.clone();
         let selector = spec.id.replace("window.instrument.", "instrument-frame-");
+        let debug_selector = selector.clone();
         let header_selector = format!("{selector}-header");
+        let header_debug = header_selector.clone();
+        let title_selector = format!("{selector}-title");
+        let title_debug = title_selector.clone();
         let close_selector = format!("{selector}-close");
         let designator = match kind {
             InstrumentKind::Oscilloscope => "XSC1",
@@ -359,8 +428,21 @@ impl Render for FloatingFrame {
             _ => "",
         };
 
-        no_pointer_focus(div().id(selector.clone()))
-            .debug_selector(move || selector)
+        no_pointer_focus(div().id(selector))
+            .debug_selector(move || debug_selector)
+            .role(Role::Region)
+            .aria_label(spec.label)
+            .relative()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NavCancel, window, cx| {
+                if (this.focus.is_focused(window)
+                    || this.close_focus.is_focused(window)
+                    || this.focus.contains_focused(window, cx))
+                    && KeyTargetRouter::focus_sheet(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .occlude()
             .flex()
@@ -387,8 +469,10 @@ impl Render for FloatingFrame {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .id(header_selector.clone())
-                    .debug_selector(move || header_selector)
+                    .id(header_selector)
+                    .debug_selector(move || header_debug)
+                    .role(Role::Group)
+                    .aria_label(format!("{} header", spec.label))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -414,6 +498,11 @@ impl Render for FloatingFrame {
                     })
                     .child(
                         div()
+                            .id(ElementId::Name(title_selector.into()))
+                            .debug_selector(move || title_debug)
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(spec.label)
                             .flex_1()
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
@@ -427,10 +516,19 @@ impl Render for FloatingFrame {
                             .child(
                                 IconButton::new(close_selector, "x")
                                     .aria_label("Close instrument")
+                                    .focus_handle(&self.close_focus)
+                                    .tab_index(self.tab_base + 1)
                                     .on_click(move |_, window, cx| {
+                                        let return_sheet =
+                                            close_owner.upgrade().is_some_and(|layer| {
+                                                layer.read(cx).frame_has_focus(kind, window, cx)
+                                            });
                                         close_owner
                                             .update(cx, |layer, cx| layer.close(kind, window, cx))
                                             .ok();
+                                        if return_sheet {
+                                            let _ = KeyTargetRouter::focus_sheet(window, cx);
+                                        }
                                     }),
                             ),
                     ),
@@ -444,6 +542,18 @@ impl Render for FloatingFrame {
                     .bg(theme::color(active.bg_panel))
                     .when_some(self.content.clone(), |body, content| body.child(content)),
             )
+            .when(focus_visible, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(12.0))
+                        .border_2()
+                        .border_color(theme::color(active.focus_ring)),
+                )
+            })
     }
 }
 

@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, IntoElement, OperatingSystem,
-    ParentElement as _, Render, ScrollHandle, Window, div, prelude::*, px,
+    ParentElement as _, Render, Role, ScrollHandle, Window, div, prelude::*, px,
 };
 
 /// Modal width for Keyboard Shortcuts (`UD5`).
@@ -122,7 +122,7 @@ impl ShortcutsDialog {
         Self {
             groups: registry_shortcuts(os),
             scroll_handle: ScrollHandle::new(),
-            scroll_focus: cx.focus_handle(),
+            scroll_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle(),
             renders: 0,
         }
@@ -176,6 +176,8 @@ impl Render for ShortcutsDialog {
         let mut list = div()
             .id("dialog-shortcuts-list")
             .debug_selector(|| "dialog-shortcuts-list".to_owned())
+            .role(Role::List)
+            .aria_label("Keyboard shortcuts")
             .track_focus(&self.scroll_focus)
             .track_scroll(&self.scroll_handle)
             .max_h(px(380.0))
@@ -221,6 +223,8 @@ impl Render for ShortcutsDialog {
                     div()
                         .id(row_id.clone())
                         .debug_selector(move || row_id.clone())
+                        .role(Role::ListItem)
+                        .aria_label(row.label)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -263,6 +267,9 @@ impl Render for ShortcutsDialog {
                         div()
                             .id("dialog-shortcuts-title")
                             .debug_selector(|| "dialog-shortcuts-title".to_owned())
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label("Keyboard Shortcuts")
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.0))

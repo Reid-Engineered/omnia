@@ -342,13 +342,20 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
     and instrument frames never take GPUI focus from a pointer, from F10 or Alt+letter, or when they close; the `KeyTarget` router (`Sheet`, `Menu`,
     `Popover(id)`, `Instrument(id)`) records which one receives keys. The router registers
     `capture_action` for every `Nav*` action on the root element; the capture phase runs root
-    first, before any focused control's `on_action`. While a menu, popover or instrument is the
-    key target, the router hands the action to it and stops propagation, so a Tab-focused toolbar
-    button cannot swallow Enter meant for an open menu. Opening a dialog closes any such overlay
-    first, so a focused dialog always receives its keys. A focused `TextField` intercepts its
-    editing keys before bindings resolve; while the key target is not `Sheet` it yields Enter,
-    Esc, Up, Down, Left, Right and Tab (it reads the router's target), so they resolve to `Nav*`
-    and reach the open overlay. With the target `Sheet`, the capture
+    first, before any focused control's `on_action`. While a menu or popover is the key target,
+    the router hands every `Nav*` action to it and stops propagation, so a Tab-focused toolbar
+    button cannot swallow Enter meant for an open menu; while a floating instrument frame is the
+    key target (`Instrument(id)`), the router intercepts only `NavCancel` (`Esc`) and lets
+    `NavNext`/`NavPrev`, `NavConfirm` and arrows pass through so `Tab`/`Shift+Tab` (`UINV12`),
+    `Enter` and arrows keep reaching focused chrome controls. Opening a dialog or switching to Home
+    closes open menus and popovers, cancels any instrument drag, and releases floating instrument
+    key targets (keeping the frames open on the workspace), so a focused dialog or Home screen
+    always receives `Esc` and navigation keys on the first keypress. A focused `TextField`
+    intercepts its editing keys before bindings resolve; while a menu or popover is the key target
+    (`KeyTarget::Menu` or `KeyTarget::Popover(_)`), it yields Enter, Esc, Up, Down, Left, Right
+    and Tab so they resolve to `Nav*` and reach the open menu or popover; with `Sheet` or
+    `Instrument(id)` as the key target, it keeps its editing keys. With the target `Sheet`, the
+    capture
     handler lets the action propagate; if nothing deeper handles it, the root's bubble handler
     acts: `NavCancel` calls
     `SheetCanvas::cancel` (a no-op until T5.2 provides it), `NavNext` and `NavPrev` move focus per
@@ -757,7 +764,8 @@ crates/omnia-app/src/
   files.rs             open/save tasks (uses persist::write_atomic), FileError         (U2.3)
   persist.rs           directories, write_atomic, Prefs, RecentFiles, WindowState    (U2.6)
   recovery.rs          autosave timer, recovery files                                (U2.7)
-  key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5)
+  key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5, U4.5)
+  chrome/mod.rs        tab_order constants and sheet-focus helper                    (U4.5)
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
@@ -842,12 +850,18 @@ pub type NavHandler = Rc<dyn Fn(Nav, &mut Window, &mut App)>;
 impl KeyTargetRouter {                   // a plain entity; changing the target notifies nothing
     pub fn install(window: &mut Window, cx: &mut App) -> Entity<Self>;   // one per window
     pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Self>>;
-    pub fn overlay_active(window: &Window, cx: &App) -> bool;            // TextField yields keys
+    pub fn overlay_active(window: &Window, cx: &App) -> bool;            // Menu/Popover active; TextField yields keys
     pub fn target(&self) -> KeyTarget;
     pub fn open(&mut self, target: KeyTarget, owner: impl Into<AnyWeakEntity>,
                 handler: NavHandler);    // overlays stack; a dropped owner's layer is skipped
     pub fn close(&mut self, target: KeyTarget) -> bool;
+    pub fn close_instruments(&mut self) -> bool;
     pub fn set_sheet_cancel(&mut self, hook: impl Fn(&mut Window, &mut App) + 'static); // T5.2
+    pub fn set_sheet_focus(&mut self, handle: &FocusHandle);               // U4.5
+    pub fn clear_sheet_focus(&mut self);
+    pub fn set_sheet_focus_for_window(window: &Window, handle: &FocusHandle, cx: &mut App);
+    pub fn sheet_focus(&self) -> Option<FocusHandle>;
+    pub fn focus_sheet(window: &mut Window, cx: &mut App) -> bool;
     pub fn attach(router: &Entity<Self>, root: Div) -> Div;              // capture + bubble Nav*
 }
 
@@ -903,7 +917,30 @@ impl Document {
 }
 impl EventEmitter<DocumentEvent> for Document {}
 
-// ---- chrome/tab_strip.rs ----
+// ---- chrome/mod.rs, menu_bar.rs, toolbar.rs, tab_strip.rs, status_bar.rs, widgets/button.rs ----
+pub mod tab_order {                                                      // UINV12, U4.5
+    pub const MENU_BAR: isize = 1_000;
+    pub const TOOLBAR_FILE: isize = 2_000;
+    pub const TOOLBAR_EDIT: isize = 2_100;
+    pub const TOOLBAR_ZOOM: isize = 2_200;
+    pub const TOOLBAR_PLACE_STRIP: isize = 2_300;
+    pub const TOOLBAR_IN_USE: isize = 2_400;
+    pub const TOOLBAR_ANALYSIS: isize = 2_500;
+    pub const TOOLBAR_SIM: isize = 2_600;
+    pub const SHEET: isize = 3_000;
+    pub const INSTRUMENT_FRAME_BASE: isize = 4_000;
+    pub const INSTRUMENT_STRIP_BASE: isize = 5_000;
+    pub const TAB_BASE: isize = 60_000;
+    pub const TAB_NEW: isize = 69_999;
+    pub const PANEL_TOGGLE_BASE: isize = 70_000;
+    pub const STATUS_BAR: isize = 80_000;
+    pub fn configure_sheet_focus(handle: &FocusHandle);
+}
+impl MenuBar { pub fn focus_handle(&self) -> &FocusHandle; }             // U4.5
+impl Toolbar {
+    pub fn action_focus(&self, id: &str) -> Option<&FocusHandle>;        // U4.5
+    pub fn analysis_focus(&self) -> &FocusHandle;                        // U4.5
+}
 pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
@@ -911,7 +948,16 @@ impl TabStrip {
     pub fn set_active(&mut self, active: usize, cx: &mut Context<Self>);
     pub fn set_tab(&mut self, index: usize, info: TabInfo, cx: &mut Context<Self>);
     pub fn set_tab_modified(&mut self, index: usize, modified: bool, cx: &mut Context<Self>);
+    pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle>;       // U4.5
+    pub fn new_tab_focus(&self) -> Option<&FocusHandle>;                 // U4.5
+    pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle>;    // U4.5
 }
+impl StatusBar { pub fn focus_handle(&self) -> Option<&FocusHandle>; }   // U4.5
+impl IconButton {
+    pub fn aria_expanded(self, expanded: bool) -> Self;                  // U4.5
+    pub fn tab_index(self, tab_index: isize) -> Self;                    // U4.5
+}
+impl TextButton { pub fn tab_index(self, tab_index: isize) -> Self; }    // U4.5
 
 // ---- files.rs ----
 pub enum FileError {
@@ -1025,7 +1071,7 @@ impl Workspace {
     pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
-    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
+    pub fn close_overlays(ws: &Entity<Self>, window: &Window, cx: &mut App);
     pub fn focus_handle(&self) -> Option<&FocusHandle>;
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -1073,6 +1119,7 @@ impl ModalLayer {
                        window: &mut Window, cx: &mut Context<Self>);
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool;
     pub fn close_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
+    pub fn set_restore_focus(&mut self, handle: FocusHandle);
     pub fn is_open(&self) -> bool;
 }
 
@@ -1247,6 +1294,11 @@ impl InstrumentLayer {
     pub fn frame_origin(&self, kind: InstrumentKind) -> Option<Point<Pixels>>;
     pub fn open_count(&self) -> usize;
     pub fn render_count(&self) -> u64;
+    pub fn frame_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle>; // U4.5
+    pub fn close_button_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle>; // U4.5
+}
+impl InstrumentStrip {
+    pub fn item_focus(&self, kind: InstrumentKind) -> Option<&FocusHandle>; // U4.5
 }
 
 // ---- status_bar.rs & readout.rs ----
@@ -1374,7 +1426,7 @@ kept every default and approved section 14 as written.
 | UQ11 | The mockup shows command-key glyphs; the targets are Windows and Linux. | Show "Ctrl+N" style text. | Default kept (UH0, 2026-11-23). |
 | UQ12 | IEC symbol preference before an IEC symbol set is compiled? | Stored only; the sheet keeps the built-in set. | Default kept (UH0, 2026-11-23). |
 | UQ13 | Print (toolbar, File)? | Shown disabled; no print plan exists. | Default kept (UH0, 2026-11-23). |
-| UQ14 | At the pinned revision `Window::focus` calls `refresh()`, which re-renders every cached view, and a mouse-down focuses a focusable element (UG15). Chrome clicks and popovers that take focus would therefore repaint `SheetView`, against UINV2, UB3, UTC-menu-keys and UTC-instrument. Accept the repaint and reword those, or keep pointer input in the chrome from moving focus? | None (raised by U4.2 after UH0's draft). | 2026-11-23 (UH0): keep UINV2, UB3 and their paint counts. Neither a pointer action in the chrome nor F10/Alt+letter calls `Window::focus`; mouse-down focus is suppressed on chrome controls (UG15). The Shell root holds a key target (`Sheet`, `Menu`, `Popover(id)`, `Instrument(id)`); menus, popovers and instrument frames become the key target, not the focused element, and receive arrows, Enter, Esc and Tab through `Nav*` actions bound once in `Shell` and routed by the root's `KeyTarget` router (Esc is no longer a `Sheet` binding; T5.2 provides `SheetCanvas::cancel` instead) (UD2, UD3, UD5; UTC-menu-keys and UTC-instrument reworded to say GPUI focus stays on the sheet, paint counts unchanged). Chrome controls activate from their own mouse-down and mouse-up handlers, never `Div::on_click` (UG16). A focused text field yields navigation keys while an overlay is the key target. GPUI focus moves only for keyboard traversal (Tab, UINV12), for dialogs and text fields, which need the input handler, and when a command starts a canvas tool while focus is outside the sheet (U5.2's `PlacePart`: the tool needs `Sheet`'s bindings; at most one sheet repaint). None of these is a shell-only change under UINV2. If U1.5 finds this cannot be built at the pinned revision, it is set to `blocked (UQ14)` and returns to the owner; the invariants are not reworded to fit. |
+| UQ14 | At the pinned revision `Window::focus` calls `refresh()`, which re-renders every cached view, and a mouse-down focuses a focusable element (UG15). Chrome clicks and popovers that take focus would therefore repaint `SheetView`, against UINV2, UB3, UTC-menu-keys and UTC-instrument. Accept the repaint and reword those, or keep pointer input in the chrome from moving focus? | None (raised by U4.2 after UH0's draft). | 2026-11-23 (UH0): keep UINV2, UB3 and their paint counts. Neither a pointer action in the chrome nor F10/Alt+letter calls `Window::focus`; mouse-down focus is suppressed on chrome controls (UG15). The Shell root holds a key target (`Sheet`, `Menu`, `Popover(id)`, `Instrument(id)`); menus, popovers and instrument frames become the key target, not the focused element, and receive arrows, Enter, Esc and Tab through `Nav*` actions bound once in `Shell` and routed by the root's `KeyTarget` router (Esc is no longer a `Sheet` binding; T5.2 provides `SheetCanvas::cancel` instead) (UD2, UD3, UD5; UTC-menu-keys and UTC-instrument reworded to say GPUI focus stays on the sheet, paint counts unchanged). Chrome controls activate from their own mouse-down and mouse-up handlers, never `Div::on_click` (UG16). A focused text field yields navigation keys while an overlay is the key target. GPUI focus moves only for keyboard traversal (Tab, UINV12), for dialogs and text fields, which need the input handler, and when a command starts a canvas tool while focus is outside the sheet (U5.2's `PlacePart`: the tool needs `Sheet`'s bindings; at most one sheet repaint). None of these is a shell-only change under UINV2. If U1.5 finds this cannot be built at the pinned revision, it is set to `blocked (UQ14)` and returns to the owner; the invariants are not reworded to fit. **[U4.5 reconciliation note, 2026-12-03, owner confirmed:** Because `FloatingFrame` in `U4.5` participates in `UINV12` Tab traversal and coexists with open chrome controls (strip items, `tab-new`, the frame close button, the menu bar) without blocking `Tab`/`Shift+Tab`, `Enter`, or arrows, `KeyTargetRouter` narrows `KeyTarget::Instrument(_)` interception in `UD3` to `Nav::Cancel` (`Esc`) only. Pointer clicks and `Esc` still move no GPUI focus (`UTC-instrument` / `UINV2` / `UB3` paint counts unchanged), and `Menu` / `Popover` still intercept every `Nav*` action.**]** |
 | UQ15 | GPUI refreshes the whole window when input switches between mouse and keyboard (UG17), so a click then Esc (UTC-instrument), mouse input then F10 (UTC-menu-keys), or Tab then a pointer move repaints `SheetView` once, whatever the chrome does. Accept one sheet repaint per input-modality switch and say so in UINV2, UB3, UTC-menu-keys and UTC-instrument, or patch the pinned GPUI so a modality change refreshes only views that style on it? | Neither: UINV2, UB3 and the UTC rows stay as written. A task whose acceptance check fails only because of the UG17 refresh is set to `blocked (UQ15)`, records the counts with and without the modality-switch frame, and returns to the owner. | 2026-11-23, owner: accept. A switch between mouse and keyboard input may paint `SheetView` at most once (GPUI's refresh, UG17); shell-caused paints stay 0. UINV2, UB3, UTC-menu-keys and UTC-instrument say so, and every test and bench counts these as `modality_paints`, separately from shell paints, asserting `modality_paints <= modality_switches`. "Shell-caused sheet paints" means sheet paints minus modality paints; every roadmap check that says a sheet paint count is 0 means shell-caused paints, with modality paints bounded as above. GPUI is not patched. |
 | UQ16 | `U1.10` originally created `crates/omnia-bench/src/ui.rs` and `bench idle --shell`, behind Windows goldens `U1.9`/`UH2`, which would block `U2.8` (and downstream `P3.1`). Decouple `ui.rs` creation so `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell` first, and `U1.10` extends `ui.rs` later? | Keep `U1.10` creating `ui.rs`. | 2026-12-01, owner (PR #179 unblocking thread): decouple. `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell [--docs N] [--modified]`; `U1.10` extends `ui.rs` with `menus`, `panels`, `chrome-hover`, `resize`, and `--shell` for `start`/`run`. |
 
