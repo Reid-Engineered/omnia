@@ -419,6 +419,20 @@ impl Readouts {
         self.status
     }
 
+    /// Updates the theme and invalidates the glyph cache so the next render rebuilds in the new
+    /// colour (leaving warm-frame allocations at zero during normal updates).
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
+        if self.theme != theme {
+            self.theme = theme;
+            self.cache = None;
+            cx.notify();
+        }
+    }
+
+    pub fn theme(&self) -> &'static Theme {
+        self.theme
+    }
+
     /// How many times this view has rendered (tests check D7/UINV2 with it).
     pub fn render_count(&self) -> u64 {
         self.renders
