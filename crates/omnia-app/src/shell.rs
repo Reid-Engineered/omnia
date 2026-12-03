@@ -1409,7 +1409,9 @@ mod tests {
         ]
         .map(str::to_owned)
         .to_vec();
-        targets.extend(WindowControl::ALL.map(|control| control.selector().to_owned()));
+        if !cfg!(target_os = "macos") {
+            targets.extend(WindowControl::ALL.map(|control| control.selector().to_owned()));
+        }
         targets.extend(Panel::ALL.map(|panel| toggle_selector(panel).to_owned()));
         targets.extend(InstrumentKind::ALL.map(item_selector));
         let tab_renders = cx.update(|_, cx| tab_strip.read(cx).render_count());

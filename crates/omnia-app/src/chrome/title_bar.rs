@@ -22,20 +22,27 @@ use super::menu_bar::MenuBar;
 use crate::theme;
 use crate::widgets::Icon;
 use gpui::{
-    App, Bounds, Context, Decorations, Div, Entity, FontWeight, IntoElement, MouseButton, Pixels,
-    Point, Render, ResizeEdge, Role, SharedString, Size, Stateful, StyleRefinement,
-    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
-    div, prelude::*, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, Decorations, Div, Element, ElementId, Entity,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    Pixels, Point, Position, Render, ResizeEdge, Role, SharedString, Size, Stateful, Style,
+    StyleRefinement, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations,
+    WindowOptions, div, point, prelude::*, px, relative, size,
 };
+use std::{cell::RefCell, rc::Rc};
 
 /// Height of the title and menu bar row (UK2).
 pub const TITLE_BAR_HEIGHT: f32 = 36.0;
 /// Logo tile size (UK2: 22x22).
 pub const LOGO_SIZE: f32 = 22.0;
-/// Logo tile origin x (UK2: (12, 7)).
+/// Logo tile origin x on Windows/Linux (UK2: (12, 7)).
 pub const LOGO_X: f32 = 12.0;
 /// Logo tile origin y (UK2: (12, 7)).
 pub const LOGO_Y: f32 = 7.0;
+/// Native macOS traffic-light origin (x, y) centring the buttons inside [`TITLE_BAR_HEIGHT`].
+pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
+pub const MACOS_TRAFFIC_LIGHT_Y: f32 = 11.0;
+/// Left inset reserved for native macOS traffic lights when the window is not full screen.
+pub const MACOS_TRAFFIC_LIGHT_INSET: f32 = 78.0;
 /// Logo tile corner radius (UK2).
 pub const LOGO_RADIUS: f32 = 6.0;
 /// Where the menu bar's first hit box starts: the first label's text sits at x = 48 (UK2),
@@ -49,6 +56,8 @@ pub const WINDOW_CONTROL_PITCH: f32 = 30.0;
 pub const WINDOW_CONTROL_MARGIN: f32 = 8.0;
 /// Title text size (UK2: Inter 12.5).
 pub const TITLE_TEXT_SIZE: f32 = 12.5;
+/// Minimum horizontal gap between the window title and adjacent menu labels or window controls.
+pub const TITLE_GAP: f32 = 12.0;
 /// Resize border on Linux client decorations (UD1, US1).
 pub const RESIZE_INSET: f32 = 6.0;
 /// Default window size (UK1).
@@ -76,14 +85,16 @@ pub fn window_title(document: Option<&str>, modified: bool) -> String {
 }
 
 /// Window options for the client-drawn chrome (UD1, UK1): a transparent system title bar on
-/// Windows, client decorations requested on Linux, and the UK1 minimum size.
+/// Windows and macOS (with native traffic lights positioned inside the 36 px row), client
+/// decorations requested on Linux, and the UK1 minimum size.
 pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
             appears_transparent: true,
-            ..Default::default()
+            traffic_light_position: cfg!(target_os = "macos")
+                .then_some(point(px(MACOS_TRAFFIC_LIGHT_X), px(MACOS_TRAFFIC_LIGHT_Y))),
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(MIN_WINDOW_SIZE),
@@ -91,10 +102,23 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     }
 }
 
-/// Whether this window draws its own controls: always on Windows; on Linux only when the
-/// compositor granted client decorations (the `Decorations::Server` fallback guard, US1).
+/// Left inset before the logo tile: reserves room for the native traffic lights on windowed macOS,
+/// and stays at [`LOGO_X`] on Windows, Linux, and macOS full screen (where traffic lights hide).
+pub fn logo_x(window: &Window) -> f32 {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        MACOS_TRAFFIC_LIGHT_INSET
+    } else {
+        LOGO_X
+    }
+}
+
+/// Whether this window draws its own right-hand controls: never on macOS (AppKit draws native
+/// traffic lights on the left), always on Windows, and on Linux only when the compositor granted
+/// client decorations (the `Decorations::Server` fallback guard, US1).
 pub fn draws_window_controls(window: &Window) -> bool {
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "macos") {
+        false
+    } else if cfg!(target_os = "linux") {
         matches!(window.window_decorations(), Decorations::Client { .. })
     } else {
         true
@@ -336,7 +360,7 @@ impl Render for TitleBar {
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
             .bg(theme::color(active.bg_backdrop))
-            .child(div().w(px(LOGO_X)).flex_none())
+            .child(div().w(px(logo_x(window))).flex_none())
             .child(
                 div()
                     .id("title-logo")
@@ -373,27 +397,125 @@ impl Render for TitleBar {
             }
             row = row.child(div().w(px(WINDOW_CONTROL_MARGIN)).flex_none());
         }
-        // The title is centred on the whole row and drawn over the drag area; it has no
-        // hit box, so presses on it drag the window.
-        row.child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .id("window-title")
-                        .debug_selector(|| "window-title".to_owned())
-                        .font_family("Inter")
-                        .text_size(px(TITLE_TEXT_SIZE))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(self.title.clone()),
-                ),
-        )
+        let controls_width = if controls {
+            WindowControl::ALL.len() as f32 * WINDOW_CONTROL_PITCH + WINDOW_CONTROL_MARGIN
+        } else {
+            0.0
+        };
+        let labels_bounds = self.menu_bar.read(cx).labels_bounds();
+        // The title centres on the whole row when space permits, and otherwise clamps to the
+        // remaining band beside the menu labels without overlapping menus or right controls;
+        // it registers no hit box, so presses on it drag the window.
+        row.child(TitleSlot {
+            labels_bounds,
+            right_inset: controls_width,
+            title: self.title.clone(),
+            text_color: theme::color(active.text_secondary),
+        })
+    }
+}
+
+/// Overlay element that places `window-title` centred on the full title bar when it fits, or
+/// clamped and ellipsised inside the free band between `menu-bar-labels` and the right controls.
+struct TitleSlot {
+    labels_bounds: Rc<RefCell<Bounds<Pixels>>>,
+    right_inset: f32,
+    title: SharedString,
+    text_color: Hsla,
+}
+
+impl Element for TitleSlot {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style {
+            position: Position::Absolute,
+            ..Default::default()
+        };
+        style.inset.top = px(0.0).into();
+        style.inset.left = px(0.0).into();
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let labels_right = self.labels_bounds.borrow().right();
+        let min_x = if labels_right > bounds.origin.x {
+            labels_right + px(TITLE_GAP)
+        } else {
+            bounds.origin.x + px(TITLE_GAP)
+        };
+        let max_right = bounds.right() - px(self.right_inset + TITLE_GAP);
+        let avail_w = (max_right - min_x).max(px(0.0));
+        if avail_w <= px(0.0) {
+            return None;
+        }
+        let mut title_el = div()
+            .id("window-title")
+            .debug_selector(|| "window-title".to_owned())
+            .max_w(avail_w)
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .font_family("Inter")
+            .text_size(px(TITLE_TEXT_SIZE))
+            .text_color(self.text_color)
+            .child(self.title.clone())
+            .into_any_element();
+        let title_size = title_el.layout_as_root(
+            size(
+                AvailableSpace::MaxContent,
+                AvailableSpace::Definite(bounds.size.height),
+            ),
+            window,
+            cx,
+        );
+        let title_w = title_size.width.min(avail_w);
+        let ideal_x = bounds.center().x - title_w / 2.0;
+        let max_x = (max_right - title_w).max(min_x);
+        let x = ideal_x.clamp(min_x, max_x);
+        let y = bounds.origin.y + (bounds.size.height - title_size.height) / 2.0;
+        title_el.prepaint_at(point(x, y), window, cx);
+        Some(title_el)
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(title_el) = prepaint.as_mut() {
+            title_el.paint(window, cx);
+        }
     }
 }
 
