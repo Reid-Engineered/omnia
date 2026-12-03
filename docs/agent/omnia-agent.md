@@ -30,16 +30,16 @@ All counts match `omnia capabilities`, `omnia schema`, and `omnia mcp` for schem
 | --- | --- | --- |
 | Schema version | `omnia.agent/1` | `AK7` |
 | Pinned MCP protocol revisions | `3` | `AK1` (`2026-07-28`, `2025-11-25`, `2025-06-18`) |
-| Available operations / MCP tools | `18` | `omnia capabilities` (`operations`) |
+| Available operations / MCP tools | `20` | `omnia capabilities` (`operations`) |
 | Edit operations | `7` | `omnia capabilities` (`edit_operations`) |
 | Structured error codes | `33` | `omnia capabilities` (`error_codes`) |
 | Retryable error codes | `4` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error` |
 | Orientations | `8` | `omnia capabilities` (`orientations`) |
 | Text fields | `3` | `omnia capabilities` (`text_fields`) |
-| Committed JSON Schema files | `56` | `crates/omnia-agent/schema/` (`omnia schema`) |
+| Committed JSON Schema files | `62` | `crates/omnia-agent/schema/` (`omnia schema`) |
 | MCP-published symbol schemas | `2` | `omnia://schema/symbols`, `omnia://schema/symbol` |
 | Static MCP prompts | `3` | `prompts/list` |
-| Exact CI transcript fixture pairs | `6` | `crates/omnia-cli/tests/transcripts/` |
+| Exact CI transcript fixture pairs | `8` | `crates/omnia-cli/tests/transcripts/` |
 
 ## Units and limits
 
@@ -91,6 +91,8 @@ and MCP `tools/list`.
 | `snap` | `omnia_snap` | `0` | `true` | `false` | `true` | `false` | `snap.params`, `snap.arguments`, `snap.response` | `implemented and tested` |
 | `hit` | `omnia_hit` | `0` | `true` | `false` | `true` | `false` | `hit.params`, `hit.arguments`, `hit.response` | `implemented and tested` |
 | `render_svg` | `omnia_render_svg` | `0` | `true` | `false` | `true` | `false` | `render_svg.params`, `render_svg.arguments`, `render_svg.response` | `implemented and tested` |
+| `job_status` | `omnia_job_status` | `0` | `true` | `false` | `true` | `false` | `job_status.params`, `job_status.arguments`, `job_status.response` | `implemented and tested` |
+| `job_cancel` | `omnia_job_cancel` | `0` | `false` | `false` | `false` | `false` | `job_cancel.params`, `job_cancel.arguments`, `job_cancel.response` | `implemented and tested` |
 
 ### Edit operations
 
@@ -112,9 +114,9 @@ request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 
 Every failure returns `{code, message, retryable, details, hint?}` (`AD6`). Every code below is
 published in `omnia capabilities` (`Catalog::current().error_codes`) and covered by schema and
-decoder round-trip tests. Five reserved codes (`unsupported_in_mode`,
-`protocol_version_unsupported`, `user_gesture_in_progress`, `cancelled`, `job_not_found`) are
-not returned by headless A1 handlers today and therefore carry `implemented (read in code)`.
+decoder round-trip tests. Four reserved codes (`unsupported_in_mode`,
+`protocol_version_unsupported`, `user_gesture_in_progress`, `cancelled`) are
+not returned by headless handlers today and therefore carry `implemented (read in code)`.
 
 | Code | Retryable | Details fields | Evidence |
 | --- | --- | --- | --- |
@@ -148,8 +150,8 @@ not returned by headless A1 handlers today and therefore carry `implemented (rea
 | `file_exists` | `false` | `{}` | `implemented and tested` |
 | `io_error` | `true` | `{}` | `implemented and tested` |
 | `unsupported_file_version` | `false` | `{}` | `implemented and tested` |
-| `cancelled` | `false` | `{}` (reserved for jobs, A3.1; schema/decoder tested) | `implemented (read in code)` |
-| `job_not_found` | `false` | `{}` (reserved for jobs, A3.1; schema/decoder tested) | `implemented (read in code)` |
+| `cancelled` | `false` | `{}` (cancelled tool request) | `implemented and tested` |
+| `job_not_found` | `false` | `{}` (returned by `job_status`/`job_cancel` since A3.2) | `implemented and tested` |
 | `internal` | `false` | `{}` | `implemented and tested` |
 
 ### Transports, MCP resources and prompts
@@ -157,7 +159,7 @@ not returned by headless A1 handlers today and therefore carry `implemented (rea
 | Surface | Details | Evidence |
 | --- | --- | --- |
 | `omnia capabilities` | Prints the `capabilities` result JSON byte-for-byte | `implemented and tested` |
-| `omnia schema [NAME]` | Lists the 56 committed schema names or prints one schema | `implemented and tested` |
+| `omnia schema [NAME]` | Lists the 62 committed schema names or prints one schema | `implemented and tested` |
 | `omnia call [--root DIR]... [--] REQUEST` | One-shot request envelope (or `-` for stdin); exit `0` ok, `1` tool/I/O error, `2` usage error | `implemented and tested` |
 | `omnia serve [--root DIR]...` | Long-lived JSON-lines session on stdin/stdout with optional echoed `"id"` | `implemented and tested` |
 | `omnia mcp [--root DIR]...` | Dual-era MCP server over stdio (`2026-07-28` stateless; `2025-11-25` and `2025-06-18` handshake); one era per process; tasks never advertised (`AQ15`) | `implemented and tested` |
@@ -168,6 +170,7 @@ not returned by headless A1 handlers today and therefore carry `implemented (rea
 | `omnia://doc/{doc_id}/items{?cursor}` | Paged items in canonical id order; subscribable | `implemented and tested` |
 | `omnia://doc/{doc_id}/nets` | Canonical nets; subscribable | `implemented and tested` |
 | `omnia://symbols`, `omnia://symbols/{name}` | Built-in symbol catalog (`bounds`, `width`, `height`, `pins`) | `implemented and tested` |
+| `omnia://jobs/{job_id}` | Job state and progress (A3); subscribable (`updated` on state or progress change) | `implemented and tested` |
 | `omnia_inspect_sheet` | Static MCP prompt (`{doc_id}`) | `implemented and tested` |
 | `omnia_place_and_wire` | Static MCP prompt (`{doc_id, parts, connections}`) | `implemented and tested` |
 | `omnia_safe_edit_loop` | Static MCP prompt (no arguments) | `implemented and tested` |
@@ -179,7 +182,6 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
-| `omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`, progress notifications | A3.1–A3.3 | `planned` |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
 | `omnia_context`, `omnia://doc/{doc_id}/context`, optional `circuit` delta on preview and apply | Context C2.1–C2.3 | `planned` |
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
@@ -194,8 +196,9 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **No jobs or circuit context yet.** `omnia_job_status`, `omnia_job_cancel`, and
-   `omnia_context` are not yet available.
+4. **No circuit context yet.** `omnia_context` is not yet available. Jobs are wired
+   (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2, but no
+   operation starts a job until A3.3.
 5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.
@@ -269,3 +272,19 @@ by `a1_8_exact_transcript_fixtures` in `crates/omnia-cli/src/mcp.rs`:
    stateless era.
    - Input: `crates/omnia-cli/tests/transcripts/prompt-safe-edit-loop.in.jsonl`
    - Expected output: `crates/omnia-cli/tests/transcripts/prompt-safe-edit-loop.out.jsonl`
+7. **Jobs in the handshake era (A3.2):** `initialize` (`2025-06-18`), `tools/list` with
+   `omnia_job_status`/`omnia_job_cancel`, unknown-job `job_not_found`, and `omnia://jobs/j9`
+   read/subscribe refusals (`-32002`).
+   - Input: `crates/omnia-cli/tests/transcripts/jobs-handshake.in.jsonl`
+   - Expected output: `crates/omnia-cli/tests/transcripts/jobs-handshake.out.jsonl`
+8. **Jobs in the stateless era (A3.2):** `server/discover` (no tasks extension, AQ15),
+   `tools/list`, unknown-job `job_not_found`, `omnia://jobs/j9` read refusal (`-32602`),
+   `subscriptions/listen` for a job URI, and the `omnia://jobs/{job_id}` template.
+   - Input: `crates/omnia-cli/tests/transcripts/jobs-stateless.in.jsonl`
+   - Expected output: `crates/omnia-cli/tests/transcripts/jobs-stateless.out.jsonl`
+
+The `a3_2_live_job_transcripts_in_both_eras` test uses an in-process starter fixture to
+exercise in-flight progress and request cancellation, post-response job cancellation, and
+subscribed updates.
+Its expected output is in `crates/omnia-cli/tests/job-transcripts/jobs-live-handshake.jsonl`
+and `crates/omnia-cli/tests/job-transcripts/jobs-live-stateless.jsonl`.

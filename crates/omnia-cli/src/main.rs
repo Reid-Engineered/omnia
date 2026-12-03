@@ -23,7 +23,7 @@ mod mcp;
 
 use std::{
     ffi::{OsStr, OsString},
-    io::{self, BufRead, Write},
+    io::{self, BufRead, BufReader, Write},
     path::PathBuf,
     process::ExitCode,
 };
@@ -61,7 +61,7 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let code = run(
         &args,
-        &mut io::stdin().lock(),
+        BufReader::new(io::stdin()),
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
     );
@@ -90,7 +90,7 @@ enum Command {
 /// the exit code.
 fn run(
     args: &[OsString],
-    stdin: &mut dyn BufRead,
+    mut stdin: impl BufRead + Send + 'static,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> u8 {
@@ -113,17 +113,17 @@ fn run(
             },
         },
         Command::Call { roots, source } => match service(&roots) {
-            Ok(mut service) => call::response(&mut service, &source, stdin)
+            Ok(mut service) => call::response(&mut service, &source, &mut stdin)
                 .and_then(|response| call::print(&response, stdout))
                 .map(|ok| if ok { EXIT_OK } else { EXIT_FAILURE }),
             Err(message) => return usage_error(stderr, &message),
         },
         Command::Serve { roots } => match service(&roots) {
-            Ok(mut service) => jsonl::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
+            Ok(mut service) => jsonl::serve(&mut service, &mut stdin, stdout).map(|()| EXIT_OK),
             Err(message) => return usage_error(stderr, &message),
         },
         Command::Mcp { roots } => match service(&roots) {
-            Ok(mut service) => mcp::serve(&mut service, stdin, stdout, stderr).map(|()| EXIT_OK),
+            Ok(mut service) => mcp::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
             Err(message) => return usage_error(stderr, &message),
         },
     };
@@ -332,9 +332,9 @@ mod tests {
     }
 
     fn omnia(args: &[OsString], stdin: &[u8]) -> Run {
-        let mut input = stdin;
+        let input = io::Cursor::new(stdin.to_vec());
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let code = run(args, &mut input, &mut stdout, &mut stderr);
+        let code = run(args, input, &mut stdout, &mut stderr);
         Run {
             code,
             stdout,
@@ -1079,9 +1079,9 @@ mod tests {
             if command == "call" {
                 a.push(OsString::from("-"));
             }
-            let mut input: &[u8] = b"{\"op\":\"new\",\"params\":{}}\n";
+            let input: &[u8] = b"{\"op\":\"new\",\"params\":{}}\n";
             let mut stderr = Vec::new();
-            let code = run(&a, &mut input, &mut Closed, &mut stderr);
+            let code = run(&a, input, &mut Closed, &mut stderr);
             assert_eq!(code, EXIT_FAILURE, "{command}");
             let err = String::from_utf8(stderr).unwrap();
             assert!(err.starts_with("omnia: "), "{command}: {err}");

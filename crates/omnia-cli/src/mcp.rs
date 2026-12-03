@@ -29,14 +29,16 @@
 //! write; diagnostics go only to standard error.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::{self, BufRead, ErrorKind as IoErrorKind, Write},
+    sync::{Arc, Mutex, mpsc},
+    thread,
 };
 
 use omnia_agent::{
-    AgentService, Form, MAX_REQUEST_BYTES, Operation, Output, PROTOCOL_REVISIONS, Request,
-    Response, SessionId, read,
-    schema::{DocId, KeyArgs, RequestStatus, schema_text},
+    AgentService, CallContext, CancelToken, Form, MAX_REQUEST_BYTES, Operation, Output,
+    PROTOCOL_REVISIONS, Progress, ProgressSink, Request, Response, SessionId, read,
+    schema::{DocId, JobId, KeyArgs, RequestStatus, schema_text},
 };
 use serde_json::{Map, Value};
 
@@ -83,9 +85,8 @@ const KEEP: u64 = MAX_REQUEST_BYTES + 1;
 /// Runs the MCP stdio server over one session of `service` until standard input reaches EOF.
 pub(crate) fn serve(
     service: &mut AgentService,
-    input: &mut dyn BufRead,
+    input: impl BufRead + Send + 'static,
     out: &mut dyn Write,
-    _stderr: &mut dyn Write,
 ) -> io::Result<()> {
     let session = service.open_session();
     let mut server = Server::new(service, session);
@@ -277,6 +278,7 @@ enum ResourceUri {
         cursor: Option<String>,
     },
     DocNets(DocId),
+    Job(JobId),
     Symbols,
     Symbol(String),
 }
@@ -299,10 +301,120 @@ impl CacheHints {
     };
 }
 
+/// Tool calls awaiting dispatch or a response, shared with the stdin reader.
+type PendingCalls = Mutex<BTreeMap<RequestId, VecDeque<CancelToken>>>;
+
+struct Incoming {
+    line: LineFrame,
+    parsed: Option<Result<Value, serde_json::Error>>,
+    call: Option<(RequestId, CancelToken)>,
+}
+
+impl Incoming {
+    fn register(line: LineFrame, pending: &PendingCalls) -> Self {
+        // Cancellation must be visible even while the server is inside a tool call.
+        // Still queue the notification so the server can also tear down listen streams.
+        let parsed = (!line.oversized).then(|| parse_rpc_value(&line.bytes));
+        let mut call = None;
+        if let Some(Ok(value)) = &parsed
+            && value["jsonrpc"] == "2.0"
+        {
+            match value["method"].as_str() {
+                Some("tools/call") if let Some(id) = RequestId::from_value(&value["id"]) => {
+                    let cancel = CancelToken::new();
+                    pending
+                        .lock()
+                        .unwrap()
+                        .entry(id.clone())
+                        .or_default()
+                        .push_back(cancel.clone());
+                    call = Some((id, cancel));
+                }
+                Some("notifications/cancelled")
+                    if value.get("id").is_none()
+                        && !has_duplicate_keys(&line.bytes, 0, 0)
+                        && let Some(id) = RequestId::from_value(&value["params"]["requestId"]) =>
+                {
+                    if let Some(cancel) = pending.lock().unwrap().get(&id).and_then(VecDeque::front)
+                    {
+                        cancel.cancel_by_client();
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self { line, parsed, call }
+    }
+}
+
+fn read_input(
+    mut input: impl BufRead,
+    sender: mpsc::SyncSender<io::Result<Incoming>>,
+    pending: &PendingCalls,
+) {
+    loop {
+        match read_line_bounded(&mut input) {
+            Ok(Some(line)) if !line.oversized && line.bytes.iter().all(|&b| is_json_space(b)) => {}
+            Ok(Some(line)) => {
+                if sender.send(Ok(Incoming::register(line, pending))).is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                let _ = sender.send(Err(error));
+                break;
+            }
+        }
+    }
+}
+
+struct RequestContext<'a> {
+    cancel: &'a CancelToken,
+    emit: &'a mut dyn FnMut(&str),
+}
+
+struct WireProgress<'a> {
+    token: Option<RequestId>,
+    emit: &'a mut dyn FnMut(&str),
+}
+
+impl ProgressSink for WireProgress<'_> {
+    fn report(&mut self, progress: Progress) {
+        if let Some(token) = &self.token {
+            let mut params = JsonObj::new();
+            params.raw("progressToken", token.to_json());
+            params.u64("progress", progress.completed);
+            if let Some(total) = progress.total {
+                params.u64("total", total);
+            }
+            if let Some(message) = &progress.message {
+                params.str("message", message);
+            }
+            (self.emit)(&format_notification(
+                "notifications/progress",
+                Some(params.finish()),
+            ));
+        }
+    }
+}
+
+fn write_message(out: &mut dyn Write, message: &str) -> io::Result<()> {
+    out.write_all(message.as_bytes())?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+#[cfg(test)]
+type TestDispatch =
+    fn(&mut AgentService, SessionId, &Request, &mut CallContext<'_>) -> Option<Response>;
+
 /// State of one stdio MCP server process.
 struct Server<'a> {
     service: &'a mut AgentService,
     session: SessionId,
+    #[cfg(test)]
+    test_dispatch: Option<TestDispatch>,
     era: Era,
     /// Handshake-era log filter set by `logging/setLevel`; `None` emits no protocol logs.
     handshake_log_level: Option<LogLevel>,
@@ -319,6 +431,8 @@ impl<'a> Server<'a> {
         Self {
             service,
             session,
+            #[cfg(test)]
+            test_dispatch: None,
             era: Era::Undecided,
             handshake_log_level: None,
             open_docs: BTreeMap::new(),
@@ -327,24 +441,118 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn run(&mut self, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<()> {
-        while let Some(line) = read_line_bounded(input)? {
-            if !line.oversized && line.bytes.iter().all(|&b| is_json_space(b)) {
-                continue;
-            }
-            let messages = self.handle_line(&line);
-            for msg in messages {
-                out.write_all(msg.as_bytes())?;
-                out.write_all(b"\n")?;
-                out.flush()?;
+    fn run(&mut self, input: impl BufRead + Send + 'static, out: &mut dyn Write) -> io::Result<()> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = Arc::new(PendingCalls::default());
+        let reader_pending = pending.clone();
+        // The reader may still be blocked on stdin when stdout fails. Dropping the
+        // receiver releases a blocked send, and the CLI can exit without joining stdin.
+        thread::Builder::new()
+            .name("mcp-stdin".into())
+            .spawn(move || {
+                read_input(input, sender, &reader_pending);
+            })?;
+        self.run_events(&receiver, &pending, out)
+    }
+
+    fn run_events(
+        &mut self,
+        receiver: &mpsc::Receiver<io::Result<Incoming>>,
+        pending: &PendingCalls,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        loop {
+            let incoming = match receiver.try_recv() {
+                Ok(incoming) => incoming,
+                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(mpsc::TryRecvError::Empty) => {
+                    if self.advance_job(out)? {
+                        continue;
+                    }
+                    match receiver.recv() {
+                        Ok(incoming) => incoming,
+                        Err(_) => return Ok(()),
+                    }
+                }
+            }?;
+
+            self.process(incoming, pending, out)?;
+
+            // Keep jobs moving under sustained input as well as while stdin is idle.
+            self.advance_job(out)?;
+        }
+    }
+
+    fn process(
+        &mut self,
+        incoming: Incoming,
+        pending: &PendingCalls,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        let no_call = CancelToken::new();
+        let cancel = incoming.call.as_ref().map_or(&no_call, |(_, token)| token);
+        let mut output_result = Ok(());
+        let messages = self.handle_line(
+            &incoming,
+            &mut RequestContext {
+                cancel,
+                emit: &mut |message| {
+                    if output_result.is_ok() {
+                        output_result = write_message(out, message);
+                        if output_result.is_err() {
+                            cancel.cancel_by_system();
+                        }
+                    }
+                },
+            },
+        );
+        if let Some((id, _)) = incoming.call {
+            let mut pending = pending.lock().unwrap();
+            if let Some(calls) = pending.get_mut(&id) {
+                calls.pop_front();
+                if calls.is_empty() {
+                    pending.remove(&id);
+                }
             }
         }
+        output_result?;
+        for message in messages {
+            write_message(out, &message)?;
+        }
+
         Ok(())
     }
 
-    /// Processes one non-blank input line and returns zero or more JSON-RPC lines to write.
-    fn handle_line(&mut self, line: &LineFrame) -> Vec<String> {
-        if line.oversized {
+    fn advance_job(&mut self, out: &mut dyn Write) -> io::Result<bool> {
+        let before_jobs = self.snapshot_jobs();
+        if before_jobs.values().all(|s| s.state.is_terminal()) {
+            return Ok(false);
+        }
+        let before_revs = self.snapshot_revisions();
+        let cancel = CancelToken::new();
+        let mut sink = omnia_agent::NoopProgress;
+        let mut cx = CallContext::new(&cancel, &mut sink);
+        if self.service.poll_job(self.session, &mut cx).is_none() {
+            return Ok(false);
+        }
+
+        let mut notifications = Vec::new();
+        self.emit_changed_jobs(&before_jobs, &mut notifications);
+        self.emit_changed_docs(&before_revs, &mut notifications);
+        for message in notifications {
+            write_message(out, &message)?;
+        }
+        Ok(true)
+    }
+
+    /// Processes one non-blank input line and returns its response and queued notifications.
+    fn handle_line(
+        &mut self,
+        incoming: &Incoming,
+        context: &mut RequestContext<'_>,
+    ) -> Vec<String> {
+        let line = &incoming.line;
+        let Some(parsed) = &incoming.parsed else {
             let mut data = JsonObj::new();
             data.str("code", "limit_exceeded");
             data.str("limit", "request_bytes");
@@ -355,19 +563,16 @@ impl<'a> Server<'a> {
                 data.finish(),
             );
             return vec![format_error(None, &err)];
-        }
+        };
 
-        let value: Value = match serde_json::from_slice(&line.bytes) {
-            Ok(v) => v,
-            Err(e) => match parse_envelope_preserving_raw_arguments(&line.bytes) {
-                Some(v) => v,
-                None => {
-                    return vec![format_error(
-                        None,
-                        &RpcError::new(ERR_PARSE, format!("parse error: {e}")),
-                    )];
-                }
-            },
+        let value = match parsed {
+            Ok(value) => value,
+            Err(e) => {
+                return vec![format_error(
+                    None,
+                    &RpcError::new(ERR_PARSE, format!("parse error: {e}")),
+                )];
+            }
         };
 
         let Some(root) = value.as_object() else {
@@ -438,7 +643,7 @@ impl<'a> Server<'a> {
                 self.handle_notification(method, params);
                 Vec::new()
             }
-            Some(id) => self.handle_request(&id, method, params, &line.bytes),
+            Some(id) => self.handle_request(&id, method, params, &line.bytes, context),
         }
     }
 
@@ -464,6 +669,7 @@ impl<'a> Server<'a> {
         method: &str,
         params: &Map<String, Value>,
         raw_line: &[u8],
+        context: &mut RequestContext<'_>,
     ) -> Vec<String> {
         let mut out = Vec::new();
         let meta = params.get("_meta").and_then(Value::as_object);
@@ -628,7 +834,7 @@ impl<'a> Server<'a> {
                 }
                 Err(e) => out.push(format_error(Some(id), &e)),
             },
-            "tools/call" => self.handle_tools_call(id, params, raw_line, mode, &mut out),
+            "tools/call" => self.handle_tools_call(id, params, raw_line, mode, context, &mut out),
             "resources/list" => match self.resources_list(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
@@ -808,6 +1014,7 @@ impl<'a> Server<'a> {
         params: &Map<String, Value>,
         raw_line: &[u8],
         mode: DispatchMode,
+        context: &mut RequestContext<'_>,
         out: &mut Vec<String>,
     ) {
         let DispatchMode {
@@ -869,6 +1076,17 @@ impl<'a> Server<'a> {
         // Snapshot open document revisions before the call to detect state changes for
         // resource notifications.
         let before_revs = self.snapshot_revisions();
+        let before_jobs = self.snapshot_jobs();
+        let token = params
+            .get("_meta")
+            .and_then(Value::as_object)
+            .and_then(|meta| meta.get("progressToken"))
+            .and_then(RequestId::from_value);
+        let mut sink = WireProgress {
+            token,
+            emit: context.emit,
+        };
+        let mut cx = CallContext::new(context.cancel, &mut sink);
 
         let (request_opt, is_save_replay, response) = match decoded {
             Ok(req) => {
@@ -876,7 +1094,7 @@ impl<'a> Server<'a> {
                     (Operation::Save(_), Some(key)) => self.is_key_cached(key),
                     _ => false,
                 };
-                let resp = self.service.handle_in(self.session, &req, Form::Arguments);
+                let resp = self.dispatch_tool(&req, &mut cx);
                 (Some(req), save_replay, resp)
             }
             Err(err) => (
@@ -934,6 +1152,8 @@ impl<'a> Server<'a> {
                 is_save_replay,
                 &mut post_notifications,
             );
+
+            self.emit_changed_jobs(&before_jobs, &mut post_notifications);
         }
 
         // Build CallToolResult: structuredContent + text block with identical JSON (section 10.1).
@@ -956,6 +1176,44 @@ impl<'a> Server<'a> {
 
         out.push(format_result(id, &res.finish()));
         out.extend(post_notifications);
+    }
+
+    fn dispatch_tool(&mut self, request: &Request, cx: &mut CallContext<'_>) -> Response {
+        #[cfg(test)]
+        if let Some(dispatch) = self.test_dispatch
+            && let Some(response) = dispatch(self.service, self.session, request, cx)
+        {
+            return response;
+        }
+        self.service
+            .handle_in_cx(self.session, request, Form::Arguments, cx)
+    }
+
+    fn snapshot_jobs(&self) -> BTreeMap<JobId, omnia_agent::JobState> {
+        self.service
+            .list_jobs(self.session)
+            .into_iter()
+            .map(|state| (state.job_id, state))
+            .collect()
+    }
+
+    fn emit_changed_jobs(
+        &self,
+        before: &BTreeMap<JobId, omnia_agent::JobState>,
+        notifications: &mut Vec<String>,
+    ) {
+        let after = self.service.list_jobs(self.session);
+        if after
+            .iter()
+            .any(|state| !before.contains_key(&state.job_id))
+        {
+            self.emit_resources_list_changed(notifications);
+        }
+        for state in after {
+            if before.get(&state.job_id).is_some_and(|old| *old != state) {
+                self.emit_job_updated(state.job_id, notifications);
+            }
+        }
     }
 
     fn snapshot_revisions(&self) -> BTreeMap<DocId, u64> {
@@ -999,7 +1257,6 @@ impl<'a> Server<'a> {
             return;
         };
         let mut list_changed = false;
-        let mut updated_docs: BTreeSet<DocId> = BTreeSet::new();
 
         match (op, output) {
             (Operation::New(_) | Operation::Open(_), Output::Document(info)) => {
@@ -1038,25 +1295,20 @@ impl<'a> Server<'a> {
             _ => {}
         }
 
-        // Any open document whose revision moved emits `notifications/resources/updated`
-        // for subscribed URIs belonging to it (section 10.2, 10.4).
-        for &doc_id in self.open_docs.keys() {
-            if let (Some(&old_rev), Some(new_rev)) = (
-                before_revs.get(&doc_id),
-                self.service
-                    .document(self.session, doc_id)
-                    .map(|doc| doc.revision()),
-            ) && new_rev != old_rev
-            {
-                updated_docs.insert(doc_id);
-            }
-        }
-
         if list_changed {
             self.emit_resources_list_changed(notifications);
         }
-        for doc_id in updated_docs {
-            self.emit_doc_updated(doc_id, notifications);
+        self.emit_changed_docs(before_revs, notifications);
+    }
+
+    fn emit_changed_docs(&self, before: &BTreeMap<DocId, u64>, notifications: &mut Vec<String>) {
+        for (&doc_id, &old_rev) in before {
+            if self.open_docs.contains_key(&doc_id)
+                && let Some(doc) = self.service.document(self.session, doc_id)
+                && doc.revision() != old_rev
+            {
+                self.emit_doc_updated(doc_id, notifications);
+            }
         }
     }
 
@@ -1121,6 +1373,41 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// Emits `notifications/resources/updated` for a job to its subscribers (A3.2,
+    /// section 10.4): handshake `resources/subscribe` URIs, or stateless listen streams
+    /// tagged with their subscription id.
+    fn emit_job_updated(&self, job_id: JobId, out: &mut Vec<String>) {
+        let uri = job_uri(job_id);
+        match self.era {
+            Era::Handshake { .. } => {
+                if self.handshake_subs.contains(&uri) {
+                    let mut p = JsonObj::new();
+                    p.str("uri", &uri);
+                    out.push(format_notification(
+                        "notifications/resources/updated",
+                        Some(p.finish()),
+                    ));
+                }
+            }
+            Era::Stateless => {
+                for (sub_id, stream) in &self.stateless_listeners {
+                    if stream.resource_subscriptions.contains(&uri) {
+                        let mut meta = JsonObj::new();
+                        meta.raw(META_SUBSCRIPTION_ID, sub_id.to_json());
+                        let mut p = JsonObj::new();
+                        p.raw("_meta", meta.finish());
+                        p.str("uri", &uri);
+                        out.push(format_notification(
+                            "notifications/resources/updated",
+                            Some(p.finish()),
+                        ));
+                    }
+                }
+            }
+            Era::Undecided => {}
+        }
+    }
+
     // ---- resources -------------------------------------------------------------------------
 
     fn resources_list(
@@ -1172,6 +1459,16 @@ impl<'a> Server<'a> {
             ));
         }
 
+        for state in self.service.list_jobs(self.session) {
+            let id = state.job_id.to_string();
+            resources.push(resource_entry(
+                &job_uri(state.job_id),
+                &format!("{id} job"),
+                "Job state and progress (A3).",
+                "application/json",
+            ));
+        }
+
         let mut res = JsonObj::new();
         if stateless {
             res.str("resultType", "complete");
@@ -1219,6 +1516,12 @@ impl<'a> Server<'a> {
                 "omnia://symbols/{name}",
                 "symbol",
                 "Single symbol definition: local bounds, placed size (K7) and pins.",
+                "application/json",
+            ),
+            resource_template_entry(
+                "omnia://jobs/{job_id}",
+                "job",
+                "Job state and progress (A3); subscribable.",
                 "application/json",
             ),
         ];
@@ -1318,6 +1621,13 @@ impl<'a> Server<'a> {
                 body.raw("nets", nets);
                 ("application/json", body.finish(), CacheHints::LIVE)
             }
+            ResourceUri::Job(job_id) => {
+                let Ok(state) = self.service.job_status(self.session, job_id) else {
+                    return Err(RpcError::resource_not_found(uri, stateless));
+                };
+                let text = serde_json::to_string(&state).expect("job state serializes");
+                ("application/json", text, CacheHints::LIVE)
+            }
             ResourceUri::Symbols => {
                 let list = serde_json::to_string(&read::symbols(self.service.symbols()))
                     .expect("symbols serialize");
@@ -1358,18 +1668,24 @@ impl<'a> Server<'a> {
         let Some(parsed) = parse_resource_uri(uri) else {
             return Err(RpcError::resource_not_found(uri, false));
         };
-        let doc_id = match parsed {
-            ResourceUri::DocSummary(id)
-            | ResourceUri::DocItems { doc_id: id, .. }
-            | ResourceUri::DocNets(id) => id,
+        match parsed {
+            ResourceUri::DocSummary(doc_id)
+            | ResourceUri::DocItems { doc_id, .. }
+            | ResourceUri::DocNets(doc_id) => {
+                if !self.open_docs.contains_key(&doc_id) {
+                    return Err(RpcError::resource_not_found(uri, false));
+                }
+            }
+            ResourceUri::Job(job_id) => {
+                if self.service.job_status(self.session, job_id).is_err() {
+                    return Err(RpcError::resource_not_found(uri, false));
+                }
+            }
             _ => {
                 return Err(RpcError::invalid_params(format!(
                     "resource `{uri}` does not support subscriptions"
                 )));
             }
-        };
-        if !self.open_docs.contains_key(&doc_id) {
-            return Err(RpcError::resource_not_found(uri, false));
         }
         self.handshake_subs.insert(uri.to_owned());
         Ok(())
@@ -1431,7 +1747,7 @@ impl<'a> Server<'a> {
                         "`resourceSubscriptions` items must be strings",
                     ));
                 };
-                if subscribed_doc_id(uri).is_some() {
+                if subscribed_doc_id(uri).is_some() || subscribed_job_id(uri).is_some() {
                     resource_subscriptions.insert(uri.to_owned());
                 }
             }
@@ -1705,6 +2021,14 @@ fn parse_resource_uri(uri: &str) -> Option<ResourceUri> {
     {
         return Some(ResourceUri::Schema(percent_decode(name)?));
     }
+    if let Some(id_str) = rest.strip_prefix("jobs/")
+        && !id_str.is_empty()
+        && !id_str.contains('/')
+        && !id_str.contains('?')
+    {
+        let job_id: JobId = id_str.parse().ok()?;
+        return Some(ResourceUri::Job(job_id));
+    }
     if let Some(after_doc) = rest.strip_prefix("doc/") {
         let (path, query) = match after_doc.split_once('?') {
             Some((p, q)) => (p, Some(q)),
@@ -1742,6 +2066,19 @@ fn subscribed_doc_id(uri: &str) -> Option<DocId> {
         | ResourceUri::DocNets(id) => Some(id),
         _ => None,
     }
+}
+
+/// Extracts the `JobId` of a subscribable job resource URI (A3.2, section 10.2).
+fn subscribed_job_id(uri: &str) -> Option<JobId> {
+    match parse_resource_uri(uri)? {
+        ResourceUri::Job(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// The resource URI of a job (section 10.2).
+fn job_uri(job_id: JobId) -> String {
+    format!("omnia://jobs/{job_id}")
 }
 
 /// Parses `?cursor=<value>` (only the `cursor` parameter is accepted; empty query is rejected).
@@ -2103,6 +2440,11 @@ struct LineFrame {
     bytes: Vec<u8>,
     len: u64,
     oversized: bool,
+}
+
+fn parse_rpc_value(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice(bytes)
+        .or_else(|error| parse_envelope_preserving_raw_arguments(bytes).ok_or(error))
 }
 
 fn is_json_space(b: u8) -> bool {
@@ -2756,9 +3098,9 @@ mod tests {
 
     fn run_mcp(input: &[u8]) -> (u8, String, String) {
         let args = vec![OsString::from("mcp")];
-        let mut stdin = input;
+        let stdin = io::Cursor::new(input.to_vec());
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let code = run(&args, &mut stdin, &mut stdout, &mut stderr);
+        let code = run(&args, stdin, &mut stdout, &mut stderr);
         (
             code,
             String::from_utf8(stdout).expect("stdout UTF-8"),
@@ -3129,6 +3471,287 @@ mod tests {
         assert_eq!(msgs[6]["error"]["code"], json!(-32602));
     }
 
+    // ---- A3.2: jobs, progress, cancellation and subscriptions over MCP ----------------------
+
+    /// A multi-step read-only job for in-process A3.2 tests (the binary surface has no
+    /// job-starting operation until A3.3, so tests enqueue through the service).
+    struct CountingJob {
+        steps: u64,
+        done: u64,
+    }
+
+    impl omnia_agent::StepJob for CountingJob {
+        fn step(
+            &mut self,
+            cx: &mut CallContext<'_>,
+        ) -> Result<omnia_agent::StepOutcome, omnia_agent::AgentError> {
+            self.done += 1;
+            cx.report(Progress::new(self.done, Some(self.steps), "steps"));
+            if self.done < self.steps {
+                Ok(omnia_agent::StepOutcome::Continue)
+            } else {
+                Ok(omnia_agent::StepOutcome::Finish(
+                    omnia_agent::JobOutcome::ReadOnly,
+                ))
+            }
+        }
+    }
+
+    fn incoming(message: Value, pending: &PendingCalls) -> Incoming {
+        let bytes = message.to_string().into_bytes();
+        let len = bytes.len() as u64;
+        Incoming::register(
+            LineFrame {
+                bytes,
+                len,
+                oversized: false,
+            },
+            pending,
+        )
+    }
+
+    /// A3.3 supplies the first production starter. Exercise the same tool-dispatch
+    /// boundary with a read-only job that shares the request cancellation token.
+    fn start_fixture_job(
+        service: &mut AgentService,
+        session: SessionId,
+        request: &Request,
+        cx: &mut CallContext<'_>,
+    ) -> Option<Response> {
+        if !matches!(request.op(), Operation::Capabilities(_)) {
+            return None;
+        }
+        let id = service
+            .jobs_mut(session)
+            .unwrap()
+            .enqueue_with_cancel(Box::new(CountingJob { steps: 3, done: 0 }), None, cx.cancel)
+            .unwrap();
+        cx.report(Progress::new(0, Some(3), "steps"));
+        let state = service.job_status(session, id).unwrap();
+        Some(Response::new(None, None, Ok(Output::Job(state))).unwrap())
+    }
+
+    fn cancel_notification(request_id: i64) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": { "requestId": request_id } })
+    }
+
+    struct CancelOnFlush<'a> {
+        output: &'a mut Vec<u8>,
+        pending: &'a PendingCalls,
+        request_id: i64,
+        after: usize,
+    }
+
+    impl Write for CancelOnFlush<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.output.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            let line = serde_json::from_slice::<Value>(&self.output[self.after..]).unwrap();
+            self.after = self.output.len();
+            if line["method"] == "notifications/progress" {
+                // The reader routes this before the request returns.
+                incoming(cancel_notification(self.request_id), self.pending);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a3_2_live_job_transcripts_in_both_eras() {
+        for (era, stateless) in [("handshake", false), ("stateless", true)] {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let mut server = Server::new(&mut service, session);
+            server.test_dispatch = Some(start_fixture_job);
+            let pending = PendingCalls::default();
+            let mut out = Vec::new();
+            let request = |id, method: &str, params: Value| {
+                if stateless {
+                    stateless_req(id, method, params)
+                } else {
+                    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+                }
+            };
+            let start = |id| {
+                let mut call = request(id, "tools/call", json!({ "name": "omnia_capabilities" }));
+                call["params"]["_meta"]["progressToken"] = json!(id);
+                call
+            };
+            let send = |server: &mut Server<'_>, message, out: &mut Vec<u8>| {
+                server
+                    .process(incoming(message, &pending), &pending, out)
+                    .unwrap();
+            };
+            if stateless {
+                send(
+                    &mut server,
+                    request(1, "server/discover", json!({})),
+                    &mut out,
+                );
+            } else {
+                send(&mut server, handshake_init("2025-06-18"), &mut out);
+                send(&mut server, initialized_notif(), &mut out);
+            }
+            let discovery: Value = serde_json::from_slice(&out).unwrap();
+            let capabilities = &discovery["result"]["capabilities"];
+            assert!(capabilities.get("tasks").is_none());
+            assert!(
+                capabilities["extensions"]
+                    .get("io.modelcontextprotocol/tasks")
+                    .is_none()
+            );
+
+            // Cancel the first job by request id while its initial progress is being sent.
+            let after = out.len();
+            server
+                .process(
+                    incoming(start(2), &pending),
+                    &pending,
+                    &mut CancelOnFlush {
+                        output: &mut out,
+                        pending: &pending,
+                        request_id: 2,
+                        after,
+                    },
+                )
+                .unwrap();
+            server.advance_job(&mut out).unwrap();
+            let first = JobId(1);
+            assert_eq!(
+                server.service.job_status(session, first).unwrap().state,
+                omnia_agent::JobPhase::CancelledByClient
+            );
+
+            send(&mut server, start(3), &mut out);
+            let subscribed = if stateless {
+                request(
+                    4,
+                    "subscriptions/listen",
+                    json!({"notifications": {"resourceSubscriptions":["omnia://jobs/j2"]}}),
+                )
+            } else {
+                request(4, "resources/subscribe", json!({"uri": "omnia://jobs/j2"}))
+            };
+            send(&mut server, subscribed, &mut out);
+
+            // A request-id cancellation after the result cannot cancel the returned job.
+            send(&mut server, cancel_notification(3), &mut out);
+            let mut status = request(
+                5,
+                "tools/call",
+                json!({ "name": "omnia_job_status", "arguments": { "job_id": "j2" } }),
+            );
+            status["params"]["_meta"]["progressToken"] = json!("unrelated");
+            send(&mut server, status, &mut out);
+            assert_eq!(
+                server.service.job_status(session, JobId(2)).unwrap().state,
+                omnia_agent::JobPhase::Queued
+            );
+
+            server.advance_job(&mut out).unwrap();
+            send(
+                &mut server,
+                request(
+                    6,
+                    "tools/call",
+                    json!({"name": "omnia_job_cancel", "arguments": {"job_id": "j2"}}),
+                ),
+                &mut out,
+            );
+            server.advance_job(&mut out).unwrap();
+            assert!(!server.advance_job(&mut out).unwrap());
+            send(
+                &mut server,
+                request(7, "resources/read", json!({"uri": "omnia://jobs/j2"})),
+                &mut out,
+            );
+            if stateless {
+                send(&mut server, cancel_notification(4), &mut out);
+                assert!(server.stateless_listeners.is_empty());
+            }
+
+            let cancelled = incoming(
+                request(8, "tools/call", json!({ "name": "omnia_new" })),
+                &pending,
+            );
+            send(&mut server, cancel_notification(8), &mut out);
+            server.process(cancelled, &pending, &mut out).unwrap();
+            assert!(server.service.document(session, DocId(1)).is_none());
+
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/job-transcripts/jobs-live-{era}.jsonl"));
+            let stdout = String::from_utf8(out).unwrap();
+            assert!(!stdout.contains("unrelated"));
+            if std::env::var_os("OMNIA_BLESS_TRANSCRIPTS").is_some() {
+                fs::write(path, stdout).unwrap();
+            } else {
+                assert_eq!(
+                    stdout,
+                    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a3_2_job_advances_with_stdin_open_and_idle() {
+        struct UpdateWriter(mpsc::Sender<()>);
+
+        impl Write for UpdateWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if let Ok(message) = serde_json::from_slice::<Value>(bytes)
+                    && message["method"] == "notifications/resources/updated"
+                {
+                    self.0.send(()).unwrap();
+                }
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (input, receiver) = mpsc::sync_channel(1);
+        let (updates, output) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let id = service
+                .jobs_mut(session)
+                .unwrap()
+                .enqueue(Box::new(CountingJob { steps: 3, done: 0 }), None)
+                .unwrap();
+            let mut server = Server::new(&mut service, session);
+            server.era = Era::Handshake {
+                version: HANDSHAKE_NEWEST,
+                initialized: true,
+            };
+            server.handshake_subs.insert("omnia://jobs/j1".to_owned());
+            server
+                .run_events(
+                    &receiver,
+                    &PendingCalls::default(),
+                    &mut UpdateWriter(updates),
+                )
+                .unwrap();
+            assert_eq!(
+                server.service.job_status(session, id).unwrap().state,
+                omnia_agent::JobPhase::Succeeded
+            );
+        });
+        for _ in 0..3 {
+            output
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }
+        drop(input);
+        worker.join().unwrap();
+    }
+
     // ---- Resources, subscriptions and logging in both eras ---------------------------------
 
     #[test]
@@ -3353,9 +3976,9 @@ mod tests {
             OsString::from("--root"),
             dir.as_os_str().to_owned(),
         ];
-        let mut stdin = input.as_bytes();
+        let stdin = io::Cursor::new(input.into_bytes());
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let code = run(&args, &mut stdin, &mut stdout, &mut stderr);
+        let code = run(&args, stdin, &mut stdout, &mut stderr);
         assert_eq!(code, EXIT_OK);
         assert!(stderr.is_empty());
 
@@ -3528,9 +4151,9 @@ mod tests {
             OsString::from("--root"),
             dir.as_os_str().to_owned(),
         ];
-        let mut stdin = input.as_bytes();
+        let stdin = io::Cursor::new(input.into_bytes());
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let code = run(&args, &mut stdin, &mut stdout, &mut stderr);
+        let code = run(&args, stdin, &mut stdout, &mut stderr);
         assert_eq!(
             code,
             EXIT_OK,
