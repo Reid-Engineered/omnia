@@ -8,7 +8,8 @@
 //! roots is refused with `path_outside_root` before any file content is read or written.
 //!
 //! Opened files are bounded by [`MAX_FILE_BYTES`] (AK2) before and during reading, parsed solely
-//! through `omnia_doc::Doc::load` (RON v3 test sheets, with v2 read by migration, AQ12) and
+//! through `omnia_doc::Doc::load` (RON v4 with `ext` and v3 when `ext` is empty, plus v2 read by
+//! strict migration; `EK7`, `EQ3`, `PK9`, `AQ12`) and
 //! checked against `omnia_symbols::SymbolLibrary::check_doc` (PD8). Writes are staged through a
 //! sibling temporary file, synced to disk, and renamed into place so a failure mid-write leaves
 //! any existing file untouched.
@@ -505,9 +506,9 @@ pub fn display_path(canon: &Path) -> String {
     text.into_owned()
 }
 
-/// Opens and parses a RON v3 (or migrated v2) test sheet at canonical `path`, enforcing
+/// Opens and parses a RON v4, v3, or migrated v2 test sheet at canonical `path`, enforcing
 /// [`MAX_FILE_BYTES`] (AK2) and verifying every symbol id with [`SymbolLibrary::check_doc`]
-/// (`PD8`, `PTC-unknown-symbol`).
+/// (`PD8`, `PTC-unknown-symbol`, `EK7`, `EQ3`).
 pub fn open_doc(path: &Path) -> Result<Doc, AgentError> {
     let file = File::open(path)
         .map_err(|_| AgentError::with_message(ErrorKind::IoError, "the file could not be read"))?;
@@ -559,12 +560,13 @@ fn map_load_error(err: io::Error) -> AgentError {
     // AD14: do not echo arbitrary file text into error messages.
     AgentError::with_message(
         ErrorKind::IoError,
-        "the file is not a valid version 2 or 3 test sheet",
+        "the file is not a valid version 2, 3, or 4 test sheet",
     )
 }
 
-/// Serialises `doc` as RON v3 and writes it atomically to `target` via a sibling temporary file,
-/// enforcing [`MAX_FILE_BYTES`] (AK2) so every saved file can be reopened within the limit.
+/// Serialises `doc` as RON v3 (when `ext` is empty) or v4 (when `ext` is non-empty, `EQ3`, `EK7`)
+/// and writes it atomically to `target` via a sibling temporary file, enforcing
+/// [`MAX_FILE_BYTES`] (AK2) so every saved file can be reopened within the limit.
 pub fn save_doc(doc: &Doc, target: &Path) -> Result<(), AgentError> {
     let mut bytes = Vec::new();
     doc.save(&mut bytes).map_err(|_| {
@@ -849,15 +851,15 @@ mod tests {
         let base = TempDir::new("ak2");
         let roots = Roots::new([base.path()]).unwrap();
 
-        // Unsupported versions (v4 and v1, `PTC-version-refuse`).
+        // Unsupported versions (v5 and v1, `PTC-version-refuse`, bumped from v4 in E2.1).
         for (name, body) in [
             (
-                "v4.ron",
-                "(version:4,revision:0,parts:[],wires:[],labels:[])",
+                "v5.ron",
+                "(version:5,revision:0,parts:[],wires:[],labels:[])",
             ),
             (
-                "v4_v3shape.ron",
-                "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],extra:1)",
+                "v5_v4shape.ron",
+                "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},extra:1)",
             ),
             ("v1.ron", "(version:1,parts:[],wires:[],labels:[])"),
         ] {
@@ -924,7 +926,7 @@ mod tests {
         assert_eq!(err.code(), ErrorCode::IoError);
         assert_eq!(
             err.message,
-            "the file is not a valid version 2 or 3 test sheet"
+            "the file is not a valid version 2, 3, or 4 test sheet"
         );
 
         // Over AK2 (8 MiB + 1 byte).
@@ -1199,5 +1201,37 @@ mod tests {
                 ErrorCode::PathOutsideRoot
             );
         });
+    }
+
+    #[test]
+    fn e2_1_ron_v4_ext_round_trips_through_agent_file_host() {
+        let base = TempDir::new("v4-ext");
+        let roots = Roots::new([base.path()]).unwrap();
+        let v4_path = base.path().join("with_ext.ron");
+        let mut doc = Doc::new();
+        let ns = omnia_doc::PluginNamespace::parse("org.example.layout").unwrap();
+        doc.apply(omnia_doc::Command::PluginPatch {
+            namespace: ns.clone(),
+            label: "Tag sheet".into(),
+            schematic_ops: Vec::new(),
+            ext_ops: vec![omnia_doc::ExtOp::SetDoc(omnia_doc::ExtEntry {
+                schema_version: 1,
+                payload: omnia_doc::ExtPayload::Text("{\"grid\":100}".into()),
+            })],
+        })
+        .unwrap();
+
+        save_doc(&doc, &v4_path).unwrap();
+        let saved_text = fs::read_to_string(&v4_path).unwrap();
+        assert!(saved_text.contains("version: 4"));
+        assert!(saved_text.contains("org.example.layout"));
+
+        let canon = roots.resolve_read("with_ext.ron").unwrap();
+        let reopened = open_doc(&canon).unwrap();
+        assert_eq!(reopened, doc);
+        assert_eq!(
+            reopened.doc_ext("org.example.layout"),
+            doc.doc_ext("org.example.layout")
+        );
     }
 }

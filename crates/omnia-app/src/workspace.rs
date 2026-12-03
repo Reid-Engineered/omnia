@@ -4901,7 +4901,7 @@ mod tests {
         let future_path = dir.file("future.omnia");
         std::fs::write(
             &future_path,
-            "(version: 4, revision: 0, part_defs: [], parts: [], wires: [], labels: [])",
+            "(version: 5, revision: 0, part_defs: [], parts: [], wires: [], labels: [], ext: {})",
         )
         .unwrap();
         let corrupt_path = dir.file("corrupt.omnia");
@@ -4933,7 +4933,7 @@ mod tests {
         let cases: [(&Path, ErrorCheck); 3] = [
             (&future_path, |err| {
                 assert!(
-                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('4')),
+                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('5')),
                     "unexpected error: {:?}",
                     err.error
                 );

@@ -15,8 +15,8 @@ use std::{
 use smallvec::SmallVec;
 
 use crate::{
-    Change, Command, CommandError, Connectivity, GeomError, NetId, Orient, Pt, Rect, SpatialIndex,
-    TextField,
+    Change, Command, CommandError, Connectivity, DocExt, ExtEntry, GeomError, NetId, Orient, Pt,
+    Rect, SpatialIndex, TextField,
     arena::Arena,
     part_def::{DefArena, EmbeddedPartDef, ParamValue, Params, PartDefId},
     points::{End, Points},
@@ -25,7 +25,7 @@ use crate::{
 
 macro_rules! id {
     ($name:ident, $repr:ty) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub $repr);
     };
 }
@@ -52,7 +52,7 @@ impl SymbolId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ItemId {
     Part(PartId),
     Wire(WireId),
@@ -142,6 +142,8 @@ pub struct Doc {
     pub(crate) history: History,
     /// Definition table (`PD8`): referenced and retained records, never renumbered.
     pub(crate) part_defs: DefArena,
+    /// Namespaced plugin extension metadata (`ED5`, `EK6`, `E2.1`).
+    pub(crate) ext: DocExt,
     /// Per-value lineage token (`CD18`, `C1.9`); excluded from `PartialEq` and serialization.
     lineage: DocLineage,
     revision: u64,
@@ -158,6 +160,7 @@ impl Default for Doc {
             connectivity: Connectivity::default(),
             history: History::default(),
             part_defs: DefArena::default(),
+            ext: DocExt::default(),
             lineage: DocLineage::fresh(),
             revision: 0,
         }
@@ -176,6 +179,7 @@ pub(crate) struct Snapshot {
     wires: Arena<Wire>,
     labels: Arena<Label>,
     part_defs: DefArena,
+    ext: DocExt,
 }
 
 impl Doc {
@@ -198,6 +202,7 @@ impl Doc {
             connectivity: self.connectivity.clone(),
             history: History::default(),
             part_defs: self.part_defs.clone(),
+            ext: self.ext.clone(),
             lineage: DocLineage::fresh(),
             revision: self.revision,
         }
@@ -212,6 +217,7 @@ impl Doc {
             wires: self.wires.clone(),
             labels: self.labels.clone(),
             part_defs: self.part_defs.clone(),
+            ext: self.ext.clone(),
         }
     }
 
@@ -318,6 +324,51 @@ impl Doc {
     /// Whether `redo` would change the document.
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    /// Optional human-readable label attached to the next undo step (e.g. from `PluginPatch`, `ED6`).
+    #[must_use]
+    pub fn undo_label(&self) -> Option<&str> {
+        self.history.undo_label()
+    }
+
+    /// Optional human-readable label attached to the next redo step (e.g. from `PluginPatch`, `ED6`).
+    #[must_use]
+    pub fn redo_label(&self) -> Option<&str> {
+        self.history.redo_label()
+    }
+
+    /// Document-level plugin extension entry for namespace `ns`, if present (`ED5`, `E2.1`).
+    #[must_use]
+    pub fn doc_ext(&self, ns: &str) -> Option<&ExtEntry> {
+        self.ext.doc_entry(ns)
+    }
+
+    /// Non-empty plugin namespaces present in this document (doc or item level), sorted
+    /// lexicographically (`ED5`, `EINV9`, `E2.1`).
+    pub fn doc_ext_namespaces(&self) -> impl Iterator<Item = &str> {
+        self.ext.namespaces()
+    }
+
+    /// Item-level plugin extension entry attached to `item` in namespace `ns`, if present (`ED5`, `E2.1`).
+    #[must_use]
+    pub fn item_ext(&self, item: ItemId, ns: &str) -> Option<&ExtEntry> {
+        self.ext.item_entry(item, ns)
+    }
+
+    /// Read-only view of all namespaced plugin extension metadata stored on the document (`ED5`, `E2.1`).
+    #[must_use]
+    pub fn ext(&self) -> &DocExt {
+        &self.ext
+    }
+
+    #[inline]
+    pub(crate) fn item_exists(&self, item: ItemId) -> bool {
+        match item {
+            ItemId::Part(id) => self.parts.get(id.0).is_some(),
+            ItemId::Wire(id) => self.wires.get(id.0).is_some(),
+            ItemId::Label(id) => self.labels.get(id.0).is_some(),
+        }
     }
 
     /// Number of live parts.

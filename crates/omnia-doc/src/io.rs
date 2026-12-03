@@ -1,10 +1,14 @@
-//! Versioned RON test sheets (`PK9`, `PD8`). Derived state is rebuilt through validated inserts.
+//! Versioned RON test sheets (`PK9`, `PD8`, `EK7`, `EQ3`). Derived state is rebuilt through
+//! validated inserts.
 //!
-//! `Doc::save` writes RON `version: 3` with the deduplicated `part_defs` table indexed by
+//! `Doc::save` writes RON `version: 3` when `ext` is empty (`EQ3`) or `version: 4` when any `ext`
+//! block is present (`EK7`), preserving the deduplicated `part_defs` table indexed by
 //! `PartDefId` (`None` for retained or empty slots, trailing `None`s kept so the arena length
-//! survives without renumbering) and per-part `def` + `params` (no duplicated pin/bound geometry).
-//! `Doc::load` reads `version: 3` through `validate` and `validate_instance`, migrates `version: 2`
-//! strictly into unmodelled definitions (`PD8`, `XD1`), and refuses every other version.
+//! survives without renumbering), per-part `def` + `params` (no duplicated pin/bound geometry),
+//! and sorted `DocExt` metadata.
+//! `Doc::load` reads `version: 3` and `version: 4` through `validate` and `validate_instance`,
+//! migrates `version: 2` strictly into unmodelled definitions (`PD8`, `XD1`), and refuses every
+//! other version (`v1` and `v5+`).
 
 use std::{
     collections::BTreeMap,
@@ -20,8 +24,10 @@ use serde::{
 };
 
 use crate::{
-    EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64, ParamKind,
-    ParamValue, Params, PartDefId, PinRole, PrimitiveKind, SupplyDecl,
+    DocExt, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, ExtEntry,
+    ExtPayload, FiniteF64, MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES, ParamKind, ParamValue,
+    Params, PartDefId, PinRole, PluginNamespace, PrimitiveKind, SupplyDecl,
+    ext::{decode_base64, encode_base64},
 };
 
 use super::*;
@@ -75,6 +81,171 @@ struct SheetV3 {
     parts: Vec<Option<PartRecordV3>>,
     wires: Vec<Option<(Coords, Coords)>>,
     labels: Vec<Option<(Coords, String)>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename = "Sheet", deny_unknown_fields)]
+struct SheetV4 {
+    version: u32,
+    revision: u64,
+    part_defs: Vec<Option<PartDefRecord>>,
+    parts: Vec<Option<PartRecordV3>>,
+    wires: Vec<Option<(Coords, Coords)>>,
+    labels: Vec<Option<(Coords, String)>>,
+    ext: UniqueExtMap,
+}
+
+#[derive(Debug)]
+struct UniqueExtMap(BTreeMap<PluginNamespace, NamespaceExtRecord>);
+
+impl<'de> Deserialize<'de> for UniqueExtMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ExtMapVisitor;
+
+        impl<'de> Visitor<'de> for ExtMapVisitor {
+            type Value = UniqueExtMap;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of unique EK2 plugin namespaces to extension blocks")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if out.len() >= MAX_EXT_NAMESPACES {
+                        return Err(de::Error::custom(
+                            "ext exceeds EK6 maximum of 32 namespaces",
+                        ));
+                    }
+                    let ns = PluginNamespace::parse(&key).map_err(|_| {
+                        de::Error::custom(format!("invalid EK2 plugin namespace {key:?}"))
+                    })?;
+                    if out.contains_key(&ns) {
+                        return Err(de::Error::custom(format!(
+                            "duplicate plugin namespace {key:?}"
+                        )));
+                    }
+                    let value = map.next_value::<NamespaceExtRecord>()?;
+                    out.insert(ns, value);
+                }
+                Ok(UniqueExtMap(out))
+            }
+        }
+
+        deserializer.deserialize_map(ExtMapVisitor)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamespaceExtRecord {
+    doc: Option<ExtEntryRecord>,
+    items: UniqueItemExtMap,
+}
+
+#[derive(Debug)]
+struct UniqueItemExtMap(BTreeMap<ItemIdRecord, ExtEntryRecord>);
+
+impl<'de> Deserialize<'de> for UniqueItemExtMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Even the smallest compact RON item entry exceeds 32 bytes, so > 8,192 entries cannot
+        // fit within the 256 KiB per-namespace cap (`EK6`).
+        const MAX_ITEMS_IN_NAMESPACE: usize = MAX_EXT_NAMESPACE_BYTES / 32;
+
+        struct ItemExtVisitor;
+
+        impl<'de> Visitor<'de> for ItemExtVisitor {
+            type Value = UniqueItemExtMap;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of unique ItemIds to extension entries")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some(key) = map.next_key::<ItemIdRecord>()? {
+                    if out.len() >= MAX_ITEMS_IN_NAMESPACE {
+                        return Err(de::Error::custom(
+                            "ext namespace exceeds maximum item entry count",
+                        ));
+                    }
+                    if out.contains_key(&key) {
+                        return Err(de::Error::custom(format!(
+                            "duplicate item extension entry for {key:?}"
+                        )));
+                    }
+                    let value = map.next_value::<ExtEntryRecord>()?;
+                    out.insert(key, value);
+                }
+                Ok(UniqueItemExtMap(out))
+            }
+        }
+
+        deserializer.deserialize_map(ItemExtVisitor)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum ItemIdRecord {
+    Part(u32),
+    Wire(u32),
+    Label(u32),
+}
+
+impl From<ItemId> for ItemIdRecord {
+    fn from(id: ItemId) -> Self {
+        match id {
+            ItemId::Part(p) => Self::Part(p.0),
+            ItemId::Wire(w) => Self::Wire(w.0),
+            ItemId::Label(l) => Self::Label(l.0),
+        }
+    }
+}
+
+impl From<ItemIdRecord> for ItemId {
+    fn from(rec: ItemIdRecord) -> Self {
+        match rec {
+            ItemIdRecord::Part(p) => Self::Part(PartId(p)),
+            ItemIdRecord::Wire(w) => Self::Wire(WireId(w)),
+            ItemIdRecord::Label(l) => Self::Label(LabelId(l)),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtEntryRecord {
+    schema_version: u32,
+    payload: ExtPayloadRecord,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum ExtPayloadRecord {
+    Text(String),
+    Bytes(String),
+}
+
+impl ExtEntryRecord {
+    fn into_entry(self) -> io::Result<ExtEntry> {
+        let payload = match self.payload {
+            ExtPayloadRecord::Text(text) => {
+                if text.len() > MAX_EXT_NAMESPACE_BYTES {
+                    return Err(invalid("ext text payload exceeds EK6 256 KiB cap"));
+                }
+                ExtPayload::Text(text.into())
+            }
+            ExtPayloadRecord::Bytes(b64) => {
+                const MAX_DECODED_BYTES: usize = (MAX_EXT_NAMESPACE_BYTES / 4) * 3;
+                let bytes = decode_base64(&b64, MAX_DECODED_BYTES).map_err(invalid)?;
+                ExtPayload::Bytes(bytes.into())
+            }
+        };
+        Ok(ExtEntry {
+            schema_version: self.schema_version,
+            payload,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -254,6 +425,7 @@ enum EmbeddedSimBindingRecord {
 enum ParsedSheet {
     V2(SheetV2),
     V3(SheetV3),
+    V4(SheetV4),
     Unsupported(u32),
     Fallback(u32),
 }
@@ -302,6 +474,18 @@ enum FieldV3 {
     Parts,
     Wires,
     Labels,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum FieldV4 {
+    Version,
+    Revision,
+    PartDefs,
+    Parts,
+    Wires,
+    Labels,
+    Ext,
 }
 
 impl<'de> Deserialize<'de> for ParsedSheet {
@@ -439,6 +623,68 @@ impl<'de> Deserialize<'de> for ParsedSheet {
                             labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
                         }))
                     }
+                    4 => {
+                        let mut revision = None;
+                        let mut part_defs = None;
+                        let mut parts = None;
+                        let mut wires = None;
+                        let mut labels = None;
+                        let mut ext = None;
+                        while let Some(key) = map.next_key::<FieldV4>()? {
+                            match key {
+                                FieldV4::Version => {
+                                    return Err(de::Error::duplicate_field("version"));
+                                }
+                                FieldV4::Revision => {
+                                    if revision.is_some() {
+                                        return Err(de::Error::duplicate_field("revision"));
+                                    }
+                                    revision = Some(map.next_value()?);
+                                }
+                                FieldV4::PartDefs => {
+                                    if part_defs.is_some() {
+                                        return Err(de::Error::duplicate_field("part_defs"));
+                                    }
+                                    part_defs = Some(map.next_value()?);
+                                }
+                                FieldV4::Parts => {
+                                    if parts.is_some() {
+                                        return Err(de::Error::duplicate_field("parts"));
+                                    }
+                                    parts = Some(map.next_value()?);
+                                }
+                                FieldV4::Wires => {
+                                    if wires.is_some() {
+                                        return Err(de::Error::duplicate_field("wires"));
+                                    }
+                                    wires = Some(map.next_value()?);
+                                }
+                                FieldV4::Labels => {
+                                    if labels.is_some() {
+                                        return Err(de::Error::duplicate_field("labels"));
+                                    }
+                                    labels = Some(map.next_value()?);
+                                }
+                                FieldV4::Ext => {
+                                    if ext.is_some() {
+                                        return Err(de::Error::duplicate_field("ext"));
+                                    }
+                                    ext = Some(map.next_value()?);
+                                }
+                            }
+                        }
+                        Ok(ParsedSheet::V4(SheetV4 {
+                            version,
+                            revision: revision
+                                .ok_or_else(|| de::Error::missing_field("revision"))?,
+                            part_defs: part_defs
+                                .ok_or_else(|| de::Error::missing_field("part_defs"))?,
+                            parts: parts.ok_or_else(|| de::Error::missing_field("parts"))?,
+                            wires: wires.ok_or_else(|| de::Error::missing_field("wires"))?,
+                            labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
+                            ext: ext.ok_or_else(|| de::Error::missing_field("ext"))?,
+                        }))
+                    }
                     other => {
                         while let Some(key) = map.next_key::<MaybeVersionKey>()? {
                             if matches!(key, MaybeVersionKey::Version) {
@@ -459,6 +705,7 @@ impl<'de> Deserialize<'de> for ParsedSheet {
             "parts",
             "wires",
             "labels",
+            "ext",
         ];
         deserializer.deserialize_struct("Sheet", FIELDS, SheetVisitor)
     }
@@ -833,7 +1080,8 @@ impl PartDefRecord {
     }
 }
 
-/// Zero-copy borrowed serialization views matching [`SheetV3`] byte-for-byte (`PB4`, `UB10`).
+/// Zero-copy borrowed serialization views matching [`SheetV3`] and [`SheetV4`] byte-for-byte
+/// (`PB4`, `UB10`, `EK7`).
 #[derive(Serialize)]
 #[serde(rename = "Sheet")]
 struct SheetV3Ref<'a> {
@@ -843,6 +1091,93 @@ struct SheetV3Ref<'a> {
     parts: PartsSeq<'a>,
     wires: WiresSeq<'a>,
     labels: LabelsSeq<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename = "Sheet")]
+struct SheetV4Ref<'a> {
+    version: u32,
+    revision: u64,
+    part_defs: PartDefsSeq<'a>,
+    parts: PartsSeq<'a>,
+    wires: WiresSeq<'a>,
+    labels: LabelsSeq<'a>,
+    ext: ExtMapRef<'a>,
+}
+
+struct ExtMapRef<'a>(&'a DocExt);
+
+impl Serialize for ExtMapRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.namespaces.len()))?;
+        for (ns, block) in &self.0.namespaces {
+            map.serialize_entry(
+                ns.as_str(),
+                &NamespaceExtRecordRef {
+                    doc: block
+                        .doc
+                        .as_ref()
+                        .map(|stored| ExtEntryRecordRef::from_entry(&stored.entry)),
+                    items: ItemExtMapRef(&block.items),
+                },
+            )?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct NamespaceExtRecordRef<'a> {
+    doc: Option<ExtEntryRecordRef<'a>>,
+    items: ItemExtMapRef<'a>,
+}
+
+struct ItemExtMapRef<'a>(&'a BTreeMap<ItemId, crate::ext::StoredExtEntry>);
+
+impl Serialize for ItemExtMapRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (&item, stored) in self.0 {
+            map.serialize_entry(
+                &ItemIdRecord::from(item),
+                &ExtEntryRecordRef::from_entry(&stored.entry),
+            )?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct ExtEntryRecordRef<'a> {
+    schema_version: u32,
+    payload: ExtPayloadRecordRef<'a>,
+}
+
+impl<'a> ExtEntryRecordRef<'a> {
+    fn from_entry(entry: &'a ExtEntry) -> Self {
+        let payload = match &entry.payload {
+            ExtPayload::Text(text) => ExtPayloadRecordRef::Text(text.as_ref()),
+            ExtPayload::Bytes(bytes) => ExtPayloadRecordRef::Bytes(Base64Bytes(bytes.as_ref())),
+        };
+        Self {
+            schema_version: entry.schema_version,
+            payload,
+        }
+    }
+}
+
+#[derive(Serialize)]
+enum ExtPayloadRecordRef<'a> {
+    Text(&'a str),
+    Bytes(Base64Bytes<'a>),
+}
+
+struct Base64Bytes<'a>(&'a [u8]);
+
+impl Serialize for Base64Bytes<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&encode_base64(self.0))
+    }
 }
 
 struct PartDefsSeq<'a>(&'a DefArena);
@@ -1258,39 +1593,60 @@ impl Doc {
         }
     }
 
-    /// Serializes version 3 RON (`PK9`, `PD8`) directly into a pre-sized byte buffer without
-    /// allocating an intermediate owned sheet snapshot (`PB4`, `UB10`).
+    fn sheet_v4_ref(&self) -> SheetV4Ref<'_> {
+        SheetV4Ref {
+            version: 4,
+            revision: self.revision,
+            part_defs: PartDefsSeq(&self.part_defs),
+            parts: PartsSeq(&self.parts),
+            wires: WiresSeq(&self.wires),
+            labels: LabelsSeq(&self.labels),
+            ext: ExtMapRef(&self.ext),
+        }
+    }
+
+    /// Serializes version 3 RON (when `ext` is empty, `EQ3`) or version 4 RON (when `ext` is
+    /// non-empty, `EK7`) directly into a pre-sized byte buffer without allocating an
+    /// intermediate owned sheet snapshot (`PB4`, `UB10`).
     pub fn save_to_bytes(&self) -> io::Result<Vec<u8>> {
         let est = 4096usize
             .saturating_add(self.parts.slots.len().saturating_mul(260))
             .saturating_add(self.wires.slots.len().saturating_mul(64))
-            .saturating_add(self.labels.slots.len().saturating_mul(64));
+            .saturating_add(self.labels.slots.len().saturating_mul(64))
+            .saturating_add(self.ext.estimated_pretty_ron_bytes());
         let mut text = String::with_capacity(est);
         let mut ser = ron::ser::Serializer::new(&mut text, Some(ron::ser::PrettyConfig::default()))
             .map_err(invalid)?;
-        self.sheet_v3_ref().serialize(&mut ser).map_err(invalid)?;
+        if self.ext.is_empty() {
+            self.sheet_v3_ref().serialize(&mut ser).map_err(invalid)?;
+        } else {
+            self.sheet_v4_ref().serialize(&mut ser).map_err(invalid)?;
+        }
         Ok(text.into_bytes())
     }
 
-    /// Writes version 3 RON (`PK9`, `PD8`), including the deduplicated `part_defs` table (with
-    /// `None` at retained or empty slots and trailing `None`s preserved so arena length and ids
-    /// survive without renumbering), per-part `def` + `params`, reserved item slots and revision,
-    /// in stable slot order.
+    /// Writes RON (`PK9`, `PD8`, `EK7`, `EQ3`), including the deduplicated `part_defs` table
+    /// (with `None` at retained or empty slots and trailing `None`s preserved so arena length and
+    /// ids survive without renumbering), per-part `def` + `params`, reserved item slots,
+    /// revision, and (when non-empty, `version: 4`) sorted `ext` metadata.
     pub fn save(&self, mut w: impl Write) -> io::Result<()> {
         let bytes = self.save_to_bytes()?;
         w.write_all(&bytes)
     }
 
-    /// Loads a self-contained RON test sheet (`PK9`, `PD8`), validating definitions, instances
-    /// and geometry and rebuilding incidence, spatial index and connectivity.
+    /// Loads a self-contained RON test sheet (`PK9`, `PD8`, `EK7`), validating definitions,
+    /// instances, geometry and extension metadata and rebuilding incidence, spatial index and
+    /// connectivity.
     ///
+    /// - `version: 4`: same schema as `version: 3`, plus namespaced `ext` validated under `EK2`,
+    ///   `EK6` and `EQ2` (refusing orphaned item references, duplicate keys and invalid base64).
     /// - `version: 3`: validates every definition through [`crate::part_def::validate`] (`PD10`)
     ///   and every part through [`crate::part_def::validate_instance`] (`PD8`, `PINV12`), taking
     ///   part pin and art geometry from the referenced definition.
     /// - `version: 2`: strict migration (`PD8`, `XD1`): each unique
     ///   `(symbol, local_pins, local_bounds)` tuple becomes one unmodelled definition in part-slot
     ///   order, with empty `params` on every loaded part.
-    /// - Any other version is refused with `InvalidData` (`"unsupported test-sheet version"`).
+    /// - Any other version (`v1`, `v5+`) is refused with `InvalidData` (`UnsupportedVersionError`).
     pub fn load(mut r: impl Read) -> io::Result<Self> {
         let mut bytes = Vec::new();
         r.read_to_end(&mut bytes)?;
@@ -1298,6 +1654,7 @@ impl Doc {
         match parsed {
             ParsedSheet::V2(sheet) => Self::load_v2(sheet),
             ParsedSheet::V3(sheet) => Self::load_v3(sheet),
+            ParsedSheet::V4(sheet) => Self::load_v4(sheet),
             ParsedSheet::Fallback(2) => {
                 let sheet: SheetV2 = ron::de::from_bytes(&bytes).map_err(invalid)?;
                 Self::load_v2(sheet)
@@ -1305,6 +1662,10 @@ impl Doc {
             ParsedSheet::Fallback(3) => {
                 let sheet: SheetV3 = ron::de::from_bytes(&bytes).map_err(invalid)?;
                 Self::load_v3(sheet)
+            }
+            ParsedSheet::Fallback(4) => {
+                let sheet: SheetV4 = ron::de::from_bytes(&bytes).map_err(invalid)?;
+                Self::load_v4(sheet)
             }
             ParsedSheet::Unsupported(version) | ParsedSheet::Fallback(version) => {
                 Err(invalid(UnsupportedVersionError { version }))
@@ -1355,18 +1716,64 @@ impl Doc {
 
     fn load_v3(sheet: SheetV3) -> io::Result<Self> {
         debug_assert_eq!(sheet.version, 3);
-        for len in [
-            sheet.part_defs.len(),
-            sheet.parts.len(),
-            sheet.wires.len(),
-            sheet.labels.len(),
-        ] {
+        Self::load_v3_body(
+            sheet.revision,
+            sheet.part_defs,
+            sheet.parts,
+            sheet.wires,
+            sheet.labels,
+        )
+    }
+
+    fn load_v4(sheet: SheetV4) -> io::Result<Self> {
+        debug_assert_eq!(sheet.version, 4);
+        let mut doc = Self::load_v3_body(
+            sheet.revision,
+            sheet.part_defs,
+            sheet.parts,
+            sheet.wires,
+            sheet.labels,
+        )?;
+        for (ns, block) in sheet.ext.0 {
+            let doc_entry = block
+                .doc
+                .map(ExtEntryRecord::into_entry)
+                .transpose()
+                .map_err(|err| invalid(format!("ext {ns}: {err}")))?;
+            let mut items = Vec::with_capacity(block.items.0.len());
+            for (item_rec, entry_rec) in block.items.0 {
+                let item = ItemId::from(item_rec);
+                if !doc.item_exists(item) {
+                    return Err(invalid(format!(
+                        "ext {ns}: item {item:?} does not exist in document"
+                    )));
+                }
+                let entry = entry_rec
+                    .into_entry()
+                    .map_err(|err| invalid(format!("ext {ns} item {item:?}: {err}")))?;
+                items.push((item, entry));
+            }
+            doc.ext
+                .insert_loaded_namespace(ns, doc_entry, items)
+                .map_err(|msg| invalid(format!("ext: {msg}")))?;
+        }
+        Ok(doc)
+    }
+
+    fn load_v3_body(
+        revision: u64,
+        part_defs: Vec<Option<PartDefRecord>>,
+        parts: Vec<Option<PartRecordV3>>,
+        wires: Vec<Option<(Coords, Coords)>>,
+        labels: Vec<Option<(Coords, String)>>,
+    ) -> io::Result<Self> {
+        for len in [part_defs.len(), parts.len(), wires.len(), labels.len()] {
             if len > u32::MAX as usize {
                 return Err(invalid("arena id space exhausted"));
             }
         }
         let mut doc = Self::new();
-        for (idx, slot) in sheet.part_defs.into_iter().enumerate() {
+        for (idx, slot) in part_defs.into_iter().enumerate() {
             match slot {
                 Some(rec) => {
                     let def = rec
@@ -1379,7 +1786,7 @@ impl Doc {
                 None => doc.part_defs.push_slot(None),
             }
         }
-        for (idx, slot) in sheet.parts.into_iter().enumerate() {
+        for (idx, slot) in parts.into_iter().enumerate() {
             if let Some(p) = slot {
                 let def_id = PartDefId(p.def);
                 let def = doc.part_defs.get_arc(def_id).ok_or_else(|| {
@@ -1459,8 +1866,8 @@ impl Doc {
             }
             seen_defs.insert(def, def_id);
         }
-        Self::load_wires_and_labels(&mut doc, sheet.wires, sheet.labels)?;
-        doc.revision = sheet.revision;
+        Self::load_wires_and_labels(&mut doc, wires, labels)?;
+        doc.revision = revision;
         Ok(doc)
     }
 
@@ -1514,6 +1921,7 @@ impl Doc {
                 .iter()
                 .flatten()
                 .all(|stored| self.part_defs.get(stored.def) == other.part_defs.get(stored.def))
+            && self.ext == other.ext
     }
 }
 
@@ -1522,6 +1930,7 @@ impl Doc {
 // PD8: every slot's `def` and `params`, the definition arena length and the records of
 // referenced definitions are persistent too; retained records are history state and are
 // neither saved nor compared.
+// E2.1 / ED5: namespaced `DocExt` blocks are persistent content and participate in both `==` and `content_eq`.
 impl PartialEq for Doc {
     fn eq(&self, other: &Self) -> bool {
         self.revision == other.revision
@@ -1529,6 +1938,7 @@ impl PartialEq for Doc {
             && self.wires.slots == other.wires.slots
             && self.labels.slots == other.labels.slots
             && self.part_defs.referenced_eq(&other.part_defs)
+            && self.ext == other.ext
     }
 }
 impl Eq for Doc {}
@@ -1935,22 +2345,25 @@ mod tests {
         assert_eq!(loaded.part_def_id(new_pid), Some(PartDefId(2)));
     }
 
-    /// `PTC-version-refuse` (doc half) and corrupt geometry checks (`PK9`).
+    /// `PTC-version-refuse` (doc half) and corrupt geometry checks (`PK9`, `EK7`).
     #[test]
     fn rejects_corrupt_geometry_and_versions() {
         for text in [
             "garbage",
-            "(version:4,revision:0,parts:[],wires:[],labels:[])",
-            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
+            "(version:5,revision:0,parts:[],wires:[],labels:[])",
+            "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},future:1)",
             "(version:1,revision:0,parts:[],wires:[],labels:[])",
             "(version:1,parts:[],wires:[],labels:[])",
-            "(revision:0,version:4,parts:[],wires:[],labels:[])",
+            "(revision:0,version:5,parts:[],wires:[],labels:[])",
             "(version:0,revision:0,part_defs:[],parts:[],wires:[],labels:[])",
             "(version:2,revision:0,parts:[],wires:[Some(((0,0),(1,1)))],labels:[])",
             "(version:2,revision:0,parts:[],wires:[Some(((0,0),(0,0)))],labels:[])",
             "(version:2,revision:0,parts:[],wires:[],labels:[Some(((1000000001,0),\"bad\"))])",
             "(version:3,revision:0,part_defs:[],parts:[],wires:[Some(((0,0),(1,1)))],labels:[])",
             "(version:3,revision:0,part_defs:[],parts:[],wires:[],labels:[],extra:1)",
+            "(version:3,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{})",
+            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[])",
+            "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},future:1)",
             "(version:2,revision:0,part_defs:[],parts:[],wires:[],labels:[])",
         ] {
             assert_eq!(
@@ -1961,11 +2374,12 @@ mod tests {
         }
         // Unsupported versions specifically wrap `UnsupportedVersionError`.
         for (expected_ver, text) in [
-            (4, "(version:4,revision:0,parts:[],wires:[],labels:[])"),
+            (5, "(version:5,revision:0,parts:[],wires:[],labels:[])"),
             (
-                4,
-                "(version:4,revision:0,part_defs:[],parts:[],wires:[],labels:[],future:1)",
+                5,
+                "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},future:1)",
             ),
+            (5, "(revision:0,version:5,parts:[],wires:[],labels:[])"),
             (1, "(version:1,parts:[],wires:[],labels:[])"),
             (1, "(revision:0,version:1,parts:[],wires:[],labels:[])"),
         ] {
@@ -1993,6 +2407,17 @@ mod tests {
         let v3 = "(labels:[],wires:[],parts:[],part_defs:[],revision:9,version:3)";
         let d3 = Doc::load(v3.as_bytes()).unwrap();
         assert_eq!(d3.revision(), 9);
+
+        let v4 = "(ext:{\"org.example.tool\":(doc:Some((schema_version:2,payload:Text(\"ok\"))),items:{})},labels:[],wires:[],parts:[],part_defs:[],revision:11,version:4)";
+        let d4 = Doc::load(v4.as_bytes()).unwrap();
+        assert_eq!(d4.revision(), 11);
+        assert_eq!(
+            d4.doc_ext("org.example.tool"),
+            Some(&ExtEntry {
+                schema_version: 2,
+                payload: ExtPayload::Text("ok".into()),
+            })
+        );
 
         // Named v2 structs (`Sheet(...)` / `PartRecord(...)`) with `version` first and later.
         let named_v2_first = r#"Sheet(
@@ -3188,5 +3613,62 @@ mod tests {
             doc.save(Broken).unwrap_err().kind(),
             io::ErrorKind::BrokenPipe
         );
+    }
+
+    proptest! {
+        #![proptest_config(crate::proptest_config(64))]
+        /// Verifies that `DocExt::serialized_bytes` matches actual compact RON serialization
+        /// byte-for-byte across arbitrary `Text`/`Bytes`, namespaces and item targets (`EK6`).
+        #[test]
+        fn ek6_compact_ron_bytes_matches_actual_serializer_len(
+            ns_specs in prop::collection::vec(
+                (
+                    "[a-z]{2,8}\\.[a-z0-9-]{2,8}",
+                    prop::option::of((any::<u32>(), any::<bool>(), prop::collection::vec(any::<u8>(), 0..96))),
+                    prop::collection::vec((0u8..3, 0u32..500, any::<u32>(), any::<bool>(), prop::collection::vec(any::<u8>(), 0..96)), 0..5),
+                ),
+                1..6
+            )
+        ) {
+            let mut ext = DocExt::default();
+            let make_entry = |ver: u32, is_bytes: bool, raw: Vec<u8>| -> ExtEntry {
+                let payload = if is_bytes {
+                    ExtPayload::Bytes(raw.into())
+                } else {
+                    let s: String = raw.into_iter().map(|b| match b % 6 {
+                        0 => '"',
+                        1 => '\\',
+                        2 => '\n',
+                        3 => '\t',
+                        4 => char::from(b'a' + (b % 26)),
+                        _ => 'Ω',
+                    }).collect();
+                    ExtPayload::Text(s.into())
+                };
+                ExtEntry { schema_version: ver, payload }
+            };
+            for (ns_raw, doc_spec, item_specs) in ns_specs {
+                let Ok(ns) = PluginNamespace::parse(&ns_raw) else {
+                    continue;
+                };
+                if let Some((ver, is_bytes, raw)) = doc_spec {
+                    ext.set_or_remove_doc(&ns, Some(make_entry(ver, is_bytes, raw)));
+                }
+                for (kind, id, ver, is_bytes, raw) in item_specs {
+                    let item = match kind {
+                        0 => ItemId::Part(PartId(id)),
+                        1 => ItemId::Wire(WireId(id)),
+                        _ => ItemId::Label(LabelId(id)),
+                    };
+                    ext.set_or_remove_item(&ns, item, Some(make_entry(ver, is_bytes, raw)));
+                }
+            }
+            if !ext.is_empty() {
+                let actual = ron::ser::to_string(&ExtMapRef(&ext)).unwrap();
+                prop_assert_eq!(ext.serialized_bytes(), actual.len());
+            } else {
+                prop_assert_eq!(ext.serialized_bytes(), 0);
+            }
+        }
     }
 }

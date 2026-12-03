@@ -502,7 +502,8 @@ pub enum CommandError { OutOfBounds, InvalidWire, MissingItem(ItemId),
                         DuplicateItem(ItemId), InvalidTextField { item: ItemId, field: TextField },
                         Follow(FollowError), Segment(Blocker), Capture { wire: WireId, blocker: Blocker },
                         OffLattice(Pt), InvalidParam { part: PartId, name: Arc<str> },
-                        InvalidDef(DefError), InvalidInstance(InstanceError), MissingDef(PartDefId) }
+                        InvalidDef(DefError), InvalidInstance(InstanceError), MissingDef(PartDefId),
+                        InvalidPluginNamespace, NestedPluginPatch, InvalidExtTarget, ExtLimitExceeded } // E2.1
 pub enum Command {
     PlacePart { part: Part, local_pins: Vec<Pt>, local_bounds: Rect, def: PlaceDef, params: Params }, // P2.2 (parts-plan.md PD8)
     AddWires(Vec<Wire>),
@@ -516,6 +517,7 @@ pub enum Command {
     SetParam { part: PartId, name: Arc<str>, value: Option<ParamValue> }, // P2.2 (parts-plan.md PD6, PD8)
     UpdatePartDef { from: PartDefId, to: Arc<EmbeddedPartDef> },          // P2.2 (parts-plan.md PD8, PD9)
     Paste { clip: Clip, at: Pt },
+    PluginPatch { namespace: PluginNamespace, label: Arc<str>, schematic_ops: Vec<Command>, ext_ops: Vec<ExtOp> }, // E2.1 (plugin-plan.md ED6)
     Batch(Vec<Command>),
 }
 // T7.1/P2.2 (clip.rs): self-contained copy/paste payload and deterministic origin/designator rules.
@@ -543,7 +545,8 @@ pub struct Change { pub lineage: DocLineage, pub revision: u64, pub dirty: Optio
                     pub added: Vec<ItemId>, pub removed: Vec<ItemId>,
                     pub modified: Vec<PartId>, pub edited_parts: Vec<PartId>,
                     pub modified_wires: Vec<WireId>, pub modified_labels: Vec<LabelId>,
-                    pub nets_changed: bool, pub net_delta: NetDelta }
+                    pub nets_changed: bool, pub net_delta: NetDelta,
+                    pub ext_changed: bool } // E2.1 (plugin-plan.md ED6)
 // P2.2 (parts-plan.md PD8, XD7): `modified` lists the surviving parts whose params or definition
 // changed (SetParam, primary-synced SetText, every instance of an UpdatePartDef) even when geometry and text did not.
 // C1.1 (context-plan.md CD2, CINV12): `edited_parts` lists surviving parts whose designator,
@@ -573,6 +576,12 @@ impl Doc {
     pub fn history_cursor(&self) -> u64;      // UD6 (U2.1): current state's id; effective apply → fresh value, undo/redo move to the stored value
     pub fn can_undo(&self) -> bool;           // U2.1
     pub fn can_redo(&self) -> bool;           // U2.1
+    pub fn undo_label(&self) -> Option<&str>; // E2.1 (plugin-plan.md ED6)
+    pub fn redo_label(&self) -> Option<&str>; // E2.1 (plugin-plan.md ED6)
+    pub fn doc_ext(&self, ns: &str) -> Option<&ExtEntry>;                // E2.1 (plugin-plan.md ED5)
+    pub fn doc_ext_namespaces(&self) -> impl Iterator<Item = &str>;      // E2.1: sorted
+    pub fn item_ext(&self, item: ItemId, ns: &str) -> Option<&ExtEntry>; // E2.1 (plugin-plan.md ED5)
+    pub fn ext(&self) -> &DocExt;                                        // E2.1 (plugin-plan.md ED5)
     pub fn part_count(&self) -> usize;        // U2.1
     pub fn net_count(&self) -> usize;         // U2.1: Connectivity::net_count
     pub fn part(&self, id: PartId) -> Option<&Part>;
@@ -602,8 +611,10 @@ impl Doc {
     pub fn load(r: impl io::Read) -> io::Result<Self>;
     // Version 3 RON (P2.3, parts-plan.md PD3, PD8, PK9) writes the deduplicated part_defs table
     // indexed by PartDefId (None for retained/empty slots, trailing Nones kept) and per-part def/params
-    // (part geometry comes from the definition). Version 2 loads by strict migration to unmodelled
-    // definitions; every other version is refused. PartialEq/content_eq follow parts-plan.md PD8.
+    // (part geometry comes from the definition). Version 4 RON (E2.1, plugin-plan.md EK7, EQ3) adds
+    // top-level namespaced `ext` (written only when `ext` is non-empty; empty `ext` saves as version 3).
+    // Version 2 loads by strict migration to unmodelled definitions; every other version (v1, v5+) is
+    // refused. PartialEq/content_eq follow parts-plan.md PD8 and include DocExt (`E2.1`).
     // Saves retain reserved arena slots and revision; loads validate inserts and rebuild points, index and connectivity.
     pub fn content_eq(&self, other: &Self) -> bool; // live items, exact live IDs, interior gaps, bounds/pins
     // PartialEq compares persistent state, including revision and every reserved slot (pre-T5.1 contract).
