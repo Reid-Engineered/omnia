@@ -982,8 +982,6 @@ Removed the temporary parity code and diagnostics. No external dependency, toler
 solver pin or budget changed; no budget certified and S2.1 remains unfinished. Rule-1 scan
 passed. Standard Windows checks and independent review remain required before merge.
 
-```
-
 2026-12-03 S2.1 follow-up blocked (STC-err-01, STC-nl-04, SD13) — Owner decision:
 keep STC-err-01 as written, including a typed SimError naming the offending net/part
 for non-convergence. RIS-C cannot yet supply that attribution, so S2.1 stays blocked
@@ -1001,7 +999,7 @@ Machine: M1 Max, arm64 macOS/Darwin 27.2.0, pinned Rust 1.98.1, local
 These are non-reference diagnostics, not a budget certification.
 Worker freshness: unless explicitly overridden, always ask Cargo to build the
 worker for the test profile/target and use its JSON executable artifact path.
-Reuse the already-locked serde_json package; no new external package. Debug runs
+Reuse the already-locked serde_json package (MIT OR Apache-2.0); no new external package. Debug runs
 pass; release passes with CARGO_TARGET_DIR and a separate CARGO_BUILD_BUILD_DIR.
 Replacing the release worker with an exit-99 stale stub, then touching its source,
 caused Cargo to rebuild it in 1.20 s: the test passed in 1.28 s and the path contained
@@ -1028,3 +1026,7 @@ authenticate_host_handshake). cargo test --workspace --no-fail-fast completes:
 handshake timeout, token-auth and shared-ring tests fail (platform unsupported).
 No checks, lints, tolerances or budgets weakened. Rule-1 scan of new text complete;
 existing log entries preserved. No budget certified; S2.1 remains blocked.
+Review fix: the worker build now passes --target only for a cross-target test run. Passing
+the host triple built a second copy of the worker and its dependencies under
+target/<triple>/ (369 MB on this machine) even when CI had already built the worker.
+```
