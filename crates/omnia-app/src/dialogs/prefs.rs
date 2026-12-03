@@ -22,7 +22,8 @@ use crate::{
 };
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight, IntoElement,
-    ParentElement as _, Render, Role, SharedString, Subscription, Window, div, prelude::*, px,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use omnia_doc::prefs::WiringPrefs;
 
@@ -56,6 +57,7 @@ pub struct PreferencesDialog {
     threshold_field: Entity<TextField>,
     threshold_error: Option<SharedString>,
     _threshold_sub: Subscription,
+    scroll_handle: ScrollHandle,
     controls: Vec<(PrefControl, FocusHandle)>,
     close_index: usize,
     renders: u64,
@@ -110,6 +112,7 @@ impl PreferencesDialog {
             threshold_field,
             threshold_error: None,
             _threshold_sub: threshold_sub,
+            scroll_handle: ScrollHandle::new(),
             controls,
             close_index,
             renders: 0,
@@ -282,24 +285,24 @@ impl PreferencesDialog {
     }
 }
 
+const THRESHOLD_ERROR_MSG: &str = "Enter a whole number from 1 to 65535.";
+
 /// Parses and validates a follow pin threshold string through [`WiringPrefs::new`] (`UD14`, `WD12`).
 pub(crate) fn parse_and_validate_threshold(
     raw: &str,
     current: &WiringPrefsFile,
 ) -> Result<WiringPrefs, &'static str> {
-    if raw.is_empty() {
-        return Err("Enter a whole number of 1 or more.");
+    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit()) {
+        return Err(THRESHOLD_ERROR_MSG);
     }
-    let parsed: u16 = raw
-        .parse()
-        .map_err(|_| "Enter a whole number from 1 to 65535.")?;
+    let parsed: u16 = raw.parse().map_err(|_| THRESHOLD_ERROR_MSG)?;
     WiringPrefs::new(
         current.follow_on_move,
         parsed,
         current.select_mode.into(),
         current.delete_wires_with_part,
     )
-    .map_err(|_| "Threshold must be at least 1.")
+    .map_err(|_| THRESHOLD_ERROR_MSG)
 }
 
 fn section_heading(title: &'static str, active: &omnia_theme::Theme) -> impl IntoElement {
@@ -450,7 +453,7 @@ impl Render for PreferencesDialog {
                 .items_center()
                 .gap(px(6.0))
                 .px(px(10.0))
-                .py(px(6.0))
+                .py(px(4.0))
                 .rounded(px(6.0))
                 .bg(theme::color(active.bg_inset))
                 .border_1()
@@ -471,16 +474,18 @@ impl Render for PreferencesDialog {
 
         let body = div()
             .id("dialog-prefs-body")
-            .max_h(px(460.0))
+            .debug_selector(|| "dialog-prefs-body".to_owned())
+            .track_scroll(&self.scroll_handle)
+            .max_h(px(476.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(section_heading("Appearance", active))
                     .child(pref_row("Theme", None, theme_group, active)),
             )
@@ -489,7 +494,7 @@ impl Render for PreferencesDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(section_heading("Schematic symbols", active))
                     .child(pref_row(
                         "Symbol standard",
@@ -503,7 +508,7 @@ impl Render for PreferencesDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(section_heading("Wiring", active))
                     .child(pref_row(
                         "Follow attached wires on move",
@@ -536,7 +541,7 @@ impl Render for PreferencesDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(section_heading("Files", active))
                     .child(pref_row(
                         "Autosave recovery copies",
@@ -554,8 +559,8 @@ impl Render for PreferencesDialog {
         let card = dialog_card("dialog-prefs", "Preferences", active)
             .w(px(PREFS_DIALOG_WIDTH))
             .max_w(px(560.0))
-            .p(px(16.0))
-            .gap(px(10.0))
+            .p(px(14.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .flex()
@@ -625,6 +630,7 @@ mod tests {
         assert!(parse_and_validate_threshold("0", &current).is_err());
         assert!(parse_and_validate_threshold("", &current).is_err());
         assert!(parse_and_validate_threshold("-1", &current).is_err());
+        assert!(parse_and_validate_threshold("+5", &current).is_err());
         assert!(parse_and_validate_threshold("abc", &current).is_err());
         assert!(parse_and_validate_threshold("70000", &current).is_err());
     }

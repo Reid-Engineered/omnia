@@ -36,7 +36,7 @@ use crate::{
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, IntoElement, Render, Role,
-    StyleRefinement, Subscription, Window, deferred, div, prelude::*,
+    StyleRefinement, Subscription, Task, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
 use std::{num::NonZeroU64, rc::Rc};
@@ -72,6 +72,8 @@ pub struct Shell {
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
     recovery_dialog: Option<Entity<RecoveryDialog>>,
+    prefs_save_dirty: bool,
+    prefs_save_task: Option<Task<()>>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
@@ -131,6 +133,8 @@ impl Shell {
             modal,
             modal_kind: None,
             recovery_dialog: None,
+            prefs_save_dirty: false,
+            prefs_save_task: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _modal_subscriptions: Vec::new(),
@@ -268,6 +272,16 @@ impl Shell {
         let ws = self.workspace.clone();
         let dirty = ws.read(cx).dirty_documents(cx);
         if dirty.is_empty() {
+            if self.prefs_save_dirty || self.prefs_save_task.is_some() {
+                self.prefs_save_dirty = false;
+                self.prefs_save_task = None;
+                if let (Some(path), Some(prefs)) = (
+                    cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
+                    cx.try_global::<Prefs>().cloned(),
+                ) {
+                    let _ = prefs.save(&path);
+                }
+            }
             ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
             return true;
         }
@@ -597,21 +611,63 @@ impl Shell {
         (spec.enabled)(&state)
     }
 
-    fn apply_preferences_change(&self, ws: &Entity<Workspace>, next: Prefs, cx: &mut App) {
-        cx.set_global(next.clone());
-        if let Some(path) = cx.try_global::<PrefsPath>().map(|p| p.0.clone())
-            && let Err(err) = next.save(&path)
-        {
-            ws.update(cx, |ws, cx| {
-                ws.push_toast(
-                    ToastKind::Warning,
-                    "Could not save preferences.",
-                    Some(err.to_string().into()),
-                    cx,
-                );
-            });
-        }
+    fn apply_preferences_change(
+        &mut self,
+        ws: &Entity<Workspace>,
+        next: Prefs,
+        cx: &mut Context<Self>,
+    ) {
+        cx.set_global(next);
         ws.update(cx, |ws, cx| ws.sync_autosave_prefs(cx));
+        self.schedule_prefs_save(ws.clone(), cx);
+    }
+
+    fn schedule_prefs_save(&mut self, ws: Entity<Workspace>, cx: &mut Context<Self>) {
+        self.prefs_save_dirty = true;
+        if self.prefs_save_task.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |shell, cx| {
+            loop {
+                let job = shell
+                    .update(cx, |shell, cx| {
+                        if !shell.prefs_save_dirty {
+                            shell.prefs_save_task = None;
+                            return None;
+                        }
+                        shell.prefs_save_dirty = false;
+                        let path = cx.try_global::<PrefsPath>().map(|p| p.0.clone());
+                        let snapshot = cx.try_global::<Prefs>().cloned();
+                        match (path, snapshot) {
+                            (Some(path), Some(snapshot)) => Some((path, snapshot)),
+                            _ => {
+                                shell.prefs_save_task = None;
+                                None
+                            }
+                        }
+                    })
+                    .ok()
+                    .flatten();
+                let Some((path, snapshot)) = job else {
+                    break;
+                };
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { snapshot.save(&path) })
+                    .await;
+                if let Err(err) = result {
+                    ws.update(cx, |ws, cx| {
+                        ws.push_toast(
+                            ToastKind::Warning,
+                            "Could not save preferences.",
+                            Some(err.to_string().into()),
+                            cx,
+                        );
+                    });
+                }
+            }
+        });
+        self.prefs_save_task = Some(task);
     }
 
     /// Opens the modal Preferences dialog (`UD14`, `UINV5`, `UINV13`).
@@ -2844,6 +2900,7 @@ mod tests {
         keys(cx, "a");
         assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_some());
         let error_card_bounds = bounds(cx, "dialog-prefs");
+        let error_body_bounds = bounds(cx, "dialog-prefs-body");
         let error_autosave_bounds = bounds(cx, "dialog-prefs-autosave");
         let error_close_bounds = bounds(cx, "dialog-prefs-close");
         assert!(
@@ -2851,16 +2908,25 @@ mod tests {
             "Preferences dialog with inline error ({error_card_bounds:?}) must fit inside UK1 minimum height"
         );
         assert!(
-            error_autosave_bounds.bottom() < error_close_bounds.top(),
-            "Autosave control ({error_autosave_bounds:?}) must sit above Close ({error_close_bounds:?}) even with inline error shown"
+            error_autosave_bounds.bottom() <= error_body_bounds.bottom(),
+            "Autosave control ({error_autosave_bounds:?}) must not be clipped by body ({error_body_bounds:?}) when inline error is shown"
+        );
+        assert!(
+            error_body_bounds.bottom() < error_close_bounds.top(),
+            "Body ({error_body_bounds:?}) must sit strictly above Close ({error_close_bounds:?})"
         );
         keys(cx, "ctrl-a");
         keys(cx, "3");
         assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_none());
 
-        // Verify layout: Autosave toggle sits strictly above Close with no overlap/clipping.
+        // Verify layout: Autosave toggle sits strictly inside body and above Close with no clipping.
+        let body_bounds = bounds(cx, "dialog-prefs-body");
         let autosave_bounds = bounds(cx, "dialog-prefs-autosave");
         let close_bounds = bounds(cx, "dialog-prefs-close");
+        assert!(
+            autosave_bounds.bottom() <= body_bounds.bottom(),
+            "Autosave control ({autosave_bounds:?}) must fit inside body ({body_bounds:?})"
+        );
         assert!(
             autosave_bounds.bottom() < close_bounds.top(),
             "Autosave control ({autosave_bounds:?}) must sit strictly above Close ({close_bounds:?})"
@@ -2927,9 +2993,13 @@ mod tests {
         assert!(cx.debug_bounds("modal-scrim").is_none());
 
         // Simulated restart with the saved `prefs.ron`: loads threshold 3 and shows "3" in dialog.
+        // Isolate every user directory global so host recovery/recent/window files cannot interfere.
         let restart_cx = TestAppContext::single();
         restart_cx.update(|cx| {
             cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(dir.file("recent.ron")));
+            cx.set_global(crate::workspace::WindowStatePath(dir.file("window.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
             cx.set_global(crate::persist::RecentFiles::default());
         });
         let win = restart_cx
@@ -2973,6 +3043,9 @@ mod tests {
         let bad_cx = TestAppContext::single();
         bad_cx.update(|cx| {
             cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(dir.file("recent.ron")));
+            cx.set_global(crate::workspace::WindowStatePath(dir.file("window.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
             cx.set_global(crate::persist::RecentFiles::default());
         });
         let bad_win = bad_cx
@@ -3017,7 +3090,7 @@ mod tests {
         // 1. F1 opens Keyboard Shortcuts whose entries equal the registry's bindings (U3.3).
         keys(cx, "f1");
         assert!(cx.debug_bounds("dialog-shortcuts").is_some());
-        cx.update(|_, cx| {
+        let shortcuts_dialog = cx.update(|_, cx| {
             let dialog = h
                 .shell
                 .read(cx)
@@ -3049,7 +3122,47 @@ mod tests {
                 })
                 .collect();
             assert_eq!(actual, expected);
+            dialog
         });
+
+        // UINV12: Keyboard Shortcuts list is scrollable from the keyboard (Down/PageDown/End/Home)
+        // and Tab cycles between the scroll viewport and Close without Enter closing the viewport.
+        let shortcuts_max_y =
+            cx.update(|_, cx| shortcuts_dialog.read(cx).scroll_handle().max_offset().y);
+        assert!(
+            shortcuts_max_y > gpui::px(0.0),
+            "shortcuts list overflows and must be scrollable"
+        );
+        keys(cx, "down");
+        let after_down = cx.update(|_, cx| shortcuts_dialog.read(cx).scroll_handle().offset().y);
+        assert!(
+            after_down < gpui::px(0.0),
+            "Down must scroll shortcuts list down (got {after_down:?})"
+        );
+        keys(cx, "pagedown");
+        let after_pgdn = cx.update(|_, cx| shortcuts_dialog.read(cx).scroll_handle().offset().y);
+        assert!(
+            after_pgdn < after_down,
+            "PageDown must scroll shortcuts further down ({after_pgdn:?} < {after_down:?})"
+        );
+        keys(cx, "end");
+        let at_end = cx.update(|_, cx| shortcuts_dialog.read(cx).scroll_handle().offset().y);
+        assert_eq!(
+            at_end, -shortcuts_max_y,
+            "End must reach bottom of shortcuts list"
+        );
+        keys(cx, "home");
+        assert_eq!(
+            cx.update(|_, cx| shortcuts_dialog.read(cx).scroll_handle().offset().y),
+            gpui::px(0.0),
+            "Home must return shortcuts list to top"
+        );
+        keys(cx, "tab");
+        keys(cx, "enter");
+        assert!(
+            cx.debug_bounds("dialog-shortcuts").is_some(),
+            "Enter while scroll viewport is focused must not dismiss Shortcuts"
+        );
 
         // UINV13: while Shortcuts is open, Ctrl+, and window close are blocked.
         keys(cx, "ctrl-,");
@@ -3068,7 +3181,7 @@ mod tests {
         assert!(cx.debug_bounds("dialog-about").is_some());
         assert!(cx.debug_bounds("dialog-about-version").is_some());
         assert!(cx.debug_bounds("dialog-about-notices").is_some());
-        cx.update(|_, cx| {
+        let about_dialog = cx.update(|_, cx| {
             let dialog = h
                 .shell
                 .read(cx)
@@ -3091,7 +3204,28 @@ mod tests {
                 .map(|n| n.title.as_str())
                 .collect();
             assert_eq!(actual_titles, expected_titles);
+            dialog
         });
+
+        // UINV12: About third-party notices pane is also keyboard-scrollable.
+        let about_max_y = cx.update(|_, cx| about_dialog.read(cx).scroll_handle().max_offset().y);
+        assert!(
+            about_max_y > gpui::px(0.0),
+            "About notices pane overflows and must be scrollable"
+        );
+        keys(cx, "down");
+        let about_after_down = cx.update(|_, cx| about_dialog.read(cx).scroll_handle().offset().y);
+        assert!(about_after_down < gpui::px(0.0));
+        keys(cx, "end");
+        assert_eq!(
+            cx.update(|_, cx| about_dialog.read(cx).scroll_handle().offset().y),
+            -about_max_y
+        );
+        keys(cx, "home");
+        assert_eq!(
+            cx.update(|_, cx| about_dialog.read(cx).scroll_handle().offset().y),
+            gpui::px(0.0)
+        );
         keys(cx, "enter");
         assert!(cx.debug_bounds("dialog-about").is_none());
         assert!(cx.update(|window, _| sheet_focus.is_focused(window)));

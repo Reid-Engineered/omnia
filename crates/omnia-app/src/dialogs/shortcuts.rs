@@ -1,15 +1,15 @@
 //! Modal Keyboard Shortcuts reference dialog generated from the action registry (`UD3`, `UD5`,
 //! `UQ1`, `UQ11`, `UINV1`, `UINV13`).
 
-use super::{attach_dialog_nav, dialog_card};
+use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
-    actions::{TopMenu, menu_actions},
+    actions::{ACTIONS, MenuPlace, TopMenu, menu_actions},
     keymap, theme,
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, IntoElement, OperatingSystem,
-    ParentElement as _, Render, Window, div, prelude::*, px,
+    ParentElement as _, Render, ScrollHandle, Window, div, prelude::*, px,
 };
 
 /// Modal width for Keyboard Shortcuts (`UD5`).
@@ -27,10 +27,10 @@ pub struct ShortcutRow {
     pub bindings: Vec<String>,
 }
 
-/// One menu section in [`ShortcutsDialog`].
+/// One section in [`ShortcutsDialog`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutGroup {
-    pub menu: TopMenu,
+    pub menu: Option<TopMenu>,
     pub title: &'static str,
     pub rows: Vec<ShortcutRow>,
 }
@@ -43,39 +43,59 @@ fn current_os() -> OperatingSystem {
     }
 }
 
+fn row_for_spec(
+    spec: &'static crate::actions::ActionSpec,
+    os: OperatingSystem,
+) -> Option<ShortcutRow> {
+    if spec.bindings.is_empty() {
+        return None;
+    }
+    let bindings = spec
+        .bindings
+        .iter()
+        .map(|binding| {
+            let kb = spec.key_binding(binding.keys, binding.context);
+            keymap::format_keybinding(&kb, os)
+        })
+        .collect();
+    Some(ShortcutRow {
+        action_id: spec.id,
+        label: spec.label,
+        bindings,
+    })
+}
+
 /// Generates the grouped keyboard shortcuts list directly from the action registry (`UD3`, `UQ11`).
 ///
-/// Groups follow [`TopMenu::ALL`] and [`menu_actions`] order; actions with no bindings and empty
-/// menus are omitted.
+/// Groups follow [`TopMenu::ALL`] and [`menu_actions`] order; any bound action outside a top menu
+/// (`MenuPlace::None`) is collected in a trailing `"General"` group. Actions with no bindings and
+/// empty groups are omitted.
 pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
     let mut groups = Vec::new();
     for menu in TopMenu::ALL {
-        let mut rows = Vec::new();
-        for spec in menu_actions(menu) {
-            if spec.bindings.is_empty() {
-                continue;
-            }
-            let bindings = spec
-                .bindings
-                .iter()
-                .map(|binding| {
-                    let kb = spec.key_binding(binding.keys, binding.context);
-                    keymap::format_keybinding(&kb, os)
-                })
-                .collect();
-            rows.push(ShortcutRow {
-                action_id: spec.id,
-                label: spec.label,
-                bindings,
-            });
-        }
+        let rows: Vec<ShortcutRow> = menu_actions(menu)
+            .into_iter()
+            .filter_map(|spec| row_for_spec(spec, os))
+            .collect();
         if !rows.is_empty() {
             groups.push(ShortcutGroup {
-                menu,
+                menu: Some(menu),
                 title: menu.label(),
                 rows,
             });
         }
+    }
+    let general_rows: Vec<ShortcutRow> = ACTIONS
+        .iter()
+        .filter(|spec| matches!(spec.menu, MenuPlace::None))
+        .filter_map(|spec| row_for_spec(spec, os))
+        .collect();
+    if !general_rows.is_empty() {
+        groups.push(ShortcutGroup {
+            menu: None,
+            title: "General",
+            rows: general_rows,
+        });
     }
     groups
 }
@@ -83,6 +103,8 @@ pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
 /// Modal dialog listing every keyboard shortcut registered in [`crate::actions::ACTIONS`] (`UD3`).
 pub struct ShortcutsDialog {
     groups: Vec<ShortcutGroup>,
+    scroll_handle: ScrollHandle,
+    scroll_focus: FocusHandle,
     close_focus: FocusHandle,
     renders: u64,
 }
@@ -99,6 +121,8 @@ impl ShortcutsDialog {
     pub fn for_os(os: OperatingSystem, cx: &mut Context<Self>) -> Self {
         Self {
             groups: registry_shortcuts(os),
+            scroll_handle: ScrollHandle::new(),
+            scroll_focus: cx.focus_handle(),
             close_focus: cx.focus_handle(),
             renders: 0,
         }
@@ -121,6 +145,11 @@ impl ShortcutsDialog {
                 })
             })
             .collect()
+    }
+
+    /// Scroll handle for the shortcuts list (`UINV12`).
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll_handle
     }
 
     /// Safe default focus handle (`Close`).
@@ -147,8 +176,15 @@ impl Render for ShortcutsDialog {
         let mut list = div()
             .id("dialog-shortcuts-list")
             .debug_selector(|| "dialog-shortcuts-list".to_owned())
+            .track_focus(&self.scroll_focus)
+            .track_scroll(&self.scroll_handle)
             .max_h(px(380.0))
             .overflow_y_scroll()
+            .p(px(6.0))
+            .rounded(px(6.0))
+            .border_2()
+            .border_color(theme::color(active.bg_card))
+            .focus(|style| style.border_color(theme::color(active.focus_ring)))
             .flex()
             .flex_col()
             .gap(px(14.0));
@@ -246,17 +282,23 @@ impl Render for ShortcutsDialog {
 
         let weak_activate = cx.weak_entity();
         let weak_cancel = cx.weak_entity();
-        attach_dialog_nav(
+        let weak_scroll = cx.weak_entity();
+        let card = attach_dialog_nav(
             card,
-            vec![self.close_focus.clone()],
-            0,
-            move |_, cx| {
-                let _ = weak_activate.update(cx, |dialog, cx| dialog.close(cx));
+            vec![self.scroll_focus.clone(), self.close_focus.clone()],
+            1,
+            move |idx, cx| {
+                if idx == 1 {
+                    let _ = weak_activate.update(cx, |dialog, cx| dialog.close(cx));
+                }
             },
             move |cx| {
                 let _ = weak_cancel.update(cx, |dialog, cx| dialog.close(cx));
             },
-        )
+        );
+        attach_scroll_keys(card, self.scroll_handle.clone(), move |cx| {
+            let _ = weak_scroll.update(cx, |_, cx| cx.notify());
+        })
     }
 }
 

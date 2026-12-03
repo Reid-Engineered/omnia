@@ -1,14 +1,14 @@
 //! Modal About Omnia dialog with build version and third-party notices parsed directly from
 //! `THIRD_PARTY.md` (`UD5`, `UQ1`, `UINV1`, `UINV13`).
 
-use super::{attach_dialog_nav, dialog_card};
+use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
     theme,
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render,
-    Window, div, prelude::*, px,
+    ScrollHandle, Window, div, prelude::*, px,
 };
 
 /// Modal width for About Omnia (`UD5`).
@@ -31,7 +31,76 @@ pub struct NoticeSection {
     pub body: String,
 }
 
-/// Parses every `## ` section in `THIRD_PARTY.md` in document order.
+fn strip_inline_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after_open) = rest.strip_prefix('[')
+            && let Some(mid) = after_open.find("](")
+            && let Some(close) = after_open[mid + 2..].find(')')
+        {
+            let label = &after_open[..mid];
+            let target = &after_open[mid + 2..mid + 2 + close];
+            out.push_str(&label.replace('`', ""));
+            if target.starts_with("http://") || target.starts_with("https://") {
+                out.push_str(" (");
+                out.push_str(target);
+                out.push(')');
+            }
+            rest = &after_open[mid + 2 + close + 1..];
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch != '`' {
+            out.push(ch);
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+fn normalize_markdown_notice(lines: &[String]) -> String {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_bullets = false;
+
+    let flush_block = |current: &mut String, blocks: &mut Vec<String>| {
+        if !current.is_empty() {
+            blocks.push(strip_inline_markdown(current.trim()));
+            current.clear();
+        }
+    };
+
+    for raw in lines {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            flush_block(&mut current, &mut blocks);
+            in_bullets = false;
+            continue;
+        }
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            if !in_bullets {
+                flush_block(&mut current, &mut blocks);
+                in_bullets = true;
+            } else if !current.is_empty() {
+                current.push('\n');
+            }
+            current.push_str("• ");
+            current.push_str(item.trim());
+        } else {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(trimmed);
+        }
+    }
+    flush_block(&mut current, &mut blocks);
+    blocks.join("\n\n")
+}
+
+/// Parses every `## ` section in `THIRD_PARTY.md` in document order as readable plain text.
 pub fn parse_third_party_notices(markdown: &str) -> Vec<NoticeSection> {
     let mut sections = Vec::new();
     let mut current_title: Option<String> = None;
@@ -40,7 +109,7 @@ pub fn parse_third_party_notices(markdown: &str) -> Vec<NoticeSection> {
     let flush =
         |title: &mut Option<String>, lines: &mut Vec<String>, out: &mut Vec<NoticeSection>| {
             if let Some(t) = title.take() {
-                let body = lines.join("\n").trim().to_owned();
+                let body = normalize_markdown_notice(lines);
                 lines.clear();
                 out.push(NoticeSection { title: t, body });
             }
@@ -68,6 +137,8 @@ pub fn third_party_sections() -> Vec<NoticeSection> {
 pub struct AboutDialog {
     version: &'static str,
     notices: Vec<NoticeSection>,
+    scroll_handle: ScrollHandle,
+    scroll_focus: FocusHandle,
     close_focus: FocusHandle,
     renders: u64,
 }
@@ -80,6 +151,8 @@ impl AboutDialog {
         Self {
             version: APP_VERSION,
             notices: third_party_sections(),
+            scroll_handle: ScrollHandle::new(),
+            scroll_focus: cx.focus_handle(),
             close_focus: cx.focus_handle(),
             renders: 0,
         }
@@ -93,6 +166,11 @@ impl AboutDialog {
     /// Third-party notice sections shown in the dialog.
     pub fn notices(&self) -> &[NoticeSection] {
         &self.notices
+    }
+
+    /// Scroll handle for the third-party notices pane (`UINV12`).
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll_handle
     }
 
     /// Safe default focus handle (`Close`).
@@ -119,13 +197,16 @@ impl Render for AboutDialog {
         let mut notice_list = div()
             .id("dialog-about-notices")
             .debug_selector(|| "dialog-about-notices".to_owned())
+            .track_focus(&self.scroll_focus)
+            .track_scroll(&self.scroll_handle)
             .max_h(px(300.0))
             .overflow_y_scroll()
             .p(px(12.0))
             .rounded(px(8.0))
             .bg(theme::color(active.bg_inset))
-            .border_1()
+            .border_2()
             .border_color(theme::color(active.rule))
+            .focus(|style| style.border_color(theme::color(active.focus_ring)))
             .flex()
             .flex_col()
             .gap(px(12.0));
@@ -231,17 +312,23 @@ impl Render for AboutDialog {
 
         let weak_activate = cx.weak_entity();
         let weak_cancel = cx.weak_entity();
-        attach_dialog_nav(
+        let weak_scroll = cx.weak_entity();
+        let card = attach_dialog_nav(
             card,
-            vec![self.close_focus.clone()],
-            0,
-            move |_, cx| {
-                let _ = weak_activate.update(cx, |dialog, cx| dialog.close(cx));
+            vec![self.scroll_focus.clone(), self.close_focus.clone()],
+            1,
+            move |idx, cx| {
+                if idx == 1 {
+                    let _ = weak_activate.update(cx, |dialog, cx| dialog.close(cx));
+                }
             },
             move |cx| {
                 let _ = weak_cancel.update(cx, |dialog, cx| dialog.close(cx));
             },
-        )
+        );
+        attach_scroll_keys(card, self.scroll_handle.clone(), move |cx| {
+            let _ = weak_scroll.update(cx, |_, cx| cx.notify());
+        })
     }
 }
 
@@ -265,6 +352,12 @@ mod tests {
                 !section.body.is_empty(),
                 "notice section '{}' must include body text",
                 section.title
+            );
+            assert!(
+                !section.body.contains('`') && !section.body.contains("]("),
+                "notice section '{}' should render clean plain text without raw markdown: {}",
+                section.title,
+                section.body
             );
         }
     }
