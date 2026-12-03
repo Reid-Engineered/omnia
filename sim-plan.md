@@ -235,6 +235,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   ideal VCVS at half the supply span (`Emid mid vee vcc vee 0.5`), so buffer return current
   cannot move the gain-stage reference or rail clamps. A passive high-impedance divider is
   insufficient: it caused saturation foldback and corrupted AC response under load.
+  A `200 kΩ` resistor (`Rq vcc vee 200k`) supplies a DC path and idle current
+  (`120 µA` at a `24 V` span). Model limitation: output load current returns entirely
+  through `vee`; `vcc` carries only this idle current, none of the output load current.
+  Supply branch-current probes therefore do not model physical output-stage power draw.
 - **Model resolution (`XD3`):** the placed part's embedded definition decides. A `Primitive`
   binding (parts `PK6`) is lowered from its kind, its terminal order (parts `PD5`) and the
   resolved parameters; a `Model` or `Subckt` binding is lowered from the deck embedded in the

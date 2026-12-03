@@ -2,11 +2,15 @@
 * Generic JFET-input voltage-feedback operational amplifier macromodel (authored for Omnia)
 * Specs: A_OL = 200k, GBW = 3 MHz, R_in = 1 TOhm, R_out = 100 Ohm,
 * diode rail clamp referenced to vcc/vee using R, C, E, G, D only.
+* SD3 limitation: output load current returns entirely through vee.
+* vcc carries only idle current through Rq, none of the output load current.
 .model OPAMP_JFET_CLAMP D(IS=1e-12 N=1 RS=1)
 
 .subckt OPAMP_JFET inp inn vcc vee out
 * Stiff mid-supply reference: output return current must not shift the clamps.
 Emid mid vee vcc vee 0.5
+* DC supply path and 120 uA idle current at a 24 V supply span.
+Rq vcc vee 200k
 * High-impedance JFET input stage
 Rin inp inn 1e12
 Ricm1 inp mid 1e12

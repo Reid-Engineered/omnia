@@ -390,6 +390,9 @@ mod tests {
         let mut edges = vec![(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (5, 6)];
         let expected = BTreeSet::from([0, 1, 2]);
         assert_eq!(source_loop_nodes(&edges), expected);
+        // A fixed non-reversal permutation genuinely interleaves cycle and tree edges.
+        let shuffled: Vec<_> = [3, 0, 5, 2, 4, 1].map(|i| edges[i]).into();
+        assert_eq!(source_loop_nodes(&shuffled), expected);
         edges.reverse();
         for edge in &mut edges {
             *edge = (edge.1, edge.0);
