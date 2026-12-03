@@ -267,6 +267,19 @@ pub fn capture<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
     shots: Vec<Shot<V>>,
 ) -> Result<Vec<(String, RgbaImage)>, String> {
+    capture_with(gpui_platform::application(), content, hooks, build, shots)
+}
+
+/// Like [`capture`], on a caller-supplied application: the shell suite (U1.9) passes
+/// `omnia_app::application()` so the chrome's embedded icon assets resolve, which the
+/// asset-less platform application cannot do.
+pub fn capture_with<V: 'static + Render>(
+    application: gpui::Application,
+    content: gpui::Size<Pixels>,
+    hooks: Hooks,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    shots: Vec<Shot<V>>,
+) -> Result<Vec<(String, RgbaImage)>, String> {
     let mut max_w = f32::from(content.width);
     let mut max_h = f32::from(content.height);
     for shot in &shots {
@@ -277,7 +290,36 @@ pub fn capture<V: 'static + Render>(
     let window_size = size(px(max_w.ceil()), px(max_h.ceil()));
     let outcome = Rc::new(RefCell::new(None));
     let slot = outcome.clone();
-    gpui_platform::application().run(move |cx: &mut App| {
+    capture_then(
+        application,
+        content,
+        window_size,
+        build,
+        move |result| {
+            *slot.borrow_mut() = Some(result);
+        },
+        hooks,
+        shots,
+    );
+    let result = outcome.borrow_mut().take();
+    result.unwrap_or_else(|| Err("the application exited before rendering".to_owned()))
+}
+
+/// Runs the application like [`capture_with`], handing the images to `done` inside the
+/// application, before it quits. On macOS the platform's quit terminates the process, so
+/// code after `Application::run` never runs there; [`run_with`] therefore checks the
+/// images in `done` rather than after [`capture_with`] returns.
+fn capture_then<V: 'static + Render>(
+    application: gpui::Application,
+    content: gpui::Size<Pixels>,
+    window_size: gpui::Size<Pixels>,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    done: impl FnOnce(Result<Vec<(String, RgbaImage)>, String>) + 'static,
+    hooks: Hooks,
+    shots: Vec<Shot<V>>,
+) {
+    let mut done = Some(done);
+    application.run(move |cx: &mut App| {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), window_size);
         let opened = cx.open_window(
             WindowOptions {
@@ -297,20 +339,22 @@ pub fn capture<V: 'static + Render>(
         let win: WindowHandle<Frame<V>> = match opened {
             Ok(win) => win,
             Err(e) => {
-                *slot.borrow_mut() = Some(Err(format!("open hidden window: {e}")));
+                if let Some(done) = done.take() {
+                    done(Err(format!("open hidden window: {e}")));
+                }
                 cx.quit();
                 return;
             }
         };
         cx.spawn(async move |cx| {
             let result = cx.update(|cx| shoot(cx, win, content, hooks, shots));
-            *slot.borrow_mut() = Some(result);
+            if let Some(done) = done.take() {
+                done(result);
+            }
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
-    let result = outcome.borrow_mut().take();
-    result.unwrap_or_else(|| Err("the application exited before rendering".to_owned()))
 }
 
 fn shoot<V: 'static + Render>(
@@ -380,6 +424,27 @@ pub fn run<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
     shots: Vec<Shot<V>>,
 ) {
+    run_with(
+        gpui_platform::application(),
+        test,
+        suite,
+        content,
+        hooks,
+        build,
+        shots,
+    )
+}
+
+/// Like [`run`], on a caller-supplied application (see [`capture_with`]).
+pub fn run_with<V: 'static + Render>(
+    application: gpui::Application,
+    test: &str,
+    suite: &Suite,
+    content: gpui::Size<Pixels>,
+    hooks: Hooks,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    shots: Vec<Shot<V>>,
+) {
     let update = update_requested();
     if let Some(reason) = skip_reason() {
         assert!(!update, "{test}: cannot update goldens here: {reason}");
@@ -393,26 +458,56 @@ pub fn run<V: 'static + Render>(
         std::process::exit(3);
     });
 
-    let images = capture(content, hooks, build, shots).unwrap_or_else(|e| panic!("{test}: {e}"));
-    let mut failures = Vec::new();
-    for (name, image) in &images {
-        match suite.check(name, image, update) {
-            Ok(line) => println!("  {line}"),
-            Err(failure) => {
-                println!("  {failure}");
-                failures.push(failure);
-            }
-        }
+    // Compute the window size as capture_with does, then check the images inside the
+    // application: on macOS nothing after Application::run runs (see capture_then).
+    let mut max_w = f32::from(content.width);
+    let mut max_h = f32::from(content.height);
+    for shot in &shots {
+        let box_size = shot.content.unwrap_or(content);
+        max_w = max_w.max(f32::from(box_size.width) * shot.scale_factor);
+        max_h = max_h.max(f32::from(box_size.height) * shot.scale_factor);
     }
-    assert!(
-        failures.is_empty(),
-        "{test}: {} of {} images failed the golden rule:\n{}",
-        failures.len(),
-        images.len(),
-        failures.join("\n")
+    let window_size = size(px(max_w.ceil()), px(max_h.ceil()));
+    let test = test.to_owned();
+    let suite = suite.clone();
+    capture_then(
+        application,
+        content,
+        window_size,
+        build,
+        move |result| {
+            let images = match result {
+                Ok(images) => images,
+                Err(e) => {
+                    eprintln!("{test}: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let mut failures = Vec::new();
+            for (name, image) in &images {
+                match suite.check(name, image, update) {
+                    Ok(line) => println!("  {line}"),
+                    Err(failure) => {
+                        println!("  {failure}");
+                        failures.push(failure);
+                    }
+                }
+            }
+            if !failures.is_empty() {
+                eprintln!(
+                    "{test}: {} of {} images failed the golden rule:\n{}",
+                    failures.len(),
+                    images.len(),
+                    failures.join("\n")
+                );
+                std::process::exit(1);
+            }
+            let verb = if update { "updated" } else { "matched" };
+            println!("test {test} ... ok ({} images {verb})", images.len());
+        },
+        hooks,
+        shots,
     );
-    let verb = if update { "updated" } else { "matched" };
-    println!("test {test} ... ok ({} images {verb})", images.len());
 }
 
 #[cfg(test)]

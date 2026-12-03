@@ -20,10 +20,16 @@ serde = { version = "1", features = ["derive"] }
 # TestAppContext, VisualTestContext and #[gpui::test] for the simulated-input test (T1.5).
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+# Golden-image harness for the workspace goldens (U1.9); test targets only.
+omnia-golden = { path = "../../tests/golden" }
 proptest = "1"
 
 [[test]]
 name = "fonts"
+harness = false
+
+[[test]]
+name = "golden_shell"
 harness = false
 
 [[test]]
