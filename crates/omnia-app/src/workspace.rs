@@ -1985,10 +1985,14 @@ impl Workspace {
         if !self.action_enabled("edit.cut", cx) {
             return;
         }
-        if let Some(canvas) = self.canvas().cloned() {
-            canvas.update(cx, |canvas, cx| canvas.cut(cx));
-            self.sync_clipboard_state(cx);
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        if canvas.read(cx).is_editing_label(cx) {
+            return;
         }
+        canvas.update(cx, |canvas, cx| canvas.cut(cx));
+        self.sync_clipboard_state(cx);
     }
 
     /// Copies the active selection to the in-app clipboard when `edit.copy` is enabled (`U5.3`, `UINV5`).
@@ -1996,10 +2000,14 @@ impl Workspace {
         if !self.action_enabled("edit.copy", cx) {
             return;
         }
-        if let Some(canvas) = self.canvas().cloned() {
-            canvas.update(cx, |canvas, cx| canvas.copy(cx));
-            self.sync_clipboard_state(cx);
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        if canvas.read(cx).is_editing_label(cx) {
+            return;
         }
+        canvas.update(cx, |canvas, cx| canvas.copy(cx));
+        self.sync_clipboard_state(cx);
     }
 
     /// Enters interactive paste placement when `edit.paste` is enabled (`U5.3`, `UQ14`, `UINV5`).
@@ -2014,6 +2022,9 @@ impl Workspace {
         let Some(canvas) = self.canvas().cloned() else {
             return;
         };
+        if canvas.read(cx).is_editing_label(cx) {
+            return;
+        }
         if let Some(sheet) = &self.sheet {
             let menu_bar = sheet.menu_bar.clone();
             let toolbar = sheet.toolbar.clone();
@@ -7497,7 +7508,7 @@ mod tests {
             };
 
         // Build a 2-resistor connected subcircuit in Tab 0: R1 pin 1 wired to R2 pin 0.
-        let (raw0, r1_id, r2_id, src_nets, rev0) = cx.update(|_, cx| {
+        let (raw0, r1_id, r2_id, rev0) = cx.update(|_, cx| {
             let raw0 = doc0.read(cx).doc().clone();
             let (r1, r2, wire_change) = raw0.update(cx, |doc, cx| {
                 let c1 = doc
@@ -7531,8 +7542,8 @@ mod tests {
             assert_eq!(d0.part_count(), 2);
             assert_eq!(d0.wires().count(), 1);
             assert_eq!(d0.net_count(), 3);
-            let src_nets = check_pair_connectivity(d0, r1, r2);
-            (raw0, r1, r2, src_nets, d0.revision())
+            let _ = check_pair_connectivity(d0, r1, r2);
+            (raw0, r1, r2, d0.revision())
         });
         cx.run_until_parked();
 
@@ -7699,10 +7710,11 @@ mod tests {
             assert_ne!(pasted_parts[0].2.as_ref(), "R1");
             assert_ne!(pasted_parts[1].2.as_ref(), "R2");
             assert_ne!(pasted_parts[0].2, pasted_parts[1].2);
+            let current_src_nets = check_pair_connectivity(d0, r1_id, r2_id);
             let copy_nets = check_pair_connectivity(d0, pasted_parts[0].0, pasted_parts[1].0);
             for net in copy_nets {
                 assert!(
-                    !src_nets.contains(&net),
+                    !current_src_nets.contains(&net),
                     "T7.1: pasted group must have no connection to source"
                 );
             }
@@ -7846,7 +7858,7 @@ mod tests {
         });
 
         // UINV5: when CanvasEdits::clipboard is false, Cut/Copy/Paste do nothing even with
-        // selection and clipboard populated.
+        // selection and clipboard populated, and Copy leaves an empty clipboard empty.
         keys(cx, "ctrl-a");
         cx.update(|_, cx| {
             state_entity.update(cx, |s, cx| {
@@ -7857,7 +7869,6 @@ mod tests {
         cx.run_until_parked();
         let rev_before_disabled = cx.update(|_, cx| raw0.read(cx).revision());
         keys(cx, "ctrl-x");
-        keys(cx, "ctrl-c");
         keys(cx, "ctrl-v");
         cx.update(|_, cx| {
             assert_eq!(raw0.read(cx).revision(), rev_before_disabled);
@@ -7869,12 +7880,8 @@ mod tests {
         });
 
         // External clipboard clear updates CommandState::has_clip via the CanvasClipboard
-        // global observer and re-disables edit.paste.
+        // global observer, and with clipboard gate off Ctrl+C / Ctrl+X must not repopulate it.
         cx.update(|_, cx| {
-            state_entity.update(cx, |s, cx| {
-                s.canvas_edits.clipboard = true;
-                cx.notify();
-            });
             omnia_canvas::tool::paste::clear_clip(cx);
         });
         cx.run_until_parked();
@@ -7882,7 +7889,168 @@ mod tests {
             let s = *state_entity.read(cx);
             assert!(!SheetCanvas::has_clip(cx));
             assert!(!s.has_clip);
+        });
+        keys(cx, "ctrl-c");
+        keys(cx, "ctrl-x");
+        cx.update(|_, cx| {
+            assert_eq!(raw0.read(cx).revision(), rev_before_disabled);
+            assert_eq!(raw0.read(cx).part_count(), 1);
+            assert!(
+                !SheetCanvas::has_clip(cx),
+                "UINV5: disabled Copy/Cut must not populate clipboard"
+            );
+            assert!(!state_entity.read(cx).has_clip);
+        });
+
+        // Re-enabling the clipboard gate still keeps edit.paste disabled while clipboard is empty.
+        cx.update(|_, cx| {
+            state_entity.update(cx, |s, cx| {
+                s.canvas_edits.clipboard = true;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let s = *state_entity.read(cx);
+            assert!(!s.has_clip);
             assert!(!(actions::action_spec("edit.paste").unwrap().enabled)(&s));
         });
+    }
+
+    #[gpui::test]
+    fn u5_3_menu_and_toolbar_clipboard_actions_are_noops_while_editing_label(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc = doc_at(&h, 0, cx);
+        let (raw, overlay, label_pos, revision) = cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 8))
+                    .unwrap();
+                doc.apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                    at: Pt::ZERO,
+                    text: "VIN".into(),
+                }))
+                .unwrap();
+                cx.notify();
+            });
+            let overlay = h.canvas.read(cx).overlay().expect("overlay mounted");
+            let pos = h.canvas.read(cx).camera().world_to_pixels(Pt::ZERO);
+            let revision = raw.read(cx).revision();
+            (raw, overlay, pos, revision)
+        });
+        cx.run_until_parked();
+
+        // Populate both selection and clipboard so Cut, Copy, and Paste are all enabled.
+        keys(cx, "ctrl-a");
+        keys(cx, "ctrl-c");
+        cx.update(|_, cx| {
+            assert!(SheetCanvas::has_clip(cx));
+            let s = h.workspace.read(cx).command_state().unwrap().read(cx);
+            assert!(s.has_selection);
+            assert!(s.has_clip);
+        });
+
+        // Open inline net-label editing on "VIN".
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: label_pos,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(label_pos, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let initial_editor_text = cx.update(|_, cx| {
+            assert!(
+                h.canvas.read(cx).is_editing_label(cx),
+                "double-clicking a net label must open the inline label editor"
+            );
+            overlay
+                .read(cx)
+                .label_editor_text(cx)
+                .expect("label editor text")
+        });
+        assert_eq!(initial_editor_text.as_ref(), "VIN");
+
+        let assert_edit_intact = |cx: &mut VisualTestContext, label: &str| {
+            cx.update(|_, cx| {
+                assert!(
+                    h.canvas.read(cx).is_editing_label(cx),
+                    "{label}: inline label editor must stay open"
+                );
+                assert_eq!(
+                    overlay.read(cx).label_editor_text(cx).as_deref(),
+                    Some("VIN"),
+                    "{label}: typed label text must stay intact"
+                );
+                assert_eq!(
+                    raw.read(cx).revision(),
+                    revision,
+                    "{label}: document must remain unchanged"
+                );
+                assert!(
+                    !matches!(
+                        h.canvas.read(cx).tool_state(cx),
+                        omnia_canvas::tool::ToolState::Pasting(_)
+                    ),
+                    "{label}: must not enter pasting while editing a label"
+                );
+            });
+        };
+
+        // 1. With focus in the inline label editor: menu and toolbar Cut/Copy/Paste are no-ops.
+        for item in [
+            "menu-item-edit.cut",
+            "menu-item-edit.copy",
+            "menu-item-edit.paste",
+        ] {
+            click_on(cx, "menu-edit");
+            click_on(cx, item);
+            assert_edit_intact(cx, item);
+        }
+        for btn in [
+            "toolbar-edit.cut",
+            "toolbar-edit.copy",
+            "toolbar-edit.paste",
+        ] {
+            click_on(cx, btn);
+            assert_edit_intact(cx, btn);
+        }
+
+        // 2. With focus in a dock (outside the sheet) while label editor is still open:
+        //    menu and toolbar Paste/Cut/Copy are still no-ops, and Copy does not overwrite
+        //    a cleared schematic clipboard.
+        let _dock = focus_toolbox(&h.workspace, cx);
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.paste");
+        assert_edit_intact(cx, "dock + menu-item-edit.paste");
+        click_on(cx, "toolbar-edit.paste");
+        assert_edit_intact(cx, "dock + toolbar-edit.paste");
+        cx.update(|_, cx| {
+            omnia_canvas::tool::paste::clear_clip(cx);
+        });
+        cx.run_until_parked();
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.copy");
+        assert_edit_intact(cx, "dock + menu-item-edit.copy");
+        assert!(
+            !cx.update(|_, cx| SheetCanvas::has_clip(cx)),
+            "menu Copy while editing a label must not overwrite the schematic clipboard"
+        );
+        click_on(cx, "toolbar-edit.copy");
+        assert_edit_intact(cx, "dock + toolbar-edit.copy");
+        assert!(
+            !cx.update(|_, cx| SheetCanvas::has_clip(cx)),
+            "toolbar Copy while editing a label must not overwrite the schematic clipboard"
+        );
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.cut");
+        assert_edit_intact(cx, "dock + menu-item-edit.cut");
+        assert!(!cx.update(|_, cx| SheetCanvas::has_clip(cx)));
+        click_on(cx, "toolbar-edit.cut");
+        assert_edit_intact(cx, "dock + toolbar-edit.cut");
+        assert!(!cx.update(|_, cx| SheetCanvas::has_clip(cx)));
     }
 }
