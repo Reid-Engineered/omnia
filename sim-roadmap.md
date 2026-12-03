@@ -195,7 +195,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ## Milestone S2: dual-engine differential parity, Wien oscillator, and solver gate
 
-### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · todo
+### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · blocked (`STC-nl-04` and `STC-ac-02` fail on the library op-amp macromodels' `mid`-referenced output stage (S1.1 models); `RIS-C` `AC` returns `SingularMatrix` on those macromodels at >= 10 kHz (`risc-c-core` complex-solve backward-error check); `RIS-C` `SingularMatrix` names no net or part on a source loop (`STC-err-01`, `SD13`) — see the 2026-12-03 log entry)
 - Lane: sim-tests · Depends: S1.3, S1.5, S1.6 · Read: `sim-plan.md` SB7, SK2, SK4, SK5, SINV8, STC-lin-* to STC-err-01
 - Owns: `Cargo.toml` (add `tests/sim` workspace member), `tests/sim/Cargo.toml` (`omnia-sim-tests`), `tests/sim/`
 - Do: create `omnia-sim-tests` running both `omnia-sim-ngspice` and `omnia-sim-risc` under tightened `SK2` tolerances on `STC-lin-01`, `STC-lin-02`, `STC-nl-01`–`STC-nl-04` (diode, BJT, MOSFET, op-amp saturation), `STC-ac-01`, `STC-ac-02`, `STC-tran-01`, `STC-tran-02`, and `STC-err-01` (singular/non-convergent + mid-run Stop).
@@ -873,4 +873,58 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
                        `cargo clippy -p omnia-bench --all-targets --features
                        scene-counts,readback -- -D warnings`, `cargo test --workspace`, and
                        the Windows `scripts/build-ngspice.ps1` + live `libngspice-0.dll` run.
+2026-12-03 S2.1 blocked — Added the `tests/sim` workspace member `omnia-sim-tests`: a GPUI-free
+                       harness (`src/lib.rs`: label-wired fixtures built through public
+                       commands and `Catalog`, ERC + probe validation before every run, one
+                       `CircuitIr` shared by both engines, `SK4`/`SK5`/`0.05 dB`/`0.5°` `SB7`
+                       comparators) and `tests/parity.rs` running `RIS-C` and `ngspice` under
+                       `SolverOptions::DIFFERENTIAL` (`SK2`) on every S2.1 circuit. Passing on
+                       both engines (macOS, Apple M1 Max, pinned Rust 1.98.1, local
+                       `scripts/build-ngspice.sh` `libngspice.dylib`): `STC-lin-01`
+                       (`OP` + 21-point `DC`, closed form and cross-engine to `SK4`),
+                       `STC-lin-02` (VCVS/VCCS gain and currents to `SK4`), `STC-nl-01`
+                       (knee 0.65–0.72 V, 141-point `DC` to `SK5`), `STC-nl-02` (`V_B`, `V_C`,
+                       `V_E`, `I_C` `OP` + supply sweep to `SK5`), `STC-nl-03` (251-point
+                       `V_GS` sweep to `SK5`), `STC-ac-01` (251 points, `0.05 dB`/`0.5°`, plus
+                       RLC resonance), `STC-tran-01` (exact ramped-pulse closed form on both
+                       engines and cross-engine to `SK5` on the residual), `STC-tran-02`
+                       (bridge peak and ripple to `SK5`), `STC-err-01` mid-run Stop (both
+                       `Cancelled` < 100 ms, 0 orphan workers), `SINV7`. Three tests fail for
+                       causes outside S2.1's owned files, so the checks stay as specified:
+                       (1) `STC-nl-04`: both engines agree within `SK5` at every point, but the
+                       `opamp-jfet` output folds back instead of saturating near the rails
+                       (`V_out` 8.496 V at `V_in = -4 V`, falling to 7.589 V at -10 V; -2.19988
+                       V in the linear region). Cause: `Eout out_int mid gain mid` returns the
+                       output current into `mid`, which has only 50 kΩ (`Rmid1`‖`Rmid2`) to the
+                       rails, and the `Ehi`/`Elo` clamps follow `mid`; `opamp-generic` and
+                       `opamp-gp` share the topology (`library/models/opamps/*.lib`, S1.1).
+                       (2) `STC-ac-02`: `RIS-C` `AC` returns `SingularMatrix { nodes: [] }` at
+                       every frequency >= 10 kHz on this circuit (1 kHz passes, matching
+                       `ngspice` at 6.84797 dB / 179.7997°). Raw-deck repro on pinned `risc-c`
+                       `24710ea`: `.ac lin 1 1e5 1e5` fails with "linear residual exceeds
+                       backward-error tolerance" (`risc-c-core/src/linear.rs:183-191`,
+                       `1e-8` row backward error, no refinement); removing `Dcp`/`Dcn` passes,
+                       and both `SK2` option sets fail. `ngspice` also misses the scenario's
+                       closed form because of the cause in (1): `-3 dB` at 398 kHz (expected
+                       ≈ 937.5 kHz) and a -4.29 dB floor above 10 MHz instead of -20 dB/dec.
+                       (3) `STC-err-01` singular: a `V1`/`V2`/`V3` source loop (ERC004 blocks
+                       Run; the test drives the lowered deck past the gate): `ngspice` returns
+                       `SingularMatrix` naming three nets and the loop's parts, `RIS-C` returns
+                       `SingularMatrix { nodes: [] }` because `risc_c::Error::Singular`
+                       carries only "nonfinite factorization result" (the `omnia-sim-risc`
+                       S1.5 adapter cannot attribute it). Also recorded: on the ERC-clean
+                       floating-capacitor node, `RIS-C` returns an attributed `SingularMatrix`
+                       but `ngspice` returns `OP` 2.49999999998 V. No candidate tried
+                       (1 kV diode, reverse-forced NPN emitter, diode + negative-conductance
+                       VCCS) makes both engines fail to converge (`ngspice` converges on all;
+                       `RIS-C` reports unattributed `NoConvergence` on the NPN), so the
+                       non-convergent variant is not in the suite. Owners: models (S1.1
+                       library), `RIS-C` upstream + pin bump (S1.5 lane), `omnia-sim-risc`
+                       attribution (S1.5 lane). Checks: `cargo fmt --all --check` and
+                       `cargo deny check` pass; `cargo clippy --workspace --all-targets
+                       --exclude omnia-bench -- -D warnings` passes; `omnia-bench` clippy and 3
+                       `spike::plugin_surface` tests fail on macOS on unchanged `main` code
+                       (pre-existing, not touched here). `cargo test -p omnia-sim-tests`: 2
+                       unit + 10/13 parity tests pass. Left to CI (`windows-latest`, live
+                       `libngspice-0.dll`): the Windows run of all standard checks.
 ```

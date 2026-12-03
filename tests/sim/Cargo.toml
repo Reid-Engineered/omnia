@@ -1,0 +1,23 @@
+[package]
+name = "omnia-sim-tests"
+description = "Dual-engine differential parity suite: RIS-C against ngspice on every STC reference circuit (S2.1, SB7, SINV8)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Test support only: no product crate depends on this one. The library holds the shared
+# fixture builders and SB7 comparison helpers that `tests/parity.rs` (S2.1) and
+# `tests/wien.rs` (S2.2) use. GPUI-free like every simulation crate (SINV1).
+[dependencies]
+omnia-circuit = { path = "../../crates/omnia-circuit" }
+omnia-doc = { path = "../../crates/omnia-doc" }
+omnia-parts = { path = "../../crates/omnia-parts" }
+omnia-sim = { path = "../../crates/omnia-sim" }
+omnia-sim-ngspice = { path = "../../crates/omnia-sim-ngspice" }
+omnia-sim-risc = { path = "../../crates/omnia-sim-risc" }
+omnia-symbols = { path = "../../crates/omnia-symbols" }
+
+[lints.clippy]
+# SINV2 / AGENTS.md determinism: reject all hash-map and hash-set iteration paths.
+iter_over_hash_type = "deny"
