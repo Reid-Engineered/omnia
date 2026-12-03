@@ -4039,6 +4039,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-sim-tests"
+version = "0.1.0"
+dependencies = [
+ "omnia-circuit",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-sim",
+ "omnia-sim-ngspice",
+ "omnia-sim-risc",
+ "omnia-symbols",
+ "serde_json",
+]
+
+[[package]]
 name = "omnia-symbols"
 version = "0.1.0"
 dependencies = [
