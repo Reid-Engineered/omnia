@@ -436,9 +436,9 @@ impl JobRegistry {
         initial_progress: Option<Progress>,
         detached: bool,
         job: Option<Box<dyn StepJob>>,
+        cancel: CancelToken,
     ) -> Result<(JobId, CancelToken), AgentError> {
         let id = self.alloc_id()?;
-        let cancel = CancelToken::new();
         self.jobs.insert(
             id,
             JobRecord {
@@ -474,7 +474,18 @@ impl JobRegistry {
         job: Box<dyn StepJob>,
         initial_progress: Option<Progress>,
     ) -> Result<JobId, AgentError> {
-        let (id, _) = self.insert_record(None, initial_progress, false, Some(job))?;
+        self.enqueue_with_cancel(job, initial_progress, &CancelToken::new())
+    }
+
+    /// Enqueues a standalone job sharing the originating call's cooperative cancellation token.
+    pub fn enqueue_with_cancel(
+        &mut self,
+        job: Box<dyn StepJob>,
+        initial_progress: Option<Progress>,
+        cancel: &CancelToken,
+    ) -> Result<JobId, AgentError> {
+        let (id, _) =
+            self.insert_record(None, initial_progress, false, Some(job), cancel.clone())?;
         Ok(id)
     }
 
@@ -491,11 +502,33 @@ impl JobRegistry {
         F: FnOnce(Doc) -> J,
         J: StepJob + 'static,
     {
+        self.enqueue_on_doc_with_cancel(host, handle, initial_progress, &CancelToken::new(), build)
+    }
+
+    /// Enqueues a document job sharing the originating call's cooperative cancellation token.
+    pub fn enqueue_on_doc_with_cancel<F, J>(
+        &mut self,
+        host: &dyn DocHost,
+        handle: DocHandle,
+        initial_progress: Option<Progress>,
+        cancel: &CancelToken,
+        build: F,
+    ) -> Result<JobId, AgentError>
+    where
+        F: FnOnce(Doc) -> J,
+        J: StepJob + 'static,
+    {
         let doc = host.doc(handle)?;
         let target = DocTarget::capture(handle, doc);
         let fork = doc.fork();
         let job = Box::new(build(fork));
-        let (id, _) = self.insert_record(Some(target), initial_progress, false, Some(job))?;
+        let (id, _) = self.insert_record(
+            Some(target),
+            initial_progress,
+            false,
+            Some(job),
+            cancel.clone(),
+        )?;
         Ok(id)
     }
 
@@ -506,7 +539,7 @@ impl JobRegistry {
         target: Option<DocTarget>,
         initial_progress: Option<Progress>,
     ) -> Result<(JobId, CancelToken), AgentError> {
-        self.insert_record(target, initial_progress, true, None)
+        self.insert_record(target, initial_progress, true, None, CancelToken::new())
     }
 
     /// Marks a detached job as `running` (if not already terminal) and optionally updates its

@@ -270,7 +270,7 @@ impl<H: DocHost> AgentService<H> {
         &mut self,
         session: SessionId,
         req: &Request,
-        _cx: &mut CallContext<'_>,
+        cx: &mut CallContext<'_>,
     ) -> Response {
         if !self.sessions.contains_key(&session) {
             return failure(
@@ -279,9 +279,12 @@ impl<H: DocHost> AgentService<H> {
                 AgentError::with_message(ErrorKind::Internal, "no such session"),
             );
         }
+        if cx.is_cancelled() {
+            return failure(None, None, AgentError::new(ErrorKind::Cancelled));
+        }
         match req.idempotency_key() {
-            None => self.dispatch(session, req.op()),
-            Some(key) => self.keyed(session, key, req),
+            None => self.dispatch(session, req.op(), cx),
+            Some(key) => self.keyed(session, key, req, cx),
         }
     }
 
@@ -383,7 +386,13 @@ impl<H: DocHost> AgentService<H> {
     }
 
     /// Section 11.2: replay, conflict, or run and store.
-    fn keyed(&mut self, session: SessionId, key: &str, req: &Request) -> Response {
+    fn keyed(
+        &mut self,
+        session: SessionId,
+        key: &str,
+        req: &Request,
+        cx: &mut CallContext<'_>,
+    ) -> Response {
         let hash = request_hash(req);
         if let Some(entry) = self.session(session).cache.get(key) {
             return if entry.request == hash {
@@ -392,7 +401,7 @@ impl<H: DocHost> AgentService<H> {
                 failure(None, None, AgentError::new(ErrorKind::IdempotencyConflict))
             };
         }
-        let response = self.dispatch(session, req.op());
+        let response = self.dispatch(session, req.op(), cx);
         let store = match response.outcome() {
             Ok(_) => true,
             Err(error) => !error.retryable(),
@@ -409,7 +418,12 @@ impl<H: DocHost> AgentService<H> {
     }
 
     /// The dispatch half of the catalog. Exhaustive, with no wildcard arm.
-    fn dispatch(&mut self, session: SessionId, op: &Operation) -> Response {
+    fn dispatch(
+        &mut self,
+        session: SessionId,
+        op: &Operation,
+        _cx: &mut CallContext<'_>,
+    ) -> Response {
         match op {
             Operation::Capabilities(_) => success(
                 None,
@@ -2088,6 +2102,14 @@ mod tests {
             svc.poll_job(s, &mut cx).is_none(),
             "terminal jobs do not step"
         );
+
+        let (_, detached_token) = svc
+            .jobs_mut(s)
+            .unwrap()
+            .enqueue_detached(None, None)
+            .unwrap();
+        assert!(svc.close_session(s));
+        assert_eq!(detached_token.reason(), Some(CancelReason::System));
     }
 
     #[test]

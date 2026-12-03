@@ -841,7 +841,11 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   `notifications/progress`, and `notifications/cancelled` naming that request's `requestId` sets
   the job's cancel token. Progress stops when the request completes. Once the call has returned
   the `job_id`, updates go only through the job resource subscription, and the client cancels
-  through `omnia_job_cancel`. A3.2 builds this.
+  through `omnia_job_cancel`. A3.2 gives the stdio reader access to active tool call
+  tokens while the server owns dispatch and job advancement. A starter shares the
+  token with its registry job through `enqueue_with_cancel` or
+  `enqueue_on_doc_with_cancel`. The headless loop advances pending jobs while stdin
+  is idle and between requests. Those background steps emit resource updates.
 
 ### 11.6 App mode (A4)
 

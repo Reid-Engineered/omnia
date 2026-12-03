@@ -335,7 +335,7 @@ pub const fn spec(op: OpName) -> OpSpec {
             op,
             "omnia_job_status",
             &[0],
-            [false, false, false, false],
+            READ,
             "Report a job's state and progress.",
         ),
         OpName::JobCancel => row(

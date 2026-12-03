@@ -91,7 +91,7 @@ and MCP `tools/list`.
 | `snap` | `omnia_snap` | `0` | `true` | `false` | `true` | `false` | `snap.params`, `snap.arguments`, `snap.response` | `implemented and tested` |
 | `hit` | `omnia_hit` | `0` | `true` | `false` | `true` | `false` | `hit.params`, `hit.arguments`, `hit.response` | `implemented and tested` |
 | `render_svg` | `omnia_render_svg` | `0` | `true` | `false` | `true` | `false` | `render_svg.params`, `render_svg.arguments`, `render_svg.response` | `implemented and tested` |
-| `job_status` | `omnia_job_status` | `0` | `false` | `false` | `false` | `false` | `job_status.params`, `job_status.arguments`, `job_status.response` | `implemented and tested` |
+| `job_status` | `omnia_job_status` | `0` | `true` | `false` | `true` | `false` | `job_status.params`, `job_status.arguments`, `job_status.response` | `implemented and tested` |
 | `job_cancel` | `omnia_job_cancel` | `0` | `false` | `false` | `false` | `false` | `job_cancel.params`, `job_cancel.arguments`, `job_cancel.response` | `implemented and tested` |
 
 ### Edit operations
@@ -150,7 +150,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | `file_exists` | `false` | `{}` | `implemented and tested` |
 | `io_error` | `true` | `{}` | `implemented and tested` |
 | `unsupported_file_version` | `false` | `{}` | `implemented and tested` |
-| `cancelled` | `false` | `{}` (reserved for jobs, A3.1; schema/decoder tested) | `implemented (read in code)` |
+| `cancelled` | `false` | `{}` (cancelled tool request) | `implemented and tested` |
 | `job_not_found` | `false` | `{}` (returned by `job_status`/`job_cancel` since A3.2) | `implemented and tested` |
 | `internal` | `false` | `{}` | `implemented and tested` |
 
@@ -282,3 +282,9 @@ by `a1_8_exact_transcript_fixtures` in `crates/omnia-cli/src/mcp.rs`:
    `subscriptions/listen` for a job URI, and the `omnia://jobs/{job_id}` template.
    - Input: `crates/omnia-cli/tests/transcripts/jobs-stateless.in.jsonl`
    - Expected output: `crates/omnia-cli/tests/transcripts/jobs-stateless.out.jsonl`
+
+The `a3_2_live_job_transcripts_in_both_eras` test uses an in-process starter fixture to
+exercise in-flight progress and request cancellation, post-response job cancellation, and
+subscribed updates.
+Its expected output is in `crates/omnia-cli/tests/job-transcripts/jobs-live-handshake.jsonl`
+and `crates/omnia-cli/tests/job-transcripts/jobs-live-stateless.jsonl`.
