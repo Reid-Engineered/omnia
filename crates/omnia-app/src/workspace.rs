@@ -41,7 +41,7 @@ use gpui::{
     prelude::*, px,
 };
 use omnia_canvas::{
-    Camera, PreparedTextCache, SheetCanvas,
+    Camera, CanvasClipboard, PreparedTextCache, SheetCanvas,
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
@@ -215,6 +215,7 @@ struct Sheet {
     focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
     history_subscription: Option<Subscription>,
+    _clipboard_subscription: Subscription,
     /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
@@ -301,11 +302,12 @@ impl Workspace {
         if let Some(canvas) = &canvas {
             canvas.update(cx, |canvas, cx| canvas.mount_overlay(cx));
         }
-        let state = cx.new(|_| CommandState {
+        let state = cx.new(|cx| CommandState {
             screen: ScreenKind::Workspace,
             has_document,
             tab_count: documents.len(),
             untitled,
+            has_clip: SheetCanvas::has_clip(cx),
             canvas_edits: CanvasEdits::workspace(),
             ..CommandState::default()
         });
@@ -327,6 +329,9 @@ impl Workspace {
                 })
             })
             .collect();
+        let clipboard_subscription = cx.observe_global::<CanvasClipboard>(|this, cx| {
+            this.sync_clipboard_state(cx);
+        });
         self.sheet = Some(Sheet {
             documents,
             active,
@@ -358,6 +363,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             doc_subscriptions,
             history_subscription: None,
+            _clipboard_subscription: clipboard_subscription,
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
@@ -1874,6 +1880,7 @@ impl Workspace {
             let mut next = *state;
             next.has_document = snapshot.is_some();
             next.tab_count = tab_count;
+            next.has_clip = SheetCanvas::has_clip(cx);
             if let Some((loading, modified, untitled, can_undo, can_redo, has_selection, _, _, _)) =
                 &snapshot
             {
@@ -1960,33 +1967,65 @@ impl Workspace {
         }
     }
 
-    /// Cuts the active selection when `edit.cut` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    fn sync_clipboard_state(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let has_clip = SheetCanvas::has_clip(cx);
+        sheet.state.update(cx, |state, cx| {
+            if state.has_clip != has_clip {
+                state.has_clip = has_clip;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Cuts the active selection to the in-app clipboard when `edit.cut` is enabled (`U5.3`, `UINV5`).
     pub fn cut(&mut self, cx: &mut Context<Self>) {
         if !self.action_enabled("edit.cut", cx) {
             return;
         }
         if let Some(canvas) = self.canvas().cloned() {
             canvas.update(cx, |canvas, cx| canvas.cut(cx));
+            self.sync_clipboard_state(cx);
         }
     }
 
-    /// Copies the active selection when `edit.copy` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    /// Copies the active selection to the in-app clipboard when `edit.copy` is enabled (`U5.3`, `UINV5`).
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if !self.action_enabled("edit.copy", cx) {
             return;
         }
         if let Some(canvas) = self.canvas().cloned() {
             canvas.update(cx, |canvas, cx| canvas.copy(cx));
+            self.sync_clipboard_state(cx);
         }
     }
 
-    /// Pastes clipboard items when `edit.paste` is enabled (`U2.5`, `UINV5`; gated off until `U5.3`).
+    /// Enters interactive paste placement when `edit.paste` is enabled (`U5.3`, `UQ14`, `UINV5`).
     pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.action_enabled("edit.paste", cx) {
             return;
         }
-        if let Some(canvas) = self.canvas().cloned() {
-            canvas.update(cx, |canvas, cx| canvas.paste(window, cx));
+        if !SheetCanvas::has_clip(cx) {
+            self.sync_clipboard_state(cx);
+            return;
+        }
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        if let Some(sheet) = &self.sheet {
+            let menu_bar = sheet.menu_bar.clone();
+            let toolbar = sheet.toolbar.clone();
+            menu_bar.update(cx, |bar, cx| bar.close(cx));
+            toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+        }
+        canvas.update(cx, |canvas, cx| canvas.paste(window, cx));
+        // Interactive paste needs `Sheet`'s keys (R, X, Y). Move GPUI focus only if it is outside
+        // the sheet so pasting while the sheet is focused adds zero focus-caused paints (UQ14).
+        let canvas_focus = canvas.read(cx).focus_handle().clone();
+        if !canvas_focus.contains_focused(window, cx) {
+            window.focus(&canvas_focus, cx);
         }
     }
 
@@ -7415,6 +7454,435 @@ mod tests {
                 sheet_cam.world_to_screen(Pt::ZERO),
                 canvas_cam.world_to_screen(Pt::ZERO)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn u5_3_copy_and_paste_between_tabs_preserves_internal_connectivity_with_no_source_link(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let doc0 = doc_at(&h, 0, cx);
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+        let g = omnia_doc::GRID_NM;
+
+        let check_pair_connectivity =
+            |doc: &Doc, p_left: omnia_doc::PartId, p_right: omnia_doc::PartId| {
+                let left_pins = doc.pins(p_left).expect("left part pins");
+                let right_pins = doc.pins(p_right).expect("right part pins");
+                let outer_left = doc
+                    .net_at(left_pins[0])
+                    .expect("outer left pin has its own net");
+                let internal_net = doc
+                    .net_at(left_pins[1])
+                    .expect("left part pin 1 must connect to internal net");
+                let outer_right = doc
+                    .net_at(right_pins[1])
+                    .expect("outer right pin has its own net");
+                assert_eq!(
+                    doc.net_at(right_pins[0]),
+                    Some(internal_net),
+                    "right part pin 0 must share the internal net"
+                );
+                assert_ne!(
+                    outer_left, internal_net,
+                    "outer left pin is not on internal net"
+                );
+                assert_ne!(
+                    outer_right, internal_net,
+                    "outer right pin is not on internal net"
+                );
+                assert_ne!(outer_left, outer_right, "outer pins are on distinct nets");
+                [outer_left, internal_net, outer_right]
+            };
+
+        // Build a 2-resistor connected subcircuit in Tab 0: R1 pin 1 wired to R2 pin 0.
+        let (raw0, r1_id, r2_id, src_nets, rev0) = cx.update(|_, cx| {
+            let raw0 = doc0.read(cx).doc().clone();
+            let (r1, r2, wire_change) = raw0.update(cx, |doc, cx| {
+                let c1 = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                let r1 = match c1.added[0] {
+                    omnia_doc::ItemId::Part(id) => id,
+                    other => panic!("expected part, got {other:?}"),
+                };
+                let c2 = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 8))
+                    .unwrap();
+                let r2 = match c2.added[0] {
+                    omnia_doc::ItemId::Part(id) => id,
+                    other => panic!("expected part, got {other:?}"),
+                };
+                let p1_out = doc.pins(r1).expect("R1 pins")[1];
+                let p2_in = doc.pins(r2).expect("R2 pins")[0];
+                let cw = doc
+                    .apply(omnia_doc::Command::AddWires(vec![omnia_doc::Wire {
+                        a: p1_out,
+                        b: p2_in,
+                    }]))
+                    .unwrap();
+                cx.notify();
+                (r1, r2, cw)
+            });
+            let overlay0 = h.canvas.read(cx).overlay().expect("overlay mounted");
+            overlay0.update(cx, |o, cx| o.on_doc_change(&wire_change, cx));
+            let d0 = raw0.read(cx);
+            assert_eq!(d0.part_count(), 2);
+            assert_eq!(d0.wires().count(), 1);
+            assert_eq!(d0.net_count(), 3);
+            let src_nets = check_pair_connectivity(d0, r1, r2);
+            (raw0, r1, r2, src_nets, d0.revision())
+        });
+        cx.run_until_parked();
+
+        // Initially clipboard is empty: paste disabled; with no selection cut/copy disabled too.
+        cx.update(|_, cx| {
+            let s = *state_entity.read(cx);
+            assert!(s.canvas_edits.clipboard);
+            assert!(!s.has_selection);
+            assert!(!s.has_clip);
+            assert!(!SheetCanvas::has_clip(cx));
+            assert!(!(actions::action_spec("edit.cut").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.copy").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.paste").unwrap().enabled)(&s));
+        });
+
+        // Switch to keyboard modality explicitly before counting static paints (UQ15), then
+        // select all in Tab 0 and copy via Ctrl+C (0 static sheet paints, INV11).
+        let (mp, ms) = to_keyboard(&h, cx);
+        assert!(mp <= ms, "UQ15: modality switch paints {mp} <= {ms}");
+        let overlay0 = cx.update(|_, cx| h.canvas.read(cx).overlay().unwrap());
+        let static_before_copy = cx.update(|_, cx| overlay0.read(cx).sheet_paint_count(cx));
+        keys(cx, "ctrl-a");
+        cx.update(|_, cx| {
+            let s = *state_entity.read(cx);
+            assert!(s.has_selection);
+            assert!(!s.has_clip);
+            assert!((actions::action_spec("edit.cut").unwrap().enabled)(&s));
+            assert!((actions::action_spec("edit.copy").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.paste").unwrap().enabled)(&s));
+        });
+        keys(cx, "ctrl-c");
+        cx.update(|_, cx| {
+            let s = *state_entity.read(cx);
+            assert!(s.has_clip, "CommandState::has_clip must flip on copy");
+            assert!(SheetCanvas::has_clip(cx));
+            assert!((actions::action_spec("edit.paste").unwrap().enabled)(&s));
+            assert_eq!(
+                raw0.read(cx).revision(),
+                rev0,
+                "copy must not modify source doc"
+            );
+            assert_eq!(
+                overlay0.read(cx).sheet_paint_count(cx),
+                static_before_copy,
+                "INV11: select-all + copy must not repaint static sheet"
+            );
+        });
+
+        // Open Tab 1 (Ctrl+N): has_clip stays true across tabs and paste is enabled.
+        keys(cx, "ctrl-n");
+        let (doc1, raw1, canvas1, overlay1) = cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).active_index(), Some(1));
+            let s = *state_entity.read(cx);
+            assert!(s.has_clip, "has_clip must persist across tab switches");
+            assert!((actions::action_spec("edit.paste").unwrap().enabled)(&s));
+            let doc1 = h.workspace.read(cx).active_document().unwrap().clone();
+            let raw1 = doc1.read(cx).doc().clone();
+            let canvas1 = doc1.read(cx).canvas().clone();
+            let overlay1 = canvas1.read(cx).overlay().expect("Tab 1 overlay mounted");
+            (doc1, raw1, canvas1, overlay1)
+        });
+        assert_eq!(cx.update(|_, cx| raw1.read(cx).part_count()), 0);
+
+        // Paste into Tab 1 via Ctrl+V: enters interactive pasting with 0 static paints before
+        // commit, then clicking commits one Command::Paste with identical internal connectivity.
+        let static_before_paste1 = cx.update(|_, cx| overlay1.read(cx).sheet_paint_count(cx));
+        let target1_px = cx.update(|_, cx| {
+            canvas1
+                .read(cx)
+                .camera()
+                .world_to_pixels(Pt { x: 2 * g, y: 2 * g })
+        });
+        keys(cx, "ctrl-v");
+        cx.update(|_, cx| {
+            assert!(
+                matches!(
+                    canvas1.read(cx).tool_state(cx),
+                    omnia_canvas::tool::ToolState::Pasting(_)
+                ),
+                "Ctrl+V must enter ToolState::Pasting"
+            );
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                static_before_paste1,
+                "INV11: arming paste must not repaint static sheet"
+            );
+        });
+        cx.simulate_mouse_move(target1_px, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(target1_px, Modifiers::none());
+        cx.run_until_parked();
+
+        // Check Tab 1 internal connectivity matches source and Tab 0 is untouched.
+        cx.update(|_, cx| {
+            let d1 = raw1.read(cx);
+            assert_eq!(d1.part_count(), 2);
+            assert_eq!(d1.wires().count(), 1);
+            assert_eq!(d1.net_count(), 3);
+            let mut parts: Vec<_> = d1.parts().map(|(id, p)| (id, p.at.x)).collect();
+            parts.sort_by_key(|&(_, x)| x);
+            let _ = check_pair_connectivity(d1, parts[0].0, parts[1].0);
+
+            // Tab 0 is completely unchanged.
+            let d0 = raw0.read(cx);
+            assert_eq!(d0.revision(), rev0);
+            assert_eq!(d0.part_count(), 2);
+            assert_eq!(d0.wires().count(), 1);
+            assert_eq!(d0.net_count(), 3);
+        });
+
+        // Undo/Redo on Tab 1 satisfies INV4 and restores connectivity cleanly.
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            let d1 = raw1.read(cx);
+            assert_eq!(d1.part_count(), 0);
+            assert_eq!(d1.wires().count(), 0);
+            assert_eq!(d1.net_count(), 0);
+            assert!(!doc1.read(cx).is_modified(cx));
+        });
+        keys(cx, "ctrl-y");
+        cx.update(|_, cx| {
+            let d1 = raw1.read(cx);
+            assert_eq!(d1.part_count(), 2);
+            assert_eq!(d1.wires().count(), 1);
+            assert_eq!(d1.net_count(), 3);
+        });
+
+        // Switch back to Tab 0 and paste a second copy on the same sheet at a disjoint offset:
+        // proves T7.1's rule (same internal connectivity, unique designators, no connection to
+        // source) on the same sheet as well as across tabs.
+        click_on(cx, "tab-0");
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).active_index()),
+            Some(0)
+        );
+        let target0_px = cx.update(|_, cx| {
+            h.canvas
+                .read(cx)
+                .camera()
+                .world_to_pixels(Pt { x: 0, y: 8 * g })
+        });
+        keys(cx, "ctrl-v");
+        cx.simulate_mouse_move(target0_px, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(target0_px, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let d0 = raw0.read(cx);
+            assert_eq!(d0.part_count(), 4);
+            assert_eq!(d0.wires().count(), 2);
+            assert_eq!(
+                d0.net_count(),
+                6,
+                "pasted group must have its own 3 isolated nets"
+            );
+            let mut pasted_parts: Vec<_> = d0
+                .parts()
+                .filter(|&(id, _)| id != r1_id && id != r2_id)
+                .map(|(id, p)| (id, p.at.x, p.designator.clone()))
+                .collect();
+            pasted_parts.sort_by_key(|&(_, x, _)| x);
+            assert_eq!(pasted_parts.len(), 2);
+            assert_ne!(pasted_parts[0].2.as_ref(), "R1");
+            assert_ne!(pasted_parts[1].2.as_ref(), "R2");
+            assert_ne!(pasted_parts[0].2, pasted_parts[1].2);
+            let copy_nets = check_pair_connectivity(d0, pasted_parts[0].0, pasted_parts[1].0);
+            for net in copy_nets {
+                assert!(
+                    !src_nets.contains(&net),
+                    "T7.1: pasted group must have no connection to source"
+                );
+            }
+        });
+
+        // Deleting everything in Tab 0 leaves Tab 1 completely unaffected.
+        keys(cx, "ctrl-a");
+        keys(cx, "delete");
+        cx.update(|_, cx| {
+            assert_eq!(raw0.read(cx).part_count(), 0);
+            let d1 = raw1.read(cx);
+            assert_eq!(d1.part_count(), 2);
+            assert_eq!(d1.wires().count(), 1);
+            assert_eq!(d1.net_count(), 3);
+        });
+    }
+
+    #[gpui::test]
+    fn u5_3_cut_paste_menu_toolbar_focus_uq14_and_uinv5_gate(cx: &mut TestAppContext) {
+        use omnia_doc::Orient;
+
+        let (h, cx) = open(cx);
+        let doc0 = doc_at(&h, 0, cx);
+        let state_entity = cx.update(|_, cx| h.workspace.read(cx).command_state().unwrap().clone());
+        let g = omnia_doc::GRID_NM;
+
+        let (raw0, overlay0, sheet_focus) = cx.update(|_, cx| {
+            let raw0 = doc0.read(cx).doc().clone();
+            let change = raw0.update(cx, |doc, cx| {
+                let c = doc
+                    .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+                    .unwrap();
+                cx.notify();
+                c
+            });
+            let overlay0 = h.canvas.read(cx).overlay().expect("overlay mounted");
+            overlay0.update(cx, |o, cx| o.on_doc_change(&change, cx));
+            let focus = h.canvas.read(cx).focus_handle().clone();
+            (raw0, overlay0, focus)
+        });
+        cx.run_until_parked();
+
+        // Settle pointer modality before measuring static sheet paints (UQ14/UQ15).
+        let _ = to_mouse(&h, cx);
+        assert!(h.sheet_focused(cx));
+
+        // Select all, then copy via toolbar button while sheet is already focused: 0 static paints.
+        keys(cx, "ctrl-a");
+        let _ = to_mouse(&h, cx);
+        let static_before = cx.update(|_, cx| overlay0.read(cx).sheet_paint_count(cx));
+        click_on(cx, "toolbar-edit.copy");
+        cx.update(|_, cx| {
+            assert!(state_entity.read(cx).has_clip);
+            assert!(SheetCanvas::has_clip(cx));
+            assert_eq!(
+                overlay0.read(cx).sheet_paint_count(cx),
+                static_before,
+                "UQ14/INV11: toolbar Copy with sheet focused must cause 0 static sheet paints"
+            );
+        });
+
+        // Clicking toolbar Paste while sheet is already focused arms paste with 0 static paints.
+        click_on(cx, "toolbar-edit.paste");
+        cx.update(|_, cx| {
+            assert!(matches!(
+                h.canvas.read(cx).tool_state(cx),
+                omnia_canvas::tool::ToolState::Pasting(_)
+            ));
+            assert_eq!(
+                overlay0.read(cx).sheet_paint_count(cx),
+                static_before,
+                "UQ14/INV11: toolbar Paste with sheet focused must cause 0 static sheet paints"
+            );
+        });
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            assert_eq!(
+                h.canvas.read(cx).tool_state(cx).phase(),
+                omnia_canvas::tool::ToolPhase::Idle
+            );
+        });
+
+        // Cut via toolbar button removes R1, clears selection, and keeps has_clip true.
+        keys(cx, "ctrl-a");
+        click_on(cx, "toolbar-edit.cut");
+        cx.update(|_, cx| {
+            assert_eq!(raw0.read(cx).part_count(), 0);
+            let s = *state_entity.read(cx);
+            assert!(!s.has_selection);
+            assert!(s.has_clip);
+            assert!(s.can_undo);
+            assert!(!(actions::action_spec("edit.cut").unwrap().enabled)(&s));
+            assert!(!(actions::action_spec("edit.copy").unwrap().enabled)(&s));
+            assert!((actions::action_spec("edit.paste").unwrap().enabled)(&s));
+        });
+
+        // Move focus outside the sheet (Toolbox dock), then invoke Edit > Paste: focus must move
+        // to the sheet (UQ14) so R rotates the live paste ghost before commit.
+        let dock = focus_toolbox(&h.workspace, cx);
+        assert!(cx.update(|window, _| dock.is_focused(window)));
+        click_on(cx, "menu-edit");
+        click_on(cx, "menu-item-edit.paste");
+        cx.update(|window, cx| {
+            assert!(
+                sheet_focus.is_focused(window),
+                "UQ14: Edit > Paste from non-sheet focus must focus sheet for R/X/Y"
+            );
+            assert!(matches!(
+                h.canvas.read(cx).tool_state(cx),
+                omnia_canvas::tool::ToolState::Pasting(_)
+            ));
+        });
+        let paste_px = cx.update(|_, cx| {
+            h.canvas
+                .read(cx)
+                .camera()
+                .world_to_pixels(Pt { x: 4 * g, y: 0 })
+        });
+        cx.simulate_mouse_move(paste_px, None, Modifiers::none());
+        cx.run_until_parked();
+        keys(cx, "r");
+        cx.simulate_click(paste_px, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let d0 = raw0.read(cx);
+            assert_eq!(d0.part_count(), 1);
+            let (_, part) = d0.parts().next().unwrap();
+            assert_eq!(part.orient, Orient::ROT_90);
+        });
+
+        // Undo paste, then undo cut -> restores the original unrotated R1.
+        keys(cx, "ctrl-z");
+        assert_eq!(cx.update(|_, cx| raw0.read(cx).part_count()), 0);
+        keys(cx, "ctrl-z");
+        cx.update(|_, cx| {
+            let d0 = raw0.read(cx);
+            assert_eq!(d0.part_count(), 1);
+            let (_, part) = d0.parts().next().unwrap();
+            assert_eq!(part.orient, Orient::IDENTITY);
+        });
+
+        // UINV5: when CanvasEdits::clipboard is false, Cut/Copy/Paste do nothing even with
+        // selection and clipboard populated.
+        keys(cx, "ctrl-a");
+        cx.update(|_, cx| {
+            state_entity.update(cx, |s, cx| {
+                s.canvas_edits.clipboard = false;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        let rev_before_disabled = cx.update(|_, cx| raw0.read(cx).revision());
+        keys(cx, "ctrl-x");
+        keys(cx, "ctrl-c");
+        keys(cx, "ctrl-v");
+        cx.update(|_, cx| {
+            assert_eq!(raw0.read(cx).revision(), rev_before_disabled);
+            assert_eq!(raw0.read(cx).part_count(), 1);
+            assert_eq!(
+                h.canvas.read(cx).tool_state(cx).phase(),
+                omnia_canvas::tool::ToolPhase::Idle
+            );
+        });
+
+        // External clipboard clear updates CommandState::has_clip via the CanvasClipboard
+        // global observer and re-disables edit.paste.
+        cx.update(|_, cx| {
+            state_entity.update(cx, |s, cx| {
+                s.canvas_edits.clipboard = true;
+                cx.notify();
+            });
+            omnia_canvas::tool::paste::clear_clip(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let s = *state_entity.read(cx);
+            assert!(!SheetCanvas::has_clip(cx));
+            assert!(!s.has_clip);
+            assert!(!(actions::action_spec("edit.paste").unwrap().enabled)(&s));
         });
     }
 }
