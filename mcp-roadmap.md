@@ -271,8 +271,9 @@ own in turn.
   `initialize` result, and no `io.modelcontextprotocol/tasks` extension in 2026-07-28's
   `server/discover`.
 
-### A3.3 First long job: large atomic batch · todo
-- Lane: agent · Depends: A3.2
+### A3.3 First long job: large atomic batch · done
+- Lane: agent · Depends: A3.2 · Read: mcp-plan.md sections 9, 10.4, 11.5; AD2, AD4, AD5, AD8, AQ15
+- Owns: `crates/omnia-agent/src/{batch.rs,lib.rs,service.rs,catalog.rs,jobs.rs,schema/}`, `crates/omnia-agent/schema/`, `crates/omnia-agent/proptest-regressions/schema/tests.txt`, `crates/omnia-cli/tests/transcripts/`, `crates/omnia-cli/src/{mcp.rs,jsonl.rs,main.rs}` (batch transcript tests and JSON-lines job driver), `docs/agent/omnia-agent.md`; plan and roadmap alignment
 - Done when: progress never decreases; cancelling before the commit leaves the document `==`.
 
 ### A3.4 Gate: milestone A3 · todo
@@ -909,3 +910,68 @@ plan §2.1 before deciding the gate. See `docs/measurements/A2.5.md`.
 2026-12-02 A3.2 done — wired the A3.1 job model over MCP (`mcp-plan.md` §10.4, §10.5, §11.5, §14, `AQ15`). In `crates/omnia-agent`: `catalog.rs` makes `job_status`/`job_cancel` available (all 20 operations now listed; removed the unused `later` helper), `service.rs` gives every session a `JobRegistry`, dispatches `job_status`/`job_cancel` (`job_not_found` for unknown ids), adds `handle_cx`/`handle_in_cx` taking a `CallContext`, `poll_job` (one step via the new `JobRegistry::step_next_with_sink`), `jobs_mut`/`job_status`/`list_jobs`, and cancels active jobs by system on session close; committed the six `job_status`/`job_cancel` schemas (62 files) via `OMNIA_BLESS_SCHEMAS=1`. In `crates/omnia-cli/src/mcp.rs`: `omnia://jobs/{job_id}` resource (read, list, template), job subscriptions in both eras (handshake `resources/subscribe`, stateless `subscriptions/listen`), `notifications/resources/updated` on job state/progress change and `list_changed` on job start, one job step polled per `tools/call` (D8 headless loop), and `_meta.progressToken` mapped to `notifications/progress` before the result. AQ15 asserted for every AK1 revision (no `capabilities.tasks` in 2025-11-25/2025-06-18 `initialize`, no tasks extension in 2026-07-28 `server/discover`). Tests: `a3_2_job_status_cancel_and_poll_job` (service), `a3_2_handshake_job_progress_cancel_and_updated` and `a3_2_stateless_job_listen_progress_and_cancelled_teardown` (MCP, in-process with an enqueued multi-step job, since no operation starts a job until A3.3), new exact transcripts `jobs-handshake`/`jobs-stateless`, and `atc-mcp-01` re-blessed (verified: only the two job tools added). Updated `docs/agent/omnia-agent.md` (job tools/resources active, counts 20/62/8) and `mcp-plan.md` §10.1/§14 per rule 12. Checks on macOS with the pinned 1.98.1 toolchain: `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli`, `cargo deny check`, `git diff --check`, Rule-1 scan — all pass. Full-workspace clippy/test left to CI: locally `omnia-bench`'s Windows/Linux-only plugin-surface spike fails clippy (dead code) and 3 `ek10_*` tests on macOS ("implemented for Windows and Linux only"), pre-existing and untouched by this change. No budget measured; no dependency added. Next: A3.3 (first long job).
 
 2026-12-02 A3.2 review follow-up — corrected request cancellation, progress and idle job scheduling (sections 10.4 and 11.5, D8). The stdio reader routes cancellation to the in-flight tool call's token while the server owns dispatch and document commits. A job starter shares that token with the registry job. After the response, the headless loop advances jobs independently and sends resource updates, including document updates after a background commit. Added live-job transcript checks in both eras, an idle loop test, and session-close cancellation coverage. Marked job status read-only and idempotent and updated the catalog transcript annotations. The stdio input change also touches the CLI entry point, and token sharing extends the registry from A3.1. A3.3 still supplies the first production job starter. Pinned macOS formatting, agent and CLI Clippy and tests, dependency checks, and diff checks passed. Workspace and feature-enabled bench checks are left to CI. No dependency added or budget measured.
+
+2026-12-03 A3.3 done — added explicit `apply_job` / `omnia_apply_job` using unchanged
+AK2/AK3 limits and tier-1 policy (AD2, AD4, AD5, AD8, D8, AQ15). The job captures a fork and
+wiring preferences, prepares commands in request order, validates the complete batch on the
+fork, and returns one command for the registry's revision/lineage/gesture/cancellation-guarded
+commit. Progress counts command preparation plus final validation; final validation and live
+commit remain indivisible document commands, with no latency budget claim. Optional keys
+replay the original queued response without re-enqueueing, including through request_status.
+Added catalog/DTO/schema coverage (21 operations, 65 schema files), plan and agent-contract
+alignment, and the JSON-lines idle/between-request job driver. Tests cover a 4,096-operation
+batch and one undo, monotonic progress, property-generated cancellation boundaries, cancellation
+during the final progress report before commit, stale targets, invalid batches, production MCP
+calls in every AK1 revision, and idle JSON-lines input. Updated exact catalog transcripts;
+their differences are the new tool, capability schema enum and stored-job-start schema.
+Retained the schema regression seed found while adding keyed job responses.
+
+Local validation on macOS with pinned Rust 1.98.1: `cargo fmt --all --check`,
+`cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`,
+`cargo test -p omnia-agent -p omnia-cli` (154 agent unit, 3 SVG, 29 CLI unit and 4 contract
+tests), `cargo deny check`, and `git diff --check` passed. Both standard workspace Clippy
+and feature-enabled bench Clippy stop on pre-existing unused
+`authenticate_host_handshake` in `spike/plugin_surface.rs` on macOS.
+`OMNIA_HEADLESS_CI=1 cargo test --workspace` stops on the three pre-existing `ek10_*`
+plugin-surface tests reporting that the spike supports Windows and Linux only
+(bench result: 67 passed, 3 failed, 1 ignored). These files are unchanged; standard Windows
+checks remain for CI. Rule-1 scan passed for added prose and PR text. No dependency added,
+no budget measured, and A3.4/Orion work not started. Independent review is required before merge.
+
+2026-12-03 A3.3 independent review follow-up — addressed Sonnet review of 9be59c7.
+Job starts now have a distinct document-scoped Output::JobStarted and JobStart schema
+definition, restoring mandatory doc_id/revision in direct and stored responses and restoring
+the existing strict keyed-success schema. Kept the property regression seed. request_status
+uses explicit accepted status for job creation; clients must check job_status for commit
+outcome. Replays retain the original job, including after cancellation/execution failure;
+another attempt requires a new key/current revision, while pre-enqueue retryable failures
+leave the key unused. Corrected all remaining key and gesture contract lists. Added initial
+in-flight progress for request cancellation and per-document system cancellation on close.
+Tests cover lost-reply recovery before/after cancelled, invalid and stale jobs, keyed conflict
+and fresh attempts, missing start metadata, stale/gesture refusal before enqueue, close
+isolation, production keyed MCP cancellation in all three revisions and end-to-end JSON-lines
+batch progress and recovery. Queue/terminal-record limits remain unspecified in the plan;
+this change introduces no new budget or threshold.
+Validation after review fixes (macOS, pinned Rust 1.98.1): 158 agent unit + 3 SVG + 30 CLI
+unit + 4 contract tests pass (195 total); formatting, targeted agent/CLI Clippy, dependency
+checks and diff checks pass. Both standard Clippy variants still fail on unchanged
+plugin-surface helpers (workspace reports constant_time_eq and authenticate_host_handshake);
+headless workspace tests stop on its same 3 unsupported-macOS tests (67 pass, 1 ignored).
+The prior head's Windows CI was green; updated-head Windows CI and independent recheck remain.
+
+2026-12-03 A3.3 final recheck follow-up — retained the reviewer attribution per the owner's
+2026-12-03 rule-1 update (#232). Fixed the remaining cancellation-isolation finding:
+registry enqueues now create child tokens that observe parent cancellation without
+propagating job/document cancellation back to the caller or sideways to sibling jobs.
+Regression tests reuse one call token across documents for both close and job_cancel,
+and verify explicit parent cancellation still reaches all children. Added direct DTO
+decoder checks, plus schema/envelope checks, for both invalid accepted/applied pairings.
+Corrected revision-guard, stored-success and retry comments: a pending or unsuccessful
+job may leave the revision unchanged, so an unkeyed/evicted-key retry may enqueue again;
+the final commit guard prevents applying the edit twice. No thresholds or budgets changed.
+Validation (pinned Rust 1.98.1, macOS): all 197 targeted tests pass (160 agent unit,
+3 SVG, 30 CLI unit, 4 contract), including the new cancellation-isolation cases and direct
+status-pairing decoder checks. Targeted Clippy with warnings denied, formatting, dependency
+checks and diff checks pass. Both standard Clippy variants still stop on unchanged
+plugin-surface dead code, and headless workspace tests stop on its same 3 unsupported-macOS
+tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain for CI.

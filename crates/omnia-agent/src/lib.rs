@@ -16,6 +16,7 @@
 //! `omnia_doc::Doc::apply`, `undo` and `redo` (AINV1).
 
 pub mod approval;
+mod batch;
 pub mod catalog;
 pub mod diff;
 pub mod error;

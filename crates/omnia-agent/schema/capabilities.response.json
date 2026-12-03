@@ -1052,6 +1052,7 @@
         "validate",
         "preview",
         "apply",
+        "apply_job",
         "undo",
         "redo",
         "save",
