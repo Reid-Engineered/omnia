@@ -958,3 +958,20 @@ checks and diff checks pass. Both standard Clippy variants still fail on unchang
 plugin-surface helpers (workspace reports constant_time_eq and authenticate_host_handshake);
 headless workspace tests stop on its same 3 unsupported-macOS tests (67 pass, 1 ignored).
 The prior head's Windows CI was green; updated-head Windows CI and independent recheck remain.
+
+2026-12-03 A3.3 final recheck follow-up — retained the reviewer attribution per the owner's
+2026-12-03 rule-1 update (#232). Fixed the remaining cancellation-isolation finding:
+registry enqueues now create child tokens that observe parent cancellation without
+propagating job/document cancellation back to the caller or sideways to sibling jobs.
+Regression tests reuse one call token across documents for both close and job_cancel,
+and verify explicit parent cancellation still reaches all children. Added direct DTO
+decoder checks, plus schema/envelope checks, for both invalid accepted/applied pairings.
+Corrected revision-guard, stored-success and retry comments: a pending or unsuccessful
+job may leave the revision unchanged, so an unkeyed/evicted-key retry may enqueue again;
+the final commit guard prevents applying the edit twice. No thresholds or budgets changed.
+Validation (pinned Rust 1.98.1, macOS): all 197 targeted tests pass (160 agent unit,
+3 SVG, 30 CLI unit, 4 contract), including the new cancellation-isolation cases and direct
+status-pairing decoder checks. Targeted Clippy with warnings denied, formatting, dependency
+checks and diff checks pass. Both standard Clippy variants still stop on unchanged
+plugin-surface dead code, and headless workspace tests stop on its same 3 unsupported-macOS
+tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain for CI.

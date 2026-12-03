@@ -1542,6 +1542,33 @@ fn request_status_applied_is_a_matching_success() {
     let text = serde_json::to_string(&good).unwrap();
     assert!(Response::from_slice(OpName::RequestStatus, text.as_bytes()).is_ok());
 
+    let start = json!({"schema":"omnia.agent/1","doc_id":"d1","revision":0,
+        "result":{"job_id":"j1","state":"queued"},"warnings":[]});
+    let apply = json!({"schema":"omnia.agent/1","doc_id":"d1","revision":3,
+        "result":{"change":change,"diff":{"added":[],"removed":[],"modified":[],"truncated":false}},"warnings":[]});
+    for (op, correct, incorrect, response) in [
+        ("apply_job", "accepted", "applied", start),
+        ("apply", "applied", "accepted", apply),
+    ] {
+        let good =
+            json!({"status":correct,"op":op,"revision":response["revision"],"response":response});
+        check("request_status.response", &status(good.clone()));
+        assert!(serde_json::from_value::<RequestStatus>(good.clone()).is_ok());
+        let mut bad = good;
+        bad["status"] = json!(incorrect);
+        refuse("request_status.response", &status(bad.clone()));
+        // Exercise the DTO decoder itself, without the outer schema validator masking
+        // an accidentally removed accepted/applied pairing guard.
+        assert!(
+            serde_json::from_value::<RequestStatus>(bad.clone()).is_err(),
+            "{bad}"
+        );
+        assert!(
+            Response::from_slice(OpName::RequestStatus, status(bad).to_string().as_bytes())
+                .is_err()
+        );
+    }
+
     let failed_undo = json!({ "schema": "omnia.agent/1", "warnings": [],
         "error": { "code": "nothing_to_undo", "message": "m", "retryable": false,
                    "details": {} } });

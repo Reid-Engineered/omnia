@@ -9,7 +9,7 @@
 //! - **Commands only** (AD2, AINV1). Edits reach a document only through [`DocHost::apply`],
 //!   `undo` and `redo`, which forward to `Doc::apply`, `Doc::undo` and `Doc::redo`; reads,
 //!   `validate` and `preview` only borrow the document (AINV3).
-//! - **Revisions** (AD4, AINV6). `validate`, `preview`, `apply`, `undo` and `redo` are refused
+//! - **Revisions** (AD4, AINV6). `validate`, `preview`, `apply`, `apply_job`, `undo` and `redo` are refused
 //!   with `stale_revision {expected, actual}` unless `expected_revision` is the document's
 //!   revision, before anything else about the edit is looked at. Every response about an open
 //!   document carries its `doc_id` and its revision after the request.
@@ -2399,6 +2399,87 @@ mod tests {
             svc.handle(session, &req).outcome(),
             Ok(Output::JobStarted(_))
         ));
+    }
+
+    #[test]
+    fn a3_3_reused_call_token_does_not_couple_document_close_or_job_cancel() {
+        for close in [false, true] {
+            let mut svc = Service::headless();
+            let session = svc.open_session();
+            let d1 = new_doc(&mut svc, session);
+            let d2 = new_doc(&mut svc, session);
+            let parent = CancelToken::new();
+            for d in [d1, d2] {
+                result(&svc.handle_cx(
+                    session,
+                    &batch_req(d, 0, 3, None),
+                    &mut CallContext::new(&parent, &mut ()),
+                ));
+            }
+            if close {
+                result(&call(
+                    &mut svc,
+                    session,
+                    json!({"op":"close","params":{"doc_id":d1,"discard_unsaved":false}}),
+                ));
+            } else {
+                result(&call(
+                    &mut svc,
+                    session,
+                    json!({"op":"job_cancel","params":{"job_id":"j1"}}),
+                ));
+            }
+            assert!(
+                !parent.is_cancelled(),
+                "job cancellation must not cancel its caller"
+            );
+            while svc
+                .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+                .is_some()
+            {}
+            assert_eq!(
+                svc.job_status(session, JobId(1)).unwrap().state,
+                if close {
+                    crate::JobPhase::CancelledBySystem
+                } else {
+                    crate::JobPhase::CancelledByClient
+                }
+            );
+            assert_eq!(
+                svc.job_status(session, JobId(2)).unwrap().state,
+                crate::JobPhase::Succeeded
+            );
+            assert_eq!(doc(&svc, session, d2).revision(), 1);
+        }
+    }
+
+    #[test]
+    fn a3_3_parent_cancellation_still_reaches_every_job_started_by_that_call_token() {
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let parent = CancelToken::new();
+        let docs = [new_doc(&mut svc, session), new_doc(&mut svc, session)];
+        for d in docs {
+            result(&svc.handle_cx(
+                session,
+                &batch_req(d, 0, 3, None),
+                &mut CallContext::new(&parent, &mut ()),
+            ));
+        }
+        parent.cancel_by_client();
+        while svc
+            .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+            .is_some()
+        {}
+        for (idx, d) in docs.into_iter().enumerate() {
+            assert_eq!(
+                svc.job_status(session, JobId(idx as u64 + 1))
+                    .unwrap()
+                    .state,
+                crate::JobPhase::CancelledByClient
+            );
+            assert_eq!(doc(&svc, session, d).revision(), 0);
+        }
     }
 
     /// A3.2: `job_status`/`job_cancel` dispatch over the session registry, and

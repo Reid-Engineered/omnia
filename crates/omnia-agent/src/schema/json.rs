@@ -930,8 +930,8 @@ fn op_name(_: &mut Gen) -> Value {
     enum_of(OpName::ALL.iter().map(|op| op.as_str()))
 }
 
-/// `applied` names the operation of the stored response in `op`: one of the operations that
-/// take an idempotency key (section 11.2), and the response is a success of that operation.
+/// `applied` (edits) or `accepted` (job starts) names the stored response operation in `op`.
+/// These operations take an idempotency key (section 11.2), and the response is a success of that operation.
 fn request_status(g: &mut Gen) -> Value {
     let mut alternatives = vec![obj(vec![("status", konst("not_run"))], &["status"])];
     for &op in OpName::ALL {

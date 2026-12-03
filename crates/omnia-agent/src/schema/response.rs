@@ -316,7 +316,7 @@ impl std::fmt::Display for InvalidResponse {
 
 impl std::error::Error for InvalidResponse {}
 
-/// The stored response of an applied request (section 11.2): a success of `op`, which is one
+/// The stored response of an applied edit or accepted job start (section 11.2): a success of `op`, which is one
 /// of the operations that take an idempotency key. Fields are private, so a mismatch cannot be
 /// built; [`StoredResponse::new`] checks it.
 #[derive(Debug, Clone, PartialEq, Eq)]

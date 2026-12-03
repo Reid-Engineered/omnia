@@ -312,3 +312,9 @@ The key continues to identify that same job after cancellation or execution fail
 `job_status` for its outcome and a fresh key/current revision for another attempt.
 A stale revision or active gesture refused before enqueue does not consume the key.
 Closing a document cancels its pending work without affecting other documents.
+
+Each job owns a cancellation token that observes its originating call token. Cancelling a
+job or closing its document does not cancel the call token or other jobs that share that
+parent. Cancelling the parent still reaches its child jobs. After a key is evicted, a retry
+may enqueue again if the revision is unchanged; the commit guard prevents a second edit
+at the same starting revision.

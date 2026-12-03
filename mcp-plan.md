@@ -725,8 +725,10 @@ only the storage lifetime of those handles (11.1): they expire when it exits.
   or `failed {error}`. `op` names the stored request's operation, one of apply, apply_job,
   undo, redo and save, and `response` is a successful response of that operation; a request
   that failed is reported as `failed`. Schema and decoder both refuse any other combination.
-- `expected_revision` alone already makes a blind retry safe: it is refused as stale and never
-  applies twice.
+- The revision guard prevents a blind retry from applying the edit twice. A synchronous
+  edit that advanced the revision is refused as stale. An unkeyed job start, or one whose
+  key was evicted, may enqueue another job while the revision is unchanged; at most one
+  of those jobs can commit an edit at that starting revision.
 
 As built at A1.5 (`src/service.rs`, 2026-11-22):
 
@@ -740,8 +742,8 @@ As built at A1.5 (`src/service.rs`, 2026-11-22):
   retry under the same key is a fresh attempt, and `request_status` answers `not_run` until an
   entry is stored. `idempotency_conflict` is never stored.
 - When AK5 entries are held, the oldest is evicted first. An evicted key answers `not_run`
-  (AQ11: retention is per session, in memory); a blind retry of its request is then refused as
-  stale, as above.
+  (AQ11: retention is per session, in memory). A retry is refused as stale if its expected
+  revision no longer matches; a job-start retry can enqueue again if it still matches.
 - `idempotency_conflict` and `request_status` responses carry no `doc_id` or `revision`.
 
 ### 11.3 Preview identity
@@ -844,8 +846,8 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   the job's cancel token. Progress stops when the request completes. Once the call has returned
   the `job_id`, updates go only through the job resource subscription, and the client cancels
   through `omnia_job_cancel`. A3.2 gives the stdio reader access to active tool call
-  tokens while the server owns dispatch and job advancement. A starter shares the
-  token with its registry job through `enqueue_with_cancel` or
+  tokens while the server owns dispatch and job advancement. A starter links the
+  call token to a child token owned by its registry job through `enqueue_with_cancel` or
   `enqueue_on_doc_with_cancel`. The headless loop advances pending jobs while stdin
   is idle and between requests. Those background steps emit resource updates.
 
@@ -862,7 +864,10 @@ A subsequent attempt after cancellation or execution failure uses a fresh key an
 revision. Retryable failures before enqueue still leave the key unused, as in section 11.2.
 Both the direct and stored successful start require `doc_id` and `revision` in the schema
 and checked DTO API. Closing a document cancels its pending jobs by system, without cancelling
-other documents' jobs. Session close/EOF cancels remaining work. Terminal records are retained
+other documents' jobs. Each job has its own cancellation state and observes its call
+token as a parent: cancelling a job never cancels the caller or sibling jobs, even if a
+library host reuses a call token. Cancelling the parent still reaches all its child jobs.
+Session close/EOF cancels remaining work. Terminal records are retained
 for the session; no new queue or retention budget is introduced in A3.3.
 
 The job captures a fork and session wiring preferences at enqueue. It prepares one command
