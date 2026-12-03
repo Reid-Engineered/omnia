@@ -137,7 +137,7 @@ thresholds (`XD9`); these are added. `PB1`–`PB5` are chosen targets, to be ver
 | PK6 | Built-in primitive kinds | `resistor` (2), `capacitor` (2), `inductor` (2), `potentiometer` (3: ends + wiper), `vsource` (2), `isource` (2), `vcvs` (4), `cccs` (4), `vccs` (4), `ccvs` (4), `ground` (1), `switch` (4: switched pair + controlling pair, matching SPICE `S`), and `rail` (1, added 2026-11-23, sim S0.2): a one-terminal supply rail whose `dc` parameter is the rail voltage; simulation lowers it as a DC source from the pin's net to node 0. Terminal counts in parentheses (`PD5`, recorded 2026-11-25 in `P2.1` to match `omnia-parts`). |
 | PK7 | Field size caps | At most 64 parameters per part definition; parameter string max 256 bytes; description max 2,048 bytes; at most 64 tags (32 bytes each); at most 256 pins per part; embedded SPICE text max 2 MiB (`PK3` single entry). |
 | PK8 | Container extensions | `.opart` (single-part ZIP archive), `.olib` (multi-part pack ZIP archive), `.omnia` (schematic document). |
-| PK9 | Document RON version | `version: 3` adds the `part_defs` table and per-part `def` + `params`. `version: 2` loads by strict migration (`PD8`); every other version is refused. |
+| PK9 | Document RON version | `version: 4` (`E2.1`, [plugin-plan.md](plugin-plan.md) `EK7`, `EQ3`) adds top-level `ext` after `version: 3`'s `part_defs` table and per-part `def` + `params`. `Doc::save` writes `version: 3` when `ext` is empty and `version: 4` when any `ext` block is present. `Doc::load` reads `version: 2` (by strict migration, `PD8`), `version: 3` and `version: 4`, and refuses `v1` and `v5+`. |
 | PK10 | Disallowed SPICE content in embedded and imported models | `.control`, `.endc`, `shell`, `system`, `osdi`, `pre_osdi`, `codemodel`, `.csdf`. In archives, any `.include` / `.lib` whose path contains `..`, a drive prefix, a leading `/` or `\`, or names a file outside the archive. In embedded text (documents and commands), any `.include` or `.lib` at all: embedded decks are already flattened. **Screening rules** (amended 2026-11-25, `P1.2`): one screen, `omnia_doc::screen_embedded`, checks the first token of every line (comment `*` and blank lines excepted), ASCII case-insensitively with leading dots ignored; a token written with a leading dot is also refused when it only starts with a listed name (`.controlx`, `.libsave`, `.library`); tokens split on any Unicode whitespace; on a `+` continuation line only a dot-form token is a directive, so `+ SYSTEM` continues the line. Embedded text is held to the stored form (`PD3`): no byte-order mark, CR or NUL anywhere. Archive and folder imports (`omnia-parts` `spice.rs`) screen every physical line of every file read, unselected `.lib` sections included, with the same function; only the `.include`/`.inc`/`.lib <file> <section>`/`.lib <section>`/`.endl` lines the flattener follows are exempt from the directive check, and never from the stored-form check (a lone CR, NUL or stray byte-order mark is refused on every line). Every include path in a file read is checked, selected or not; includes nest at most 16 files deep, cycles are refused, and one load reads at most 8 MiB in total (`PK3` file cap; every read counts, repeated includes included). An extracted block is at most 2 MiB (`PK7`). |
 | PK11 | Model licence policy (added 2026-11-23, owner-delegated, review of #85) | Bundled files under `library/models/` carry an SPDX id from this list: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, or `LicenseRef-public-domain`. This is a separate policy from `deny.toml` (which covers Rust crates); `cargo xtask parts --check` enforces it from a constant table in `xtask/src/parts.rs` and checks that `THIRD_PARTY.md` lists each file (`PQ7`). |
 | PK12 | Parameter names shared with simulation (added 2026-11-23, `XD1`) | `resistance`, `capacitance`, `inductance`, `wiper` (potentiometer ratio, `0..1`), `ic` (initial condition), `waveform` (enum `dc`, `sin`, `pulse`) with its real fields (`dc`, `offset`, `ampl`, `freq`, `delay`, `v1`, `v2`, `rise`, `fall`, `width`, `period`), `ac_mag`, `ac_phase`, `dc` also as the voltage of a `rail` part (real, unit `V`), and `model` (enum over model entries embedded in the same definition). Definitions use these names when they mean these quantities. |
@@ -573,12 +573,14 @@ amended decision:
 - **Live equality.** `Doc::content_eq` additionally compares, for each live part, its `def` id,
   the record that id resolves to, and its `params`. Undo restores this live state exactly
   (`PINV7`); revision is not part of it.
-- **Save.** `Doc::save` writes `version: 3` with `part_defs: Vec<Option<EmbeddedPartDef>>`
+- **Save.** `Doc::save` writes `version: 3` (or `version: 4` when namespaced `ext` metadata is
+  present, `EK7`, `EQ3`) with `part_defs: Vec<Option<EmbeddedPartDef>>`
   indexed by id: referenced records at their ids, `None` for retained or never-filled slots,
   trailing `None`s kept so the arena length survives. Nothing is remapped, so ids in a saved
   file equal ids in memory (`PQ6`).
-- **Load.** `version: 3` runs every record through the `PD10` validator and every part record
-  through `validate_instance`, and refuses the file if a part names a missing or `None` id or
+- **Load.** `version: 3` and `version: 4` run every record through the `PD10` validator and every
+  part record
+  through `validate_instance`, and refuse the file if a part names a missing or `None` id or
   either check fails.
 - **v2 migration** (`XD1`). `version: 2` files load by strict migration: each unique
   `(symbol, local_pins, local_bounds)` tuple, in order of first appearance by part slot,
@@ -587,8 +589,8 @@ amended decision:
   symbol pin numbers, and inventing roles would be false; context derives `unspecified`,
   `XD5`), no parameters and `sim: None`; each part references its tuple's id with empty
   `params`. The same synthesis serves `PlaceDef::Unmodelled`, so a sheet built by placement and
-  the same sheet loaded from v2 are equal. v2 is read only; `save` always writes v3. Any other
-  version is refused.
+  the same sheet loaded from v2 are equal. v2 is read only; `save` writes v3 when `ext` is empty
+  and v4 when `ext` is present (`E2.1`). Any other version (`v1`, `v5+`) is refused.
 - **No lossy save between tasks** (amended again 2026-11-23, re-review of #85). The commands
   land in `P2.2` and the v3 writer in `P2.3`. In between, `Doc::save` still writes v2, which
   cannot hold definitions or overrides, so from `P2.1` until `P2.3` `save` refuses with
@@ -798,7 +800,7 @@ Each scenario is an automated test with this expected result.
 | PTC-hostile-opart | Feed `mount_opart` a ZIP with `../escape.lib`, a 150:1 zero-filled bomb, a `.lib` containing `.control / shell rm -rf`, and a `symbol.svg` | All four refused with specific `LibraryError` variants before allocating past `PK3` (`PINV8`, `PINV9`, `PD2`). |
 | PTC-hostile-embedded | Load a v3 file whose embedded deck contains `.control`; apply `PlacePart { def: Embed(..) }` and `UpdatePartDef` with a deck containing `.include x.lib` | Load refused with a clear error; both commands refused; `Doc` unchanged (`PD10`, `PINV9`). |
 | PTC-v2-compat | Load the existing RON v2 stress sheet (`1k`) and every `tests/golden/*.ron` through `Doc::load` | Succeeds; synthesises unmodelled definitions; all parts, wires, labels, nets and `SymbolId`s match the v2 load; goldens render with 0 differing pixels; the files on disk are unchanged. |
-| PTC-version-refuse | Load `version: 4` and `version: 1` files through `Doc::load` and the agent file host | Both refused; the agent reports `unsupported_file_version` (`P2.3`). |
+| PTC-version-refuse | Load `version: 5` and `version: 1` files through `Doc::load` and the agent file host | Both refused; the agent reports `unsupported_file_version` (`P2.3`, bumped from `version: 4` in `E2.1`). |
 | PTC-xtask-mismatch | Run `xtask parts --check` on a fixture where `[sim].pins` has 4 entries for a 5-port `.subckt`, and one with a model licence outside `PK11` | Fails with a diagnostic naming the part file, `.subckt` name and expected vs actual port count (`PINV3`), and the file and licence id. |
 
 ## 9. Spikes
