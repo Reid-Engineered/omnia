@@ -246,13 +246,13 @@ pub struct CanvasEdits {
 }
 
 impl CanvasEdits {
-    /// Edit gates active in a live workspace (`U2.5` undo, `U5.1` delete/select_all, `U5.2` place;
-    /// `U5.3` keeps clipboard off until it lands).
+    /// Edit gates active in a live workspace (`U2.5` undo, `U5.1` delete/select_all, `U5.2` place,
+    /// `U5.3` clipboard).
     pub const fn workspace() -> Self {
         Self {
             undo: true,
             delete: true,
-            clipboard: false,
+            clipboard: true,
             place: true,
         }
     }
@@ -1591,11 +1591,11 @@ mod tests {
     }
 
     #[test]
-    fn workspace_canvas_edits_enables_history_delete_select_all_and_place() {
+    fn workspace_canvas_edits_enables_all_edit_gates() {
         let edits = CanvasEdits::workspace();
         assert!(edits.undo);
         assert!(edits.delete);
-        assert!(!edits.clipboard);
+        assert!(edits.clipboard);
         assert!(edits.place);
 
         let state = CommandState {
@@ -1609,16 +1609,34 @@ mod tests {
             canvas_edits: edits,
             ..CommandState::default()
         };
-        for id in ["edit.undo", "edit.redo", "edit.delete", "edit.select_all"] {
+        for id in [
+            "edit.undo",
+            "edit.redo",
+            "edit.cut",
+            "edit.copy",
+            "edit.paste",
+            "edit.delete",
+            "edit.select_all",
+        ] {
             assert!((action_spec(id).unwrap().enabled)(&state), "{id}");
         }
-        for id in ["edit.cut", "edit.copy", "edit.paste"] {
-            assert!(
-                !(action_spec(id).unwrap().enabled)(&state),
-                "{id} must remain disabled until U5.3"
-            );
-        }
         assert!(place_part_enabled(&state));
+
+        let no_selection = CommandState {
+            has_selection: false,
+            ..state
+        };
+        assert!(!(action_spec("edit.cut").unwrap().enabled)(&no_selection));
+        assert!(!(action_spec("edit.copy").unwrap().enabled)(&no_selection));
+        assert!((action_spec("edit.paste").unwrap().enabled)(&no_selection));
+
+        let no_clip = CommandState {
+            has_clip: false,
+            ..state
+        };
+        assert!((action_spec("edit.cut").unwrap().enabled)(&no_clip));
+        assert!((action_spec("edit.copy").unwrap().enabled)(&no_clip));
+        assert!(!(action_spec("edit.paste").unwrap().enabled)(&no_clip));
     }
 
     #[test]
