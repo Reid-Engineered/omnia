@@ -80,6 +80,12 @@ pub struct FirstBootScreen {
     _theme_subscription: Subscription,
 }
 
+#[derive(Clone, Copy)]
+struct CompactLayout {
+    w: bool,
+    h: bool,
+}
+
 impl FirstBootScreen {
     /// Creates a First boot screen initialized from `initial` preferences (typically
     /// [`Prefs::default`]).
@@ -186,7 +192,7 @@ impl FirstBootScreen {
         &self,
         index: usize,
         choice: ThemeChoice,
-        compact: bool,
+        compact: CompactLayout,
         active: &'static Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -208,15 +214,23 @@ impl FirstBootScreen {
             ThemeChoice::System => (
                 "first-boot-theme-system",
                 "Match system",
-                "Graphite at night, Gray by day, following the system.",
+                "Uses Graphite for now; follows OS once supported.",
                 None,
             ),
         };
         let handle = self.theme_focus[index].clone();
         let view_select = cx.entity();
-        let view_confirm = cx.entity();
         let view_left = cx.entity();
         let view_right = cx.entity();
+        let card_height = if compact.h {
+            80.0
+        } else if compact.w {
+            92.0
+        } else {
+            104.0
+        };
+        let card_pad = if compact.w || compact.h { 8.0 } else { 12.0 };
+        let card_gap = if compact.w || compact.h { 8.0 } else { 12.0 };
 
         let card = selectable_card(
             CardSpec {
@@ -238,49 +252,44 @@ impl FirstBootScreen {
         .on_action(move |_: &NavRight, window, cx| {
             view_right.update(cx, |this, cx| this.cycle_theme(1, window, cx));
         })
-        .on_action(move |_: &NavConfirm, _, cx| {
-            let already_selected = view_confirm.read(cx).theme_choice() == choice;
-            if already_selected {
-                cx.propagate();
-            } else {
-                view_confirm.update(cx, |this, cx| this.set_theme_choice(choice, cx));
-            }
-        })
         .flex_1()
         .min_w_0()
-        .h(px(if compact { 92.0 } else { 104.0 }))
-        .p(px(if compact { 10.0 } else { 12.0 }))
+        .h(px(card_height))
+        .p(px(card_pad))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(if compact { 8.0 } else { 12.0 }));
+        .gap(px(card_gap));
 
         if let Some(preview_theme) = preview_theme {
-            card.child(render_theme_thumbnail(preview_theme, compact))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(4.0))
-                        .child(radio_dot(selected, active))
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(13.0))
-                                .text_color(theme::color(active.text_primary))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .text_size(px(11.5))
-                                .text_color(theme::color(active.text_secondary))
-                                .child(subtitle),
-                        ),
-                )
+            card.child(render_theme_thumbnail(
+                preview_theme,
+                compact.w || compact.h,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.0))
+                    .child(radio_dot(selected, active))
+                    .child(
+                        div()
+                            .font_family("Inter")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.0))
+                            .text_color(theme::color(active.text_primary))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .font_family("Inter")
+                            .text_size(px(11.5))
+                            .text_color(theme::color(active.text_secondary))
+                            .child(subtitle),
+                    ),
+            )
         } else {
             card.child(
                 div()
@@ -320,7 +329,7 @@ impl FirstBootScreen {
         &self,
         index: usize,
         style: SymbolStyle,
-        compact: bool,
+        compact: CompactLayout,
         active: &'static Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -340,9 +349,17 @@ impl FirstBootScreen {
         };
         let handle = self.symbol_focus[index].clone();
         let view_select = cx.entity();
-        let view_confirm = cx.entity();
         let view_left = cx.entity();
         let view_right = cx.entity();
+        let card_height = if compact.h {
+            70.0
+        } else if compact.w {
+            82.0
+        } else {
+            92.0
+        };
+        let card_pad = if compact.w || compact.h { 8.0 } else { 12.0 };
+        let card_gap = if compact.w || compact.h { 10.0 } else { 14.0 };
 
         selectable_card(
             CardSpec {
@@ -364,22 +381,14 @@ impl FirstBootScreen {
         .on_action(move |_: &NavRight, window, cx| {
             view_right.update(cx, |this, cx| this.cycle_symbol(1, window, cx));
         })
-        .on_action(move |_: &NavConfirm, _, cx| {
-            let already_selected = view_confirm.read(cx).symbol_style() == style;
-            if already_selected {
-                cx.propagate();
-            } else {
-                view_confirm.update(cx, |this, cx| this.set_symbol_style(style, cx));
-            }
-        })
         .flex_1()
         .min_w_0()
-        .h(px(if compact { 82.0 } else { 92.0 }))
-        .p(px(if compact { 10.0 } else { 12.0 }))
+        .h(px(card_height))
+        .p(px(card_pad))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(if compact { 10.0 } else { 14.0 }))
+        .gap(px(card_gap))
         .child(render_symbol_thumbnail(style, active, compact))
         .child(
             div()
@@ -549,8 +558,13 @@ impl FirstBootScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let compact_w = setup_width < 660.0;
-        let section_gap = if compact_h { 14.0 } else { 20.0 };
+        let compact = CompactLayout {
+            w: setup_width < 660.0,
+            h: compact_h,
+        };
+        let section_gap = if compact_h { 10.0 } else { 20.0 };
+        let header_gap = if compact_h { 6.0 } else { 10.0 };
+        let reserved_py = if compact_h { 8.0 } else { 12.0 };
         let symbols_subtitle: SharedString = format!(
             "{} built-in symbols \u{b7} ships with the app",
             self.builtin_symbol_count
@@ -559,26 +573,26 @@ impl FirstBootScreen {
 
         let appearance_cards = div()
             .id("first-boot-appearance-group")
-            .role(Role::Group)
+            .role(Role::RadioGroup)
             .aria_label("Appearance")
             .flex()
             .flex_row()
             .w_full()
-            .gap(px(if compact_w { 8.0 } else { 12.0 }))
-            .child(self.render_theme_card(0, ThemeChoice::Graphite, compact_w, active, window, cx))
-            .child(self.render_theme_card(1, ThemeChoice::Gray, compact_w, active, window, cx))
-            .child(self.render_theme_card(2, ThemeChoice::System, compact_w, active, window, cx));
+            .gap(px(if compact.w { 8.0 } else { 12.0 }))
+            .child(self.render_theme_card(0, ThemeChoice::Graphite, compact, active, window, cx))
+            .child(self.render_theme_card(1, ThemeChoice::Gray, compact, active, window, cx))
+            .child(self.render_theme_card(2, ThemeChoice::System, compact, active, window, cx));
 
         let symbol_cards = div()
             .id("first-boot-symbols-group")
-            .role(Role::Group)
+            .role(Role::RadioGroup)
             .aria_label("Schematic symbols")
             .flex()
             .flex_row()
             .w_full()
-            .gap(px(if compact_w { 8.0 } else { 12.0 }))
-            .child(self.render_symbol_card(0, SymbolStyle::Ieee, compact_w, active, window, cx))
-            .child(self.render_symbol_card(1, SymbolStyle::Iec, compact_w, active, window, cx));
+            .gap(px(if compact.w { 8.0 } else { 12.0 }))
+            .child(self.render_symbol_card(0, SymbolStyle::Ieee, compact, active, window, cx))
+            .child(self.render_symbol_card(1, SymbolStyle::Iec, compact, active, window, cx));
 
         let libraries_card = div()
             .id("first-boot-libraries")
@@ -590,7 +604,7 @@ impl FirstBootScreen {
             .gap(px(12.0))
             .w_full()
             .px(px(14.0))
-            .py(px(12.0))
+            .py(px(reserved_py))
             .rounded(px(12.0))
             .bg(theme::color(active.bg_panel))
             .border_1()
@@ -643,7 +657,7 @@ impl FirstBootScreen {
             .gap(px(12.0))
             .w_full()
             .px(px(14.0))
-            .py(px(12.0))
+            .py(px(reserved_py))
             .rounded(px(12.0))
             .bg(theme::color(active.bg_panel))
             .border_1()
@@ -709,15 +723,15 @@ impl FirstBootScreen {
             .flex_none()
             .w(px(setup_width))
             .h_full()
-            .pt(px(if compact_h { 30.0 } else { 40.0 }))
+            .pt(px(if compact_h { 22.0 } else { 40.0 }))
             .pb(px(if compact_h { 8.0 } else { 14.0 }))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .gap(px(4.0))
-                    .pb(px(if compact_h { 14.0 } else { 22.0 }))
+                    .gap(px(if compact_h { 2.0 } else { 4.0 }))
+                    .pb(px(if compact_h { 10.0 } else { 22.0 }))
                     .child(
                         div()
                             .font_family("Inter")
@@ -732,7 +746,7 @@ impl FirstBootScreen {
                             .text_size(px(13.0))
                             // UQ1: text on bg_backdrop uses text_primary in both themes.
                             .text_color(theme::color(active.text_primary))
-                            .child("Four choices, all changeable later in Preferences."),
+                            .child("Changeable later in Preferences."),
                     ),
             )
             .child(
@@ -750,11 +764,11 @@ impl FirstBootScreen {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(px(header_gap))
                             .child(section_header(
                                 "1",
                                 "Appearance",
-                                Some("follows the system until you pick"),
+                                Some("defaults to Graphite"),
                                 active,
                             ))
                             .child(appearance_cards),
@@ -763,11 +777,11 @@ impl FirstBootScreen {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(px(header_gap))
                             .child(section_header(
                                 "2",
                                 "Schematic symbols",
-                                Some("applies to new sheets"),
+                                Some("saved in Preferences"),
                                 active,
                             ))
                             .child(symbol_cards),
@@ -776,7 +790,7 @@ impl FirstBootScreen {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(px(header_gap))
                             .child(section_header("3", "Part libraries", None, active))
                             .child(libraries_card),
                     )
@@ -784,7 +798,7 @@ impl FirstBootScreen {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(px(header_gap))
                             .child(section_header("4", "Simulator", None, active))
                             .child(simulator_card),
                     ),
@@ -799,7 +813,7 @@ impl FirstBootScreen {
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
-                    .pt(px(if compact_h { 12.0 } else { 18.0 }))
+                    .pt(px(if compact_h { 10.0 } else { 18.0 }))
                     .child(
                         div()
                             .font_family("Inter")
@@ -1120,8 +1134,8 @@ struct CardSpec<'a> {
 }
 
 /// Interactive selectable radio card wired without mouse-down focus (`UG15`, `UG16`, `UQ14`):
-/// pointer clicks select without stealing GPUI focus, while `Tab` focuses the card and `Space`
-/// selects it.
+/// pointer clicks select without stealing GPUI focus, while `Tab` focuses the card, `Space` or
+/// arrow keys select it, and `Enter` bubbles to accept First boot.
 fn selectable_card(
     spec: CardSpec<'_>,
     on_select: impl Fn(&mut Window, &mut App) + 'static,
@@ -1146,7 +1160,7 @@ fn selectable_card(
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
-            .role(Role::Button)
+            .role(Role::RadioButton)
             .aria_label(spec.aria_label)
             .aria_toggled(if spec.selected {
                 Toggled::True
@@ -1318,9 +1332,25 @@ fn render_theme_thumbnail(preview_theme: &'static Theme, compact: bool) -> Div {
 
 /// Miniature IEEE or IEC resistor + capacitor glyph preview drawn on `stage/paper` using
 /// `stage/ink` (`UD15`, `UINV1`).
-fn render_symbol_thumbnail(style: SymbolStyle, active: &'static Theme, compact: bool) -> Div {
-    let width = if compact { 92.0 } else { 124.0 };
-    let height = if compact { 54.0 } else { 64.0 };
+fn render_symbol_thumbnail(
+    style: SymbolStyle,
+    active: &'static Theme,
+    compact: CompactLayout,
+) -> Div {
+    let width = if compact.w {
+        92.0
+    } else if compact.h {
+        104.0
+    } else {
+        124.0
+    };
+    let height = if compact.h {
+        46.0
+    } else if compact.w {
+        54.0
+    } else {
+        64.0
+    };
     let ink = theme::color(active.stage_ink);
 
     div()
@@ -1601,10 +1631,11 @@ mod tests {
         });
     }
 
-    /// `U3.5` done-when (`UD15`, `UQ12`, `UQ14`): choosing `Gray` before `Enter` live-previews
-    /// `Gray` without stealing focus, writes `Gray` (and chosen `IEC` symbols) to `prefs.ron`,
-    /// renders the next screen (`Home`) in `Gray`, and subsequent launches open directly on `Home`
-    /// in `Gray`.
+    /// `U3.5` done-when (`UD15`, `UD13`, `UQ12`, `UQ14`): choosing `Gray` before `Enter`
+    /// live-previews `Gray` without stealing focus, writes `Gray` (and chosen `IEC` symbols) to
+    /// `prefs.ron`, renders the next screen (`Home`) and any subsequently opened `Workspace`
+    /// (`StatusBar`, `Readouts`, and `SheetCanvas`) in `Gray`, and subsequent launches open directly
+    /// on `Home` in `Gray`.
     #[gpui::test]
     fn u3_5_choosing_gray_before_enter_writes_gray_and_renders_home_in_gray(
         cx: &mut TestAppContext,
@@ -1642,6 +1673,7 @@ mod tests {
         });
 
         // Pressing Enter accepts Gray + IEC, writes prefs.ron, and renders Home in Gray.
+        let home_renders_before = vcx.update(|_, cx| shell.read(cx).home().read(cx).render_count());
         keys(&mut vcx, "enter");
 
         let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
@@ -1651,12 +1683,32 @@ mod tests {
         vcx.update(|_, cx| {
             let shell = shell.read(cx);
             assert!(matches!(shell.screen(), Screen::Home(_)));
-            assert!(shell.home().read(cx).render_count() >= 1);
+            assert!(shell.home().read(cx).render_count() > home_renders_before);
             let active = cx.global::<ActiveTheme>();
             assert_eq!(active.choice, ThemeChoice::Gray);
             assert_eq!(active.theme, &GRAY);
             let state = shell.workspace_entity().read(cx).command_state().unwrap();
             assert_eq!(state.read(cx).theme, ThemeChoice::Gray);
+        });
+
+        // Opening a document into the Workspace after First boot must also render StatusBar,
+        // Readouts, and the sheet overlay in Gray (not stale launch Graphite).
+        keys(&mut vcx, "ctrl-n");
+        vcx.update(|_, cx| {
+            let shell = shell.read(cx);
+            assert!(matches!(shell.screen(), Screen::Workspace(_)));
+            let ws = shell.workspace_entity().read(cx);
+            assert_eq!(ws.status_bar().unwrap().read(cx).theme(), &GRAY);
+            assert_eq!(ws.readouts().unwrap().read(cx).theme(), &GRAY);
+            let overlay = ws
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .canvas()
+                .read(cx)
+                .overlay()
+                .unwrap();
+            assert_eq!(overlay.read(cx).theme(), &GRAY);
         });
 
         // Simulated restart with the written prefs.ron opens directly on Home in Gray.
@@ -1713,8 +1765,10 @@ mod tests {
     }
 
     /// `UD3`, `UQ14`, `UINV12`: First boot reuses the `Shell`-hosted `KeyTargetRouter` outside any
-    /// `Workspace` (no second router), supports `Tab`/`Shift+Tab`, `Left`/`Right` cycling on radio
-    /// cards, and `Enter` selecting an unfocused-choice or accepting once selected.
+    /// `Workspace` (no second router), supports `Tab`/`Shift+Tab`, `Left`/`Right` cycling and
+    /// `Space` selection on radio cards, ensures `Enter` never reverts a pointer selection when an
+    /// unselected card still holds keyboard focus, supports keyboard activation of `"Start
+    /// designing"`, and writes no `prefs.ron` on close or `Ctrl+Q`.
     #[gpui::test]
     fn u3_5_keyboard_navigation_reuses_shell_key_target_router(cx: &mut TestAppContext) {
         let dir = TestDir::new("keyboard_router");
@@ -1775,26 +1829,39 @@ mod tests {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
             assert_eq!(fb.symbol_style(), SymbolStyle::Iec);
         });
-        // Reset back to IEEE via Left arrow so we also verify Enter-on-unselected-card behavior.
-        keys(&mut vcx, "left");
+
+        // Pointer selection while another card holds keyboard focus must NOT be reverted by Enter
+        // (regression check for UD15 + UQ14): focus Graphite with Tab, click Gray, then press Enter.
+        let pointer_dir = TestDir::new("pointer_after_tab_focus");
+        let mut pointer_cx = TestAppContext::single();
+        let (pointer_prefs, pointer_shell, mut pointer_vcx) =
+            open_isolated_app(&mut pointer_cx, &pointer_dir, false, Vec::new());
+        keys(&mut pointer_vcx, "tab");
+        pointer_vcx.update(|window, cx| {
+            let fb = pointer_shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(fb.theme_focus[0].is_focused(window));
+        });
+        click_selector(&mut pointer_vcx, "first-boot-theme-gray");
+        pointer_vcx.update(|window, cx| {
+            let fb = pointer_shell.read(cx).first_boot().unwrap().read(cx);
+            // Pointer click keeps GPUI focus on Graphite (UQ14) while changing theme to Gray.
+            assert!(fb.theme_focus[0].is_focused(window));
+            assert_eq!(fb.theme_choice(), ThemeChoice::Gray);
+        });
+        keys(&mut pointer_vcx, "enter");
+        assert!(pointer_vcx.debug_bounds("first-boot-screen").is_none());
+        assert!(pointer_vcx.debug_bounds("home-screen").is_some());
+        let pointer_saved = Prefs::load(&pointer_prefs).expect("saved prefs.ron");
+        assert_eq!(pointer_saved.theme, ThemeChoice::Gray);
+
+        // Tabbing to "Start designing" (skipping disabled "Open a sample") and pressing Space
+        // activates the primary button from the keyboard alone.
         keys(&mut vcx, "tab");
         vcx.update(|window, cx| {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert!(fb.symbol_focus[1].is_focused(window));
-            assert_eq!(fb.symbol_style(), SymbolStyle::Ieee);
+            assert!(fb.start_focus.is_focused(window));
         });
-
-        // First Enter on unselected IEC selects IEC without leaving First boot; second Enter
-        // accepts and transitions to Home.
-        keys(&mut vcx, "enter");
-        assert!(vcx.debug_bounds("first-boot-screen").is_some());
-        assert!(!prefs_path.exists());
-        vcx.update(|_, cx| {
-            let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert_eq!(fb.symbol_style(), SymbolStyle::Iec);
-        });
-
-        keys(&mut vcx, "enter");
+        keys(&mut vcx, "space");
         let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
         assert_eq!(saved.theme, ThemeChoice::Gray);
         assert_eq!(saved.symbols, SymbolStyle::Iec);
@@ -1811,6 +1878,19 @@ mod tests {
         assert!(
             !close_prefs.exists(),
             "closing FirstBoot without accepting must not write prefs.ron"
+        );
+
+        // Ctrl+Q on FirstBoot closes the window cleanly without writing prefs.ron.
+        let quit_dir = TestDir::new("quit_without_accept");
+        let mut quit_cx = TestAppContext::single();
+        let (quit_prefs, _, mut quit_vcx) =
+            open_isolated_app(&mut quit_cx, &quit_dir, false, Vec::new());
+        click_selector(&mut quit_vcx, "first-boot-theme-gray");
+        keys(&mut quit_vcx, "ctrl-q");
+        assert!(quit_cx.windows().is_empty());
+        assert!(
+            !quit_prefs.exists(),
+            "Ctrl+Q on FirstBoot must not write prefs.ron"
         );
     }
 
@@ -1928,10 +2008,23 @@ mod tests {
         let start_s = vcx
             .debug_bounds("first-boot-start")
             .expect("start btn at 960");
+        let libs_s = vcx
+            .debug_bounds("first-boot-libraries")
+            .expect("libraries row at 960");
+        let sim_s = vcx
+            .debug_bounds("first-boot-simulator")
+            .expect("simulator row at 960");
         assert!(hero_s.right() < setup_s.left());
         assert!(setup_s.right() <= px(960.0));
         assert!(footer_s.bottom() <= px(600.0));
         assert!(body_s.bottom() <= footer_s.top());
+        assert!(libs_s.bottom() < sim_s.top());
+        assert!(
+            sim_s.bottom() <= body_s.bottom(),
+            "simulator row (section 4) must remain visible without scrolling at 960x600: sim={:?} body={:?}",
+            sim_s,
+            body_s
+        );
         assert!(sample_s.right() < start_s.left());
 
         // UD15: missing prefs.ron with CLI file paths skips FirstBoot and opens Workspace.
