@@ -345,11 +345,15 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
     button cannot swallow Enter meant for an open menu; while a floating instrument frame is the
     key target (`Instrument(id)`), the router intercepts only `NavCancel` (`Esc`) and lets
     `NavNext`/`NavPrev`, `NavConfirm` and arrows pass through so `Tab`/`Shift+Tab` (`UINV12`),
-    `Enter` and arrows keep reaching focused chrome controls. Opening a dialog closes any such
-    overlay first, so a focused dialog always receives its keys. A focused `TextField` intercepts
-    its editing keys before bindings resolve; while the key target is not `Sheet` it yields Enter,
-    Esc, Up, Down, Left, Right and Tab (it reads the router's target), so they resolve to `Nav*`
-    and reach the open overlay. With the target `Sheet`, the capture
+    `Enter` and arrows keep reaching focused chrome controls. Opening a dialog or switching to Home
+    closes open menus and popovers, cancels any instrument drag, and releases floating instrument
+    key targets (keeping the frames open on the workspace), so a focused dialog or Home screen
+    always receives `Esc` and navigation keys on the first keypress. A focused `TextField`
+    intercepts its editing keys before bindings resolve; while a menu or popover is the key target
+    (`KeyTarget::Menu` or `KeyTarget::Popover(_)`), it yields Enter, Esc, Up, Down, Left, Right
+    and Tab so they resolve to `Nav*` and reach the open menu or popover; with `Sheet` or
+    `Instrument(id)` as the key target, it keeps its editing keys. With the target `Sheet`, the
+    capture
     handler lets the action propagate; if nothing deeper handles it, the root's bubble handler
     acts: `NavCancel` calls
     `SheetCanvas::cancel` (a no-op until T5.2 provides it), `NavNext` and `NavPrev` move focus per
@@ -843,11 +847,12 @@ pub type NavHandler = Rc<dyn Fn(Nav, &mut Window, &mut App)>;
 impl KeyTargetRouter {                   // a plain entity; changing the target notifies nothing
     pub fn install(window: &mut Window, cx: &mut App) -> Entity<Self>;   // one per window
     pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Self>>;
-    pub fn overlay_active(window: &Window, cx: &App) -> bool;            // TextField yields keys
+    pub fn overlay_active(window: &Window, cx: &App) -> bool;            // Menu/Popover active; TextField yields keys
     pub fn target(&self) -> KeyTarget;
     pub fn open(&mut self, target: KeyTarget, owner: impl Into<AnyWeakEntity>,
                 handler: NavHandler);    // overlays stack; a dropped owner's layer is skipped
     pub fn close(&mut self, target: KeyTarget) -> bool;
+    pub fn close_instruments(&mut self) -> bool;
     pub fn set_sheet_cancel(&mut self, hook: impl Fn(&mut Window, &mut App) + 'static); // T5.2
     pub fn set_sheet_focus(&mut self, handle: &FocusHandle);               // U4.5
     pub fn clear_sheet_focus(&mut self);
@@ -1063,7 +1068,7 @@ impl Workspace {
     pub fn dismiss_recovery_offer(&mut self, cx: &mut Context<Self>);
     pub fn toast_layer(&self) -> Option<&Entity<ToastLayer>>;
     pub fn push_toast(&self, kind: ToastKind, title: impl Into<SharedString>, detail: Option<SharedString>, cx: &mut App) -> Option<u64>;
-    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App);
+    pub fn close_overlays(ws: &Entity<Self>, window: &Window, cx: &mut App);
     pub fn focus_handle(&self) -> Option<&FocusHandle>;
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>);
     pub fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -1104,6 +1109,7 @@ impl ModalLayer {
                        window: &mut Window, cx: &mut Context<Self>);
     pub fn close(&mut self, cx: &mut Context<Self>) -> bool;
     pub fn close_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
+    pub fn set_restore_focus(&mut self, handle: FocusHandle);
     pub fn is_open(&self) -> bool;
 }
 

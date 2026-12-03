@@ -22,8 +22,8 @@
 //!
 //! The router is a plain entity, not a view: changing the key target notifies nothing, so it
 //! never re-renders the root or the sheet (UINV2). It is registered per window, so widgets that
-//! open overlays and the text field, which yields navigation keys while an overlay is the key
-//! target, find it with [`KeyTargetRouter::for_window`] without being handed it. `Home` and
+//! open overlays and the text field, which yields navigation keys while a menu or popover overlay is
+//! the key target, find it with [`KeyTargetRouter::for_window`] without being handed it. `Home` and
 //! `FirstBoot` reuse the same router outside any `Workspace` (U3.4, U3.5).
 
 use crate::keymap::{NavCancel, NavConfirm, NavDown, NavLeft, NavNext, NavPrev, NavRight, NavUp};
@@ -125,11 +125,16 @@ impl KeyTargetRouter {
             .upgrade()
     }
 
-    /// Whether an overlay (menu, popover or instrument frame) is this window's key target.
-    /// A focused text field reads this to yield its navigation keys (UD3).
+    /// Whether a menu or popover overlay is this window's key target.
+    /// A focused text field reads this to yield its navigation keys (UD3); floating instrument
+    /// frames intercept only [`Nav::Cancel`] and do not take text-field editing keys.
     pub fn overlay_active(window: &Window, cx: &App) -> bool {
-        Self::for_window(window, cx)
-            .is_some_and(|router| router.read(cx).target() != KeyTarget::Sheet)
+        Self::for_window(window, cx).is_some_and(|router| {
+            matches!(
+                router.read(cx).target(),
+                KeyTarget::Menu | KeyTarget::Popover(_)
+            )
+        })
     }
 
     /// The current key target: the topmost overlay whose owner is alive, else the sheet.
@@ -191,6 +196,16 @@ impl KeyTargetRouter {
     pub fn close(&mut self, target: KeyTarget) -> bool {
         let before = self.layers.len();
         self.layers.retain(|layer| layer.target != target);
+        self.layers.len() != before
+    }
+
+    /// Removes every [`KeyTarget::Instrument`] layer without closing the floating frames
+    /// themselves (called when a modal dialog opens or the screen switches to Home, `UD3`,
+    /// `UINV12`). Returns whether any instrument layer was removed.
+    pub fn close_instruments(&mut self) -> bool {
+        let before = self.layers.len();
+        self.layers
+            .retain(|layer| !matches!(layer.target, KeyTarget::Instrument(_)));
         self.layers.len() != before
     }
 
@@ -615,10 +630,11 @@ mod tests {
                 r.set_sheet_focus(&sheet);
                 r.open(
                     KeyTarget::Instrument(InstrumentId(0)),
-                    owner,
+                    owner.clone(),
                     Rc::new(move |nav, _, _| sink.borrow_mut().push(nav)),
                 );
             });
+            assert!(!KeyTargetRouter::overlay_active(window, cx));
             window.focus(&button, cx);
         });
         cx.run_until_parked();
@@ -638,6 +654,23 @@ mod tests {
             assert!(KeyTargetRouter::focus_sheet(window, cx));
             assert!(sheet.is_focused(window));
             assert!(!KeyTargetRouter::focus_sheet(window, cx));
+
+            // Re-open an instrument target and verify close_instruments clears it cleanly.
+            router.update(cx, |r, _| {
+                r.open(
+                    KeyTarget::Instrument(InstrumentId(1)),
+                    owner,
+                    Rc::new(|_, _, _| {}),
+                );
+            });
+            assert_eq!(
+                router.read(cx).target(),
+                KeyTarget::Instrument(InstrumentId(1))
+            );
+            assert!(router.update(cx, |r, _| r.close_instruments()));
+            assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
+            assert!(!router.update(cx, |r, _| r.close_instruments()));
+
             router.update(cx, |r, _| r.clear_sheet_focus());
             window.focus(&button, cx);
             assert!(!KeyTargetRouter::focus_sheet(window, cx));

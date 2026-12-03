@@ -1629,3 +1629,135 @@ fn u4_5_multi_frame_esc_from_lower_frame_returns_focus_to_sheet(cx: &mut TestApp
     assert_eq!(h.router_target(cx), KeyTarget::Sheet);
     assert!(h.sheet_focused(cx));
 }
+
+#[gpui::test]
+fn u4_5_open_instrument_frame_releases_key_target_for_dialogs_and_home_search(
+    cx: &mut TestAppContext,
+) {
+    let (h, cx) = open_shell(cx);
+    let layer = cx.update(|window, cx| {
+        let layer = h.workspace.read(cx).instrument_layer().unwrap().clone();
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::FunctionGenerator, window, cx);
+        });
+        layer
+    });
+    cx.run_until_parked();
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::FunctionGenerator)));
+
+    // 1. Opening Preferences while an instrument frame is open clears the instrument key target
+    // while keeping the frame open, so a single Esc closes Preferences immediately.
+    press(cx, "ctrl-,");
+    assert!(cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::FunctionGenerator)));
+    press(cx, "escape");
+    assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert!(h.sheet_focused(cx));
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::FunctionGenerator)));
+
+    // 2. Re-raise the frame, open Preferences, Tab to the threshold TextField, and edit with
+    // Left/Right arrows without losing focus, then close on the first Esc.
+    cx.update(|window, cx| {
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::FunctionGenerator, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+
+    press(cx, "ctrl-,");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    for _ in 0..7 {
+        press(cx, "tab");
+    }
+    let field_focus = cx.update(|window, cx| window.focused(cx));
+    assert!(field_focus.is_some());
+
+    press(cx, "ctrl-a");
+    press(cx, "1");
+    press(cx, "2");
+    press(cx, "left");
+    assert_eq!(
+        cx.update(|window, cx| window.focused(cx)),
+        field_focus,
+        "Left inside threshold TextField must not move dialog focus"
+    );
+    press(cx, "3");
+    press(cx, "right");
+    assert_eq!(
+        cx.update(|window, cx| window.focused(cx)),
+        field_focus,
+        "Right inside threshold TextField must not move dialog focus"
+    );
+    assert_eq!(
+        cx.update(|_, cx| cx
+            .global::<omnia_app::persist::Prefs>()
+            .wiring
+            .follow_pin_threshold),
+        132
+    );
+
+    press(cx, "escape");
+    assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert!(h.sheet_focused(cx));
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::FunctionGenerator)));
+
+    // 3. Re-raise the frame and switch to Home: key target returns to Sheet while keeping the
+    // workspace frame open, and Home search editing keys work normally.
+    cx.update(|window, cx| {
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::FunctionGenerator, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+
+    cx.update(|window, cx| {
+        h.shell.update(cx, |shell, cx| shell.show_home(window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::FunctionGenerator)));
+
+    let search = cx.update(|window, cx| {
+        let search = h.shell.read(cx).home().read(cx).search_field().clone();
+        let handle = search.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        search
+    });
+    cx.run_until_parked();
+    press(cx, "a b left c");
+    assert_eq!(cx.update(|_, cx| search.read(cx).text().to_owned()), "acb");
+}
+
+#[gpui::test]
+fn u4_5_switching_to_home_under_open_modal_restores_home_focus(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    press(cx, "ctrl-,");
+    assert!(cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+
+    cx.update(|window, cx| {
+        h.shell.update(cx, |shell, cx| shell.show_home(window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+
+    press(cx, "escape");
+    assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert!(cx.update(|window, cx| {
+        matches!(h.shell.read(cx).screen(), Screen::Home(_))
+            && h.shell
+                .read(cx)
+                .home()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }));
+
+    // Keyboard shortcuts continue working on Home after closing the modal.
+    press(cx, "ctrl-n");
+    assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Workspace(_))));
+    assert!(h.sheet_focused(cx));
+}

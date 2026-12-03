@@ -60,8 +60,9 @@ impl TextField {
                     return;
                 }
                 // While a menu or popover is the key target, the navigation keys belong to it
-                // (UD3, UQ14): let them resolve to `Nav*` for the router. With the sheet as the
-                // key target they keep their editing meaning (UTC-type-r).
+                // (UD3, UQ14): let them resolve to `Nav*` for the router. With the sheet or a
+                // floating instrument frame as the key target they keep their editing meaning
+                // (UTC-type-r).
                 if is_navigation_key(&event.keystroke)
                     && KeyTargetRouter::overlay_active(window, cx)
                 {
@@ -948,6 +949,35 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("left");
         cx.update(|_, cx| assert_eq!(field.read(cx).selection(), 2..2));
         assert_eq!(received.borrow().len(), 7);
+
+        // An open floating instrument frame leaves text-field navigation keys intact.
+        let instrument_keys = Rc::new(RefCell::new(Vec::new()));
+        let instrument_sink = instrument_keys.clone();
+        let owner = router.downgrade();
+        cx.update(|window, cx| {
+            router.update(cx, |router, _| {
+                router.open(
+                    KeyTarget::Instrument(crate::key_target::InstrumentId(0)),
+                    owner,
+                    Rc::new(move |nav, _, _| instrument_sink.borrow_mut().push(nav)),
+                )
+            });
+            assert!(!KeyTargetRouter::overlay_active(window, cx));
+        });
+        let events_before = cx.update(|_, cx| host.read(cx).events.len());
+        cx.simulate_keystrokes("left right enter escape");
+        assert!(
+            instrument_keys.borrow().is_empty(),
+            "floating instrument frame must not steal text-field editing keys"
+        );
+        cx.update(|_, cx| {
+            let host = host.read(cx);
+            assert_eq!(field.read(cx).selection(), 2..2);
+            assert_eq!(
+                &host.events[events_before..],
+                &[TextFieldEvent::Submit, TextFieldEvent::Cancel]
+            );
+        });
     }
 
     #[gpui::test]
