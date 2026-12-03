@@ -1131,13 +1131,15 @@ fn sd13_maps_risc_errors_through_source_map() {
         other => panic!("expected SingularMatrix, got {other:?}"),
     }
 
-    // Verify direct `map_run_error` variants cleanly (`NoConvergence` leaves `nodes` empty).
+    // Verify direct `map_run_error` variants cleanly (a `NoConvergence` signal that names
+    // nothing in this circuit attributes nothing).
     let conv_err = risc_c::RunError::Analysis {
         index: 0,
         kind: "dc",
         source: risc_c::Error::Convergence {
             iterations: 100,
             residual: 1e-2,
+            signal: "v(absent)".into(),
         },
     };
     assert_eq!(

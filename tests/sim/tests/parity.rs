@@ -749,11 +749,15 @@ fn stc_err_01_non_convergent_on_both_engines() {
         let SimError::NoConvergence { nodes, .. } = error else {
             panic!("{engine}: expected typed NoConvergence, got {error:?}");
         };
+        assert!(
+            nodes
+                .iter()
+                .any(|n| !n.nets.is_empty() && n.parts.contains(&q)),
+            "{engine}: no offending net/part: {nodes:?}"
+        );
+        // ngspice names the whole node. RIS-C names the node voltage it could not settle,
+        // which may be internal to Q1, and then names only that device.
         if engine == "ngspice" {
-            assert!(
-                nodes.iter().any(|n| !n.nets.is_empty()),
-                "no net: {nodes:?}"
-            );
             for part in [i, q, g] {
                 assert!(
                     nodes.iter().any(|n| n.parts.contains(&part)),
@@ -761,8 +765,6 @@ fn stc_err_01_non_convergent_on_both_engines() {
                 );
             }
         }
-        // RIS-C naming is the recorded S2.1 blocker (SD13). Assert net/part naming
-        // here once upstream reports it; empty nodes do not satisfy STC-err-01.
     }
 }
 
