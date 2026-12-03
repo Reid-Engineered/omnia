@@ -279,9 +279,15 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
         } => {
             let mut present = Vec::with_capacity(added.len());
             let mut present_ext = Vec::new();
+            let removed_ids: Option<rustc_hash::FxHashSet<WireId>> = if doc.ext.is_empty() {
+                None
+            } else {
+                Some(removed.iter().map(|(rid, _)| *rid).collect())
+            };
             for id in added {
-                let kept_across = removed.iter().any(|(rid, _)| *rid == id);
-                if !kept_across {
+                if let Some(ref removed_ids) = removed_ids
+                    && !removed_ids.contains(&id)
+                {
                     let pruned = doc.ext.take_item(ItemId::Wire(id));
                     if !pruned.is_empty() {
                         acc.ext_changed = true;

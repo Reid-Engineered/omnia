@@ -895,7 +895,7 @@ fn etc_patch_offline_undo_and_einv5() {
     // Multi-wire AddWires is ambiguous for `Created`.
     let err = doc
         .apply(Command::PluginPatch {
-            namespace: patch_ns,
+            namespace: patch_ns.clone(),
             label: "two wires".into(),
             schematic_ops: vec![Command::AddWires(vec![
                 Wire {
@@ -927,6 +927,233 @@ fn etc_patch_offline_undo_and_einv5() {
         .unwrap_err();
     assert_eq!(err, CommandError::InvalidExtTarget);
     assert_eq!(doc, before_invalid);
+
+    // Command::Batch is refused as an `ExtTarget::Created` source even with one PlacePart.
+    let err = doc
+        .apply(Command::PluginPatch {
+            namespace: patch_ns,
+            label: "batch".into(),
+            schematic_ops: vec![Command::Batch(vec![place_unmodelled(
+                10 * GRID_NM,
+                0,
+                "R99",
+            )])],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "batch"),
+            }],
+        })
+        .unwrap_err();
+    assert_eq!(err, CommandError::InvalidExtTarget);
+    assert_eq!(doc, before_invalid);
+}
+
+#[test]
+fn ext_target_created_handles_wire_splits_and_paste_interiors() {
+    let ns_wire = ns("org.example.wire");
+    let wire_a = Wire {
+        a: Pt { x: 0, y: 0 },
+        b: Pt {
+            x: 10 * GRID_NM,
+            y: 0,
+        },
+    };
+    let wire_b = Wire {
+        a: Pt {
+            x: 10 * GRID_NM,
+            y: 0,
+        },
+        b: Pt {
+            x: 20 * GRID_NM,
+            y: 0,
+        },
+    };
+    let wire_v = Wire {
+        a: Pt {
+            x: 20 * GRID_NM,
+            y: -5 * GRID_NM,
+        },
+        b: Pt {
+            x: 20 * GRID_NM,
+            y: 5 * GRID_NM,
+        },
+    };
+
+    // 1. AddWires adding B that merges into A and T-splits V: B did not get a fresh wire ID,
+    //    and V's split tail must NOT be treated as created by the patch.
+    let mut doc = Doc::new();
+    doc.apply(Command::AddWires(vec![wire_a, wire_v])).unwrap();
+    let snap = doc.fork();
+    let err = doc
+        .apply(Command::PluginPatch {
+            namespace: ns_wire.clone(),
+            label: "merge-split-add".into(),
+            schematic_ops: vec![Command::AddWires(vec![wire_b])],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "must-fail"),
+            }],
+        })
+        .unwrap_err();
+    assert_eq!(err, CommandError::InvalidExtTarget);
+    assert_eq!(doc, snap);
+
+    // 2. One-wire Paste of B that merges into A and T-splits V: also refused and rolled back.
+    let mut donor_wire = Doc::new();
+    let c_w = donor_wire.apply(Command::AddWires(vec![wire_b])).unwrap();
+    let clip_wire = donor_wire.copy(&c_w.added);
+    let at_wire = Pt {
+        x: 15 * GRID_NM,
+        y: 0,
+    };
+    let err = doc
+        .apply(Command::PluginPatch {
+            namespace: ns_wire.clone(),
+            label: "merge-split-paste".into(),
+            schematic_ops: vec![Command::Paste {
+                clip: clip_wire,
+                at: at_wire,
+            }],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "must-fail"),
+            }],
+        })
+        .unwrap_err();
+    assert_eq!(err, CommandError::InvalidExtTarget);
+    assert_eq!(doc, snap);
+
+    // 3. Standalone AddWires adding B that T-splits V (no A to absorb B): succeeds and attaches
+    //    `ext` specifically to B (NOT to V's split tail).
+    let mut standalone = Doc::new();
+    standalone.apply(Command::AddWires(vec![wire_v])).unwrap();
+    let ch = standalone
+        .apply(Command::PluginPatch {
+            namespace: ns_wire.clone(),
+            label: "t-split-new".into(),
+            schematic_ops: vec![Command::AddWires(vec![wire_b])],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "created-b"),
+            }],
+        })
+        .unwrap();
+    let tagged_wires: Vec<WireId> = standalone
+        .wires()
+        .filter(|(wid, _)| {
+            standalone
+                .item_ext(ItemId::Wire(*wid), ns_wire.as_str())
+                .is_some()
+        })
+        .map(|(wid, _)| wid)
+        .collect();
+    assert_eq!(tagged_wires.len(), 1);
+    let expected_norm_b = Wire {
+        a: Pt {
+            x: 10 * GRID_NM,
+            y: 0,
+        },
+        b: Pt {
+            x: 20 * GRID_NM,
+            y: 0,
+        },
+    };
+    assert_eq!(standalone.wire(tagged_wires[0]), Some(&expected_norm_b));
+    assert!(ch.ext_changed);
+    standalone.undo().unwrap();
+    assert!(standalone.wires().all(|(wid, _)| {
+        standalone
+            .item_ext(ItemId::Wire(wid), ns_wire.as_str())
+            .is_none()
+    }));
+    standalone.redo().unwrap();
+    assert_eq!(
+        standalone.item_ext(ItemId::Wire(tagged_wires[0]), ns_wire.as_str()),
+        Some(&text_entry(1, "created-b"))
+    );
+
+    // 4. Pasting a single label onto V's strict interior succeeds and targets the label.
+    let mut donor_label = Doc::new();
+    let c_lbl = donor_label
+        .apply(Command::AddLabel(Label {
+            at: Pt::ZERO,
+            text: "TAP".into(),
+        }))
+        .unwrap();
+    let clip_label = donor_label.copy(&c_lbl.added);
+    let mut doc_lbl = Doc::new();
+    doc_lbl.apply(Command::AddWires(vec![wire_v])).unwrap();
+    let c_paste_lbl = doc_lbl
+        .apply(Command::PluginPatch {
+            namespace: ns_wire.clone(),
+            label: "paste-label-on-wire".into(),
+            schematic_ops: vec![Command::Paste {
+                clip: clip_label,
+                at: Pt {
+                    x: 20 * GRID_NM,
+                    y: 0,
+                },
+            }],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "on-label"),
+            }],
+        })
+        .unwrap();
+    let pasted_label = c_paste_lbl
+        .added
+        .iter()
+        .copied()
+        .find(|id| matches!(id, ItemId::Label(_)))
+        .expect("pasted label");
+    assert_eq!(
+        doc_lbl.item_ext(pasted_label, ns_wire.as_str()),
+        Some(&text_entry(1, "on-label"))
+    );
+    assert!(doc_lbl.wires().all(|(wid, _)| {
+        doc_lbl
+            .item_ext(ItemId::Wire(wid), ns_wire.as_str())
+            .is_none()
+    }));
+
+    // 5. Pasting a single part whose pin lands on V's strict interior succeeds and targets the part.
+    let mut donor_part = Doc::new();
+    let c_part = donor_part.apply(place_unmodelled(0, 0, "R1")).unwrap();
+    let clip_part = donor_part.copy(&c_part.added);
+    let mut doc_part = Doc::new();
+    doc_part.apply(Command::AddWires(vec![wire_v])).unwrap();
+    let c_paste_part = doc_part
+        .apply(Command::PluginPatch {
+            namespace: ns_wire.clone(),
+            label: "paste-part-on-wire".into(),
+            schematic_ops: vec![Command::Paste {
+                clip: clip_part,
+                at: Pt {
+                    x: 19 * GRID_NM,
+                    y: 0,
+                },
+            }],
+            ext_ops: vec![ExtOp::SetItem {
+                target: ExtTarget::Created { op_index: 0 },
+                entry: text_entry(1, "on-part"),
+            }],
+        })
+        .unwrap();
+    let pasted_part = c_paste_part
+        .added
+        .iter()
+        .copied()
+        .find(|id| matches!(id, ItemId::Part(_)))
+        .expect("pasted part");
+    assert_eq!(
+        doc_part.item_ext(pasted_part, ns_wire.as_str()),
+        Some(&text_entry(1, "on-part"))
+    );
+    assert!(doc_part.wires().all(|(wid, _)| {
+        doc_part
+            .item_ext(ItemId::Wire(wid), ns_wire.as_str())
+            .is_none()
+    }));
 }
 
 #[test]
