@@ -1077,7 +1077,8 @@ impl HomeScreen {
 }
 pub fn grid_columns(panel_width: f32) -> usize;                           // UD12: 3, 2, 1
 
-// ---- dialogs/mod.rs, dialogs/unsaved.rs & dialogs/error.rs ----
+// ---- dialogs/mod.rs, dialogs/unsaved.rs, dialogs/error.rs, dialogs/prefs.rs,
+//      dialogs/shortcuts.rs & dialogs/about.rs ----
 pub const DIALOG_WIDTH: f32 = 440.0;
 pub const DIALOG_RADIUS: f32 = 12.0;
 pub struct UnsavedItem { pub name: SharedString, pub path: Option<PathBuf> }
@@ -1100,6 +1101,41 @@ impl ErrorDialog {
     pub fn cancel(&mut self, cx: &mut Context<Self>);
 }
 impl EventEmitter<ErrorDialogEvent> for ErrorDialog {}
+pub enum PreferencesDialogEvent { Changed(Prefs), Close }
+impl PreferencesDialog {
+    pub fn new(prefs: Prefs, window: &Window, cx: &mut Context<Self>) -> Self;
+    pub fn prefs(&self) -> &Prefs;
+    pub fn threshold_field(&self) -> &Entity<TextField>;
+    pub fn threshold_error(&self) -> Option<&str>;
+    pub fn default_focus(&self) -> &FocusHandle;
+    pub fn close(&mut self, cx: &mut Context<Self>);
+}
+impl EventEmitter<PreferencesDialogEvent> for PreferencesDialog {}
+pub struct ShortcutRow { pub action_id: &'static str, pub label: &'static str, pub bindings: Vec<String> }
+pub struct ShortcutGroup { pub menu: TopMenu, pub title: &'static str, pub rows: Vec<ShortcutRow> }
+pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup>;
+pub struct ShortcutsDialogEvent;
+impl ShortcutsDialog {
+    pub fn new(cx: &mut Context<Self>) -> Self;
+    pub fn for_os(os: OperatingSystem, cx: &mut Context<Self>) -> Self;
+    pub fn groups(&self) -> &[ShortcutGroup];
+    pub fn bindings(&self) -> Vec<(&'static str, &str)>;
+    pub fn default_focus(&self) -> &FocusHandle;
+    pub fn close(&mut self, cx: &mut Context<Self>);
+}
+impl EventEmitter<ShortcutsDialogEvent> for ShortcutsDialog {}
+pub struct NoticeSection { pub title: String, pub body: String }
+pub fn parse_third_party_notices(markdown: &str) -> Vec<NoticeSection>;
+pub fn third_party_sections() -> Vec<NoticeSection>;
+pub struct AboutDialogEvent;
+impl AboutDialog {
+    pub fn new(cx: &mut Context<Self>) -> Self;
+    pub fn version(&self) -> &'static str;
+    pub fn notices(&self) -> &[NoticeSection];
+    pub fn default_focus(&self) -> &FocusHandle;
+    pub fn close(&mut self, cx: &mut Context<Self>);
+}
+impl EventEmitter<AboutDialogEvent> for AboutDialog {}
 
 // ---- toast.rs ----
 pub const MAX_TOASTS: usize = 3;

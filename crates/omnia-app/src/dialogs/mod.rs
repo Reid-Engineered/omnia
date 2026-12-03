@@ -1,9 +1,15 @@
 //! Modal dialogs hosted inside [`crate::shell::ModalLayer`] (`UD5`, `UD7`, `UD11`, `UINV13`).
 
+pub mod about;
 pub mod error;
+pub mod prefs;
+pub mod shortcuts;
 pub mod unsaved;
 
+pub use about::{AboutDialog, AboutDialogEvent, NoticeSection};
 pub use error::{ErrorDialog, ErrorDialogEvent};
+pub use prefs::{PreferencesDialog, PreferencesDialogEvent};
+pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsDialog, ShortcutsDialogEvent};
 pub use unsaved::{UnsavedChoice, UnsavedDialog, UnsavedDialogEvent, UnsavedItem};
 
 use crate::{

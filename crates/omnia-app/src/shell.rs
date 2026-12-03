@@ -15,16 +15,24 @@
 //! children, the sheet among them, replay unless they changed themselves (D7, G6).
 
 use crate::{
-    actions::{CommandState, KeyContext, Quit, ScreenKind},
+    actions::{
+        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, ShowShortcuts, action_spec,
+    },
     chrome::{MenuBar, title_bar},
-    dialogs::{ErrorDialog, ErrorDialogEvent, UnsavedChoice, UnsavedDialog, UnsavedDialogEvent},
+    dialogs::{
+        AboutDialog, AboutDialogEvent, ErrorDialog, ErrorDialogEvent, PreferencesDialog,
+        PreferencesDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, UnsavedChoice,
+        UnsavedDialog, UnsavedDialogEvent,
+    },
     files::{ErrorAction, FileErrorReport},
     home::{HomeEvent, HomeScreen},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
+    persist::Prefs,
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
     theme,
-    workspace::{Workspace, WorkspaceEvent},
+    toast::ToastKind,
+    workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, IntoElement, Render, Role,
@@ -49,6 +57,9 @@ enum ModalKind {
     CloseDirty,
     QuitDirty,
     RecoveryOffer { restored: bool },
+    Preferences,
+    Shortcuts,
+    About,
 }
 
 /// The window root (UD4).
@@ -376,7 +387,11 @@ impl Shell {
         ws.update(cx, |ws, cx| match kind {
             ModalKind::CloseDirty => ws.resolve_close_dirty(choice, window, cx),
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
-            ModalKind::Error(_) | ModalKind::RecoveryOffer { .. } => {}
+            ModalKind::Error(_)
+            | ModalKind::RecoveryOffer { .. }
+            | ModalKind::Preferences
+            | ModalKind::Shortcuts
+            | ModalKind::About => {}
         });
     }
 
@@ -569,6 +584,156 @@ impl Shell {
         });
     }
 
+    fn action_enabled(&self, id: &str, cx: &App) -> bool {
+        let Some(spec) = action_spec(id) else {
+            return false;
+        };
+        let state = self
+            .workspace
+            .read(cx)
+            .command_state()
+            .map(|s| *s.read(cx))
+            .unwrap_or_default();
+        (spec.enabled)(&state)
+    }
+
+    fn apply_preferences_change(&self, ws: &Entity<Workspace>, next: Prefs, cx: &mut App) {
+        cx.set_global(next.clone());
+        if let Some(path) = cx.try_global::<PrefsPath>().map(|p| p.0.clone())
+            && let Err(err) = next.save(&path)
+        {
+            ws.update(cx, |ws, cx| {
+                ws.push_toast(
+                    ToastKind::Warning,
+                    "Could not save preferences.",
+                    Some(err.to_string().into()),
+                    cx,
+                );
+            });
+        }
+        ws.update(cx, |ws, cx| ws.sync_autosave_prefs(cx));
+    }
+
+    /// Opens the modal Preferences dialog (`UD14`, `UINV5`, `UINV13`).
+    pub fn open_preferences_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("file.preferences", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let current = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+        let dialog = cx.new(|cx| PreferencesDialog::new(current, window, cx));
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &PreferencesDialogEvent, window, cx| match event {
+                PreferencesDialogEvent::Changed(next) => {
+                    shell.apply_preferences_change(&ws_sub, next.clone(), cx);
+                }
+                PreferencesDialogEvent::Close => {
+                    shell.close_modal(window, cx);
+                    shell.drain_next_modal(&ws_sub, window, cx);
+                }
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws;
+        self.modal_kind = Some(ModalKind::Preferences);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Opens the modal Keyboard Shortcuts reference dialog (`UD3`, `UINV5`, `UINV13`).
+    pub fn open_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("help.shortcuts", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let dialog = cx.new(ShortcutsDialog::new);
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, _: &ShortcutsDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws;
+        self.modal_kind = Some(ModalKind::Shortcuts);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Opens the modal About Omnia dialog (`UD5`, `UINV5`, `UINV13`).
+    pub fn open_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("help.about", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let dialog = cx.new(AboutDialog::new);
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, _: &AboutDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws;
+        self.modal_kind = Some(ModalKind::About);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
     fn on_workspace_event(
         &mut self,
         ws: &Entity<Workspace>,
@@ -723,12 +888,22 @@ impl Render for Shell {
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
         if !modal_open {
-            root = root.on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if !this.modal.read(cx).is_open() {
-                    this.workspace
-                        .update(cx, |ws, cx| ws.request_quit(window, cx));
-                }
-            }));
+            root = root
+                .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                    if !this.modal.read(cx).is_open() {
+                        this.workspace
+                            .update(cx, |ws, cx| ws.request_quit(window, cx));
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &Preferences, window, cx| {
+                    this.open_preferences_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                    this.open_shortcuts_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &About, window, cx| {
+                    this.open_about_dialog(window, cx);
+                }));
         }
         let screen = match &self.screen {
             Screen::Home(home) => {
@@ -2583,5 +2758,372 @@ mod tests {
             assert!(!doc_ro.read(cx).is_modified(cx));
             assert!(h.workspace.read(cx).last_file_error().is_none());
         });
+    }
+
+    #[gpui::test]
+    fn utc_wiring_prefs_storage_validation_and_restart_toast(cx: &mut TestAppContext) {
+        use crate::{
+            dialogs::PreferencesDialog,
+            persist::{Prefs, SelectModeFile, SymbolStyle},
+            theme::ThemeChoice,
+            workspace::PrefsPath,
+        };
+
+        let dir = TempDir::new("utc_wiring_prefs");
+        let prefs_path = dir.file("prefs.ron");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(Prefs::default());
+        });
+
+        // Dirty the active document so an autosave timer is armed; toggling autosave off in
+        // Preferences must disarm it via `sync_autosave_prefs` (UINV9).
+        let doc0 = cx.update(|_, cx| h.workspace.read(cx).active_document().unwrap().clone());
+        modify_doc(&doc0, "R1", 0, cx);
+        assert!(cx.update(|_, cx| h.workspace.read(cx).has_active_autosave_timer()));
+
+        // Open Preferences with Ctrl+, (UD14).
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_none());
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+
+        // Set follow pin threshold to 3 through the TextField (UTC-wiring-prefs).
+        cx.update(|window, cx| {
+            let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
+            window.focus(&field_focus, cx);
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-a");
+        keys(cx, "3");
+        cx.update(|_, cx| {
+            assert_eq!(dialog.read(cx).threshold_error(), None);
+            assert_eq!(dialog.read(cx).prefs().wiring.follow_pin_threshold, 3);
+            assert_eq!(cx.global::<Prefs>().wiring.follow_pin_threshold, 3);
+        });
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .expect("prefs.ron written")
+                .wiring
+                .follow_pin_threshold,
+            3
+        );
+
+        // Invalid threshold 0 is rejected inline without changing global Prefs or prefs.ron.
+        keys(cx, "ctrl-a");
+        keys(cx, "0");
+        assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_some());
+        cx.update(|_, cx| {
+            assert!(dialog.read(cx).threshold_error().is_some());
+            assert_eq!(dialog.read(cx).prefs().wiring.follow_pin_threshold, 3);
+            assert_eq!(cx.global::<Prefs>().wiring.follow_pin_threshold, 3);
+        });
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .expect("prefs.ron stays valid")
+                .wiring
+                .follow_pin_threshold,
+            3
+        );
+
+        // Non-numeric input is also rejected; restoring "3" clears the inline error.
+        keys(cx, "ctrl-a");
+        keys(cx, "a");
+        assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_some());
+        let error_card_bounds = bounds(cx, "dialog-prefs");
+        let error_autosave_bounds = bounds(cx, "dialog-prefs-autosave");
+        let error_close_bounds = bounds(cx, "dialog-prefs-close");
+        assert!(
+            error_card_bounds.size.height <= gpui::px(580.0),
+            "Preferences dialog with inline error ({error_card_bounds:?}) must fit inside UK1 minimum height"
+        );
+        assert!(
+            error_autosave_bounds.bottom() < error_close_bounds.top(),
+            "Autosave control ({error_autosave_bounds:?}) must sit above Close ({error_close_bounds:?}) even with inline error shown"
+        );
+        keys(cx, "ctrl-a");
+        keys(cx, "3");
+        assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_none());
+
+        // Verify layout: Autosave toggle sits strictly above Close with no overlap/clipping.
+        let autosave_bounds = bounds(cx, "dialog-prefs-autosave");
+        let close_bounds = bounds(cx, "dialog-prefs-close");
+        assert!(
+            autosave_bounds.bottom() < close_bounds.top(),
+            "Autosave control ({autosave_bounds:?}) must sit strictly above Close ({close_bounds:?})"
+        );
+
+        // Exercise remaining UD14 controls via pointer and keyboard (Enter must toggle once).
+        click_on(cx, "dialog-prefs-theme-gray");
+        click_on(cx, "dialog-prefs-symbols-iec");
+        click_on(cx, "dialog-prefs-select-enclosed");
+        click_on(cx, "dialog-prefs-delete-wires");
+        click_on(cx, "dialog-prefs-autosave");
+        cx.update(|window, cx| {
+            let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
+            window.focus(&field_focus, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(
+                dialog
+                    .read(cx)
+                    .threshold_field()
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "threshold field must be focused before shift-tab"
+            );
+        });
+        keys(cx, "shift-tab");
+        cx.update(|window, cx| {
+            assert!(
+                !dialog
+                    .read(cx)
+                    .threshold_field()
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "shift-tab must move focus out of threshold field"
+            );
+        });
+        keys(cx, "enter");
+
+        let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
+        assert_eq!(saved.theme, ThemeChoice::Gray);
+        assert_eq!(saved.symbols, SymbolStyle::Iec);
+        assert!(
+            !saved.wiring.follow_on_move,
+            "Enter toggled FollowOnMove once"
+        );
+        assert_eq!(saved.wiring.follow_pin_threshold, 3);
+        assert_eq!(saved.wiring.select_mode, SelectModeFile::Enclosed);
+        assert!(saved.wiring.delete_wires_with_part);
+        assert!(!saved.autosave);
+        assert!(
+            !cx.update(|_, cx| h.workspace.read(cx).has_active_autosave_timer()),
+            "UINV9: turning autosave off disarms the autosave timer"
+        );
+
+        // Esc while threshold TextField is focused dismisses Preferences cleanly and restores focus.
+        cx.update(|window, cx| {
+            let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
+            window.focus(&field_focus, cx);
+        });
+        cx.run_until_parked();
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+        assert!(cx.debug_bounds("modal-scrim").is_none());
+
+        // Simulated restart with the saved `prefs.ron`: loads threshold 3 and shows "3" in dialog.
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::persist::RecentFiles::default());
+        });
+        let win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let mut restart_v = VisualTestContext::from_window(win.into(), &restart_cx);
+        restart_v.run_until_parked();
+        restart_v.update(|_, cx| {
+            let loaded = cx.global::<Prefs>();
+            assert_eq!(loaded.wiring.follow_pin_threshold, 3);
+            assert_eq!(loaded.theme, ThemeChoice::Gray);
+            assert_eq!(loaded.symbols, SymbolStyle::Iec);
+            assert!(!loaded.wiring.follow_on_move);
+            assert_eq!(loaded.wiring.select_mode, SelectModeFile::Enclosed);
+            assert!(loaded.wiring.delete_wires_with_part);
+            assert!(!loaded.autosave);
+        });
+        keys(&mut restart_v, "ctrl-,");
+        restart_cx.update(|cx| {
+            let shell = win.read(cx).expect("restart shell");
+            let reopened = shell
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("reopened prefs")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog");
+            assert_eq!(reopened.read(cx).threshold_field().read(cx).text(), "3");
+        });
+
+        // Corrupt `prefs.ron` with threshold 0: rejected on restart with a warning toast, default
+        // threshold (8) used in memory, and the file on disk left untouched (UTC-wiring-prefs).
+        let zero_ron = saved
+            .to_ron_string()
+            .unwrap()
+            .replace("follow_pin_threshold: 3", "follow_pin_threshold: 0");
+        assert!(zero_ron.contains("follow_pin_threshold: 0"));
+        std::fs::write(&prefs_path, &zero_ron).unwrap();
+
+        let bad_cx = TestAppContext::single();
+        bad_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::persist::RecentFiles::default());
+        });
+        let bad_win = bad_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart with invalid prefs");
+        let bad_v = VisualTestContext::from_window(bad_win.into(), &bad_cx);
+        bad_v.run_until_parked();
+        bad_cx.update(|cx| {
+            let loaded = cx.global::<Prefs>();
+            assert_eq!(
+                loaded.wiring.follow_pin_threshold,
+                omnia_doc::prefs::WiringPrefs::default().follow_pin_threshold(),
+                "invalid threshold 0 must fall back to WK10 default"
+            );
+            let ws = bad_win
+                .read(cx)
+                .expect("bad prefs shell")
+                .workspace_entity()
+                .read(cx);
+            let toasts = ws.toast_layer().unwrap().read(cx).toasts();
+            assert_eq!(toasts.len(), 1, "invalid threshold 0 must surface a toast");
+            assert_eq!(toasts[0].kind, crate::toast::ToastKind::Warning);
+            assert!(toasts[0].title.contains("Preferences file unreadable"));
+        });
+        assert_eq!(
+            std::fs::read_to_string(&prefs_path).unwrap(),
+            zero_ron,
+            "unreadable/invalid prefs.ron must remain untouched on disk"
+        );
+    }
+
+    #[gpui::test]
+    fn u3_3_shortcuts_and_about_dialogs_work_from_f1_menus_and_home_with_uinv5_uinv13(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::dialogs::{AboutDialog, ShortcutsDialog};
+        use std::collections::BTreeSet;
+
+        let (h, cx) = open(cx);
+        let sheet_focus = cx.update(|_, cx| h.canvas.read(cx).focus_handle().clone());
+
+        // 1. F1 opens Keyboard Shortcuts whose entries equal the registry's bindings (U3.3).
+        keys(cx, "f1");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_some());
+        cx.update(|_, cx| {
+            let dialog = h
+                .shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("shortcuts dialog open")
+                .clone()
+                .downcast::<ShortcutsDialog>()
+                .expect("ShortcutsDialog");
+            let actual: BTreeSet<(&'static str, String)> = dialog
+                .read(cx)
+                .bindings()
+                .into_iter()
+                .map(|(id, b)| (id, b.to_owned()))
+                .collect();
+            let os = match std::env::consts::OS {
+                "linux" => gpui::OperatingSystem::Linux,
+                "macos" => gpui::OperatingSystem::Mac,
+                _ => gpui::OperatingSystem::Windows,
+            };
+            let expected: BTreeSet<(&'static str, String)> = crate::actions::ACTIONS
+                .iter()
+                .flat_map(|spec| {
+                    spec.bindings.iter().map(move |binding| {
+                        let kb = spec.key_binding(binding.keys, binding.context);
+                        (spec.id, crate::keymap::format_keybinding(&kb, os))
+                    })
+                })
+                .collect();
+            assert_eq!(actual, expected);
+        });
+
+        // UINV13: while Shortcuts is open, Ctrl+, and window close are blocked.
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_some());
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+        assert!(!cx.simulate_close());
+        assert!(cx.debug_bounds("dialog-shortcuts").is_some());
+
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_none());
+        assert!(cx.update(|window, _| sheet_focus.is_focused(window)));
+
+        // 2. Help > About Omnia opens AboutDialog with version and every THIRD_PARTY.md section.
+        click_on(cx, "menu-help");
+        click_on(cx, "menu-item-help.about");
+        assert!(cx.debug_bounds("dialog-about").is_some());
+        assert!(cx.debug_bounds("dialog-about-version").is_some());
+        assert!(cx.debug_bounds("dialog-about-notices").is_some());
+        cx.update(|_, cx| {
+            let dialog = h
+                .shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("about dialog open")
+                .clone()
+                .downcast::<AboutDialog>()
+                .expect("AboutDialog");
+            assert_eq!(dialog.read(cx).version(), env!("CARGO_PKG_VERSION"));
+            let expected_titles: Vec<&str> = crate::dialogs::about::THIRD_PARTY_RAW
+                .lines()
+                .filter_map(|line| line.strip_prefix("## ").map(str::trim))
+                .collect();
+            let actual_titles: Vec<&str> = dialog
+                .read(cx)
+                .notices()
+                .iter()
+                .map(|n| n.title.as_str())
+                .collect();
+            assert_eq!(actual_titles, expected_titles);
+        });
+        keys(cx, "enter");
+        assert!(cx.debug_bounds("dialog-about").is_none());
+        assert!(cx.update(|window, _| sheet_focus.is_focused(window)));
+
+        // 3. All three dialogs work on Screen::Home too (enabled: not_first_boot).
+        keys(cx, "ctrl-shift-h");
+        assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Home(_))));
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+        keys(cx, "f1");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_some());
+        click_on(cx, "dialog-shortcuts-close");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_none());
+
+        // 4. UINV5: on FirstBoot, Preferences, ShowShortcuts, and About are disabled no-ops.
+        cx.update(|_, cx| {
+            let state = h.workspace.read(cx).command_state().unwrap().clone();
+            state.update(cx, |s, cx| {
+                s.screen = ScreenKind::FirstBoot;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-,");
+        keys(cx, "f1");
+        cx.update(|window, cx| {
+            h.shell
+                .update(cx, |shell, cx| shell.open_about_dialog(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
     }
 }
