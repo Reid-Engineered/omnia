@@ -975,15 +975,24 @@ impl Shell {
             FirstBootEvent::Accept(prefs) => {
                 let prefs = prefs.clone();
                 cx.set_global(ActiveTheme::new(prefs.theme));
+                let accepted_theme = theme::theme(cx);
                 let ws = self.workspace.clone();
-                if let Some(state) = ws.read(cx).command_state().cloned() {
-                    state.update(cx, |state, cx| {
-                        if state.theme != prefs.theme {
-                            state.theme = prefs.theme;
-                            cx.notify();
-                        }
-                    });
-                }
+                ws.update(cx, |ws, cx| {
+                    if let Some(status_bar) = ws.status_bar().cloned() {
+                        status_bar.update(cx, |bar, cx| bar.set_theme(accepted_theme, cx));
+                    }
+                    if let Some(readouts) = ws.readouts().cloned() {
+                        readouts.update(cx, |readouts, cx| readouts.set_theme(accepted_theme, cx));
+                    }
+                    if let Some(state) = ws.command_state().cloned() {
+                        state.update(cx, |state, cx| {
+                            if state.theme != prefs.theme {
+                                state.theme = prefs.theme;
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
                 self.apply_preferences_change(&ws, prefs, cx);
                 self.first_boot = None;
                 self._first_boot_subscription = None;

@@ -1107,6 +1107,8 @@ pub const SIMULATOR_UNAVAILABLE_TEXT: &str = "Simulator: not available in this b
 pub enum FirstBootEvent { Accept(Prefs) }
 impl EventEmitter<FirstBootEvent> for FirstBootScreen {}
 impl FirstBootScreen {
+    // Compact responsive layout triggers at total_width < 1200 px (and setup_width < 660 px) or
+    // total_height < 760 px so all four sections fit at UK1 960x600.
     pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self;
     pub fn prefs(&self) -> &Prefs;
     pub fn theme_choice(&self) -> ThemeChoice;
@@ -1243,7 +1245,15 @@ impl InstrumentLayer {
     pub fn render_count(&self) -> u64;
 }
 
-// ---- readout.rs ----
+// ---- status_bar.rs & readout.rs ----
+impl StatusBar {
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // temporary push until U3.2
+    pub fn theme(&self) -> &'static Theme;
+}
+impl Readouts {
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; temporary push until U3.2
+    pub fn theme(&self) -> &'static Theme;
+}
 pub struct ReadoutCache { /* one ShapedLine per character in "0123456789.,-%: —·" per size */ }
 pub struct Readout { /* text: ArrayString-like fixed buffer, cache: Rc<ReadoutCache>, color: Hsla */ }
 impl gpui::Element for Readout { /* layout: char count × advance; paint: cached glyph lines */ }
