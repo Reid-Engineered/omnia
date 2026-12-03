@@ -163,7 +163,7 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
    | omnia-sim-ngspice                 |   | omnia-sim-risc                   |
    |   worker IPC + libngspice loader  |   |   thin adapter over pinned       |
    |   omnia-ngspice-worker binary     |   |   `risc-c` (Reid-Engineered/     |
-   |   replaceable libngspice (.dll/.so) | |   RIS-C @ 24710eaf, BSD-3-Clause)|
+   |   replaceable libngspice (.dll/.so) | |   RIS-C @ 1ef3f8dc, BSD-3-Clause)|
    |   crash-isolated, kill-on-cancel  |   |   CircuitBuilder / netlist ->    |
    |   binary double streaming         |   |   transient_with -> SampleRing   |
    +-----------------------------------+   +----------------------------------+
@@ -308,9 +308,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 ### SD6 `RIS-C` integration boundary (`omnia-sim-risc`). DECIDED (HS1, 2026-11-23)
 
 - Pin `risc-c` by exact Git commit SHA in workspace `Cargo.toml` (starting at `24710eaf`,
-  upgraded explicitly like GPUI; `Cargo.lock` committed) and never copy internal solver code into
-  Omnia (`RIS-C` `AGENT_INTEGRATION.md` rule 8). `deny.toml` `allow-git` admits the repository
-  (`SQ4`); `RIS-C` is public since 2026-11-23, so no CI token is needed.
+  `1ef3f8dc` since 2026-12-03 for `SD13`; upgraded explicitly like GPUI; `Cargo.lock`
+  committed) and never copy internal solver code into Omnia (`RIS-C` `AGENT_INTEGRATION.md`
+  rule 8). `deny.toml` `allow-git` admits the repository (`SQ4`); `RIS-C` is public since
+  2026-11-23, so no CI token is needed.
 - `omnia-sim-risc` compiles `CircuitIr` via `risc_c::netlist::parse_str` (with `SK2` options
   applied) or `CircuitBuilder` into a shareable `CompiledCircuit`, creates a fresh `Simulator`
   per run on a background worker thread, streams transient samples via `transient_with` directly
@@ -502,7 +503,19 @@ For an unnamed singular-factorization error, the RIS-C adapter also checks for s
 loops of independent ideal voltage sources (`SD13`, corrected 2026-12-03). It attributes
 only non-ground endpoints of edges with an alternate source-only path, then maps them
 through `SourceMap`. Parallel sources and shorted sources count; attached tree branches do
-not. It does not fabricate node attribution for generic nonlinear convergence failures.
+not.
+
+For non-convergence (`SD13`, `S2.1`, 2026-12-03), `RIS-C` reports in
+`Error::Convergence::signal` the node voltage its last Newton iteration still wanted to move
+furthest. The adapter parses it exactly: a circuit node names every net and part on it; a
+node internal to a device names that device's parts and the nets of that terminal; a node
+inside a subcircuit instance names the instance's parts and no net; anything else names
+nothing. The signal shows where the solver could not settle, which is not a proven cause.
+Damping is shared by every unknown, so a healthy node with a very long way still to travel
+can be reported instead (in `RIS-C` probes with one healthy source beside a stuck node,
+none up to 1 kV and some from 10 kV). The largest scaled residual is not used: it
+saturates for any unbalanced equation and named unrelated sources in probes. A failure that
+`RIS-C` reports as an exhausted time step maps to `TimestepTooSmall` and names no net.
 
 ### SD14 Agent / MCP integration. DECIDED (HS1, 2026-11-23; amended per XD8)
 
@@ -689,7 +702,7 @@ Every new crate must pass `cargo deny check` (`MIT`, `Apache-2.0`, `BSD-2-Clause
 
 | Dependency | Crate | Purpose | Licence |
 | --- | --- | --- | --- |
-| `risc-c` (`git = "https://github.com/Reid-Engineered/RIS-C"`, pinned `--rev 24710eaf…`) | `omnia-sim-risc` | First-party pure-Rust SPICE engine (`OP`, `DC`, `AC`, `TRAN`, streaming + cancel) | BSD-3-Clause (transitive deps `faer`, `peroxide`, `num-complex`, `thiserror` verified by `cargo deny` in S1.5). Admitted through `deny.toml` `allow-git` at a reviewed SHA (`SQ4`); the repository is public (2026-11-23), so CI needs no token. |
+| `risc-c` (`git = "https://github.com/Reid-Engineered/RIS-C"`, pinned `--rev 1ef3f8dc…`) | `omnia-sim-risc` | First-party pure-Rust SPICE engine (`OP`, `DC`, `AC`, `TRAN`, streaming + cancel) | BSD-3-Clause (transitive deps `faer`, `peroxide`, `num-complex`, `thiserror` verified by `cargo deny` in S1.5). Admitted through `deny.toml` `allow-git` at a reviewed SHA (`SQ4`); the repository is public (2026-11-23), so CI needs no token. |
 | `libngspice` (bundled replaceable shared library, `SD12` build) | `omnia-sim-ngspice` | Reference SPICE backend & differential oracle | BSD-3-Clause core + upstream LGPLv2+ `src/frontend/numparam`, dynamically loaded via `libloading` in `omnia-ngspice-worker` (`SD12`, owner decision 2026-12-02; final release audit at `HS2`) |
 | `libloading` | `omnia-sim-ngspice` | Runtime dynamic loading of `libngspice-0.dll` / `libngspice.so` | ISC |
 | `omnia-doc`, `omnia-circuit` (workspace) | `omnia-sim` | `Doc` snapshot, embedded definitions and typed parameters (parts `PD8`); read-only pin-to-net bindings and ground evidence (`XD4`) | This repository |

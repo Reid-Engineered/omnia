@@ -195,7 +195,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ## Milestone S2: dual-engine differential parity, Wien oscillator, and solver gate
 
-### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · blocked (`RIS-C` `NoConvergence` names no net or part on the non-convergent `STC-err-01` circuit (`SD13`); owner kept the naming requirement on 2026-12-03)
+### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · done
 - Lane: sim-tests · Depends: S1.3, S1.5, S1.6 · Read: `sim-plan.md` SB7, SK2, SK4, SK5, SINV8, STC-lin-* to STC-err-01
 - Owns: `Cargo.toml` (add `tests/sim` workspace member), `tests/sim/Cargo.toml` (`omnia-sim-tests`), `tests/sim/`
 - Do: create `omnia-sim-tests` running both `omnia-sim-ngspice` and `omnia-sim-risc` under tightened `SK2` tolerances on `STC-lin-01`, `STC-lin-02`, `STC-nl-01`–`STC-nl-04` (diode, BJT, MOSFET, op-amp saturation), `STC-ac-01`, `STC-ac-02`, `STC-tran-01`, `STC-tran-02`, and `STC-err-01` (singular/non-convergent + mid-run Stop).
@@ -1033,4 +1033,32 @@ build.target) and the host passed as --target, the nested build then compiled th
 for the configured target and the test failed. Reverted tests/sim/build.rs and
 tests/sim/src/lib.rs to f44e53f: the test's target is always passed, and the duplicate
 build is accepted.
+
+2026-12-03 S2.1 done (STC-err-01, SD13, SD6) — Closed the one remaining blocker: RIS-C now
+names where a non-convergent solve could not settle. The follow-up logged above proposed the
+equation with the worst scaled residual. Probing showed that design names the wrong thing:
+over four probe circuits it named an unrelated linear voltage source in three, because the
+ratio saturates near 1/reltol and damping set by the stuck node leaves healthy equations
+unbalanced. RIS-C PR #3 (merged as 1ef3f8dc after independent review) instead adds
+Error::Convergence::signal, the node voltage with the largest update in the last Newton
+iteration. With one healthy source beside the stuck node (72 cases), it named the stuck node
+in all 48 up to 1 kV; from 10 kV it sometimes named the healthy supply, and at 1 MV always.
+The owner accepted the changed design and that limit. SD13 records both.
+Omnia: bumped the risc-c pin from 24710eaf to 1ef3f8dc (only the three risc-c packages move
+in Cargo.lock). omnia-sim-risc maps signal through SourceMap: a circuit node to its nets and
+parts; a device-internal node (device#terminal) to that device and that terminal's nets; a
+node inside a subcircuit instance to the instance's parts; anything else to nothing. Added
+tests/sim/tests/attribution.rs (four SD13 tests; risc-c added as a dev-dependency of
+omnia-sim-tests, BSD-3-Clause, already in the lock file) and the new signal field to the one
+adapter test that builds the error. stc_err_01_non_convergent_on_both_engines now requires a
+net and Q1 from both engines; ngspice must still name all three parts. On this machine both
+engines name net:0 and all three parts.
+Checks on the macOS development machine (M1 Max, pinned Rust 1.98.1, local libngspice.dylib,
+OMNIA_NGSPICE_REQUIRED=1; certifies nothing): cargo fmt --all --check, cargo deny check,
+cargo xtask parts --check and cargo clippy -p omnia-sim-risc -p omnia-sim-tests
+--all-targets -- -D warnings pass; omnia-sim-risc and omnia-sim-tests pass (2 unit + 4
+attribution + 14 parity). cargo test --workspace --no-fail-fast has only the three known
+unsupported-macOS spike::plugin_surface failures; both standard Clippy commands stop on the
+known dead code in that file. Windows standard checks are left to CI. No tolerance, lint or
+budget changed. S2.2 is unblocked once this merges.
 ```

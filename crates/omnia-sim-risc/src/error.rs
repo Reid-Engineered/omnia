@@ -57,12 +57,10 @@ pub fn map_core_error(
         risc_c::Error::Singular(msg) => SimError::SingularMatrix {
             nodes: collect_node_diagnostics(Some(msg), ir, probes, source_map, true),
         },
-        risc_c::Error::Convergence { .. } => SimError::NoConvergence {
+        risc_c::Error::Convergence { signal, .. } => SimError::NoConvergence {
             phase,
             step_t,
-            // `risc_c::Error::Convergence` carries only `{ iterations, residual }` with no node
-            // location; leave `nodes` empty rather than attributing unrelated circuit nodes.
-            nodes: Vec::new(),
+            nodes: unsettled_diagnostics(signal, ir, probes, source_map),
         },
         risc_c::Error::NonFinite(msg) => SimError::NoConvergence {
             phase,
@@ -137,43 +135,118 @@ fn collect_node_diagnostics(
         );
     }
 
-    let mut diagnostics = Vec::new();
-    for node in target_nodes {
-        let mut nets: Vec<String> = Vec::new();
-        let mut seen_nets: BTreeSet<String> = BTreeSet::new();
-        if let Some(names) = probe_names_by_node.get(&node) {
-            for name in names {
-                if seen_nets.insert(name.clone()) {
-                    nets.push(name.clone());
-                }
-            }
-        }
-        if let Some(sm) = source_map {
-            for net_id in sm.nets_of_node(node) {
-                let tag = format!("net:{}", net_id.0);
-                if seen_nets.insert(tag.clone()) {
-                    nets.push(tag);
-                }
-            }
-        }
+    target_nodes
+        .into_iter()
+        .filter_map(|node| node_diagnostic(node, &probe_names_by_node, &node_devices, source_map))
+        .collect()
+}
 
-        let mut parts_map: BTreeMap<u32, PartId> = BTreeMap::new();
-        if let Some(sm) = source_map
-            && let Some(devs) = node_devices.get(&node)
-        {
-            for &dev_idx in devs {
-                for &part in sm.parts_of_device(dev_idx) {
-                    parts_map.insert(part.0, part);
-                }
+/// Every net mapped to `node` and every part with a device on it (`SD13`).
+fn node_diagnostic(
+    node: NodeId,
+    probe_names_by_node: &BTreeMap<NodeId, BTreeSet<String>>,
+    node_devices: &BTreeMap<NodeId, Vec<DeviceIdx>>,
+    source_map: Option<&SourceMap>,
+) -> Option<SimNodeDiagnostic> {
+    let nets = node_nets(node, probe_names_by_node, source_map);
+    let mut parts_map: BTreeMap<u32, PartId> = BTreeMap::new();
+    if let Some(sm) = source_map
+        && let Some(devs) = node_devices.get(&node)
+    {
+        for &dev_idx in devs {
+            for &part in sm.parts_of_device(dev_idx) {
+                parts_map.insert(part.0, part);
             }
-        }
-        let parts: Vec<PartId> = parts_map.into_values().collect();
-        if !nets.is_empty() || !parts.is_empty() {
-            diagnostics.push(SimNodeDiagnostic { nets, parts });
         }
     }
+    let parts: Vec<PartId> = parts_map.into_values().collect();
+    (!nets.is_empty() || !parts.is_empty()).then_some(SimNodeDiagnostic { nets, parts })
+}
 
-    diagnostics
+fn node_nets(
+    node: NodeId,
+    probe_names_by_node: &BTreeMap<NodeId, BTreeSet<String>>,
+    source_map: Option<&SourceMap>,
+) -> Vec<String> {
+    let mut nets: Vec<String> = Vec::new();
+    let mut seen_nets: BTreeSet<String> = BTreeSet::new();
+    if let Some(names) = probe_names_by_node.get(&node) {
+        for name in names {
+            if seen_nets.insert(name.clone()) {
+                nets.push(name.clone());
+            }
+        }
+    }
+    if let Some(sm) = source_map {
+        for net_id in sm.nets_of_node(node) {
+            let tag = format!("net:{}", net_id.0);
+            if seen_nets.insert(tag.clone()) {
+                nets.push(tag);
+            }
+        }
+    }
+    nets
+}
+
+/// Attributes `risc_c::Error::Convergence::signal`, the node voltage the solver could not
+/// settle (`SD13`). It is parsed exactly, never matched as free text, because a node inside a
+/// subcircuit may share its local name with a top-level node:
+///
+/// - `v(n3)`, a circuit node: every net and part on it;
+/// - `v(q1#0)`, internal to device `q1`, behind its terminal 0: that device's parts and the
+///   nets of that terminal;
+/// - `v(xu1:gain)`, inside subcircuit instance `xu1`: that instance's parts, naming no net.
+///
+/// `RIS-C` lower-cases names. Anything unrecognised is attributed to nothing.
+fn unsettled_diagnostics(
+    signal: &str,
+    ir: &CircuitIr,
+    probes: &[ProbeSpec],
+    source_map: Option<&SourceMap>,
+) -> Vec<SimNodeDiagnostic> {
+    let Some(name) = signal
+        .strip_prefix("v(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return Vec::new();
+    };
+    let probe_names_by_node = index_probe_names(ir, probes);
+    let device = |wanted: &str| {
+        ir.devices()
+            .iter()
+            .position(|d| d.spice_name.eq_ignore_ascii_case(wanted))
+    };
+    let on_device = |idx: usize, terminal: Option<NodeId>| {
+        let nets = terminal
+            .filter(|node| !node.is_ground())
+            .map(|node| node_nets(node, &probe_names_by_node, source_map))
+            .unwrap_or_default();
+        let parts = source_map
+            .map(|sm| sm.parts_of_device(DeviceIdx::new(idx as u32)).to_vec())
+            .unwrap_or_default();
+        (!nets.is_empty() || !parts.is_empty()).then_some(SimNodeDiagnostic { nets, parts })
+    };
+
+    let diagnostic = if let Some((instance, _)) = name.split_once(':') {
+        device(instance).and_then(|idx| on_device(idx, None))
+    } else if let Some((owner, terminal)) = name.split_once('#') {
+        device(owner).and_then(|idx| {
+            let node = terminal
+                .parse::<usize>()
+                .ok()
+                .and_then(|t| device_nodes(&ir.devices()[idx].kind).get(t).copied());
+            on_device(idx, node)
+        })
+    } else {
+        let node_devices = index_node_devices(ir);
+        node_devices
+            .keys()
+            .find(|node| !node.is_ground() && node.spice_name().eq_ignore_ascii_case(name))
+            .and_then(|&node| {
+                node_diagnostic(node, &probe_names_by_node, &node_devices, source_map)
+            })
+    };
+    diagnostic.into_iter().collect()
 }
 
 fn contains_identifier(haystack: &str, ident: &str) -> bool {

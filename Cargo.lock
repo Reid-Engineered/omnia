@@ -4049,6 +4049,7 @@ dependencies = [
  "omnia-sim-ngspice",
  "omnia-sim-risc",
  "omnia-symbols",
+ "risc-c",
  "serde_json",
 ]
 
@@ -5074,7 +5075,7 @@ dependencies = [
 [[package]]
 name = "risc-c"
 version = "0.1.0"
-source = "git+https://github.com/Reid-Engineered/RIS-C?rev=24710eafa14698f8667f75715d9acbf98edb523b#24710eafa14698f8667f75715d9acbf98edb523b"
+source = "git+https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a"
 dependencies = [
  "risc-c-core",
  "risc-c-netlist",
@@ -5084,7 +5085,7 @@ dependencies = [
 [[package]]
 name = "risc-c-core"
 version = "0.1.0"
-source = "git+https://github.com/Reid-Engineered/RIS-C?rev=24710eafa14698f8667f75715d9acbf98edb523b#24710eafa14698f8667f75715d9acbf98edb523b"
+source = "git+https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a"
 dependencies = [
  "faer",
  "num-complex",
@@ -5095,7 +5096,7 @@ dependencies = [
 [[package]]
 name = "risc-c-netlist"
 version = "0.1.0"
-source = "git+https://github.com/Reid-Engineered/RIS-C?rev=24710eafa14698f8667f75715d9acbf98edb523b#24710eafa14698f8667f75715d9acbf98edb523b"
+source = "git+https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a"
 dependencies = [
  "risc-c-core",
  "thiserror 2.0.21",
