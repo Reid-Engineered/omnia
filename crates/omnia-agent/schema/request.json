@@ -829,6 +829,25 @@
           "type": "string"
         },
         "op": {
+          "const": "apply_job"
+        },
+        "params": {
+          "$ref": "#/$defs/EditArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "op": {
           "const": "undo"
         },
         "params": {
