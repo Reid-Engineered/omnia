@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Change, Doc, ItemId, Label, LabelId, Orient, ParamValue, Params, PartDefId, PartId, Pt, Wire,
-    WireId,
+    Change, Doc, ExtEntry, ItemId, Label, LabelId, Orient, ParamValue, Params, PartDefId, PartId,
+    PluginNamespace, Pt, Wire, WireId,
     command::{self, ChangeAcc, TextField},
     doc::StoredPart,
 };
@@ -19,10 +19,11 @@ pub(crate) enum UndoOp {
     RemoveWires(Vec<WireId>),
     RestoreWires(Vec<(WireId, Wire)>),
     /// One inverse for an `AddWires` split/merge or local Delete merge (T6.1, W1.4): take out `added`,
-    /// restore `removed` under their old ids.
+    /// restore `removed` under their old ids, and restore any genuinely-removed wire `ext` blocks.
     ReplaceWires {
         removed: Vec<(WireId, Wire)>,
         added: Vec<WireId>,
+        removed_ext: Vec<(WireId, Vec<(PluginNamespace, ExtEntry)>)>,
     },
     RemoveLabel(LabelId),
     SetLabelAt {
@@ -46,8 +47,15 @@ pub(crate) enum UndoOp {
         parts: Vec<(PartId, StoredPart)>,
         wires: Vec<(WireId, Wire)>,
         labels: Vec<(LabelId, Label)>,
+        item_ext: Vec<(ItemId, Vec<(PluginNamespace, ExtEntry)>)>,
     },
     DeleteRemove(Vec<ItemId>),
+    /// In-place geometry swap for `Command::Transform` that preserves attached item `ext` blocks.
+    ReplaceTransformed {
+        parts: Vec<(PartId, StoredPart)>,
+        wires: Vec<(WireId, Wire)>,
+        labels: Vec<(LabelId, Label)>,
+    },
     SetText {
         item: ItemId,
         field: TextField,
@@ -64,6 +72,11 @@ pub(crate) enum UndoOp {
         to: PartDefId,
         parts: Vec<(PartId, Arc<str>, Params)>,
     },
+    ExtDelta {
+        namespace: PluginNamespace,
+        doc: Option<Option<ExtEntry>>,
+        items: Vec<(ItemId, Option<ExtEntry>)>,
+    },
     Batch(Vec<UndoOp>),
 }
 
@@ -72,6 +85,7 @@ pub(crate) enum UndoOp {
 #[derive(Debug)]
 pub(crate) struct HistoryEntry {
     pub(crate) op: UndoOp,
+    pub(crate) label: Option<Arc<str>>,
     pub(crate) before: u64,
     pub(crate) after: u64,
 }
@@ -113,11 +127,24 @@ impl History {
         !self.redo.is_empty()
     }
 
-    pub(crate) fn push_undo(&mut self, op: UndoOp) {
+    pub(crate) fn undo_label(&self) -> Option<&str> {
+        self.undo.last().and_then(|entry| entry.label.as_deref())
+    }
+
+    pub(crate) fn redo_label(&self) -> Option<&str> {
+        self.redo.last().and_then(|entry| entry.label.as_deref())
+    }
+
+    pub(crate) fn push_undo_with_label(&mut self, op: UndoOp, label: Option<Arc<str>>) {
         let before = self.cursor;
         let after = self.next_cursor;
         self.next_cursor = after.checked_add(1).expect("history cursor exhausted");
-        self.undo.push(HistoryEntry { op, before, after });
+        self.undo.push(HistoryEntry {
+            op,
+            label,
+            before,
+            after,
+        });
         self.redo.clear();
         self.cursor = after;
     }
@@ -126,10 +153,17 @@ impl History {
         self.undo.pop()
     }
 
-    pub(crate) fn push_redo(&mut self, before: u64, after: u64, inverse: UndoOp) {
+    pub(crate) fn push_redo(
+        &mut self,
+        before: u64,
+        after: u64,
+        label: Option<Arc<str>>,
+        inverse: UndoOp,
+    ) {
         self.cursor = before;
         self.redo.push(HistoryEntry {
             op: inverse,
+            label,
             before,
             after,
         });
@@ -139,10 +173,17 @@ impl History {
         self.redo.pop()
     }
 
-    pub(crate) fn push_undo_from_redo(&mut self, before: u64, after: u64, inverse: UndoOp) {
+    pub(crate) fn push_undo_from_redo(
+        &mut self,
+        before: u64,
+        after: u64,
+        label: Option<Arc<str>>,
+        inverse: UndoOp,
+    ) {
         self.cursor = after;
         self.undo.push(HistoryEntry {
             op: inverse,
+            label,
             before,
             after,
         });
@@ -151,22 +192,23 @@ impl History {
 
 pub(crate) fn undo(doc: &mut Doc) -> Option<Change> {
     let entry = doc.history.pop_undo()?;
-    let (op, before, after) = (entry.op, entry.before, entry.after);
+    let (op, label, before, after) = (entry.op, entry.label, entry.before, entry.after);
     let mut acc = ChangeAcc::default();
     doc.connectivity.begin_tx();
     let inverse = apply_undo_op(doc, op, &mut acc);
-    doc.history.push_redo(before, after, inverse);
+    doc.history.push_redo(before, after, label, inverse);
     doc.bump_revision();
     Some(acc.into_change(doc, doc.revision()))
 }
 
 pub(crate) fn redo(doc: &mut Doc) -> Option<Change> {
     let entry = doc.history.pop_redo()?;
-    let (op, before, after) = (entry.op, entry.before, entry.after);
+    let (op, label, before, after) = (entry.op, entry.label, entry.before, entry.after);
     let mut acc = ChangeAcc::default();
     doc.connectivity.begin_tx();
     let inverse = apply_undo_op(doc, op, &mut acc);
-    doc.history.push_undo_from_redo(before, after, inverse);
+    doc.history
+        .push_undo_from_redo(before, after, label, inverse);
     doc.bump_revision();
     Some(acc.into_change(doc, doc.revision()))
 }
@@ -174,6 +216,10 @@ pub(crate) fn redo(doc: &mut Doc) -> Option<Change> {
 pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> UndoOp {
     match op {
         UndoOp::RemovePart(id) => {
+            debug_assert!(
+                !doc.ext.has_item(ItemId::Part(id)),
+                "created part ext must be undone before removing part"
+            );
             acc.snapshot_part_before(doc, id, true);
             let (stored, bounds) = doc
                 .remove_stored_part_raw(id)
@@ -200,6 +246,10 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
         UndoOp::RemoveWires(ids) => {
             let mut restored = Vec::with_capacity(ids.len());
             for id in ids {
+                debug_assert!(
+                    !doc.ext.has_item(ItemId::Wire(id)),
+                    "created wire ext must be undone before removing wire"
+                );
                 let (wire, bounds) = doc.remove_wire_raw(id).expect("undo wire must exist");
                 acc.snapshot_wire_before(id, wire);
                 acc.record_dirty(bounds);
@@ -222,9 +272,22 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
             UndoOp::RemoveWires(ids)
         }
-        UndoOp::ReplaceWires { removed, added } => {
+        UndoOp::ReplaceWires {
+            removed,
+            added,
+            removed_ext,
+        } => {
             let mut present = Vec::with_capacity(added.len());
+            let mut present_ext = Vec::new();
             for id in added {
+                let kept_across = removed.iter().any(|(rid, _)| *rid == id);
+                if !kept_across {
+                    let pruned = doc.ext.take_item(ItemId::Wire(id));
+                    if !pruned.is_empty() {
+                        acc.ext_changed = true;
+                        present_ext.push((id, pruned));
+                    }
+                }
                 let (wire, bounds) = doc
                     .remove_wire_raw(id)
                     .expect("undo replace wire must exist");
@@ -244,9 +307,16 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 acc.nets_changed = true;
                 restored.push(id);
             }
+            if !removed_ext.is_empty() {
+                acc.ext_changed = true;
+                for (id, entries) in removed_ext {
+                    doc.ext.restore_item(ItemId::Wire(id), entries);
+                }
+            }
             UndoOp::ReplaceWires {
                 removed: present,
                 added: restored,
+                removed_ext: present_ext,
             }
         }
         UndoOp::SetLabelAt { id, at } => {
@@ -263,6 +333,10 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             UndoOp::SetLabelAt { id, at: old }
         }
         UndoOp::RemoveLabel(id) => {
+            debug_assert!(
+                !doc.ext.has_item(ItemId::Label(id)),
+                "created label ext must be undone before removing label"
+            );
             let (label, bounds) = doc.remove_label_raw(id).expect("undo label must exist");
             acc.snapshot_label_before(id, &label);
             acc.record_dirty(bounds);
@@ -299,6 +373,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             parts,
             wires,
             labels,
+            item_ext,
         } => {
             let mut ids = Vec::with_capacity(parts.len() + wires.len() + labels.len());
             for (id, stored) in parts {
@@ -334,13 +409,25 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 acc.nets_changed = true;
                 ids.push(item);
             }
+            if !item_ext.is_empty() {
+                acc.ext_changed = true;
+                for (item, entries) in item_ext {
+                    doc.ext.restore_item(item, entries);
+                }
+            }
             UndoOp::DeleteRemove(ids)
         }
         UndoOp::DeleteRemove(ids) => {
             let mut parts = Vec::new();
             let mut wires = Vec::new();
             let mut labels = Vec::new();
+            let mut item_ext = Vec::new();
             for item in ids {
+                let pruned = doc.ext.take_item(item);
+                if !pruned.is_empty() {
+                    acc.ext_changed = true;
+                    item_ext.push((item, pruned));
+                }
                 match item {
                     ItemId::Part(id) => {
                         acc.snapshot_part_before(doc, id, true);
@@ -377,6 +464,74 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 parts,
                 wires,
                 labels,
+                item_ext,
+            }
+        }
+        UndoOp::ReplaceTransformed {
+            parts,
+            wires,
+            labels,
+        } => {
+            let mut next_parts = Vec::with_capacity(parts.len());
+            let mut next_wires = Vec::with_capacity(wires.len());
+            let mut next_labels = Vec::with_capacity(labels.len());
+            for (id, _) in &parts {
+                acc.snapshot_part_before(doc, *id, false);
+                let (stored, bounds) = doc
+                    .remove_stored_part_raw(*id)
+                    .expect("transformed part must exist");
+                acc.record_dirty(bounds);
+                if !stored.pins.is_empty() {
+                    acc.nets_changed = true;
+                }
+                next_parts.push((*id, stored));
+            }
+            for (id, _) in &wires {
+                let (wire, bounds) = doc
+                    .remove_wire_raw(*id)
+                    .expect("transformed wire must exist");
+                acc.snapshot_wire_before(*id, wire);
+                acc.record_dirty(bounds);
+                acc.nets_changed = true;
+                next_wires.push((*id, wire));
+            }
+            for (id, _) in &labels {
+                let (label, bounds) = doc
+                    .remove_label_raw(*id)
+                    .expect("transformed label must exist");
+                acc.snapshot_label_before(*id, &label);
+                acc.record_dirty(bounds);
+                acc.nets_changed = true;
+                next_labels.push((*id, label));
+            }
+            for (id, stored) in parts {
+                let has_pins = !stored.pins.is_empty();
+                let bounds = doc
+                    .restore_stored_part_raw(id, stored)
+                    .expect("transformed part restore must target reserved empty slot");
+                acc.record_dirty(bounds);
+                if has_pins {
+                    acc.nets_changed = true;
+                }
+            }
+            for (id, wire) in wires {
+                let bounds = doc
+                    .restore_wire_raw(id, wire)
+                    .expect("transformed wire restore must target reserved empty slot");
+                acc.record_dirty(bounds);
+                acc.nets_changed = true;
+            }
+            for (id, label) in labels {
+                let bounds = doc
+                    .restore_label_raw(id, label)
+                    .expect("transformed label restore must target reserved empty slot");
+                acc.record_dirty(bounds);
+                acc.nets_changed = true;
+            }
+            UndoOp::ReplaceTransformed {
+                parts: next_parts,
+                wires: next_wires,
+                labels: next_labels,
             }
         }
         UndoOp::SetText { item, field, text } => {
@@ -455,6 +610,25 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 from: to,
                 to: from,
                 parts: inverse_parts,
+            }
+        }
+        UndoOp::ExtDelta {
+            namespace,
+            doc: target_doc,
+            items,
+        } => {
+            let inv_doc = target_doc.map(|entry| doc.ext.set_or_remove_doc(&namespace, entry));
+            let mut inv_items = Vec::with_capacity(items.len());
+            for (item, entry) in items {
+                debug_assert!(doc.item_exists(item), "ext delta must target live item");
+                let prev = doc.ext.set_or_remove_item(&namespace, item, entry);
+                inv_items.push((item, prev));
+            }
+            acc.ext_changed = true;
+            UndoOp::ExtDelta {
+                namespace,
+                doc: inv_doc,
+                items: inv_items,
             }
         }
         UndoOp::Batch(ops) => {

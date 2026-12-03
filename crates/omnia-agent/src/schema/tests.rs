@@ -1699,6 +1699,7 @@ fn section_9_3_example_shapes() {
         modified_labels: vec![],
         nets_changed: true,
         net_delta: omnia_doc::NetDelta::default(),
+        ext_changed: false,
     };
     let dto = ChangeDto::from(&change);
     assert_eq!(

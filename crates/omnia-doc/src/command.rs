@@ -1,14 +1,17 @@
 //! Document commands, transactional validation, and change reporting (D2, INV1, INV4).
 
-use std::{fmt, sync::Arc};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::{
-    DefError, Doc, DocLineage, EmbeddedPartDef, FollowError, FollowPlan, GeomError, InstanceError,
-    Isometry, ItemId, Label, LabelId, NetDelta, Orient, ParamKind, ParamValue, Params, Part,
-    PartDefId, PartId, Pt, Rect, StoreError, Wire, WireId,
+    DefError, Doc, DocLineage, EmbeddedPartDef, ExtEntry, ExtOp, ExtTarget, FollowError,
+    FollowPlan, GeomError, InstanceError, Isometry, ItemId, Label, LabelId,
+    MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES, MAX_EXT_TOTAL_BYTES, NetDelta, Orient, ParamKind,
+    ParamValue, Params, Part, PartDefId, PartId, PluginNamespace, Pt, Rect, StoreError, Wire,
+    WireId,
+    ext::{StoredExtEntry, item_entry_compact_ron_bytes, namespace_compact_ron_bytes},
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
     prefs::FollowPolicy,
@@ -99,6 +102,13 @@ pub enum Command {
         clip: crate::Clip,
         at: Pt,
     },
+    /// ED6/E2.1: atomic plugin mutation combining standard schematic ops and namespaced `DocExt` ops.
+    PluginPatch {
+        namespace: PluginNamespace,
+        label: Arc<str>,
+        schematic_ops: Vec<Command>,
+        ext_ops: Vec<ExtOp>,
+    },
     Batch(Vec<Command>),
 }
 
@@ -136,6 +146,14 @@ pub enum CommandError {
     InvalidInstance(InstanceError),
     /// PD8: `PlaceDef::Existing` or `UpdatePartDef` named a missing or retained definition id.
     MissingDef(PartDefId),
+    /// EK2/E2.1: plugin namespace string violates the canonical reverse-DNS grammar.
+    InvalidPluginNamespace,
+    /// ED6/E2.1: `PluginPatch` cannot be nested inside `PluginPatch` or `Batch`.
+    NestedPluginPatch,
+    /// ED6/E2.1: an `ExtTarget` named a missing item or an invalid `Created { op_index }`.
+    InvalidExtTarget,
+    /// EK6/E2.1: `ext` exceeded 32 namespaces, 256 KiB per namespace, or 1 MiB document total.
+    ExtLimitExceeded,
 }
 
 impl fmt::Display for CommandError {
@@ -162,6 +180,16 @@ impl fmt::Display for CommandError {
             Self::InvalidDef(error) => write!(f, "invalid part definition: {error}"),
             Self::InvalidInstance(error) => write!(f, "invalid part instance: {error}"),
             Self::MissingDef(id) => write!(f, "definition {id:?} is missing or not referenced"),
+            Self::InvalidPluginNamespace => {
+                f.write_str("plugin namespace violates EK2 reverse-DNS grammar")
+            }
+            Self::NestedPluginPatch => f.write_str("nested Command::PluginPatch is not allowed"),
+            Self::InvalidExtTarget => {
+                f.write_str("extension target names a missing or ambiguous item")
+            }
+            Self::ExtLimitExceeded => {
+                f.write_str("extension metadata exceeds EK6 namespace or byte limits")
+            }
         }
     }
 }
@@ -192,15 +220,17 @@ impl From<GeomError> for CommandError {
 /// their ids, `modified` lists parts whose `def` or `params` changed (PD8), `edited_parts`
 /// lists parts whose designator, value, position or orientation changed, `modified_wires` lists
 /// wires whose endpoints changed, and `modified_labels` lists labels whose position or text
-/// changed (CD2, CINV12). `dirty` always covers the old and new bounds of every changed item,
+/// changed (CD2, CINV12). `dirty` always covers the old and new bounds of every changed schematic
+/// item, `ext_changed` reports whether any document- or item-level `DocExt` block changed (`ED6`),
 /// and `revision` always advances on a real change. An empty set of lists does not mean
-/// "nothing changed"; `dirty: None` does.
+/// "nothing changed"; `dirty.is_none() && !ext_changed` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// Identity of the document that emitted this change (CD18).
     pub lineage: DocLineage,
     pub revision: u64,
-    /// No region for a validated no-op; callers must not repaint in that case.
+    /// No region for a validated no-op or an `ext`-only patch; callers must not repaint the sheet
+    /// when `None` (`UB3`, `ED6`).
     pub dirty: Option<Rect>,
     /// Added and removed IDs are unordered sets, independent of command input order.
     pub added: Vec<ItemId>,
@@ -222,6 +252,8 @@ pub struct Change {
     pub nets_changed: bool,
     /// CD2/CINV12/C1.1: transaction-level logical connectivity delta.
     pub net_delta: NetDelta,
+    /// ED6/E2.1: `true` whenever any document-level or item-level `DocExt` block changed.
+    pub ext_changed: bool,
 }
 
 impl Change {
@@ -240,6 +272,7 @@ impl Change {
             modified_labels,
             nets_changed,
             net_delta,
+            ext_changed,
         } = self;
         *revision == other.revision
             && *dirty == other.dirty
@@ -251,6 +284,7 @@ impl Change {
             && *modified_labels == other.modified_labels
             && *nets_changed == other.nets_changed
             && *net_delta == other.net_delta
+            && *ext_changed == other.ext_changed
     }
 }
 
@@ -278,6 +312,7 @@ pub(crate) struct ChangeAcc {
     label_before: SmallVec<[(LabelId, Pt, Arc<str>); 4]>,
     label_before_idx: Option<FxHashMap<LabelId, usize>>,
     pub(crate) nets_changed: bool,
+    pub(crate) ext_changed: bool,
 }
 
 impl ChangeAcc {
@@ -504,12 +539,17 @@ impl ChangeAcc {
             modified_labels,
             nets_changed: self.nets_changed,
             net_delta,
+            ext_changed: self.ext_changed,
         }
     }
 }
 
 pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, CommandError> {
     let mut acc = ChangeAcc::default();
+    let undo_label = match &cmd {
+        Command::PluginPatch { label, .. } => Some(Arc::clone(label)),
+        _ => None,
+    };
     // PD8/PINV7: a refused command leaves the definition arena at its prior length.
     let defs_len = doc.part_defs.len();
     doc.connectivity.begin_tx();
@@ -517,8 +557,8 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
         doc.connectivity.rollback_tx();
         doc.part_defs.truncate(defs_len);
     })?;
-    if acc.dirty.is_some() {
-        doc.history.push_undo(undo_op);
+    if acc.dirty.is_some() || acc.ext_changed {
+        doc.history.push_undo_with_label(undo_op, undo_label);
         doc.bump_revision();
     }
     Ok(acc.into_change(doc, doc.revision()))
@@ -655,7 +695,13 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             let mut parts = Vec::new();
             let mut wires = Vec::new();
             let mut labels = Vec::new();
+            let mut item_ext = Vec::new();
             for item in items {
+                let pruned = doc.ext.take_item(item);
+                if !pruned.is_empty() {
+                    acc.ext_changed = true;
+                    item_ext.push((item, pruned));
+                }
                 match item {
                     ItemId::Part(id) => {
                         acc.snapshot_part_before(doc, id, true);
@@ -706,6 +752,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
                     parts,
                     wires,
                     labels,
+                    item_ext,
                 },
                 merge_inverse,
             ]))
@@ -714,6 +761,12 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
         Command::SetParam { part, name, value } => apply_set_param(doc, part, name, value, acc),
         Command::UpdatePartDef { from, to } => apply_update_part_def(doc, from, to, acc),
         Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc),
+        Command::PluginPatch {
+            namespace,
+            label: _,
+            schematic_ops,
+            ext_ops,
+        } => apply_plugin_patch(doc, namespace, schematic_ops, ext_ops, acc),
         Command::Batch(cmds) => apply_batch(doc, cmds, acc),
     }
 }
@@ -1547,11 +1600,345 @@ fn validate_lattice(
     }
 }
 
+fn contains_plugin_patch(cmds: &[Command]) -> bool {
+    cmds.iter().any(|cmd| match cmd {
+        Command::PluginPatch { .. } => true,
+        Command::Batch(inner) => contains_plugin_patch(inner),
+        _ => false,
+    })
+}
+
+fn rollback_undo_ops(
+    doc: &mut Doc,
+    undo_ops: Vec<UndoOp>,
+    parts_len: usize,
+    wires_len: usize,
+    labels_len: usize,
+    defs_len: usize,
+) {
+    let mut scratch = ChangeAcc::default();
+    for op in undo_ops.into_iter().rev() {
+        undo::apply_undo_op(doc, op, &mut scratch);
+    }
+    // Rolled-back allocations were never issued by a committed command.
+    // Preserve all previously issued IDs while restoring exact pre-batch state.
+    doc.parts.slots.truncate(parts_len);
+    doc.wires.slots.truncate(wires_len);
+    doc.labels.slots.truncate(labels_len);
+    // PD8: definitions interned by rolled-back steps were never issued either.
+    doc.part_defs.truncate(defs_len);
+}
+
+#[derive(Clone, Copy)]
+enum CreatedCmdKind {
+    PlacePart,
+    AddLabel,
+    AddWires,
+    Paste,
+    Other,
+}
+
+impl CreatedCmdKind {
+    fn from_cmd(cmd: &Command) -> Self {
+        match cmd {
+            Command::PlacePart { .. } => Self::PlacePart,
+            Command::AddLabel(_) => Self::AddLabel,
+            Command::AddWires(_) => Self::AddWires,
+            Command::Paste { .. } => Self::Paste,
+            _ => Self::Other,
+        }
+    }
+}
+
+enum WireCount {
+    Zero,
+    One(WireId),
+    Multiple,
+}
+
+fn count_new_wires(removed: &[(WireId, Wire)], added: &[WireId]) -> WireCount {
+    let mut found: Option<WireId> = None;
+    for &wid in added {
+        if !removed.iter().any(|(rid, _)| *rid == wid) {
+            if found.is_some() {
+                return WireCount::Multiple;
+            }
+            found = Some(wid);
+        }
+    }
+    match found {
+        Some(wid) => WireCount::One(wid),
+        None => WireCount::Zero,
+    }
+}
+
+fn single_created_target(kind: CreatedCmdKind, op: &UndoOp) -> Option<ItemId> {
+    match (kind, op) {
+        (CreatedCmdKind::PlacePart, UndoOp::RemovePart(id)) => Some(ItemId::Part(*id)),
+        (CreatedCmdKind::AddLabel, UndoOp::RemoveLabel(id)) => Some(ItemId::Label(*id)),
+        (CreatedCmdKind::AddLabel, UndoOp::Batch(ops)) => match ops.first() {
+            Some(UndoOp::RemoveLabel(id)) => Some(ItemId::Label(*id)),
+            _ => None,
+        },
+        (CreatedCmdKind::AddWires, UndoOp::ReplaceWires { removed, added, .. }) => {
+            match count_new_wires(removed, added) {
+                WireCount::One(wid) => Some(ItemId::Wire(wid)),
+                WireCount::Zero | WireCount::Multiple => None,
+            }
+        }
+        (CreatedCmdKind::Paste, UndoOp::Batch(ops)) => {
+            let mut created: Option<ItemId> = None;
+            for sub in ops {
+                match sub {
+                    UndoOp::DeleteRemove(items) => {
+                        if items.len() > 1 || (items.len() == 1 && created.is_some()) {
+                            return None;
+                        }
+                        if let Some(&item) = items.first() {
+                            created = Some(item);
+                        }
+                    }
+                    UndoOp::ReplaceWires { removed, added, .. } => {
+                        match count_new_wires(removed, added) {
+                            WireCount::Multiple => return None,
+                            WireCount::One(wid) => {
+                                if created.is_some() {
+                                    return None;
+                                }
+                                created = Some(ItemId::Wire(wid));
+                            }
+                            WireCount::Zero => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            created
+        }
+        _ => None,
+    }
+}
+
+fn apply_plugin_patch(
+    doc: &mut Doc,
+    namespace: PluginNamespace,
+    schematic_ops: Vec<Command>,
+    ext_ops: Vec<ExtOp>,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    if !PluginNamespace::is_valid(namespace.as_str()) {
+        return Err(CommandError::InvalidPluginNamespace);
+    }
+    if contains_plugin_patch(&schematic_ops) {
+        return Err(CommandError::NestedPluginPatch);
+    }
+    let parts_len = doc.parts.slots.len();
+    let wires_len = doc.wires.slots.len();
+    let labels_len = doc.labels.slots.len();
+    let defs_len = doc.part_defs.len();
+
+    let mut undo_ops = Vec::with_capacity(schematic_ops.len() + 1);
+    let mut created_targets = Vec::with_capacity(schematic_ops.len());
+    for cmd in schematic_ops {
+        let kind = CreatedCmdKind::from_cmd(&cmd);
+        match apply_inner(doc, cmd, acc) {
+            Ok(op) => {
+                created_targets.push(single_created_target(kind, &op));
+                undo_ops.push(op);
+            }
+            Err(err) => {
+                rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+                return Err(err);
+            }
+        }
+    }
+
+    let mut staged_doc: Option<Option<StoredExtEntry>> = None;
+    let mut staged_items: BTreeMap<ItemId, Option<StoredExtEntry>> = BTreeMap::new();
+
+    for ext_op in ext_ops {
+        match ext_op {
+            ExtOp::SetDoc(entry) => {
+                let stored = StoredExtEntry::new(entry);
+                if stored.compact_ron_bytes > MAX_EXT_NAMESPACE_BYTES {
+                    rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+                    return Err(CommandError::ExtLimitExceeded);
+                }
+                staged_doc = Some(Some(stored));
+            }
+            ExtOp::RemoveDoc => {
+                staged_doc = Some(None);
+            }
+            ExtOp::SetItem { target, entry } => {
+                let Some(item) = resolve_ext_target(doc, &created_targets, target) else {
+                    rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+                    return Err(CommandError::InvalidExtTarget);
+                };
+                let stored = StoredExtEntry::new(entry);
+                if stored.compact_ron_bytes > MAX_EXT_NAMESPACE_BYTES {
+                    rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+                    return Err(CommandError::ExtLimitExceeded);
+                }
+                staged_items.insert(item, Some(stored));
+            }
+            ExtOp::RemoveItem { target } => {
+                let Some(item) = resolve_ext_target(doc, &created_targets, target) else {
+                    rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+                    return Err(CommandError::InvalidExtTarget);
+                };
+                staged_items.insert(item, None);
+            }
+        }
+    }
+
+    let existing = doc.ext.namespaces.get(&namespace);
+    let old_doc = existing.and_then(|block| block.doc.as_ref());
+    let old_items = existing.map(|block| &block.items);
+
+    let doc_change: Option<(Option<ExtEntry>, Option<StoredExtEntry>)> = match staged_doc {
+        Some(next) => {
+            let same = match (&next, old_doc) {
+                (None, None) => true,
+                (Some(new_s), Some(old_s)) => new_s.entry == old_s.entry,
+                _ => false,
+            };
+            if same {
+                None
+            } else {
+                Some((old_doc.map(|s| s.entry.clone()), next))
+            }
+        }
+        None => None,
+    };
+
+    let mut item_changes: Vec<(ItemId, Option<ExtEntry>, Option<StoredExtEntry>)> = Vec::new();
+    for (item, next) in staged_items {
+        let old_s = old_items.and_then(|m| m.get(&item));
+        let same = match (&next, old_s) {
+            (None, None) => true,
+            (Some(new_s), Some(old_s)) => new_s.entry == old_s.entry,
+            _ => false,
+        };
+        if !same {
+            item_changes.push((item, old_s.map(|s| s.entry.clone()), next));
+        }
+    }
+
+    if doc_change.is_some() || !item_changes.is_empty() {
+        let old_ns_bytes = existing.map_or(0, |b| b.serialized_bytes(&namespace));
+        let old_existed = existing.is_some();
+        let cand_doc_bytes = match &doc_change {
+            Some((_, next)) => next.as_ref().map(|s| s.compact_ron_bytes),
+            None => old_doc.map(|s| s.compact_ron_bytes),
+        };
+        let mut cand_item_count = old_items.map_or(0, BTreeMap::len);
+        let mut cand_items_bytes = existing.map_or(0, |b| b.items_bytes);
+        for &(item, _, _) in &item_changes {
+            if let Some(old_s) = old_items.and_then(|m| m.get(&item)) {
+                cand_item_count -= 1;
+                cand_items_bytes -= item_entry_compact_ron_bytes(item, old_s.compact_ron_bytes);
+            }
+        }
+        for &(item, _, ref next) in &item_changes {
+            if let Some(new_s) = next {
+                cand_item_count += 1;
+                cand_items_bytes = cand_items_bytes
+                    .saturating_add(item_entry_compact_ron_bytes(item, new_s.compact_ron_bytes));
+            }
+        }
+        let new_exists = cand_doc_bytes.is_some() || cand_item_count > 0;
+        let cand_ns_bytes = if new_exists {
+            namespace_compact_ron_bytes(
+                &namespace,
+                cand_doc_bytes,
+                cand_item_count,
+                cand_items_bytes,
+            )
+        } else {
+            0
+        };
+        let old_ns_count = doc.ext.namespace_count();
+        let cand_ns_count = match (old_existed, new_exists) {
+            (false, true) => old_ns_count + 1,
+            (true, false) => old_ns_count - 1,
+            _ => old_ns_count,
+        };
+        let current_total = doc.ext.serialized_bytes();
+        let cand_total_bytes = match (old_existed, new_exists) {
+            (false, true) => {
+                if old_ns_count == 0 {
+                    2usize.saturating_add(cand_ns_bytes)
+                } else {
+                    current_total
+                        .saturating_add(1)
+                        .saturating_add(cand_ns_bytes)
+                }
+            }
+            (true, false) => {
+                if old_ns_count == 1 {
+                    0
+                } else {
+                    current_total - 1 - old_ns_bytes
+                }
+            }
+            (true, true) => (current_total - old_ns_bytes).saturating_add(cand_ns_bytes),
+            (false, false) => current_total,
+        };
+        if cand_ns_count > MAX_EXT_NAMESPACES
+            || cand_ns_bytes > MAX_EXT_NAMESPACE_BYTES
+            || cand_total_bytes > MAX_EXT_TOTAL_BYTES
+        {
+            rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
+            return Err(CommandError::ExtLimitExceeded);
+        }
+
+        let prev_doc = doc_change.map(|(prev, next)| {
+            doc.ext.set_or_remove_stored_doc(&namespace, next);
+            prev
+        });
+        let mut prev_items = Vec::with_capacity(item_changes.len());
+        for (item, prev, next) in item_changes {
+            doc.ext.set_or_remove_stored_item(&namespace, item, next);
+            prev_items.push((item, prev));
+        }
+        debug_assert_eq!(doc.ext.serialized_bytes(), cand_total_bytes);
+        debug_assert_eq!(
+            doc.ext.namespace_serialized_bytes(namespace.as_str()),
+            cand_ns_bytes
+        );
+        debug_assert!(doc.ext.check_limits().is_ok());
+
+        acc.ext_changed = true;
+        undo_ops.push(UndoOp::ExtDelta {
+            namespace,
+            doc: prev_doc,
+            items: prev_items,
+        });
+    }
+
+    Ok(UndoOp::Batch(undo_ops))
+}
+
+fn resolve_ext_target(
+    doc: &Doc,
+    created_targets: &[Option<ItemId>],
+    target: ExtTarget,
+) -> Option<ItemId> {
+    let item = match target {
+        ExtTarget::Existing(item) => item,
+        ExtTarget::Created { op_index } => created_targets.get(op_index).copied().flatten()?,
+    };
+    doc.item_exists(item).then_some(item)
+}
+
 fn apply_batch(
     doc: &mut Doc,
     cmds: Vec<Command>,
     acc: &mut ChangeAcc,
 ) -> Result<UndoOp, CommandError> {
+    if contains_plugin_patch(&cmds) {
+        return Err(CommandError::NestedPluginPatch);
+    }
     let parts_len = doc.parts.slots.len();
     let wires_len = doc.wires.slots.len();
     let labels_len = doc.labels.slots.len();
@@ -1561,17 +1948,7 @@ fn apply_batch(
         match apply_inner(doc, cmd, acc) {
             Ok(op) => undo_ops.push(op),
             Err(err) => {
-                let mut scratch = ChangeAcc::default();
-                for op in undo_ops.into_iter().rev() {
-                    undo::apply_undo_op(doc, op, &mut scratch);
-                }
-                // Rolled-back allocations were never issued by a committed command.
-                // Preserve all previously issued IDs while restoring exact pre-batch state.
-                doc.parts.slots.truncate(parts_len);
-                doc.wires.slots.truncate(wires_len);
-                doc.labels.slots.truncate(labels_len);
-                // PD8: definitions interned by rolled-back steps were never issued either.
-                doc.part_defs.truncate(defs_len);
+                rollback_undo_ops(doc, undo_ops, parts_len, wires_len, labels_len, defs_len);
                 return Err(err);
             }
         }
@@ -2065,15 +2442,12 @@ fn apply_transform_raw(
         }
     }
 
-    // Undo batches run backwards: remove transformed items, then restore exact originals.
-    UndoOp::Batch(vec![
-        UndoOp::DeleteRestore {
-            parts: old_parts,
-            wires: old_wires,
-            labels: old_labels,
-        },
-        UndoOp::DeleteRemove(items.to_vec()),
-    ])
+    // Undo replaces transformed items in place without touching `DocExt`.
+    UndoOp::ReplaceTransformed {
+        parts: old_parts,
+        wires: old_wires,
+        labels: old_labels,
+    }
 }
 
 pub(crate) fn apply_wire_plan(
@@ -2087,7 +2461,15 @@ pub(crate) fn apply_wire_plan(
     let kept: rustc_hash::FxHashSet<WireId> =
         plan.insert.iter().filter_map(|(keep, _)| *keep).collect();
     let mut removed: Vec<(WireId, Wire)> = Vec::with_capacity(plan.remove.len());
+    let mut removed_ext = Vec::new();
     for (id, _) in &plan.remove {
+        if !kept.contains(id) {
+            let pruned = doc.ext.take_item(ItemId::Wire(*id));
+            if !pruned.is_empty() {
+                acc.ext_changed = true;
+                removed_ext.push((*id, pruned));
+            }
+        }
         let (wire, bounds) = doc.remove_wire_raw(*id).expect("planned wire must exist");
         acc.snapshot_wire_before(*id, wire);
         acc.record_dirty(bounds);
@@ -2117,7 +2499,11 @@ pub(crate) fn apply_wire_plan(
         acc.nets_changed = true;
         added.push(id);
     }
-    UndoOp::ReplaceWires { removed, added }
+    UndoOp::ReplaceWires {
+        removed,
+        added,
+        removed_ext,
+    }
 }
 
 #[cfg(test)]

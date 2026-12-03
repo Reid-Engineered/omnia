@@ -54,8 +54,10 @@ Out of scope:
   section 11 is designed so simulation runs can use it later.
 - GUI input automation: synthetic clicks, drags, keys or window screenshots (AD9).
 - A network transport, until HA3 (section 12.3).
-- Product file formats. Agents open RON v3 (and migrated v2) test sheets and save RON v3
-  (`Doc::save`, `Doc::load`, `parts-plan.md` `PK9`, `PD8`), with no compatibility promise (AQ12).
+- Product file formats. Agents open RON v4/v3 (and migrated v2) test sheets and save RON v3
+  when `ext` is empty or RON v4 when `ext` is present (`Doc::save`, `Doc::load`,
+  `parts-plan.md` `PK9`, `PD8`, `plugin-plan.md` `EK7`, `EQ3`), with no compatibility promise
+  (AQ12).
 - Anything that edits plans, roadmaps or measurements, runs gates or answers a human
   checkpoint (AD10).
 
@@ -806,7 +808,7 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
   session and are never reused. Sessions are separate: their documents and keys do not mix.
 - Files and approvals (built at A1.6, see 12.1): `open`, `save`, and `close` (including dirty
   documents) are wired through `Policy`, `Roots`, and the session's `ApprovalStore`. `open`
-  validates paths inside roots, checks AK6 before reading, enforces AK2, RON v3 (or migrated v2)
+  validates paths inside roots, checks AK6 before reading, enforces AK2, RON v4/v3 (or migrated v2)
   and `SymbolLibrary::check_doc` (`PD8`), and records
   the canonical path and `saved_revision`. `save` re-validates a stored path or resolves a
   supplied `path` (untitled `save` without `path` is `schema_violation` at `/params/path`),
@@ -1177,7 +1179,7 @@ Each has a default. Build to the default; the owner's answer replaces it here.
 | AQ9 | Crate split | `omnia-agent` (library) and `omnia-cli` (binary `omnia`) | Default kept. |
 | AQ10 | Preview and approval hash | FxHash locally; SHA-256 (new dependency, licence review) only if A5 is built | Default kept. |
 | AQ11 | Idempotency retention | AK5 entries per session, in memory, not persisted | Default kept. |
-| AQ12 | File format for agents | RON v3 test sheets (with v2 read by migration; `PK9`, `PD8`), labelled as not a product format, until a file plan exists | Default kept (updated for RON v3 in `P2.3`, `XD1`). `docs/file-format-proposal.md` now exists but is a proposal; agents move to the product format only when that proposal is decided and a task adds it to the schema. |
+| AQ12 | File format for agents | RON v4/v3 test sheets (`version: 3` when `ext` is empty, `version: 4` when `ext` is present; v2 read by migration; `PK9`, `PD8`, `EK7`, `EQ3`), labelled as not a product format, until a file plan exists | Default kept (updated for RON v3 in `P2.3`, `XD1`, and RON v4 in `E2.1`). `docs/file-format-proposal.md` now exists but is a proposal; agents move to the product format only when that proposal is decided and a task adds it to the schema. |
 | AQ13 | Build a network transport? | No (HA3) | Default kept: no. HA3 still decides it before any A5 work. |
 | AQ14 | May A1.1 change `omnia-doc` while T2.8 (`blocked`) lists the crate as owned? | Yes: A1.1 touches `fork` and `Clone` derives only, disjoint from T2.8's open measurement | Default kept. Moot since T2.8 is `done`: no other task now lists all of `omnia-doc` as owned. |
 | AQ15 | Map jobs onto the experimental core Tasks of 2025-11-25, or the 2026-07-28 tasks extension? | No: job tools in every era (11.5) | **Answered (owner-delegated):** default adopted. One path in every era; Tasks are experimental in 2025-11-25 and only an optional extension in 2026-07-28. Revisit if a pinned revision makes tasks core and stable. |
