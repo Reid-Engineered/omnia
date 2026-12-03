@@ -120,6 +120,21 @@ fn collect_node_diagnostics(
 
     if target_nodes.is_empty() && check_dc_floating {
         target_nodes.extend(dc_unreachable_nodes(ir, &node_devices));
+        // SD13: generic factorization errors carry no node name. An ideal independent
+        // voltage-source loop is structurally singular even when its voltages sum to zero.
+        let sources: Vec<_> = ir
+            .devices()
+            .iter()
+            .filter_map(|d| match d.kind {
+                DeviceKind::VSource { pos, neg, .. } => Some((pos, neg)),
+                _ => None,
+            })
+            .collect();
+        target_nodes.extend(
+            source_loop_nodes(&sources)
+                .into_iter()
+                .filter(|n| !n.is_ground()),
+        );
     }
 
     let mut diagnostics = Vec::new();
@@ -335,4 +350,63 @@ fn dc_unreachable_nodes(
         .copied()
         .filter(|node| !node.is_ground() && !visited.contains(node))
         .collect()
+}
+
+/// Endpoints of non-bridge edges in the independent ideal-source graph. Removing a
+/// cycle edge leaves an alternate path between its endpoints. Keep parallel edges distinct,
+/// and never include a tree branch merely because it is connected to the loop.
+fn source_loop_nodes<T: Copy + Ord>(edges: &[(T, T)]) -> BTreeSet<T> {
+    let mut adjacent: BTreeMap<T, Vec<(usize, T)>> = BTreeMap::new();
+    for (idx, &(a, b)) in edges.iter().enumerate() {
+        adjacent.entry(a).or_default().push((idx, b));
+        adjacent.entry(b).or_default().push((idx, a));
+    }
+    let mut loops = BTreeSet::new();
+    for (skip, &(a, b)) in edges.iter().enumerate() {
+        let mut seen = BTreeSet::from([a]);
+        let mut pending = vec![a];
+        while let Some(node) = pending.pop() {
+            if node == b {
+                loops.extend([a, b]);
+                break;
+            }
+            for &(idx, next) in &adjacent[&node] {
+                if idx != skip && seen.insert(next) {
+                    pending.push(next);
+                }
+            }
+        }
+    }
+    loops
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_loop_nodes;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn sd13_voltage_loop_attribution_excludes_tree_branches_and_is_order_independent() {
+        let mut edges = vec![(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (5, 6)];
+        let expected = BTreeSet::from([0, 1, 2]);
+        assert_eq!(source_loop_nodes(&edges), expected);
+        // A fixed non-reversal permutation genuinely interleaves cycle and tree edges.
+        let shuffled: Vec<_> = [3, 0, 5, 2, 4, 1].map(|i| edges[i]).into();
+        assert_eq!(source_loop_nodes(&shuffled), expected);
+        edges.reverse();
+        for edge in &mut edges {
+            *edge = (edge.1, edge.0);
+        }
+        assert_eq!(source_loop_nodes(&edges), expected);
+    }
+
+    #[test]
+    fn sd13_parallel_ideal_sources_and_shorted_source_are_cycles() {
+        assert_eq!(
+            source_loop_nodes(&[(0, 1), (0, 1), (1, 2)]),
+            BTreeSet::from([0, 1])
+        );
+        assert_eq!(source_loop_nodes(&[(1, 1)]), BTreeSet::from([1]));
+        assert!(source_loop_nodes(&[(0, 1), (1, 2)]).is_empty());
+    }
 }
