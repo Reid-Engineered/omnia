@@ -1321,6 +1321,41 @@
       ],
       "type": "object"
     },
+    "JobId": {
+      "description": "A job id.",
+      "pattern": "^j(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4]|18446744073709551615)$",
+      "type": "string"
+    },
+    "JobState": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/Error"
+        },
+        "job_id": {
+          "$ref": "#/$defs/JobId"
+        },
+        "progress": {
+          "$ref": "#/$defs/Progress"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled_by_client",
+            "cancelled_by_system"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state"
+      ],
+      "type": "object"
+    },
     "LabelBody": {
       "additionalProperties": false,
       "properties": {
@@ -1650,6 +1685,32 @@
         "base_revision",
         "change",
         "diff"
+      ],
+      "type": "object"
+    },
+    "Progress": {
+      "additionalProperties": false,
+      "properties": {
+        "completed": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "total": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "completed",
+        "unit"
       ],
       "type": "object"
     },
@@ -2235,6 +2296,9 @@
             },
             {
               "$ref": "#/$defs/RequestStatus"
+            },
+            {
+              "$ref": "#/$defs/JobState"
             }
           ]
         }

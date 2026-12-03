@@ -1,0 +1,14 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"logging":{},"prompts":{"listChanged":false},"resources":{"subscribe":true,"listChanged":true},"tools":{"listChanged":false}},"serverInfo":{"name":"omnia","version":"0.1.0"},"instructions":"Omnia headless schematic server. Call omnia_capabilities to inspect units and limits, omnia_new or omnia_open to obtain a doc_id, omnia_preview before omnia_apply, and omnia_nets to verify connectivity."}}
+{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":2,"progress":0,"total":3}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"schema\":\"omnia.agent/1\",\"result\":{\"job_id\":\"j1\",\"state\":\"queued\"},\"warnings\":[]}"}],"structuredContent":{"schema":"omnia.agent/1","result":{"job_id":"j1","state":"queued"},"warnings":[]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/list_changed"}
+{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":3,"progress":0,"total":3}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"schema\":\"omnia.agent/1\",\"result\":{\"job_id\":\"j2\",\"state\":\"queued\"},\"warnings\":[]}"}],"structuredContent":{"schema":"omnia.agent/1","result":{"job_id":"j2","state":"queued"},"warnings":[]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/list_changed"}
+{"jsonrpc":"2.0","id":4,"result":{}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\"schema\":\"omnia.agent/1\",\"result\":{\"job_id\":\"j2\",\"state\":\"queued\"},\"warnings\":[]}"}],"structuredContent":{"schema":"omnia.agent/1","result":{"job_id":"j2","state":"queued"},"warnings":[]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"omnia://jobs/j2"}}
+{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"{\"schema\":\"omnia.agent/1\",\"result\":{\"job_id\":\"j2\",\"state\":\"running\",\"progress\":{\"completed\":1,\"total\":3,\"unit\":\"steps\"}},\"warnings\":[]}"}],"structuredContent":{"schema":"omnia.agent/1","result":{"job_id":"j2","state":"running","progress":{"completed":1,"total":3,"unit":"steps"}},"warnings":[]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"omnia://jobs/j2"}}
+{"jsonrpc":"2.0","id":7,"result":{"contents":[{"uri":"omnia://jobs/j2","mimeType":"application/json","text":"{\"job_id\":\"j2\",\"state\":\"cancelled_by_client\",\"progress\":{\"completed\":1,\"total\":3,\"unit\":\"steps\"}}"}]}}
+{"jsonrpc":"2.0","id":8,"result":{"content":[{"type":"text","text":"{\"schema\":\"omnia.agent/1\",\"error\":{\"code\":\"cancelled\",\"message\":\"the work was cancelled\",\"retryable\":false,\"details\":{}},\"warnings\":[]}"}],"structuredContent":{"schema":"omnia.agent/1","error":{"code":"cancelled","message":"the work was cancelled","retryable":false,"details":{}},"warnings":[]},"isError":true}}
