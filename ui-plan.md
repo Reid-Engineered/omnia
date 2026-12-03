@@ -1107,8 +1107,9 @@ pub const SIMULATOR_UNAVAILABLE_TEXT: &str = "Simulator: not available in this b
 pub enum FirstBootEvent { Accept(Prefs) }
 impl EventEmitter<FirstBootEvent> for FirstBootScreen {}
 impl FirstBootScreen {
-    // Compact responsive layout triggers at total_width < 1200 px (and setup_width < 660 px) or
-    // total_height < 760 px so all four sections fit at UK1 960x600.
+    // Layout switches column ratios at total_width < 1440 px / < 1200 px; compact card width
+    // triggers at setup_width < 660 px and compact height at total_height < 760 px so all four
+    // sections fit at UK1 960x600.
     pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self;
     pub fn prefs(&self) -> &Prefs;
     pub fn theme_choice(&self) -> ThemeChoice;

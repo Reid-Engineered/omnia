@@ -8,9 +8,12 @@ use std::{path::Path, process::Command};
 /// Set to `1` to rewrite goldens; must match `omnia_golden::UPDATE_ENV`.
 const UPDATE_ENV: &str = "OMNIA_GOLDEN_UPDATE";
 
-/// Every golden suite as (package, test target). A suite added elsewhere (U1.9's shell
-/// goldens) adds its line here.
-pub const SUITES: &[(&str, &str)] = &[("omnia-golden", "sheet"), ("omnia-golden", "overlay")];
+/// Every golden suite as (package, test target).
+pub const SUITES: &[(&str, &str)] = &[
+    ("omnia-golden", "sheet"),
+    ("omnia-golden", "overlay"),
+    ("omnia-app", "golden_shell"),
+];
 
 /// The command for one suite.
 fn command(cargo: &std::ffi::OsStr, root: &Path, suite: (&str, &str), update: bool) -> Command {
