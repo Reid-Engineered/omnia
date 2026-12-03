@@ -6,6 +6,7 @@
 //! dispatch their registry actions from the focused element and never move GPUI focus or
 //! refresh the window (UQ14, UG15, UG16).
 
+use super::tab_order;
 use crate::{
     actions::{self, NewDocument},
     keymap,
@@ -14,9 +15,9 @@ use crate::{
     widgets::{Icon, button::no_pointer_focus},
 };
 use gpui::{
-    Action, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, MouseButton,
-    OperatingSystem, Render, Role, SharedString, Stateful, Toggled, WeakEntity, Window, div,
-    prelude::*, px,
+    Action, App, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, Role, SharedString, Stateful,
+    Toggled, WeakEntity, Window, div, prelude::*, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -93,6 +94,7 @@ fn pressable(
         |_, _| false,
     );
     let (down, up, out) = (pressed.clone(), pressed.clone(), pressed);
+    let on_key = activate.clone();
     no_pointer_focus(base)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             down.update(cx, |pressed, _| *pressed = true);
@@ -105,6 +107,39 @@ fn pressable(
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
             out.update(cx, |pressed, _| *pressed = false);
         })
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let stroke = &event.keystroke;
+            let key = stroke.key.as_str();
+            if (key == "enter" || key == "space") && !event.is_held && !stroke.modifiers.modified()
+            {
+                cx.stop_propagation();
+                on_key(window, cx);
+            }
+        })
+}
+
+fn with_tab_focus(
+    base: Stateful<Div>,
+    focus: &FocusHandle,
+    radius: Pixels,
+    window: &Window,
+    active_theme: &omnia_theme::Theme,
+) -> Stateful<Div> {
+    base.relative().track_focus(focus).when(
+        focus.is_focused(window) && window.last_input_was_keyboard(),
+        |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(theme::color(active_theme.focus_ring)),
+            )
+        },
+    )
 }
 
 fn dispatching(action: fn() -> Box<dyn Action>) -> Activate {
@@ -125,6 +160,9 @@ pub struct TabStrip {
     active: usize,
     hovered_tab: Option<usize>,
     open_panels: [bool; 3],
+    tab_focus: Vec<FocusHandle>,
+    new_tab_focus: Option<FocusHandle>,
+    toggle_focus: Option<[FocusHandle; 3]>,
     renders: u64,
 }
 
@@ -137,8 +175,55 @@ impl TabStrip {
             active: 0,
             hovered_tab: None,
             open_panels: [false; 3],
+            tab_focus: Vec::new(),
+            new_tab_focus: None,
+            toggle_focus: None,
             renders: 0,
         }
+    }
+
+    fn ensure_focus(&mut self, cx: &mut Context<Self>) {
+        if self.new_tab_focus.is_none() {
+            self.new_tab_focus = Some(
+                cx.focus_handle()
+                    .tab_index(tab_order::TAB_NEW)
+                    .tab_stop(true),
+            );
+        }
+        if self.toggle_focus.is_none() {
+            self.toggle_focus = Some(std::array::from_fn(|index| {
+                cx.focus_handle()
+                    .tab_index(tab_order::PANEL_TOGGLE_BASE + index as isize)
+                    .tab_stop(true)
+            }));
+        }
+        if self.tab_focus.len() < self.tabs.len() {
+            let start = self.tab_focus.len();
+            self.tab_focus.extend((start..self.tabs.len()).map(|index| {
+                cx.focus_handle()
+                    .tab_index(tab_order::TAB_BASE + index as isize)
+                    .tab_stop(true)
+            }));
+        } else if self.tab_focus.len() > self.tabs.len() {
+            self.tab_focus.truncate(self.tabs.len());
+        }
+    }
+
+    /// Focus handle for document tab `index`, if rendered (`UINV12`).
+    pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle> {
+        self.tab_focus.get(index)
+    }
+
+    /// Focus handle for the new-tab (`+`) button, if rendered (`UINV12`).
+    pub fn new_tab_focus(&self) -> Option<&FocusHandle> {
+        self.new_tab_focus.as_ref()
+    }
+
+    /// Focus handle for panel toggle `panel`, if rendered (`UINV12`).
+    pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle> {
+        self.toggle_focus
+            .as_ref()
+            .map(|handles| &handles[panel as usize])
     }
 
     pub fn tabs(&self) -> &[TabInfo] {
@@ -283,6 +368,8 @@ impl TabStrip {
                 div()
                     .id(ElementId::Name(label_selector.clone().into()))
                     .debug_selector(move || label_selector)
+                    .role(Role::Label)
+                    .aria_label(tab.title.clone())
                     .flex_none()
                     .font_family("Inter")
                     .font_weight(if active {
@@ -313,7 +400,8 @@ impl TabStrip {
                             .id(close_id)
                             .debug_selector(move || format!("tab-{index}-close"))
                             .role(Role::Button)
-                            .aria_label("Close tab"),
+                            .aria_label("Close tab")
+                            .tab_stop(false),
                     )
                     .flex()
                     .flex_none()
@@ -383,6 +471,13 @@ impl TabStrip {
                 m_out.update(cx, |pressed, _| *pressed = false);
             });
 
+        let base = with_tab_focus(
+            base,
+            &self.tab_focus[index],
+            px(TAB_RADIUS),
+            window,
+            active_theme,
+        );
         pressable(
             base,
             &id,
@@ -394,7 +489,7 @@ impl TabStrip {
         )
     }
 
-    fn new_tab(window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    fn new_tab(focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let active_theme = theme::theme(cx);
         let id = ElementId::Name("tab-new".into());
         let label = actions::action_spec("file.new").map_or("New", |spec| spec.label);
@@ -415,6 +510,7 @@ impl TabStrip {
                     .size(px(NEW_TAB_ICON_SIZE))
                     .color(active_theme.text_secondary),
             );
+        let base = with_tab_focus(base, focus, px(TAB_RADIUS), window, active_theme);
         pressable(base, &id, dispatching(|| Box::new(NewDocument)), window, cx)
     }
 
@@ -469,6 +565,11 @@ impl TabStrip {
                         .child(keys),
                 )
             });
+        let focus = &self
+            .toggle_focus
+            .as_ref()
+            .expect("ensure_focus runs before toggle")[panel as usize];
+        let base = with_tab_focus(base, focus, px(TAB_RADIUS), window, active_theme);
         pressable(
             base,
             &id,
@@ -484,9 +585,11 @@ impl TabStrip {
 impl Render for TabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.ensure_focus(cx);
         let strip = cx.weak_entity();
         let mut tabs = div()
             .id("tab-list")
+            .debug_selector(|| "tab-list".to_owned())
             .role(Role::TabList)
             .aria_label("Documents")
             .flex()
@@ -497,8 +600,16 @@ impl Render for TabStrip {
         for (index, tab) in self.tabs.iter().enumerate() {
             tabs = tabs.child(self.tab(index, tab, strip.clone(), window, cx));
         }
-        tabs = tabs.child(Self::new_tab(window, cx));
+        let new_tab_focus = self
+            .new_tab_focus
+            .as_ref()
+            .expect("ensure_focus runs before new_tab");
+        tabs = tabs.child(Self::new_tab(new_tab_focus, window, cx));
         let mut toggles = div()
+            .id("tab-toggles")
+            .debug_selector(|| "tab-toggles".to_owned())
+            .role(Role::Group)
+            .aria_label("Panel toggles")
             .flex()
             .flex_row()
             .flex_none()
@@ -510,6 +621,8 @@ impl Render for TabStrip {
         div()
             .id("tab-strip")
             .debug_selector(|| "tab-strip".to_owned())
+            .role(Role::Group)
+            .aria_label("Tab strip")
             .size_full()
             .flex()
             .flex_row()

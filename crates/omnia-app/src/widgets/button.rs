@@ -115,6 +115,45 @@ fn activation(
     })
 }
 
+fn apply_button_focus(
+    base: Stateful<Div>,
+    disabled: bool,
+    focus_handle: Option<&FocusHandle>,
+    tab_index: Option<isize>,
+    tab_stop: bool,
+) -> Stateful<Div> {
+    if disabled {
+        if let Some(handle) = focus_handle {
+            let mut handle = handle.clone();
+            if let Some(index) = tab_index {
+                handle = handle.tab_index(index);
+            }
+            let _ = handle.tab_stop(false);
+        }
+        return base
+            .tab_stop(false)
+            .cursor_default()
+            .aria_description("unavailable");
+    }
+
+    match focus_handle {
+        Some(handle) => {
+            let mut handle = handle.clone();
+            if let Some(index) = tab_index {
+                handle = handle.tab_index(index);
+            }
+            base.track_focus(&handle.tab_stop(tab_stop))
+        }
+        None => {
+            let base = match tab_index {
+                Some(index) => base.tab_index(index),
+                None => base.focusable(),
+            };
+            base.tab_stop(tab_stop)
+        }
+    }
+}
+
 /// Visual emphasis for a [`TextButton`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -223,9 +262,11 @@ pub struct IconButton {
     disabled: bool,
     role: Role,
     aria_label: Option<SharedString>,
+    aria_expanded: Option<bool>,
     shortcut: Option<SharedString>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     focus_handle: Option<FocusHandle>,
+    tab_index: Option<isize>,
     tab_stop: bool,
     on_click: Option<ClickHandler>,
 }
@@ -244,9 +285,11 @@ impl IconButton {
             disabled: false,
             role: Role::Button,
             aria_label: None,
+            aria_expanded: None,
             shortcut: None,
             tooltip: None,
             focus_handle: None,
+            tab_index: None,
             tab_stop: true,
             on_click: None,
         }
@@ -319,8 +362,18 @@ impl IconButton {
         self
     }
 
+    pub fn aria_expanded(mut self, expanded: bool) -> Self {
+        self.aria_expanded = Some(expanded);
+        self
+    }
+
     pub fn focus_handle(mut self, handle: &FocusHandle) -> Self {
         self.focus_handle = Some(handle.clone());
+        self
+    }
+
+    pub fn tab_index(mut self, tab_index: isize) -> Self {
+        self.tab_index = Some(tab_index);
         self
     }
 
@@ -362,6 +415,9 @@ impl RenderOnce for IconButton {
             .when_some(self.shortcut, |this, shortcut| {
                 this.aria_keyshortcuts(shortcut)
             })
+            .when_some(self.aria_expanded, |this, expanded| {
+                this.aria_expanded(expanded)
+            })
             .when_some(self.toggled, |this, toggled| {
                 this.aria_toggled(if toggled {
                     Toggled::True
@@ -380,22 +436,14 @@ impl RenderOnce for IconButton {
                 this.bg(theme::color(active_theme.bg_raised))
             });
 
-        if self.disabled {
-            if let Some(ref handle) = self.focus_handle {
-                let _ = handle.clone().tab_stop(false);
-            }
-            base = base
-                .tab_stop(false)
-                .cursor_default()
-                .aria_description("unavailable");
-        } else {
-            base = match self.focus_handle {
-                Some(ref handle) => {
-                    let handle = handle.clone().tab_stop(self.tab_stop);
-                    base.track_focus(&handle)
-                }
-                None => base.focusable().tab_stop(self.tab_stop),
-            };
+        base = apply_button_focus(
+            base,
+            self.disabled,
+            self.focus_handle.as_ref(),
+            self.tab_index,
+            self.tab_stop,
+        );
+        if !self.disabled {
             base = base
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::color(active_theme.bg_raised)))
@@ -439,6 +487,7 @@ pub struct TextButton {
     aria_label: Option<SharedString>,
     tooltip: Option<(SharedString, Option<SharedString>)>,
     focus_handle: Option<FocusHandle>,
+    tab_index: Option<isize>,
     tab_stop: bool,
     on_click: Option<ClickHandler>,
 }
@@ -465,6 +514,7 @@ impl TextButton {
             aria_label: None,
             tooltip: None,
             focus_handle: None,
+            tab_index: None,
             tab_stop: true,
             on_click: None,
         }
@@ -570,6 +620,11 @@ impl TextButton {
         self
     }
 
+    pub fn tab_index(mut self, tab_index: isize) -> Self {
+        self.tab_index = Some(tab_index);
+        self
+    }
+
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
         self
@@ -643,22 +698,14 @@ impl RenderOnce for TextButton {
             .border_2()
             .bg(theme::color(bg));
 
-        if self.disabled {
-            if let Some(ref handle) = self.focus_handle {
-                let _ = handle.clone().tab_stop(false);
-            }
-            base = base
-                .tab_stop(false)
-                .cursor_default()
-                .aria_description("unavailable");
-        } else {
-            base = match self.focus_handle {
-                Some(ref handle) => {
-                    let handle = handle.clone().tab_stop(self.tab_stop);
-                    base.track_focus(&handle)
-                }
-                None => base.focusable().tab_stop(self.tab_stop),
-            };
+        base = apply_button_focus(
+            base,
+            self.disabled,
+            self.focus_handle.as_ref(),
+            self.tab_index,
+            self.tab_stop,
+        );
+        if !self.disabled {
             base = base
                 .cursor_pointer()
                 .hover(|style| match self.variant {

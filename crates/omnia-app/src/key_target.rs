@@ -25,8 +25,8 @@
 
 use crate::keymap::{NavCancel, NavConfirm, NavDown, NavLeft, NavNext, NavPrev, NavRight, NavUp};
 use gpui::{
-    Action, AnyWeakEntity, App, AppContext as _, Div, Entity, Global, InteractiveElement as _,
-    WeakEntity, Window, WindowId,
+    Action, AnyWeakEntity, App, AppContext as _, Div, Entity, FocusHandle, Global,
+    InteractiveElement as _, WeakEntity, WeakFocusHandle, Window, WindowId,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -87,6 +87,7 @@ impl Layer {
 pub struct KeyTargetRouter {
     layers: Vec<Layer>,
     sheet_cancel: Option<SheetHook>,
+    sheet_focus: Option<WeakFocusHandle>,
     routed: u64,
 }
 
@@ -103,6 +104,7 @@ impl KeyTargetRouter {
         let router = cx.new(|_| Self {
             layers: Vec::new(),
             sheet_cancel: None,
+            sheet_focus: None,
             routed: 0,
         });
         let id = window.window_handle().window_id();
@@ -143,10 +145,17 @@ impl KeyTargetRouter {
             .any(|layer| layer.target == target && layer.live())
     }
 
-    /// Drops every layer whose owner no longer exists, then returns the topmost live one.
-    fn top_live(&mut self) -> Option<NavHandler> {
+    /// Drops every layer whose owner no longer exists, then returns the topmost live handler
+    /// when it intercepts `nav`. Floating instrument frames let `Tab` / `Shift+Tab` traverse the
+    /// workspace (`UINV12`).
+    fn top_live_for(&mut self, nav: Nav) -> Option<NavHandler> {
         self.layers.retain(Layer::live);
-        self.layers.last().map(|layer| layer.handler.clone())
+        let layer = self.layers.last()?;
+        if matches!(layer.target, KeyTarget::Instrument(_)) && matches!(nav, Nav::Next | Nav::Prev)
+        {
+            return None;
+        }
+        Some(layer.handler.clone())
     }
 
     /// How many `Nav*` actions the router handed to an overlay (tests).
@@ -189,6 +198,35 @@ impl KeyTargetRouter {
         self.sheet_cancel = Some(Rc::new(hook));
     }
 
+    /// Records the active schematic sheet's focus handle for this window.
+    pub fn set_sheet_focus(&mut self, handle: &FocusHandle) {
+        self.sheet_focus = Some(handle.downgrade());
+    }
+
+    /// Registers `handle` on the router installed for `window`, if any.
+    pub fn set_sheet_focus_for_window(window: &Window, handle: &FocusHandle, cx: &mut App) {
+        if let Some(router) = Self::for_window(window, cx) {
+            router.update(cx, |this, _| this.set_sheet_focus(handle));
+        }
+    }
+
+    /// The active schematic sheet's focus handle, if still live.
+    pub fn sheet_focus(&self) -> Option<FocusHandle> {
+        self.sheet_focus.as_ref().and_then(WeakFocusHandle::upgrade)
+    }
+
+    /// Moves GPUI focus back to the active sheet if it is live and not already focused.
+    pub fn focus_sheet(window: &mut Window, cx: &mut App) {
+        let Some(handle) =
+            Self::for_window(window, cx).and_then(|router| router.read(cx).sheet_focus())
+        else {
+            return;
+        };
+        if !handle.is_focused(window) {
+            window.focus(&handle, cx);
+        }
+    }
+
     /// Registers the router's capture and bubble listeners for every `Nav*` action on the
     /// window root element (`Shell`, or a test root standing in for it).
     pub fn attach(router: &Entity<Self>, root: Div) -> Div {
@@ -214,7 +252,7 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         // Dead layers (an overlay view dropped without closing) are pruned first, so the next
         // live layer, or the sheet and focus path, receives this very key.
         let handler = router.update(cx, |router, _| {
-            let handler = router.top_live();
+            let handler = router.top_live_for(nav);
             if handler.is_some() {
                 router.routed += 1;
             }

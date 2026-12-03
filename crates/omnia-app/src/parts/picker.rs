@@ -30,6 +30,7 @@
 //! "Miscellaneous" under its library name, and a test keeps the table complete.
 
 use crate::actions::{CommandState, PlacePart, place_part_enabled};
+use crate::chrome::tab_order;
 use crate::chrome::toolbar::{
     IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PlaceCategory, TOOLBAR_GROUP_GAP,
 };
@@ -275,8 +276,19 @@ impl PartPicker {
             open: None,
             highlight: None,
             suppress_press: None,
-            category_focus: PLACE_CATEGORIES.iter().map(|_| cx.focus_handle()).collect(),
-            in_use_focus: cx.focus_handle(),
+            category_focus: PLACE_CATEGORIES
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    cx.focus_handle()
+                        .tab_index(tab_order::TOOLBAR_PLACE_STRIP + index as isize)
+                        .tab_stop(true)
+                })
+                .collect(),
+            in_use_focus: cx
+                .focus_handle()
+                .tab_index(tab_order::TOOLBAR_IN_USE)
+                .tab_stop(true),
             router: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
             renders: 0,
@@ -564,10 +576,12 @@ impl PartPicker {
         };
         let trigger = IconButton::new(format!("toolbar-place-{}", category.id), category.icon)
             .aria_label(category.label)
+            .aria_expanded(open_here)
             .tooltip(tooltip)
             .active(open_here)
             .disabled(empty)
             .focus_handle(&self.category_focus[index])
+            .tab_index(tab_order::TOOLBAR_PLACE_STRIP + index as isize)
             // Mouse presses toggle on mouse-down below; this handles Enter and Space.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if matches!(event, ClickEvent::Keyboard(_)) {
@@ -616,11 +630,14 @@ impl PartPicker {
         } else {
             active.text_muted
         };
+        let open_here = self.open == Some(popover);
+        let _ = self.in_use_focus.clone().tab_stop(enabled);
         let trigger = div()
             .id("toolbar-in-use")
             .debug_selector(|| "toolbar-in-use".to_owned())
             .role(Role::Button)
             .aria_label(label.clone())
+            .aria_expanded(open_here)
             .flex()
             .flex_row()
             .flex_none()
@@ -649,9 +666,12 @@ impl PartPicker {
         let trigger = if enabled {
             trigger
                 .track_focus(&self.in_use_focus)
-                .tab_stop(true)
                 .cursor_pointer()
-                .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
+                .focus_visible(|style| {
+                    style
+                        .border_2()
+                        .border_color(theme::color(active.focus_ring))
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -661,7 +681,11 @@ impl PartPicker {
                 )
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
-                    if (key == "enter" || key == "space") && !event.keystroke.modifiers.modified() {
+                    if (key == "enter" || key == "space")
+                        && !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        cx.stop_propagation();
                         this.toggle(popover, window, cx);
                     }
                 }))
@@ -672,7 +696,7 @@ impl PartPicker {
                 .aria_description("unavailable")
         };
         let mut wrapper = div().relative().flex_none().child(trigger);
-        if self.open == Some(popover) {
+        if open_here {
             let mut panel =
                 self.popover(popover, "toolbar-in-use-popover".to_owned(), "In use", cx);
             for (row, entry) in self.in_use.clone().into_iter().enumerate() {

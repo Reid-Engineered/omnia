@@ -754,7 +754,8 @@ crates/omnia-app/src/
   files.rs             open/save tasks (uses persist::write_atomic), FileError         (U2.3)
   persist.rs           directories, write_atomic, Prefs, RecentFiles, WindowState    (U2.6)
   recovery.rs          autosave timer, recovery files                                (U2.7)
-  key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5)
+  key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5, U4.5)
+  chrome/mod.rs        tab_order constants and sheet-focus helper                    (U4.5)
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
@@ -845,6 +846,10 @@ impl KeyTargetRouter {                   // a plain entity; changing the target 
                 handler: NavHandler);    // overlays stack; a dropped owner's layer is skipped
     pub fn close(&mut self, target: KeyTarget) -> bool;
     pub fn set_sheet_cancel(&mut self, hook: impl Fn(&mut Window, &mut App) + 'static); // T5.2
+    pub fn set_sheet_focus(&mut self, handle: &FocusHandle);               // U4.5
+    pub fn set_sheet_focus_for_window(window: &Window, handle: &FocusHandle, cx: &mut App);
+    pub fn sheet_focus(&self) -> Option<FocusHandle>;
+    pub fn focus_sheet(window: &mut Window, cx: &mut App);
     pub fn attach(router: &Entity<Self>, root: Div) -> Div;              // capture + bubble Nav*
 }
 
@@ -900,7 +905,30 @@ impl Document {
 }
 impl EventEmitter<DocumentEvent> for Document {}
 
-// ---- chrome/tab_strip.rs ----
+// ---- chrome/mod.rs, menu_bar.rs, toolbar.rs, tab_strip.rs, status_bar.rs, widgets/button.rs ----
+pub mod tab_order {                                                      // UINV12, U4.5
+    pub const MENU_BAR: isize = 1_000;
+    pub const TOOLBAR_FILE: isize = 2_000;
+    pub const TOOLBAR_EDIT: isize = 2_100;
+    pub const TOOLBAR_ZOOM: isize = 2_200;
+    pub const TOOLBAR_PLACE_STRIP: isize = 2_300;
+    pub const TOOLBAR_IN_USE: isize = 2_400;
+    pub const TOOLBAR_ANALYSIS: isize = 2_500;
+    pub const TOOLBAR_SIM: isize = 2_600;
+    pub const SHEET: isize = 3_000;
+    pub const INSTRUMENT_FRAME_BASE: isize = 4_000;
+    pub const INSTRUMENT_STRIP_BASE: isize = 5_000;
+    pub const TAB_BASE: isize = 60_000;
+    pub const TAB_NEW: isize = 69_999;
+    pub const PANEL_TOGGLE_BASE: isize = 70_000;
+    pub const STATUS_BAR: isize = 80_000;
+    pub fn configure_sheet_focus(handle: &FocusHandle);
+}
+impl MenuBar { pub fn focus_handle(&self) -> &FocusHandle; }             // U4.5
+impl Toolbar {
+    pub fn action_focus(&self, id: &str) -> Option<&FocusHandle>;        // U4.5
+    pub fn analysis_focus(&self) -> &FocusHandle;                        // U4.5
+}
 pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
@@ -908,7 +936,16 @@ impl TabStrip {
     pub fn set_active(&mut self, active: usize, cx: &mut Context<Self>);
     pub fn set_tab(&mut self, index: usize, info: TabInfo, cx: &mut Context<Self>);
     pub fn set_tab_modified(&mut self, index: usize, modified: bool, cx: &mut Context<Self>);
+    pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle>;       // U4.5
+    pub fn new_tab_focus(&self) -> Option<&FocusHandle>;                 // U4.5
+    pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle>;    // U4.5
 }
+impl StatusBar { pub fn focus_handle(&self) -> Option<&FocusHandle>; }   // U4.5
+impl IconButton {
+    pub fn aria_expanded(self, expanded: bool) -> Self;                  // U4.5
+    pub fn tab_index(self, tab_index: isize) -> Self;                    // U4.5
+}
+impl TextButton { pub fn tab_index(self, tab_index: isize) -> Self; }    // U4.5
 
 // ---- files.rs ----
 pub enum FileError {
@@ -1212,6 +1249,11 @@ impl InstrumentLayer {
     pub fn frame_origin(&self, kind: InstrumentKind) -> Option<Point<Pixels>>;
     pub fn open_count(&self) -> usize;
     pub fn render_count(&self) -> u64;
+    pub fn frame_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle>; // U4.5
+    pub fn close_button_focus(&self, kind: InstrumentKind, cx: &App) -> Option<FocusHandle>; // U4.5
+}
+impl InstrumentStrip {
+    pub fn item_focus(&self, kind: InstrumentKind) -> Option<&FocusHandle>; // U4.5
 }
 
 // ---- readout.rs ----
