@@ -191,7 +191,7 @@ All constants (`EK1`–`EK12`) are **DECIDED** (owner sign-off at `HE0`, 2026-11
 | EK3 | `.oplugin` archive safety limits | Standard ZIP (Deflate or Stored only, mirroring `PK3`). Level 0 / Level 1 max compressed size: 16 MiB; max uncompressed total: 64 MiB; max entry count: 1,024; max single entry uncompressed: 32 MiB; max `plugin.toml` manifest size: 256 KiB; max path length per entry: 4 KiB; max total path metadata across all entries: 1 MiB; max compression ratio: 100:1; max path depth: 8; relative UTF-8 paths only (no `..`, no leading `/`, no symlinks, no backslashes). Level 2 sidecar archives allow up to 128 MiB compressed / 512 MiB uncompressed for native binaries, unpacked into the content-addressed cache only after explicit user trust (`ED7`). |
 | EK4 | Capability vocabulary | Finite enum declared in `[permissions]` of `plugin.toml`: `bundle.parts`, `bundle.themes`, `bundle.templates`, `bundle.keymaps`, `doc.read`, `doc.write`, `doc.ext.write` (scoped automatically to the plugin's own `plugin_id` namespace), `circuit.read`, `erc.contribute`, `sim.read`, `ui.actions`, `ui.panel`, `ui.overlay`, `ui.workbench`, `fs.workspace.read`, `fs.workspace.write`, `fs.export` (host file-picker only), `net.hosts` (explicit HTTPS allow-list), `sidecar.exec` (Level 2 only), `sidecar.surface` (Level 2 only). For Level 1 (Wasm), every capability is strictly sandbox-enforced; for Level 2 (Sidecar), capabilities gate host IPC APIs only while the native process runs with full OS user rights (`ED7`, `EINV8`). |
 | EK5 | Level 1 Wasm sandbox resource caps | Per-instance linear memory cap: 64 MiB default (manifest may request up to 256 MiB with user consent). Stack cap: 1 MiB. Table elements cap: 10,000. CPU interruption via `wasmtime` epoch tick (10 ms granularity): interactive UI/overlay/ERC hook deadline 250 ms; user-invoked command/export deadline 5,000 ms (cancellable via progress toast). Max concurrent worker calls per plugin: 1 (serialised per plugin actor, `ED2`). |
-| EK6 | `.omnia` `ext` metadata limits | Extension map keyed by validated `EK2` `PluginNamespace` (document-level and optional item-level sub-map keyed by `ItemId`). Max distinct plugin namespaces per document: 32. Max total serialised `ext` bytes per document: 1 MiB (larger workbench artifacts must use sibling/project sidecar files, `ED5`). Per-entry `schema_version: u32` + `ExtPayload` (max 256 KiB per namespace). |
+| EK6 | `.omnia` `ext` metadata limits | Extension map keyed by validated `EK2` `PluginNamespace` (document-level and optional item-level sub-map keyed by `ItemId`). Max distinct plugin namespaces per document (`MAX_EXT_NAMESPACES`): 32. Max total canonical compact-RON serialised `ext` bytes per document (`MAX_EXT_TOTAL_BYTES`): 1 MiB (larger workbench artifacts must use sibling/project sidecar files, `ED5`). Per-entry `schema_version: u32` + `ExtPayload` (max `MAX_EXT_NAMESPACE_BYTES`: 256 KiB per namespace measured in platform-independent canonical compact RON). |
 | EK7 | Document RON & binary section versions | RON `version: 4` adds top-level `ext` (document-level and item-level namespaced blocks) after `P2.3`'s `version: 3`. `Doc::load` reads v2, v3 and v4 and refuses v1 and v5+ (`E2.1` updates `parts-plan.md` `PK9` / `PTC-version-refuse`, `omnia-agent/src/files.rs` and `ui-plan.md` `UTC-open-bad` accordingly). Per `EQ3`, `Doc::save` writes v3 when `ext` is empty and v4 when any `ext` block is present. Binary `.omnia` (`docs/file-format-proposal.md`) reserves optional section kind `EXT_DATA` (not marked must-understand; note that an older binary reader that skips unknown sections would drop `EXT_DATA` if it re-saves the file, whereas readers supporting `EXT_DATA` preserve unknown plugin namespaces losslessly). |
 | EK8 | Declarative UI widget tree caps | Max nodes per panel/workbench chrome render: 4,096. Max nesting depth: 32. Max text string length per node: 8 KiB. Colours are referenced strictly by `omnia-theme` semantic token enum (zero raw RGB/hex literals from plugins, `INV6`). |
 | EK9 | Retained 2D draw-list caps | Max retained layers per viewport/overlay: 32. Max primitives per layer: 50,000 (100,000 total per viewport). Primitive set: rects, axis-aligned/angled line segments, polylines, circles/rings (instanced quads/lines), and glyph/text runs (matching `INV7`: no per-frame GPUI `Path` tessellation). Coordinate space: `f64` world/sheet units (nm on schematic overlays; plugin-defined logical units on standalone 2D workbenches), mapped on the host GPU thread without calling Wasm during pan/zoom (`EB5`). |
@@ -669,6 +669,9 @@ world omnia-plugin {
 
 ```rust
 // ---- omnia-doc: ext.rs (E2.1) ----
+pub const MAX_EXT_NAMESPACES: usize = 32;
+pub const MAX_EXT_NAMESPACE_BYTES: usize = 256 * 1024;
+pub const MAX_EXT_TOTAL_BYTES: usize = 1024 * 1024;
 pub struct PluginNamespace(Arc<str>);          // validated EK2 reverse-DNS id
 pub enum ExtPayload {
     Text(Arc<str>),                            // UTF-8 JSON/TOML/text, capped by EK6
@@ -688,7 +691,7 @@ pub enum ExtOp {
     SetItem { target: ExtTarget, entry: ExtEntry },
     RemoveItem { target: ExtTarget },
 }
-pub struct DocExt { /* BTreeMap<PluginNamespace, ExtEntry> + per-ItemId BTreeMap */ }
+pub struct DocExt { /* BTreeMap<PluginNamespace, NamespaceExt> */ }
 
 // ---- omnia-doc: command.rs (E2.1) ----
 // Command gains:
@@ -707,6 +710,9 @@ pub struct DocExt { /* BTreeMap<PluginNamespace, ExtEntry> + per-ItemId BTreeMap
 //   pub fn doc_ext(&self, ns: &str) -> Option<&ExtEntry>;
 //   pub fn doc_ext_namespaces(&self) -> impl Iterator<Item = &str>; // sorted
 //   pub fn item_ext(&self, item: ItemId, ns: &str) -> Option<&ExtEntry>;
+//   pub fn ext(&self) -> &DocExt;
+//   pub fn undo_label(&self) -> Option<&str>;
+//   pub fn redo_label(&self) -> Option<&str>;
 ```
 
 ### Additions in `crates/omnia-app/` (`E3.1`–`E3.4`, `E4.2`–`E4.3`)
@@ -787,7 +793,7 @@ Each row names the task that makes the change; the `E0.2` registration rows were
 | `.github/wiki/build_wiki.py` | Register `("plugin-roadmap.md", "Plugin-roadmap", "Plugins")` in `ROADMAPS`, `("plugin-plan.md", "Plugins")` in `PLANS`, and add `plugin` to `DEPENDS_FILLER`. | `E0.2` (applied 2026-11-29) |
 | `docs/file-format-proposal.md` | Reserve optional section kind `EXT_DATA` for namespaced `omnia-doc` extension blocks (`EK7`, noting older binary readers that skip unknown sections do not preserve `EXT_DATA` on re-save). | `E0.2` (applied 2026-11-29) |
 | `deny.toml` | Log any approved `wasmtime` / `wit-bindgen` SPDX licence exception (only after `ES1` audit and owner `HE1` sign-off). | `E0.5` (`HE1`) |
-| `parts-plan.md`, `ui-plan.md`, `mcp-plan.md`, `canvas-plan.md` (section 9), `crates/omnia-agent/src/files.rs`, and (if `U2.3` has already merged) `UTC-open-bad` app fixture in `crates/omnia-app/src/files.rs` or `crates/omnia-app/tests/shell_*.rs` | Update RON version facts from v3 to v4 (`EK7`, `EQ3`): `Doc::load` accepts v2, v3 and v4; bump unsupported-version fixtures (`PTC-version-refuse`, `files.rs`, and `UTC-open-bad` in whichever of `E2.1`/`U2.3` merges second) from `version: 4` to `version: 5`; document `DocExt`, `Command::PluginPatch` and `Change::ext_changed`. | `E2.1` (in the same PR as `omnia-doc` changes, after `P2.3`, `C1.9` and `C1.1`; `UTC-open-bad` app fixture by whichever of `E2.1` and `U2.3` merges second) |
+| `parts-plan.md`, `ui-plan.md`, `mcp-plan.md`, `canvas-plan.md` (section 9), `crates/omnia-agent/src/files.rs`, and (if `U2.3` has already merged) `UTC-open-bad` app fixture in `crates/omnia-app/src/files.rs` or `crates/omnia-app/tests/shell_*.rs` | Update RON version facts from v3 to v4 (`EK7`, `EQ3`): `Doc::load` accepts v2, v3 and v4; bump unsupported-version fixtures (`PTC-version-refuse`, `files.rs`, and `UTC-open-bad` in whichever of `E2.1`/`U2.3` merges second) from `version: 4` to `version: 5`; document `DocExt`, `Command::PluginPatch` and `Change::ext_changed`. | `E2.1` (applied 2026-12-03, in the same PR as `omnia-doc` changes, after `P2.3`, `C1.9` and `C1.1`; `UTC-open-bad` app fixtures in `crates/omnia-app/src/files.rs` and `crates/omnia-app/src/workspace.rs` bumped `4 -> 5`) |
 | `ui-plan.md` (sections 1, 5 and 10) | Document the workbench mode/tab host slot, plugin dock/overlay slots, Plugin Manager dialog, and `--safe-mode`. | `E3.3` |
 | `mcp-plan.md` | Note that plugin-contributed ERC findings appear under `<plugin_id>:<rule_id>` without suppressing built-in findings (`EINV13`). | `E2.3` |
 | `THIRD_PARTY.md` | Record any new third-party dependencies added by `omnia-plugin-wasm` or `omnia-plugin-ipc`. | `E2.2`, `E4.1` |

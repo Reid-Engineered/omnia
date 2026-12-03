@@ -64,7 +64,8 @@ top-level workspace windows; multi-sheet designs and project containers (UQ3).
 `Catalog::place_symbol` when `Tool::Place(symbol)` commits. Its placement test checks that a
 committed generic op-amp carries the default model binding (`PD11`). Whichever of parts `P2.3`
 and `U2.3` merges second wires `SymbolLibrary::check_doc` after `Doc::load` in File > Open and
-bumps `UTC-open-bad` and its app fixture from rejected `version:3` to `version:4` (`PD8`).
+bumps `UTC-open-bad` and its app fixture from rejected `version:3` to `version:4` (`PD8`,
+later bumped to `version:5` when plugin `E2.1` landed RON v4).
 
 Repository facts this plan builds on:
 
@@ -73,8 +74,9 @@ Repository facts this plan builds on:
   still has a colour literal (`STAGE_PAPER`, `rgb(..)`) from T0.1; U1.1 removes it.
 - `omnia-theme` exposes `Theme` with 35 tokens (22 from `design/omnia.figcraft`, 13 from
   `canvas-tokens.toml`), `GRAPHITE` and `GRAY`.
-- `omnia-doc` has `Doc::apply`, `undo`, `redo`, `revision`, `save` and `load` (RON version 3,
-  with version 2 read by strict migration; `parts-plan.md` `PK9`, `PD8`). `revision` advances on
+- `omnia-doc` has `Doc::apply`, `undo`, `redo`, `revision`, `save` and `load` (RON version 4 when
+  `ext` is non-empty and version 3 when `ext` is empty, with version 2 read by strict migration;
+  `parts-plan.md` `PK9`, `PD8`; `plugin-plan.md` `EK7`, `EQ3`). `revision` advances on
   undo and redo too, so it cannot say "back at the save point" (UD6).
 - The mockups are `design/mockups/{workspace,home,first-boot}-{graphite,gray}.png`, drawn by
   `design/build-omnia.mjs`, which is the source of the numbers in section 3.
@@ -468,7 +470,8 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 ### UD8 The `.omnia` file is the document's own serialisation. DECIDED
 
 - Extension `.omnia`, as the mockup shows. Contents: exactly what `Doc::save` writes (RON
-  version 3 today, with version 2 read by strict migration; `parts-plan.md` `PK9`, `PD8`). The
+  version 4 when `ext` is present and version 3 when `ext` is empty, with version 2 read by
+  strict migration; `parts-plan.md` `PK9`, `PD8`; `plugin-plan.md` `EK7`, `EQ3`). The
   format and its versioning belong to `omnia-doc`; the shell neither wraps nor edits it.
 - No compatibility promise before stage 5. A file with an unknown version, or one `Doc::load`
   rejects, opens nothing and shows the error dialog with the loader's message.
@@ -694,7 +697,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-new | Ctrl+N twice | Tabs "Untitled 1", "Untitled 2", second active, neither modified; title "Untitled 2 — Omnia". Headless. |
 | UTC-open | Ctrl+O, pick `a.omnia` (100 parts) | A loading tab appears in the same frame; then the sheet shows, status counts read "100 parts · …", `a.omnia` heads Recent. Headless. |
 | UTC-open-twice | Open `a.omnia`, open it again | One tab; it becomes active. Headless. |
-| UTC-open-bad | Open a file with `version:4`; then a truncated file; then a missing recent entry | Each: no tab remains; an error dialog names the file and the reason; for the missing entry the dialog offers "Remove from Recent". Headless. |
+| UTC-open-bad | Open a file with `version:5`; then a truncated file; then a missing recent entry | Each: no tab remains; an error dialog names the file and the reason; for the missing entry the dialog offers "Remove from Recent". Headless. |
 | UTC-open-drop | Drop two `.omnia` files and one `.txt` on the window | Two tabs open; one dialog lists the `.txt` as not an Omnia file. Headless. |
 | UTC-save-untitled | Edit an untitled document, Ctrl+S, pick `b` | File `b.omnia` written; tab "b", not modified; status "Saved b.omnia". Headless. |
 | UTC-save-cancel | Edit an untitled document, Ctrl+S, cancel the picker | Nothing written; still modified; no dialog. Headless. |

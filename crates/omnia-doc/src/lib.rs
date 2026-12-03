@@ -6,6 +6,7 @@ pub mod command;
 pub mod connectivity;
 mod cow;
 pub mod doc;
+pub mod ext;
 pub mod geom;
 pub mod index;
 mod points;
@@ -20,6 +21,10 @@ pub use connectivity::{
 pub use doc::{
     Doc, DocLineage, ItemId, Label, LabelId, Part, PartId, StoreError, SymbolId,
     UnsupportedVersionError, Wire, WireId,
+};
+pub use ext::{
+    DocExt, ExtEntry, ExtOp, ExtPayload, ExtTarget, MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES,
+    MAX_EXT_TOTAL_BYTES, PluginNamespace,
 };
 
 pub use index::{INDEX_CELL_NM, SpatialIndex};
