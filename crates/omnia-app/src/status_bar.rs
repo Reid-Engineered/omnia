@@ -115,6 +115,18 @@ impl StatusBar {
         &self.hint
     }
 
+    /// Updates the theme used when rendering the status bar.
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
+        if self.theme != theme {
+            self.theme = theme;
+            cx.notify();
+        }
+    }
+
+    pub fn theme(&self) -> &'static Theme {
+        self.theme
+    }
+
     /// How many times this view has rendered (tests check D7/UINV2 with it).
     pub fn render_count(&self) -> u64 {
         self.renders
