@@ -5,7 +5,10 @@
 //! and undo history are preserved (UINV8). Dirty tracking compares [`Doc::history_cursor`]
 //! against the cursor captured at the last save ([`HistoryMark::Cursor`], U2.1, UINV6).
 
-use crate::{chrome::tab_strip::TabInfo, files::FileError};
+use crate::{
+    chrome::{tab_order, tab_strip::TabInfo},
+    files::FileError,
+};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, SharedString, Subscription,
 };
@@ -144,6 +147,7 @@ impl Document {
         let doc = cx.new(|_| Doc::new());
         let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
         let canvas = cx.new(|cx| SheetCanvas::new(camera, theme, cx));
+        tab_order::configure_sheet_focus(canvas.read(cx).focus_handle());
         Self {
             doc,
             canvas,
@@ -288,6 +292,7 @@ impl Document {
             );
             canvas
         });
+        tab_order::configure_sheet_focus(canvas.read(cx).focus_handle());
         let (cursor, can_undo, can_redo, parts, nets) = {
             let doc_ref = doc.read(cx);
             (

@@ -7,7 +7,7 @@ use crate::{
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
-    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render,
+    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render, Role,
     SharedString, Window, div, prelude::*, px,
 };
 
@@ -120,6 +120,9 @@ impl Render for ErrorDialog {
                         div()
                             .id("dialog-error-title")
                             .debug_selector(|| "dialog-error-title".to_owned())
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(title.clone())
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.0))
@@ -132,6 +135,8 @@ impl Render for ErrorDialog {
                     div()
                         .id("dialog-error-file")
                         .debug_selector(|| "dialog-error-file".to_owned())
+                        .role(Role::Label)
+                        .aria_label(file_name.clone())
                         .font_family("Inter")
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(13.0))
@@ -143,6 +148,8 @@ impl Render for ErrorDialog {
                 div()
                     .id("dialog-error-reason")
                     .debug_selector(|| "dialog-error-reason".to_owned())
+                    .role(Role::Label)
+                    .aria_label(reason.clone())
                     .font_family("Inter")
                     .text_size(px(13.0))
                     .text_color(theme::color(active.text_secondary))
@@ -153,6 +160,8 @@ impl Render for ErrorDialog {
                     div()
                         .id("dialog-error-detail")
                         .debug_selector(|| "dialog-error-detail".to_owned())
+                        .role(Role::Group)
+                        .aria_label("Error detail")
                         .p(px(10.0))
                         .max_h(px(140.0))
                         .overflow_y_scroll()

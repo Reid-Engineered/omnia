@@ -7,7 +7,7 @@ use crate::{
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
-    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render,
+    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render, Role,
     SharedString, Window, div, prelude::*, px,
 };
 use std::path::PathBuf;
@@ -154,6 +154,9 @@ impl Render for UnsavedDialog {
                         div()
                             .id("dialog-unsaved-title")
                             .debug_selector(|| "dialog-unsaved-title".to_owned())
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(title.clone())
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.0))
@@ -165,6 +168,8 @@ impl Render for UnsavedDialog {
                 div()
                     .id("dialog-unsaved-body")
                     .debug_selector(|| "dialog-unsaved-body".to_owned())
+                    .role(Role::Label)
+                    .aria_label(body.clone())
                     .font_family("Inter")
                     .text_size(px(13.0))
                     .text_color(theme::color(active.text_secondary))
@@ -175,6 +180,8 @@ impl Render for UnsavedDialog {
             let mut list = div()
                 .id("dialog-unsaved-list")
                 .debug_selector(|| "dialog-unsaved-list".to_owned())
+                .role(Role::List)
+                .aria_label("Unsaved documents")
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -195,6 +202,8 @@ impl Render for UnsavedDialog {
                     div()
                         .id(("dialog-unsaved-item", idx))
                         .debug_selector(move || row_selector.clone())
+                        .role(Role::ListItem)
+                        .aria_label(item.name.clone())
                         .flex()
                         .flex_row()
                         .items_center()

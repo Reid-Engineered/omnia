@@ -18,7 +18,7 @@ use crate::{
     actions::{
         About, CommandState, KeyContext, Preferences, Quit, ScreenKind, ShowShortcuts, action_spec,
     },
-    chrome::{MenuBar, title_bar},
+    chrome::{MenuBar, tab_order, title_bar},
     dialogs::{
         AboutDialog, AboutDialogEvent, ErrorDialog, ErrorDialogEvent, PreferencesDialog,
         PreferencesDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, UnsavedChoice,
@@ -230,20 +230,41 @@ impl Shell {
         )
     }
 
+    fn sync_workspace_router(&self, workspace: &Entity<Workspace>, cx: &mut App) {
+        let canvas = workspace.read(cx).canvas().cloned();
+        let workspace_focus = workspace.read(cx).focus_handle().cloned();
+        if let Some(canvas) = &canvas {
+            let canvas_focus = canvas.read(cx).focus_handle().clone();
+            tab_order::configure_sheet_focus(&canvas_focus);
+            let sheet = canvas.downgrade();
+            self.router.update(cx, |router, _| {
+                router.set_sheet_cancel(move |window, cx| {
+                    let _ = sheet.update(cx, |canvas, cx| canvas.cancel(window, cx));
+                });
+                router.set_sheet_focus(&canvas_focus);
+            });
+        } else if let Some(focus) = workspace_focus {
+            self.router.update(cx, |router, _| {
+                router.set_sheet_cancel(|_, _| {});
+                router.set_sheet_focus(&focus);
+            });
+        } else {
+            self.router.update(cx, |router, _| {
+                router.set_sheet_cancel(|_, _| {});
+                router.clear_sheet_focus();
+            });
+        }
+    }
+
     fn apply_workspace_focus(
         &self,
         workspace: &Entity<Workspace>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.sync_workspace_router(workspace, cx);
         let canvas = workspace.read(cx).canvas().cloned();
         if let Some(canvas) = &canvas {
-            let sheet = canvas.downgrade();
-            self.router.update(cx, |router, _| {
-                router.set_sheet_cancel(move |window, cx| {
-                    let _ = sheet.update(cx, |canvas, cx| canvas.cancel(window, cx));
-                });
-            });
             let focus = canvas.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         } else if let Some(focus) = workspace.read(cx).focus_handle().cloned() {
@@ -254,23 +275,36 @@ impl Shell {
     fn apply_first_boot_state(&self, window: &mut Window, cx: &mut App) {
         self.workspace
             .update(cx, |ws, cx| ws.set_screen_kind(ScreenKind::FirstBoot, cx));
+        let first_boot_focus = self
+            .first_boot
+            .as_ref()
+            .map(|first_boot| first_boot.read(cx).focus_handle(cx));
         self.router.update(cx, |router, _| {
             router.set_sheet_cancel(|_, _| {});
+            if let Some(focus) = &first_boot_focus {
+                router.set_sheet_focus(focus);
+            } else {
+                router.clear_sheet_focus();
+            }
         });
         window.set_window_title(title_bar::APP_NAME);
-        if !self.modal.read(cx).is_open()
-            && let Some(first_boot) = &self.first_boot
-        {
-            let focus = first_boot.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
+        if let Some(focus) = first_boot_focus {
+            if !self.modal.read(cx).is_open() {
+                window.focus(&focus, cx);
+            } else {
+                self.modal
+                    .update(cx, |modal, _| modal.set_restore_focus(focus));
+            }
         }
     }
 
     fn apply_home_state(&self, window: &mut Window, cx: &mut App) {
         self.workspace
             .update(cx, |ws, cx| ws.set_screen_kind(ScreenKind::Home, cx));
+        let home_focus = self.home.read(cx).focus_handle(cx);
         self.router.update(cx, |router, _| {
             router.set_sheet_cancel(|_, _| {});
+            router.set_sheet_focus(&home_focus);
         });
         self.home.update(cx, |home, cx| {
             home.refresh(cx);
@@ -278,8 +312,10 @@ impl Shell {
                 .update(cx, |bar, cx| bar.set_document(None, false, window, cx));
         });
         if !self.modal.read(cx).is_open() {
-            let focus = self.home.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
+            window.focus(&home_focus, cx);
+        } else {
+            self.modal
+                .update(cx, |modal, _| modal.set_restore_focus(home_focus.clone()));
         }
     }
 
@@ -322,7 +358,7 @@ impl Shell {
 
     /// Switches the active screen to [`Screen::Home`], keeping open documents intact (`UD15`).
     pub fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Workspace::close_overlays(&self.workspace, cx);
+        Workspace::close_overlays(&self.workspace, window, cx);
         self.screen = Screen::Home(self.home.clone());
         self.apply_home_state(window, cx);
         cx.notify();
@@ -339,6 +375,12 @@ impl Shell {
         });
         if !self.modal.read(cx).is_open() {
             self.apply_workspace_focus(&ws, window, cx);
+        } else {
+            self.sync_workspace_router(&ws, cx);
+            if let Some(target) = self.router.read(cx).sheet_focus() {
+                self.modal
+                    .update(cx, |modal, _| modal.set_restore_focus(target));
+            }
         }
         cx.notify();
     }
@@ -376,7 +418,7 @@ impl Shell {
     }
 
     fn prepare_for_modal(&self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
-        Workspace::close_overlays(ws, cx);
+        Workspace::close_overlays(ws, window, cx);
         self.home.update(cx, |home, cx| home.close_overlays(cx));
         if let Some(canvas) = ws.read(cx).canvas().cloned()
             && matches!(
@@ -1185,6 +1227,14 @@ impl ModalLayer {
             cx.notify();
         }
         was_open
+    }
+
+    /// Updates the handle [`Self::close_and_restore`] will focus when the open dialog closes
+    /// (e.g. if the screen switched between Workspace and Home beneath an open modal, `UINV12`).
+    pub fn set_restore_focus(&mut self, handle: FocusHandle) {
+        if self.dialog.is_some() {
+            self.previous_focus = Some(handle);
+        }
     }
 
     pub fn is_open(&self) -> bool {
