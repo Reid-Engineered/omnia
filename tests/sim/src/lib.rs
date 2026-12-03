@@ -128,8 +128,6 @@ pub fn worker_bin() -> PathBuf {
             // Always ask Cargo to check freshness, even when a worker already exists. Its
             // artifact message is authoritative for custom target/build directories and for
             // the platform's executable suffix; searching ancestors can select stale output.
-            let cross = env!("OMNIA_TEST_CROSS_TARGET");
-            let target_args = (!cross.is_empty()).then_some(["--target", cross]);
             let output = ProcessCommand::new(env!("CARGO"))
                 .current_dir(workspace_root())
                 .args([
@@ -139,9 +137,10 @@ pub fn worker_bin() -> PathBuf {
                     "omnia-ngspice-worker",
                     "--profile",
                     env!("OMNIA_TEST_PROFILE"),
+                    "--target",
+                    env!("OMNIA_TEST_TARGET"),
                     "--message-format=json-render-diagnostics",
                 ])
-                .args(target_args.iter().flatten())
                 .stderr(std::process::Stdio::inherit())
                 .output()
                 .expect("build omnia-ngspice-worker");

@@ -1026,7 +1026,11 @@ authenticate_host_handshake). cargo test --workspace --no-fail-fast completes:
 handshake timeout, token-auth and shared-ring tests fail (platform unsupported).
 No checks, lints, tolerances or budgets weakened. Rule-1 scan of new text complete;
 existing log entries preserved. No budget certified; S2.1 remains blocked.
-Review fix: the worker build now passes --target only for a cross-target test run. Passing
-the host triple built a second copy of the worker and its dependencies under
-target/<triple>/ (369 MB on this machine) even when CI had already built the worker.
+Review note: a5e0b0a passed --target only for a cross-target run, to avoid a second copy of
+the worker and its dependencies under target/<triple>/ (369 MB on this machine). Independent
+review found that with a different configured default target (CARGO_BUILD_TARGET or
+build.target) and the host passed as --target, the nested build then compiled the worker
+for the configured target and the test failed. Reverted tests/sim/build.rs and
+tests/sim/src/lib.rs to f44e53f: the test's target is always passed, and the duplicate
+build is accepted.
 ```
