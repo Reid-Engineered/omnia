@@ -9,7 +9,7 @@
 //! - **Commands only** (AD2, AINV1). Edits reach a document only through [`DocHost::apply`],
 //!   `undo` and `redo`, which forward to `Doc::apply`, `Doc::undo` and `Doc::redo`; reads,
 //!   `validate` and `preview` only borrow the document (AINV3).
-//! - **Revisions** (AD4, AINV6). `validate`, `preview`, `apply`, `undo` and `redo` are refused
+//! - **Revisions** (AD4, AINV6). `validate`, `preview`, `apply`, `apply_job`, `undo` and `redo` are refused
 //!   with `stale_revision {expected, actual}` unless `expected_revision` is the document's
 //!   revision, before anything else about the edit is looked at. Every response about an open
 //!   document carries its `doc_id` and its revision after the request.
@@ -422,7 +422,7 @@ impl<H: DocHost> AgentService<H> {
         &mut self,
         session: SessionId,
         op: &Operation,
-        _cx: &mut CallContext<'_>,
+        cx: &mut CallContext<'_>,
     ) -> Response {
         match op {
             Operation::Capabilities(_) => success(
@@ -460,6 +460,9 @@ impl<H: DocHost> AgentService<H> {
             }
             Operation::Preview(a) => {
                 self.on_doc(session, a.doc_id, |svc, t| svc.preview(session, t, a))
+            }
+            Operation::ApplyJob(a) => {
+                self.on_doc(session, a.doc_id, |svc, t| svc.apply_job(session, t, a, cx))
             }
             Operation::Apply(a) => {
                 self.on_doc(session, a.doc_id, |svc, t| svc.apply(session, t, a))
@@ -592,6 +595,31 @@ impl<H: DocHost> AgentService<H> {
             change: (&change).into(),
             diff,
         }))
+    }
+
+    fn apply_job(
+        &mut self,
+        session: SessionId,
+        t: Target,
+        a: &EditArgs,
+        cx: &mut CallContext<'_>,
+    ) -> Result<Output, AgentError> {
+        self.no_gesture(t)?;
+        Self::at_revision(t, a.expected_revision)?;
+        let symbols = self.symbols.clone();
+        let s = self.sessions.get_mut(&session).expect("checked session");
+        let prefs = s.prefs;
+        let operations = a.operations.clone();
+        let total = operations.len() as u64 + 1;
+        let id = s.jobs.enqueue_on_doc_with_cancel(
+            &self.host,
+            t.handle,
+            Some(crate::schema::Progress::new(0, Some(total), "steps")),
+            cx.cancel,
+            move |fork| crate::batch::BatchJob::new(fork, operations, symbols, prefs),
+        )?;
+        cx.report(crate::schema::Progress::new(0, Some(total), "steps"));
+        Ok(Output::JobStarted(s.jobs.status(id)?))
     }
 
     fn apply(
@@ -764,6 +792,7 @@ impl<H: DocHost> AgentService<H> {
         let s = self.session_mut(session);
         s.approvals.consume(grant);
         s.docs.remove(&t.doc_id);
+        s.jobs.cancel_document(t.handle);
         Ok(Output::Closed(CloseResult { discarded: dirty }))
     }
 
@@ -2008,6 +2037,449 @@ mod tests {
         );
         assert_eq!(svc.catalog(), &Catalog::current());
         assert_eq!((r.doc_id(), r.revision()), (None, None));
+    }
+
+    fn batch_req(d: DocId, revision: u64, count: usize, key: Option<&str>) -> Request {
+        Request::new(
+            Operation::ApplyJob(edit(
+                d,
+                revision,
+                &(0..count)
+                    .map(|i| label_op((i % 64) as i32, (i / 64) as i32, "net"))
+                    .collect::<Vec<_>>(),
+            )),
+            key.map(str::to_owned),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a3_3_max_batch_progress_is_monotonic_and_commits_one_undo_step() {
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        let d = new_doc(&mut svc, s);
+        let original = doc(&svc, s, d).fork();
+        let req = batch_req(d, 0, crate::MAX_OPERATIONS as usize, Some("batch"));
+        let started = send(&mut svc, s, &req);
+        checked(OpName::ApplyJob, &started);
+        let Output::JobStarted(initial) = result(&started) else {
+            panic!("job")
+        };
+        let id = initial.job_id;
+        assert_eq!(initial.progress.as_ref().unwrap().completed, 0);
+        assert_eq!(send(&mut svc, s, &req), started);
+        assert_eq!(svc.list_jobs(s).len(), 1, "AINV7: one enqueue");
+        let mut progress = Vec::new();
+        let cancel = CancelToken::new();
+        for step in 1..=crate::MAX_OPERATIONS + 1 {
+            let state = svc
+                .poll_job(s, &mut CallContext::new(&cancel, &mut progress))
+                .unwrap();
+            assert_eq!(state.progress.as_ref().unwrap().completed, step);
+            if !state.state.is_terminal() {
+                assert_eq!(doc(&svc, s, d), &original, "AD5: no partial commit");
+            }
+        }
+        assert_eq!(
+            svc.job_status(s, id).unwrap().state,
+            crate::JobPhase::Succeeded
+        );
+        assert_eq!(doc(&svc, s, d).revision(), 1);
+        assert!(
+            progress
+                .windows(2)
+                .all(|p| p[0].completed <= p[1].completed)
+        );
+        assert_eq!(
+            send(&mut svc, s, &req),
+            started,
+            "replay remains the original queued response"
+        );
+        let undone = send(&mut svc, s, &step_req(Step::Undo, d, 1, None));
+        result(&undone);
+        assert!(doc(&svc, s, d).content_eq(&original));
+        assert!(!doc(&svc, s, d).can_undo());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a3_3_cancel_at_every_boundary_leaves_live_document_unchanged(
+            count in 1usize..64, cancel_at in 0usize..65,
+        ) {
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let d = new_doc(&mut svc, s);
+            let before = snapshot(doc(&svc, s, d));
+            let r = send(&mut svc, s, &batch_req(d, 0, count, None));
+            let Output::JobStarted(job) = result(&r) else { panic!("job") };
+            let id = job.job_id;
+            let cancel_at = cancel_at % (count + 1);
+            let token = CancelToken::new();
+            for _ in 0..cancel_at {
+                svc.poll_job(s, &mut CallContext::new(&token, &mut ())).unwrap();
+            }
+            call(&mut svc, s, json!({"op":"job_cancel", "params":{"job_id":id}}));
+            svc.poll_job(s, &mut CallContext::new(&token, &mut ()));
+            proptest::prop_assert_eq!(svc.job_status(s, id).unwrap().state, crate::JobPhase::CancelledByClient);
+            assert_unchanged(doc(&svc, s, d), &before);
+        }
+    }
+
+    #[test]
+    fn a3_3_cancellation_during_final_validation_prevents_commit() {
+        struct CancelAtTotal(CancelToken);
+        impl crate::ProgressSink for CancelAtTotal {
+            fn report(&mut self, p: crate::Progress) {
+                if Some(p.completed) == p.total {
+                    self.0.cancel_by_client();
+                }
+            }
+        }
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        let d = new_doc(&mut svc, s);
+        let before = snapshot(doc(&svc, s, d));
+        let token = CancelToken::new();
+        let req = batch_req(d, 0, 3, None);
+        let r = svc.handle_cx(s, &req, &mut CallContext::new(&token, &mut ()));
+        let Output::JobStarted(job) = result(&r) else {
+            panic!("job")
+        };
+        let mut sink = CancelAtTotal(token.clone());
+        while svc
+            .poll_job(s, &mut CallContext::new(&CancelToken::new(), &mut sink))
+            .is_some()
+        {}
+        assert_eq!(
+            svc.job_status(s, job.job_id).unwrap().state,
+            crate::JobPhase::CancelledByClient
+        );
+        assert_unchanged(doc(&svc, s, d), &before);
+    }
+
+    #[test]
+    fn a3_3_stale_target_and_invalid_batch_fail_without_partial_edits() {
+        for stale in [false, true] {
+            let mut svc = Service::headless();
+            let s = svc.open_session();
+            let d = new_doc(&mut svc, s);
+            let mut req = batch_req(d, 0, 4, None);
+            if !stale {
+                let mut a = edit(d, 0, &[label_op(0, 0, "valid")]);
+                a.operations.push(EditOp::Delete {
+                    items: vec![crate::schema::ItemRef(omnia_doc::ItemId::Part(
+                        omnia_doc::PartId(99),
+                    ))],
+                    with_wires: false,
+                });
+                req = Request::new(Operation::ApplyJob(a), None).unwrap();
+            }
+            let r = send(&mut svc, s, &req);
+            let Output::JobStarted(job) = result(&r) else {
+                panic!("job")
+            };
+            if stale {
+                result(&send(
+                    &mut svc,
+                    s,
+                    &apply_req(d, 0, &[label_op(20, 0, "user")], None, None),
+                ));
+            }
+            let before = snapshot(doc(&svc, s, d));
+            while svc
+                .poll_job(s, &mut CallContext::new(&CancelToken::new(), &mut ()))
+                .is_some()
+            {}
+            let state = svc.job_status(s, job.job_id).unwrap();
+            assert_eq!(state.state, crate::JobPhase::Failed);
+            assert_eq!(
+                state.error.unwrap().code(),
+                if stale {
+                    crate::ErrorCode::StaleRevision
+                } else {
+                    crate::ErrorCode::MissingItem
+                }
+            );
+            assert_unchanged(doc(&svc, s, d), &before);
+        }
+    }
+
+    #[test]
+    fn a3_3_recovery_reports_acceptance_and_retries_require_a_new_key() {
+        for outcome in ["cancel", "invalid", "stale"] {
+            let mut svc = Service::headless();
+            let session = svc.open_session();
+            let d = new_doc(&mut svc, session);
+            let req = if outcome == "invalid" {
+                Request::new(
+                    Operation::ApplyJob(edit(
+                        d,
+                        0,
+                        &[EditOp::Delete {
+                            items: vec![ItemRef(ItemId::Part(PartId(99)))],
+                            with_wires: false,
+                        }],
+                    )),
+                    Some("start".into()),
+                )
+                .unwrap()
+            } else {
+                batch_req(d, 0, 4, Some("start"))
+            };
+            let accepted = send(&mut svc, session, &req);
+            let Output::JobStarted(job) = result(&accepted) else {
+                panic!("job start")
+            };
+            let id = job.job_id;
+            let recovered = send(&mut svc, session, &status_req("start"));
+            assert!(recovered.to_json().contains("\"status\":\"accepted\""));
+            let Output::RequestStatus(RequestStatus::Applied(stored)) = result(&recovered) else {
+                panic!("stored start")
+            };
+            assert_eq!(stored.response(), &accepted);
+            if outcome == "cancel" {
+                call(
+                    &mut svc,
+                    session,
+                    json!({"op":"job_cancel","params":{"job_id":id}}),
+                );
+            } else if outcome == "stale" {
+                result(&send(
+                    &mut svc,
+                    session,
+                    &apply_req(d, 0, &[label_op(30, 0, "user")], None, None),
+                ));
+            }
+            while svc
+                .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+                .is_some()
+            {}
+            assert!(svc.job_status(session, id).unwrap().state.is_terminal());
+            assert_eq!(send(&mut svc, session, &req), accepted);
+            assert_eq!(send(&mut svc, session, &status_req("start")), recovered);
+            let current = doc(&svc, session, d).revision();
+            let conflict = send(&mut svc, session, &batch_req(d, current, 2, Some("start")));
+            assert_eq!(error(&conflict).code(), ErrorCode::IdempotencyConflict);
+            let retry = send(
+                &mut svc,
+                session,
+                &batch_req(d, current, 2, Some("new-attempt")),
+            );
+            assert!(matches!(result(&retry), Output::JobStarted(_)));
+            assert_eq!(svc.list_jobs(session).len(), 2);
+        }
+    }
+
+    #[test]
+    fn a3_3_start_metadata_is_required_and_stale_start_never_queues() {
+        let state = crate::schema::JobState {
+            job_id: JobId(1),
+            state: crate::JobPhase::Queued,
+            progress: None,
+            error: None,
+        };
+        assert!(Response::new(None, None, Ok(Output::JobStarted(state))).is_err());
+        let raw = br#"{"schema":"omnia.agent/1","result":{"job_id":"j1","state":"queued"},"warnings":[]}"#;
+        assert!(Response::from_slice(OpName::ApplyJob, raw).is_err());
+        assert!(
+            crate::schema::validate::validate(
+                &crate::schema::schema_text("apply_job.response")
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+                &serde_json::from_slice(raw).unwrap()
+            )
+            .is_err()
+        );
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let d = new_doc(&mut svc, session);
+        let refused = send(&mut svc, session, &batch_req(d, 3, 2, Some("retry")));
+        assert_eq!(error(&refused).code(), ErrorCode::StaleRevision);
+        assert!(svc.list_jobs(session).is_empty());
+        assert_eq!(
+            result(&send(&mut svc, session, &status_req("retry"))),
+            &Output::RequestStatus(RequestStatus::NotRun)
+        );
+        assert!(matches!(
+            result(&send(&mut svc, session, &batch_req(d, 0, 2, Some("retry")))),
+            Output::JobStarted(_)
+        ));
+    }
+
+    #[test]
+    fn a3_3_close_cancels_only_that_documents_pending_work() {
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let d1 = new_doc(&mut svc, session);
+        let d2 = new_doc(&mut svc, session);
+        send(&mut svc, session, &batch_req(d1, 0, 4, None));
+        send(&mut svc, session, &batch_req(d2, 0, 4, None));
+        svc.poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()));
+        result(&call(
+            &mut svc,
+            session,
+            json!({"op":"close","params":{"doc_id":d1,"discard_unsaved":false}}),
+        ));
+        assert_eq!(
+            svc.job_status(session, JobId(1)).unwrap().state,
+            crate::JobPhase::CancelledBySystem
+        );
+        assert_eq!(
+            svc.job_status(session, JobId(2)).unwrap().state,
+            crate::JobPhase::Queued
+        );
+        while svc
+            .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+            .is_some()
+        {}
+        assert_eq!(
+            svc.job_status(session, JobId(2)).unwrap().state,
+            crate::JobPhase::Succeeded
+        );
+    }
+
+    #[test]
+    fn a3_3_gesture_refusal_does_not_queue_or_consume_the_key() {
+        struct GestureHost {
+            inner: HeadlessHost,
+            active: bool,
+        }
+        impl DocHost for GestureHost {
+            fn insert(&mut self, d: Doc) -> Result<DocHandle, AgentError> {
+                self.inner.insert(d)
+            }
+            fn remove(&mut self, h: DocHandle) -> Result<(), AgentError> {
+                self.inner.remove(h)
+            }
+            fn doc(&self, h: DocHandle) -> Result<&Doc, AgentError> {
+                self.inner.doc(h)
+            }
+            fn apply(
+                &mut self,
+                h: DocHandle,
+                c: omnia_doc::Command,
+            ) -> Result<Result<omnia_doc::Change, omnia_doc::CommandError>, AgentError>
+            {
+                self.inner.apply(h, c)
+            }
+            fn undo(&mut self, h: DocHandle) -> Result<Option<omnia_doc::Change>, AgentError> {
+                self.inner.undo(h)
+            }
+            fn redo(&mut self, h: DocHandle) -> Result<Option<omnia_doc::Change>, AgentError> {
+                self.inner.redo(h)
+            }
+            fn gesture_active(&self, _: DocHandle) -> bool {
+                self.active
+            }
+        }
+        let mut svc = AgentService::new(
+            GestureHost {
+                inner: HeadlessHost::new(),
+                active: true,
+            },
+            Policy::default(),
+        );
+        let session = svc.open_session();
+        let d = svc
+            .handle(
+                session,
+                &Request::new(Operation::New(crate::schema::NoArgs {}), None).unwrap(),
+            )
+            .doc_id()
+            .unwrap();
+        let req = batch_req(d, 0, 2, Some("gesture"));
+        assert_eq!(
+            error(&svc.handle(session, &req)).code(),
+            ErrorCode::UserGestureInProgress
+        );
+        assert!(svc.list_jobs(session).is_empty());
+        svc.host.active = false;
+        assert!(matches!(
+            svc.handle(session, &req).outcome(),
+            Ok(Output::JobStarted(_))
+        ));
+    }
+
+    #[test]
+    fn a3_3_reused_call_token_does_not_couple_document_close_or_job_cancel() {
+        for close in [false, true] {
+            let mut svc = Service::headless();
+            let session = svc.open_session();
+            let d1 = new_doc(&mut svc, session);
+            let d2 = new_doc(&mut svc, session);
+            let parent = CancelToken::new();
+            for d in [d1, d2] {
+                result(&svc.handle_cx(
+                    session,
+                    &batch_req(d, 0, 3, None),
+                    &mut CallContext::new(&parent, &mut ()),
+                ));
+            }
+            if close {
+                result(&call(
+                    &mut svc,
+                    session,
+                    json!({"op":"close","params":{"doc_id":d1,"discard_unsaved":false}}),
+                ));
+            } else {
+                result(&call(
+                    &mut svc,
+                    session,
+                    json!({"op":"job_cancel","params":{"job_id":"j1"}}),
+                ));
+            }
+            assert!(
+                !parent.is_cancelled(),
+                "job cancellation must not cancel its caller"
+            );
+            while svc
+                .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+                .is_some()
+            {}
+            assert_eq!(
+                svc.job_status(session, JobId(1)).unwrap().state,
+                if close {
+                    crate::JobPhase::CancelledBySystem
+                } else {
+                    crate::JobPhase::CancelledByClient
+                }
+            );
+            assert_eq!(
+                svc.job_status(session, JobId(2)).unwrap().state,
+                crate::JobPhase::Succeeded
+            );
+            assert_eq!(doc(&svc, session, d2).revision(), 1);
+        }
+    }
+
+    #[test]
+    fn a3_3_parent_cancellation_still_reaches_every_job_started_by_that_call_token() {
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let parent = CancelToken::new();
+        let docs = [new_doc(&mut svc, session), new_doc(&mut svc, session)];
+        for d in docs {
+            result(&svc.handle_cx(
+                session,
+                &batch_req(d, 0, 3, None),
+                &mut CallContext::new(&parent, &mut ()),
+            ));
+        }
+        parent.cancel_by_client();
+        while svc
+            .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+            .is_some()
+        {}
+        for (idx, d) in docs.into_iter().enumerate() {
+            assert_eq!(
+                svc.job_status(session, JobId(idx as u64 + 1))
+                    .unwrap()
+                    .state,
+                crate::JobPhase::CancelledByClient
+            );
+            assert_eq!(doc(&svc, session, d).revision(), 0);
+        }
     }
 
     /// A3.2: `job_status`/`job_cancel` dispatch over the session registry, and

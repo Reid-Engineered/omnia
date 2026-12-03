@@ -30,13 +30,13 @@ All counts match `omnia capabilities`, `omnia schema`, and `omnia mcp` for schem
 | --- | --- | --- |
 | Schema version | `omnia.agent/1` | `AK7` |
 | Pinned MCP protocol revisions | `3` | `AK1` (`2026-07-28`, `2025-11-25`, `2025-06-18`) |
-| Available operations / MCP tools | `20` | `omnia capabilities` (`operations`) |
+| Available operations / MCP tools | `21` | `omnia capabilities` (`operations`) |
 | Edit operations | `7` | `omnia capabilities` (`edit_operations`) |
 | Structured error codes | `33` | `omnia capabilities` (`error_codes`) |
 | Retryable error codes | `4` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error` |
 | Orientations | `8` | `omnia capabilities` (`orientations`) |
 | Text fields | `3` | `omnia capabilities` (`text_fields`) |
-| Committed JSON Schema files | `62` | `crates/omnia-agent/schema/` (`omnia schema`) |
+| Committed JSON Schema files | `65` | `crates/omnia-agent/schema/` (`omnia schema`) |
 | MCP-published symbol schemas | `2` | `omnia://schema/symbols`, `omnia://schema/symbol` |
 | Static MCP prompts | `3` | `prompts/list` |
 | Exact CI transcript fixture pairs | `8` | `crates/omnia-cli/tests/transcripts/` |
@@ -83,6 +83,7 @@ and MCP `tools/list`.
 | `validate` | `omnia_validate` | `0` | `true` | `false` | `true` | `false` | `validate.params`, `validate.arguments`, `validate.response` | `implemented and tested` |
 | `preview` | `omnia_preview` | `0` | `true` | `false` | `true` | `false` | `preview.params`, `preview.arguments`, `preview.response` | `implemented and tested` |
 | `apply` | `omnia_apply` | `1` | `false` | `false` | `false` | `true` | `apply.params`, `apply.arguments`, `apply.response` | `implemented and tested` |
+| `apply_job` | `omnia_apply_job` | `1` | `false` | `false` | `false` | `true` | `apply_job.params`, `apply_job.arguments`, `apply_job.response` | `implemented and tested` |
 | `undo` | `omnia_undo` | `1` | `false` | `false` | `false` | `true` | `undo.params`, `undo.arguments`, `undo.response` | `implemented and tested` |
 | `redo` | `omnia_redo` | `1` | `false` | `false` | `false` | `true` | `redo.params`, `redo.arguments`, `redo.response` | `implemented and tested` |
 | `save` | `omnia_save` | `2, 3` | `false` | `true` | `false` | `true` | `save.params`, `save.arguments`, `save.response` | `implemented and tested` |
@@ -96,7 +97,7 @@ and MCP `tools/list`.
 
 ### Edit operations
 
-Edit operations appear inside `operations` arrays passed to `validate`, `preview` and `apply`.
+Edit operations appear inside `operations` arrays passed to `validate`, `preview`, `apply` and `apply_job`.
 Each maps one-to-one onto an `omnia_doc::Command` variant (`AD2`); multiple operations in one
 request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 
@@ -159,7 +160,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | Surface | Details | Evidence |
 | --- | --- | --- |
 | `omnia capabilities` | Prints the `capabilities` result JSON byte-for-byte | `implemented and tested` |
-| `omnia schema [NAME]` | Lists the 62 committed schema names or prints one schema | `implemented and tested` |
+| `omnia schema [NAME]` | Lists the 65 committed schema names or prints one schema | `implemented and tested` |
 | `omnia call [--root DIR]... [--] REQUEST` | One-shot request envelope (or `-` for stdin); exit `0` ok, `1` tool/I/O error, `2` usage error | `implemented and tested` |
 | `omnia serve [--root DIR]...` | Long-lived JSON-lines session on stdin/stdout with optional echoed `"id"` | `implemented and tested` |
 | `omnia mcp [--root DIR]...` | Dual-era MCP server over stdio (`2026-07-28` stateless; `2025-11-25` and `2025-06-18` handshake); one era per process; tasks never advertised (`AQ15`) | `implemented and tested` |
@@ -197,8 +198,7 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
 4. **No circuit context yet.** `omnia_context` is not yet available. Jobs are wired
-   (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2, but no
-   operation starts a job until A3.3.
+   (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job` starts atomic edit jobs since A3.3.
 5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.
@@ -232,6 +232,9 @@ Follow this loop for every schematic edit (`mcp-plan.md` section 13):
    predicted `change`, `diff`, predicted pins, newly allocated ids, and returned `preview_id`.
 4. **Commit.** Call `omnia_apply` with the exact `preview_id`, `expected_revision` and a fresh
    `idempotency_key`. On a lost reply, query `omnia_request_status` before retrying.
+   For `apply_job`, its `accepted` status confirms only that the job was created; inspect
+   `job_status` to determine whether the edit committed. Failed/cancelled jobs require a
+   fresh key and current revision for a new attempt.
 5. **Verify connectivity.** Call `omnia_nets` to confirm every intended connection shares a
    canonical net and no unintended bridge occurred. *(From context C2, read the optional
    `circuit` delta returned by `omnia_apply`.)*
@@ -288,3 +291,30 @@ exercise in-flight progress and request cancellation, post-response job cancella
 subscribed updates.
 Its expected output is in `crates/omnia-cli/tests/job-transcripts/jobs-live-handshake.jsonl`
 and `crates/omnia-cli/tests/job-transcripts/jobs-live-stateless.jsonl`.
+
+### Atomic batch jobs (A3.3)
+
+`apply_job` takes `doc_id`, `expected_revision` and `operations` (1–4096), with an optional
+idempotency key. It returns a queued job state. Observe `omnia://jobs/{job_id}` or call
+`job_status`; cancel with `job_cancel`. Progress counts command preparation steps plus
+one full-batch validation step. The live document changes once on success and supports
+one undo. Cancellation before commit, validation failure or a stale target changes nothing.
+The final validation and commit are indivisible document commands, without a latency claim.
+
+MCP and JSON-lines sessions advance jobs while input is idle and between requests.
+JSON-lines emits request responses only. Closing input ends the session and cancels pending
+work; `omnia call` also ends its session after returning its single response. Use a persistent
+`mcp` or `serve` session to run and observe jobs.
+
+A keyed job start is recovered as `request_status.status = "accepted"`, with the original
+queued response and required document id/revision. It never claims that the edit committed.
+The key continues to identify that same job after cancellation or execution failure; use
+`job_status` for its outcome and a fresh key/current revision for another attempt.
+A stale revision or active gesture refused before enqueue does not consume the key.
+Closing a document cancels its pending work without affecting other documents.
+
+Each job owns a cancellation token that observes its originating call token. Cancelling a
+job or closing its document does not cancel the call token or other jobs that share that
+parent. Cancelling the parent still reaches its child jobs. After a key is evicted, a retry
+may enqueue again if the revision is unchanged; the commit guard prevents a second edit
+at the same starting revision.

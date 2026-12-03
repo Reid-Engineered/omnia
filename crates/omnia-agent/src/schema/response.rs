@@ -316,7 +316,7 @@ impl std::fmt::Display for InvalidResponse {
 
 impl std::error::Error for InvalidResponse {}
 
-/// The stored response of an applied request (section 11.2): a success of `op`, which is one
+/// The stored response of an applied edit or accepted job start (section 11.2): a success of `op`, which is one
 /// of the operations that take an idempotency key. Fields are private, so a mismatch cannot be
 /// built; [`StoredResponse::new`] checks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,7 +370,7 @@ impl StoredResponse {
 pub enum RequestStatus {
     /// No request with this key ran.
     NotRun,
-    /// It ran and succeeded.
+    /// The request succeeded: `accepted` on the wire for a job start, `applied` otherwise.
     Applied(StoredResponse),
     /// It ran and failed.
     Failed { error: AgentError },
@@ -386,7 +386,14 @@ impl Serialize for RequestStatus {
             }
             Self::Applied(stored) => {
                 let mut s = serializer.serialize_struct("RequestStatus", 4)?;
-                s.serialize_field("status", "applied")?;
+                s.serialize_field(
+                    "status",
+                    if stored.op == OpName::ApplyJob {
+                        "accepted"
+                    } else {
+                        "applied"
+                    },
+                )?;
                 s.serialize_field("op", &stored.op)?;
                 s.serialize_field("revision", &stored.revision)?;
                 s.serialize_field("response", &stored.response)?;
@@ -421,7 +428,9 @@ impl<'de> Deserialize<'de> for RequestStatus {
         let w = RequestStatusWire::deserialize(deserializer)?;
         match (w.status.as_str(), w.op, w.revision, w.response, w.error) {
             ("not_run", None, None, None, None) => Ok(Self::NotRun),
-            ("applied", Some(op), Some(revision), Some(response), None) => {
+            (status @ ("applied" | "accepted"), Some(op), Some(revision), Some(response), None)
+                if (status == "accepted") == (op == OpName::ApplyJob) =>
+            {
                 if !spec(op).idempotency_key {
                     return Err(de::Error::custom(format_args!(
                         "`{op}` takes no idempotency key, so it is never stored"
@@ -434,7 +443,7 @@ impl<'de> Deserialize<'de> for RequestStatus {
             }
             ("failed", None, None, None, Some(error)) => Ok(Self::Failed { error }),
             _ => Err(de::Error::custom(
-                "request status is not_run {}, applied {op, revision, response} or failed {error}",
+                "request status is not_run {}, applied/accepted {op, revision, response} or failed {error}",
             )),
         }
     }
@@ -542,6 +551,7 @@ pub enum Output {
     Hit(HitResult),
     RenderSvg(RenderSvgResult),
     Job(JobState),
+    JobStarted(JobState),
 }
 
 fn result_of<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
@@ -568,6 +578,7 @@ impl Output {
             OpName::Snap => Self::Snap(result_of(value)?),
             OpName::Hit => Self::Hit(result_of(value)?),
             OpName::RenderSvg => Self::RenderSvg(result_of(value)?),
+            OpName::ApplyJob => Self::JobStarted(result_of(value)?),
             OpName::JobStatus | OpName::JobCancel => Self::Job(result_of(value)?),
         })
     }
@@ -584,6 +595,7 @@ impl Output {
             | Self::Validated(_)
             | Self::Preview(_)
             | Self::Applied(_)
+            | Self::JobStarted(_)
             | Self::Change(_)
             | Self::Saved(_)
             | Self::Route(_)
@@ -607,6 +619,7 @@ impl Output {
                 | (Self::Validated(_), OpName::Validate)
                 | (Self::Preview(_), OpName::Preview)
                 | (Self::Applied(_), OpName::Apply)
+                | (Self::JobStarted(_), OpName::ApplyJob)
                 | (Self::Change(_), OpName::Undo | OpName::Redo)
                 | (Self::Saved(_), OpName::Save)
                 | (Self::RequestStatus(_), OpName::RequestStatus)
@@ -638,7 +651,7 @@ impl Serialize for Output {
             Self::Snap(v) => v.serialize(s),
             Self::Hit(v) => v.serialize(s),
             Self::RenderSvg(v) => v.serialize(s),
-            Self::Job(v) => v.serialize(s),
+            Self::Job(v) | Self::JobStarted(v) => v.serialize(s),
         }
     }
 }
