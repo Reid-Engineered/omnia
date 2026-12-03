@@ -635,6 +635,19 @@ impl JobRegistry {
         Ok(rec.state())
     }
 
+    /// Cancels work bound to a document being closed (A3.3). Registry-owned jobs
+    /// cannot be executing concurrently with the host; detached work observes its token.
+    pub fn cancel_document(&mut self, handle: DocHandle) {
+        for rec in self.jobs.values_mut() {
+            if !rec.phase.is_terminal() && rec.target.is_some_and(|t| t.handle == handle) {
+                rec.cancel.cancel(CancelReason::System);
+                if !rec.detached {
+                    rec.set_cancelled(rec.cancel.reason().expect("cancelled token"));
+                }
+            }
+        }
+    }
+
     /// Advances `job_id` by one step against `host`.
     pub fn step_one(
         &mut self,

@@ -618,7 +618,8 @@ impl<H: DocHost> AgentService<H> {
             cx.cancel,
             move |fork| crate::batch::BatchJob::new(fork, operations, symbols, prefs),
         )?;
-        Ok(Output::Job(s.jobs.status(id)?))
+        cx.report(crate::schema::Progress::new(0, Some(total), "steps"));
+        Ok(Output::JobStarted(s.jobs.status(id)?))
     }
 
     fn apply(
@@ -791,6 +792,7 @@ impl<H: DocHost> AgentService<H> {
         let s = self.session_mut(session);
         s.approvals.consume(grant);
         s.docs.remove(&t.doc_id);
+        s.jobs.cancel_document(t.handle);
         Ok(Output::Closed(CloseResult { discarded: dirty }))
     }
 
@@ -2060,7 +2062,7 @@ mod tests {
         let req = batch_req(d, 0, crate::MAX_OPERATIONS as usize, Some("batch"));
         let started = send(&mut svc, s, &req);
         checked(OpName::ApplyJob, &started);
-        let Output::Job(initial) = result(&started) else {
+        let Output::JobStarted(initial) = result(&started) else {
             panic!("job")
         };
         let id = initial.job_id;
@@ -2109,7 +2111,7 @@ mod tests {
             let d = new_doc(&mut svc, s);
             let before = snapshot(doc(&svc, s, d));
             let r = send(&mut svc, s, &batch_req(d, 0, count, None));
-            let Output::Job(job) = result(&r) else { panic!("job") };
+            let Output::JobStarted(job) = result(&r) else { panic!("job") };
             let id = job.job_id;
             let cancel_at = cancel_at % (count + 1);
             let token = CancelToken::new();
@@ -2140,7 +2142,7 @@ mod tests {
         let token = CancelToken::new();
         let req = batch_req(d, 0, 3, None);
         let r = svc.handle_cx(s, &req, &mut CallContext::new(&token, &mut ()));
-        let Output::Job(job) = result(&r) else {
+        let Output::JobStarted(job) = result(&r) else {
             panic!("job")
         };
         let mut sink = CancelAtTotal(token.clone());
@@ -2173,7 +2175,7 @@ mod tests {
                 req = Request::new(Operation::ApplyJob(a), None).unwrap();
             }
             let r = send(&mut svc, s, &req);
-            let Output::Job(job) = result(&r) else {
+            let Output::JobStarted(job) = result(&r) else {
                 panic!("job")
             };
             if stale {
@@ -2200,6 +2202,203 @@ mod tests {
             );
             assert_unchanged(doc(&svc, s, d), &before);
         }
+    }
+
+    #[test]
+    fn a3_3_recovery_reports_acceptance_and_retries_require_a_new_key() {
+        for outcome in ["cancel", "invalid", "stale"] {
+            let mut svc = Service::headless();
+            let session = svc.open_session();
+            let d = new_doc(&mut svc, session);
+            let req = if outcome == "invalid" {
+                Request::new(
+                    Operation::ApplyJob(edit(
+                        d,
+                        0,
+                        &[EditOp::Delete {
+                            items: vec![ItemRef(ItemId::Part(PartId(99)))],
+                            with_wires: false,
+                        }],
+                    )),
+                    Some("start".into()),
+                )
+                .unwrap()
+            } else {
+                batch_req(d, 0, 4, Some("start"))
+            };
+            let accepted = send(&mut svc, session, &req);
+            let Output::JobStarted(job) = result(&accepted) else {
+                panic!("job start")
+            };
+            let id = job.job_id;
+            let recovered = send(&mut svc, session, &status_req("start"));
+            assert!(recovered.to_json().contains("\"status\":\"accepted\""));
+            let Output::RequestStatus(RequestStatus::Applied(stored)) = result(&recovered) else {
+                panic!("stored start")
+            };
+            assert_eq!(stored.response(), &accepted);
+            if outcome == "cancel" {
+                call(
+                    &mut svc,
+                    session,
+                    json!({"op":"job_cancel","params":{"job_id":id}}),
+                );
+            } else if outcome == "stale" {
+                result(&send(
+                    &mut svc,
+                    session,
+                    &apply_req(d, 0, &[label_op(30, 0, "user")], None, None),
+                ));
+            }
+            while svc
+                .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+                .is_some()
+            {}
+            assert!(svc.job_status(session, id).unwrap().state.is_terminal());
+            assert_eq!(send(&mut svc, session, &req), accepted);
+            assert_eq!(send(&mut svc, session, &status_req("start")), recovered);
+            let current = doc(&svc, session, d).revision();
+            let conflict = send(&mut svc, session, &batch_req(d, current, 2, Some("start")));
+            assert_eq!(error(&conflict).code(), ErrorCode::IdempotencyConflict);
+            let retry = send(
+                &mut svc,
+                session,
+                &batch_req(d, current, 2, Some("new-attempt")),
+            );
+            assert!(matches!(result(&retry), Output::JobStarted(_)));
+            assert_eq!(svc.list_jobs(session).len(), 2);
+        }
+    }
+
+    #[test]
+    fn a3_3_start_metadata_is_required_and_stale_start_never_queues() {
+        let state = crate::schema::JobState {
+            job_id: JobId(1),
+            state: crate::JobPhase::Queued,
+            progress: None,
+            error: None,
+        };
+        assert!(Response::new(None, None, Ok(Output::JobStarted(state))).is_err());
+        let raw = br#"{"schema":"omnia.agent/1","result":{"job_id":"j1","state":"queued"},"warnings":[]}"#;
+        assert!(Response::from_slice(OpName::ApplyJob, raw).is_err());
+        assert!(
+            crate::schema::validate::validate(
+                &crate::schema::schema_text("apply_job.response")
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+                &serde_json::from_slice(raw).unwrap()
+            )
+            .is_err()
+        );
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let d = new_doc(&mut svc, session);
+        let refused = send(&mut svc, session, &batch_req(d, 3, 2, Some("retry")));
+        assert_eq!(error(&refused).code(), ErrorCode::StaleRevision);
+        assert!(svc.list_jobs(session).is_empty());
+        assert_eq!(
+            result(&send(&mut svc, session, &status_req("retry"))),
+            &Output::RequestStatus(RequestStatus::NotRun)
+        );
+        assert!(matches!(
+            result(&send(&mut svc, session, &batch_req(d, 0, 2, Some("retry")))),
+            Output::JobStarted(_)
+        ));
+    }
+
+    #[test]
+    fn a3_3_close_cancels_only_that_documents_pending_work() {
+        let mut svc = Service::headless();
+        let session = svc.open_session();
+        let d1 = new_doc(&mut svc, session);
+        let d2 = new_doc(&mut svc, session);
+        send(&mut svc, session, &batch_req(d1, 0, 4, None));
+        send(&mut svc, session, &batch_req(d2, 0, 4, None));
+        svc.poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()));
+        result(&call(
+            &mut svc,
+            session,
+            json!({"op":"close","params":{"doc_id":d1,"discard_unsaved":false}}),
+        ));
+        assert_eq!(
+            svc.job_status(session, JobId(1)).unwrap().state,
+            crate::JobPhase::CancelledBySystem
+        );
+        assert_eq!(
+            svc.job_status(session, JobId(2)).unwrap().state,
+            crate::JobPhase::Queued
+        );
+        while svc
+            .poll_job(session, &mut CallContext::new(&CancelToken::new(), &mut ()))
+            .is_some()
+        {}
+        assert_eq!(
+            svc.job_status(session, JobId(2)).unwrap().state,
+            crate::JobPhase::Succeeded
+        );
+    }
+
+    #[test]
+    fn a3_3_gesture_refusal_does_not_queue_or_consume_the_key() {
+        struct GestureHost {
+            inner: HeadlessHost,
+            active: bool,
+        }
+        impl DocHost for GestureHost {
+            fn insert(&mut self, d: Doc) -> Result<DocHandle, AgentError> {
+                self.inner.insert(d)
+            }
+            fn remove(&mut self, h: DocHandle) -> Result<(), AgentError> {
+                self.inner.remove(h)
+            }
+            fn doc(&self, h: DocHandle) -> Result<&Doc, AgentError> {
+                self.inner.doc(h)
+            }
+            fn apply(
+                &mut self,
+                h: DocHandle,
+                c: omnia_doc::Command,
+            ) -> Result<Result<omnia_doc::Change, omnia_doc::CommandError>, AgentError>
+            {
+                self.inner.apply(h, c)
+            }
+            fn undo(&mut self, h: DocHandle) -> Result<Option<omnia_doc::Change>, AgentError> {
+                self.inner.undo(h)
+            }
+            fn redo(&mut self, h: DocHandle) -> Result<Option<omnia_doc::Change>, AgentError> {
+                self.inner.redo(h)
+            }
+            fn gesture_active(&self, _: DocHandle) -> bool {
+                self.active
+            }
+        }
+        let mut svc = AgentService::new(
+            GestureHost {
+                inner: HeadlessHost::new(),
+                active: true,
+            },
+            Policy::default(),
+        );
+        let session = svc.open_session();
+        let d = svc
+            .handle(
+                session,
+                &Request::new(Operation::New(crate::schema::NoArgs {}), None).unwrap(),
+            )
+            .doc_id()
+            .unwrap();
+        let req = batch_req(d, 0, 2, Some("gesture"));
+        assert_eq!(
+            error(&svc.handle(session, &req)).code(),
+            ErrorCode::UserGestureInProgress
+        );
+        assert!(svc.list_jobs(session).is_empty());
+        svc.host.active = false;
+        assert!(matches!(
+            svc.handle(session, &req).outcome(),
+            Ok(Output::JobStarted(_))
+        ));
     }
 
     /// A3.2: `job_status`/`job_cancel` dispatch over the session registry, and

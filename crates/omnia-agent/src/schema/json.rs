@@ -938,7 +938,14 @@ fn request_status(g: &mut Gen) -> Value {
         if let Some((name, build)) = success_def(op) {
             alternatives.push(obj(
                 vec![
-                    ("status", konst("applied")),
+                    (
+                        "status",
+                        konst(if op == OpName::ApplyJob {
+                            "accepted"
+                        } else {
+                            "applied"
+                        }),
+                    ),
                     ("op", konst(op.as_str())),
                     ("revision", u64_()),
                     ("response", g.r(name, build)),
@@ -1189,7 +1196,8 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::Snap => ("SnapResult", snap_result),
         OpName::Hit => ("HitResult", hit_result),
         OpName::RenderSvg => ("RenderSvgResult", render_svg_result),
-        OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
+        OpName::ApplyJob => ("JobStart", job_state),
+        OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
     }
 }
 
@@ -1236,11 +1244,7 @@ fn success(g: &mut Gen, op: OpName) -> Value {
             ("result", g.r(name, build)),
             ("warnings", array(g.r("Warning", warning))),
         ],
-        if spec(op).document {
-            &["schema", "doc_id", "revision", "result", "warnings"]
-        } else {
-            &["schema", "result", "warnings"]
-        },
+        &["schema", "doc_id", "revision", "result", "warnings"],
     )
 }
 

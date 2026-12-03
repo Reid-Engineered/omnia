@@ -3677,6 +3677,45 @@ mod tests {
                     .revision(),
                 2
             );
+
+            // Cancel a production start while its initial progress notification is flushed.
+            let mut third = start(8);
+            third["params"]["arguments"]["expected_revision"] = json!(2);
+            third["params"]["arguments"]["idempotency_key"] = json!("mcp-start");
+            third["params"]["_meta"]["progressToken"] = json!("start-token");
+            let after = out.len();
+            server
+                .process(
+                    incoming(third.clone(), &pending),
+                    &pending,
+                    &mut CancelOnFlush {
+                        output: &mut out,
+                        pending: &pending,
+                        request_id: 8,
+                        after,
+                    },
+                )
+                .unwrap();
+            server.advance_job(&mut out).unwrap();
+            assert_eq!(
+                server.service.job_status(session, JobId(3)).unwrap().state,
+                omnia_agent::JobPhase::CancelledByClient
+            );
+            third["id"] = json!(9);
+            send(&mut server, third, &mut out);
+            assert_eq!(
+                server.service.list_jobs(session).len(),
+                3,
+                "keyed replay never re-enqueues"
+            );
+            assert_eq!(
+                server
+                    .service
+                    .document(session, DocId(1))
+                    .unwrap()
+                    .revision(),
+                2
+            );
             // Every response and notification in this transcript is valid JSON.
             for line in out.split(|&b| b == b'\n').filter(|line| !line.is_empty()) {
                 let message: Value = serde_json::from_slice(line).unwrap();

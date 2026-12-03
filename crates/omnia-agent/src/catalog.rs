@@ -184,6 +184,7 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Validate
         | OpName::Preview
         | OpName::Apply
+        | OpName::ApplyJob
         | OpName::Undo
         | OpName::Redo
         | OpName::Save
@@ -191,11 +192,9 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Snap
         | OpName::Hit
         | OpName::RenderSvg => true,
-        OpName::Capabilities
-        | OpName::RequestStatus
-        | OpName::ApplyJob
-        | OpName::JobStatus
-        | OpName::JobCancel => false,
+        OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
+            false
+        }
     }
 }
 

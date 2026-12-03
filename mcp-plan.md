@@ -369,7 +369,7 @@ Decoding rules, fixed at A1.3 (2026-11-21; amended by its three review rounds th
   value serializes to a document its own decoder accepts. Property tests build values from
   parts that may break the rules and check that whatever is accepted decodes back to itself.
 - A successful response whose result belongs to a document (`new`, `open`, `close`,
-  `inspect`, `query`, `nets`, `validate`, `preview`, `apply`, `undo`, `redo`, `save`) carries
+  `inspect`, `query`, `nets`, `validate`, `preview`, `apply`, `apply_job`, `undo`, `redo`, `save`) carries
   `doc_id` and `revision`, which a client needs for AD4; the schema requires them and
   `Response::new` refuses a result without them. Audited at the same time: no other result has
   a field a client must have that the schema leaves optional (`path` is absent for a new
@@ -608,7 +608,7 @@ Every tool declares an `inputSchema` and an `outputSchema`. A result carries
 block is those lines joined by newlines instead of the serialized JSON. `format: "json"`
 responses, errors and every other tool keep the serialized JSON text.
 
-A tool's arguments are its operation's params, plus `idempotency_key` for `omnia_apply`,
+A tool's arguments are its operation's params, plus `idempotency_key` for `omnia_apply`, `omnia_apply_job`,
 `omnia_undo`, `omnia_redo` and `omnia_save` (11.2); the `inputSchema` is `<op>.arguments` and
 the adapter decodes it with `Request::from_arguments`, which gives the same request as the
 envelope. `tools/list` is built from the catalog, and the catalog lists only operations whose
@@ -721,7 +721,8 @@ only the storage lifetime of those handles (11.1): they expire when it exits.
 - The same key with the same request returns the stored bytes and applies nothing (AINV7). The
   same key with another request is refused with `idempotency_conflict`.
 - After a lost reply, `omnia_request_status(key)` answers `not_run`, `applied {op, revision,
-  response}` or `failed {error}`. `op` names the stored request's operation, one of apply,
+  response}`, `accepted {op, revision, response}` for a successful `apply_job` start,
+  or `failed {error}`. `op` names the stored request's operation, one of apply, apply_job,
   undo, redo and save, and `response` is a successful response of that operation; a request
   that failed is reported as `failed`. Schema and decoder both refuse any other combination.
 - `expected_revision` alone already makes a blind retry safe: it is refused as stale and never
@@ -774,7 +775,7 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
 `src/diff.rs`).
 
 - Order of checks for a document request: the session; for a keyed request the idempotency
-  cache (11.2); `doc_id` (`document_not_found`); for `apply`, `undo` and `redo` a gesture
+  cache (11.2); `doc_id` (`document_not_found`); for `apply`, `apply_job`, `undo` and `redo` a gesture
   (`user_gesture_in_progress`); `expected_revision` (`stale_revision`), also for `validate`
   and `preview`; for `apply` the `preview_id` (`preview_mismatch`); the symbol names
   (`unknown_symbol`); then the document's own verdict on the one `Command` (the
@@ -854,6 +855,15 @@ It accepts the same edit operations and unchanged `AK2`/`AK3` limits as `apply`,
 a `preview_id`, and returns a queued `JobState`. The start response includes the target
 document id and starting revision; subsequent status responses use the job resource.
 A replayed idempotency key returns the original start response and never queues a second job.
+For this operation `request_status` returns `accepted`, not `applied`: it acknowledges
+job creation only and embeds the original start response, even after job failure or cancellation.
+The client must read `job_status` or the subscribed job resource to determine the edit outcome.
+A subsequent attempt after cancellation or execution failure uses a fresh key and the current
+revision. Retryable failures before enqueue still leave the key unused, as in section 11.2.
+Both the direct and stored successful start require `doc_id` and `revision` in the schema
+and checked DTO API. Closing a document cancels its pending jobs by system, without cancelling
+other documents' jobs. Session close/EOF cancels remaining work. Terminal records are retained
+for the session; no new queue or retention budget is introduced in A3.3.
 
 The job captures a fork and session wiring preferences at enqueue. It prepares one command
 per step in request order, then validates the complete `Command::Batch` on the fork and
@@ -920,7 +930,7 @@ As built at A1.6 (`src/files.rs`, `src/approval.rs`, `src/service.rs`, 2026-11-2
   and renames over the target, removing the temporary file on any failure so an existing file
   stays untouched.
 - `Policy::headless(roots)` implements AQ4 (tiers 0–2 allowed; tier 3 requires an echoed
-  `ApprovalEcho`; tier 1 enforcement on `apply`/`undo`/`redo` is wired in app mode in A4).
+  `ApprovalEcho`; tier 1 enforcement on `apply`/`apply_job`/`undo`/`redo` is wired in app mode in A4).
   Effect digests are 64-bit FxHashes (`ed-<16 hex>`, AQ10) of a domain tag, effect kind,
   `doc_id`, `revision`, and target (canonical path or `preview_id`). Pending challenges live
   per session (`ap-<n>`, capped at 64): repeating an unapproved request returns the same
@@ -1039,7 +1049,7 @@ pub trait DocHost {                       // headless store in A1; Entity<Doc> a
 // Built in `jobs.rs` at A3.1:
 pub struct CallContext<'a> { pub cancel: &'a CancelToken, pub progress: &'a mut dyn ProgressSink }
 pub trait StepJob: Send { fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError>; }
-pub struct JobRegistry { /* jobs keyed by JobId, monotonic j1.. */ }
+pub struct JobRegistry { /* jobs keyed by JobId, monotonic j1..; cancel_document(DocHandle) on close */ }
 
 pub struct Request { /* private: built only by decoding (9.1) */ }
 impl Request {

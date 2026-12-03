@@ -763,9 +763,8 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
         OpName::RenderSvg => text()
             .prop_map(|svg| Output::RenderSvg(RenderSvgResult { svg }))
             .boxed(),
-        OpName::ApplyJob | OpName::JobStatus | OpName::JobCancel => {
-            job_state().prop_map(Output::Job).boxed()
-        }
+        OpName::ApplyJob => job_state().prop_map(Output::JobStarted).boxed(),
+        OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
     }
 }
 

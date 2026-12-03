@@ -232,6 +232,9 @@ Follow this loop for every schematic edit (`mcp-plan.md` section 13):
    predicted `change`, `diff`, predicted pins, newly allocated ids, and returned `preview_id`.
 4. **Commit.** Call `omnia_apply` with the exact `preview_id`, `expected_revision` and a fresh
    `idempotency_key`. On a lost reply, query `omnia_request_status` before retrying.
+   For `apply_job`, its `accepted` status confirms only that the job was created; inspect
+   `job_status` to determine whether the edit committed. Failed/cancelled jobs require a
+   fresh key and current revision for a new attempt.
 5. **Verify connectivity.** Call `omnia_nets` to confirm every intended connection shares a
    canonical net and no unintended bridge occurred. *(From context C2, read the optional
    `circuit` delta returned by `omnia_apply`.)*
@@ -302,3 +305,10 @@ MCP and JSON-lines sessions advance jobs while input is idle and between request
 JSON-lines emits request responses only. Closing input ends the session and cancels pending
 work; `omnia call` also ends its session after returning its single response. Use a persistent
 `mcp` or `serve` session to run and observe jobs.
+
+A keyed job start is recovered as `request_status.status = "accepted"`, with the original
+queued response and required document id/revision. It never claims that the edit committed.
+The key continues to identify that same job after cancellation or execution failure; use
+`job_status` for its outcome and a fresh key/current revision for another attempt.
+A stale revision or active gesture refused before enqueue does not consume the key.
+Closing a document cancels its pending work without affecting other documents.

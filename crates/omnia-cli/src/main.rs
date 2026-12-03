@@ -591,6 +591,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a3_3_serve_runs_keyed_batch_and_recovers_the_accepted_start() {
+        let root = TempRoot::new("batch-recovery");
+        let mut input = String::from("{\"op\":\"new\",\"params\":{}}\n");
+        let operations: Vec<_> = (0..8)
+            .map(|i| json!({"op":"add_label","at":[i*STEP,0],"text":"net"}))
+            .collect();
+        let start = json!({"op":"apply_job","params":{"doc_id":"d1","expected_revision":0,"operations":operations},"idempotency_key":"start"});
+        input.push_str(&format!("{start}\n"));
+        for _ in 0..12 {
+            input.push_str("{\"op\":\"job_status\",\"params\":{\"job_id\":\"j1\"}}\n");
+        }
+        input.push_str("{\"op\":\"request_status\",\"params\":{\"idempotency_key\":\"start\"}}\n");
+        input.push_str(&format!("{start}\n"));
+        let out = serve(root.path(), input.as_bytes());
+        assert_eq!(out.code, EXIT_OK);
+        let lines: Vec<Value> = out
+            .text()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(lines[13]["result"]["state"], "succeeded");
+        assert_eq!(lines[14]["result"]["status"], "accepted");
+        assert_eq!(lines[14]["result"]["response"], lines[1]);
+        assert_eq!(lines[15], lines[1], "idempotent start replay");
+        for line in lines {
+            assert!(line.get("error").is_none(), "{line}");
+        }
+    }
+
     // ---- AD1: the same request through `call` and `serve` ----
 
     #[test]

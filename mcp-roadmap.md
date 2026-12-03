@@ -273,7 +273,7 @@ own in turn.
 
 ### A3.3 First long job: large atomic batch · done
 - Lane: agent · Depends: A3.2 · Read: mcp-plan.md sections 9, 10.4, 11.5; AD2, AD4, AD5, AD8, AQ15
-- Owns: `crates/omnia-agent/src/{batch.rs,lib.rs,service.rs,catalog.rs,schema/}`, `crates/omnia-agent/schema/`, `crates/omnia-agent/proptest-regressions/schema/tests.txt`, `crates/omnia-cli/tests/transcripts/`, `crates/omnia-cli/src/{mcp.rs,jsonl.rs,main.rs}` (batch transcript tests and JSON-lines job driver), `docs/agent/omnia-agent.md`; plan and roadmap alignment
+- Owns: `crates/omnia-agent/src/{batch.rs,lib.rs,service.rs,catalog.rs,jobs.rs,schema/}`, `crates/omnia-agent/schema/`, `crates/omnia-agent/proptest-regressions/schema/tests.txt`, `crates/omnia-cli/tests/transcripts/`, `crates/omnia-cli/src/{mcp.rs,jsonl.rs,main.rs}` (batch transcript tests and JSON-lines job driver), `docs/agent/omnia-agent.md`; plan and roadmap alignment
 - Done when: progress never decreases; cancelling before the commit leaves the document `==`.
 
 ### A3.4 Gate: milestone A3 · todo
@@ -937,3 +937,24 @@ plugin-surface tests reporting that the spike supports Windows and Linux only
 (bench result: 67 passed, 3 failed, 1 ignored). These files are unchanged; standard Windows
 checks remain for CI. Rule-1 scan passed for added prose and PR text. No dependency added,
 no budget measured, and A3.4/Orion work not started. Independent review is required before merge.
+
+2026-12-03 A3.3 independent review follow-up — addressed Sonnet review of 9be59c7.
+Job starts now have a distinct document-scoped Output::JobStarted and JobStart schema
+definition, restoring mandatory doc_id/revision in direct and stored responses and restoring
+the existing strict keyed-success schema. Kept the property regression seed. request_status
+uses explicit accepted status for job creation; clients must check job_status for commit
+outcome. Replays retain the original job, including after cancellation/execution failure;
+another attempt requires a new key/current revision, while pre-enqueue retryable failures
+leave the key unused. Corrected all remaining key and gesture contract lists. Added initial
+in-flight progress for request cancellation and per-document system cancellation on close.
+Tests cover lost-reply recovery before/after cancelled, invalid and stale jobs, keyed conflict
+and fresh attempts, missing start metadata, stale/gesture refusal before enqueue, close
+isolation, production keyed MCP cancellation in all three revisions and end-to-end JSON-lines
+batch progress and recovery. Queue/terminal-record limits remain unspecified in the plan;
+this change introduces no new budget or threshold.
+Validation after review fixes (macOS, pinned Rust 1.98.1): 158 agent unit + 3 SVG + 30 CLI
+unit + 4 contract tests pass (195 total); formatting, targeted agent/CLI Clippy, dependency
+checks and diff checks pass. Both standard Clippy variants still fail on unchanged
+plugin-surface helpers (workspace reports constant_time_eq and authenticate_host_handshake);
+headless workspace tests stop on its same 3 unsupported-macOS tests (67 pass, 1 ignored).
+The prior head's Windows CI was green; updated-head Windows CI and independent recheck remain.
