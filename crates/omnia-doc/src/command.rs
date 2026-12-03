@@ -1656,23 +1656,97 @@ enum WireCount {
     Multiple,
 }
 
-fn count_new_wires(removed: &[(WireId, Wire)], added: &[WireId]) -> WireCount {
-    let mut found: Option<WireId> = None;
-    for &wid in added {
-        if !removed.iter().any(|(rid, _)| *rid == wid) {
-            if found.is_some() {
-                return WireCount::Multiple;
-            }
-            found = Some(wid);
-        }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct WireLine {
+    horizontal: bool,
+    coord: i32,
+}
+
+#[derive(Clone, Copy)]
+struct WireSpan {
+    lo: i32,
+    hi: i32,
+}
+
+fn wire_line_and_span(w: Wire) -> Option<(WireLine, WireSpan)> {
+    if w.a.y == w.b.y {
+        Some((
+            WireLine {
+                horizontal: true,
+                coord: w.a.y,
+            },
+            WireSpan {
+                lo: w.a.x.min(w.b.x),
+                hi: w.a.x.max(w.b.x),
+            },
+        ))
+    } else if w.a.x == w.b.x {
+        Some((
+            WireLine {
+                horizontal: false,
+                coord: w.a.x,
+            },
+            WireSpan {
+                lo: w.a.y.min(w.b.y),
+                hi: w.a.y.max(w.b.y),
+            },
+        ))
+    } else {
+        None
     }
+}
+
+fn count_new_wires(doc: &Doc, removed: &[(WireId, Wire)], added: &[WireId]) -> WireCount {
+    if removed.is_empty() {
+        return match added {
+            [] => WireCount::Zero,
+            [wid] => WireCount::One(*wid),
+            _ => WireCount::Multiple,
+        };
+    }
+
+    let removed_ids: rustc_hash::FxHashSet<WireId> = removed.iter().map(|(rid, _)| *rid).collect();
+    let mut old_by_line: Option<rustc_hash::FxHashMap<WireLine, Vec<WireSpan>>> = None;
+    let mut found: Option<WireId> = None;
+
+    for &wid in added {
+        if removed_ids.contains(&wid) {
+            continue;
+        }
+        let is_split_piece = doc
+            .wire(wid)
+            .and_then(|&w| wire_line_and_span(w))
+            .is_some_and(|(line, span)| {
+                let by_line = old_by_line.get_or_insert_with(|| {
+                    let mut map: rustc_hash::FxHashMap<WireLine, Vec<WireSpan>> =
+                        rustc_hash::FxHashMap::default();
+                    for &(_, old_wire) in removed {
+                        if let Some((old_line, old_span)) = wire_line_and_span(old_wire) {
+                            map.entry(old_line).or_default().push(old_span);
+                        }
+                    }
+                    map
+                });
+                by_line
+                    .get(&line)
+                    .is_some_and(|spans| spans.iter().any(|o| o.lo <= span.lo && span.hi <= o.hi))
+            });
+        if is_split_piece {
+            continue;
+        }
+        if found.is_some() {
+            return WireCount::Multiple;
+        }
+        found = Some(wid);
+    }
+
     match found {
         Some(wid) => WireCount::One(wid),
         None => WireCount::Zero,
     }
 }
 
-fn single_created_target(kind: CreatedCmdKind, op: &UndoOp) -> Option<ItemId> {
+fn single_created_target(doc: &Doc, kind: CreatedCmdKind, op: &UndoOp) -> Option<ItemId> {
     match (kind, op) {
         (CreatedCmdKind::PlacePart, UndoOp::RemovePart(id)) => Some(ItemId::Part(*id)),
         (CreatedCmdKind::AddLabel, UndoOp::RemoveLabel(id)) => Some(ItemId::Label(*id)),
@@ -1681,7 +1755,7 @@ fn single_created_target(kind: CreatedCmdKind, op: &UndoOp) -> Option<ItemId> {
             _ => None,
         },
         (CreatedCmdKind::AddWires, UndoOp::ReplaceWires { removed, added, .. }) => {
-            match count_new_wires(removed, added) {
+            match count_new_wires(doc, removed, added) {
                 WireCount::One(wid) => Some(ItemId::Wire(wid)),
                 WireCount::Zero | WireCount::Multiple => None,
             }
@@ -1699,7 +1773,7 @@ fn single_created_target(kind: CreatedCmdKind, op: &UndoOp) -> Option<ItemId> {
                         }
                     }
                     UndoOp::ReplaceWires { removed, added, .. } => {
-                        match count_new_wires(removed, added) {
+                        match count_new_wires(doc, removed, added) {
                             WireCount::Multiple => return None,
                             WireCount::One(wid) => {
                                 if created.is_some() {
@@ -1743,7 +1817,7 @@ fn apply_plugin_patch(
         let kind = CreatedCmdKind::from_cmd(&cmd);
         match apply_inner(doc, cmd, acc) {
             Ok(op) => {
-                created_targets.push(single_created_target(kind, &op));
+                created_targets.push(single_created_target(doc, kind, &op));
                 undo_ops.push(op);
             }
             Err(err) => {
@@ -2463,7 +2537,7 @@ pub(crate) fn apply_wire_plan(
     let mut removed: Vec<(WireId, Wire)> = Vec::with_capacity(plan.remove.len());
     let mut removed_ext = Vec::new();
     for (id, _) in &plan.remove {
-        if !kept.contains(id) {
+        if !doc.ext.is_empty() && !kept.contains(id) {
             let pruned = doc.ext.take_item(ItemId::Wire(*id));
             if !pruned.is_empty() {
                 acc.ext_changed = true;

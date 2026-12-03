@@ -181,6 +181,14 @@ pub struct ExtEntry {
 }
 
 /// Item target for an item-level [`ExtOp`] inside [`crate::Command::PluginPatch`] (`ED6`).
+///
+/// [`ExtTarget::Created`] resolves a single item newly created directly by `schematic_ops[op_index]`
+/// (`Command::PlacePart`, `Command::AddLabel`, single-wire `Command::AddWires` excluding split
+/// pieces of existing wires, or single-item `Command::Paste`). `Command::Batch`, multi-item
+/// commands, merged wires, and no-op commands are refused with
+/// [`crate::CommandError::InvalidExtTarget`]. Note also that under `EINV12`, wire replacements
+/// that retire a `WireId` (such as absorbed wires or follow-move wire re-routing) prune the
+/// retired wire ID's `ext` and restore it on undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtTarget {
     /// Existing item currently live in the document (or surviving from earlier schematic ops).
