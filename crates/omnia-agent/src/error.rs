@@ -470,12 +470,16 @@ pub fn command_error_kind(err: CommandError) -> ErrorKind {
             blocker: blocker.into(),
         },
         CommandError::OffLattice(at) => ErrorKind::OffLattice { at: at.into() },
-        // P2.2 mechanical arm: agent wire codes for part commands land in the
-        // agent parts-adoption task (`parts-plan.md` §14, `XD8`).
+        // P2.2 / E2.1 mechanical arms: agent wire codes for part and plugin commands land
+        // in their respective agent-adoption tasks (`parts-plan.md` §14, `plugin-plan.md` §14).
         CommandError::InvalidParam { .. }
         | CommandError::InvalidDef(_)
         | CommandError::InvalidInstance(_)
-        | CommandError::MissingDef(_) => ErrorKind::Internal,
+        | CommandError::MissingDef(_)
+        | CommandError::InvalidPluginNamespace
+        | CommandError::NestedPluginPatch
+        | CommandError::InvalidExtTarget
+        | CommandError::ExtLimitExceeded => ErrorKind::Internal,
     }
 }
 
@@ -828,8 +832,12 @@ mod tests {
             CommandError::InvalidParam { .. }
             | CommandError::InvalidDef(_)
             | CommandError::InvalidInstance(_)
-            | CommandError::MissingDef(_) => {
-                unreachable!("P2.2 part errors wait for the agent parts-adoption task")
+            | CommandError::MissingDef(_)
+            | CommandError::InvalidPluginNamespace
+            | CommandError::NestedPluginPatch
+            | CommandError::InvalidExtTarget
+            | CommandError::ExtLimitExceeded => {
+                unreachable!("P2.2/E2.1 internal errors wait for agent adoption tasks")
             }
         }
     }
