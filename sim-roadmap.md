@@ -195,7 +195,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ## Milestone S2: dual-engine differential parity, Wien oscillator, and solver gate
 
-### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · blocked (`STC-nl-04` and `STC-ac-02` fail on the library op-amp macromodels' `mid`-referenced output stage (S1.1 models); `RIS-C` `AC` returns `SingularMatrix` on those macromodels at >= 10 kHz (`risc-c-core` complex-solve backward-error check); `RIS-C` `SingularMatrix` names no net or part on a source loop (`STC-err-01`, `SD13`) — see the 2026-12-03 log entry)
+### S2.1 Full dual-engine differential parity suite (`omnia-sim-tests`) · blocked (`RIS-C` `NoConvergence` names no net or part on the non-convergent `STC-err-01` circuit (`SD13`); owner kept the naming requirement on 2026-12-03)
 - Lane: sim-tests · Depends: S1.3, S1.5, S1.6 · Read: `sim-plan.md` SB7, SK2, SK4, SK5, SINV8, STC-lin-* to STC-err-01
 - Owns: `Cargo.toml` (add `tests/sim` workspace member), `tests/sim/Cargo.toml` (`omnia-sim-tests`), `tests/sim/`
 - Do: create `omnia-sim-tests` running both `omnia-sim-ngspice` and `omnia-sim-risc` under tightened `SK2` tolerances on `STC-lin-01`, `STC-lin-02`, `STC-nl-01`–`STC-nl-04` (diode, BJT, MOSFET, op-amp saturation), `STC-ac-01`, `STC-ac-02`, `STC-tran-01`, `STC-tran-02`, and `STC-err-01` (singular/non-convergent + mid-run Stop).
@@ -983,3 +983,48 @@ solver pin or budget changed; no budget certified and S2.1 remains unfinished. R
 passed. Standard Windows checks and independent review remain required before merge.
 
 ```
+
+2026-12-03 S2.1 follow-up blocked (STC-err-01, STC-nl-04, SD13) — Owner decision:
+keep STC-err-01 as written, including a typed SimError naming the offending net/part
+for non-convergence. RIS-C cannot yet supply that attribution, so S2.1 stays blocked
+on this single item and S2.2 keeps waiting. The 13 earlier parity tests pass since #231.
+Added the ERC-permitted OP fixture: omnia:isource-dc value 1 on [x, ground],
+omnia:bjt-npn-gp on [x, x, ground], and omnia:vccs value 1m on
+[ground, x, x, ground] (-1 mS conductance at x). Under INTERACTIVE both engines
+return typed NoConvergence. ngspice names a net and all three parts; RIS-C has empty
+nodes, explicitly documented as unfinished rather than asserted correct. The test
+cancels and fails after 60 s per engine, with cleanup joining off-thread on timeout.
+Three complete runs passed 2 unit + 14 parity tests: non-convergence RIS-C/ngspice
+9.55/4.02 s, 6.28/2.63 s and 5.66/2.59 s (diagnostic wall times with other checks running).
+Machine: M1 Max, arm64 macOS/Darwin 27.2.0, pinned Rust 1.98.1, local
+/private/tmp/omnia-ngspice-local/libngspice.dylib, OMNIA_NGSPICE_REQUIRED=1.
+These are non-reference diagnostics, not a budget certification.
+Worker freshness: unless explicitly overridden, always ask Cargo to build the
+worker for the test profile/target and use its JSON executable artifact path.
+Reuse the already-locked serde_json package; no new external package. Debug runs
+pass; release passes with CARGO_TARGET_DIR and a separate CARGO_BUILD_BUILD_DIR.
+Replacing the release worker with an exit-99 stale stub, then touching its source,
+caused Cargo to rebuild it in 1.20 s: the test passed in 1.28 s and the path contained
+a native executable again. An obsolete worker in the old ancestor-search location
+was also ignored. Windows execution is left to CI.
+Added positive-output flat saturation at input -9/-10 V under the existing 1% bound.
+Current models: 11.002404615/11.005721020 V (0.03013% change). A temporary diagnostic
+with commit 6727976's op-amp models and generated catalog produced
+7.750197048/7.589094527 V (2.1228% change), failing that exact assertion. All temporary
+model/catalog/test edits were restored; existing checks and bounds were not weakened.
+Follow-up: upstream RIS-C should put the equation/node with the worst scaled residual
+in Error::Convergence. At pin 24710ea this is constructed once in
+crates/risc-c-core/src/simulator.rs near line 592, with per-equation residuals and
+weights in scope. Omnia then bumps the pin, maps the node through SourceMap, updates
+SD13 to say the worst-residual node shows where the solver struggled, not necessarily
+the cause, asserts RIS-C net/part naming here, and can mark S2.1 done. No heuristic
+adapter attribution or plan narrowing was added.
+Checks: cargo fmt --all --check, cargo deny check and focused
+cargo clippy -p omnia-sim-tests --all-targets -- -D warnings pass.
+Both requested standard Clippy commands fail only on pre-existing dead-code errors
+in omnia-bench/src/spike/plugin_surface.rs (constant_time_eq and
+authenticate_host_handshake). cargo test --workspace --no-fail-fast completes:
+64 suites pass, including parity; only the three known macOS spike::plugin_surface
+handshake timeout, token-auth and shared-ring tests fail (platform unsupported).
+No checks, lints, tolerances or budgets weakened. Rule-1 scan of new text complete;
+existing log entries preserved. No budget certified; S2.1 remains blocked.

@@ -4048,6 +4048,7 @@ dependencies = [
  "omnia-sim-ngspice",
  "omnia-sim-risc",
  "omnia-symbols",
+ "serde_json",
 ]
 
 [[package]]

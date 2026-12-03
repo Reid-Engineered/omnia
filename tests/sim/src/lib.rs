@@ -111,7 +111,7 @@ pub fn workspace_root() -> &'static Path {
         .expect("tests/sim sits two levels below the workspace root")
 }
 
-/// Locates (building on first use) the `omnia-ngspice-worker` binary next to the test binary.
+/// Builds the current worker once per test process, unless explicitly overridden.
 pub fn worker_bin() -> PathBuf {
     static WORKER: OnceLock<PathBuf> = OnceLock::new();
     WORKER
@@ -125,31 +125,40 @@ pub fn worker_bin() -> PathBuf {
                 );
                 return path;
             }
-            let name = if cfg!(windows) {
-                "omnia-ngspice-worker.exe"
-            } else {
-                "omnia-ngspice-worker"
-            };
-            // The worker sits in the profile directory (`<target>/<profile>/`); the test binary
-            // sits somewhere below it (`deps/`, or `build/<package>/<hash>/` with a separate
-            // build directory), so search the test binary's ancestors.
-            let exe = std::env::current_exe().expect("current_exe");
-            let find = || {
-                exe.ancestors()
-                    .skip(1)
-                    .map(|dir| dir.join(name))
-                    .find(|candidate| candidate.is_file())
-            };
-            if let Some(found) = find() {
-                return found;
-            }
-            let status = ProcessCommand::new(env!("CARGO"))
+            // Always ask Cargo to check freshness, even when a worker already exists. Its
+            // artifact message is authoritative for custom target/build directories and for
+            // the platform's executable suffix; searching ancestors can select stale output.
+            let output = ProcessCommand::new(env!("CARGO"))
                 .current_dir(workspace_root())
-                .args(["build", "--locked", "--bin", "omnia-ngspice-worker"])
-                .status()
+                .args([
+                    "build",
+                    "--locked",
+                    "--bin",
+                    "omnia-ngspice-worker",
+                    "--profile",
+                    env!("OMNIA_TEST_PROFILE"),
+                    "--target",
+                    env!("OMNIA_TEST_TARGET"),
+                    "--message-format=json-render-diagnostics",
+                ])
+                .stderr(std::process::Stdio::inherit())
+                .output()
                 .expect("build omnia-ngspice-worker");
-            assert!(status.success(), "building omnia-ngspice-worker failed");
-            find().unwrap_or_else(|| panic!("no omnia-ngspice-worker above {}", exe.display()))
+            assert!(
+                output.status.success(),
+                "building omnia-ngspice-worker failed"
+            );
+            String::from_utf8(output.stdout)
+                .expect("Cargo emits UTF-8 JSON")
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find_map(|message| {
+                    (message["reason"] == "compiler-artifact"
+                        && message["target"]["name"] == "omnia-ngspice-worker")
+                        .then(|| message["executable"].as_str().map(PathBuf::from))
+                        .flatten()
+                })
+                .expect("Cargo reported no omnia-ngspice-worker executable")
         })
         .clone()
 }

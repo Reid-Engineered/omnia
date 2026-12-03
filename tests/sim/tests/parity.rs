@@ -325,6 +325,11 @@ fn stc_nl_04_inverting_opamp_parity() {
         (flat - low).abs() < 0.01 * low.abs(),
         "clamp not flat: {flat} vs {low}"
     );
+    let flat = interpolate(vout, -9.0);
+    assert!(
+        (flat - high).abs() < 0.01 * high.abs(),
+        "positive clamp not flat: {flat} vs {high}"
+    );
 }
 
 /// Inverting amplifier shared by `STC-nl-04` (`DC` source) and `STC-ac-02` (`AC` source).
@@ -687,6 +692,78 @@ fn stc_err_01_singular_source_loop_on_both_engines() {
         }
     }
     assert!(failures.is_empty(), "STC-err-01: {failures:#?}");
+}
+
+/// `STC-err-01` (non-convergent): a 1 A sink and diode-connected NPN with
+/// -1 mS conductance at x pass document ERC, but neither engine converges in OP.
+#[test]
+fn stc_err_01_non_convergent_on_both_engines() {
+    let Some(engines) = Engines::with_options(SolverOptions::INTERACTIVE) else {
+        return;
+    };
+    let mut fx = Fixture::new();
+    let i = fx.part("omnia:isource-dc", "I1", Some("1"), &["x", GROUND]);
+    let q = fx.part("omnia:bjt-npn-gp", "Q1", None, &["x", "x", GROUND]);
+    let g = fx.part("omnia:vccs", "G1", Some("1m"), &[GROUND, "x", "x", GROUND]);
+    assert!(
+        !blocks_run(&fx.erc()),
+        "STC-err-01: ERC must permit this circuit"
+    );
+    let lowered = fx.lower(&Analysis::Op, &[ProbeSpec::net_voltage("x", "x")]);
+    for engine in ["RIS-C", "ngspice"] {
+        let started = Instant::now();
+        let handle = if engine == "RIS-C" {
+            engines.risc.start_with_source_map(
+                Arc::clone(&lowered.ir),
+                Arc::clone(&lowered.source_map),
+                Analysis::Op,
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            engines.ngspice.start_with_source_map(
+                Arc::clone(&lowered.ir),
+                Arc::clone(&lowered.source_map),
+                Analysis::Op,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        .expect("start non-convergent OP");
+        // A broken solver must not leave CI waiting forever. Cancel on expiry before
+        // failing. Cleanup joins off-thread so a broken cancellation cannot hang CI.
+        let deadline = started + Duration::from_secs(60);
+        while !matches!(handle.state(), SimState::Completed | SimState::Failed(_)) {
+            if Instant::now() >= deadline {
+                handle.cancel();
+                std::thread::spawn(move || drop(handle));
+                panic!("{engine}: non-convergent OP exceeded 60 s; cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let error = handle.wait().expect_err("OP must fail to converge");
+        eprintln!(
+            "STC-err-01 {engine} after {:?}: {error:?}",
+            started.elapsed()
+        );
+        let SimError::NoConvergence { nodes, .. } = error else {
+            panic!("{engine}: expected typed NoConvergence, got {error:?}");
+        };
+        if engine == "ngspice" {
+            assert!(
+                nodes.iter().any(|n| !n.nets.is_empty()),
+                "no net: {nodes:?}"
+            );
+            for part in [i, q, g] {
+                assert!(
+                    nodes.iter().any(|n| n.parts.contains(&part)),
+                    "missing {part:?}: {nodes:?}"
+                );
+            }
+        }
+        // RIS-C naming is the recorded S2.1 blocker (SD13). Assert net/part naming
+        // here once upstream reports it; empty nodes do not satisfy STC-err-01.
+    }
 }
 
 /// `STC-err-01` (Stop) / `SINV5`: a long transient is stopped mid-run on each engine; the run

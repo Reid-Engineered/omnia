@@ -10,6 +10,7 @@ publish.workspace = true
 # fixture builders and SB7 comparison helpers that `tests/parity.rs` (S2.1) and
 # `tests/wien.rs` (S2.2) use. GPUI-free like every simulation crate (SINV1).
 [dependencies]
+serde_json = "1"
 omnia-circuit = { path = "../../crates/omnia-circuit" }
 omnia-doc = { path = "../../crates/omnia-doc" }
 omnia-parts = { path = "../../crates/omnia-parts" }
