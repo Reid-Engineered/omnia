@@ -122,35 +122,27 @@ fn apply_button_focus(
     tab_index: Option<isize>,
     tab_stop: bool,
 ) -> Stateful<Div> {
-    if disabled {
-        if let Some(handle) = focus_handle {
-            let mut handle = handle.clone();
-            if let Some(index) = tab_index {
-                handle = handle.tab_index(index);
-            }
-            let _ = handle.tab_stop(false);
-        }
-        return base
-            .tab_stop(false)
-            .cursor_default()
-            .aria_description("unavailable");
-    }
-
-    match focus_handle {
+    let effective_tab_stop = !disabled && tab_stop;
+    let base = match focus_handle {
         Some(handle) => {
             let mut handle = handle.clone();
             if let Some(index) = tab_index {
                 handle = handle.tab_index(index);
             }
-            base.track_focus(&handle.tab_stop(tab_stop))
+            base.track_focus(&handle.tab_stop(effective_tab_stop))
         }
         None => {
             let base = match tab_index {
                 Some(index) => base.tab_index(index),
                 None => base.focusable(),
             };
-            base.tab_stop(tab_stop)
+            base.tab_stop(effective_tab_stop)
         }
+    };
+    if disabled {
+        base.cursor_default().aria_description("unavailable")
+    } else {
+        base
     }
 }
 

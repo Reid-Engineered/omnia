@@ -9,11 +9,11 @@
 //! `StatusBar` would re-render `StatusBar` on every status update (US3, U0.6). `StatusBar`
 //! then re-renders only when a message, hint, ERC state or the active tab changes.
 
-use crate::{chrome::tab_order, key_target::KeyTargetRouter, theme};
+use crate::theme;
 use gpui::{
     App, Bounds, Context, Element, ElementId, Entity, GlobalElementId, Hsla, InspectorElementId,
     IntoElement, LayoutId, Pixels, Render, ShapedLine, SharedString, Style, Subscription, TextRun,
-    WeakFocusHandle, Window, WindowId, font, point, px, relative,
+    Window, font, point, px, relative,
 };
 use omnia_canvas::{CanvasEvent, CanvasStatus, SheetCanvas};
 use omnia_doc::Pt;
@@ -360,8 +360,6 @@ pub struct Readouts {
     counts: Option<(usize, usize)>,
     theme: &'static Theme,
     cache: Option<Rc<ReadoutCache>>,
-    sheet_focus: WeakFocusHandle,
-    registered_focus: Option<(WindowId, WeakFocusHandle)>,
     renders: u64,
     _subscription: Subscription,
 }
@@ -372,15 +370,11 @@ impl Readouts {
         theme: &'static Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = canvas.read(cx).focus_handle();
-        tab_order::configure_sheet_focus(focus);
         Self {
             status: canvas.read(cx).status(),
             counts: None,
             theme,
             cache: None,
-            sheet_focus: focus.downgrade(),
-            registered_focus: None,
             renders: 0,
             _subscription: Self::subscribe(canvas, cx),
         }
@@ -396,19 +390,8 @@ impl Readouts {
     /// on `canvas` and adopts its current status. Called on a tab switch (U2.2 and later);
     /// `Workspace::with_sheet` routes its one canvas through here at build time.
     pub fn follow(&mut self, canvas: &Entity<SheetCanvas>, cx: &mut Context<Self>) {
-        let focus = canvas.read(cx).focus_handle();
-        tab_order::configure_sheet_focus(focus);
-        let sheet_focus = focus.downgrade();
-        let focus_changed = self.sheet_focus != sheet_focus;
-        self.sheet_focus = sheet_focus;
-        self.registered_focus = None;
         self._subscription = Self::subscribe(canvas, cx);
-        let status = canvas.read(cx).status();
-        let status_changed = self.status != status;
-        self.update_status(status, cx);
-        if focus_changed && !status_changed {
-            cx.notify();
-        }
+        self.update_status(canvas.read(cx).status(), cx);
     }
 
     /// Adopts a new status, notifying only when it changed (T1.5's rule).
@@ -443,19 +426,8 @@ impl Readouts {
 }
 
 impl Render for Readouts {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let window_id = window.window_handle().window_id();
-        if self
-            .registered_focus
-            .as_ref()
-            .is_none_or(|(id, focus)| *id != window_id || *focus != self.sheet_focus)
-        {
-            self.registered_focus = Some((window_id, self.sheet_focus.clone()));
-            if let Some(handle) = self.sheet_focus.upgrade() {
-                KeyTargetRouter::set_sheet_focus_for_window(window, &handle, cx);
-            }
-        }
         let color = theme::color(self.theme.text_secondary);
         if self.cache.is_none() {
             self.cache = Some(Rc::new(ReadoutCache::new(

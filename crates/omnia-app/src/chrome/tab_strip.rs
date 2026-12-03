@@ -9,6 +9,7 @@
 use super::tab_order;
 use crate::{
     actions::{self, NewDocument},
+    key_target::KeyTargetRouter,
     keymap,
     panels::Panel,
     theme,
@@ -157,10 +158,12 @@ fn current_os() -> OperatingSystem {
 /// The tab strip view (UD4).
 pub struct TabStrip {
     tabs: Vec<TabInfo>,
+    tab_keys: Vec<u64>,
     active: usize,
     hovered_tab: Option<usize>,
     open_panels: [bool; 3],
-    tab_focus: Vec<FocusHandle>,
+    tab_focus: Vec<(u64, FocusHandle)>,
+    dropped_tab_focus: Vec<FocusHandle>,
     new_tab_focus: Option<FocusHandle>,
     toggle_focus: Option<[FocusHandle; 3]>,
     renders: u64,
@@ -172,10 +175,33 @@ impl TabStrip {
     pub fn new(tabs: Vec<TabInfo>) -> Self {
         Self {
             tabs,
+            tab_keys: Vec::new(),
             active: 0,
             hovered_tab: None,
             open_panels: [false; 3],
             tab_focus: Vec::new(),
+            dropped_tab_focus: Vec::new(),
+            new_tab_focus: None,
+            toggle_focus: None,
+            renders: 0,
+        }
+    }
+
+    pub(crate) fn with_doc_tabs(tabs: Vec<(u64, TabInfo)>) -> Self {
+        let mut keys = Vec::with_capacity(tabs.len());
+        let mut infos = Vec::with_capacity(tabs.len());
+        for (key, info) in tabs {
+            keys.push(key);
+            infos.push(info);
+        }
+        Self {
+            tabs: infos,
+            tab_keys: keys,
+            active: 0,
+            hovered_tab: None,
+            open_panels: [false; 3],
+            tab_focus: Vec::new(),
+            dropped_tab_focus: Vec::new(),
             new_tab_focus: None,
             toggle_focus: None,
             renders: 0,
@@ -197,21 +223,51 @@ impl TabStrip {
                     .tab_stop(true)
             }));
         }
-        if self.tab_focus.len() < self.tabs.len() {
-            let start = self.tab_focus.len();
-            self.tab_focus.extend((start..self.tabs.len()).map(|index| {
-                cx.focus_handle()
-                    .tab_index(tab_order::TAB_BASE + index as isize)
-                    .tab_stop(true)
-            }));
-        } else if self.tab_focus.len() > self.tabs.len() {
-            self.tab_focus.truncate(self.tabs.len());
+        let expected_keys: Vec<u64> = if self.tab_keys.len() == self.tabs.len() {
+            self.tab_keys.clone()
+        } else {
+            (0..self.tabs.len() as u64).collect()
+        };
+        let mut old = std::mem::take(&mut self.tab_focus);
+        let mut next = Vec::with_capacity(expected_keys.len());
+        for (index, key) in expected_keys.into_iter().enumerate() {
+            let tab_index = tab_order::TAB_BASE + index as isize;
+            let handle = if let Some(pos) = old.iter().position(|(k, _)| *k == key) {
+                old.swap_remove(pos).1.tab_index(tab_index).tab_stop(true)
+            } else {
+                cx.focus_handle().tab_index(tab_index).tab_stop(true)
+            };
+            next.push((key, handle));
+        }
+        self.tab_focus = next;
+        self.dropped_tab_focus
+            .extend(old.into_iter().map(|(_, handle)| handle));
+    }
+
+    fn recover_dropped_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dropped_tab_focus.is_empty() {
+            return;
+        }
+        let had_focus = self
+            .dropped_tab_focus
+            .drain(..)
+            .any(|handle| handle.is_focused(window));
+        if had_focus {
+            if let Some((_, handle)) = self
+                .tab_focus
+                .get(self.active)
+                .or_else(|| self.tab_focus.first())
+            {
+                window.focus(handle, cx);
+            } else {
+                let _ = KeyTargetRouter::focus_sheet(window, cx);
+            }
         }
     }
 
     /// Focus handle for document tab `index`, if rendered (`UINV12`).
     pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle> {
-        self.tab_focus.get(index)
+        self.tab_focus.get(index).map(|(_, handle)| handle)
     }
 
     /// Focus handle for the new-tab (`+`) button, if rendered (`UINV12`).
@@ -236,11 +292,41 @@ impl TabStrip {
 
     /// Replaces the document list and active index; notifies only on a change.
     pub fn set_tabs(&mut self, tabs: Vec<TabInfo>, active: usize, cx: &mut Context<Self>) {
-        if self.tabs != tabs || self.active != active {
+        if self.tabs != tabs || !self.tab_keys.is_empty() || self.active != active {
             self.tabs = tabs;
+            self.tab_keys.clear();
             self.active = active;
             if self.hovered_tab.is_some_and(|i| i >= self.tabs.len()) {
                 self.hovered_tab = None;
+            }
+            self.ensure_focus(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_tabs_for_docs(
+        &mut self,
+        tabs: Vec<(u64, TabInfo)>,
+        active: usize,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut keys = Vec::with_capacity(tabs.len());
+        let mut infos = Vec::with_capacity(tabs.len());
+        for (key, info) in tabs {
+            keys.push(key);
+            infos.push(info);
+        }
+        if self.tabs != infos || self.tab_keys != keys || self.active != active {
+            self.tabs = infos;
+            self.tab_keys = keys;
+            self.active = active;
+            if self.hovered_tab.is_some_and(|i| i >= self.tabs.len()) {
+                self.hovered_tab = None;
+            }
+            self.ensure_focus(cx);
+            if let Some(window) = window {
+                self.recover_dropped_focus(window, cx);
             }
             cx.notify();
         }
@@ -473,7 +559,7 @@ impl TabStrip {
 
         let base = with_tab_focus(
             base,
-            &self.tab_focus[index],
+            &self.tab_focus[index].1,
             px(TAB_RADIUS),
             window,
             active_theme,
@@ -586,6 +672,7 @@ impl Render for TabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         self.ensure_focus(cx);
+        self.recover_dropped_focus(window, cx);
         let strip = cx.weak_entity();
         let mut tabs = div()
             .id("tab-list")

@@ -432,6 +432,8 @@ impl Render for HomeScreen {
             (total_width - 2.0 * HOME_EDGE_INSET - SIDEBAR_WIDTH - HOME_PANEL_GAP).max(0.0);
 
         let body = div()
+            .tab_group()
+            .tab_index(crate::chrome::tab_order::TOOLBAR_FILE)
             .flex()
             .flex_row()
             .flex_1()

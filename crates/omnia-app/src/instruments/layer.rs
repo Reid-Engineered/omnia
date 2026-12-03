@@ -100,8 +100,16 @@ impl InstrumentLayer {
             .find(|frame| frame.kind == kind)
             .is_some_and(|frame| {
                 let view = frame.view.read(cx);
-                view.focus.is_focused(window) || view.close_focus.is_focused(window)
+                view.focus.is_focused(window)
+                    || view.close_focus.is_focused(window)
+                    || view.focus.contains_focused(window, cx)
             })
+    }
+
+    fn any_frame_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.frames
+            .iter()
+            .any(|frame| self.frame_has_focus(frame.kind, window, cx))
     }
 
     fn sync_tab_indices(&self, cx: &mut Context<Self>) {
@@ -223,14 +231,14 @@ impl InstrumentLayer {
                         if nav == Nav::Cancel {
                             let return_sheet = owner
                                 .update(cx, |this, cx| {
-                                    let had_focus = this.frame_has_focus(kind, window, cx);
+                                    let had_focus = this.any_frame_has_focus(window, cx);
                                     this.drag = None;
                                     this.release_key_target(kind, window, cx);
                                     had_focus
                                 })
                                 .unwrap_or(false);
                             if return_sheet {
-                                KeyTargetRouter::focus_sheet(window, cx);
+                                let _ = KeyTargetRouter::focus_sheet(window, cx);
                             }
                         }
                     }),
@@ -398,10 +406,11 @@ struct FloatingFrame {
 }
 
 impl Render for FloatingFrame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
         let spec = spec_for(kind);
         let active = theme::theme(cx);
+        let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let body_owner = self.owner.clone();
         let header_owner = self.owner.clone();
         let close_owner = self.owner.clone();
@@ -423,11 +432,15 @@ impl Render for FloatingFrame {
             .debug_selector(move || debug_selector)
             .role(Role::Region)
             .aria_label(spec.label)
+            .relative()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NavCancel, window, cx| {
-                if this.focus.is_focused(window) || this.close_focus.is_focused(window) {
+                if (this.focus.is_focused(window)
+                    || this.close_focus.is_focused(window)
+                    || this.focus.contains_focused(window, cx))
+                    && KeyTargetRouter::focus_sheet(window, cx)
+                {
                     cx.stop_propagation();
-                    KeyTargetRouter::focus_sheet(window, cx);
                 }
             }))
             .size_full()
@@ -437,11 +450,6 @@ impl Render for FloatingFrame {
             .rounded(px(12.0))
             .border_1()
             .border_color(theme::color(active.rule))
-            .focus_visible(|style| {
-                style
-                    .border_2()
-                    .border_color(theme::color(active.focus_ring))
-            })
             .bg(theme::color(active.bg_card))
             .shadow(vec![BoxShadow {
                 color: theme::color(active.shadow),
@@ -519,7 +527,7 @@ impl Render for FloatingFrame {
                                             .update(cx, |layer, cx| layer.close(kind, window, cx))
                                             .ok();
                                         if return_sheet {
-                                            KeyTargetRouter::focus_sheet(window, cx);
+                                            let _ = KeyTargetRouter::focus_sheet(window, cx);
                                         }
                                     }),
                             ),
@@ -534,6 +542,18 @@ impl Render for FloatingFrame {
                     .bg(theme::color(active.bg_panel))
                     .when_some(self.content.clone(), |body, content| body.child(content)),
             )
+            .when(focus_visible, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(12.0))
+                        .border_2()
+                        .border_color(theme::color(active.focus_ring)),
+                )
+            })
     }
 }
 

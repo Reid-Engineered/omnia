@@ -461,13 +461,15 @@ impl Toolbar {
 }
 
 impl Render for Toolbar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = theme::theme(cx);
         let state = *self.state.read(cx);
         let sim_unavailable = state.sim == SimState::Unavailable;
         let analysis_spec = action_spec("simulate.transient");
         let analysis_enabled = analysis_spec.is_some_and(|spec| (spec.enabled)(&state));
+        let analysis_focus_visible =
+            self.analysis_focus.is_focused(window) && window.last_input_was_keyboard();
 
         // Run controls from the Sim registry group: Run is the primary text
         // button, Pause and Stop are icon buttons (UK3).
@@ -624,11 +626,6 @@ impl Render for Toolbar {
                             )
                             .track_focus(&self.analysis_focus)
                             .cursor_pointer()
-                            .focus_visible(|style| {
-                                style
-                                    .border_2()
-                                    .border_color(theme::color(active.focus_ring))
-                            })
                             // Toggle on mouse-down, not click: the open popover's
                             // click-outside close fires on mouse-down, so a click
                             // toggle would see the closed state and reopen it.
@@ -655,6 +652,8 @@ impl Render for Toolbar {
                             }))
                             .child(
                                 div()
+                                    .id("toolbar-analysis-label")
+                                    .debug_selector(|| "toolbar-analysis-label".to_owned())
                                     .font_family("Inter")
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(12.0))
@@ -669,7 +668,19 @@ impl Render for Toolbar {
                                 Icon::new("chevron-down")
                                     .size(px(16.0))
                                     .color(active.text_secondary),
-                            ),
+                            )
+                            .when(analysis_focus_visible, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full()
+                                        .rounded(px(9.0))
+                                        .border_2()
+                                        .border_color(theme::color(active.focus_ring)),
+                                )
+                            }),
                     )
                     .when(analysis_open, |this| {
                         this.child(
