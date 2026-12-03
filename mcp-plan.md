@@ -613,7 +613,7 @@ the adapter decodes it with `Request::from_arguments`, which gives the same requ
 envelope. `tools/list` is built from the catalog, and the catalog lists only operations whose
 milestone is delivered (`OpSpec::available`): an operation that is defined but not available
 keeps its DTOs, is refused as `unknown_operation`, and has no committed schema. The job tools
-are unavailable until A3.2 wires them over MCP (A3.1 delivers `crates/omnia-agent/src/jobs.rs`).
+were unavailable until A3.2 wired them over MCP (A3.1 delivers `crates/omnia-agent/src/jobs.rs`).
 
 Tool failures are results with `isError: true` and the structured error, so the model can read
 and correct them. Only malformed JSON-RPC messages and unknown tool names are JSON-RPC protocol
@@ -965,8 +965,9 @@ impl SymbolLibrary {
 // ---- omnia-agent ----
 pub const SCHEMA: &str = "omnia.agent/1";                    // AK7
 
-// As built at A1.6 (and `jobs.rs` at A3.1). Not wired yet: `cx` on `handle` and `poll_job`
-// (A3.2 adds `cx` to `handle`, adds `poll_job`, and turns on `omnia_job_status` / `omnia_job_cancel`).
+// As built at A1.6 (and `jobs.rs` at A3.1). A3.2 wired the rest: `handle_cx`/`handle_in_cx`
+// take a `CallContext`, `poll_job` advances a session's next job by one step, each session
+// owns a `JobRegistry`, and `omnia_job_status` / `omnia_job_cancel` are available.
 pub struct AgentService<H: DocHost = HeadlessHost> { /* host, policy, symbols, catalog, sessions */ }
 impl<H: DocHost> AgentService<H> {
     pub fn new(host: H, policy: Policy) -> Self;             // built-in symbol library

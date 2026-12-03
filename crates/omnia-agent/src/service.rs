@@ -53,11 +53,12 @@ use crate::{
     error::Limit,
     files::{self, Roots},
     host::{DocHandle, DocHost, HeadlessHost},
+    jobs::{CallContext, CancelReason, CancelToken, JobRegistry, NoopProgress},
     ops, plan_tools, preview, read, render,
     schema::{
         ApplyArgs, ChangeResult, CloseArgs, CloseResult, DocId, DocInfo, EditArgs, EditResult,
-        KeyArgs, OpenArgs, PreviewResult, RequestStatus, RevArgs, SaveArgs, SaveResult,
-        StoredResponse, ValidateResult,
+        JobId, JobState, KeyArgs, OpenArgs, PreviewResult, RequestStatus, RevArgs, SaveArgs,
+        SaveResult, StoredResponse, ValidateResult,
     },
 };
 
@@ -131,6 +132,8 @@ struct Session {
     prefs: WiringPrefs,
     cache: IdempotencyCache,
     approvals: ApprovalStore,
+    /// The session's jobs (section 11.5); hosts enqueue, [`AgentService::poll_job`] advances.
+    jobs: JobRegistry,
 }
 
 /// An open document resolved for one request.
@@ -221,9 +224,16 @@ impl<H: DocHost> AgentService<H> {
     /// Ends a session and drops its documents from the host. False if there was no such
     /// session.
     pub fn close_session(&mut self, session: SessionId) -> bool {
-        let Some(s) = self.sessions.remove(&session) else {
+        let Some(mut s) = self.sessions.remove(&session) else {
             return false;
         };
+        // Jobs die with the session; cancel active ones by system first so detached
+        // background work holding a token stops cooperatively (section 11.5).
+        for state in s.jobs.list() {
+            if !state.state.is_terminal() {
+                let _ = s.jobs.cancel(state.job_id, CancelReason::System);
+            }
+        }
         for entry in s.docs.values() {
             // A handle the host no longer holds has nothing left to release.
             let _ = self.host.remove(entry.handle);
@@ -247,6 +257,21 @@ impl<H: DocHost> AgentService<H> {
 
     /// Answers one request for `session`, with error pointers in envelope space.
     pub fn handle(&mut self, session: SessionId, req: &Request) -> Response {
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        let mut cx = CallContext::new(&cancel, &mut sink);
+        self.handle_cx(session, req, &mut cx)
+    }
+
+    /// Answers one request with the caller's cancellation and progress context (A3.2,
+    /// section 11.5): a job started by the request reports through `cx.progress`, and
+    /// `cx.cancel` is its cooperative cancel token.
+    pub fn handle_cx(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        _cx: &mut CallContext<'_>,
+    ) -> Response {
         if !self.sessions.contains_key(&session) {
             return failure(
                 None,
@@ -263,6 +288,46 @@ impl<H: DocHost> AgentService<H> {
     /// Answers one request that arrived in `form` (see [`in_form`]).
     pub fn handle_in(&mut self, session: SessionId, req: &Request, form: Form) -> Response {
         in_form(self.handle(session, req), form)
+    }
+
+    /// Answers one request that arrived in `form`, with the caller's context (A3.2).
+    pub fn handle_in_cx(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        form: Form,
+        cx: &mut CallContext<'_>,
+    ) -> Response {
+        in_form(self.handle_cx(session, req, cx), form)
+    }
+
+    /// The session's job registry, for hosts that enqueue long work (A3.3 and later).
+    pub fn jobs_mut(&mut self, session: SessionId) -> Option<&mut JobRegistry> {
+        self.sessions.get_mut(&session).map(|s| &mut s.jobs)
+    }
+
+    /// One job's state in `session` (`job_not_found` for an unknown id).
+    pub fn job_status(&self, session: SessionId, job_id: JobId) -> Result<JobState, AgentError> {
+        let s = self
+            .sessions
+            .get(&session)
+            .ok_or_else(|| AgentError::with_message(ErrorKind::Internal, "no such session"))?;
+        s.jobs.status(job_id)
+    }
+
+    /// Every job in `session`, in `JobId` order (empty for an unknown session).
+    pub fn list_jobs(&self, session: SessionId) -> Vec<JobState> {
+        self.sessions
+            .get(&session)
+            .map_or_else(Vec::new, |s| s.jobs.list())
+    }
+
+    /// Advances `session`'s next active job by one step (D8 headless loop), reporting
+    /// progress through `cx`. Returns the job's new state, or `None` when no steppable
+    /// job is active.
+    pub fn poll_job(&mut self, session: SessionId, cx: &mut CallContext<'_>) -> Option<JobState> {
+        let s = self.sessions.get_mut(&session)?;
+        s.jobs.step_next_with_sink(&mut self.host, cx.progress)
     }
 
     /// Registers `doc` as an open document of `session` (`new` and `open`), refusing a
@@ -408,10 +473,19 @@ impl<H: DocHost> AgentService<H> {
             Operation::RenderSvg(a) => self.on_doc(session, a.doc_id, |svc, t| {
                 render::render_svg(svc.host.doc(t.handle)?, &svc.symbols, a).map(Output::RenderSvg)
             }),
-            // Not available until A3.1, so the decoder never yields them.
-            Operation::JobStatus(_) | Operation::JobCancel(_) => {
-                failure(None, None, AgentError::new(ErrorKind::UnknownOperation))
-            }
+            // Wired by A3.2 over the session's A3.1 job registry.
+            Operation::JobStatus(a) => match self.session(session).jobs.status(a.job_id) {
+                Ok(state) => success(None, None, Output::Job(state)),
+                Err(e) => failure(None, None, e),
+            },
+            Operation::JobCancel(a) => match self
+                .session_mut(session)
+                .jobs
+                .cancel(a.job_id, CancelReason::Client)
+            {
+                Ok(state) => success(None, None, Output::Job(state)),
+                Err(e) => failure(None, None, e),
+            },
         }
     }
 
@@ -1920,6 +1994,100 @@ mod tests {
         );
         assert_eq!(svc.catalog(), &Catalog::current());
         assert_eq!((r.doc_id(), r.revision()), (None, None));
+    }
+
+    /// A3.2: `job_status`/`job_cancel` dispatch over the session registry, and
+    /// `poll_job` advances a job one step at a time with progress (section 11.5).
+    #[test]
+    fn a3_2_job_status_cancel_and_poll_job() {
+        use crate::{
+            JobPhase, Progress,
+            jobs::{JobOutcome, StepJob, StepOutcome},
+        };
+
+        struct CountingJob {
+            steps_left: u32,
+            done: u32,
+        }
+        impl StepJob for CountingJob {
+            fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError> {
+                self.done += 1;
+                cx.report(Progress::new(u64::from(self.done), None, "steps"));
+                if self.done < self.steps_left {
+                    Ok(StepOutcome::Continue)
+                } else {
+                    Ok(StepOutcome::Finish(JobOutcome::ReadOnly))
+                }
+            }
+        }
+
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+
+        let r = call(
+            &mut svc,
+            s,
+            json!({"op": "job_status", "params": {"job_id": "j9"}}),
+        );
+        assert_eq!(error(&r).code(), ErrorCode::JobNotFound);
+        assert_eq!((r.doc_id(), r.revision()), (None, None));
+
+        let job_id = svc
+            .jobs_mut(s)
+            .unwrap()
+            .enqueue(
+                Box::new(CountingJob {
+                    steps_left: 2,
+                    done: 0,
+                }),
+                None,
+            )
+            .unwrap();
+        let r = call(
+            &mut svc,
+            s,
+            json!({"op": "job_status", "params": {"job_id": "j1"}}),
+        );
+        let Output::Job(state) = result(&r) else {
+            panic!("expected job output");
+        };
+        assert_eq!((state.job_id, state.state), (job_id, JobPhase::Queued));
+        checked(OpName::JobStatus, &r);
+
+        let cancel = CancelToken::new();
+        let mut seen: Vec<Progress> = Vec::new();
+        let mut cx = CallContext::new(&cancel, &mut seen);
+        let state = svc.poll_job(s, &mut cx).unwrap();
+        assert_eq!(state.state, JobPhase::Running);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].completed, 1);
+
+        let r = call(
+            &mut svc,
+            s,
+            json!({"op": "job_cancel", "params": {"job_id": "j1"}}),
+        );
+        let Output::Job(state) = result(&r) else {
+            panic!("expected job output");
+        };
+        assert_eq!(
+            state.state,
+            JobPhase::Running,
+            "cancel lands at the next step"
+        );
+        checked(OpName::JobCancel, &r);
+
+        let mut cx = CallContext::new(&cancel, &mut seen);
+        let state = svc.poll_job(s, &mut cx).unwrap();
+        assert_eq!(state.state, JobPhase::CancelledByClient);
+        assert_eq!(
+            svc.job_status(s, job_id).unwrap().state,
+            JobPhase::CancelledByClient
+        );
+        assert!(
+            svc.poll_job(s, &mut cx).is_none(),
+            "terminal jobs do not step"
+        );
     }
 
     #[test]

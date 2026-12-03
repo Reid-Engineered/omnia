@@ -34,9 +34,9 @@ use std::{
 };
 
 use omnia_agent::{
-    AgentService, Form, MAX_REQUEST_BYTES, Operation, Output, PROTOCOL_REVISIONS, Request,
-    Response, SessionId, read,
-    schema::{DocId, KeyArgs, RequestStatus, schema_text},
+    AgentService, CallContext, CancelToken, Form, MAX_REQUEST_BYTES, Operation, Output,
+    PROTOCOL_REVISIONS, Progress, Request, Response, SessionId, read,
+    schema::{DocId, JobId, KeyArgs, RequestStatus, schema_text},
 };
 use serde_json::{Map, Value};
 
@@ -277,6 +277,7 @@ enum ResourceUri {
         cursor: Option<String>,
     },
     DocNets(DocId),
+    Job(JobId),
     Symbols,
     Symbol(String),
 }
@@ -869,6 +870,26 @@ impl<'a> Server<'a> {
         // Snapshot open document revisions before the call to detect state changes for
         // resource notifications.
         let before_revs = self.snapshot_revisions();
+        // Snapshot jobs too (A3.2): new jobs mean `list_changed`, changed jobs mean
+        // `resources/updated` for their subscribers (section 10.4).
+        let before_jobs: BTreeMap<JobId, omnia_agent::JobState> = self
+            .service
+            .list_jobs(self.session)
+            .into_iter()
+            .map(|s| (s.job_id, s))
+            .collect();
+
+        // A `progressToken` on this call maps to `notifications/progress` while the
+        // request is in flight (section 11.5): the call context's sink collects progress
+        // from dispatch and from the job step polled below.
+        let progress_token = params
+            .get("_meta")
+            .and_then(Value::as_object)
+            .and_then(|m| m.get("progressToken"))
+            .cloned();
+        let cancel = CancelToken::new();
+        let mut progress_sink: Vec<Progress> = Vec::new();
+        let mut cx = CallContext::new(&cancel, &mut progress_sink);
 
         let (request_opt, is_save_replay, response) = match decoded {
             Ok(req) => {
@@ -876,7 +897,9 @@ impl<'a> Server<'a> {
                     (Operation::Save(_), Some(key)) => self.is_key_cached(key),
                     _ => false,
                 };
-                let resp = self.service.handle_in(self.session, &req, Form::Arguments);
+                let resp = self
+                    .service
+                    .handle_in_cx(self.session, &req, Form::Arguments, &mut cx);
                 (Some(req), save_replay, resp)
             }
             Err(err) => (
@@ -934,6 +957,47 @@ impl<'a> Server<'a> {
                 is_save_replay,
                 &mut post_notifications,
             );
+
+            // Advance the session's jobs by one step (D8 headless loop, A3.2), then
+            // diff job states: a started job is `list_changed`; a changed job is
+            // `resources/updated` for its subscribers (sections 10.4, 11.5).
+            self.service.poll_job(self.session, &mut cx);
+            let after_jobs = self.service.list_jobs(self.session);
+            if after_jobs
+                .iter()
+                .any(|s| !before_jobs.contains_key(&s.job_id))
+            {
+                self.emit_resources_list_changed(&mut post_notifications);
+            }
+            for state in &after_jobs {
+                if before_jobs
+                    .get(&state.job_id)
+                    .is_some_and(|old| old != state)
+                {
+                    self.emit_job_updated(state.job_id, &mut post_notifications);
+                }
+            }
+        }
+
+        // Progress reported while this call was in flight precedes its result, and
+        // stops when the request completes (section 11.5).
+        if let Some(token) = &progress_token {
+            let token_json = serde_json::to_string(token).expect("token serializes");
+            for progress in &progress_sink {
+                let mut p = JsonObj::new();
+                p.raw("progressToken", token_json.clone());
+                p.u64("progress", progress.completed);
+                if let Some(total) = progress.total {
+                    p.u64("total", total);
+                }
+                if let Some(message) = &progress.message {
+                    p.str("message", message);
+                }
+                out.push(format_notification(
+                    "notifications/progress",
+                    Some(p.finish()),
+                ));
+            }
         }
 
         // Build CallToolResult: structuredContent + text block with identical JSON (section 10.1).
@@ -1121,6 +1185,41 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// Emits `notifications/resources/updated` for a job to its subscribers (A3.2,
+    /// section 10.4): handshake `resources/subscribe` URIs, or stateless listen streams
+    /// tagged with their subscription id.
+    fn emit_job_updated(&self, job_id: JobId, out: &mut Vec<String>) {
+        let uri = job_uri(job_id);
+        match self.era {
+            Era::Handshake { .. } => {
+                if self.handshake_subs.contains(&uri) {
+                    let mut p = JsonObj::new();
+                    p.str("uri", &uri);
+                    out.push(format_notification(
+                        "notifications/resources/updated",
+                        Some(p.finish()),
+                    ));
+                }
+            }
+            Era::Stateless => {
+                for (sub_id, stream) in &self.stateless_listeners {
+                    if stream.resource_subscriptions.contains(&uri) {
+                        let mut meta = JsonObj::new();
+                        meta.raw(META_SUBSCRIPTION_ID, sub_id.to_json());
+                        let mut p = JsonObj::new();
+                        p.raw("_meta", meta.finish());
+                        p.str("uri", &uri);
+                        out.push(format_notification(
+                            "notifications/resources/updated",
+                            Some(p.finish()),
+                        ));
+                    }
+                }
+            }
+            Era::Undecided => {}
+        }
+    }
+
     // ---- resources -------------------------------------------------------------------------
 
     fn resources_list(
@@ -1172,6 +1271,16 @@ impl<'a> Server<'a> {
             ));
         }
 
+        for state in self.service.list_jobs(self.session) {
+            let id = state.job_id.to_string();
+            resources.push(resource_entry(
+                &job_uri(state.job_id),
+                &format!("{id} job"),
+                "Job state and progress (A3).",
+                "application/json",
+            ));
+        }
+
         let mut res = JsonObj::new();
         if stateless {
             res.str("resultType", "complete");
@@ -1219,6 +1328,12 @@ impl<'a> Server<'a> {
                 "omnia://symbols/{name}",
                 "symbol",
                 "Single symbol definition: local bounds, placed size (K7) and pins.",
+                "application/json",
+            ),
+            resource_template_entry(
+                "omnia://jobs/{job_id}",
+                "job",
+                "Job state and progress (A3); subscribable.",
                 "application/json",
             ),
         ];
@@ -1318,6 +1433,13 @@ impl<'a> Server<'a> {
                 body.raw("nets", nets);
                 ("application/json", body.finish(), CacheHints::LIVE)
             }
+            ResourceUri::Job(job_id) => {
+                let Ok(state) = self.service.job_status(self.session, job_id) else {
+                    return Err(RpcError::resource_not_found(uri, stateless));
+                };
+                let text = serde_json::to_string(&state).expect("job state serializes");
+                ("application/json", text, CacheHints::LIVE)
+            }
             ResourceUri::Symbols => {
                 let list = serde_json::to_string(&read::symbols(self.service.symbols()))
                     .expect("symbols serialize");
@@ -1358,18 +1480,24 @@ impl<'a> Server<'a> {
         let Some(parsed) = parse_resource_uri(uri) else {
             return Err(RpcError::resource_not_found(uri, false));
         };
-        let doc_id = match parsed {
-            ResourceUri::DocSummary(id)
-            | ResourceUri::DocItems { doc_id: id, .. }
-            | ResourceUri::DocNets(id) => id,
+        match parsed {
+            ResourceUri::DocSummary(doc_id)
+            | ResourceUri::DocItems { doc_id, .. }
+            | ResourceUri::DocNets(doc_id) => {
+                if !self.open_docs.contains_key(&doc_id) {
+                    return Err(RpcError::resource_not_found(uri, false));
+                }
+            }
+            ResourceUri::Job(job_id) => {
+                if self.service.job_status(self.session, job_id).is_err() {
+                    return Err(RpcError::resource_not_found(uri, false));
+                }
+            }
             _ => {
                 return Err(RpcError::invalid_params(format!(
                     "resource `{uri}` does not support subscriptions"
                 )));
             }
-        };
-        if !self.open_docs.contains_key(&doc_id) {
-            return Err(RpcError::resource_not_found(uri, false));
         }
         self.handshake_subs.insert(uri.to_owned());
         Ok(())
@@ -1431,7 +1559,7 @@ impl<'a> Server<'a> {
                         "`resourceSubscriptions` items must be strings",
                     ));
                 };
-                if subscribed_doc_id(uri).is_some() {
+                if subscribed_doc_id(uri).is_some() || subscribed_job_id(uri).is_some() {
                     resource_subscriptions.insert(uri.to_owned());
                 }
             }
@@ -1705,6 +1833,14 @@ fn parse_resource_uri(uri: &str) -> Option<ResourceUri> {
     {
         return Some(ResourceUri::Schema(percent_decode(name)?));
     }
+    if let Some(id_str) = rest.strip_prefix("jobs/")
+        && !id_str.is_empty()
+        && !id_str.contains('/')
+        && !id_str.contains('?')
+    {
+        let job_id: JobId = id_str.parse().ok()?;
+        return Some(ResourceUri::Job(job_id));
+    }
     if let Some(after_doc) = rest.strip_prefix("doc/") {
         let (path, query) = match after_doc.split_once('?') {
             Some((p, q)) => (p, Some(q)),
@@ -1742,6 +1878,19 @@ fn subscribed_doc_id(uri: &str) -> Option<DocId> {
         | ResourceUri::DocNets(id) => Some(id),
         _ => None,
     }
+}
+
+/// Extracts the `JobId` of a subscribable job resource URI (A3.2, section 10.2).
+fn subscribed_job_id(uri: &str) -> Option<JobId> {
+    match parse_resource_uri(uri)? {
+        ResourceUri::Job(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// The resource URI of a job (section 10.2).
+fn job_uri(job_id: JobId) -> String {
+    format!("omnia://jobs/{job_id}")
 }
 
 /// Parses `?cursor=<value>` (only the `cursor` parameter is accepted; empty query is rejected).
@@ -3127,6 +3276,265 @@ mod tests {
         );
         // Unknown tool -> JSON-RPC protocol error -32602.
         assert_eq!(msgs[6]["error"]["code"], json!(-32602));
+    }
+
+    // ---- A3.2: jobs, progress, cancellation and subscriptions over MCP ----------------------
+
+    /// A multi-step read-only job for in-process A3.2 tests (the binary surface has no
+    /// job-starting operation until A3.3, so tests enqueue through the service).
+    struct CountingJob {
+        steps: u64,
+        done: u64,
+    }
+
+    impl omnia_agent::StepJob for CountingJob {
+        fn step(
+            &mut self,
+            cx: &mut CallContext<'_>,
+        ) -> Result<omnia_agent::StepOutcome, omnia_agent::AgentError> {
+            self.done += 1;
+            cx.report(Progress::new(self.done, Some(self.steps), "steps"));
+            if self.done < self.steps {
+                Ok(omnia_agent::StepOutcome::Continue)
+            } else {
+                Ok(omnia_agent::StepOutcome::Finish(
+                    omnia_agent::JobOutcome::ReadOnly,
+                ))
+            }
+        }
+    }
+
+    fn feed(server: &mut Server<'_>, message: &Value) -> Vec<Value> {
+        let text = message.to_string();
+        let bytes = text.clone().into_bytes();
+        let len = bytes.len() as u64;
+        server
+            .handle_line(&LineFrame {
+                bytes,
+                len,
+                oversized: false,
+            })
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn tool_names(replies: &[Value]) -> Vec<String> {
+        replies[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a3_2_handshake_job_progress_cancel_and_updated() {
+        let mut service = AgentService::headless();
+        let session = service.open_session();
+        let job_id = service
+            .jobs_mut(session)
+            .unwrap()
+            .enqueue(Box::new(CountingJob { steps: 3, done: 0 }), None)
+            .unwrap();
+        assert_eq!(job_id.to_string(), "j1");
+        let mut server = Server::new(&mut service, session);
+
+        // The second AK1 handshake revision (2025-06-18): no tasks capability (AQ15).
+        let replies = feed(&mut server, &handshake_init("2025-06-18"));
+        assert!(replies[0]["result"]["capabilities"].get("tasks").is_none());
+        feed(&mut server, &initialized_notif());
+
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+        );
+        let names = tool_names(&replies);
+        assert!(names.iter().any(|n| n == "omnia_job_status"), "{names:?}");
+        assert!(names.iter().any(|n| n == "omnia_job_cancel"), "{names:?}");
+
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "resources/subscribe",
+                "params": { "uri": "omnia://jobs/j1" } }),
+        );
+        assert!(replies[0]["result"].is_object(), "{replies:?}");
+
+        // Status with a progressToken: one polled step reports progress before the
+        // result, then the job's subscribers get `resources/updated`.
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": { "name": "omnia_job_status", "arguments": { "job_id": "j1" },
+                    "_meta": { "progressToken": "tok-1" } } }),
+        );
+        assert_eq!(replies.len(), 3, "{replies:?}");
+        assert_eq!(replies[0]["method"], json!("notifications/progress"));
+        assert_eq!(replies[0]["params"]["progressToken"], json!("tok-1"));
+        assert_eq!(replies[0]["params"]["progress"], json!(1));
+        assert_eq!(replies[0]["params"]["total"], json!(3));
+        assert_eq!(
+            replies[1]["result"]["structuredContent"]["result"]["state"],
+            json!("queued")
+        );
+        assert_eq!(
+            replies[2]["method"],
+            json!("notifications/resources/updated")
+        );
+        assert_eq!(replies[2]["params"]["uri"], json!("omnia://jobs/j1"));
+
+        // Cancel: lands at the next polled step; subscribers are updated.
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": { "name": "omnia_job_cancel", "arguments": { "job_id": "j1" } } }),
+        );
+        assert_eq!(
+            replies[0]["result"]["structuredContent"]["result"]["state"],
+            json!("running")
+        );
+        assert_eq!(
+            replies[1]["method"],
+            json!("notifications/resources/updated"),
+            "{replies:?}"
+        );
+
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": { "name": "omnia_job_status", "arguments": { "job_id": "j1" } } }),
+        );
+        assert_eq!(replies.len(), 1, "terminal jobs emit no further updates");
+        assert_eq!(
+            replies[0]["result"]["structuredContent"]["result"]["state"],
+            json!("cancelled_by_client")
+        );
+
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 8, "method": "resources/read",
+                "params": { "uri": "omnia://jobs/j1" } }),
+        );
+        let text: Value = serde_json::from_str(
+            replies[0]["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(text["state"], json!("cancelled_by_client"));
+
+        // Unknown job: tool error with the structured `job_not_found` code, and the
+        // job resource is not found either.
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                "params": { "name": "omnia_job_status", "arguments": { "job_id": "j9" } } }),
+        );
+        assert_eq!(replies[0]["result"]["isError"], json!(true));
+        assert_eq!(
+            replies[0]["result"]["structuredContent"]["error"]["code"],
+            json!("job_not_found")
+        );
+        let replies = feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "id": 10, "method": "resources/read",
+                "params": { "uri": "omnia://jobs/j9" } }),
+        );
+        assert_eq!(replies[0]["error"]["code"], json!(-32002), "{replies:?}");
+    }
+
+    #[test]
+    fn a3_2_stateless_job_listen_progress_and_cancelled_teardown() {
+        let mut service = AgentService::headless();
+        let session = service.open_session();
+        service
+            .jobs_mut(session)
+            .unwrap()
+            .enqueue(Box::new(CountingJob { steps: 2, done: 0 }), None)
+            .unwrap();
+        let mut server = Server::new(&mut service, session);
+
+        // AQ15 in the stateless era: no tasks extension in `server/discover`.
+        let replies = feed(&mut server, &stateless_req(1, "server/discover", json!({})));
+        assert!(replies[0]["result"]["capabilities"].get("tasks").is_none());
+        let extensions = &replies[0]["result"]["capabilities"]["extensions"];
+        assert!(
+            extensions.is_null() || extensions.get("io.modelcontextprotocol/tasks").is_none(),
+            "{replies:?}"
+        );
+
+        let replies = feed(&mut server, &stateless_req(2, "tools/list", json!({})));
+        let names = tool_names(&replies);
+        assert!(names.iter().any(|n| n == "omnia_job_status"), "{names:?}");
+        assert!(names.iter().any(|n| n == "omnia_job_cancel"), "{names:?}");
+
+        let replies = feed(
+            &mut server,
+            &stateless_req(
+                5,
+                "subscriptions/listen",
+                json!({ "notifications": { "resourceSubscriptions": ["omnia://jobs/j1"] } }),
+            ),
+        );
+        let ack = replies
+            .iter()
+            .find(|m| m["method"] == json!("notifications/subscriptions/acknowledged"))
+            .expect("listen acknowledged");
+        assert_eq!(
+            ack["params"]["notifications"]["resourceSubscriptions"],
+            json!(["omnia://jobs/j1"])
+        );
+
+        // One polled step: progress (numeric token) precedes the result; the listen
+        // stream gets the job update tagged with its subscription id.
+        let mut call = stateless_req(
+            6,
+            "tools/call",
+            json!({ "name": "omnia_job_status", "arguments": { "job_id": "j1" } }),
+        );
+        call["params"]["_meta"]["progressToken"] = json!(42);
+        let replies = feed(&mut server, &call);
+        let progress = replies
+            .iter()
+            .find(|m| m["method"] == json!("notifications/progress"))
+            .expect("progress reported");
+        assert_eq!(progress["params"]["progressToken"], json!(42));
+        assert_eq!(progress["params"]["progress"], json!(1));
+        let updated = replies
+            .iter()
+            .find(|m| m["method"] == json!("notifications/resources/updated"))
+            .expect("job update on listen stream");
+        assert_eq!(updated["params"]["uri"], json!("omnia://jobs/j1"));
+        assert_eq!(
+            updated["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            json!(5)
+        );
+
+        // `notifications/cancelled` tears the listen stream down (10.5): the final
+        // step then emits no update on it.
+        feed(
+            &mut server,
+            &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+                "params": { "requestId": 5 } }),
+        );
+        let replies = feed(
+            &mut server,
+            &stateless_req(
+                7,
+                "tools/call",
+                json!({ "name": "omnia_job_status", "arguments": { "job_id": "j1" } }),
+            ),
+        );
+        assert!(
+            replies
+                .iter()
+                .all(|m| m["method"] != json!("notifications/resources/updated")),
+            "{replies:?}"
+        );
+        assert_eq!(
+            replies[0]["result"]["structuredContent"]["result"]["state"],
+            json!("running")
+        );
     }
 
     // ---- Resources, subscriptions and logging in both eras ---------------------------------

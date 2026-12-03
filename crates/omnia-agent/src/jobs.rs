@@ -738,12 +738,23 @@ impl JobRegistry {
     /// Advances the lowest-id non-terminal, non-detached job by one step.
     /// Returns `None` if no steppable active job exists.
     pub fn step_next(&mut self, host: &mut dyn DocHost) -> Option<JobState> {
+        self.step_next_with_sink(host, &mut NoopProgress)
+    }
+
+    /// Advances the lowest-id non-terminal, non-detached job by one step, forwarding any
+    /// emitted progress to `sink` (A3.2 `poll_job`).
+    /// Returns `None` if no steppable active job exists.
+    pub fn step_next_with_sink(
+        &mut self,
+        host: &mut dyn DocHost,
+        sink: &mut dyn ProgressSink,
+    ) -> Option<JobState> {
         let next_id = self
             .jobs
             .iter()
             .find(|(_, rec)| !rec.phase.is_terminal() && rec.job.is_some())
             .map(|(&id, _)| id)?;
-        self.step_one(next_id, host).ok()
+        self.step_one_with_sink(next_id, host, sink).ok()
     }
 }
 
@@ -1524,11 +1535,11 @@ mod tests {
         };
         assert_eq!(p.completed, 1);
 
-        // Ensure `Request::from_slice` still refuses `job_status`/`job_cancel` until A3.2 wires them.
+        // A3.2 wired `job_status`/`job_cancel`: the decoder now accepts them.
         let raw = br#"{"op":"job_status","params":{"job_id":"j1"}}"#;
         assert_eq!(
-            Request::from_slice(raw).unwrap_err().code(),
-            ErrorCode::UnknownOperation
+            Request::from_slice(raw).unwrap().op().name(),
+            OpName::JobStatus
         );
     }
 

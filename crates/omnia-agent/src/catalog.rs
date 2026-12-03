@@ -8,7 +8,8 @@
 //! An operation whose milestone has not been delivered keeps its DTOs but is not
 //! [`OpSpec::available`]: the catalog does not list it, the request decoder refuses it with
 //! `unknown_operation`, no schema file is committed for it, and so `tools/list` (A1.8), which is
-//! built from the catalog, does not advertise it. `job_status` and `job_cancel` wait for A3.1.
+//! built from the catalog, does not advertise it. `job_status` and `job_cancel` are wired over
+//! MCP by A3.2.
 
 use std::fmt;
 
@@ -195,14 +196,6 @@ const fn document_scoped(op: OpName) -> bool {
     }
 }
 
-/// A row for an operation whose milestone is not delivered yet.
-const fn later(spec: OpSpec) -> OpSpec {
-    OpSpec {
-        available: false,
-        ..spec
-    }
-}
-
 // Flags: [read_only, destructive, idempotent, idempotency_key].
 const READ: [bool; 4] = [true, false, true, false];
 const READ_ONCE: [bool; 4] = [true, false, false, false];
@@ -337,21 +330,21 @@ pub const fn spec(op: OpName) -> OpSpec {
             READ,
             "Render a document or area to a deterministic themed SVG.",
         ),
-        // A3.1 makes these available.
-        OpName::JobStatus => later(row(
+        // Wired over MCP by A3.2 (job model in A3.1).
+        OpName::JobStatus => row(
             op,
             "omnia_job_status",
             &[0],
             [false, false, false, false],
             "Report a job's state and progress.",
-        )),
-        OpName::JobCancel => later(row(
+        ),
+        OpName::JobCancel => row(
             op,
             "omnia_job_cancel",
             &[0],
             [false, false, false, false],
             "Ask a job to stop; it stops at its next step.",
-        )),
+        ),
     }
 }
 
@@ -558,16 +551,16 @@ mod tests {
     }
 
     #[test]
-    fn job_tools_wait_for_a3() {
+    fn a3_2_job_tools_are_available() {
         for op in [OpName::JobStatus, OpName::JobCancel] {
-            assert!(!spec(op).available, "{op}");
-            assert!(Catalog::current().operations.iter().all(|e| e.name != op));
+            assert!(spec(op).available, "{op}");
+            assert!(Catalog::current().operations.iter().any(|e| e.name == op));
         }
         let unavailable = OpName::ALL
             .iter()
             .filter(|&&op| !spec(op).available)
             .count();
-        assert_eq!(unavailable, 2);
+        assert_eq!(unavailable, 0);
     }
 
     #[test]

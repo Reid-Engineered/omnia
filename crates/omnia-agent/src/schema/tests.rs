@@ -1264,8 +1264,8 @@ fn ainv11_generation_is_deterministic_and_covers_the_catalog() {
         assert_eq!(*text, to_canonical_json(&value), "{name} is canonical");
     }
     assert!(
-        schema_text("job_status.params").is_none(),
-        "A3 operations are unpublished"
+        schema_text("job_status.params").is_some(),
+        "A3.2 publishes the job operation schemas"
     );
 }
 
@@ -1281,33 +1281,13 @@ fn ainv11_decoder_dispatches_exactly_the_catalog() {
     for &op in OpName::ALL {
         let sample = operation_for(op).new_tree(&mut runner).unwrap().current();
         assert_eq!(sample.name(), op);
-        if listed.contains(&op) {
-            let req = Request::new(sample, None).unwrap();
-            let envelope = req.to_json().parse::<Request>();
-            let arguments = Request::from_arguments(op, req.to_arguments().as_bytes());
-            assert_eq!(envelope.unwrap().op().name(), op);
-            assert_eq!(arguments.unwrap().op().name(), op);
-        } else {
-            assert!(matches!(op, OpName::JobStatus | OpName::JobCancel), "{op}");
-            let params = json!({ "job_id": "j1" });
-            let envelope =
-                Request::from_envelope_value(json!({ "op": op.as_str(), "params": params }));
-            let arguments = Request::from_arguments_value(op, params);
-            assert_eq!(
-                Request::new(sample, None).unwrap_err().code(),
-                ErrorCode::UnknownOperation
-            );
-            assert_eq!(
-                envelope.unwrap_err().code(),
-                ErrorCode::UnknownOperation,
-                "{op}"
-            );
-            assert_eq!(
-                arguments.unwrap_err().code(),
-                ErrorCode::UnknownOperation,
-                "{op}"
-            );
-        }
+        // Every operation is listed since A3.2 delivered the last unavailable pair.
+        assert!(listed.contains(&op), "{op}");
+        let req = Request::new(sample, None).unwrap();
+        let envelope = req.to_json().parse::<Request>();
+        let arguments = Request::from_arguments(op, req.to_arguments().as_bytes());
+        assert_eq!(envelope.unwrap().op().name(), op);
+        assert_eq!(arguments.unwrap().op().name(), op);
     }
     let err = r#"{"op":"omnia_inspect","params":{}}"#.parse::<Request>().unwrap_err();
     assert_eq!(err.code(), ErrorCode::UnknownOperation);
@@ -1443,9 +1423,13 @@ fn malformed_requests_get_typed_errors() {
         ErrorCode::UnknownOperation
     );
     assert_eq!(
-        code_of(r#"{"op":"job_status","params":{"job_id":"j1"}}"#).0,
-        ErrorCode::UnknownOperation,
-        "job tools wait for A3"
+        r#"{"op":"job_status","params":{"job_id":"j1"}}"#.parse::<Request>().unwrap().op().name(),
+        OpName::JobStatus,
+        "A3.2: job tools are dispatched"
+    );
+    assert_eq!(
+        violation_at(r#"{"op":"job_status","params":{"job_id":"x1"}}"#),
+        "/params/job_id"
     );
     assert_eq!(violation_at(r#"{"params":{}}"#), "");
     assert_eq!(violation_at(r#"{"op":3,"params":{}}"#), "/op");
