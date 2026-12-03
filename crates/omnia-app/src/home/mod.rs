@@ -1290,7 +1290,10 @@ mod tests {
         let sample = dir.path.join("launch.omnia");
         write_sample_omnia(&sample, 2);
 
+        let prefs_path = dir.path.join("prefs.ron");
+        crate::persist::Prefs::default().save(&prefs_path).unwrap();
         cx.update(|cx| {
+            cx.set_global(crate::PrefsPath(prefs_path));
             cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
         });
         let h_empty = cx
