@@ -7,8 +7,10 @@
 //! zoom, simulation time, counts) live in `readout.rs`; a status update never re-renders
 //! this view (UINV2). It never reads the canvas while rendering.
 
-use crate::theme;
-use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use crate::{chrome::tab_order, theme, widgets::button::no_pointer_focus};
+use gpui::{
+    Context, FocusHandle, IntoElement, Render, Role, SharedString, Window, div, prelude::*, px,
+};
 use omnia_theme::Theme;
 use std::time::Duration;
 
@@ -34,6 +36,7 @@ pub struct StatusBar {
     message: SharedString,
     hint: SharedString,
     theme: &'static Theme,
+    focus: Option<FocusHandle>,
     renders: u64,
     /// Bumped on every message change, so a stale 5 s timer cannot clear a newer message.
     message_gen: u64,
@@ -45,9 +48,15 @@ impl StatusBar {
             message: DEFAULT_MESSAGE.into(),
             hint: SharedString::default(),
             theme,
+            focus: None,
             renders: 0,
             message_gen: 0,
         }
+    }
+
+    /// Focus handle at the `STATUS_BAR` tab stop (`UINV12`), initialized on first render.
+    pub fn focus_handle(&self) -> Option<&FocusHandle> {
+        self.focus.as_ref()
     }
 
     /// Follows the active tab (UD4, UD18): the message and hint belong to the previous tab's
@@ -113,9 +122,28 @@ impl StatusBar {
 }
 
 impl Render for StatusBar {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        div()
+        let focus = self
+            .focus
+            .get_or_insert_with(|| {
+                cx.focus_handle()
+                    .tab_index(tab_order::STATUS_BAR)
+                    .tab_stop(true)
+            })
+            .clone();
+        let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
+        let hint_label = if self.hint.is_empty() {
+            SharedString::from("No tool hint")
+        } else {
+            self.hint.clone()
+        };
+        no_pointer_focus(div().id("status-bar"))
+            .debug_selector(|| "status-bar".to_owned())
+            .role(Role::Status)
+            .aria_label("Status bar")
+            .track_focus(&focus)
+            .relative()
             .w_full()
             .h(px(STATUS_BAR_HEIGHT))
             .flex()
@@ -130,6 +158,8 @@ impl Render for StatusBar {
                 div()
                     .id("status-message")
                     .debug_selector(|| "status-message".to_owned())
+                    .role(Role::Status)
+                    .aria_label(self.message.clone())
                     .flex_none()
                     .w(px(MESSAGE_WIDTH))
                     .ml(px(MESSAGE_X))
@@ -140,6 +170,8 @@ impl Render for StatusBar {
                 div()
                     .id("status-hint")
                     .debug_selector(|| "status-hint".to_owned())
+                    .role(Role::Status)
+                    .aria_label(hint_label)
                     .flex_1()
                     .min_w_0()
                     .ml(px(HINT_GAP))
@@ -150,6 +182,8 @@ impl Render for StatusBar {
                 div()
                     .id("status-erc")
                     .debug_selector(|| "status-erc".to_owned())
+                    .role(Role::Status)
+                    .aria_label(ERC_NOT_RUN)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -164,6 +198,17 @@ impl Render for StatusBar {
                     )
                     .child(ERC_NOT_RUN),
             )
+            .when(focus_visible, |bar| {
+                bar.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .border_2()
+                        .border_color(theme::color(self.theme.focus_ring)),
+                )
+            })
     }
 }
 

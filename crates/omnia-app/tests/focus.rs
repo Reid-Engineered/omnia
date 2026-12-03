@@ -1,0 +1,1145 @@
+//! Headless keyboard-reach, tab-order, focus-restoration, and accessibility tests (`U4.5`: `UINV12`,
+//! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`).
+
+use gpui::{
+    Action, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, Modifiers,
+    ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, prelude::*, px, size,
+};
+use omnia_app::{
+    Shell, Workspace,
+    actions::{
+        ACTIONS, About, CanvasEdits, CloseTab, CommandState, Copy, Cut, Delete, InstrumentKind,
+        KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open, OpenRecent,
+        Paste, PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab,
+        Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind,
+        SelectAll, SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
+        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup,
+        ToolsUnavailable, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut,
+        action_spec, toolbar_actions,
+    },
+    chrome::{
+        menu_bar::{MenuBar, MenuBarMode},
+        tab_strip::toggle_selector,
+        toolbar::PLACE_CATEGORIES,
+    },
+    dialogs::{ErrorDialog, UnsavedDialog, UnsavedItem},
+    files::{ErrorAction, FileError, FileErrorReport},
+    instruments::strip::item_selector,
+    key_target::{KeyTarget, KeyTargetRouter},
+    keymap,
+    panels::Panel,
+    parts::picker::{PickerPopover, part_menu},
+    theme::{ActiveTheme, ThemeChoice},
+};
+use omnia_doc::{Doc, Pt};
+use omnia_parts::Catalog;
+use omnia_symbols::SymbolLibrary;
+use std::{cell::RefCell, collections::HashSet, path::PathBuf, rc::Rc};
+
+const SHEET_POINT: Point<Pixels> = point(px(700.0), px(500.0));
+
+struct ShellFixture {
+    shell: Entity<Shell>,
+    workspace: Entity<Workspace>,
+    canvas: Entity<omnia_canvas::SheetCanvas>,
+}
+
+fn open_shell(cx: &mut TestAppContext) -> (ShellFixture, &mut VisualTestContext) {
+    cx.update(|cx| {
+        ActiveTheme::install(cx);
+        let bindings = keymap::default_bindings();
+        assert!(keymap::conflicts(&bindings).is_empty(), "UINV4");
+        cx.bind_keys(bindings);
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+        Shell::new(workspace, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let fixture = cx.update(|_, cx| {
+        let workspace = shell.read(cx).workspace().expect("workspace").clone();
+        let canvas = workspace.read(cx).canvas().expect("canvas").clone();
+        ShellFixture {
+            shell: shell.clone(),
+            workspace,
+            canvas,
+        }
+    });
+    (fixture, cx)
+}
+
+impl ShellFixture {
+    fn focused(&self, handle: &FocusHandle, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, _| handle.is_focused(window))
+    }
+
+    fn sheet_focused(&self, cx: &mut VisualTestContext) -> bool {
+        let handle = cx.update(|_, cx| {
+            self.workspace
+                .read(cx)
+                .canvas()
+                .unwrap_or(&self.canvas)
+                .read(cx)
+                .focus_handle()
+                .clone()
+        });
+        self.focused(&handle, cx)
+    }
+
+    fn sheet_paints(&self, cx: &mut VisualTestContext) -> u64 {
+        cx.update(|_, cx| {
+            self.workspace
+                .read(cx)
+                .canvas()
+                .unwrap_or(&self.canvas)
+                .read(cx)
+                .render_count()
+        })
+    }
+
+    fn router_target(&self, cx: &mut VisualTestContext) -> KeyTarget {
+        cx.update(|_, cx| self.shell.read(cx).router().read(cx).target())
+    }
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"))
+}
+
+fn click_on(cx: &mut VisualTestContext, selector: &str) {
+    let at = bounds(cx, selector).center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn move_to(cx: &mut VisualTestContext, selector: &str) {
+    let at = bounds(cx, selector).center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn keyboard_modality(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.last_input_was_keyboard())
+}
+
+fn to_mouse(h: &ShellFixture, cx: &mut VisualTestContext) {
+    let switches = u64::from(keyboard_modality(cx));
+    let before = h.sheet_paints(cx);
+    cx.simulate_mouse_move(SHEET_POINT, None, Modifiers::none());
+    cx.run_until_parked();
+    let paints = h.sheet_paints(cx) - before;
+    assert!(!keyboard_modality(cx));
+    assert!(
+        paints <= switches,
+        "to_mouse: {paints} paints for {switches} modality switches"
+    );
+}
+
+type TabStops = Vec<(&'static str, FocusHandle)>;
+
+fn collect_expected_tab_stops(
+    h: &ShellFixture,
+    cx: &mut VisualTestContext,
+) -> (TabStops, TabStops) {
+    cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        let state = *ws.command_state().expect("state").read(cx);
+        let menu = ws.menu_bar().expect("menu bar").read(cx);
+        let toolbar = ws.toolbar().expect("toolbar").read(cx);
+        let picker = toolbar.picker().read(cx);
+        let layer = ws.instrument_layer().expect("instrument layer").read(cx);
+        let strip = ws.instrument_strip().expect("instrument strip").read(cx);
+        let tabs = ws.tab_strip().expect("tab strip").read(cx);
+        let status = ws.status_bar().expect("status bar").read(cx);
+
+        let mut enabled = Vec::new();
+        let mut disabled = Vec::new();
+
+        // 1. Menu bar (`UINV12`).
+        enabled.push(("menu-bar", menu.focus_handle().clone()));
+
+        // 2. Toolbar (`UINV12`): File, Edit, Zoom, Place categories, In use, Analysis, Sim.
+        for group in [ToolbarGroup::File, ToolbarGroup::Edit, ToolbarGroup::Zoom] {
+            for spec in toolbar_actions(group) {
+                let handle = toolbar
+                    .action_focus(spec.id)
+                    .expect("toolbar focus handle")
+                    .clone();
+                if (spec.enabled)(&state) {
+                    enabled.push((spec.id, handle));
+                } else {
+                    disabled.push((spec.id, handle));
+                }
+            }
+        }
+        for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
+            let handle = picker.trigger_focus(PickerPopover::Category(index)).clone();
+            if picker.category(index).is_empty() {
+                disabled.push((category.id, handle));
+            } else {
+                enabled.push((category.id, handle));
+            }
+        }
+        let in_use_handle = picker.trigger_focus(PickerPopover::InUse).clone();
+        if picker.in_use_total() > 0 {
+            enabled.push(("toolbar-in-use", in_use_handle));
+        } else {
+            disabled.push(("toolbar-in-use", in_use_handle));
+        }
+        enabled.push(("toolbar-analysis", toolbar.analysis_focus().clone()));
+        for spec in toolbar_actions(ToolbarGroup::Sim) {
+            let handle = toolbar
+                .action_focus(spec.id)
+                .expect("sim focus handle")
+                .clone();
+            if (spec.enabled)(&state) {
+                enabled.push((spec.id, handle));
+            } else {
+                disabled.push((spec.id, handle));
+            }
+        }
+
+        // 3. Sheet (`UINV12`): read the currently active document's canvas, not an older tab's.
+        enabled.push((
+            "sheet",
+            ws.canvas()
+                .expect("active canvas")
+                .read(cx)
+                .focus_handle()
+                .clone(),
+        ));
+
+        // 4. Floating instrument frames in z-order (`UINV12`).
+        // Multimeter was raised over Oscilloscope, so z-order is Oscilloscope then Multimeter.
+        for kind in [InstrumentKind::Oscilloscope, InstrumentKind::Multimeter] {
+            if let Some(frame) = layer.frame_focus(kind, cx) {
+                enabled.push(("instrument-frame", frame));
+            }
+            if let Some(close) = layer.close_button_focus(kind, cx) {
+                enabled.push(("instrument-close", close));
+            }
+        }
+
+        // 5. Docked instrument strip (`UINV12`).
+        for kind in InstrumentKind::ALL {
+            let handle = strip.item_focus(kind).expect("strip item focus").clone();
+            enabled.push(("instrument-strip-item", handle));
+        }
+
+        // 6. Tabs and "+" (`UINV12`).
+        for index in 0..ws.documents().len() {
+            enabled.push(("tab", tabs.tab_focus(index).expect("tab focus").clone()));
+        }
+        enabled.push(("tab-new", tabs.new_tab_focus().expect("new tab").clone()));
+
+        // 7. Panel toggles (`UINV12`).
+        for panel in Panel::ALL {
+            enabled.push((
+                "panel-toggle",
+                tabs.toggle_focus(panel).expect("toggle").clone(),
+            ));
+        }
+
+        // 8. Status bar (`UINV12`).
+        enabled.push((
+            "status-bar",
+            status.focus_handle().expect("status focus").clone(),
+        ));
+
+        (enabled, disabled)
+    })
+}
+
+fn tab_until(cx: &mut VisualTestContext, h: &ShellFixture, target: &FocusHandle, max_steps: usize) {
+    for _ in 0..max_steps {
+        if h.focused(target, cx) {
+            return;
+        }
+        press(cx, "tab");
+    }
+    panic!("failed to reach target focus handle within {max_steps} Tab presses");
+}
+
+#[gpui::test]
+fn uinv12_tab_and_shift_tab_cycle_workspace_in_order(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    assert!(h.sheet_focused(cx), "sheet starts focused");
+
+    // Open a second tab and two floating instruments; raise Multimeter so z-order is
+    // [Oscilloscope, Multimeter].
+    cx.update(|window, cx| {
+        h.workspace.update(cx, |ws, cx| {
+            let _ = ws.new_document(window, cx);
+            let layer = ws.instrument_layer().expect("layer").clone();
+            layer.update(cx, |layer, cx| {
+                layer.open(InstrumentKind::Multimeter, window, cx);
+                layer.open(InstrumentKind::Oscilloscope, window, cx);
+                layer.open(InstrumentKind::Multimeter, window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    let (expected, disabled) = collect_expected_tab_stops(&h, cx);
+    let sheet_pos = expected
+        .iter()
+        .position(|(name, _)| *name == "sheet")
+        .expect("sheet in expected stops");
+
+    // Step forward around the entire cycle and wrap back cleanly (`UINV12`, `UG8`).
+    let total = expected.len();
+    for step in 1..=(total + 2) {
+        press(cx, "tab");
+        let (expected_name, expected_handle) = &expected[(sheet_pos + step) % total];
+        let actual_name = cx.update(|window, _| {
+            expected
+                .iter()
+                .find(|(_, handle)| handle.is_focused(window))
+                .map(|(name, _)| *name)
+        });
+        assert!(
+            h.focused(expected_handle, cx),
+            "Tab step {step}: expected {expected_name}, got {actual_name:?}"
+        );
+        for (disabled_name, disabled_handle) in &disabled {
+            assert!(
+                !h.focused(disabled_handle, cx),
+                "Tab step {step}: landed on disabled stop {disabled_name}"
+            );
+        }
+    }
+
+    // Current focus is `(sheet_pos + total + 2) % total`; Shift+Tab walks backwards in exact order.
+    let mut cursor = (sheet_pos + total + 2) % total;
+    for step in 1..=(total + 2) {
+        press(cx, "shift-tab");
+        cursor = (cursor + total - 1) % total;
+        let (expected_name, expected_handle) = &expected[cursor];
+        let actual_name = cx.update(|window, _| {
+            expected
+                .iter()
+                .find(|(_, handle)| handle.is_focused(window))
+                .map(|(name, _)| *name)
+        });
+        assert!(
+            h.focused(expected_handle, cx),
+            "Shift+Tab step {step}: expected {expected_name}, got {actual_name:?}"
+        );
+    }
+
+    // Close the instrument key target back to Sheet (UD3 / UINV12), then drive TabStrip controls
+    // strictly via Tab + Enter / Space.
+    press(cx, "escape");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    let sheet_handle = expected[sheet_pos].1.clone();
+    tab_until(cx, &h, &sheet_handle, total + 1);
+
+    // Activate new-tab and panel toggle strictly via Tab + Enter / Space.
+    let (tab_new, toggle_toolbox) = cx.update(|_, cx| {
+        let tabs = h.workspace.read(cx).tab_strip().unwrap().read(cx);
+        (
+            tabs.new_tab_focus().unwrap().clone(),
+            tabs.toggle_focus(Panel::Toolbox).unwrap().clone(),
+        )
+    });
+    tab_until(cx, &h, &tab_new, total + 1);
+    press(cx, "enter");
+    assert_eq!(
+        cx.update(|_, cx| h.workspace.read(cx).documents().len()),
+        3,
+        "Enter on focused tab-new creates a new tab"
+    );
+    tab_until(cx, &h, &toggle_toolbox, total + 4);
+    press(cx, "space");
+    assert!(
+        cx.update(|_, cx| {
+            h.workspace
+                .read(cx)
+                .tab_strip()
+                .unwrap()
+                .read(cx)
+                .is_panel_open(Panel::Toolbox)
+        }),
+        "Space on focused panel toggle opens Toolbox"
+    );
+
+    // Enabling edit.undo / simulate.run puts them into the Tab cycle at their UD/UINV12 positions.
+    cx.update(|_, cx| {
+        let state = h.workspace.read(cx).command_state().unwrap().clone();
+        state.update(cx, |s, cx| {
+            s.can_undo = true;
+            s.canvas_edits = CanvasEdits::workspace();
+            s.sim = SimState::Idle;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let (undo_focus, run_focus) = cx.update(|_, cx| {
+        let tb = h.workspace.read(cx).toolbar().unwrap().read(cx);
+        (
+            tb.action_focus("edit.undo").unwrap().clone(),
+            tb.action_focus("simulate.run").unwrap().clone(),
+        )
+    });
+    tab_until(cx, &h, &undo_focus, total + 8);
+    assert!(h.focused(&undo_focus, cx));
+    tab_until(cx, &h, &run_focus, total + 8);
+    assert!(h.focused(&run_focus, cx));
+}
+
+#[gpui::test]
+fn uinv12_esc_returns_focus_and_key_target(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+
+    let (menu_entity, menu_focus) = cx.update(|_, cx| {
+        let menu = h.workspace.read(cx).menu_bar().unwrap().clone();
+        let focus = menu.read(cx).focus_handle().clone();
+        (menu, focus)
+    });
+
+    // 1. Menu bar: Tab onto it, Enter opens File, first Esc closes menu keeping focus on bar,
+    // second Esc returns focus to the sheet.
+    tab_until(cx, &h, &menu_focus, 80);
+    assert!(h.focused(&menu_focus, cx));
+    press(cx, "enter");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Open(TopMenu::File)
+    );
+    assert_eq!(h.router_target(cx), KeyTarget::Menu);
+
+    press(cx, "escape");
+    assert_eq!(
+        cx.update(|_, cx| menu_entity.read(cx).mode()),
+        MenuBarMode::Closed
+    );
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.focused(&menu_focus, cx));
+
+    press(cx, "escape");
+    assert!(
+        h.sheet_focused(cx),
+        "Esc on closed focused menu bar returns focus to sheet"
+    );
+
+    // 2. Floating instrument frame: Tab into frame, Esc releases key target AND returns focus.
+    let (layer, frame_focus, close_focus) = cx.update(|window, cx| {
+        let layer = h.workspace.read(cx).instrument_layer().unwrap().clone();
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::Oscilloscope, window, cx)
+        });
+        let frame = layer
+            .read(cx)
+            .frame_focus(InstrumentKind::Oscilloscope, cx)
+            .unwrap();
+        let close = layer
+            .read(cx)
+            .close_button_focus(InstrumentKind::Oscilloscope, cx)
+            .unwrap();
+        (layer, frame, close)
+    });
+    cx.run_until_parked();
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+
+    tab_until(cx, &h, &frame_focus, 10);
+    assert!(h.focused(&frame_focus, cx));
+    press(cx, "escape");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(
+        h.sheet_focused(cx),
+        "Esc from keyboard-focused FloatingFrame returns focus to sheet"
+    );
+
+    // Tab onto the frame's close button; Esc returns focus to the sheet even when key target is Sheet.
+    tab_until(cx, &h, &close_focus, 10);
+    assert!(h.focused(&close_focus, cx));
+    press(cx, "escape");
+    assert!(
+        h.sheet_focused(cx),
+        "Esc on focused close button returns focus to sheet"
+    );
+
+    // Tab onto the close button and activate with Enter -> frame closes and focus returns to sheet.
+    tab_until(cx, &h, &close_focus, 10);
+    press(cx, "enter");
+    assert!(
+        !cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::Oscilloscope)),
+        "Enter on frame close button closes frame"
+    );
+    assert!(
+        h.sheet_focused(cx),
+        "closing frame from keyboard returns focus to sheet"
+    );
+
+    // 3. Modal dialogs: Preferences, Shortcuts (Tab scroll <-> close), About (Tab scroll <-> close).
+    cx.update(|window, cx| {
+        h.shell
+            .update(cx, |s, cx| s.open_preferences_dialog(window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert!(!h.sheet_focused(cx));
+    press(cx, "escape");
+    assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+    assert!(
+        h.sheet_focused(cx),
+        "Esc from Preferences returns focus to sheet"
+    );
+
+    for open_dialog in [
+        Shell::open_shortcuts_dialog as fn(&mut Shell, &mut Window, &mut Context<Shell>),
+        Shell::open_about_dialog as fn(&mut Shell, &mut Window, &mut Context<Shell>),
+    ] {
+        cx.update(|window, cx| {
+            h.shell
+                .update(cx, |shell, cx| open_dialog(shell, window, cx));
+        });
+        cx.run_until_parked();
+        let initial = cx.update(|window, cx| window.focused(cx));
+        press(cx, "tab");
+        let after_tab = cx.update(|window, cx| window.focused(cx));
+        assert_ne!(
+            initial, after_tab,
+            "Tab inside Shortcuts/About dialog must move focus from scroll list to Close button"
+        );
+        press(cx, "shift-tab");
+        let after_back = cx.update(|window, cx| window.focused(cx));
+        assert_eq!(initial, after_back);
+        press(cx, "escape");
+        assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
+        assert!(h.sheet_focused(cx));
+    }
+}
+
+#[gpui::test]
+fn uq14_pointer_activation_keeps_focus_and_zero_shell_paints(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    to_mouse(&h, cx);
+    assert!(h.sheet_focused(cx));
+
+    // Menu click + hover + Esc (`UTC-menu-mouse`, `UQ14`, `UQ15`).
+    let paints_before = h.sheet_paints(cx);
+    click_on(cx, "menu-file");
+    assert_eq!(h.router_target(cx), KeyTarget::Menu);
+    assert!(h.sheet_focused(cx));
+    move_to(cx, "menu-view");
+    assert_eq!(h.sheet_paints(cx), paints_before);
+    assert!(h.sheet_focused(cx));
+
+    let before_esc = h.sheet_paints(cx);
+    press(cx, "escape");
+    let esc_paints = h.sheet_paints(cx) - before_esc;
+    assert!(esc_paints <= 1, "at most one UG17 modality paint on Esc");
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.sheet_focused(cx));
+
+    // Return cleanly to mouse modality before next pointer check.
+    to_mouse(&h, cx);
+
+    // Analysis picker by pointer + Esc.
+    let paints_before = h.sheet_paints(cx);
+    click_on(cx, "toolbar-analysis");
+    assert!(matches!(h.router_target(cx), KeyTarget::Popover(_)));
+    assert!(h.sheet_focused(cx));
+    assert_eq!(h.sheet_paints(cx), paints_before);
+    let before_esc = h.sheet_paints(cx);
+    press(cx, "escape");
+    assert!(h.sheet_paints(cx) - before_esc <= 1);
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.sheet_focused(cx));
+
+    to_mouse(&h, cx);
+
+    // Instrument strip + frame click + Esc (`UTC-instrument`).
+    let paints_before = h.sheet_paints(cx);
+    click_on(cx, &item_selector(InstrumentKind::FunctionGenerator));
+    assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
+    assert!(h.sheet_focused(cx));
+    click_on(cx, "instrument-frame-function_generator");
+    assert!(h.sheet_focused(cx));
+    assert_eq!(h.sheet_paints(cx), paints_before);
+    let before_esc = h.sheet_paints(cx);
+    press(cx, "escape");
+    assert!(h.sheet_paints(cx) - before_esc <= 1);
+    assert_eq!(h.router_target(cx), KeyTarget::Sheet);
+    assert!(h.sheet_focused(cx));
+
+    to_mouse(&h, cx);
+
+    // Chrome buttons & status bar pointer clicks never steal GPUI focus from the sheet.
+    click_on(cx, "tab-new");
+    click_on(cx, toggle_selector(Panel::Toolbox));
+    click_on(cx, "status-bar");
+    assert!(
+        h.sheet_focused(cx),
+        "pointer chrome activation keeps focus on sheet"
+    );
+}
+
+// ---- UINV3 spy root exercising every registry action from keyboard alone ----
+
+struct SpyRoot {
+    state: Entity<CommandState>,
+    menu: Entity<MenuBar>,
+    router: Entity<KeyTargetRouter>,
+    sheet_focus: FocusHandle,
+    executed: Rc<RefCell<HashSet<&'static str>>>,
+}
+
+fn record_dispatched(action: &dyn Action, executed: &Rc<RefCell<HashSet<&'static str>>>) {
+    let mut set = executed.borrow_mut();
+    for spec in ACTIONS {
+        if (spec.build)().partial_eq(action) {
+            set.insert(spec.id);
+        }
+    }
+}
+
+fn on_spy<A: Action>(root: gpui::Div, log: &Rc<RefCell<HashSet<&'static str>>>) -> gpui::Div {
+    let log = log.clone();
+    root.on_action(move |action: &A, _, _| record_dispatched(action, &log))
+}
+
+impl SpyRoot {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Self, Rc<RefCell<HashSet<&'static str>>>) {
+        let router = KeyTargetRouter::install(window, cx);
+        let sheet_focus = cx.focus_handle().tab_index(3_000).tab_stop(true);
+        router.update(cx, |r, _| r.set_sheet_focus(&sheet_focus));
+        window.focus(&sheet_focus, cx);
+
+        let state = cx.new(|_| CommandState {
+            screen: ScreenKind::Workspace,
+            has_document: true,
+            loading: false,
+            tab_count: 2,
+            modified: true,
+            untitled: false,
+            can_undo: true,
+            can_redo: true,
+            has_selection: true,
+            has_clip: true,
+            canvas_edits: CanvasEdits::workspace(),
+            toolbox: false,
+            spreadsheet: false,
+            results: false,
+            full_screen: false,
+            sim: SimState::Idle,
+            theme: ThemeChoice::Graphite,
+        });
+        let library = SymbolLibrary::builtin();
+        let menu = cx.new(|cx| {
+            let mut m = MenuBar::new(state.clone(), library.clone(), cx);
+            let mut doc = Doc::new();
+            if let Some(entry) = part_menu(&library)
+                .into_iter()
+                .flat_map(|group| group.entries)
+                .next()
+                && let Ok(cmd) = Catalog::builtin().place_symbol(
+                    entry.symbol,
+                    Pt::ZERO,
+                    omnia_doc::Orient::IDENTITY,
+                    "R1".into(),
+                    None,
+                )
+            {
+                let _ = doc.apply(cmd);
+            }
+            m.follow_document(&doc, cx);
+            m
+        });
+        let executed = Rc::new(RefCell::new(HashSet::new()));
+        let root = Self {
+            state,
+            menu,
+            router,
+            sheet_focus,
+            executed: executed.clone(),
+        };
+        (root, executed)
+    }
+}
+
+impl Render for SpyRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div()
+            .size_full()
+            .key_context(KeyContext::Shell.as_str())
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .key_context(KeyContext::Workspace.as_str())
+                    .child(
+                        div()
+                            .h(px(36.0))
+                            .w_full()
+                            .flex_none()
+                            .child(self.menu.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("spy-sheet")
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .key_context(KeyContext::Sheet.as_str())
+                            .track_focus(&self.sheet_focus),
+                    ),
+            );
+
+        root = on_spy::<NewDocument>(root, &self.executed);
+        root = on_spy::<Open>(root, &self.executed);
+        root = on_spy::<OpenRecent>(root, &self.executed);
+        root = on_spy::<Save>(root, &self.executed);
+        root = on_spy::<SaveAs>(root, &self.executed);
+        root = on_spy::<Print>(root, &self.executed);
+        root = on_spy::<CloseTab>(root, &self.executed);
+        root = on_spy::<ShowHome>(root, &self.executed);
+        root = on_spy::<Preferences>(root, &self.executed);
+        root = on_spy::<Quit>(root, &self.executed);
+        root = on_spy::<Undo>(root, &self.executed);
+        root = on_spy::<Redo>(root, &self.executed);
+        root = on_spy::<Cut>(root, &self.executed);
+        root = on_spy::<Copy>(root, &self.executed);
+        root = on_spy::<Paste>(root, &self.executed);
+        root = on_spy::<Delete>(root, &self.executed);
+        root = on_spy::<SelectAll>(root, &self.executed);
+        root = on_spy::<Rotate>(root, &self.executed);
+        root = on_spy::<MirrorHorizontal>(root, &self.executed);
+        root = on_spy::<MirrorVertical>(root, &self.executed);
+        root = on_spy::<ZoomIn>(root, &self.executed);
+        root = on_spy::<ZoomOut>(root, &self.executed);
+        root = on_spy::<ZoomArea>(root, &self.executed);
+        root = on_spy::<ZoomFit>(root, &self.executed);
+        root = on_spy::<ToggleFullScreen>(root, &self.executed);
+        root = on_spy::<SetTheme>(root, &self.executed);
+        root = on_spy::<ToggleToolbox>(root, &self.executed);
+        root = on_spy::<ToggleSpreadsheet>(root, &self.executed);
+        root = on_spy::<ToggleResults>(root, &self.executed);
+        root = on_spy::<PlaceWire>(root, &self.executed);
+        root = on_spy::<PlaceNetLabel>(root, &self.executed);
+        root = on_spy::<PlacePart>(root, &self.executed);
+        root = on_spy::<TransientAnalysis>(root, &self.executed);
+        root = on_spy::<RunSimulation>(root, &self.executed);
+        root = on_spy::<PauseSimulation>(root, &self.executed);
+        root = on_spy::<StopSimulation>(root, &self.executed);
+        root = on_spy::<ToolsUnavailable>(root, &self.executed);
+        root = on_spy::<ReportsUnavailable>(root, &self.executed);
+        root = on_spy::<ToggleInstrument>(root, &self.executed);
+        root = on_spy::<NextTab>(root, &self.executed);
+        root = on_spy::<PreviousTab>(root, &self.executed);
+        root = on_spy::<ShowShortcuts>(root, &self.executed);
+        root = on_spy::<About>(root, &self.executed);
+
+        let root = MenuBar::attach_actions(&self.menu, root);
+        KeyTargetRouter::attach(&self.router, root)
+    }
+}
+
+fn reopen_menu_path(cx: &mut VisualTestContext, menu_idx: usize, path_steps: &[usize]) {
+    // Open top-level menu `menu_idx` via F10 + Right * menu_idx + Down (all keyboard).
+    press(cx, "f10");
+    for _ in 0..menu_idx {
+        press(cx, "right");
+    }
+    press(cx, "down");
+    for &steps in path_steps {
+        for _ in 0..steps {
+            press(cx, "down");
+        }
+        press(cx, "enter");
+    }
+}
+
+fn walk_menu_level(
+    cx: &mut VisualTestContext,
+    menu: &Entity<MenuBar>,
+    menu_idx: usize,
+    prefix: &mut Vec<usize>,
+) {
+    reopen_menu_path(cx, menu_idx, prefix);
+    let Some(first) = cx.update(|_, cx| menu.read(cx).highlighted().last().copied().flatten())
+    else {
+        // Empty submenu (e.g. Open Recent): close back out cleanly with Esc.
+        for _ in 0..=prefix.len() {
+            press(cx, "escape");
+        }
+        return;
+    };
+
+    let mut visited = Vec::new();
+    let mut step_idx = 0usize;
+    loop {
+        let cur = cx.update(|_, cx| menu.read(cx).highlighted().last().copied().flatten());
+        let Some(row) = cur else {
+            break;
+        };
+        if step_idx > 0 && row == first {
+            break;
+        }
+        visited.push(step_idx);
+        press(cx, "down");
+        step_idx += 1;
+        if step_idx > 64 {
+            panic!("menu level did not wrap cleanly");
+        }
+    }
+    for _ in 0..=prefix.len() {
+        press(cx, "escape");
+    }
+
+    for steps in visited {
+        reopen_menu_path(cx, menu_idx, prefix);
+        for _ in 0..steps {
+            press(cx, "down");
+        }
+        let depth_before = cx.update(|_, cx| menu.read(cx).highlighted().len());
+        let act_before = cx.update(|_, cx| menu.read(cx).activation_count());
+        press(cx, "enter");
+        let mode_after = cx.update(|_, cx| menu.read(cx).mode());
+        let depth_after = cx.update(|_, cx| menu.read(cx).highlighted().len());
+        let act_after = cx.update(|_, cx| menu.read(cx).activation_count());
+
+        if mode_after != MenuBarMode::Closed && depth_after == depth_before + 1 {
+            // Opened a submenu: close out and recurse cleanly by path.
+            for _ in 0..depth_after {
+                press(cx, "escape");
+            }
+            prefix.push(steps);
+            walk_menu_level(cx, menu, menu_idx, prefix);
+            prefix.pop();
+        } else {
+            assert_eq!(
+                act_after,
+                act_before + 1,
+                "Enter on enabled leaf menu row must activate it"
+            );
+            assert_eq!(mode_after, MenuBarMode::Closed);
+        }
+    }
+}
+
+#[gpui::test]
+fn uinv3_every_registry_action_executes_from_keyboard_alone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ActiveTheme::install(cx);
+        cx.bind_keys(keymap::default_bindings());
+    });
+    let executed_holder = Rc::new(RefCell::new(None));
+    let holder_ref = executed_holder.clone();
+    let (spy, cx) = cx.add_window_view(move |window, cx| {
+        let (root, executed) = SpyRoot::new(window, cx);
+        *holder_ref.borrow_mut() = Some(executed);
+        root
+    });
+    cx.simulate_resize(size(px(1440.0), px(900.0)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+
+    let (menu, state, executed) = cx.update(|_, cx| {
+        let s = spy.read(cx);
+        (
+            s.menu.clone(),
+            s.state.clone(),
+            executed_holder.borrow().as_ref().unwrap().clone(),
+        )
+    });
+
+    // 1. Traverse all menus with SimState::Idle from keyboard alone.
+    for menu_idx in 0..TopMenu::ALL.len() {
+        let mut prefix = Vec::new();
+        walk_menu_level(cx, &menu, menu_idx, &mut prefix);
+    }
+
+    // 2. Flip to SimState::Running and traverse Simulate menu (`Pause` & `Stop`).
+    cx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.sim = SimState::Running;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let sim_idx = TopMenu::ALL
+        .iter()
+        .position(|m| *m == TopMenu::Simulate)
+        .expect("Simulate menu");
+    let mut prefix = Vec::new();
+    walk_menu_level(cx, &menu, sim_idx, &mut prefix);
+
+    // Restore SimState::Idle so bound shortcuts cover Run as well.
+    let idle_state = CommandState {
+        sim: SimState::Idle,
+        ..cx.update(|_, cx| *state.read(cx))
+    };
+    let running_state = CommandState {
+        sim: SimState::Running,
+        ..idle_state
+    };
+    let mut non_enableable = Vec::new();
+    let executed_menu = executed.borrow().clone();
+    for spec in ACTIONS {
+        let can_enable = (spec.enabled)(&idle_state) || (spec.enabled)(&running_state);
+        if can_enable {
+            assert!(
+                executed_menu.contains(spec.id),
+                "UINV3: registry action {} was not executed by keyboard-only menu traversal",
+                spec.id
+            );
+        } else {
+            non_enableable.push(spec.id);
+        }
+    }
+    assert_eq!(
+        non_enableable,
+        [
+            "file.print",
+            "place.net_label",
+            "tools.unavailable",
+            "reports.unavailable",
+        ],
+        "unexpected permanently disabled actions in ACTIONS"
+    );
+
+    // 3. Clear executed log and verify every action in ACTIONS with a binding also executes via shortcut!
+    executed.borrow_mut().clear();
+    cx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            *s = idle_state;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    for spec in ACTIONS {
+        for binding in spec.bindings {
+            press(cx, binding.keys);
+            assert!(
+                executed.borrow().contains(spec.id),
+                "UINV3: bound shortcut {:?} for {} did not execute",
+                binding.keys,
+                spec.id
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+
+    // Open a floating instrument so frame ids/bounds exist as well.
+    cx.update(|window, cx| {
+        let layer = h.workspace.read(cx).instrument_layer().unwrap().clone();
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::Multimeter, window, cx)
+        });
+    });
+    cx.run_until_parked();
+
+    // Every chrome control exposes its expected element id/debug_selector (`UG9`).
+    let mut expected_ids = vec![
+        "title-bar",
+        "window-title",
+        "menu-bar",
+        "menu-bar-labels",
+        "toolbar",
+        "toolbar-group-file",
+        "toolbar-group-edit",
+        "toolbar-group-zoom",
+        "toolbar-place-strip",
+        "toolbar-in-use",
+        "toolbar-analysis",
+        "toolbar-run-controls",
+        "toolbar-time-pill",
+        "instruments-strip",
+        "tab-strip",
+        "tab-list",
+        "tab-0",
+        "tab-new",
+        "tab-toggles",
+        toggle_selector(Panel::Toolbox),
+        toggle_selector(Panel::Spreadsheet),
+        toggle_selector(Panel::Results),
+        "status-bar",
+        "status-message",
+        "status-hint",
+        "status-erc",
+        "instrument-frame-multimeter",
+        "instrument-frame-multimeter-header",
+        "instrument-frame-multimeter-title",
+        "instrument-frame-multimeter-close",
+    ];
+    for menu in TopMenu::ALL {
+        expected_ids.push(Box::leak(
+            format!("menu-{}", menu.label().to_lowercase()).into_boxed_str(),
+        ));
+    }
+    for kind in InstrumentKind::ALL {
+        expected_ids.push(Box::leak(item_selector(kind).into_boxed_str()));
+    }
+    for spec in ACTIONS {
+        if !matches!(spec.toolbar, omnia_app::actions::ToolbarPlace::None) {
+            expected_ids.push(Box::leak(format!("toolbar-{}", spec.id).into_boxed_str()));
+        }
+    }
+    for id in expected_ids {
+        assert!(
+            cx.debug_bounds(id).is_some(),
+            "missing chrome control debug_bounds / ElementId: {id}"
+        );
+    }
+
+    // Zero layout shift when keyboard-focused with 2 px focus ring (`UD20`, `UK2`, `UK5`, `UK6`).
+    let ring_checks: [(&str, FocusHandle); 7] = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        let menu = ws.menu_bar().unwrap().read(cx);
+        let tb = ws.toolbar().unwrap().read(cx);
+        let layer = ws.instrument_layer().unwrap().read(cx);
+        let tabs = ws.tab_strip().unwrap().read(cx);
+        let status = ws.status_bar().unwrap().read(cx);
+        [
+            ("menu-bar-labels", menu.focus_handle().clone()),
+            ("toolbar-analysis", tb.analysis_focus().clone()),
+            (
+                "instrument-frame-multimeter",
+                layer.frame_focus(InstrumentKind::Multimeter, cx).unwrap(),
+            ),
+            ("tab-0", tabs.tab_focus(0).unwrap().clone()),
+            ("tab-new", tabs.new_tab_focus().unwrap().clone()),
+            (
+                toggle_selector(Panel::Toolbox),
+                tabs.toggle_focus(Panel::Toolbox).unwrap().clone(),
+            ),
+            ("status-bar", status.focus_handle().unwrap().clone()),
+        ]
+    });
+    let idle_bounds: Vec<_> = ring_checks.iter().map(|(id, _)| bounds(cx, id)).collect();
+    for ((id, handle), expected_bounds) in ring_checks.iter().zip(idle_bounds.iter()) {
+        tab_until(cx, &h, handle, 80);
+        assert!(keyboard_modality(cx));
+        assert!(h.focused(handle, cx));
+        assert_eq!(
+            bounds(cx, id),
+            *expected_bounds,
+            "focus ring on {id} shifted layout bounds"
+        );
+    }
+
+    // Theme `focus_ring` token is visible (`alpha > 0`) in Graphite and Gray (`UQ6`).
+    let themes = cx.update(|_, cx| {
+        [
+            omnia_app::theme::theme(cx).focus_ring,
+            omnia_theme::GRAPHITE.focus_ring,
+            omnia_theme::GRAY.focus_ring,
+        ]
+    });
+    for ring in themes {
+        assert!(ring.a > 0.0, "focus_ring theme token must be visible");
+    }
+
+    // `toolbar-file.print` (`enabled: never`) and empty pickers never accept focus during Tab.
+    let disabled_handles = cx.update(|_, cx| {
+        let tb = h.workspace.read(cx).toolbar().unwrap().read(cx);
+        let picker = tb.picker().read(cx);
+        vec![
+            tb.action_focus("file.print").unwrap().clone(),
+            tb.action_focus("edit.undo").unwrap().clone(),
+            picker.trigger_focus(PickerPopover::InUse).clone(),
+            tb.action_focus("simulate.run").unwrap().clone(),
+        ]
+    });
+    for _ in 0..40 {
+        press(cx, "tab");
+        for handle in &disabled_handles {
+            assert!(!h.focused(handle, cx));
+        }
+    }
+
+    // Dialog chrome controls (`UnsavedDialog`, `ErrorDialog`) also expose their IDs.
+    let (unsaved, dcx) = cx.add_window_view(|_, cx| {
+        ActiveTheme::install(cx);
+        UnsavedDialog::multiple(
+            vec![
+                UnsavedItem {
+                    name: "a.omnia".into(),
+                    path: Some(PathBuf::from("/tmp/a.omnia")),
+                },
+                UnsavedItem {
+                    name: "b.omnia".into(),
+                    path: None,
+                },
+            ],
+            cx,
+        )
+    });
+    dcx.run_until_parked();
+    for id in [
+        "dialog-unsaved",
+        "dialog-unsaved-title",
+        "dialog-unsaved-body",
+        "dialog-unsaved-list",
+        "dialog-unsaved-item-0",
+        "dialog-unsaved-item-1",
+    ] {
+        assert!(dcx.debug_bounds(id).is_some(), "missing {id}");
+    }
+    let _ = unsaved;
+
+    let (err, ecx) = cx.add_window_view(|_, cx| {
+        ActiveTheme::install(cx);
+        ErrorDialog::new(
+            FileErrorReport {
+                title: "Cannot open file".into(),
+                path: Some(PathBuf::from("/tmp/bad.omnia")),
+                rejected_paths: Vec::new(),
+                file_name: "bad.omnia".into(),
+                reason: "Unsupported version".into(),
+                detail: Some("version: 4".into()),
+                error: FileError::Invalid("version: 4".to_owned()),
+                actions: vec![ErrorAction::Cancel],
+            },
+            cx,
+        )
+    });
+    ecx.run_until_parked();
+    for id in [
+        "dialog-error",
+        "dialog-error-title",
+        "dialog-error-file",
+        "dialog-error-reason",
+        "dialog-error-detail",
+    ] {
+        assert!(ecx.debug_bounds(id).is_some(), "missing {id}");
+    }
+    let _ = err;
+
+    // Source audit confirming UD20 `"unavailable"`, roles (`Role::`), and `focus_ring` token usage
+    // across widgets/chrome/instruments/dialogs (`U4.5`).
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut button_src = String::new();
+    let mut layer_src = String::new();
+    std::fs::File::open(root.join("src/widgets/button.rs"))
+        .and_then(|mut f| std::io::Read::read_to_string(&mut f, &mut button_src))
+        .expect("read widgets/button.rs");
+    std::fs::File::open(root.join("src/instruments/layer.rs"))
+        .and_then(|mut f| std::io::Read::read_to_string(&mut f, &mut layer_src))
+        .expect("read instruments/layer.rs");
+    assert!(button_src.contains("aria_description(\"unavailable\")"));
+    assert!(button_src.contains("focus_ring"));
+    assert!(layer_src.contains("Role::Region"));
+    assert!(layer_src.contains("Role::Heading"));
+    assert!(!action_spec("tools.unavailable").unwrap().label.is_empty());
+}

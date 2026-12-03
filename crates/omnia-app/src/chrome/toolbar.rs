@@ -23,6 +23,7 @@
 //! closes it wherever focus is, and a click outside it that lands outside the trigger is
 //! consumed, so the sheet below never takes focus from that press.
 
+use super::tab_order;
 use crate::actions::{
     ActionSpec, CommandState, SimState, ToolbarGroup, TransientAnalysis, action_spec,
     toolbar_actions,
@@ -43,6 +44,7 @@ use gpui::{
 };
 use omnia_symbols::SymbolLibrary;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -211,6 +213,7 @@ pub struct Toolbar {
     /// mouse-down before the trigger's own handler); the trigger press that
     /// closed it must not reopen it. Cleared on the next executor tick.
     suppress_analysis_press: bool,
+    action_focus: HashMap<&'static str, FocusHandle>,
     analysis_focus: FocusHandle,
     /// Whether the analysis popover's one row is keyboard-highlighted.
     analysis_highlight: bool,
@@ -234,19 +237,50 @@ impl Toolbar {
             }
         });
         let picker = cx.new(|cx| PartPicker::new(state.clone(), SymbolLibrary::builtin(), cx));
+        let mut action_focus = HashMap::new();
+        for group in [
+            ToolbarGroup::File,
+            ToolbarGroup::Edit,
+            ToolbarGroup::Zoom,
+            ToolbarGroup::Sim,
+        ] {
+            let base = group_tab_base(group);
+            for (index, spec) in toolbar_actions(group).into_iter().enumerate() {
+                action_focus.insert(
+                    spec.id,
+                    cx.focus_handle()
+                        .tab_index(base + index as isize)
+                        .tab_stop(true),
+                );
+            }
+        }
         Self {
             state,
             shown,
             picker,
             open_picker: None,
             suppress_analysis_press: false,
-            analysis_focus: cx.focus_handle(),
+            action_focus,
+            analysis_focus: cx
+                .focus_handle()
+                .tab_index(tab_order::TOOLBAR_ANALYSIS)
+                .tab_stop(true),
             analysis_highlight: false,
             router: None,
             analysis_bounds: Rc::new(Cell::new(Bounds::default())),
             renders: 0,
             _state_subscription: subscription,
         }
+    }
+
+    /// Focus handle of the toolbar control for registry action `id`, if present (`UINV12`).
+    pub fn action_focus(&self, id: &str) -> Option<&FocusHandle> {
+        self.action_focus.get(id)
+    }
+
+    /// Focus handle of the analysis picker trigger (`UINV12`).
+    pub fn analysis_focus(&self) -> &FocusHandle {
+        &self.analysis_focus
     }
 
     /// The command-state entity this toolbar observes.
@@ -363,14 +397,30 @@ fn shortcut_for(spec: &ActionSpec) -> Option<String> {
     })
 }
 
+fn group_tab_base(group: ToolbarGroup) -> isize {
+    match group {
+        ToolbarGroup::File => tab_order::TOOLBAR_FILE,
+        ToolbarGroup::Edit => tab_order::TOOLBAR_EDIT,
+        ToolbarGroup::Zoom => tab_order::TOOLBAR_ZOOM,
+        ToolbarGroup::Sim => tab_order::TOOLBAR_SIM,
+    }
+}
+
 /// One registry icon button in a file/edit/zoom group (UK3).
-fn registry_icon_button(spec: &'static ActionSpec, state: &CommandState) -> IconButton {
+fn registry_icon_button(
+    spec: &'static ActionSpec,
+    state: &CommandState,
+    focus: &FocusHandle,
+    tab_index: isize,
+) -> IconButton {
     let enabled = (spec.enabled)(state);
     let button = IconButton::new(
         format!("toolbar-{}", spec.id),
         spec.icon.unwrap_or_default(),
     )
     .aria_label(spec.label)
+    .focus_handle(focus)
+    .tab_index(tab_index)
     .disabled(!enabled);
     // A checked toggle (Full Screen) exposes its pressed state (UD20).
     let button = if (spec.checked)(state) {
@@ -387,18 +437,27 @@ fn registry_icon_button(spec: &'static ActionSpec, state: &CommandState) -> Icon
     })
 }
 
-/// A UK3 group of registry icon buttons (`toolbar_actions` order).
-fn registry_group(
-    id: &'static str,
-    label: &'static str,
-    group: ToolbarGroup,
-    state: &CommandState,
-) -> ButtonGroup {
-    let mut element = ButtonGroup::new(id).aria_label(label);
-    for spec in toolbar_actions(group) {
-        element = element.child(registry_icon_button(spec, state));
+impl Toolbar {
+    /// A UK3 group of registry icon buttons (`toolbar_actions` order).
+    fn registry_group(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        group: ToolbarGroup,
+        state: &CommandState,
+    ) -> ButtonGroup {
+        let base = group_tab_base(group);
+        let mut element = ButtonGroup::new(id).aria_label(label);
+        for (index, spec) in toolbar_actions(group).into_iter().enumerate() {
+            element = element.child(registry_icon_button(
+                spec,
+                state,
+                &self.action_focus[spec.id],
+                base + index as isize,
+            ));
+        }
+        element
     }
-    element
 }
 
 impl Render for Toolbar {
@@ -429,8 +488,10 @@ impl Render for Toolbar {
                 .gap(px(2.0))
                 .rounded(px(9.0))
                 .bg(theme::color(active.bg_inset));
-            for spec in sim_specs {
+            for (index, spec) in sim_specs.into_iter().enumerate() {
                 let enabled = (spec.enabled)(&state);
+                let focus = &self.action_focus[spec.id];
+                let tab_index = tab_order::TOOLBAR_SIM + index as isize;
                 if spec.id == "simulate.run" {
                     let button = TextButton::new(format!("toolbar-{}", spec.id), spec.label)
                         .primary()
@@ -438,6 +499,8 @@ impl Render for Toolbar {
                         .width(px(RUN_BUTTON_WIDTH))
                         .height(px(RUN_BUTTON_HEIGHT))
                         .aria_label(spec.label)
+                        .focus_handle(focus)
+                        .tab_index(tab_index)
                         .active((spec.checked)(&state))
                         .disabled(!enabled);
                     let button = if sim_unavailable {
@@ -454,6 +517,8 @@ impl Render for Toolbar {
                         spec.icon.unwrap_or_default(),
                     )
                     .aria_label(spec.label)
+                    .focus_handle(focus)
+                    .tab_index(tab_index)
                     .disabled(!enabled);
                     // Pause exposes its pressed state while paused (UD20).
                     let button = if (spec.checked)(&state) {
@@ -491,26 +556,11 @@ impl Render for Toolbar {
             .px(px(10.0))
             .gap(px(0.0))
             .bg(theme::color(active.bg_panel))
-            .child(registry_group(
-                "toolbar-group-file",
-                "File",
-                ToolbarGroup::File,
-                &state,
-            ))
+            .child(self.registry_group("toolbar-group-file", "File", ToolbarGroup::File, &state))
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(registry_group(
-                "toolbar-group-edit",
-                "Edit",
-                ToolbarGroup::Edit,
-                &state,
-            ))
+            .child(self.registry_group("toolbar-group-edit", "Edit", ToolbarGroup::Edit, &state))
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(registry_group(
-                "toolbar-group-zoom",
-                "View",
-                ToolbarGroup::Zoom,
-                &state,
-            ))
+            .child(self.registry_group("toolbar-group-zoom", "View", ToolbarGroup::Zoom, &state))
             // 14 px before the place strip, with the 1x22 divider centred (UK3).
             .child(
                 div()
@@ -550,6 +600,7 @@ impl Render for Toolbar {
                             .debug_selector(|| "toolbar-analysis".to_owned())
                             .role(Role::Button)
                             .aria_label("Analysis: Transient")
+                            .aria_expanded(analysis_open)
                             .flex()
                             .flex_row()
                             .flex_none()
@@ -572,10 +623,11 @@ impl Render for Toolbar {
                                 .size_full(),
                             )
                             .track_focus(&self.analysis_focus)
-                            .tab_stop(true)
                             .cursor_pointer()
                             .focus_visible(|style| {
-                                style.border_color(theme::color(active.focus_ring))
+                                style
+                                    .border_2()
+                                    .border_color(theme::color(active.focus_ring))
                             })
                             // Toggle on mouse-down, not click: the open popover's
                             // click-outside close fires on mouse-down, so a click
@@ -594,8 +646,10 @@ impl Render for Toolbar {
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                                 let key = event.keystroke.key.as_str();
                                 if (key == "enter" || key == "space")
+                                    && !event.is_held
                                     && !event.keystroke.modifiers.modified()
                                 {
+                                    cx.stop_propagation();
                                     this.toggle_analysis(window, cx);
                                 }
                             }))

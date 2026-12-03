@@ -7,7 +7,7 @@ use crate::{
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
-    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render,
+    Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render, Role,
     ScrollHandle, Window, div, prelude::*, px,
 };
 
@@ -152,7 +152,7 @@ impl AboutDialog {
             version: APP_VERSION,
             notices: third_party_sections(),
             scroll_handle: ScrollHandle::new(),
-            scroll_focus: cx.focus_handle(),
+            scroll_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle(),
             renders: 0,
         }
@@ -197,6 +197,8 @@ impl Render for AboutDialog {
         let mut notice_list = div()
             .id("dialog-about-notices")
             .debug_selector(|| "dialog-about-notices".to_owned())
+            .role(Role::List)
+            .aria_label("Third-party notices")
             .track_focus(&self.scroll_focus)
             .track_scroll(&self.scroll_handle)
             .max_h(px(300.0))
@@ -217,6 +219,8 @@ impl Render for AboutDialog {
                 div()
                     .id(section_id.clone())
                     .debug_selector(move || section_id.clone())
+                    .role(Role::ListItem)
+                    .aria_label(section.title.clone())
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -268,6 +272,9 @@ impl Render for AboutDialog {
                                 div()
                                     .id("dialog-about-title")
                                     .debug_selector(|| "dialog-about-title".to_owned())
+                                    .role(Role::Heading)
+                                    .aria_level(1)
+                                    .aria_label("Omnia")
                                     .font_family("Inter")
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(16.0))
@@ -279,6 +286,8 @@ impl Render for AboutDialog {
                         div()
                             .id("dialog-about-version")
                             .debug_selector(|| "dialog-about-version".to_owned())
+                            .role(Role::Status)
+                            .aria_label(format!("Version {}", self.version))
                             .px(px(8.0))
                             .py(px(3.0))
                             .rounded(px(6.0))
