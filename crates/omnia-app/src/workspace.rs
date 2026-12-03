@@ -2254,8 +2254,15 @@ impl Workspace {
         Some(layer.update(cx, |layer, cx| layer.push(kind, title, detail, cx)))
     }
 
-    /// Closes any open menu or toolbar/part popover (called before opening a modal dialog, `UD3`).
-    pub fn close_overlays(ws: &Entity<Self>, cx: &mut App) {
+    /// Closes any open menu or toolbar/part popover, cancels any instrument drag, and releases
+    /// floating instrument key targets without closing the frames (called before opening a modal
+    /// dialog or switching to Home, `UD3`, `UINV12`).
+    pub fn close_overlays(ws: &Entity<Self>, window: &Window, cx: &mut App) {
+        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+            router.update(cx, |router, _| {
+                router.close_instruments();
+            });
+        }
         let (menu_bar, toolbar, instruments) = {
             let Some(sheet) = &ws.read(cx).sheet else {
                 return;

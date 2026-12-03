@@ -228,6 +228,9 @@ impl Shell {
         });
         if !self.modal.read(cx).is_open() {
             window.focus(&home_focus, cx);
+        } else {
+            self.modal
+                .update(cx, |modal, _| modal.set_restore_focus(home_focus.clone()));
         }
     }
 
@@ -266,7 +269,7 @@ impl Shell {
 
     /// Switches the active screen to [`Screen::Home`], keeping open documents intact (`UD15`).
     pub fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Workspace::close_overlays(&self.workspace, cx);
+        Workspace::close_overlays(&self.workspace, window, cx);
         self.screen = Screen::Home(self.home.clone());
         self.apply_home_state(window, cx);
         cx.notify();
@@ -285,6 +288,10 @@ impl Shell {
             self.apply_workspace_focus(&ws, window, cx);
         } else {
             self.sync_workspace_router(&ws, cx);
+            if let Some(target) = self.router.read(cx).sheet_focus() {
+                self.modal
+                    .update(cx, |modal, _| modal.set_restore_focus(target));
+            }
         }
         cx.notify();
     }
@@ -322,7 +329,7 @@ impl Shell {
     }
 
     fn prepare_for_modal(&self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
-        Workspace::close_overlays(ws, cx);
+        Workspace::close_overlays(ws, window, cx);
         self.home.update(cx, |home, cx| home.close_overlays(cx));
         if let Some(canvas) = ws.read(cx).canvas().cloned()
             && matches!(
@@ -1088,6 +1095,14 @@ impl ModalLayer {
             cx.notify();
         }
         was_open
+    }
+
+    /// Updates the handle [`Self::close_and_restore`] will focus when the open dialog closes
+    /// (e.g. if the screen switched between Workspace and Home beneath an open modal, `UINV12`).
+    pub fn set_restore_focus(&mut self, handle: FocusHandle) {
+        if self.dialog.is_some() {
+            self.previous_focus = Some(handle);
+        }
     }
 
     pub fn is_open(&self) -> bool {
