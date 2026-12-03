@@ -45,6 +45,12 @@ node build-brand-svg.mjs      # rewrites ../brand/*.svg
 - The sidebar appears only on the Home screen. The workspace has a menu bar, toolbars, a full-width sheet and an instruments strip.
 - Simulators: ngspice is bundled; RIS-C (a Rust SPICE engine) is available as a preview.
 
+## License
+
+The code in this repository is licensed under the [Apache License, Version 2.0](LICENSE); see
+[NOTICE](NOTICE) for attribution. The "Omnia" name, the wordmark, the mark and the app icons are
+trademarks of Reid-Engineered and are **not** covered by that license — see [BRAND.md](BRAND.md).
+
 ## Licences
 
 Third-party assets keep their own licences (MIT, and SIL OFL 1.1 for Asimovian); see `THIRD_PARTY.md`.

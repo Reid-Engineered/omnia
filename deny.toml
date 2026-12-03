@@ -20,8 +20,8 @@ allow = [
     # transitively through the pinned GPUI: cbindgen, dwrote, option-ext).
     "MPL-2.0",
 ]
-# The workspace crates are private (publish = false) and carry no licence
-# expression; only published dependencies are licence-checked.
+# The workspace crates are private (publish = false) and carry Apache-2.0; only
+# published dependencies are licence-checked.
 private = { ignore = true }
 
 [sources]
