@@ -1,0 +1,21 @@
+[package]
+name = "c1-8-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# Opt-in resident-heap allocator probe for CB10 (isolated from timed latency builds).
+mem-probe = []
+
+[dependencies]
+omnia-circuit = { path = "../../../../crates/omnia-circuit" }
+omnia-doc = { path = "../../../../crates/omnia-doc" }
+omnia-parts = { path = "../../../../crates/omnia-parts" }
+omnia-symbols = { path = "../../../../crates/omnia-symbols" }
+
+[[bin]]
+name = "c1-8-runner"
+path = "main.rs"
