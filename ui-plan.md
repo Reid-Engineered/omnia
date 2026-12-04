@@ -544,9 +544,10 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
   chevrons once they overflow. The instruments strip scrolls vertically. In the bottom row, the
   two `.cached()` sibling views give way independently so cursor updates never re-render the
-  status bar (UINV2) and ERC stays at UK6's x = 760: the status bar drops the context hint, and
-  the readouts view drops the counts then the simulation time (owner update, 2026-12-04). Docks
-  collapse before the sheet area goes below 320x240.
+  status bar (UINV2) and `StatusBar` keeps its right-aligned ERC slot beside the fixed `600 px`
+  `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the status bar drops the
+  context hint, and the readouts view drops the counts then the simulation time (owner update,
+  2026-12-04). Docks collapse before the sheet area goes below 320x240.
 - Each step is taken when the one before no longer fits with 8 between the left controls and the
   analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
   "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
@@ -561,11 +562,13 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   control to the control that replaced it.
 - Overflowing tabs scroll by chevron or wheel; "+" and the panel toggles do not move. A tab that
   becomes active or takes keyboard focus is scrolled into view.
-- Status bar and readouts give way independently (owner update, 2026-12-04): the status bar
-  drops the context hint below `HINT_MIN_BAR_WIDTH` (476 px, window < 1076 px) and the message
-  takes its room; the readouts view (fixed at 600 px per UK6 so ERC stays at x = 760 and cursor
-  motion never re-renders the status bar, UINV2) drops the counts, then also the simulation time,
-  whenever its text does not fit. The cursor, grid and zoom are never dropped.
+- Status bar and readouts give way independently (owner update, 2026-12-04): `StatusBar` takes
+  the width remaining beside the fixed `600 px` `Readouts` view (`UK6` places ERC at `x = 760` at
+  the 1440 px mockup width; `StatusBar` right-aligns ERC at the end of its flex row as the window
+  narrows) and drops the context hint below `HINT_MIN_BAR_WIDTH` (476 px, window < 1076 px) so
+  the message takes its room; `Readouts` (keeping its fixed `600 px` width so cursor motion
+  never re-renders `StatusBar`, UINV2) drops the counts, then also the simulation time, whenever
+  its text does not fit. The cursor, grid and zoom are never dropped.
 - A dock that gives way or collapses keeps the size the user chose; a splitter drag that cannot
   move changes nothing.
 - Home: card columns 3, 2, 1 as the main panel narrows; the sidebar stays.
