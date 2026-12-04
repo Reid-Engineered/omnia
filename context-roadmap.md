@@ -245,7 +245,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CINV6 passes with negative controls, the specified warm-up and the separately counted oversized journal case; the
   bench runs on a development machine and its numbers are recorded and labelled.
 
-### C1.8 Gate: milestone C1 · todo → HC2
+### C1.8 Gate: milestone C1 · needs-human → HC2
 - Lane: bench · Depends: C1.7 · Read: section 3
 - Owns: `docs/measurements/C1.8.md` and `docs/measurements/C1.8/`
 - Do: prepare the reference campaign as one command; record development-machine numbers;
@@ -812,3 +812,35 @@ bindings + `12` findings + `10` graph + `3` invariants + `25` views + `4` doc = 
 `circuit-mem-probe` via a scratch runner because `gpui_apple` lacks macOS Metal toolchain (full
 `omnia-bench` CI build/test runs on `windows-latest`). Merged current `origin/main` cleanly;
 Rule-1 and zero-`#[allow]`/`#[expect]` scans clean.
+
+2026-12-04 C1.8 needs-human — prepared the one-command Orion reference campaign for `HC2`
+(`bash docs/measurements/C1.8/run.sh`) and archive validator/summarizer
+(`docs/measurements/C1.8/summarize.py`) with a standalone zero-GPUI runner under
+`docs/measurements/C1.8/runner/` (`Cargo.toml`, `Cargo.lock`, `main.rs`, keeping
+`crates/omnia-circuit/` and `crates/omnia-bench/` untouched because `benches/circuit.rs` lacks
+single-case dispatch and raw CSV export hooks for §2.1 rotating passes). `run.sh` enforces Orion
+preflight (`i5-7300U`, DMI `20HES0Y906`, AC online, `performance` governor on every online CPU,
+clean checkout with `--untracked-files=all`) before creating any `attempt-*` directory, stages
+`rust-toolchain.toml` and `runner/Cargo.lock` with SHA-256 verification and builds two separate
+`--release --locked` binaries in `/tmp` staging (uninstrumented timing + `--features mem-probe`),
+freezes the 400-invocation 10-pass rotating schedule across 40 cases (`CB1` paired with all 8 `C1.1`
+`command-boundary` cases at `1,000` samples/pass with full `Expect` assertions + 6 `C1.7`
+`move_100_*` cases, `CB2`, `CB3`, `CB4`, `CB5`, `CB6`, `XD9`, and `CQ7` largest-net / 512-pin
+1,535-wire hub / 20k wire-only splits), runs post-timing `CQ1` key churn (`Journal::churn()`) and
+`CB10` resident heap, verifies binary SHA-256 and `HEAD` preservation, and executes post-timing
+`cargo test --release --locked -p omnia-circuit` (`alloc_circuit` + full suite for
+`CB9`/`CINV1`–`CINV10`, `CINV12`–`CINV14`). Recorded non-reference Apple M1 Max `--dev` results
+and replayable `raw.tar.gz` in `docs/measurements/C1.8.md` and `docs/measurements/C1.8/local-dev/`
+(certifies NO budgets; pinned `rustc 1.98.1`): `CB3` (`0.042 us`), `CB4` (`<= 0.450 ms`,
+`cb4_since_lines_10k` tight), `CB5` (`<= 0.154 ms`), `CB6 Lines` (`1.490 ms`), and `XD9`
+(`0.087–0.093 ms`) are within targets, while `HC2` triage findings remain on `CB1` (all 14 cases
+`0.267–99.53 ms` vs `0.2 ms`), `CB2` (`65.46 ms` vs `< 20 ms`), `CB6 Json` (`8.15 ms` vs `5 ms`),
+and `CB10` (`56,813,879 B` / `54.182 MiB` vs `40 MiB`); recorded `CQ7` split tails (`0.082 ms`
+`Parts10k` bridged largest net, `0.187 ms` 512-pin / 1,535-wire hub, `0.274 ms` 20k wire-only
+chain; `Doc::apply` `0.004` / `0.081` / `0.785 ms`) and `CQ1` key churn (`144` unlabelled rekeys
+across `140` revisions, `204` / `3.61%` unlabelled pin-fact churn). Verified `bash -n`, `run.sh
+--help`, default Orion preflight refusal on macOS, `python3 -O summarize.py --self-test` (`15`
+negative checks), byte-identical `local-dev/raw.tar.gz` replay, `cargo test --release --locked -p
+omnia-circuit` (`106` passed), `cargo clippy -p omnia-circuit --all-targets -- -D warnings`,
+`cargo fmt --all --check`, `cargo deny check`, `python3 -m unittest discover -s .github/wiki`, and
+`git diff --check`; Orion run pending (`HC2` gated). Rule-1 scan clean.
