@@ -603,8 +603,13 @@ impl Render for FloatingFrame {
                     .rounded(px(6.0))
                     .overflow_hidden()
                     .bg(theme::color(active.bg_panel))
+                    // UG19: FloatingFrame lives inside a `.cached()` InstrumentLayer, which isolates
+                    // animating instruments from SheetView, OverlayView, and sibling Workspace
+                    // chrome; any stub tick dirties this frame and InstrumentLayer, so an inner
+                    // `.cached()` wrapper around `content` would still repaint whenever InstrumentLayer
+                    // re-renders.
                     .when_some(self.content.clone(), |body, content| {
-                        body.child(content.cached(StyleRefinement::default().size_full()))
+                        body.child(div().size_full().child(content))
                     }),
             )
             .when(focus_visible, |this| {
@@ -847,16 +852,24 @@ mod tests {
         });
         assert_eq!(sheet_notifies.get(), 0);
 
-        // 30 Hz cadence throttle works inside U4.1 frame without repainting SheetView.
-        // Pause the sibling 60 Hz stub so InstrumentLayer is only notified on 30 Hz ticks (UG19).
+        // 30 Hz cadence throttle works inside U4.1 frame without repainting SheetView or OverlayView.
+        // Pause the sibling 60 Hz stub so InstrumentLayer is only notified on 30 Hz ticks (UG19: a
+        // dirty InstrumentLayer still re-renders descendant frames, so paused fg_stub repaints 15
+        // times without advancing tick_count).
         cx.update(|_, cx| {
             fg_stub.update(cx, |s, cx| s.set_running(false, cx));
             scope_stub.update(cx, |s, cx| s.set_rate(InstrumentRate::Hz30, cx));
         });
         cx.run_until_parked();
-        let (scope_paints_30, scope_ticks_30) = cx.update(|_, cx| {
-            let s = scope_stub.read(cx);
-            (s.paint_count(), s.tick_count())
+        let (scope_paints_30, scope_ticks_30, fg_paints_30, fg_ticks_30) = cx.update(|_, cx| {
+            let scope = scope_stub.read(cx);
+            let fg = fg_stub.read(cx);
+            (
+                scope.paint_count(),
+                scope.tick_count(),
+                fg.paint_count(),
+                fg.tick_count(),
+            )
         });
         for step in 0..30 {
             let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -870,10 +883,18 @@ mod tests {
         }
         cx.update(|_, cx| {
             let scope = scope_stub.read(cx);
+            let fg = fg_stub.read(cx);
             assert_eq!(scope.tick_count(), scope_ticks_30 + 15);
             assert_eq!(scope.paint_count(), scope_paints_30 + 15);
+            assert_eq!(fg.tick_count(), fg_ticks_30);
+            assert_eq!(fg.paint_count(), fg_paints_30 + 15);
             assert_eq!(overlay.read(cx).sheet_paint_count(cx), initial_sheet_paints);
+            assert_eq!(
+                overlay.read(cx).overlay_paint_count(),
+                initial_overlay_paints
+            );
         });
+        assert_eq!(sheet_notifies.get(), 0);
         cx.update(|_, cx| {
             fg_stub.update(cx, |s, cx| s.set_running(true, cx));
         });
@@ -959,7 +980,8 @@ mod tests {
             );
         });
 
-        // B8: closing remaining frames drops queued ticks to 0 next-frame callbacks.
+        // B8: stop_stub invalidates queued ticks synchronously; one already-queued callback may
+        // execute as a no-op before draining to 0 scheduled animation callbacks.
         cx.update(|window, cx| {
             layer.update(cx, |layer, cx| {
                 layer.close(InstrumentKind::Oscilloscope, window, cx);
@@ -1070,6 +1092,81 @@ mod tests {
         assert_eq!(after.9, before.9 + 30);
         assert_eq!(sheet_notifies.get(), 0);
 
+        // Full-shell 30 Hz isolation + UG19 cache boundary check: pause FunctionGenerator and switch
+        // Oscilloscope to 30 Hz. All 8 sibling Workspace cached views outside InstrumentLayer stay
+        // untouched (+0), Oscilloscope ticks and paints +15, and paused FunctionGenerator re-renders
+        // inside dirty InstrumentLayer (+15 paints, +0 ticks).
+        cx.update(|_, cx| {
+            fg_stub.update(cx, |s, cx| s.set_running(false, cx));
+            scope_stub.update(cx, |s, cx| s.set_rate(InstrumentRate::Hz30, cx));
+        });
+        cx.run_until_parked();
+        let before_30 = snapshot(cx);
+        let (fg_ticks_30, scope_ticks_30) = cx.update(|_, cx| {
+            (
+                fg_stub.read(cx).tick_count(),
+                scope_stub.read(cx).tick_count(),
+            )
+        });
+        for step in 0..30 {
+            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            if step == 0 {
+                // One superseded 60 Hz callback per stub may still be queued.
+                assert!((1..=3).contains(&ran));
+            } else {
+                assert_eq!(ran, 1);
+            }
+            cx.run_until_parked();
+        }
+        let after_30 = snapshot(cx);
+        assert_eq!(
+            after_30.0, before_30.0,
+            "INV11: SheetView must not repaint at 30 Hz"
+        );
+        assert_eq!(
+            after_30.1, before_30.1,
+            "OverlayView must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.2, before_30.2,
+            "SheetCanvas must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.3, before_30.3,
+            "InstrumentStrip must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.4, before_30.4,
+            "Toolbar must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.5, before_30.5,
+            "TabStrip must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.6, before_30.6,
+            "StatusBar must replay from cache at 30 Hz"
+        );
+        assert_eq!(
+            after_30.7, before_30.7,
+            "Readouts must replay from cache at 30 Hz"
+        );
+        assert_eq!(after_30.8, before_30.8 + 15);
+        assert_eq!(after_30.9, before_30.9 + 15);
+        assert_eq!(sheet_notifies.get(), 0);
+        cx.update(|_, cx| {
+            assert_eq!(fg_stub.read(cx).tick_count(), fg_ticks_30);
+            assert_eq!(scope_stub.read(cx).tick_count(), scope_ticks_30 + 15);
+        });
+        // Restore both stubs to 60 Hz and drain one refresh so subsequent checks run cleanly at 60 Hz.
+        cx.update(|_, cx| {
+            fg_stub.update(cx, |s, cx| s.set_running(true, cx));
+            scope_stub.update(cx, |s, cx| s.set_rate(InstrumentRate::Hz60, cx));
+        });
+        cx.run_until_parked();
+        let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+
         // U3.2 runtime theme switch in full shell updates both stubs once and preserves INV11 on animation.
         let (fg_frame_renders, scope_frame_renders, fg_paints, scope_paints) =
             cx.update(|_, cx| {
@@ -1115,7 +1212,8 @@ mod tests {
             sheet_paints_gray
         );
 
-        // Tab creation and switching keep hosted stubs animating without repainting either tab's SheetView.
+        // Baselines are captured after each tab switch (permitting the switch's own initial paint);
+        // ongoing stub animation causes zero SheetView repaints on either tab.
         cx.update(|window, cx| {
             h.workspace.update(cx, |ws, cx| ws.new_document(window, cx));
         });
@@ -1174,7 +1272,8 @@ mod tests {
             assert_eq!(scope_stub.read(cx).tick_count(), scope_ticks + 20);
         });
 
-        // Close both frames via their close buttons; zero animation ticks remain and reopen resets cleanly.
+        // Close both frames via their close buttons; stop_stub invalidates queued ticks synchronously,
+        // and draining one refresh drops scheduled callbacks to 0 before reopening resets cleanly.
         for selector in [
             "instrument-frame-oscilloscope-close",
             "instrument-frame-function_generator-close",
