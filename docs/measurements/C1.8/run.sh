@@ -192,12 +192,23 @@ cleanup_tmp() {
 }
 
 on_signal() {
-    local code=$1
+    local code=$1 pgid=$active_pid i
     cancelled=1
-    if [[ -n $active_pid ]]; then
-        kill -TERM "$active_pid" 2>/dev/null || true
-        wait "$active_pid" 2>/dev/null || true
-        active_pid=""
+    active_pid=""
+    if [[ -n $pgid ]]; then
+        kill -TERM -- -"$pgid" 2>/dev/null || kill -TERM "$pgid" 2>/dev/null || true
+        wait "$pgid" 2>/dev/null || true
+        for (( i = 0; i < 20; i++ )); do
+            kill -0 -- -"$pgid" 2>/dev/null || break
+            sleep 0.05
+        done
+        if kill -0 -- -"$pgid" 2>/dev/null; then
+            kill -KILL -- -"$pgid" 2>/dev/null || true
+            for (( i = 0; i < 20; i++ )); do
+                kill -0 -- -"$pgid" 2>/dev/null || break
+                sleep 0.05
+            done
+        fi
     fi
     exit "$code"
 }
@@ -205,7 +216,15 @@ on_signal() {
 run_in_dir() {
     local dir=$1 rc=0
     shift
-    ( cd "$dir" && exec "$@" ) &
+    python3 -c '
+import os, signal, sys
+os.chdir(sys.argv[1])
+if os.getpgid(0) != os.getpid():
+    os.setsid()
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[2], sys.argv[2:])
+' "$dir" "$@" &
     active_pid=$!
     wait "$active_pid" || rc=$?
     active_pid=""
