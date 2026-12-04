@@ -1000,8 +1000,8 @@ mod utc_theme {
         );
 
         // Case B: older `rev 1` (Gray) already holds `io_lock` when `rev 2` (Graphite) tries to
-        // write; synchronize both threads at the save boundary, always release `t1` and join both
-        // threads before asserting so detecting a lock regression can never hang.
+        // write; pause each writer inside its save callback and probe `io_lock.try_lock()` from
+        // the coordinator, always releasing and joining both threads before asserting.
         let dir_inflight = TempDir::new("older-inflight-save");
         let inflight_path = dir_inflight.0.join("prefs.ron");
         let lock = std::sync::Mutex::new(());
@@ -1024,11 +1024,11 @@ mod utc_theme {
         let graphite_ref = &graphite_prefs;
         let path_ref = &inflight_path;
 
-        let (t1_res, t2_res, entered_while_locked, t2_entry) = std::thread::scope(|scope| {
+        let (t1_res, t2_res, t1_held_lock, t2_held_lock, t2_entry) = std::thread::scope(|scope| {
             let (t1_writing_tx, t1_writing_rx) = mpsc::channel();
             let (t1_release_tx, t1_release_rx) = mpsc::channel();
-            let (t2_started_tx, t2_started_rx) = mpsc::channel();
-            let (t2_entered_tx, t2_entered_rx) = mpsc::channel();
+            let (t2_writing_tx, t2_writing_rx) = mpsc::channel();
+            let (t2_release_tx, t2_release_rx) = mpsc::channel();
 
             let t1 = scope.spawn(move || {
                 crate::shell::write_prefs_revision_locked_with(
@@ -1052,11 +1052,15 @@ mod utc_theme {
                 )
             });
 
-            let _ = t1_writing_rx.recv();
+            let t1_entered = t1_writing_rx.recv().is_ok();
+            let t1_held_lock = t1_entered
+                && matches!(
+                    lock_ref.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                );
             latest_ref.store(2, Ordering::Release);
 
             let t2 = scope.spawn(move || {
-                let _ = t2_started_tx.send(());
                 crate::shell::write_prefs_revision_locked_with(
                     2,
                     path_ref,
@@ -1068,26 +1072,33 @@ mod utc_theme {
                         t2_entered_ref.store(true, Ordering::SeqCst);
                         let saw_t1_active = t1_in_write_ref.load(Ordering::SeqCst);
                         let saw_t1_done = t1_done_save_ref.load(Ordering::SeqCst);
-                        let _ = t2_entered_tx.send((saw_t1_active, saw_t1_done));
+                        let _ = t2_writing_tx.send((saw_t1_active, saw_t1_done));
+                        let _ = t2_release_rx.recv();
                         s.save(p)
                     },
                 )
             });
 
-            let _ = t2_started_rx.recv();
-            let entered_while_locked = t2_entered_rx
-                .recv_timeout(std::time::Duration::from_millis(50))
-                .ok();
             let _ = t1_release_tx.send(());
+            let t2_entry = t2_writing_rx.recv().ok();
+            let t2_held_lock = t2_entry.is_some()
+                && matches!(
+                    lock_ref.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                );
+            let _ = t2_release_tx.send(());
             let t1_res = t1.join().unwrap();
             let t2_res = t2.join().unwrap();
-            let t2_entry = entered_while_locked.or_else(|| t2_entered_rx.try_recv().ok());
-            (t1_res, t2_res, entered_while_locked, t2_entry)
+            (t1_res, t2_res, t1_held_lock, t2_held_lock, t2_entry)
         });
 
         assert!(
-            entered_while_locked.is_none(),
-            "newer writer entered save callback while older writer held io_lock: {entered_while_locked:?}"
+            t1_held_lock,
+            "older writer must hold io_lock while save callback is paused"
+        );
+        assert!(
+            t2_held_lock,
+            "newer writer must hold io_lock while save callback is paused"
         );
         assert!(
             !t1_saw_overlap.load(Ordering::SeqCst),
