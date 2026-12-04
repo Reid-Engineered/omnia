@@ -9,7 +9,7 @@
 use crate::{
     actions::{self, ActionSpec, InstrumentKind, ToggleInstrument},
     chrome::tab_order,
-    theme,
+    theme::{self, ThemeObserver},
     widgets::IconButton,
 };
 use gpui::{
@@ -66,6 +66,7 @@ pub struct InstrumentStrip {
     placed: Vec<InstrumentKind>,
     item_focus: Vec<FocusHandle>,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl Default for InstrumentStrip {
@@ -81,6 +82,7 @@ impl InstrumentStrip {
             .map(|kind| (kind, spec_for(kind)))
             .collect();
         Self {
+            theme_observer: ThemeObserver::default(),
             items,
             placed: Vec::new(),
             item_focus: Vec::new(),
@@ -174,7 +176,7 @@ impl Render for InstrumentStrip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         self.ensure_focus(cx);
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let mut column = div()
             .id("instruments-strip")
             .debug_selector(|| "instruments-strip".to_owned())

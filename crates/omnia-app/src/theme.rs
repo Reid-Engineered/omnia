@@ -1,9 +1,17 @@
-//! Theme plumbing for the shell (UD13, UINV1, UQ6).
+//! Theme plumbing and runtime switching for the shell (UD13, UINV1, UQ6).
 //!
 //! `ActiveTheme` is the app global every shell view reads at render; `color` is the
-//! only token-to-GPUI conversion in `omnia-app`. Theme switching itself is U3.2.
+//! only token-to-GPUI conversion in `omnia-app`.
+//!
+//! A switch sets the global once, through [`set_choice`] (View > Theme, Preferences, First
+//! boot) or [`follow_appearance`] (the window appearance, while the preference is `System`).
+//! Every shell view observes it through a [`ThemeObserver`], which notifies the view once per
+//! change of theme. `Workspace` also hands the theme to what stores one: the status bar, the
+//! readouts and the active tab's sheet ([`theme_sheet`], D7). Another tab's sheet gets it when
+//! it becomes active.
 
-use gpui::{App, Global, Hsla};
+use gpui::{App, Context, Entity, Global, Hsla, Subscription, WindowAppearance};
+use omnia_canvas::SheetCanvas;
 use omnia_theme::{GRAPHITE, GRAY, Rgba, Theme};
 
 /// The user's theme preference (UD13).
@@ -16,13 +24,31 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    /// The theme for this choice without a window. `System` falls back to Graphite
-    /// until U3.2 follows the window appearance.
+    /// The theme for this choice before any window appearance is known: `System` falls back
+    /// to Graphite. [`resolve_in`](Self::resolve_in) follows an appearance.
     pub const fn resolve(self) -> &'static Theme {
         match self {
             Self::Graphite | Self::System => &GRAPHITE,
             Self::Gray => &GRAY,
         }
+    }
+
+    /// The theme for this choice in a window of `appearance` (UD13).
+    pub const fn resolve_in(self, appearance: WindowAppearance) -> &'static Theme {
+        match self {
+            Self::Graphite => &GRAPHITE,
+            Self::Gray => &GRAY,
+            Self::System => theme_for_appearance(appearance),
+        }
+    }
+}
+
+/// What `System` shows in a window of `appearance`: dark appearances are Graphite, light
+/// ones Gray (UD13).
+pub const fn theme_for_appearance(appearance: WindowAppearance) -> &'static Theme {
+    match appearance {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => &GRAPHITE,
+        WindowAppearance::Light | WindowAppearance::VibrantLight => &GRAY,
     }
 }
 
@@ -37,6 +63,14 @@ impl ActiveTheme {
     pub const fn new(choice: ThemeChoice) -> Self {
         Self {
             theme: choice.resolve(),
+            choice,
+        }
+    }
+
+    /// `choice` as it shows in a window of `appearance` (UD13).
+    pub const fn in_appearance(choice: ThemeChoice, appearance: WindowAppearance) -> Self {
+        Self {
+            theme: choice.resolve_in(appearance),
             choice,
         }
     }
@@ -56,6 +90,84 @@ impl Default for ActiveTheme {
 }
 
 impl Global for ActiveTheme {}
+
+/// The window appearance `System` resolves against: the last one passed to
+/// [`follow_appearance`].
+#[derive(Clone, Copy)]
+struct SystemAppearance(WindowAppearance);
+
+impl Global for SystemAppearance {}
+
+/// The last window appearance the shell followed, or the platform's before any window.
+fn system_appearance(cx: &App) -> WindowAppearance {
+    cx.try_global::<SystemAppearance>()
+        .map_or_else(|| cx.window_appearance(), |system| system.0)
+}
+
+/// Switches the preference to `choice` (UD13). The global is set, and so observed, only when
+/// the preference or the theme differs.
+pub fn set_choice(choice: ThemeChoice, cx: &mut App) {
+    activate(
+        ActiveTheme::in_appearance(choice, system_appearance(cx)),
+        cx,
+    );
+}
+
+/// Records the window's appearance (`Window::appearance`, at launch and from
+/// `observe_window_appearance`) and, while the preference is `System`, switches to its theme
+/// (UD13). `Graphite` and `Gray` ignore it.
+pub fn follow_appearance(appearance: WindowAppearance, cx: &mut App) {
+    cx.set_global(SystemAppearance(appearance));
+    let following = cx
+        .try_global::<ActiveTheme>()
+        .is_some_and(|active| active.choice == ThemeChoice::System);
+    if following {
+        activate(
+            ActiveTheme::in_appearance(ThemeChoice::System, appearance),
+            cx,
+        );
+    }
+}
+
+fn activate(next: ActiveTheme, cx: &mut App) {
+    if cx.try_global::<ActiveTheme>() != Some(&next) {
+        cx.set_global(next);
+    }
+}
+
+/// One shell view's observation of [`ActiveTheme`] (UD13).
+#[derive(Default)]
+pub(crate) struct ThemeObserver(Option<Subscription>);
+
+impl ThemeObserver {
+    /// The theme for a render of the owning view. The first call starts observing
+    /// [`ActiveTheme`], so each later change of theme notifies that view once. A change of
+    /// preference that keeps the theme, such as Graphite to `System` in a dark window,
+    /// notifies nothing.
+    pub fn theme<V: 'static>(&mut self, cx: &mut Context<V>) -> &'static Theme {
+        let current = theme(cx);
+        self.0.get_or_insert_with(|| {
+            let mut seen = current;
+            cx.observe_global::<ActiveTheme>(move |_, cx| {
+                let next = theme(cx);
+                if !std::ptr::eq(seen, next) {
+                    seen = next;
+                    cx.notify();
+                }
+            })
+        });
+        current
+    }
+}
+
+/// Gives `canvas`'s sheet the active theme, repainting it once if that changes it (D7). The
+/// canvas's gesture owner holds the sheet's theme (`OverlayView::set_theme`).
+pub(crate) fn theme_sheet(canvas: &Entity<SheetCanvas>, cx: &mut App) {
+    let theme = theme(cx);
+    if let Some(overlay) = canvas.read(cx).overlay() {
+        overlay.update(cx, |overlay, cx| overlay.set_theme(theme, cx));
+    }
+}
 
 /// The active theme, or Graphite when the global has not been installed.
 pub fn theme(cx: &App) -> &'static Theme {
@@ -189,6 +301,29 @@ mod tests {
     }
 
     #[test]
+    fn ud13_system_maps_dark_appearances_to_graphite_and_light_ones_to_gray() {
+        for (appearance, expected) in [
+            (WindowAppearance::Dark, &GRAPHITE),
+            (WindowAppearance::VibrantDark, &GRAPHITE),
+            (WindowAppearance::Light, &GRAY),
+            (WindowAppearance::VibrantLight, &GRAY),
+        ] {
+            assert!(std::ptr::eq(theme_for_appearance(appearance), expected));
+            let system = ActiveTheme::in_appearance(ThemeChoice::System, appearance);
+            assert!(std::ptr::eq(system.theme, expected));
+            // A named theme ignores the window.
+            assert!(std::ptr::eq(
+                ThemeChoice::Graphite.resolve_in(appearance),
+                &GRAPHITE
+            ));
+            assert!(std::ptr::eq(
+                ThemeChoice::Gray.resolve_in(appearance),
+                &GRAY
+            ));
+        }
+    }
+
+    #[test]
     fn color_preserves_alpha_and_matches_gpui_conversion() {
         let token = Rgba::new(0.25, 0.5, 0.75, 0.5);
         let expected: Hsla = gpui::Rgba {
@@ -219,5 +354,477 @@ mod tests {
             );
             assert_eq!(theme.focus_ring, theme.stage_select);
         }
+    }
+}
+
+#[cfg(test)]
+mod utc_theme {
+    //! `UTC-theme` (ui-plan.md section 8): switch Graphite, Gray, Match system with the system
+    //! dark. Every shown view re-renders once per switch, each shown sheet paints once, a
+    //! hidden tab's sheet takes the theme when it becomes active, and the state afterwards is
+    //! that of a fresh start in the theme. The pixel half is `tests/golden_shell.rs`.
+    //!
+    //! The pinned GPUI does not let another crate change the test window's appearance (it
+    //! reports light), so a dark system is passed to [`follow_appearance`], which is all the
+    //! shell's `observe_window_appearance` callback does with `Window::appearance`.
+
+    use super::*;
+    use crate::{
+        Shell, Workspace,
+        actions::{
+            InstrumentKind, SetTheme, ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
+            ToggleToolbox,
+        },
+        keymap,
+        panels::Panel,
+        persist::Prefs,
+        shell::{Screen, test_support::*},
+        toast::ToastKind,
+        workspace::PrefsPath,
+    };
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
+    use omnia_canvas::OverlayView;
+    use std::{fs, path::PathBuf};
+
+    const FRAME: InstrumentKind = InstrumentKind::FunctionGenerator;
+
+    fn switch(cx: &mut VisualTestContext, choice: ThemeChoice) {
+        cx.dispatch_action(SetTheme { choice });
+        cx.run_until_parked();
+    }
+
+    fn system_turns(cx: &mut VisualTestContext, appearance: WindowAppearance) {
+        cx.update(|_, cx| follow_appearance(appearance, cx));
+        cx.run_until_parked();
+    }
+
+    fn active_canvas(h: &H, cx: &mut VisualTestContext) -> Entity<SheetCanvas> {
+        cx.update(|_, cx| h.workspace.read(cx).canvas().unwrap().clone())
+    }
+
+    fn overlay(canvas: &Entity<SheetCanvas>, cx: &mut VisualTestContext) -> Entity<OverlayView> {
+        cx.update(|_, cx| canvas.read(cx).overlay().expect("a mounted gesture owner"))
+    }
+
+    fn sheet_theme(canvas: &Entity<SheetCanvas>, cx: &mut VisualTestContext) -> &'static Theme {
+        let overlay = overlay(canvas, cx);
+        cx.update(|_, cx| overlay.read(cx).theme())
+    }
+
+    fn sheet_paints(canvas: &Entity<SheetCanvas>, cx: &mut VisualTestContext) -> u64 {
+        let overlay = overlay(canvas, cx);
+        cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx))
+    }
+
+    /// Opens every shell view a workspace can show at once: both docks, a floating frame, a
+    /// toast, and a second tab so one document is hidden.
+    fn open_everything(cx: &mut TestAppContext) -> (H, &mut VisualTestContext) {
+        let (h, cx) = open(cx);
+        cx.dispatch_action(ToggleToolbox);
+        cx.dispatch_action(ToggleSpreadsheet);
+        cx.dispatch_action(ToggleResults);
+        cx.dispatch_action(ToggleInstrument { kind: FRAME });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.new_document(window, cx);
+                ws.push_toast(ToastKind::Info, "A toast", None, cx);
+            })
+        });
+        cx.run_until_parked();
+        (h, cx)
+    }
+
+    /// Render counts of every shown shell view on the workspace screen, and the shown sheet's
+    /// canvas renders, overlay renders and paints.
+    fn counts(h: &H, cx: &mut VisualTestContext) -> Vec<(&'static str, u64)> {
+        let canvas = active_canvas(h, cx);
+        cx.update(|_, cx| {
+            let shell = h.shell.read(cx);
+            let ws = h.workspace.read(cx);
+            let toolbar = ws.toolbar().unwrap().read(cx);
+            let layer = ws.instrument_layer().unwrap().read(cx);
+            let overlay = canvas.read(cx).overlay().unwrap();
+            let overlay = overlay.read(cx);
+            let panel = |panel| ws.panel(panel).unwrap().read(cx).render_count();
+            vec![
+                ("shell", shell.render_count()),
+                ("modal layer", shell.modal_layer().read(cx).render_count()),
+                ("workspace", ws.render_count()),
+                ("title bar", ws.title_bar().unwrap().read(cx).render_count()),
+                ("menu bar", ws.menu_bar().unwrap().read(cx).render_count()),
+                ("toolbar", toolbar.render_count()),
+                ("part picker", toolbar.picker().read(cx).render_count()),
+                (
+                    "instrument strip",
+                    ws.instrument_strip().unwrap().read(cx).render_count(),
+                ),
+                ("instrument layer", layer.render_count()),
+                (
+                    "instrument frame",
+                    layer.frame_render_count(FRAME, cx).unwrap(),
+                ),
+                ("toasts", ws.toast_layer().unwrap().read(cx).render_count()),
+                ("tab strip", ws.tab_strip().unwrap().read(cx).render_count()),
+                ("toolbox", panel(Panel::Toolbox)),
+                ("spreadsheet", panel(Panel::Spreadsheet)),
+                ("results", panel(Panel::Results)),
+                (
+                    "status bar",
+                    ws.status_bar().unwrap().read(cx).render_count(),
+                ),
+                ("readouts", ws.readouts().unwrap().read(cx).render_count()),
+                ("sheet canvas", canvas.read(cx).render_count()),
+                ("sheet overlay", overlay.overlay_render_count()),
+                ("sheet paint", overlay.sheet_paint_count(cx)),
+            ]
+        })
+    }
+
+    fn assert_each_rose_by(
+        before: &[(&'static str, u64)],
+        after: &[(&'static str, u64)],
+        by: u64,
+        step: &str,
+    ) {
+        let wrong: Vec<_> = before
+            .iter()
+            .zip(after)
+            .filter(|((_, before), (_, after))| after - before != by)
+            .map(|((name, before), (_, after))| format!("{name}: {}", after - before))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{step}: expected {by} each, got {wrong:?}"
+        );
+    }
+
+    /// What holds a theme after a switch: the global, the menus' checked entry, the status
+    /// views and the shown sheet.
+    fn theme_state(
+        h: &H,
+        cx: &mut VisualTestContext,
+    ) -> (ActiveTheme, ThemeChoice, [&'static Theme; 3]) {
+        let canvas = active_canvas(h, cx);
+        let sheet = sheet_theme(&canvas, cx);
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            (
+                *cx.global::<ActiveTheme>(),
+                ws.command_state().unwrap().read(cx).theme,
+                [
+                    ws.status_bar().unwrap().read(cx).theme(),
+                    ws.readouts().unwrap().read(cx).theme(),
+                    sheet,
+                ],
+            )
+        })
+    }
+
+    /// A shell started with `choice` already active, the window's system then turning dark.
+    fn fresh_start(
+        choice: ThemeChoice,
+        cx: &mut TestAppContext,
+    ) -> (ActiveTheme, ThemeChoice, [&'static Theme; 3]) {
+        cx.update(|cx| cx.set_global(ActiveTheme::new(choice)));
+        let (h, cx) = open(cx);
+        system_turns(cx, WindowAppearance::Dark);
+        theme_state(&h, cx)
+    }
+
+    #[gpui::test]
+    fn utc_theme_each_view_renders_and_each_shown_sheet_paints_once_per_switch(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open_everything(cx);
+        // The system is dark; a named theme ignores it, so nothing draws.
+        let before = counts(&h, cx);
+        system_turns(cx, WindowAppearance::Dark);
+        assert_each_rose_by(&before, &counts(&h, cx), 0, "dark system under Graphite");
+
+        let documents = cx.update(|_, cx| h.workspace.read(cx).documents().to_vec());
+        let [first, second] = &documents[..] else {
+            panic!("two documents");
+        };
+        let (first, second) = cx.update(|_, cx| {
+            (
+                first.read(cx).canvas().clone(),
+                second.read(cx).canvas().clone(),
+            )
+        });
+        assert_eq!(active_canvas(&h, cx), second);
+        let hidden_paints = sheet_paints(&first, cx);
+
+        // Graphite -> Gray.
+        let before = counts(&h, cx);
+        switch(cx, ThemeChoice::Gray);
+        assert_each_rose_by(&before, &counts(&h, cx), 1, "Graphite -> Gray");
+        let gray = (
+            ActiveTheme::new(ThemeChoice::Gray),
+            ThemeChoice::Gray,
+            [&GRAY; 3],
+        );
+        assert_eq!(theme_state(&h, cx), gray);
+        // D7, UD13: the hidden tab's sheet neither paints nor changes.
+        assert_eq!(sheet_paints(&first, cx), hidden_paints);
+        assert!(std::ptr::eq(sheet_theme(&first, cx), &GRAPHITE));
+
+        // It takes the theme, in one paint, when it becomes active.
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        assert!(std::ptr::eq(sheet_theme(&first, cx), &GRAY));
+        assert_eq!(sheet_paints(&first, cx), hidden_paints + 1);
+
+        // Gray -> Match system, the system dark: Graphite.
+        let hidden_paints = sheet_paints(&second, cx);
+        let before = counts(&h, cx);
+        switch(cx, ThemeChoice::System);
+        assert_each_rose_by(&before, &counts(&h, cx), 1, "Gray -> Match system");
+        let system = (
+            ActiveTheme::in_appearance(ThemeChoice::System, WindowAppearance::Dark),
+            ThemeChoice::System,
+            [&GRAPHITE; 3],
+        );
+        assert_eq!(theme_state(&h, cx), system);
+        assert_eq!(sheet_paints(&second, cx), hidden_paints);
+        assert!(std::ptr::eq(sheet_theme(&second, cx), &GRAY));
+
+        // Following the system, each change of it is a switch like any other.
+        let before = counts(&h, cx);
+        system_turns(cx, WindowAppearance::Light);
+        assert_each_rose_by(&before, &counts(&h, cx), 1, "system turns light");
+        let before = counts(&h, cx);
+        system_turns(cx, WindowAppearance::VibrantLight);
+        assert_each_rose_by(&before, &counts(&h, cx), 0, "light to vibrant light");
+        let before = counts(&h, cx);
+        system_turns(cx, WindowAppearance::Dark);
+        assert_each_rose_by(&before, &counts(&h, cx), 1, "system turns dark");
+
+        // A preference change that keeps the theme re-renders no cached view and paints no
+        // sheet; it only moves the menus' check mark. The uncached root and workspace render
+        // with any drawn frame (UG19).
+        let before = counts(&h, cx);
+        switch(cx, ThemeChoice::Graphite);
+        let after = counts(&h, cx);
+        for ((name, before), (_, after)) in before.iter().zip(&after) {
+            let allowed = u64::from(matches!(*name, "shell" | "workspace"));
+            assert!(
+                after - before <= allowed,
+                "Match system -> Graphite: {name}"
+            );
+        }
+        assert_eq!(theme_state(&h, cx).1, ThemeChoice::Graphite);
+
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(1, window, cx)));
+        cx.run_until_parked();
+        assert!(std::ptr::eq(sheet_theme(&second, cx), &GRAPHITE));
+        assert_eq!(sheet_paints(&second, cx), hidden_paints + 1);
+    }
+
+    #[gpui::test]
+    fn utc_theme_state_after_switching_equals_a_fresh_start_gray(cx: &mut TestAppContext) {
+        let (h, vcx) = open(cx);
+        switch(vcx, ThemeChoice::Gray);
+        let switched = theme_state(&h, vcx);
+        assert_eq!(switched, fresh_start(ThemeChoice::Gray, cx));
+    }
+
+    #[gpui::test]
+    fn utc_theme_state_after_switching_equals_a_fresh_start_system(cx: &mut TestAppContext) {
+        let (h, vcx) = open(cx);
+        switch(vcx, ThemeChoice::Gray);
+        system_turns(vcx, WindowAppearance::Dark);
+        switch(vcx, ThemeChoice::System);
+        let switched = theme_state(&h, vcx);
+        assert_eq!(switched, fresh_start(ThemeChoice::System, cx));
+    }
+
+    /// UG12: a shell opened while the preference is `System` reads `Window::appearance`
+    /// (light on the test platform), including for the sheet built before the window's shell.
+    #[gpui::test]
+    fn ud13_system_reads_the_window_appearance_at_launch(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(ActiveTheme::new(ThemeChoice::System)));
+        let (h, cx) = open(cx);
+        assert_eq!(
+            theme_state(&h, cx),
+            (
+                ActiveTheme::in_appearance(ThemeChoice::System, WindowAppearance::Light),
+                ThemeChoice::System,
+                [&GRAY; 3],
+            )
+        );
+    }
+
+    #[gpui::test]
+    fn utc_theme_on_home_each_shown_view_renders_once_and_the_sheet_follows(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        cx.dispatch_action(ShowHome);
+        cx.run_until_parked();
+        let home = cx.update(|_, cx| {
+            let shell = h.shell.read(cx);
+            assert!(matches!(shell.screen(), Screen::Home(_)));
+            shell.home().clone()
+        });
+        let home_counts = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = home.read(cx);
+                vec![
+                    ("shell", h.shell.read(cx).render_count()),
+                    (
+                        "modal layer",
+                        h.shell.read(cx).modal_layer().read(cx).render_count(),
+                    ),
+                    ("home", view.render_count()),
+                    ("title bar", view.title_bar().read(cx).render_count()),
+                    ("menu bar", view.menu_bar().read(cx).render_count()),
+                ]
+            })
+        };
+        let hidden_paints = sheet_paints(&h.canvas, cx);
+        let before = home_counts(cx);
+        switch(cx, ThemeChoice::Gray);
+        assert_each_rose_by(&before, &home_counts(cx), 1, "Gray on Home");
+        assert_eq!(sheet_paints(&h.canvas, cx), hidden_paints);
+
+        cx.update(|window, cx| {
+            h.shell
+                .update(cx, |shell, cx| shell.show_workspace(window, cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(sheet_paints(&h.canvas, cx), hidden_paints + 1);
+        assert_eq!(theme_state(&h, cx).2, [&GRAY; 3]);
+    }
+
+    #[gpui::test]
+    fn utc_theme_on_first_boot_the_screen_renders_once_per_switch(cx: &mut TestAppContext) {
+        cx.update(ActiveTheme::install);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            Shell::new_on_first_boot(workspace, None, window, cx)
+        });
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        system_turns(cx, WindowAppearance::Dark);
+        let first_boot = cx.update(|_, cx| shell.read(cx).first_boot().unwrap().clone());
+        let screen_counts = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                vec![
+                    ("shell", shell.read(cx).render_count()),
+                    (
+                        "modal layer",
+                        shell.read(cx).modal_layer().read(cx).render_count(),
+                    ),
+                    ("first boot", first_boot.read(cx).render_count()),
+                ]
+            })
+        };
+        for (choice, expected) in [(ThemeChoice::Gray, &GRAY), (ThemeChoice::System, &GRAPHITE)] {
+            let before = screen_counts(cx);
+            cx.update(|_, cx| first_boot.update(cx, |fb, cx| fb.set_theme_choice(choice, cx)));
+            cx.run_until_parked();
+            assert_each_rose_by(&before, &screen_counts(cx), 1, "First boot");
+            cx.update(|_, cx| assert!(std::ptr::eq(theme(cx), expected)));
+        }
+        // View > Theme is disabled on First boot (UINV5).
+        switch(cx, ThemeChoice::Gray);
+        cx.update(|_, cx| assert_eq!(cx.global::<ActiveTheme>().choice, ThemeChoice::System));
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("omnia-u32-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// UD13, UD14: View > Theme and Preferences are one preference, applied at once and
+    /// written to `prefs.ron`; an open dialog follows the theme with the rest.
+    #[gpui::test]
+    fn ud14_view_theme_and_preferences_share_one_stored_choice(cx: &mut TestAppContext) {
+        let dir = TempDir::new("prefs");
+        let prefs_path = dir.0.join("prefs.ron");
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(Prefs::default());
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+
+        // View > Theme > Gray, from the drawn menu.
+        keys(cx, "alt-v");
+        click_on(cx, "menu-sub-theme");
+        click_on(cx, "menu-item-view.theme.gray");
+        cx.update(|_, cx| {
+            assert_eq!(
+                *cx.global::<ActiveTheme>(),
+                ActiveTheme::new(ThemeChoice::Gray)
+            );
+            assert_eq!(cx.global::<Prefs>().theme, ThemeChoice::Gray);
+        });
+        assert_eq!(Prefs::load(&prefs_path).unwrap().theme, ThemeChoice::Gray);
+
+        // Preferences opens on that choice, and its own choice applies at once.
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.open_preferences_dialog(window, cx))
+        });
+        cx.run_until_parked();
+        click_on(cx, "dialog-prefs-theme-graphite");
+        let state = cx.update(|_, cx| {
+            assert_eq!(cx.global::<Prefs>().theme, ThemeChoice::Graphite);
+            let ws = shell.read(cx).workspace().unwrap().read(cx);
+            (
+                *cx.global::<ActiveTheme>(),
+                ws.command_state().unwrap().read(cx).theme,
+                ws.canvas().unwrap().read(cx).overlay().unwrap(),
+            )
+        });
+        assert_eq!(state.0, ActiveTheme::new(ThemeChoice::Graphite));
+        assert_eq!(state.1, ThemeChoice::Graphite);
+        cx.update(|_, cx| assert!(std::ptr::eq(state.2.read(cx).theme(), &GRAPHITE)));
+        assert_eq!(
+            Prefs::load(&prefs_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+
+        // Match system with the dialog open: the dialog and its layer follow once each.
+        click_on(cx, "dialog-prefs-theme-system");
+        let dialog_counts = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let modal = shell.read(cx).modal_layer().read(cx);
+                let dialog = modal
+                    .active_dialog()
+                    .unwrap()
+                    .clone()
+                    .downcast::<crate::dialogs::PreferencesDialog>()
+                    .unwrap();
+                vec![
+                    ("modal layer", modal.render_count()),
+                    ("preferences", dialog.read(cx).render_count()),
+                ]
+            })
+        };
+        let before = dialog_counts(cx);
+        system_turns(cx, WindowAppearance::Dark);
+        assert_each_rose_by(&before, &dialog_counts(cx), 1, "dark system, dialog open");
+        cx.update(|_, cx| assert!(std::ptr::eq(theme(cx), &GRAPHITE)));
     }
 }

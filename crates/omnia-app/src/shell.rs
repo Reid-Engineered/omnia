@@ -16,7 +16,8 @@
 
 use crate::{
     actions::{
-        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, ShowShortcuts, action_spec,
+        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowShortcuts,
+        action_spec,
     },
     chrome::{MenuBar, tab_order, title_bar},
     dialogs::{
@@ -31,7 +32,7 @@ use crate::{
     keymap::NavCancel,
     persist::Prefs,
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
-    theme::{self, ActiveTheme},
+    theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     toast::ToastKind,
     workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
@@ -87,7 +88,8 @@ pub struct Shell {
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _first_boot_subscription: Option<Subscription>,
-    _theme_subscription: Subscription,
+    theme_observer: ThemeObserver,
+    _appearance_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
 }
@@ -101,6 +103,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let router = KeyTargetRouter::install(window, cx);
+        // UD13: `System` follows this window. The workspace takes the theme here as well,
+        // since its observation of the global is not yet active when built with the window.
+        theme::follow_appearance(window.appearance(), cx);
+        let appearance_subscription = cx.observe_window_appearance(window, |_, window, cx| {
+            theme::follow_appearance(window.appearance(), cx);
+        });
+        workspace.update(cx, |ws, cx| ws.apply_theme(cx));
         let (command_state, toast_layer) = {
             let ws = workspace.read(cx);
             (ws.command_state().cloned(), ws.toast_layer().cloned())
@@ -133,9 +142,6 @@ impl Shell {
             cx.subscribe_in(&home, window, |shell, _, event: &HomeEvent, window, cx| {
                 shell.on_home_event(event, window, cx);
             });
-        let theme_subscription = cx.observe_global::<ActiveTheme>(|_, cx| {
-            cx.notify();
-        });
         let modal = cx.new(|_| ModalLayer::default());
 
         let (first_boot, first_boot_subscription, initial_screen) = match start {
@@ -172,7 +178,8 @@ impl Shell {
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _first_boot_subscription: first_boot_subscription,
-            _theme_subscription: theme_subscription,
+            theme_observer: ThemeObserver::default(),
+            _appearance_subscription: appearance_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
         };
@@ -734,12 +741,31 @@ impl Shell {
         (spec.enabled)(&state)
     }
 
+    /// View > Theme and [`SetTheme`] (UD13): switches at once and stores the preference
+    /// (UD14).
+    fn set_theme_choice(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
+        if !self.action_enabled("view.theme.graphite", cx) {
+            return;
+        }
+        let mut next = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+        if next.theme != choice {
+            next.theme = choice;
+            let ws = self.workspace.clone();
+            self.apply_preferences_change(&ws, next, cx);
+        }
+        theme::set_choice(choice, cx);
+    }
+
     fn apply_preferences_change(
         &mut self,
         ws: &Entity<Workspace>,
         next: Prefs,
         cx: &mut Context<Self>,
     ) {
+        let previous = cx.try_global::<Prefs>().map(|prefs| prefs.theme);
+        if previous.unwrap_or_default() != next.theme {
+            theme::set_choice(next.theme, cx);
+        }
         cx.set_global(next);
         ws.update(cx, |ws, cx| ws.sync_autosave_prefs(cx));
         self.schedule_prefs_save(ws.clone(), cx);
@@ -1016,25 +1042,8 @@ impl Shell {
         match event {
             FirstBootEvent::Accept(prefs) => {
                 let prefs = prefs.clone();
-                cx.set_global(ActiveTheme::new(prefs.theme));
-                let accepted_theme = theme::theme(cx);
+                theme::set_choice(prefs.theme, cx);
                 let ws = self.workspace.clone();
-                ws.update(cx, |ws, cx| {
-                    if let Some(status_bar) = ws.status_bar().cloned() {
-                        status_bar.update(cx, |bar, cx| bar.set_theme(accepted_theme, cx));
-                    }
-                    if let Some(readouts) = ws.readouts().cloned() {
-                        readouts.update(cx, |readouts, cx| readouts.set_theme(accepted_theme, cx));
-                    }
-                    if let Some(state) = ws.command_state().cloned() {
-                        state.update(cx, |state, cx| {
-                            if state.theme != prefs.theme {
-                                state.theme = prefs.theme;
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
                 self.apply_preferences_change(&ws, prefs, cx);
                 self.first_boot = None;
                 self._first_boot_subscription = None;
@@ -1101,7 +1110,7 @@ impl Render for Shell {
                 window.on_next_frame(|_, cx| cx.quit());
             }
         }
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let modal_open = self.modal.read(cx).is_open();
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
@@ -1121,6 +1130,9 @@ impl Render for Shell {
                 }))
                 .on_action(cx.listener(|this, _: &About, window, cx| {
                     this.open_about_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, action: &SetTheme, _, cx| {
+                    this.set_theme_choice(action.choice, cx);
                 }));
         }
         let screen = match &self.screen {
@@ -1172,6 +1184,7 @@ struct ModalEntry {
 pub struct ModalLayer {
     dialog: Option<ModalEntry>,
     previous_focus: Option<FocusHandle>,
+    theme_observer: ThemeObserver,
     renders: u64,
 }
 
@@ -1255,7 +1268,7 @@ impl ModalLayer {
 impl Render for ModalLayer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         // Empty, the layer has no hit box and lets every event through.
         div().when_some(self.dialog.as_ref(), |layer, entry| {
             let dialog = entry.view.clone();
