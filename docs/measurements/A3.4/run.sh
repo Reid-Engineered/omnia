@@ -87,7 +87,7 @@ print(paths[0])
 
 check_checkout_clean() {
     local dirty
-    dirty=$(git status --porcelain -- . ':!docs/measurements/A3.4/attempt-*')
+    dirty=$(git status --porcelain --untracked-files=all -- . ':!docs/measurements/A3.4/attempt-*')
     [[ -z $dirty ]] || fail "working tree is not clean: ${dirty//$'\n'/; }"
 }
 
@@ -155,7 +155,7 @@ mem_bin_sha_before=$(sha256sum "$mem_binary")
     printf 'LATENCY_BIN=%s\n' "$bin_sha_before"
     printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_before"
     printf 'HEAD=%s\n' "$head_before"
-    git status --short -- . ':!docs/measurements/A3.4/attempt-*'
+    git status --short --untracked-files=all -- . ':!docs/measurements/A3.4/attempt-*'
     printf '\nBuild and test environment overrides:\n'
     while IFS= read -r name; do
         case "$name" in
@@ -233,7 +233,7 @@ head_after=$(git rev-parse HEAD)
     printf 'LATENCY_BIN=%s\n' "$bin_sha_after"
     printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_after"
     printf 'HEAD=%s\n' "$head_after"
-    git status --short -- . ':!docs/measurements/A3.4/attempt-*'
+    git status --short --untracked-files=all -- . ':!docs/measurements/A3.4/attempt-*'
 } > "$evidence/preserved.txt"
 [[ $bin_sha_before == "$bin_sha_after" ]] || fail 'latency binary sha256 changed during campaign'
 [[ $mem_bin_sha_before == "$mem_bin_sha_after" ]] || fail 'memory-probe binary sha256 changed during campaign'
