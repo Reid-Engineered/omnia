@@ -16,7 +16,8 @@
 
 use crate::{
     actions::{
-        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, ShowShortcuts, action_spec,
+        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowShortcuts,
+        action_spec,
     },
     chrome::{MenuBar, tab_order, title_bar},
     dialogs::{
@@ -29,21 +30,203 @@ use crate::{
     home::{HomeEvent, HomeScreen},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
-    persist::Prefs,
+    persist::{PersistError, Prefs},
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
-    theme::{self, ActiveTheme},
+    theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     toast::ToastKind,
     workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable as _, IntoElement, Render, Role,
-    StyleRefinement, Subscription, Task, Window, deferred, div, prelude::*,
+    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, IntoElement, Render, Role,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
-use std::{num::NonZeroU64, rc::Rc};
+use std::{
+    num::NonZeroU64,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
+
+/// App-scoped coordinator serializing all `prefs.ron` writes across windows and tracking which
+/// preference revision reached disk so an older background write never overwrites a newer change
+/// or a close/Quit flush (`UD10`, `UD14`).
+#[derive(Default)]
+struct PrefsSaver {
+    io_lock: Arc<Mutex<()>>,
+    latest_rev: Arc<AtomicU64>,
+    saved_rev: Arc<AtomicU64>,
+    worker_done_rev: u64,
+    task: Option<Task<()>>,
+    toast_target: Option<WeakEntity<Workspace>>,
+}
+
+impl Global for PrefsSaver {}
+
+pub(crate) fn write_prefs_revision_locked_with(
+    rev: u64,
+    path: &Path,
+    snapshot: &Prefs,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+    save: impl FnOnce(&Path, &Prefs) -> Result<(), PersistError>,
+) -> Result<bool, PersistError> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    save(path, snapshot)?;
+    saved_rev.fetch_max(rev, Ordering::AcqRel);
+    Ok(true)
+}
+
+pub(crate) fn write_prefs_revision_locked(
+    rev: u64,
+    path: &Path,
+    snapshot: &Prefs,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+) -> Result<bool, PersistError> {
+    write_prefs_revision_locked_with(
+        rev,
+        path,
+        snapshot,
+        io_lock,
+        latest_rev,
+        saved_rev,
+        |p, s| s.save(p),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn prefs_saver_handles(
+    cx: &mut App,
+) -> (Arc<Mutex<()>>, Arc<AtomicU64>, Arc<AtomicU64>) {
+    let saver = cx.default_global::<PrefsSaver>();
+    (
+        Arc::clone(&saver.io_lock),
+        Arc::clone(&saver.latest_rev),
+        Arc::clone(&saver.saved_rev),
+    )
+}
+
+/// Synchronously flushes the latest scheduled `Prefs` revision to `PrefsPath` when any change
+/// has not yet reached disk, while leaving absent or unreadable `prefs.ron` files untouched when
+/// no save is pending (`UD10`, `UD14`).
+pub(crate) fn flush_pending_prefs_save(cx: &mut App) {
+    let Some((io_lock, latest_rev, saved_rev)) = cx.try_global::<PrefsSaver>().map(|saver| {
+        (
+            Arc::clone(&saver.io_lock),
+            Arc::clone(&saver.latest_rev),
+            Arc::clone(&saver.saved_rev),
+        )
+    }) else {
+        return;
+    };
+    let latest = latest_rev.load(Ordering::Acquire);
+    if latest == 0 || saved_rev.load(Ordering::Acquire) >= latest {
+        return;
+    }
+    if let (Some(path), Some(prefs)) = (
+        cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
+        cx.try_global::<Prefs>().cloned(),
+    ) {
+        let _ =
+            write_prefs_revision_locked(latest, &path, &prefs, &io_lock, &latest_rev, &saved_rev);
+    }
+}
+
+fn schedule_prefs_save_app(ws: Entity<Workspace>, cx: &mut App) {
+    let needs_spawn = {
+        let saver = cx.default_global::<PrefsSaver>();
+        saver.latest_rev.fetch_add(1, Ordering::AcqRel);
+        saver.toast_target = Some(ws.downgrade());
+        saver.task.is_none()
+    };
+    if !needs_spawn {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        loop {
+            let job = cx.update(|cx| {
+                let (latest, saved, worker_done_rev, io_lock, latest_rev, saved_rev) = {
+                    let saver = cx.try_global::<PrefsSaver>()?;
+                    (
+                        saver.latest_rev.load(Ordering::Acquire),
+                        saver.saved_rev.load(Ordering::Acquire),
+                        saver.worker_done_rev,
+                        Arc::clone(&saver.io_lock),
+                        Arc::clone(&saver.latest_rev),
+                        Arc::clone(&saver.saved_rev),
+                    )
+                };
+                if saved >= latest || worker_done_rev >= latest {
+                    cx.global_mut::<PrefsSaver>().task = None;
+                    return None;
+                }
+                let path = cx.try_global::<PrefsPath>().map(|p| p.0.clone());
+                let snapshot = cx.try_global::<Prefs>().cloned();
+                match (path, snapshot) {
+                    (Some(path), Some(snapshot)) => {
+                        Some((latest, path, snapshot, io_lock, latest_rev, saved_rev))
+                    }
+                    _ => {
+                        let saver = cx.global_mut::<PrefsSaver>();
+                        saver.worker_done_rev = saver.worker_done_rev.max(latest);
+                        saver.task = None;
+                        None
+                    }
+                }
+            });
+            let Some((rev, path, snapshot, io_lock, latest_rev, saved_rev)) = job else {
+                break;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    write_prefs_revision_locked(
+                        rev,
+                        &path,
+                        &snapshot,
+                        &io_lock,
+                        &latest_rev,
+                        &saved_rev,
+                    )
+                })
+                .await;
+            cx.update(|cx| {
+                let toast_target = if cx.has_global::<PrefsSaver>() {
+                    let saver = cx.global_mut::<PrefsSaver>();
+                    saver.worker_done_rev = saver.worker_done_rev.max(rev);
+                    saver.toast_target.clone()
+                } else {
+                    None
+                };
+                if let Err(err) = result
+                    && let Some(target) = toast_target
+                {
+                    let _ = target.update(cx, |ws, cx| {
+                        ws.push_toast(
+                            ToastKind::Warning,
+                            "Could not save preferences.",
+                            Some(err.to_string().into()),
+                            cx,
+                        );
+                    });
+                }
+            });
+        }
+    });
+    cx.global_mut::<PrefsSaver>().task = Some(task);
+}
 
 /// The screen `Shell` shows. `FirstBoot` and `Home` reuse the `Shell`-hosted router outside any
 /// `Workspace` (`U3.4`, `U3.5`, `UD15`).
@@ -82,12 +265,11 @@ pub struct Shell {
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
     recovery_dialog: Option<Entity<RecoveryDialog>>,
-    prefs_save_dirty: bool,
-    prefs_save_task: Option<Task<()>>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _first_boot_subscription: Option<Subscription>,
-    _theme_subscription: Subscription,
+    theme_observer: ThemeObserver,
+    _appearance_subscription: Subscription,
     _modal_subscriptions: Vec<Subscription>,
     renders: u64,
 }
@@ -101,6 +283,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let router = KeyTargetRouter::install(window, cx);
+        // UD13: `System` follows this window. The workspace takes the theme here as well,
+        // since its observation of the global is not yet active when built with the window.
+        theme::follow_appearance(window.appearance(), cx);
+        let appearance_subscription = cx.observe_window_appearance(window, |_, window, cx| {
+            theme::follow_appearance(window.appearance(), cx);
+        });
+        workspace.update(cx, |ws, cx| ws.apply_theme(cx));
         let (command_state, toast_layer) = {
             let ws = workspace.read(cx);
             (ws.command_state().cloned(), ws.toast_layer().cloned())
@@ -133,9 +322,6 @@ impl Shell {
             cx.subscribe_in(&home, window, |shell, _, event: &HomeEvent, window, cx| {
                 shell.on_home_event(event, window, cx);
             });
-        let theme_subscription = cx.observe_global::<ActiveTheme>(|_, cx| {
-            cx.notify();
-        });
         let modal = cx.new(|_| ModalLayer::default());
 
         let (first_boot, first_boot_subscription, initial_screen) = match start {
@@ -167,12 +353,11 @@ impl Shell {
             modal,
             modal_kind: None,
             recovery_dialog: None,
-            prefs_save_dirty: false,
-            prefs_save_task: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _first_boot_subscription: first_boot_subscription,
-            _theme_subscription: theme_subscription,
+            theme_observer: ThemeObserver::default(),
+            _appearance_subscription: appearance_subscription,
             _modal_subscriptions: Vec::new(),
             renders: 0,
         };
@@ -392,16 +577,6 @@ impl Shell {
         let ws = self.workspace.clone();
         let dirty = ws.read(cx).dirty_documents(cx);
         if dirty.is_empty() {
-            if self.prefs_save_dirty || self.prefs_save_task.is_some() {
-                self.prefs_save_dirty = false;
-                self.prefs_save_task = None;
-                if let (Some(path), Some(prefs)) = (
-                    cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
-                    cx.try_global::<Prefs>().cloned(),
-                ) {
-                    let _ = prefs.save(&path);
-                }
-            }
             ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
             return true;
         }
@@ -734,63 +909,38 @@ impl Shell {
         (spec.enabled)(&state)
     }
 
+    /// View > Theme and [`SetTheme`] (UD13): switches at once and stores the preference
+    /// (UD14).
+    fn set_theme_choice(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
+        if !self.action_enabled("view.theme.graphite", cx) {
+            return;
+        }
+        let mut next = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+        if next.theme != choice {
+            next.theme = choice;
+            let ws = self.workspace.clone();
+            self.apply_preferences_change(&ws, next, cx);
+        }
+        theme::set_choice(choice, cx);
+    }
+
     fn apply_preferences_change(
         &mut self,
         ws: &Entity<Workspace>,
         next: Prefs,
         cx: &mut Context<Self>,
     ) {
+        let previous = cx.try_global::<Prefs>().map(|prefs| prefs.theme);
+        if previous.unwrap_or_default() != next.theme {
+            theme::set_choice(next.theme, cx);
+        }
         cx.set_global(next);
         ws.update(cx, |ws, cx| ws.sync_autosave_prefs(cx));
         self.schedule_prefs_save(ws.clone(), cx);
     }
 
     fn schedule_prefs_save(&mut self, ws: Entity<Workspace>, cx: &mut Context<Self>) {
-        self.prefs_save_dirty = true;
-        if self.prefs_save_task.is_some() {
-            return;
-        }
-        let task = cx.spawn(async move |shell, cx| {
-            loop {
-                let job = shell
-                    .update(cx, |shell, cx| {
-                        if !shell.prefs_save_dirty {
-                            shell.prefs_save_task = None;
-                            return None;
-                        }
-                        shell.prefs_save_dirty = false;
-                        let path = cx.try_global::<PrefsPath>().map(|p| p.0.clone());
-                        let snapshot = cx.try_global::<Prefs>().cloned();
-                        match (path, snapshot) {
-                            (Some(path), Some(snapshot)) => Some((path, snapshot)),
-                            _ => {
-                                shell.prefs_save_task = None;
-                                None
-                            }
-                        }
-                    })
-                    .ok()
-                    .flatten();
-                let Some((path, snapshot)) = job else {
-                    break;
-                };
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { snapshot.save(&path) })
-                    .await;
-                if let Err(err) = result {
-                    ws.update(cx, |ws, cx| {
-                        ws.push_toast(
-                            ToastKind::Warning,
-                            "Could not save preferences.",
-                            Some(err.to_string().into()),
-                            cx,
-                        );
-                    });
-                }
-            }
-        });
-        self.prefs_save_task = Some(task);
+        schedule_prefs_save_app(ws, cx);
     }
 
     /// Opens the modal Preferences dialog (`UD14`, `UINV5`, `UINV13`).
@@ -1016,25 +1166,8 @@ impl Shell {
         match event {
             FirstBootEvent::Accept(prefs) => {
                 let prefs = prefs.clone();
-                cx.set_global(ActiveTheme::new(prefs.theme));
-                let accepted_theme = theme::theme(cx);
+                theme::set_choice(prefs.theme, cx);
                 let ws = self.workspace.clone();
-                ws.update(cx, |ws, cx| {
-                    if let Some(status_bar) = ws.status_bar().cloned() {
-                        status_bar.update(cx, |bar, cx| bar.set_theme(accepted_theme, cx));
-                    }
-                    if let Some(readouts) = ws.readouts().cloned() {
-                        readouts.update(cx, |readouts, cx| readouts.set_theme(accepted_theme, cx));
-                    }
-                    if let Some(state) = ws.command_state().cloned() {
-                        state.update(cx, |state, cx| {
-                            if state.theme != prefs.theme {
-                                state.theme = prefs.theme;
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
                 self.apply_preferences_change(&ws, prefs, cx);
                 self.first_boot = None;
                 self._first_boot_subscription = None;
@@ -1101,7 +1234,7 @@ impl Render for Shell {
                 window.on_next_frame(|_, cx| cx.quit());
             }
         }
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let modal_open = self.modal.read(cx).is_open();
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
@@ -1121,6 +1254,9 @@ impl Render for Shell {
                 }))
                 .on_action(cx.listener(|this, _: &About, window, cx| {
                     this.open_about_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, action: &SetTheme, _, cx| {
+                    this.set_theme_choice(action.choice, cx);
                 }));
         }
         let screen = match &self.screen {
@@ -1172,6 +1308,7 @@ struct ModalEntry {
 pub struct ModalLayer {
     dialog: Option<ModalEntry>,
     previous_focus: Option<FocusHandle>,
+    theme_observer: ThemeObserver,
     renders: u64,
 }
 
@@ -1255,7 +1392,7 @@ impl ModalLayer {
 impl Render for ModalLayer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         // Empty, the layer has no hit box and lets every event through.
         div().when_some(self.dialog.as_ref(), |layer, entry| {
             let dialog = entry.view.clone();

@@ -6,7 +6,7 @@ use crate::{
     chrome::tab_order,
     key_target::{InstrumentId, KeyTarget, KeyTargetRouter, Nav},
     keymap::NavCancel,
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{IconButton, button::no_pointer_focus},
 };
 use gpui::{
@@ -37,11 +37,13 @@ pub struct InstrumentLayer {
     area: Size<Pixels>,
     drag: Option<Drag>,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl InstrumentLayer {
     pub fn new(strip: &Entity<InstrumentStrip>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             strip: strip.downgrade(),
             frames: Vec::new(),
             area: Size::default(),
@@ -76,6 +78,15 @@ impl InstrumentLayer {
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
+    }
+
+    /// How many times the open frame for `kind` has rendered.
+    #[cfg(test)]
+    pub(crate) fn frame_render_count(&self, kind: InstrumentKind, cx: &gpui::App) -> Option<u64> {
+        self.frames
+            .iter()
+            .find(|frame| frame.kind == kind)
+            .map(|frame| frame.view.read(cx).renders)
     }
 
     /// Focus handle of the floating frame for `kind`, if open (`UINV12`).
@@ -141,6 +152,9 @@ impl InstrumentLayer {
                 let owner = cx.weak_entity();
                 let tab_base = tab_order::INSTRUMENT_FRAME_BASE + (self.frames.len() as isize) * 10;
                 let view = cx.new(|cx| FloatingFrame {
+                    theme_observer: ThemeObserver::default(),
+                    #[cfg(test)]
+                    renders: 0,
                     kind,
                     owner,
                     focus: cx.focus_handle().tab_index(tab_base).tab_stop(true),
@@ -342,6 +356,7 @@ fn clamp_origin(origin: Point<Pixels>, frame: Size<Pixels>, area: Size<Pixels>) 
 impl Render for InstrumentLayer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.theme_observer.theme(cx);
         let owner = cx.weak_entity();
         let track_pointer = canvas(
             move |bounds, window, cx| {
@@ -403,13 +418,20 @@ struct FloatingFrame {
     close_focus: FocusHandle,
     tab_base: isize,
     content: Option<AnyView>,
+    theme_observer: ThemeObserver,
+    #[cfg(test)]
+    renders: u64,
 }
 
 impl Render for FloatingFrame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let kind = self.kind;
         let spec = spec_for(kind);
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let body_owner = self.owner.clone();
         let header_owner = self.owner.clone();
