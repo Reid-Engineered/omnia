@@ -542,9 +542,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Below the mockup's width, the toolbar gives way right to left in this order: the place strip
   collapses into one "Place" popover button, then the "In use" picker into it, then the zoom
   group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
-  chevrons once they overflow. The instruments strip scrolls vertically. The status bar drops,
-  in order, the context hint, the counts, then the simulation time. Docks collapse before the
-  sheet area goes below 320x240.
+  chevrons once they overflow. The instruments strip scrolls vertically. In the bottom row, the
+  two `.cached()` sibling views give way independently so cursor updates never re-render the
+  status bar (UINV2) and ERC stays at UK6's x = 760: the status bar drops the context hint, and
+  the readouts view drops the counts then the simulation time (owner update, 2026-12-04). Docks
+  collapse before the sheet area goes below 320x240.
 - Each step is taken when the one before no longer fits with 8 between the left controls and the
   analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
   "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
@@ -559,10 +561,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   control to the control that replaced it.
 - Overflowing tabs scroll by chevron or wheel; "+" and the panel toggles do not move. A tab that
   becomes active or takes keyboard focus is scrolled into view.
-- The context hint depends on the status bar's width, and the message takes its room. The counts
-  and the simulation time depend on the readouts' own width (UK6's view is fixed at 600): text
-  that does not fit it drops the counts, then also the simulation time. The cursor, grid and
-  zoom are never dropped.
+- Status bar and readouts give way independently (owner update, 2026-12-04): the status bar
+  drops the context hint below `HINT_MIN_BAR_WIDTH` (476 px, window < 1076 px) and the message
+  takes its room; the readouts view (fixed at 600 px per UK6 so ERC stays at x = 760 and cursor
+  motion never re-renders the status bar, UINV2) drops the counts, then also the simulation time,
+  whenever its text does not fit. The cursor, grid and zoom are never dropped.
 - A dock that gives way or collapses keeps the size the user chose; a splitter drag that cannot
   move changes nothing.
 - Home: card columns 3, 2, 1 as the main panel narrows; the sidebar stays.
@@ -1081,7 +1084,8 @@ pub struct WiringPrefsFile { pub follow_on_move: bool, pub follow_pin_threshold:
 impl WiringPrefsFile { pub fn to_prefs(&self) -> Result<omnia_doc::prefs::WiringPrefs, omnia_doc::prefs::InvalidFollowThreshold>; }
 pub struct RecentFiles { /* Vec<RecentEntry>, cap UK13 */ }
 pub struct RecentEntry { pub path: PathBuf, pub opened: SystemTime, pub center: (i32, i32),
-                         pub zoom: f64, pub parts: u32 }
+                         pub zoom: f64, pub parts: u32,
+                         pub preview: Option<crate::home::preview::PreviewSummary> } // U4.6
 pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pub y: Option<f32>,
                          pub maximized: bool, pub display: Option<String> }
 
@@ -1089,6 +1093,8 @@ pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pu
 pub struct RecentFilesPath(pub PathBuf);
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
+// Note: crate-private `RecentSaver` serializes background `recent.ron` writes under `io_lock`
+// with monotonic revision tracking and `flush_pending_recent_save(cx)` in `persist_state_on_close`.
 pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
@@ -1196,7 +1202,24 @@ impl ModalLayer {
     pub fn is_open(&self) -> bool;
 }
 
-// ---- home/mod.rs, home/sidebar.rs, home/cards.rs ----
+// ---- home/mod.rs, home/sidebar.rs, home/cards.rs, home/preview.rs ----
+pub const MAX_PREVIEW_PRIMITIVES: usize = 2_000;                          // UD15, U4.6
+pub struct PreviewBox { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y: i32 }
+impl PreviewBox { pub const fn from_rect(rect: Rect) -> Self; }
+pub struct PreviewWire { pub vertical: bool, pub line: i32, pub start: i32, pub end: i32 }
+impl PreviewWire { pub fn from_wire(wire: Wire) -> Self; }
+pub struct PreviewSummary { pub bounds: PreviewBox, pub boxes: Arc<[PreviewBox]>, pub wires: Arc<[PreviewWire]> }
+impl PreviewSummary {
+    pub fn from_doc(doc: &Doc) -> Option<Self>;
+    pub fn validate(&self) -> Result<(), PersistError>;
+    pub fn len(&self) -> usize;
+    pub fn is_empty(&self) -> bool;
+    pub fn paint_quads(&self, bounds: Bounds<Pixels>, scale_factor: f32, ink: Hsla,
+                       emit: impl FnMut(PaintQuad));
+}
+pub struct HomePreviewElement { /* summary: PreviewSummary, ink: Hsla */ }
+impl HomePreviewElement { pub fn new(summary: PreviewSummary, ink: Hsla) -> Self; }
+impl gpui::Element for HomePreviewElement { /* device-snapped stage/ink quads (D4, D5, INV6) */ }
 pub enum HomeSection { Home, Recent }
 pub enum HomeViewMode { Grid, List }
 pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }

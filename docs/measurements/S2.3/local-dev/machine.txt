@@ -1,0 +1,166 @@
+Darwin Marcuss-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64
+Apple M1 Max
+10
+34359738368
+ProductName:		macOS
+ProductVersion:		27.2
+BuildVersion:		26B123
+=== ngspice otool -L ===
+/private/tmp/omnia-ngspice-local/libngspice.dylib:
+	/tmp/omnia-ngspice-build/install-macos/lib/libngspice.0.dylib (compatibility version 1.0.0, current version 1.16.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.32.0)
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: aarch64-apple-darwin
+release: 1.98.1
+LLVM version: 22.1.8
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+RUST_TOOLCHAIN=887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/rust-toolchain.toml
+DEV_MODE=1
+SIM_BENCH_BIN=6f5350197ea2ebfd58f34b3e94392bf80433e40fcc79e2e9505eab2da72bc5d8  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/deps/sim-380d382db4e9c0a5
+BENCH_BIN=fc19cd77e021396da8d96675f78fff20c7deb6080a3a1517d1499820edc1b48e  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-bench
+WORKER_BIN=5edf0251ac0b01614e8fad2ecbfab5ba27a351452bf327488831612d0bf38f23  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-ngspice-worker
+NGSPICE_LIB=40628849ff3346f624b82120b27d1ca93066bc2b486bd8dc9ae00d6466a60373  /private/tmp/omnia-ngspice-local/libngspice.dylib
+HEAD=f640ed0a98267e1bedff757d794c536d53548cb4
+GIT_STATUS_BEFORE<<EOF
+EOF
+
+Build and test environment overrides:
+OMNIA_NGSPICE_LIB=/private/tmp/omnia-ngspice-local/libngspice.dylib
+OMNIA_NGSPICE_REQUIRED=1
+
+Source hashes:
+8e4ee303bb18a97b24f1d47b69975d4b753ded049f48978e7a420452e7f7d895  crates/omnia-circuit/Cargo.toml
+b6adbbe10e345441b3f1423b9c698ae767e65726197b2b7fce2be69a92893efe  crates/omnia-circuit/clippy.toml
+ae808f1836c18024a839082795b9b86d8c0defb27fda2fd7e8eaf166366b80b9  crates/omnia-circuit/src/bindings.rs
+e431007160059119cf5b38b77368674fae2e4f71d4c9565bd63d4a23b1bcac4b  crates/omnia-circuit/src/findings.rs
+9a201ea3f222498d710f2d8d540f9c0b47dd931fd3d6f66a35d786cae51ef4b5  crates/omnia-circuit/src/graph.rs
+50ecadb0fad49aedeeaa7df9b54d50c215b82987f6fe4e714d1955a724f56276  crates/omnia-circuit/src/intern.rs
+29e465cbd5e0ec33930cb0f005e5ce0bdb7b77b505e87535f67ac942f6d3f394  crates/omnia-circuit/src/journal.rs
+7fcd1f572f04b927727ebbebbee6b711052fadaf6d37d97bec756e92116cb141  crates/omnia-circuit/src/keys.rs
+0c263bcdbea950b70b0b46fd4dfab49f3ac7311aaa72425f5f0bfbc9aa8cae04  crates/omnia-circuit/src/lib.rs
+f963632fda4df325413c49f9e9252bfb73a1692ba69b7b59342c420ef1ef819b  crates/omnia-circuit/src/render.rs
+0f91b590da4e4909e3c7084fed4915701e02847e082b71d3a884b3fd5677ffe1  crates/omnia-circuit/src/update.rs
+7e63800832c20e7ef53a0fd73b8aa4791f93a7257928f71998e116e1ed8ce6d4  crates/omnia-circuit/src/view/check.rs
+68d423e31149c799339d2bf9524f2532f652faeebe92b8930d08bdf64c5c7afe  crates/omnia-circuit/src/view/cursor.rs
+ea76a4bca133139a224a3346298337a1112fb7aa93f03e05070e73411111f6ba  crates/omnia-circuit/src/view/findings.rs
+846de95dbc26e6a59a76be64fe29aa57fe36fb6d348df33cecda84175050e48e  crates/omnia-circuit/src/view/focus.rs
+4f5abaa2155cd0a5c805266eea94a4ae5f1d66ea59baccfa86bc856db6066aee  crates/omnia-circuit/src/view/handle.rs
+9c9b6b61224fdda86aec927ccdfe02b392f1305782527b5cf60467254891e60d  crates/omnia-circuit/src/view/mod.rs
+5ea8c4c84bf6ebc1db5dc151de20cd3ce5173d477fe17c36a70ea7dced3d1e68  crates/omnia-circuit/src/view/net.rs
+afefcec6fe72a44455ccabf558384fa50de8aa745a21dd255fdd768e37ea0115  crates/omnia-circuit/src/view/outline.rs
+1a64f58736fbe94af522554b26a6d870d0c8ff51c60bef6f1e3aebf3d1e5c46f  crates/omnia-circuit/src/view/path.rs
+9668988743e7411433ea37ae9ff1874d0cb46bd6855935acb8bb5ae3067ae4a1  crates/omnia-circuit/src/view/since.rs
+362f0d4a443cefdd8639baf3e4cc4c959f68a3b1d6554eb497a0b33f5645c324  crates/omnia-circuit/src/view/summary.rs
+7bc37f623ff17be7c0333758acfd8b990f1bd86b3cfcfb59cf7ed241c7691318  crates/omnia-circuit/src/view/text.rs
+86963c740e471746c29d1fdddc71796a355f11a56d292c5b27e869792ea77be3  crates/omnia-circuit/tests/alloc_circuit.rs
+fecb3cdd55d87f072c39d060f6e1d8f426bc3e6025ad6313eabee6f930e02001  crates/omnia-circuit/tests/bindings.rs
+94e9ba31e63aaf3efab273f309f58fde2aca5dd9013676648c6292fbe37565aa  crates/omnia-circuit/tests/findings.rs
+d7d5729898734cd5ba38965a21846673aa56533cdf35869b4f44f8665eed4f7e  crates/omnia-circuit/tests/graph.rs
+f5145c8ce969f37a445e83e29ac86c109b05600278003578af479b630527f286  crates/omnia-circuit/tests/invariants.rs
+e375163d24dcd94feabab6f5cd650039f23241dbfb0ade279450d44c33bb38d1  crates/omnia-circuit/tests/views.rs
+c3e3ef06cfe324f981cc7100204d563771d90c3ba14c94193078b1b426ab1714  crates/omnia-doc/Cargo.toml
+5e919999566096fcbccb2faf379b3a5f95490f0851dd10b6a6e5dde39de6a35b  crates/omnia-doc/proptest-regressions/command.txt
+7418bd1b536ae30cd0522caa21cce0b63125488dfea83f82ffb070b2e758c298  crates/omnia-doc/proptest-regressions/follow.txt
+ef932ed5f27976c97cf6786e986a75e485a43bc9708a310d320e4f0e380c3034  crates/omnia-doc/proptest-regressions/route.txt
+c234db64b47bf9d9d3f15b82e78c6d2506b6f1b89f97fd794b0a37620cfc8146  crates/omnia-doc/src/arena.rs
+4a2ce591ca844fefb3e0c540914435a51abaf5a2f70e8d587ab930c0dfb772ea  crates/omnia-doc/src/clip.rs
+38286dc738df61c70b776d385e92ecff7be3daa77b3deb106976f9e4f2a6fe35  crates/omnia-doc/src/command.rs
+004dfa1335f75e90ab3d61b981e8d76a88db6ae9dcaa341bbc22603f2668ea8f  crates/omnia-doc/src/connectivity.rs
+091853fa3a14dc01f5257dddbe599533f2b4652719628b35200051ae61c94f0e  crates/omnia-doc/src/cow.rs
+e97864e9bd99f34e87be067af884f17f624d3d8c5be5967e786cf672157eb6fe  crates/omnia-doc/src/doc.rs
+0d88cade3ea5074bf506b81f653fc90cc2c5e418c44824095211493d83d66229  crates/omnia-doc/src/ext.rs
+3474fa092ace5f782e4d3d67a5c341cd590050111757a0fc21efc641193382c6  crates/omnia-doc/src/follow.rs
+8dd014d1b1b119be455dd364f49ba9cb33a5a8e90f0e44b2f31bf1c53bb5a1f4  crates/omnia-doc/src/geom.rs
+f6faccae44d4d0d9d1fe34e25bee1f3c592ea20a9e07313934b62c46fa50d66a  crates/omnia-doc/src/hit.rs
+30f8a132b3c20b6d4f572f7773e4dbc7dbd1e702515fc2286007985b45e7066a  crates/omnia-doc/src/index.rs
+37468d712497f1e3d9da6595aabe7755652bdadec61152915243c503416f9dd4  crates/omnia-doc/src/io.rs
+13c580d9617e7eadd556d22d1f22b40776980b68741a9bda0c41c71640a2f201  crates/omnia-doc/src/lib.rs
+8859686ee90f6ef846d9bf785fa2c153b9558a71ab7e4bcf580ce3a17a5166c9  crates/omnia-doc/src/part_def.rs
+aa4f4b2d226e1fb523be3a317c26ab33ebcdba52dc740a93123d2dcde34513b3  crates/omnia-doc/src/points.rs
+6db348f63b60121ef5c7cc4b9000fb762fb040cfe07d0e4547b36dbaf96d1457  crates/omnia-doc/src/prefs.rs
+3494471a10ee25aab7545eb8ca718ced99197433452d4801645b26dfaa98c226  crates/omnia-doc/src/route.rs
+f18772ac4bc5010c70137d109e9171d598d43a417e08f1bb30dc12563dc5637b  crates/omnia-doc/src/run.rs
+7026835868c56aeb30c71278233806be340cb550d4e7415014d6f05fadc8a4ce  crates/omnia-doc/src/snap.rs
+1b79af06bdf677a2337ac3cd6a401ab4deb1dbf663e2889289642d86a1ccbb04  crates/omnia-doc/src/spice_screen.rs
+3e0bad5ca87db125c65f3cb8b47156361282b2db6bdaee81327b5461d6821efb  crates/omnia-doc/src/undo.rs
+8ed5348ebbd415244fbc6ddacd9dad3f019af887127430c38c2cdc46d27aa7f0  crates/omnia-doc/src/units.rs
+41dc0bf38ef8ab6da51f549ac9bbbf6a7c36e2c0122c53cd94611f70a8e203bc  crates/omnia-doc/tests/add_wires_timing.rs
+81a9a2f4b97e14e845b57a87a253558d198f14618c4181648672ba0c44637c53  crates/omnia-doc/tests/change_contract.rs
+38f837ccb172099d1efd56a21e7c0470107f74b82718c1bf645398ebc2020f14  crates/omnia-doc/tests/follow_alloc.rs
+5bbfac07816a6db4a3c60a9ae47c908b04803ab151852d4525722ecca0b99b9f  crates/omnia-doc/tests/index_alloc.rs
+98aca61d76cc6000898a2ca55548fe8390a725966bcd7fdf68758a846f3870ab  crates/omnia-doc/tests/net_delta.rs
+fda750f63787936444cb68b01fbee2f25d39727bb9e37310f38cedd39b0a9dde  crates/omnia-doc/tests/plugin_ext.rs
+b2e733095d9eb16a0bb53e4a65303dbac9ac77aefc22d337b4578953ae045109  crates/omnia-doc/tests/route_alloc.rs
+e5150919ff358ec575bb025445e4f891a439f14004f7ceb2874aa1d0137c554e  crates/omnia-ngspice-worker/Cargo.toml
+e47dc66030c48bb23c2633f8e07babeebeb6d9d15b2057470d8cdac0cc1071ea  crates/omnia-ngspice-worker/src/main.rs
+df60f851d2ac3a2bbbb4058fb49a3c3f574e57c39d0394fb0e984aeebe5b67ef  crates/omnia-ngspice-worker/src/ngspice.rs
+3b382380e81919a80b47349f1d6c2109cadd7236e64832bb2c42e7c186d431fa  crates/omnia-parts/Cargo.toml
+67bfb865b4ee18d7f0265216741fce60f9686b130fe4e6e09022e59e756ba6fb  crates/omnia-parts/src/catalog.rs
+ed0d6c48dfbfd734301d3c2ce0099384b0130b71196dc0db595a506fc02d89a5  crates/omnia-parts/src/container.rs
+aef63e6a6399aa798acc1bae24d2918389c6d8bcf8aedbc94878ea325c4b3ff4  crates/omnia-parts/src/embed.rs
+f6c959b96cbf96249f9dc7773b4747b3cf6b51f0ea9c47cae30fe3062037bd45  crates/omnia-parts/src/generated.rs
+b1e6a09547b7933b8e83b453abfefdd1b347e8b24f556ccc6f4d432051ee811b  crates/omnia-parts/src/hash.rs
+8eaf9f98f3af6bf53c9b5f97cea21ff6e081957e2fa68cc2ed828492c9bffb59  crates/omnia-parts/src/lib.rs
+f0b304d9d82548c990bf3cd6e446fbad9f6463812ec58c86bb23a358e97e5546  crates/omnia-parts/src/schema.rs
+827a259dd7ceed195b1939a0cfcdf58d3666c805df5f9bdbed2ed6496ad7d4a5  crates/omnia-parts/src/spice.rs
+3f692109792ebb81f23c9dfc8f10469eb2b2cdba2bb692db6275b939a52c6bd4  crates/omnia-parts/tests/pinv1.rs
+8a49fe0c5fcf1e750912e5e41b3abf20a068bf7cfe84aaf95898b9225b4cdec7  crates/omnia-sim-ngspice/Cargo.toml
+c29b47256960ba3d419662df69b61a7c47e26dd2d17c45f4f825ffa4fba1f6ce  crates/omnia-sim-ngspice/src/engine.rs
+56718ef7e10898683e7794345b20f66da56fd396e14f86b72f4ca91200476902  crates/omnia-sim-ngspice/src/error.rs
+836ec826dade175a6b4498276b42bd3e67486b6e086d4cba9776952e45fdd0fb  crates/omnia-sim-ngspice/src/lib.rs
+969eb631ca843b059db735025adbf2f3678c03cc2b3605563798209403569a4c  crates/omnia-sim-ngspice/src/protocol.rs
+791983eced29d30f6985d1c23d9a308585ebb9eb6af5d9762f0bf44595c815e0  crates/omnia-sim-ngspice/tests/ngspice_engine.rs
+aa7e19267ef69c5dd4a572eb852e39d333b78725d97e11de9e5724ce213e3a35  crates/omnia-sim-risc/Cargo.toml
+1c581e8822f42541c8436d41e0f256195a8d6f1699a2298ec18fc66bf5382359  crates/omnia-sim-risc/src/engine.rs
+4b1c20d8f8fa6da31e86c4d0a16ed26ef23ba56fb8be7c19afcec849275ab87a  crates/omnia-sim-risc/src/error.rs
+9a16d61c5dddcee060ff1dd6c05868d90d95c2823be17e4060b1a6aad73675f6  crates/omnia-sim-risc/src/lib.rs
+7e51e26d01744f6bc35a411a6d9d628bef015b8b03c66d664c1c7d8ed8723ac4  crates/omnia-sim-risc/tests/opamp_models.rs
+4706da31841ec700f834aef6c0dd55ecc7948515ee1332815490e7c9de69fa94  crates/omnia-sim-risc/tests/risc_engine.rs
+42ad9dab2f3a80f6fbc56a2523a0c0d8a7029f83993bf02f13c220963f1327f4  crates/omnia-sim/Cargo.toml
+8ee3814a76770fa14299f674dcff5bb95f003237ea6b6d0b59a380ff04164ac2  crates/omnia-sim/src/binding.rs
+fc9e183d7105b08118bd7f260dd8c6a66b8b0e6365e21a05deed1b9beb651320  crates/omnia-sim/src/engine.rs
+14f968a89182980f4335e64e368b84354c74970b90e3d646541f134ef82b7a05  crates/omnia-sim/src/erc.rs
+37e4b0be83d3bb1dd63d9fbdd0598a0972c6bd964addf79e9231815a34e5cb04  crates/omnia-sim/src/error.rs
+b8d92d907b268b912dd65aed1bb32e2589fc5fff0feacdf57aa15289a63cbd99  crates/omnia-sim/src/ir.rs
+9a1bed377ade8fa957db8eb24738ddb05fac8f4dc453ddb45fa7fa21ea741155  crates/omnia-sim/src/lib.rs
+42a82692d7229cc2aa386616f54d0c83882c8231ce16cd3c3e39911be6de0496  crates/omnia-sim/src/measure.rs
+d6fd6b79056f511d7eaec4685a4bd1ab54fc42223c974548fd1f9c0510b9496e  crates/omnia-sim/src/netlist.rs
+cafaedb68e7f3eb9c2b5993b3a7c584e6903a82499554825e9d8d3e141ec23f1  crates/omnia-sim/src/results.rs
+4e0ede1a623cd49116beb6885063632a16a963a8cd9f5109e2d2105872f03fe8  crates/omnia-sim/src/ring.rs
+4011b647784f99c8e83bed4d740bfe2edefbada49b6861f0a3268d24cf94b191  crates/omnia-sim/tests/lowering.rs
+c21e9ddec6e1ee89b87add38bd46375415bc8f6f7bb14f4647ebe7a2fd3e02fc  crates/omnia-sim/tests/properties.rs
+6a78de44a1acd69c080a15ca73dcb2ca9b8250f9e40d18bdeb9854a0b60e5e1f  crates/omnia-symbols/.gitattributes
+e1c53eafd21e84f753bca5b9e3b927a575bd70335b40da04adfbe252ebca7a72  crates/omnia-symbols/Cargo.toml
+35143de78f52c95ab80ad80f04e66381fdd11415b0768497979881900fb4f17f  crates/omnia-symbols/pins.toml
+3c5af6f022a98ce175448c7280bce3f5f3152266ca74bad5cd834fa07b94c680  crates/omnia-symbols/src/generated.rs
+8f0e9483b886783be3beb06c7f84841baea2acd68f73d696fcd9e6eddf1b6fda  crates/omnia-symbols/src/lib.rs
+aff2a7697af0ab2aacfbb97622837df12daf4df06acb7685a5182a2be2c3fa61  crates/omnia-symbols/svg/Instrument-Omnia-XBP.svg
+c689ad2b3c9a8103e1aa9c0256220acead5944ba46f66658b991b9ec5cfbf2b5  crates/omnia-symbols/svg/Instrument-Omnia-XMM.svg
+46e4078b8916f8bd9f8538e49655f0e616878fd74dcb83f365b63ecc8cef04ac  crates/omnia-symbols/svg/Instrument-Omnia-XSC.svg
+b9ed4c9921c9842eea3cdba43b6969d0e2418e8651fe4b30267e6fcbba37586b  crates/omnia-symbols/svg/Power-Omnia-RailNeg.svg
+6233edcf805a7c67659a508a99b912dbc82e851e27b8bd451925db6c068bf140  crates/omnia-symbols/svg/Power-Omnia-RailPos.svg
+661ea86aa85e0b70b77bede6ca3087185c67dce10cce6e57839746663511b0a7  crates/omnia-symbols/svg/Source-Omnia-VCCS.svg
+b27f9f60638fbd76e21634dd93fff885c70ea5ed31a49eb7733c993aaabe4fb9  crates/omnia-symbols/svg/Source-Omnia-VCVS.svg
+09de53267e7107359ead67fdf9c499623038f79c56da83454b20fd7eaf3df414  crates/omnia-symbols/tests/symbols.rs
+fe81cfb79d3e459f15bb9ade8d4998e8fc42637c1f2436419c22f0ad149b3026  tests/sim/Cargo.toml
+2762c3b0c10b99706ff328fbbbbf71b744609800ac08803485d78893bf302947  tests/sim/build.rs
+b5ac6f37c51be194169f4bf68802e586052b344c7a88c8c9cf8572fb88d62c10  tests/sim/fixtures/wien-oscillator-sim.ron
+33ea7d68e3952e3146fdb4de551f82371da56990162e208c1c6e8b5dee22d352  tests/sim/src/lib.rs
+048ef6803691c00cf392adde4c03d9180626d75c9674b407b829f792f055109c  tests/sim/tests/attribution.rs
+bc0ac4fef51140cc93f0df3826b425408d20dd08b92a2a87a102c186c8021ba9  tests/sim/tests/parity.rs
+5dd363f1bf423b72b7e9651f27fcc6c3aaeb4c56d858cb9dc67a8c06379ef7f2  tests/sim/tests/wien.rs
+24d96829f79eb50d265efece2e6481c1a76d6d811083cd3513d923aaa0918383  Cargo.toml
+6ef8509594b0bc84c094e41218b522ff6ff6a8f96861deb7bdd113c86d21ffb8  Cargo.lock
+887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
+0d6a2b2d5ae36c6b41f8105a884c693a0e7b48e3babb45dea3b714960f5e848d  crates/omnia-bench/Cargo.toml
+bb060d5799b496728a5f9a562674c8109cb1886a25d724cfe95ba2177029eec1  crates/omnia-bench/src/generate.rs
+29527cfd7281be2ad2c2576143c17184a9de71f84d87febab733ac62884b8d30  crates/omnia-bench/src/scene.rs
+f1e1fe24b7deb593608070a6ab323cf64fbe4fc7313e746fbfb9f74d5be58c1a  crates/omnia-bench/src/sim.rs
+b634b2b114103c8a07d0d52bd8bdf963c18decca6e22dedec4261c142c2c3ddf  crates/omnia-bench/src/main.rs
+3b88f825477433a355beb8d0794727a9e3976e2d6a57deec0d33d9511ebd9413  crates/omnia-bench/benches/sim.rs
+4a9dbbb07b1f8cd79afd416d5e61a461ecbb498087b6c06af11b5b191bcb5f31  docs/measurements/S2.3/run.sh
+3e199cab65ed9c9a38bb502f821bfd8e4997c2fb8aade63b746fe4e786dd71e0  docs/measurements/S2.3/summarize.py

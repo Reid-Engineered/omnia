@@ -18,6 +18,7 @@ pub mod paint_probe;
 pub mod scene;
 #[cfg(feature = "headless")]
 pub mod scripts;
+pub mod sim;
 pub mod spike;
 pub mod start;
 pub mod stats;

@@ -6,6 +6,7 @@
 //! (`U3.1`). All colours come from [`crate::theme`] tokens (`UINV1`).
 
 pub mod cards;
+pub mod preview;
 pub mod sidebar;
 
 use crate::{
@@ -92,6 +93,7 @@ pub struct RecentCardData {
     pub relative_time: SharedString,
     pub parts: u32,
     pub missing: bool,
+    pub preview: Option<preview::PreviewSummary>,
 }
 
 /// One recovery card/row model derived from [`recovery::scan_recovery_dir`].
@@ -583,6 +585,7 @@ fn build_recent_card(entry: &RecentEntry, now: SystemTime) -> RecentCardData {
         relative_time: format_relative_time(now, entry.opened).into(),
         parts: entry.parts,
         missing,
+        preview: entry.preview.clone(),
     }
 }
 
@@ -816,6 +819,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 4,
+                preview: None,
             },
             RecentEntry {
                 path: PathBuf::from("/work/osc/wien.omnia"),
@@ -823,6 +827,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 8,
+                preview: None,
             },
             RecentEntry {
                 path: PathBuf::from("/work/psu/ldo.omnia"),
@@ -830,6 +835,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 3,
+                preview: None,
             },
         ];
         let folders = build_project_folders(&entries);
@@ -863,6 +869,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 3,
+            preview: None,
         });
 
         let (shell, _home, cx) = open_on_home(cx, recent, None);
@@ -895,6 +902,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 1,
+                preview: None,
             });
         }
 
@@ -933,6 +941,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 2,
+            preview: None,
         });
         recent.record(RecentEntry {
             path: wien,
@@ -940,6 +949,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 1,
+            preview: None,
         });
 
         let (_shell, home, cx) = open_on_home(cx, recent, None);
@@ -982,6 +992,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 1,
+            preview: None,
         });
         recent.record(RecentEntry {
             path: missing.clone(),
@@ -989,6 +1000,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 5,
+            preview: None,
         });
 
         cx.update(|cx| {
@@ -1096,6 +1108,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 1,
+                preview: None,
             });
         }
 
@@ -1220,6 +1233,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 2,
+            preview: None,
         });
         cx.update(|cx| {
             cx.set_global(RecentFilesPath(recent_path));
@@ -1378,6 +1392,7 @@ mod tests {
             center: (0, 0),
             zoom: 1.0,
             parts: 1,
+            preview: None,
         });
         cx.update(|cx| {
             cx.set_global(RecentFilesPath(dir.path.join("recent.ron")));
@@ -1466,6 +1481,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 1,
+                preview: None,
             });
         }
         cx.update(|cx| {
@@ -1495,5 +1511,74 @@ mod tests {
             assert_eq!(vis_recent.len(), 4);
             assert_eq!(vis_rec.len() + vis_recent.len(), MAX_HOME_GRID_RECENT);
         });
+    }
+
+    #[gpui::test]
+    fn u4_6_save_captures_preview_summary_in_recent_ron_and_renders_home_card_preview(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = HomeTempDir::new("save_preview");
+        let recent_path = dir.path.join("recent.ron");
+        let target = dir.path.join("rc-filter.omnia");
+        write_sample_omnia(&target, 2);
+
+        cx.update(|cx| {
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(RecentFiles::default());
+        });
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![target.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        // Modify the opened document with a wire and save so `record_recent_for_doc` captures the
+        // updated preview summary on save (`UD15`, `U4.6`).
+        cx.update(|_, cx| {
+            let doc_handle = h.workspace.read(cx).active_document().unwrap().clone();
+            let raw_doc = doc_handle.read(cx).doc().clone();
+            raw_doc.update(cx, |doc, cx| {
+                doc.apply(omnia_doc::Command::AddWires(vec![omnia_doc::Wire {
+                    a: omnia_doc::Pt { x: 0, y: 0 },
+                    b: omnia_doc::Pt {
+                        x: 4 * omnia_doc::GRID_NM,
+                        y: 0,
+                    },
+                }]))
+                .unwrap();
+                cx.notify();
+            });
+            doc_handle.update(cx, |doc, cx| doc.sync(cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let recent = cx.global::<RecentFiles>();
+            let entry = recent.get(&target).expect("saved entry recorded");
+            let preview = entry.preview.as_ref().expect("preview captured on save");
+            assert_eq!(preview.boxes.len(), 2);
+            assert_eq!(preview.wires.len(), 1);
+        });
+
+        // Persisted `recent.ron` carries the preview summary and reloads identically.
+        let reloaded = RecentFiles::load(&recent_path).expect("load persisted recent.ron");
+        let persisted_preview = reloaded
+            .get(&target)
+            .and_then(|e| e.preview.as_ref())
+            .expect("persisted preview present");
+        assert_eq!(persisted_preview.boxes.len(), 2);
+        assert_eq!(persisted_preview.wires.len(), 1);
+
+        // Switching to Home mounts the quad preview element inside card 0's thumbnail.
+        keys(cx, "ctrl-shift-h");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-recent-card-0").is_some());
+        assert!(cx.debug_bounds("home-recent-preview-0").is_some());
     }
 }
