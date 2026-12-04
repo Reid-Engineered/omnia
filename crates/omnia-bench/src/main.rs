@@ -4,11 +4,14 @@ use omnia_bench::compare::compare;
 use omnia_bench::driver::Script;
 use omnia_bench::harness::{self, IdleConfig, RunConfig};
 use omnia_bench::scene::Sheet;
+use omnia_bench::sim::{self, SimConfig, SimEngineArg, SimTarget};
 use omnia_bench::spike::SpikeError;
 use omnia_bench::start::{self, StartConfig};
 use omnia_bench::ui::{self, SHELL_WINDOW, ShellIdleConfig, UiConfig, UiScript};
 use omnia_bench::{CountingAlloc, stats::round};
+use omnia_sim::EngineKind;
 use serde_json::Value;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -26,6 +29,10 @@ usage: bench <command> [options]
   ui      --script open|save|autosave|tabs [--sheet 1k|10k|embedded-10k|empty|...]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
+  sim     --circuit wien --engine ngspice|risc [--iterations 20] [--warmup 2]
+          [--worker PATH] [--lib PATH] [--csv FILE] [--json FILE]
+  sim     --script cancel [--engine ngspice|risc|both] [--iterations 10] [--warmup 1]
+          [--worker PATH] [--lib PATH] [--csv FILE] [--json FILE]
   compare BASE.json NEW.json [--max-regression 10] [--metrics PREFIX[,PREFIX..]]
           [--json FILE]
   spike   s7 [--seconds 60] [--out FILE] | s7 --summarise FILE
@@ -35,7 +42,7 @@ usage: bench <command> [options]
   spike   plugin-surface [--mode stream|soak|idle|baseline] [--atlas-mode keeper|recreate]
           [--frames 600] [--warmup 60] [--seconds 60|10] [--surface 1280x800] [--size 1536x864] [--json FILE]
 
-Sheets: empty, t01, placeholder, 100, 1k, 10k, embedded-10k, dense, text.
+Sheets: empty, t01, placeholder, 100, 1k, 10k, embedded-10k, modelled-1k, modelled-10k, dense, text.
 Headless runs report deterministic costs for real sheets (requires --features headless).
 Every command exits by itself. Exit codes: 0 ok; 1 compare found a regression or a missing
 metric; 2 usage or input error, including reports that cannot be compared or a --metrics
@@ -133,6 +140,7 @@ fn main() -> ExitCode {
         "ui" => cmd_ui(args),
         "compare" => cmd_compare(args),
         "hit" => cmd_hit(args),
+        "sim" => cmd_sim(args),
         "start-child" => cmd_start_child(args),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
@@ -358,6 +366,92 @@ fn cmd_hit(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     } else {
         usage(omnia_bench::hit::run(sheet, samples, seed))?
     };
+    finish(&report, args.get("json"))
+}
+
+fn cmd_sim(args: impl Iterator<Item = String>) -> Result<(), Failure> {
+    let args = usage(Args::parse(
+        args,
+        &[
+            "circuit",
+            "engine",
+            "script",
+            "iterations",
+            "warmup",
+            "json",
+            "csv",
+            "worker",
+            "lib",
+        ],
+    ))?;
+    usage(args.no_positionals())?;
+
+    let target = match (args.get("circuit"), args.get("script")) {
+        (Some("wien"), None) => {
+            let engine_name = args.get("engine").ok_or_else(|| {
+                Failure::Usage("--circuit wien requires --engine ngspice|risc".into())
+            })?;
+            let kind = match usage(SimEngineArg::parse(engine_name))? {
+                SimEngineArg::Ngspice => EngineKind::Ngspice,
+                SimEngineArg::RisC => EngineKind::RisC,
+                SimEngineArg::Both => {
+                    return Err(Failure::Usage(
+                        "--circuit wien requires --engine ngspice or --engine risc".into(),
+                    ));
+                }
+            };
+            SimTarget::Wien(kind)
+        }
+        (Some(other), None) => {
+            return Err(Failure::Usage(format!(
+                "unknown --circuit `{other}` (expected `wien`)"
+            )));
+        }
+        (None, Some("cancel")) => {
+            let engine = match args.get("engine") {
+                Some(name) => usage(SimEngineArg::parse(name))?,
+                None => SimEngineArg::Both,
+            };
+            SimTarget::Cancel(engine)
+        }
+        (None, Some(other)) => {
+            return Err(Failure::Usage(format!(
+                "unknown --script `{other}` (expected `cancel`)"
+            )));
+        }
+        (Some(_), Some(_)) => {
+            return Err(Failure::Usage(
+                "--circuit and --script cannot be combined".into(),
+            ));
+        }
+        (None, None) => {
+            return Err(Failure::Usage(
+                "sim requires either --circuit wien --engine ngspice|risc or --script cancel"
+                    .into(),
+            ));
+        }
+    };
+
+    let default_iters = match target {
+        SimTarget::Wien(_) => 20,
+        SimTarget::Cancel(_) => 10,
+    };
+    let default_warmup = match target {
+        SimTarget::Wien(_) => 2,
+        SimTarget::Cancel(_) => 1,
+    };
+    let config = SimConfig {
+        target,
+        iterations: positive(
+            "iterations",
+            usage(args.number("iterations", default_iters))?,
+        )?,
+        warmup: usage(args.number("warmup", default_warmup))?,
+        csv: args.get("csv").map(PathBuf::from),
+        worker_bin: args.get("worker").map(PathBuf::from),
+        lib_path: args.get("lib").map(PathBuf::from),
+    };
+    let report = sim::run(config).map_err(Failure::Run)?;
     finish(&report, args.get("json"))
 }
 
