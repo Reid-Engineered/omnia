@@ -23,10 +23,11 @@ use crate::{
     dialogs::{UnsavedChoice, UnsavedItem},
     document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
+    home::preview::PreviewSummary,
     instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
-    persist::{RecentEntry, RecentFiles, WindowState},
+    persist::{PersistError, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
@@ -37,7 +38,7 @@ use crate::{
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths, FocusHandle,
     FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
+    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Task, Window, div, point,
     prelude::*, px,
 };
 use omnia_canvas::{
@@ -54,7 +55,10 @@ use std::{
     num::NonZeroU64,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Instant, SystemTime},
 };
 
@@ -172,6 +176,8 @@ struct SaveOutcome {
     target: PathBuf,
     update_path: bool,
     cursor: u64,
+    saved_parts: u32,
+    saved_preview: Option<PreviewSummary>,
     result: Result<(), FileError>,
 }
 
@@ -867,7 +873,7 @@ impl Workspace {
                 } else {
                     self.sync_active_ui(Some(window), cx);
                 }
-                self.record_recent_for_doc(doc_handle, cx);
+                self.record_recent_for_doc(doc_handle, None, cx);
             }
             Err(err) => {
                 let offer_remove_recent = from_recent
@@ -1044,10 +1050,14 @@ impl Workspace {
         let serialized = {
             let doc_entity = doc_handle.read(cx).doc().clone();
             let doc_ref = doc_entity.read(cx);
-            files::serialize_doc(doc_ref)
+            files::serialize_doc(doc_ref).map(|(bytes, cursor)| {
+                let saved_parts = u32::try_from(doc_ref.part_count()).unwrap_or(u32::MAX);
+                let saved_preview = PreviewSummary::from_doc(doc_ref);
+                (bytes, cursor, saved_parts, saved_preview)
+            })
         };
-        let (bytes, cursor) = match serialized {
-            Ok(pair) => pair,
+        let (bytes, cursor, saved_parts, saved_preview) = match serialized {
+            Ok(tuple) => tuple,
             Err(err) => {
                 self.cancel_pending_close_flow_for(&doc_handle);
                 doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
@@ -1074,6 +1084,8 @@ impl Workspace {
                         target,
                         update_path,
                         cursor,
+                        saved_parts,
+                        saved_preview,
                         result,
                     },
                     window,
@@ -1098,6 +1110,8 @@ impl Workspace {
             target,
             update_path,
             cursor,
+            saved_parts,
+            saved_preview,
             result,
         } = outcome;
         let is_open = sheet.documents.iter().any(|d| d == doc_handle);
@@ -1118,7 +1132,7 @@ impl Workspace {
                     sheet.recovery.on_doc_saved(doc_handle, &docs, cx);
                 }
                 self.sync_active_ui(Some(window), cx);
-                self.record_recent_for_doc(doc_handle, cx);
+                self.record_recent_for_doc(doc_handle, Some((saved_parts, saved_preview)), cx);
                 let file_name = files::display_file_name(&target);
                 if let Some(sheet) = &self.sheet {
                     sheet.status_bar.update(cx, |bar, cx| {
@@ -1652,10 +1666,11 @@ impl Workspace {
             }
         }
         if let Some(recent_path) = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())
-            && let Some(recent) = cx.try_global::<RecentFiles>()
+            && let Some(recent) = cx.try_global::<RecentFiles>().cloned()
         {
-            let _ = recent.save(&recent_path);
+            stage_recent_save(recent_path, recent, cx);
         }
+        flush_pending_recent_save(cx);
         if let Some(window_path) = cx.try_global::<WindowStatePath>().map(|p| p.0.clone()) {
             let state = WindowState::capture(window, cx);
             let _ = state.save(&window_path);
@@ -1668,19 +1683,31 @@ impl Workspace {
         window.remove_window();
     }
 
-    fn record_recent_for_doc(&self, doc_handle: &Entity<Document>, cx: &mut Context<Self>) {
+    fn record_recent_for_doc(
+        &self,
+        doc_handle: &Entity<Document>,
+        saved_snapshot: Option<(u32, Option<PreviewSummary>)>,
+        cx: &mut Context<Self>,
+    ) {
         let doc = doc_handle.read(cx);
         let Some(path) = doc.path().map(Path::to_path_buf) else {
             return;
         };
         let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
-        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let (parts, preview) = match saved_snapshot {
+            Some(snapshot) => snapshot,
+            None => (
+                u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX),
+                PreviewSummary::from_doc(doc.doc().read(cx)),
+            ),
+        };
         let entry = RecentEntry {
             path: path.clone(),
             opened: SystemTime::now(),
             center: (center.x, center.y),
             zoom,
             parts,
+            preview,
         };
         let recent = cx.default_global::<RecentFiles>();
         // Remove any symlink/relative alias before recording the latest entry at index 0.
@@ -3091,6 +3118,107 @@ fn capture_camera_state(canvas: &SheetCanvas) -> (Pt, f64) {
     (camera.screen_to_world(center_px), camera.zoom())
 }
 
+/// App-scoped coordinator serializing all `recent.ron` writes across windows and tracking which
+/// revision reached disk so an older background write never overwrites a newer preview or a
+/// close/Quit flush (`UD7`, `UD10`, `U4.6`).
+#[derive(Default)]
+struct RecentSaver {
+    io_lock: Arc<Mutex<()>>,
+    latest_rev: Arc<AtomicU64>,
+    saved_rev: Arc<AtomicU64>,
+    worker_done_rev: u64,
+    pending: Option<(PathBuf, RecentFiles)>,
+    task: Option<Task<()>>,
+}
+
+impl Global for RecentSaver {}
+
+pub(crate) fn write_recent_revision_locked_with(
+    rev: u64,
+    path: &Path,
+    snapshot: &RecentFiles,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+    save: impl FnOnce(&Path, &RecentFiles) -> Result<(), PersistError>,
+) -> Result<bool, PersistError> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    save(path, snapshot)?;
+    saved_rev.fetch_max(rev, Ordering::AcqRel);
+    Ok(true)
+}
+
+pub(crate) fn write_recent_revision_locked(
+    rev: u64,
+    path: &Path,
+    snapshot: &RecentFiles,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+) -> Result<bool, PersistError> {
+    write_recent_revision_locked_with(
+        rev,
+        path,
+        snapshot,
+        io_lock,
+        latest_rev,
+        saved_rev,
+        |p, s| s.save(p),
+    )
+}
+
+fn stage_recent_save(path: PathBuf, snapshot: RecentFiles, cx: &mut App) -> bool {
+    let saver = cx.default_global::<RecentSaver>();
+    saver.latest_rev.fetch_add(1, Ordering::AcqRel);
+    saver.pending = Some((path, snapshot));
+    saver.task.is_none()
+}
+
+/// Synchronously flushes the latest pending `RecentFiles` revision to disk under `io_lock`,
+/// preventing any stale background write from overwriting a newer preview on Quit (`UD7`, `U4.6`).
+pub(crate) fn flush_pending_recent_save(cx: &mut App) {
+    let Some((io_lock, latest_rev, saved_rev, pending)) =
+        cx.try_global::<RecentSaver>().map(|saver| {
+            (
+                Arc::clone(&saver.io_lock),
+                Arc::clone(&saver.latest_rev),
+                Arc::clone(&saver.saved_rev),
+                saver.pending.clone(),
+            )
+        })
+    else {
+        return;
+    };
+    let latest = latest_rev.load(Ordering::Acquire);
+    if latest == 0 || saved_rev.load(Ordering::Acquire) >= latest {
+        return;
+    }
+    let resolved = pending.or_else(|| {
+        let path = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())?;
+        let snapshot = cx.try_global::<RecentFiles>().cloned()?;
+        Some((path, snapshot))
+    });
+    if let Some((path, snapshot)) = resolved {
+        let wrote = write_recent_revision_locked(
+            latest,
+            &path,
+            &snapshot,
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        );
+        if wrote.is_ok()
+            && saved_rev.load(Ordering::Acquire) >= latest_rev.load(Ordering::Acquire)
+            && cx.has_global::<RecentSaver>()
+        {
+            cx.global_mut::<RecentSaver>().pending = None;
+        }
+    }
+}
+
 fn persist_recent_if_configured(cx: &mut App) {
     let Some(path) = cx
         .try_global::<RecentFilesPath>()
@@ -3101,11 +3229,74 @@ fn persist_recent_if_configured(cx: &mut App) {
     let Some(snapshot) = cx.try_global::<RecentFiles>().cloned() else {
         return;
     };
-    cx.background_executor()
-        .spawn(async move {
-            let _ = snapshot.save(&path);
-        })
-        .detach();
+    if !stage_recent_save(path, snapshot, cx) {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        loop {
+            let job = cx.update(|cx| {
+                let (latest, saved, worker_done_rev, pending, io_lock, latest_rev, saved_rev) = {
+                    let saver = cx.try_global::<RecentSaver>()?;
+                    (
+                        saver.latest_rev.load(Ordering::Acquire),
+                        saver.saved_rev.load(Ordering::Acquire),
+                        saver.worker_done_rev,
+                        saver.pending.clone(),
+                        Arc::clone(&saver.io_lock),
+                        Arc::clone(&saver.latest_rev),
+                        Arc::clone(&saver.saved_rev),
+                    )
+                };
+                if saved >= latest || worker_done_rev >= latest {
+                    let saver = cx.global_mut::<RecentSaver>();
+                    if saved >= latest {
+                        saver.pending = None;
+                    }
+                    saver.task = None;
+                    return None;
+                }
+                let resolved = pending.or_else(|| {
+                    let path = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())?;
+                    let snapshot = cx.try_global::<RecentFiles>().cloned()?;
+                    Some((path, snapshot))
+                });
+                match resolved {
+                    Some((path, snapshot)) => {
+                        Some((latest, path, snapshot, io_lock, latest_rev, saved_rev))
+                    }
+                    None => {
+                        let saver = cx.global_mut::<RecentSaver>();
+                        saver.worker_done_rev = saver.worker_done_rev.max(latest);
+                        saver.task = None;
+                        None
+                    }
+                }
+            });
+            let Some((rev, path, snapshot, io_lock, latest_rev, saved_rev)) = job else {
+                break;
+            };
+            let _ = cx
+                .background_executor()
+                .spawn(async move {
+                    write_recent_revision_locked(
+                        rev,
+                        &path,
+                        &snapshot,
+                        &io_lock,
+                        &latest_rev,
+                        &saved_rev,
+                    )
+                })
+                .await;
+            cx.update(|cx| {
+                if cx.has_global::<RecentSaver>() {
+                    let saver = cx.global_mut::<RecentSaver>();
+                    saver.worker_done_rev = saver.worker_done_rev.max(rev);
+                }
+            });
+        }
+    });
+    cx.global_mut::<RecentSaver>().task = Some(task);
 }
 
 enum RestoreOutcome {
@@ -5036,6 +5227,7 @@ mod tests {
                 zoom: 1.0,
                 opened: SystemTime::now(),
                 parts: 3,
+                preview: None,
             });
             cx.set_global(recent);
             ws.update(cx, |ws, cx| ws.open_recent_index(0, window, cx));
@@ -8176,5 +8368,294 @@ mod tests {
             assert!(ws_focus.is_focused(window));
             assert!(!first_canvas_focus.is_focused(window));
         });
+    }
+
+    #[gpui::test]
+    fn u4_6_edit_during_save_records_saved_parts_and_preview_snapshot(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("u46_edit_during_save");
+        let path = dir.file("snapshot.omnia");
+        let recent_path = dir.file("recent.ron");
+
+        let mut initial = Doc::new();
+        initial
+            .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+            .unwrap();
+        let (initial_bytes, _) = files::serialize_doc(&initial).unwrap();
+        files::save_bytes(&path, &initial_bytes).unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(RecentFiles::default());
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 12))
+                    .unwrap();
+                cx.notify();
+            });
+            h.workspace.update(cx, |ws, cx| {
+                ws.active_document().unwrap().update(cx, |d, cx| d.sync(cx));
+            });
+        });
+        cx.run_until_parked();
+
+        // Initiate Save on the 2-part doc, then mutate to 3 parts before the background write completes.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .state(),
+                DocState::Saving
+            );
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R3", 24))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let disk = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(
+            disk.parts().count(),
+            2,
+            "disk contains 2-part saved snapshot"
+        );
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_document().unwrap().read(cx).part_count(cx), 3);
+            let recent = cx.global::<RecentFiles>();
+            let entry = recent.get(&path).expect("recent entry recorded on save");
+            assert_eq!(
+                entry.parts, 2,
+                "RecentEntry::parts must reflect the 2 saved parts, not the 3 live parts"
+            );
+            let preview = entry
+                .preview
+                .as_ref()
+                .expect("RecentEntry::preview captured on save");
+            assert_eq!(
+                preview.boxes.len(),
+                2,
+                "RecentEntry::preview must contain only the 2 saved part boxes"
+            );
+        });
+        let disk_recent = RecentFiles::load(&recent_path).expect("load recent.ron");
+        let disk_entry = disk_recent.get(&path).expect("disk recent entry");
+        assert_eq!(disk_entry.parts, 2);
+        assert_eq!(disk_entry.preview.as_ref().unwrap().boxes.len(), 2);
+    }
+
+    #[gpui::test]
+    fn u4_6_recent_saver_serializes_concurrent_writes_and_quit_flush(cx: &mut TestAppContext) {
+        use crate::home::preview::{PreviewBox, PreviewWire};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = TestTempDir::new("u46_recent_saver");
+        let recent_path = dir.file("recent.ron");
+        let path_v1 = dir.file("v1.omnia");
+        let path_v2 = dir.file("v2.omnia");
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+
+        let make_recent = |p: &Path, parts: u32| {
+            let mut rf = RecentFiles::new();
+            rf.record(RecentEntry {
+                path: p.to_path_buf(),
+                opened: now,
+                center: (0, 0),
+                zoom: 1.0,
+                parts,
+                preview: Some(PreviewSummary {
+                    bounds: PreviewBox {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 2_540_000,
+                        max_y: 2_540_000,
+                    },
+                    boxes: Arc::from([PreviewBox {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 2_540_000,
+                        max_y: 2_540_000,
+                    }]),
+                    wires: Arc::from([PreviewWire {
+                        vertical: false,
+                        line: 0,
+                        start: 0,
+                        end: 2_540_000,
+                    }]),
+                }),
+            });
+            rf
+        };
+
+        let recent_v1 = make_recent(&path_v1, 1);
+        let recent_v2 = make_recent(&path_v2, 2);
+
+        // Case A: Queue rev 1 then rev 2, synchronously flush on close (`persist_state_on_close`),
+        // and verify stale rev 1 is skipped and rev 2 wins on disk without deadlock.
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(recent_v1.clone());
+            persist_recent_if_configured(cx);
+            cx.set_global(recent_v2.clone());
+            persist_recent_if_configured(cx);
+        });
+        let (io_lock, latest_rev, saved_rev) = cx.update(|_, cx| {
+            let saver = cx.global::<RecentSaver>();
+            (
+                Arc::clone(&saver.io_lock),
+                Arc::clone(&saver.latest_rev),
+                Arc::clone(&saver.saved_rev),
+            )
+        });
+        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 0);
+
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
+        });
+        assert_eq!(saved_rev.load(Ordering::Acquire), 3);
+        let on_disk = RecentFiles::load(&recent_path).expect("load flushed recent.ron");
+        assert_eq!(on_disk, recent_v2);
+
+        let stale_wrote = write_recent_revision_locked(
+            1,
+            &recent_path,
+            &recent_v1,
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        )
+        .unwrap();
+        assert!(!stale_wrote, "stale rev 1 must be skipped after quit flush");
+        cx.run_until_parked();
+        assert_eq!(RecentFiles::load(&recent_path).unwrap(), recent_v2);
+
+        // Case B: Concurrent writers on separate OS threads contend on `io_lock`; verify strict
+        // serialization (no overlap, no deadlock) and newest revision ends on disk.
+        let concurrent_path = dir.file("concurrent_recent.ron");
+        let lock = Mutex::new(());
+        let latest = AtomicU64::new(1);
+        let saved = AtomicU64::new(0);
+        let t1_in_write = AtomicBool::new(false);
+        let t1_done = AtomicBool::new(false);
+        let t1_saw_overlap = AtomicBool::new(false);
+        let t2_entered = AtomicBool::new(false);
+
+        let (t1_res, t2_res, t1_held, t2_held, t2_entry) = std::thread::scope(|scope| {
+            let (t1_tx, t1_rx) = mpsc::channel();
+            let (t1_rel_tx, t1_rel_rx) = mpsc::channel();
+            let (t2_tx, t2_rx) = mpsc::channel();
+            let (t2_rel_tx, t2_rel_rx) = mpsc::channel();
+
+            let lock_r = &lock;
+            let latest_r = &latest;
+            let saved_r = &saved;
+            let p_r = &concurrent_path;
+            let v1_r = &recent_v1;
+            let v2_r = &recent_v2;
+            let t1_in_r = &t1_in_write;
+            let t1_done_r = &t1_done;
+            let t1_ov_r = &t1_saw_overlap;
+            let t2_ent_r = &t2_entered;
+
+            let t1 = scope.spawn(move || {
+                write_recent_revision_locked_with(
+                    1,
+                    p_r,
+                    v1_r,
+                    lock_r,
+                    latest_r,
+                    saved_r,
+                    |p, s| {
+                        t1_in_r.store(true, Ordering::SeqCst);
+                        let _ = t1_tx.send(());
+                        let _ = t1_rel_rx.recv();
+                        let overlap = t2_ent_r.load(Ordering::SeqCst);
+                        let res = s.save(p);
+                        t1_in_r.store(false, Ordering::SeqCst);
+                        t1_done_r.store(true, Ordering::SeqCst);
+                        t1_ov_r.store(overlap, Ordering::SeqCst);
+                        res
+                    },
+                )
+            });
+
+            let t1_entered = t1_rx.recv().is_ok();
+            let t1_held =
+                t1_entered && matches!(lock_r.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+            latest_r.store(2, Ordering::Release);
+
+            let t2 = scope.spawn(move || {
+                write_recent_revision_locked_with(
+                    2,
+                    p_r,
+                    v2_r,
+                    lock_r,
+                    latest_r,
+                    saved_r,
+                    |p, s| {
+                        t2_ent_r.store(true, Ordering::SeqCst);
+                        let saw_active = t1_in_r.load(Ordering::SeqCst);
+                        let saw_done = t1_done_r.load(Ordering::SeqCst);
+                        let _ = t2_tx.send((saw_active, saw_done));
+                        let _ = t2_rel_rx.recv();
+                        s.save(p)
+                    },
+                )
+            });
+
+            let _ = t1_rel_tx.send(());
+            let t2_entry = t2_rx.recv().ok();
+            let t2_held = t2_entry.is_some()
+                && matches!(lock_r.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+            let _ = t2_rel_tx.send(());
+            (
+                t1.join().unwrap(),
+                t2.join().unwrap(),
+                t1_held,
+                t2_held,
+                t2_entry,
+            )
+        });
+
+        assert!(t1_held);
+        assert!(t2_held);
+        assert!(!t1_saw_overlap.load(Ordering::SeqCst));
+        assert_eq!(t2_entry, Some((false, true)));
+        assert!(t1_res.unwrap());
+        assert!(t2_res.unwrap());
+        assert_eq!(saved.load(Ordering::Acquire), 2);
+        assert_eq!(RecentFiles::load(&concurrent_path).unwrap(), recent_v2);
     }
 }
