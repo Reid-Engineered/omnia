@@ -4,7 +4,7 @@
 //! (`tests/sim/fixtures/wien-oscillator-sim.ron`) matching the topology of the unmodified v2
 //! golden `tests/golden/wien-oscillator.ron`, runs `TRAN 0..40 ms` on both `RIS-C` and `ngspice`
 //! under `SK2` differential tolerances, and verifies clean oscillation startup, steady-state
-//! frequency (`≈ 723.4 Hz`, `<= 0.5%`), and peak-to-peak amplitude (`<= 1%`).
+//! stabilization near `723.4 Hz`, and `RIS-C`/`ngspice` parity (`<= 0.5%` frequency, `<= 1%` Vpp).
 
 use std::f64::consts::PI;
 use std::fs;
@@ -28,10 +28,10 @@ const WIEN_STEP_S: f64 = 20e-6;
 const WIEN_STOP_S: f64 = 40e-3;
 const STEADY_START_S: f64 = 20e-3;
 const EXPECTED_IDEAL_FREQ_HZ: f64 = 1.0 / (2.0 * PI * 10e3 * 22e-9);
-// OPAMP_JFET has Rout = 100 ohm in series with R1 = 10k, shifting f0 = 1/(2*pi*sqrt(10.1k*10k)*22n).
+// First-order estimate: OPAMP_JFET Rout = 100 ohm in series with R1 = 10k, shifting f0 = 1/(2*pi*sqrt(10.1k*10k)*22n).
 const EXPECTED_LOADED_FREQ_HZ: f64 = 1.0 / (2.0 * PI * 10_049.87562112089 * 22e-9);
 
-// Exact length and FNV-1a 64-bit hash of the unmodified v2 golden `tests/golden/wien-oscillator.ron`.
+// Exact LF-normalized length and FNV-1a 64-bit hash of the unmodified v2 golden `tests/golden/wien-oscillator.ron`.
 const V2_GOLDEN_LEN: usize = 5841;
 const V2_GOLDEN_FNV1A_64: u64 = 0x699b7e67e2ab9f7a;
 
@@ -41,6 +41,23 @@ fn fixture_path() -> PathBuf {
 
 fn golden_path() -> PathBuf {
     workspace_root().join("tests/golden/wien-oscillator.ron")
+}
+
+/// Normalizes CRLF (`\r\n`) line endings to LF (`\n`) so content checks stay exact across
+/// Unix LF and Windows CRLF checkouts/serializers without masking bare `\r` or other byte diffs.
+fn normalize_crlf_to_lf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            out.push(b'\n');
+            i += 2;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 fn pt(x: i32, y: i32) -> Pt {
@@ -402,8 +419,9 @@ fn stc_wien_01_oscillator_reference_parity() {
     let built_bytes = built.save_to_bytes().expect("serialize RON v3");
     let disk_bytes = fs::read(fixture_path()).expect("read wien-oscillator-sim.ron");
     assert_eq!(
-        built_bytes, disk_bytes,
-        "wien-oscillator-sim.ron must match public-command builder byte-for-byte"
+        normalize_crlf_to_lf(&built_bytes),
+        normalize_crlf_to_lf(&disk_bytes),
+        "wien-oscillator-sim.ron must match public-command builder byte-for-byte (modulo CRLF/LF)"
     );
 
     let doc = Doc::load(disk_bytes.as_slice()).expect("load wien-oscillator-sim.ron");
@@ -512,16 +530,31 @@ fn stc_wien_01_oscillator_reference_parity() {
 #[test]
 fn sinv10_v2_golden_loads_unchanged() {
     let golden_bytes = fs::read(golden_path()).expect("read tests/golden/wien-oscillator.ron");
+    let golden_lf = normalize_crlf_to_lf(&golden_bytes);
     assert_eq!(
-        golden_bytes.len(),
+        golden_lf.len(),
         V2_GOLDEN_LEN,
-        "SINV10: v2 golden byte length changed"
+        "SINV10: v2 golden LF-normalized byte length changed"
     );
     assert_eq!(
-        fnv1a_64(&golden_bytes),
+        fnv1a_64(&golden_lf),
         V2_GOLDEN_FNV1A_64,
-        "SINV10: v2 golden bytes on disk changed"
+        "SINV10: v2 golden content on disk changed"
     );
+    let mut golden_crlf = Vec::with_capacity(golden_lf.len() + 256);
+    for &b in &golden_lf {
+        if b == b'\n' {
+            golden_crlf.extend_from_slice(b"\r\n");
+        } else {
+            golden_crlf.push(b);
+        }
+    }
+    assert_eq!(
+        normalize_crlf_to_lf(&golden_crlf),
+        golden_lf,
+        "CRLF checkout form must normalize back to identical LF golden"
+    );
+    assert_eq!(normalize_crlf_to_lf(b"a\rb\r\nc"), b"a\rb\nc");
     let golden_doc =
         Doc::load(golden_bytes.as_slice()).expect("v2 golden loads via strict migration");
     assert_eq!(golden_doc.parts().count(), 11);
