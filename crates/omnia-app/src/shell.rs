@@ -69,6 +69,24 @@ struct PrefsSaver {
 
 impl Global for PrefsSaver {}
 
+pub(crate) fn write_prefs_revision_locked_with(
+    rev: u64,
+    path: &Path,
+    snapshot: &Prefs,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+    save: impl FnOnce(&Path, &Prefs) -> Result<(), PersistError>,
+) -> Result<bool, PersistError> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    save(path, snapshot)?;
+    saved_rev.fetch_max(rev, Ordering::AcqRel);
+    Ok(true)
+}
+
 pub(crate) fn write_prefs_revision_locked(
     rev: u64,
     path: &Path,
@@ -77,13 +95,15 @@ pub(crate) fn write_prefs_revision_locked(
     latest_rev: &AtomicU64,
     saved_rev: &AtomicU64,
 ) -> Result<bool, PersistError> {
-    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
-        return Ok(false);
-    }
-    snapshot.save(path)?;
-    saved_rev.fetch_max(rev, Ordering::AcqRel);
-    Ok(true)
+    write_prefs_revision_locked_with(
+        rev,
+        path,
+        snapshot,
+        io_lock,
+        latest_rev,
+        saved_rev,
+        |p, s| s.save(p),
+    )
 }
 
 #[cfg(test)]
