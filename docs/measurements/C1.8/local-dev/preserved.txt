@@ -1,4 +1,5 @@
-TIMING_BIN=5e26d25ab66a6b9c455a06249e5d15b95ef335345c01894c3bbfd6573941e35e  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-uwui74/omnia-c18-stage.IOJz1Fp4/target-timing/release/c1-8-runner
-MEM_PROBE_BIN=12d85e517e95925740b2c6b615457513d19325e67243467fe70303f5add325ec  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-uwui74/omnia-c18-stage.IOJz1Fp4/target-mem/release/c1-8-runner
-HEAD=c2f0a7b85a202f8b4c731125477fb1d06ea0f45f
-?? docs/measurements/C1.8/
+TIMING_BIN=7fd01f7ca92ecff904cd7d8286aad18258e008cb8ee18a5455731724a03a9092  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-qMQa99/omnia-c18-stage.8NnMttxM/target-timing/release/c1-8-runner
+MEM_PROBE_BIN=ef3c36e58c1c09353ac78113e9b6714bc04fa15d8cb13c7462338f09627db95e  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-qMQa99/omnia-c18-stage.8NnMttxM/target-mem/release/c1-8-runner
+HEAD=576d8fa132e55cfeca1d76b9fa369c82d9650b58
+GIT_STATUS_AFTER<<EOF
+EOF

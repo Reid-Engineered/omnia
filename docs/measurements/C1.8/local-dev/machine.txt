@@ -5,19 +5,22 @@ Apple M1 Max
 ProductName:		macOS
 ProductVersion:		27.2
 BuildVersion:		26B123
-rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
+rustc 1.98.1 (48a229cea 2026-09-01)
 binary: rustc
-commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
-commit-date: 2026-11-25
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
 host: aarch64-apple-darwin
-release: 1.100.1
-LLVM version: 23.1.7
-cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)
+release: 1.98.1
+LLVM version: 22.1.8
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+STAGE_RUST_TOOLCHAIN=887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
+STAGE_RUNNER_CARGO_LOCK=94b6a6c2f341d347b0425edaa8540b755ad8cc74b73804d642e972eaab038d3e  Cargo.lock
 DEV_MODE=1
-TIMING_BIN=5e26d25ab66a6b9c455a06249e5d15b95ef335345c01894c3bbfd6573941e35e  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-uwui74/omnia-c18-stage.IOJz1Fp4/target-timing/release/c1-8-runner
-MEM_PROBE_BIN=12d85e517e95925740b2c6b615457513d19325e67243467fe70303f5add325ec  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-uwui74/omnia-c18-stage.IOJz1Fp4/target-mem/release/c1-8-runner
-HEAD=c2f0a7b85a202f8b4c731125477fb1d06ea0f45f
-?? docs/measurements/C1.8/
+TIMING_BIN=7fd01f7ca92ecff904cd7d8286aad18258e008cb8ee18a5455731724a03a9092  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-qMQa99/omnia-c18-stage.8NnMttxM/target-timing/release/c1-8-runner
+MEM_PROBE_BIN=ef3c36e58c1c09353ac78113e9b6714bc04fa15d8cb13c7462338f09627db95e  /Users/marcus/.t3/userdata/antigravity-tmp/b8ba8523c1d1/run-qMQa99/omnia-c18-stage.8NnMttxM/target-mem/release/c1-8-runner
+HEAD=576d8fa132e55cfeca1d76b9fa369c82d9650b58
+GIT_STATUS_BEFORE<<EOF
+EOF
 
 Build and test environment overrides:
 
@@ -112,6 +115,7 @@ b27f9f60638fbd76e21634dd93fff885c70ea5ed31a49eb7733c993aaabe4fb9  crates/omnia-s
 887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
 e27a2a87fc54003b90fc55ddfaeb445b03d6f70f304f0f9bf109c65086a564f0  crates/omnia-bench/src/generate.rs
 8d04d5cab417252eae87a821e6796ebfda45f4198f28fc7ba3a249c59d29d955  docs/measurements/C1.8/runner/Cargo.toml
-f1a2182dc4324f671197ce0ebb17b29ccca2236516f0ea29bcc6d7248da230d1  docs/measurements/C1.8/runner/main.rs
-d8c7a05076af4d80d19bb78cee97fcd81c4dbae76e1ac2951af47abd835df961  docs/measurements/C1.8/run.sh
-281c118697322c614d435180569a7c4808e49b8d0418b4dd29462d15f7c3a090  docs/measurements/C1.8/summarize.py
+94b6a6c2f341d347b0425edaa8540b755ad8cc74b73804d642e972eaab038d3e  docs/measurements/C1.8/runner/Cargo.lock
+d948af1da7aab7de64e84e90ee44ebe5b0666ff75464c804d20d7623928039ea  docs/measurements/C1.8/runner/main.rs
+b897ccf5cfea25e5cc6347764ee9aced03819301cae1191ac2960bbfd77f2430  docs/measurements/C1.8/run.sh
+6eaf27dfd0bb55d7e9d6d9c318b6f9344c5845b229f9d111e9216dca03f1e5e0  docs/measurements/C1.8/summarize.py

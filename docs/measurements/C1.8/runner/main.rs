@@ -108,37 +108,37 @@ mod timing {
         CaseDef {
             name: "cb1_doc_10k_move_100",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocMove100,
         },
         CaseDef {
             name: "cb1_doc_10k_move_100_connected",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocMove100Connected,
         },
         CaseDef {
             name: "cb1_doc_chain_20k_add",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocChain20kAdd,
         },
         CaseDef {
             name: "cb1_doc_chain_20k_delete",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocChain20kDelete,
         },
         CaseDef {
             name: "cb1_doc_label_bridge_add",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocLabelBridgeAdd,
         },
         CaseDef {
             name: "cb1_doc_label_bridge_delete",
             budget: "CB1",
-            default_obs: 100,
+            default_obs: 1000,
             kind: CaseKind::Cb1DocLabelBridgeDelete,
         },
         // CB1: C1.7 apply/undo comparability cases.
@@ -425,13 +425,104 @@ mod timing {
         }
     }
 
+    enum Expect {
+        Move,
+        Delete(Vec<WireId>),
+        Insert {
+            first_id: u32,
+            n: u32,
+        },
+        Merge {
+            removed: Vec<WireId>,
+            survivor: (WireId, Wire),
+        },
+    }
+
+    fn wire_ids(items: &[ItemId]) -> Vec<u32> {
+        let mut ids: Vec<u32> = items
+            .iter()
+            .map(|item| match item {
+                ItemId::Wire(id) => id.0,
+                other => panic!("expected wire IDs only, got {other:?}"),
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn sorted_wire_ids(ids: &[WireId]) -> Vec<u32> {
+        let mut ids: Vec<u32> = ids.iter().map(|id| id.0).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn joined(doc: &Doc, a: Pt, b: Pt, expected: bool) {
+        let a = doc.net_at(a).expect("first probe must remain present");
+        let b = doc.net_at(b).expect("second probe must remain present");
+        assert_eq!(a == b, expected);
+    }
+
+    fn verify_expect(
+        doc: &Doc,
+        change: &omnia_doc::Change,
+        expect: &Expect,
+        wires_before: usize,
+        wires_after: usize,
+        apply_index: usize,
+    ) {
+        match expect {
+            Expect::Move => {
+                assert!(change.dirty.is_some(), "frozen move must be effective");
+            }
+            Expect::Delete(ids) => {
+                assert_eq!(
+                    wire_ids(&change.removed),
+                    sorted_wire_ids(ids),
+                    "frozen delete must remove exactly the deleted wires"
+                );
+                assert!(
+                    change.added.is_empty(),
+                    "frozen delete must not merge or split remaining wires"
+                );
+                assert_eq!(wires_after, wires_before - ids.len());
+            }
+            Expect::Insert { first_id, n } => {
+                assert!(
+                    change.removed.is_empty(),
+                    "frozen add must not merge or replace wires"
+                );
+                let first = first_id + apply_index as u32 * n;
+                assert_eq!(
+                    wire_ids(&change.added),
+                    (first..first + n).collect::<Vec<_>>(),
+                    "frozen add must insert exactly its wires under fresh consecutive IDs"
+                );
+                assert_eq!(wires_after, wires_before + *n as usize);
+            }
+            Expect::Merge { removed, survivor } => {
+                assert!(change.added.is_empty(), "frozen merge adds no new IDs");
+                assert_eq!(
+                    wire_ids(&change.removed),
+                    sorted_wire_ids(removed),
+                    "frozen merge must absorb exactly these wires"
+                );
+                assert_eq!(
+                    doc.wire(survivor.0),
+                    Some(&survivor.1),
+                    "frozen merge survivor geometry"
+                );
+                assert_eq!(wires_after, wires_before - removed.len());
+            }
+        }
+    }
+
     fn run_cb1_doc_case(
         mut doc: Doc,
         reference: &Doc,
         n_obs: usize,
         mut build: impl FnMut() -> Command,
+        expect: Expect,
         check: impl Fn(&Doc, bool),
-        extra_verify: impl Fn(&Doc, &omnia_doc::Change, usize),
     ) -> (Vec<u64>, Vec<u64>) {
         let symbols = SymbolLibrary::builtin();
         let mut circuit = Circuit::build(&doc, &symbols);
@@ -440,14 +531,20 @@ mod timing {
 
         // Warm-up cycle (CINV6) so scratch/ring/cache capacities settle before measurement.
         {
+            check(&doc, false);
+            let wires_before = doc.wires().count();
             let warm_a = doc.apply(build()).expect("warm apply");
+            let wires_after = doc.wires().count();
+            verify_expect(&doc, &warm_a, &expect, wires_before, wires_after, 0);
             circuit.update(&doc, &symbols, &warm_a);
             journal.record(&circuit, &doc, &warm_a);
             outline_cache.update(&circuit, &doc, &symbols, &warm_a);
+            check(&doc, true);
             let warm_u = doc.undo().expect("warm undo");
             circuit.update(&doc, &symbols, &warm_u);
             journal.record(&circuit, &doc, &warm_u);
             outline_cache.update(&circuit, &doc, &symbols, &warm_u);
+            check(&doc, false);
             assert!(doc.content_eq(reference), "warm undo must restore doc");
         }
 
@@ -456,10 +553,12 @@ mod timing {
         for obs in 0..n_obs {
             check(&doc, false);
             let cmd = build();
+            let wires_before = doc.wires().count();
             let t_apply = Instant::now();
             let change = black_box(doc.apply(black_box(cmd))).expect("frozen command validates");
             let a_ns = duration_ns(t_apply.elapsed());
-            extra_verify(&doc, &change, obs);
+            let wires_after = doc.wires().count();
+            verify_expect(&doc, &change, &expect, wires_before, wires_after, obs + 1);
 
             let t_circ = Instant::now();
             circuit.update(&doc, &symbols, &change);
@@ -992,12 +1091,12 @@ mod timing {
         let mut circuit_ns = Vec::with_capacity(n_obs);
         let mut apply_ns = Vec::with_capacity(n_obs);
         for _ in 0..n_obs {
-            let t_apply = Instant::now();
-            let ch = black_box(doc.apply(Command::Delete {
+            let cmd = Command::Delete {
                 items: vec![ItemId::Wire(bridge_wid)],
                 with_wires: false,
-            }))
-            .expect("split delete");
+            };
+            let t_apply = Instant::now();
+            let ch = black_box(doc.apply(black_box(cmd))).expect("split delete");
             let a_ns = duration_ns(t_apply.elapsed());
 
             let t_circ = Instant::now();
@@ -1019,28 +1118,38 @@ mod timing {
     }
 
     fn run_cq7_large_hub_split_10k(n_obs: usize) -> (Vec<u64>, Vec<u64>) {
-        // Build a 10k-scale sheet whose largest net is a 512-pin, 1,024-wire hub (two 256-pin /
-        // 512-wire halves linked by one middle bridge wire) to stress CQ7 hub-net split tails.
+        // Build a 10k-scale sheet whose largest net is a 512-pin, 1,535-wire hub (512 drops + 511
+        // horizontal bus segments + 512 comb wires, linked by one middle bridge wire) to stress
+        // CQ7 hub-net split tails.
         let symbols = SymbolLibrary::builtin();
         let def0 = symbols.get(SymbolId(0));
         let pitch = 2 * PIN_LATTICE_NM;
         let hub_pins = 512usize;
+        let hub_wires_expected = hub_pins + (hub_pins - 1) + hub_pins; // 1,535 wires including bridge
         let total_parts = 10_000usize;
         let hub_y = -880_000_000i32;
 
         let mut parts = Vec::with_capacity(total_parts);
-        let mut wires = Vec::with_capacity(hub_pins * 2 + 19_000);
+        let mut wires = Vec::with_capacity(hub_wires_expected + (total_parts - hub_pins));
 
-        // 512 hub parts along y = hub_y (pins at (i * pitch, hub_y)), with vertical stubs down to
-        // a bus at y = hub_y - PIN_LATTICE_NM; the central bridge sits between x = -pitch and x = 0.
+        let up_orient = *Orient::ALL
+            .iter()
+            .find(|&&o| {
+                let d = o.apply(def0.pins[1].at) - o.apply(def0.pins[0].at);
+                d.x == 0 && d.y > 0
+            })
+            .expect("vertical orientation exists");
+
+        // 512 hub parts along y = hub_y (pins[0] at (pin_x, hub_y), pins[1] isolated above at
+        // hub_y + 8 * PIN_LATTICE_NM), with vertical stubs down to a bus at y = hub_y - PIN_LATTICE_NM.
         for i in 0..hub_pins {
             let pin_x = (i as i32 - 256) * pitch;
-            let at = Pt { x: pin_x, y: hub_y } - def0.pins[0].at;
+            let at = Pt { x: pin_x, y: hub_y } - up_orient.apply(def0.pins[0].at);
             parts.push((
                 Part {
                     symbol: def0.id,
                     at,
-                    orient: Orient::ALL[0],
+                    orient: up_orient,
                     designator: format!("H{}", i + 1).into(),
                     value: "10k".into(),
                 },
@@ -1133,6 +1242,22 @@ mod timing {
         let mut journal = Journal::open(&circuit, &doc);
         let mut outline_cache = OutlineCache::build(&circuit, &doc, &symbols);
         let nets_before = circuit.net_count();
+        let hub_nr = circuit
+            .net_rows()
+            .max_by_key(|&r| circuit.net_pins(r).len())
+            .expect("hub net row");
+        let hub_doc_id = circuit.net_doc_id(hub_nr);
+        let actual_hub_pins = circuit.net_pins(hub_nr).len();
+        let actual_hub_wires = doc
+            .wires()
+            .filter(|&(wid, _)| doc.net_of(wid) == Some(hub_doc_id))
+            .count();
+        assert_eq!(actual_hub_pins, hub_pins);
+        assert_eq!(actual_hub_wires, hub_wires_expected);
+        println!(
+            "cq7_large_hub_info: hub_pins={actual_hub_pins} hub_wires={actual_hub_wires} bridge_wire={}",
+            bridge_wid.0
+        );
 
         let warm_a = doc
             .apply(Command::Delete {
@@ -1152,12 +1277,12 @@ mod timing {
         let mut circuit_ns = Vec::with_capacity(n_obs);
         let mut apply_ns = Vec::with_capacity(n_obs);
         for _ in 0..n_obs {
-            let t_apply = Instant::now();
-            let ch = black_box(doc.apply(Command::Delete {
+            let cmd = Command::Delete {
                 items: vec![ItemId::Wire(bridge_wid)],
                 with_wires: false,
-            }))
-            .expect("hub split delete");
+            };
+            let t_apply = Instant::now();
+            let ch = black_box(doc.apply(black_box(cmd))).expect("hub split delete");
             let a_ns = duration_ns(t_apply.elapsed());
 
             let t_circ = Instant::now();
@@ -1431,6 +1556,10 @@ mod timing {
                     &reference,
                     n_obs,
                     move || Command::AddWires(vec![wire]),
+                    Expect::Insert {
+                        first_id: 20000,
+                        n: 1,
+                    },
                     |d, applied| {
                         let anchor = d.net_of(WireId(0)).unwrap();
                         if applied {
@@ -1438,10 +1567,6 @@ mod timing {
                         } else {
                             assert_eq!(d.net_at(wire.b), None);
                         }
-                    },
-                    |_, ch, _| {
-                        assert!(ch.removed.is_empty());
-                        assert_eq!(ch.added.len(), 1);
                     },
                 );
                 apply_samples = Some(a_vec);
@@ -1459,6 +1584,7 @@ mod timing {
                         items: vec![ItemId::Wire(WireId(0))],
                         with_wires: false,
                     },
+                    Expect::Delete(vec![WireId(0)]),
                     |d, applied| {
                         if applied {
                             assert_eq!(d.net_at(wire.b), None);
@@ -1466,10 +1592,6 @@ mod timing {
                         } else {
                             assert_eq!(d.net_at(wire.b), Some(d.net_of(WireId(0)).unwrap()));
                         }
-                    },
-                    |_, ch, _| {
-                        assert_eq!(ch.removed, vec![ItemId::Wire(WireId(0))]);
-                        assert!(ch.added.is_empty());
                     },
                 );
                 apply_samples = Some(a_vec);
@@ -1495,8 +1617,8 @@ mod timing {
                         delta,
                         follow,
                     },
+                    Expect::Move,
                     move |d, applied| check_move(d, &items, delta, &orig_at, applied),
-                    |_, ch, _| assert!(ch.dirty.is_some()),
                 );
                 apply_samples = Some(a_vec);
                 c
@@ -1536,8 +1658,8 @@ mod timing {
                         delta,
                         follow,
                     },
+                    Expect::Move,
                     move |d, applied| check_move(d, &items, delta, &orig_at, applied),
-                    |_, ch, _| assert!(ch.dirty.is_some()),
                 );
                 apply_samples = Some(a_vec);
                 c
@@ -1554,12 +1676,17 @@ mod timing {
                     &reference,
                     n_obs,
                     move || Command::AddWires(vec![middle]),
-                    |d, applied| {
-                        let a = d.net_at(Pt { x: 0, y: 0 }).unwrap();
-                        let b = d.net_at(Pt { x: 20000, y: 0 }).unwrap();
-                        assert_eq!(a == b, applied);
+                    Expect::Merge {
+                        removed: vec![WireId(9999), WireId(10000), WireId(10001)],
+                        survivor: (
+                            WireId(9998),
+                            Wire {
+                                a: Pt { x: 9998, y: 0 },
+                                b: Pt { x: 10003, y: 0 },
+                            },
+                        ),
                     },
-                    |_, ch, _| assert!(ch.dirty.is_some()),
+                    |d, applied| joined(d, Pt { x: 0, y: 0 }, Pt { x: 20000, y: 0 }, applied),
                 );
                 apply_samples = Some(a_vec);
                 c
@@ -1575,14 +1702,8 @@ mod timing {
                         items: vec![ItemId::Wire(WireId(10000))],
                         with_wires: false,
                     },
-                    |d, applied| {
-                        let a = d.net_at(Pt { x: 10000, y: 0 }).unwrap();
-                        let b = d.net_at(Pt { x: 10001, y: 0 }).unwrap();
-                        assert_eq!(a == b, !applied);
-                    },
-                    |_, ch, _| {
-                        assert_eq!(ch.removed, vec![ItemId::Wire(WireId(10000))]);
-                    },
+                    Expect::Delete(vec![WireId(10000)]),
+                    |d, applied| joined(d, Pt { x: 10000, y: 0 }, Pt { x: 10001, y: 0 }, !applied),
                 );
                 apply_samples = Some(a_vec);
                 c
@@ -1596,12 +1717,11 @@ mod timing {
                     &reference,
                     n_obs,
                     move || Command::AddWires(bridge.clone()),
-                    |d, applied| {
-                        let a = d.net_at(Pt { x: 0, y: 0 }).unwrap();
-                        let b = d.net_at(Pt { x: 10, y: 0 }).unwrap();
-                        assert_eq!(a == b, applied);
+                    Expect::Insert {
+                        first_id: 5000,
+                        n: 3,
                     },
-                    |_, ch, _| assert_eq!(ch.added.len(), 3),
+                    |d, applied| joined(d, Pt { x: 0, y: 0 }, Pt { x: 10, y: 0 }, applied),
                 );
                 apply_samples = Some(a_vec);
                 c
@@ -1630,12 +1750,8 @@ mod timing {
                         items: vec![ItemId::Wire(bridge_id)],
                         with_wires: false,
                     },
-                    |d, applied| {
-                        let a = d.net_at(Pt { x: 0, y: 0 }).unwrap();
-                        let b = d.net_at(Pt { x: 10, y: 0 }).unwrap();
-                        assert_eq!(a == b, !applied);
-                    },
-                    move |_, ch, _| assert_eq!(ch.removed, vec![ItemId::Wire(bridge_id)]),
+                    Expect::Delete(vec![bridge_id]),
+                    |d, applied| joined(d, Pt { x: 0, y: 0 }, Pt { x: 10, y: 0 }, !applied),
                 );
                 apply_samples = Some(a_vec);
                 c

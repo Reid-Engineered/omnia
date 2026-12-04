@@ -93,13 +93,13 @@ fi
 
 shopt -s nullglob
 supplies=(/sys/class/power_supply/*)
-governors=(/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor)
 
 check_power() {
     if (( dev_mode == 1 )); then
         return 0
     fi
-    local supply ac=0 governor
+    local supply ac=0 cpu_dir gov
+    local cpu_dirs=(/sys/devices/system/cpu/cpu[0-9]*)
     for supply in "${supplies[@]}"; do
         if [[ -r $supply/type && -r $supply/online ]] &&
            [[ $(cat "$supply/type") == Mains && $(cat "$supply/online") == 1 ]]; then
@@ -107,20 +107,32 @@ check_power() {
         fi
     done
     (( ac == 1 )) || fail 'AC power could not be verified'
-    (( ${#governors[@]} > 0 )) || fail 'CPU governor files unavailable'
-    for governor in "${governors[@]}"; do
-        [[ $(cat "$governor") == performance ]] || fail "performance governor required: $governor"
+    (( ${#cpu_dirs[@]} > 0 )) || fail 'CPU sysfs directories unavailable'
+    for cpu_dir in "${cpu_dirs[@]}"; do
+        if [[ -r $cpu_dir/online && $(cat "$cpu_dir/online") == 0 ]]; then
+            continue
+        fi
+        gov=$cpu_dir/cpufreq/scaling_governor
+        [[ -r $gov ]] || fail "CPU governor file unavailable: $gov"
+        [[ $(cat "$gov") == performance ]] || fail "performance governor required: $gov"
     done
 }
 check_power
 
+git_status_filtered() {
+    local mode_flag=$1
+    if (( dev_mode == 1 )); then
+        git status "$mode_flag" --untracked-files=all -- . \
+            ':!docs/measurements/C1.8' ':!docs/measurements/C1.8.md' ':!context-roadmap.md'
+    else
+        git status "$mode_flag" --untracked-files=all -- . \
+            ':!docs/measurements/C1.8/attempt-*'
+    fi
+}
+
 check_checkout_clean() {
     local dirty
-    if (( dev_mode == 1 )); then
-        dirty=$(git status --porcelain -- . ':!docs/measurements/C1.8' ':!docs/measurements/C1.8.md' ':!context-roadmap.md')
-    else
-        dirty=$(git status --porcelain -- . ':!docs/measurements/C1.8/attempt-*' ':!docs/measurements/C1.8/local-dev')
-    fi
+    dirty=$(git_status_filtered --porcelain)
     [[ -z $dirty ]] || fail "working tree is not clean: ${dirty//$'\n'/; }"
 }
 
@@ -141,18 +153,20 @@ cargo fetch --locked --offline >/dev/null 2>&1 || cargo fetch --locked >/dev/nul
 # desktop indexers or dirty the workspace.
 phase=Build
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-c18-stage.XXXXXXXX")
+cleanup_tmp() {
+    rm -rf "$tmp_root" >/dev/null 2>&1 || true
+}
+trap cleanup_tmp EXIT INT TERM
+
 stage_src=$tmp_root/src
 target_timing=$tmp_root/target-timing
 target_mem=$tmp_root/target-mem
 mkdir -p "$stage_src" "$target_timing" "$target_mem"
 
-cleanup_tmp() {
-    rm -rf "$tmp_root" >/dev/null 2>&1 || true
-}
-
 cp "$REPO_ROOT/docs/measurements/C1.8/runner/main.rs" "$stage_src/main.rs"
 cp "$REPO_ROOT/crates/omnia-bench/src/generate.rs" "$stage_src/generate.rs"
-cp "$REPO_ROOT/Cargo.lock" "$stage_src/Cargo.lock"
+cp "$REPO_ROOT/docs/measurements/C1.8/runner/Cargo.lock" "$stage_src/Cargo.lock"
+cp "$REPO_ROOT/rust-toolchain.toml" "$stage_src/rust-toolchain.toml"
 cat > "$stage_src/Cargo.toml" <<EOF
 [package]
 name = "c1-8-runner"
@@ -176,23 +190,43 @@ name = "c1-8-runner"
 path = "main.rs"
 EOF
 
-(
-    cd "$stage_src"
-    CARGO_TARGET_DIR="$target_timing" cargo build --release --offline >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_timing" cargo build --release >/dev/null
-) || { cleanup_tmp; fail 'failed to build uninstrumented timing runner'; }
-verify_checkout_frozen 'timing binary build'
-timing_bin=$target_timing/release/c1-8-runner
-[[ -x $timing_bin ]] || { cleanup_tmp; fail "built timing binary is not executable: $timing_bin"; }
+sha_digest() {
+    hash_cmd "$1" | awk '{print $1}'
+}
+
+repo_toolchain_sha=$(sha_digest "$REPO_ROOT/rust-toolchain.toml")
+repo_lock_sha=$(sha_digest "$REPO_ROOT/docs/measurements/C1.8/runner/Cargo.lock")
+stage_toolchain_sha_before=$(cd "$stage_src" && sha_digest "rust-toolchain.toml")
+stage_lock_sha_before=$(cd "$stage_src" && sha_digest "Cargo.lock")
+[[ $repo_toolchain_sha == "$stage_toolchain_sha_before" ]] || fail 'staged rust-toolchain.toml sha256 mismatch before build'
+[[ $repo_lock_sha == "$stage_lock_sha_before" ]] || fail 'staged Cargo.lock sha256 mismatch before build'
 
 (
     cd "$stage_src"
-    CARGO_TARGET_DIR="$target_mem" cargo build --release --offline --features mem-probe >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_mem" cargo build --release --features mem-probe >/dev/null
-) || { cleanup_tmp; fail 'failed to build mem-probe runner'; }
+    CARGO_TARGET_DIR="$target_timing" cargo build --release --locked --offline >/dev/null 2>&1 ||
+        CARGO_TARGET_DIR="$target_timing" cargo build --release --locked >/dev/null
+) || fail 'failed to build uninstrumented timing runner'
+verify_checkout_frozen 'timing binary build'
+timing_bin=$target_timing/release/c1-8-runner
+[[ -x $timing_bin ]] || fail "built timing binary is not executable: $timing_bin"
+
+(
+    cd "$stage_src"
+    CARGO_TARGET_DIR="$target_mem" cargo build --release --locked --offline --features mem-probe >/dev/null 2>&1 ||
+        CARGO_TARGET_DIR="$target_mem" cargo build --release --locked --features mem-probe >/dev/null
+) || fail 'failed to build mem-probe runner'
 verify_checkout_frozen 'mem-probe binary build'
 mem_bin=$target_mem/release/c1-8-runner
-[[ -x $mem_bin ]] || { cleanup_tmp; fail "built mem-probe binary is not executable: $mem_bin"; }
+[[ -x $mem_bin ]] || fail "built mem-probe binary is not executable: $mem_bin"
+
+stage_toolchain_sha_after=$(cd "$stage_src" && sha_digest "rust-toolchain.toml")
+stage_lock_sha_after=$(cd "$stage_src" && sha_digest "Cargo.lock")
+[[ $stage_toolchain_sha_before == "$stage_toolchain_sha_after" ]] || fail 'staged rust-toolchain.toml sha256 changed during build'
+[[ $stage_lock_sha_before == "$stage_lock_sha_after" ]] || fail 'staged Cargo.lock sha256 changed during build'
+stage_rustc_vv=$(cd "$stage_src" && rustc -Vv)
+stage_cargo_v=$(cd "$stage_src" && cargo -V)
+stage_toolchain_hash_line=$(cd "$stage_src" && hash_cmd "rust-toolchain.toml")
+stage_lock_hash_line=$(cd "$stage_src" && hash_cmd "Cargo.lock")
 
 base=docs/measurements/C1.8
 if (( dev_mode == 1 )); then
@@ -228,14 +262,20 @@ conditions() {
         for supply in "${supplies[@]}"; do
             [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
         done
-        cat "${governors[@]}"
+        local cpu_dir
+        for cpu_dir in /sys/devices/system/cpu/cpu[0-9]*; do
+            if [[ -r $cpu_dir/online && $(cat "$cpu_dir/online") == 0 ]]; then
+                continue
+            fi
+            cat "$cpu_dir/cpufreq/scaling_governor"
+        done
         powerprofilesctl get 2>/dev/null || printf 'power profile: unavailable\n'
         cat /proc/loadavg
         ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
     else
         uname -a
         uptime || true
-        ps -eo pid,ppid,comm,pcpu | head -n 40
+        ps -eo pid,ppid,comm,pcpu | awk 'NR <= 41'
     fi
 }
 
@@ -252,13 +292,17 @@ mem_bin_sha_before=$(hash_cmd "$mem_bin")
         sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize 2>/dev/null || true
         sw_vers 2>/dev/null || true
     fi
-    rustc -Vv
-    cargo -V
+    printf '%s\n' "$stage_rustc_vv"
+    printf '%s\n' "$stage_cargo_v"
+    printf 'STAGE_RUST_TOOLCHAIN=%s\n' "$stage_toolchain_hash_line"
+    printf 'STAGE_RUNNER_CARGO_LOCK=%s\n' "$stage_lock_hash_line"
     printf 'DEV_MODE=%s\n' "$dev_mode"
     printf 'TIMING_BIN=%s\n' "$bin_sha_before"
     printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_before"
     printf 'HEAD=%s\n' "$head_before"
-    git status --short -- . ':!docs/measurements/C1.8/attempt-*' ':!docs/measurements/C1.8/local-dev'
+    printf 'GIT_STATUS_BEFORE<<EOF\n'
+    git_status_filtered --short
+    printf 'EOF\n'
     printf '\nBuild and test environment overrides:\n'
     while IFS= read -r name; do
         case "$name" in
@@ -276,6 +320,7 @@ mem_bin_sha_before=$(hash_cmd "$mem_bin")
         Cargo.toml Cargo.lock rust-toolchain.toml \
         crates/omnia-bench/src/generate.rs \
         docs/measurements/C1.8/runner/Cargo.toml \
+        docs/measurements/C1.8/runner/Cargo.lock \
         docs/measurements/C1.8/runner/main.rs \
         docs/measurements/C1.8/run.sh \
         docs/measurements/C1.8/summarize.py
@@ -341,7 +386,7 @@ for tag in "${planned[@]}"; do
     conditions > "$evidence/$tag.before.txt"
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tag" >> "$evidence/order.txt"
     result=0
-    run_with_timeout 600 "$timing_bin" --case "$name" --csv "$evidence/$tag.csv" \
+    run_with_timeout 1200 "$timing_bin" --case "$name" --csv "$evidence/$tag.csv" \
         > "$evidence/$tag.stdout.txt" 2> "$evidence/$tag.stderr.txt" || result=$?
     conditions > "$evidence/$tag.after.txt"
     (( result == 0 )) || {
@@ -376,7 +421,9 @@ head_after=$(git rev-parse HEAD)
     printf 'TIMING_BIN=%s\n' "$bin_sha_after"
     printf 'MEM_PROBE_BIN=%s\n' "$mem_bin_sha_after"
     printf 'HEAD=%s\n' "$head_after"
-    git status --short -- . ':!docs/measurements/C1.8/attempt-*' ':!docs/measurements/C1.8/local-dev'
+    printf 'GIT_STATUS_AFTER<<EOF\n'
+    git_status_filtered --short
+    printf 'EOF\n'
 } > "$evidence/preserved.txt"
 [[ $bin_sha_before == "$bin_sha_after" ]] || fail 'timing binary sha256 changed during campaign'
 [[ $mem_bin_sha_before == "$mem_bin_sha_after" ]] || fail 'mem-probe binary sha256 changed during campaign'
