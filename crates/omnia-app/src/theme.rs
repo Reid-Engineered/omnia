@@ -362,7 +362,7 @@ mod utc_theme {
     //! `UTC-theme` (ui-plan.md section 8): switch Graphite, Gray, Match system with the system
     //! dark. Every shown view re-renders once per switch, each shown sheet paints once, a
     //! hidden tab's sheet takes the theme when it becomes active, and the state afterwards is
-    //! that of a fresh start in the theme. The pixel half is `tests/golden_shell.rs`.
+    //! that of a fresh start in the theme. The pixel half is `tests/theme_golden.rs`.
     //!
     //! The pinned GPUI does not let another crate change the test window's appearance (it
     //! reports light), so a dark system is passed to [`follow_appearance`], which is all the
@@ -372,8 +372,8 @@ mod utc_theme {
     use crate::{
         Shell, Workspace,
         actions::{
-            InstrumentKind, SetTheme, ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
-            ToggleToolbox,
+            InstrumentKind, Quit, SetTheme, ShowHome, ToggleInstrument, ToggleResults,
+            ToggleSpreadsheet, ToggleToolbox,
         },
         keymap,
         panels::Panel,
@@ -826,5 +826,69 @@ mod utc_theme {
         system_turns(cx, WindowAppearance::Dark);
         assert_each_rose_by(&before, &dialog_counts(cx), 1, "dark system, dialog open");
         cx.update(|_, cx| assert!(std::ptr::eq(theme(cx), &GRAPHITE)));
+    }
+
+    /// `Quit` immediately after a theme change (`SetTheme` -> `Quit` without waiting for the
+    /// background save task) flushes the updated preference synchronously before removing the window,
+    /// while quitting without changing preferences leaves an absent or unreadable `prefs.ron`
+    /// untouched (`UD10`, `UD14`).
+    #[gpui::test]
+    fn ud14_quit_immediately_after_theme_switch_persists_latest_choice(cx: &mut TestAppContext) {
+        let dir = TempDir::new("quit-flush");
+        let prefs_path = dir.0.join("prefs.ron");
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(Prefs::default());
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let (_shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+        cx.run_until_parked();
+
+        // Dispatch `SetTheme` and immediately `Quit` without parking the executor in between.
+        cx.dispatch_action(SetTheme {
+            choice: ThemeChoice::Gray,
+        });
+        cx.dispatch_action(Quit);
+        assert!(
+            cx.windows().is_empty(),
+            "Quit with clean sheet must close the window"
+        );
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .expect("prefs.ron flushed synchronously on Quit")
+                .theme,
+            ThemeChoice::Gray
+        );
+    }
+
+    /// Quitting without changing preferences leaves an unreadable `prefs.ron` untouched (`UD10`).
+    #[gpui::test]
+    fn ud10_quit_without_prefs_change_leaves_unreadable_prefs_untouched(cx: &mut TestAppContext) {
+        let dir_bad = TempDir::new("quit-untouched");
+        let bad_path = dir_bad.0.join("prefs.ron");
+        let bad_contents = "Prefs(not_valid_ron";
+        fs::write(&bad_path, bad_contents).unwrap();
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(bad_path.clone()));
+            cx.set_global(Prefs::default());
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let (_shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(Quit);
+        assert!(cx.windows().is_empty());
+        assert_eq!(
+            fs::read_to_string(&bad_path).unwrap(),
+            bad_contents,
+            "Quit without a preference change must leave existing prefs.ron untouched"
+        );
     }
 }

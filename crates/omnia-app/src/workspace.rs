@@ -1639,9 +1639,10 @@ impl Workspace {
         }
     }
 
-    /// Deletes autosave recovery files and writes `recent.ron` and `window.ron` synchronously
-    /// when their paths are configured (`UD7`, `UD9`, `UD10`).
+    /// Deletes autosave recovery files and flushes `prefs.ron`, `recent.ron`, and `window.ron`
+    /// synchronously when their paths are configured (`UD7`, `UD9`, `UD10`, `UD14`).
     pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::shell::flush_pending_prefs_save(cx);
         let recovery_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
         if let Some(sheet) = &mut self.sheet {
             sheet.recovery.clean_quit(recovery_dir.as_deref());

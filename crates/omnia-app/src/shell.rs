@@ -37,7 +37,7 @@ use crate::{
     workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable as _, IntoElement, Render, Role,
+    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, IntoElement, Render, Role,
     StyleRefinement, Subscription, Task, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
@@ -45,6 +45,29 @@ use std::{num::NonZeroU64, rc::Rc};
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PrefsSavePending(bool);
+
+impl Global for PrefsSavePending {}
+
+/// Synchronously writes `Prefs` to `PrefsPath` when a debounced save is still pending,
+/// ensuring neither native close nor `Quit` (`Workspace::finish_quit`) loses a recent change
+/// while leaving untouched or unreadable `prefs.ron` files unmodified when clean.
+pub(crate) fn flush_pending_prefs_save(cx: &mut App) {
+    if cx
+        .try_global::<PrefsSavePending>()
+        .is_some_and(|pending| pending.0)
+    {
+        cx.set_global(PrefsSavePending(false));
+        if let (Some(path), Some(prefs)) = (
+            cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
+            cx.try_global::<Prefs>().cloned(),
+        ) {
+            let _ = prefs.save(&path);
+        }
+    }
+}
 
 /// The screen `Shell` shows. `FirstBoot` and `Home` reuse the `Shell`-hosted router outside any
 /// `Workspace` (`U3.4`, `U3.5`, `UD15`).
@@ -399,16 +422,8 @@ impl Shell {
         let ws = self.workspace.clone();
         let dirty = ws.read(cx).dirty_documents(cx);
         if dirty.is_empty() {
-            if self.prefs_save_dirty || self.prefs_save_task.is_some() {
-                self.prefs_save_dirty = false;
-                self.prefs_save_task = None;
-                if let (Some(path), Some(prefs)) = (
-                    cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
-                    cx.try_global::<Prefs>().cloned(),
-                ) {
-                    let _ = prefs.save(&path);
-                }
-            }
+            self.prefs_save_dirty = false;
+            self.prefs_save_task = None;
             ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
             return true;
         }
@@ -773,6 +788,7 @@ impl Shell {
 
     fn schedule_prefs_save(&mut self, ws: Entity<Workspace>, cx: &mut Context<Self>) {
         self.prefs_save_dirty = true;
+        cx.set_global(PrefsSavePending(true));
         if self.prefs_save_task.is_some() {
             return;
         }
@@ -782,6 +798,7 @@ impl Shell {
                     .update(cx, |shell, cx| {
                         if !shell.prefs_save_dirty {
                             shell.prefs_save_task = None;
+                            cx.set_global(PrefsSavePending(false));
                             return None;
                         }
                         shell.prefs_save_dirty = false;
@@ -791,6 +808,7 @@ impl Shell {
                             (Some(path), Some(snapshot)) => Some((path, snapshot)),
                             _ => {
                                 shell.prefs_save_task = None;
+                                cx.set_global(PrefsSavePending(false));
                                 None
                             }
                         }
