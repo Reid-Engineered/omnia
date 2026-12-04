@@ -1,0 +1,7 @@
+SIM_BENCH_BIN=83960b0170cc1eff902ede756f587d9d7c0da8ba68ecb3216bf694c5208c12d5  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/deps/sim-380d382db4e9c0a5
+BENCH_BIN=ec5866b60281bd2094c1470e03906b5371c5c201ca702cb61f02cd058de37fb7  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-bench
+WORKER_BIN=5edf0251ac0b01614e8fad2ecbfab5ba27a351452bf327488831612d0bf38f23  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-ngspice-worker
+NGSPICE_LIB=40628849ff3346f624b82120b27d1ca93066bc2b486bd8dc9ae00d6466a60373  /private/tmp/omnia-ngspice-local/libngspice.dylib
+HEAD=147458cf590133c7d1103656280975c8806029b9
+GIT_STATUS_AFTER<<EOF
+EOF
