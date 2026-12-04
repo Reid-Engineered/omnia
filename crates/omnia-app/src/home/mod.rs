@@ -13,7 +13,7 @@ use crate::{
     chrome::{MenuBar, TitleBar, title_bar::TITLE_BAR_HEIGHT},
     persist::{RECENT_FILES_MAX, RecentEntry, RecentFiles},
     recovery::{self, RecoveryDir, RecoveryEntry, RecoveryOrigin},
-    theme::{self, ActiveTheme},
+    theme::{self, ThemeObserver},
     toast::ToastLayer,
     widgets::{
         button::no_pointer_focus,
@@ -137,7 +137,7 @@ pub struct HomeScreen {
     focus_handle: FocusHandle,
     renders: u64,
     _search_subscription: Subscription,
-    _theme_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl HomeScreen {
@@ -184,9 +184,6 @@ impl HomeScreen {
                 }
             },
         );
-        let theme_subscription = cx.observe_global::<ActiveTheme>(|_, cx| {
-            cx.notify();
-        });
 
         Self {
             title_bar,
@@ -204,7 +201,7 @@ impl HomeScreen {
             focus_handle: cx.focus_handle(),
             renders: 0,
             _search_subscription: search_subscription,
-            _theme_subscription: theme_subscription,
+            theme_observer: ThemeObserver::default(),
         }
     }
 
@@ -420,7 +417,7 @@ impl Focusable for HomeScreen {
 impl Render for HomeScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let viewport = window.viewport_size();
         let inset = if cfg!(target_os = "linux") {
             f32::from(window.client_inset().unwrap_or_default()) * 2.0
@@ -707,6 +704,7 @@ mod tests {
         key_target::{KeyTarget, KeyTargetRouter},
         recovery::{RecoveryMeta, write_recovery_copy},
         shell::{Shell, test_support::*},
+        theme::ActiveTheme,
         workspace::Workspace,
     };
     use gpui::{TestAppContext, VisualTestContext, size};

@@ -36,6 +36,10 @@ harness = false
 name = "icons"
 harness = false
 
+[[test]]
+name = "theme_golden"
+harness = false
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland"] }
 

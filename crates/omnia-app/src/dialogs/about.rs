@@ -3,7 +3,7 @@
 
 use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
@@ -141,6 +141,7 @@ pub struct AboutDialog {
     scroll_focus: FocusHandle,
     close_focus: FocusHandle,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<AboutDialogEvent> for AboutDialog {}
@@ -149,6 +150,7 @@ impl AboutDialog {
     /// Builds the About dialog using [`APP_VERSION`] and [`THIRD_PARTY_RAW`].
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             version: APP_VERSION,
             notices: third_party_sections(),
             scroll_handle: ScrollHandle::new(),
@@ -192,7 +194,7 @@ impl AboutDialog {
 impl Render for AboutDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
 
         let mut notice_list = div()
             .id("dialog-about-notices")
