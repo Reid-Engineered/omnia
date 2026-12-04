@@ -23,14 +23,14 @@ use crate::{
     },
     keymap::{NavConfirm, NavLeft, NavRight},
     persist::{Prefs, SymbolStyle},
-    theme::{self, ActiveTheme, ThemeChoice},
+    theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton, button::no_pointer_focus},
 };
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder,
-    Render, Role, ScrollHandle, SharedString, Stateful, Subscription, Toggled, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    Render, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, WindowControlArea, canvas,
+    div, point, prelude::*, px,
 };
 use omnia_symbols::SymbolLibrary;
 use omnia_theme::{GRAPHITE, GRAY, Theme};
@@ -77,7 +77,7 @@ pub struct FirstBootScreen {
     start_focus: FocusHandle,
     scroll_handle: ScrollHandle,
     renders: u64,
-    _theme_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 #[derive(Clone, Copy)]
@@ -91,9 +91,6 @@ impl FirstBootScreen {
     /// [`Prefs::default`]).
     pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self {
         let builtin_symbol_count = SymbolLibrary::builtin().len();
-        let theme_subscription = cx.observe_global::<ActiveTheme>(|_, cx| {
-            cx.notify();
-        });
         Self {
             prefs: initial,
             builtin_symbol_count,
@@ -110,7 +107,7 @@ impl FirstBootScreen {
             start_focus: cx.focus_handle().tab_stop(true),
             scroll_handle: ScrollHandle::new(),
             renders: 0,
-            _theme_subscription: theme_subscription,
+            theme_observer: ThemeObserver::default(),
         }
     }
 
@@ -145,7 +142,7 @@ impl FirstBootScreen {
             return;
         }
         self.prefs.theme = choice;
-        cx.set_global(ActiveTheme::new(choice));
+        theme::set_choice(choice, cx);
         cx.notify();
     }
 
@@ -214,7 +211,7 @@ impl FirstBootScreen {
             ThemeChoice::System => (
                 "first-boot-theme-system",
                 "Match system",
-                "Uses Graphite for now; follows OS once supported.",
+                "Follows your system setting",
                 None,
             ),
         };
@@ -845,7 +842,7 @@ impl Focusable for FirstBootScreen {
 impl Render for FirstBootScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let viewport = window.viewport_size();
         let inset = if cfg!(target_os = "linux") {
             f32::from(window.client_inset().unwrap_or_default()) * 2.0

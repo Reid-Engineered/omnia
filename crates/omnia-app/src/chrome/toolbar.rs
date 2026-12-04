@@ -32,7 +32,7 @@ use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::keymap;
 use crate::parts::PartPicker;
 use crate::parts::picker::PART_PICKER_WIDTH;
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::no_pointer_focus;
 use crate::widgets::{
     ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
@@ -223,6 +223,7 @@ pub struct Toolbar {
     analysis_bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl Toolbar {
@@ -255,6 +256,7 @@ impl Toolbar {
             }
         }
         Self {
+            theme_observer: ThemeObserver::default(),
             state,
             shown,
             picker,
@@ -463,7 +465,7 @@ impl Toolbar {
 impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let state = *self.state.read(cx);
         let sim_unavailable = state.sim == SimState::Unavailable;
         let analysis_spec = action_spec("simulate.transient");

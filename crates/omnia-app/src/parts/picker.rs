@@ -35,7 +35,7 @@ use crate::chrome::toolbar::{
     IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PlaceCategory, TOOLBAR_GROUP_GAP,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{
     BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
 };
@@ -243,6 +243,7 @@ pub struct PartPicker {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl PartPicker {
@@ -265,6 +266,7 @@ impl PartPicker {
             }
         });
         Self {
+            theme_observer: ThemeObserver::default(),
             state,
             categories: part_menu(&library)
                 .into_iter()
@@ -739,6 +741,7 @@ fn step_highlight(current: Option<usize>, rows: usize, forward: bool) -> Option<
 impl Render for PartPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.theme_observer.theme(cx);
         let bounds = self.bounds.clone();
         let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
