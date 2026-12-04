@@ -37,6 +37,10 @@ name = "icons"
 harness = false
 
 [[test]]
+name = "small_sizes_golden"
+harness = false
+
+[[test]]
 name = "theme_golden"
 harness = false
 
