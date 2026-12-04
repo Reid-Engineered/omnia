@@ -3,8 +3,8 @@
 
 use super::{
     HOME_PANEL_RADIUS, HomeEvent, HomeScreen, HomeSection, HomeViewMode, RecentCardData,
-    RecoveryCardData, TemplateItem, interactive_surface, stop_card_click_propagation,
-    toast_overlay,
+    RecoveryCardData, TemplateItem, interactive_surface, preview::HomePreviewElement,
+    stop_card_click_propagation, toast_overlay,
 };
 use crate::{
     theme,
@@ -480,34 +480,55 @@ fn recent_grid_card(
     let remove_id: SharedString = format!("home-recent-remove-{idx}").into();
     let parts_text = format_part_count(card.parts);
 
-    let thumb = div()
-        .w_full()
-        .h(px(HOME_THUMB_HEIGHT))
-        .rounded(px(8.0))
-        .bg(theme::color(active.stage_paper))
-        .p(px(10.0))
-        .flex()
-        .flex_col()
-        .justify_between()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .when(card.missing, |this| this.child(missing_badge(active))),
-        )
-        .child(
-            div()
-                .font_family("Source Code Pro")
-                .text_size(px(11.5))
-                .text_color(theme::color(active.stage_ink_secondary))
-                .child(if card.missing {
-                    SharedString::from("File missing on disk")
-                } else {
-                    parts_text.clone()
-                }),
-        );
+    let thumb = if !card.missing
+        && let Some(preview) = card.preview.as_ref().filter(|p| !p.is_empty())
+    {
+        div()
+            .w_full()
+            .h(px(HOME_THUMB_HEIGHT))
+            .rounded(px(8.0))
+            .bg(theme::color(active.stage_paper))
+            .overflow_hidden()
+            .child(
+                div()
+                    .id(("home-recent-preview", idx))
+                    .debug_selector(move || format!("home-recent-preview-{idx}"))
+                    .size_full()
+                    .child(HomePreviewElement::new(
+                        preview.clone(),
+                        theme::color(active.stage_ink),
+                    )),
+            )
+    } else {
+        div()
+            .w_full()
+            .h(px(HOME_THUMB_HEIGHT))
+            .rounded(px(8.0))
+            .bg(theme::color(active.stage_paper))
+            .p(px(10.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .when(card.missing, |this| this.child(missing_badge(active))),
+            )
+            .child(
+                div()
+                    .font_family("Source Code Pro")
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.stage_ink_secondary))
+                    .child(if card.missing {
+                        SharedString::from("File missing on disk")
+                    } else {
+                        parts_text.clone()
+                    }),
+            )
+    };
 
     let title_color = if card.missing {
         active.text_secondary
