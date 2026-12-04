@@ -186,24 +186,40 @@ repo_cargo_v=$("$repo_cargo_path" -V)
 tmp_root=""
 active_pid=""
 cancelled=0
+shutting_down=0
 
 cleanup_tmp() {
     [[ -z $tmp_root ]] || rm -rf "$tmp_root" >/dev/null 2>&1 || true
 }
 
 on_signal() {
-    local code=$1 pgid=$active_pid i
+    (( shutting_down == 0 )) || return 0
+    shutting_down=1
+    trap '' INT TERM
+    local code=$1 pgid=$active_pid i leader_reaped=0 st
     cancelled=1
     active_pid=""
     if [[ -n $pgid ]]; then
         kill -TERM -- -"$pgid" 2>/dev/null || kill -TERM "$pgid" 2>/dev/null || true
-        wait "$pgid" 2>/dev/null || true
         for (( i = 0; i < 20; i++ )); do
-            kill -0 -- -"$pgid" 2>/dev/null || break
+            if (( leader_reaped == 0 )); then
+                st=$(ps -o stat= -p "$pgid" 2>/dev/null || true)
+                st=${st//[[:space:]]/}
+                if [[ -z $st || $st == Z* ]]; then
+                    wait "$pgid" 2>/dev/null || true
+                    leader_reaped=1
+                fi
+            fi
+            if (( leader_reaped == 1 )) && ! kill -0 -- -"$pgid" 2>/dev/null; then
+                break
+            fi
             sleep 0.05
         done
-        if kill -0 -- -"$pgid" 2>/dev/null; then
-            kill -KILL -- -"$pgid" 2>/dev/null || true
+        if (( leader_reaped == 0 )) || kill -0 -- -"$pgid" 2>/dev/null; then
+            kill -KILL -- -"$pgid" 2>/dev/null || kill -KILL "$pgid" 2>/dev/null || true
+            if (( leader_reaped == 0 )); then
+                wait "$pgid" 2>/dev/null || true
+            fi
             for (( i = 0; i < 20; i++ )); do
                 kill -0 -- -"$pgid" 2>/dev/null || break
                 sleep 0.05
