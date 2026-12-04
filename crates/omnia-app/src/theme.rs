@@ -393,6 +393,12 @@ mod utc_theme {
         cx.run_until_parked();
     }
 
+    /// Dispatches an action on the test window without draining the background executor,
+    /// so tests can verify close/Quit flush behavior while `saved_rev < latest_rev`.
+    fn dispatch_without_draining(cx: &mut VisualTestContext, action: impl gpui::Action) {
+        cx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
+    }
+
     fn system_turns(cx: &mut VisualTestContext, appearance: WindowAppearance) {
         cx.update(|_, cx| follow_appearance(appearance, cx));
         cx.run_until_parked();
@@ -848,14 +854,38 @@ mod utc_theme {
         });
         cx.run_until_parked();
 
-        // Dispatch `SetTheme` and immediately `Quit` without parking the executor in between.
-        cx.dispatch_action(SetTheme {
-            choice: ThemeChoice::Gray,
-        });
-        cx.dispatch_action(Quit);
+        // Dispatch `SetTheme` without draining, verify save is still pending, then immediately `Quit`.
+        let (_io_lock, latest_rev, saved_rev) =
+            cx.update(|_, cx| crate::shell::prefs_saver_handles(cx));
+        dispatch_without_draining(
+            cx,
+            SetTheme {
+                choice: ThemeChoice::Gray,
+            },
+        );
+        assert_eq!(
+            latest_rev.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "SetTheme must schedule revision 1"
+        );
+        assert_eq!(
+            saved_rev.load(std::sync::atomic::Ordering::Acquire),
+            0,
+            "background save must still be pending before Quit"
+        );
+        assert!(
+            !prefs_path.exists(),
+            "prefs.ron must not exist yet before Quit flush"
+        );
+        dispatch_without_draining(cx, Quit);
         assert!(
             cx.windows().is_empty(),
             "Quit with clean sheet must close the window"
+        );
+        assert_eq!(
+            saved_rev.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "Quit must flush revision 1 synchronously before draining"
         );
         assert_eq!(
             Prefs::load(&prefs_path)
@@ -916,23 +946,35 @@ mod utc_theme {
         });
         cx.run_until_parked();
 
-        // Case A: Gray (`rev 1`) queued, immediately followed by Graphite (`rev 2`) + `Quit`.
+        // Case A: Gray (`rev 1`) queued, immediately followed by Graphite (`rev 2`) + `Quit`
+        // without draining the executor in between.
         let (io_lock, latest_rev, saved_rev) =
             cx.update(|_, cx| crate::shell::prefs_saver_handles(cx));
-        cx.dispatch_action(SetTheme {
-            choice: ThemeChoice::Gray,
-        });
-        cx.dispatch_action(SetTheme {
-            choice: ThemeChoice::Graphite,
-        });
-        cx.dispatch_action(Quit);
+        dispatch_without_draining(
+            cx,
+            SetTheme {
+                choice: ThemeChoice::Gray,
+            },
+        );
+        dispatch_without_draining(
+            cx,
+            SetTheme {
+                choice: ThemeChoice::Graphite,
+            },
+        );
+        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 0);
+        assert!(
+            !prefs_path.exists(),
+            "background writes must still be pending before Quit flush"
+        );
+        dispatch_without_draining(cx, Quit);
         assert!(cx.windows().is_empty());
+        assert_eq!(saved_rev.load(Ordering::Acquire), 2);
         assert_eq!(
             Prefs::load(&prefs_path).unwrap().theme,
             ThemeChoice::Graphite
         );
-        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
-        assert_eq!(saved_rev.load(Ordering::Acquire), 2);
 
         let gray_prefs = Prefs {
             theme: ThemeChoice::Gray,
@@ -957,7 +999,8 @@ mod utc_theme {
             ThemeChoice::Graphite
         );
 
-        // Case B: older `rev 1` (Gray) already holds `io_lock` when `rev 2` (Graphite) flushes.
+        // Case B: older `rev 1` (Gray) already holds `io_lock` when `rev 2` (Graphite) tries to
+        // write; prove `t2` blocks on `io_lock` rather than writing out of order before releasing `t1`.
         let dir_inflight = TempDir::new("older-inflight-save");
         let inflight_path = dir_inflight.0.join("prefs.ron");
         let lock = std::sync::Mutex::new(());
@@ -966,6 +1009,8 @@ mod utc_theme {
         let graphite_prefs = Prefs::default();
         let (locked_tx, locked_rx) = mpsc::channel();
         let (go_tx, go_rx) = mpsc::channel();
+        let (t2_started_tx, t2_started_rx) = mpsc::channel();
+        let (t2_done_tx, t2_done_rx) = mpsc::channel();
 
         let lock_ref = &lock;
         let latest_ref = &latest;
@@ -985,7 +1030,8 @@ mod utc_theme {
             locked_rx.recv().unwrap();
             latest_ref.store(2, Ordering::Release);
             let t2 = scope.spawn(move || {
-                crate::shell::write_prefs_revision_locked(
+                t2_started_tx.send(()).unwrap();
+                let wrote = crate::shell::write_prefs_revision_locked(
                     2,
                     path_ref,
                     graphite_ref,
@@ -993,11 +1039,22 @@ mod utc_theme {
                     latest_ref,
                     saved_ref,
                 )
-                .unwrap()
+                .unwrap();
+                t2_done_tx.send(wrote).unwrap();
             });
+            t2_started_rx.recv().unwrap();
+            assert!(
+                matches!(
+                    t2_done_rx.recv_timeout(std::time::Duration::from_millis(50)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ),
+                "newer write must block on io_lock while older write holds it"
+            );
             go_tx.send(()).unwrap();
+            let wrote = t2_done_rx.recv().unwrap();
             t1.join().unwrap();
-            t2.join().unwrap()
+            t2.join().unwrap();
+            wrote
         });
         assert!(wrote_new, "newer flush must serialize behind lock and win");
         assert_eq!(saved.load(Ordering::Acquire), 2);
@@ -1033,23 +1090,36 @@ mod utc_theme {
             Shell::new(workspace, window, cx)
         });
 
+        // Park once for initial window setup, then dispatch both switches without draining.
+        cx.run_until_parked();
+        let (io_lock, latest_rev, saved_rev) = cx.update(crate::shell::prefs_saver_handles);
+
         // Window A switches to Gray (`rev 1`), then Window B switches to System (`rev 2`).
         {
             let mut vcx_a = VisualTestContext::from_window(win_a.into(), cx);
-            vcx_a.run_until_parked();
-            vcx_a.dispatch_action(SetTheme {
-                choice: ThemeChoice::Gray,
-            });
+            dispatch_without_draining(
+                &mut vcx_a,
+                SetTheme {
+                    choice: ThemeChoice::Gray,
+                },
+            );
         }
+        assert_eq!(latest_rev.load(Ordering::Acquire), 1);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 0);
+        assert!(!prefs_path.exists());
+
         {
             let mut vcx_b = VisualTestContext::from_window(win_b.into(), cx);
-            vcx_b.dispatch_action(SetTheme {
-                choice: ThemeChoice::System,
-            });
+            dispatch_without_draining(
+                &mut vcx_b,
+                SetTheme {
+                    choice: ThemeChoice::System,
+                },
+            );
         }
-
-        let (io_lock, latest_rev, saved_rev) = cx.update(crate::shell::prefs_saver_handles);
         assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 0);
+        assert!(!prefs_path.exists());
 
         // Even if Window A's `rev 1` runs after `rev 2` was scheduled, it is skipped.
         let stale_wrote = crate::shell::write_prefs_revision_locked(
@@ -1065,6 +1135,7 @@ mod utc_theme {
         )
         .unwrap();
         assert!(!stale_wrote);
+        assert!(!prefs_path.exists());
 
         // Closing Window A immediately flushes Window B's pending `System` (`rev 2`), not dropping it.
         {
@@ -1077,13 +1148,22 @@ mod utc_theme {
         assert_eq!(Prefs::load(&prefs_path).unwrap().theme, ThemeChoice::System);
         assert_eq!(saved_rev.load(Ordering::Acquire), 2);
 
-        // Window B switches to Graphite (`rev 3`) and immediately quits before parking.
+        // Window B switches to Graphite (`rev 3`) without draining (`saved_rev < latest_rev`), then
+        // immediately quits and flushes `Graphite` before draining.
         {
             let mut vcx_b = VisualTestContext::from_window(win_b.into(), cx);
-            vcx_b.dispatch_action(SetTheme {
-                choice: ThemeChoice::Graphite,
-            });
-            vcx_b.dispatch_action(Quit);
+            dispatch_without_draining(
+                &mut vcx_b,
+                SetTheme {
+                    choice: ThemeChoice::Graphite,
+                },
+            );
+            assert_eq!(latest_rev.load(Ordering::Acquire), 3);
+            assert_eq!(saved_rev.load(Ordering::Acquire), 2);
+            assert_eq!(Prefs::load(&prefs_path).unwrap().theme, ThemeChoice::System);
+
+            dispatch_without_draining(&mut vcx_b, Quit);
+            assert_eq!(saved_rev.load(Ordering::Acquire), 3);
             assert_eq!(
                 Prefs::load(&prefs_path).unwrap().theme,
                 ThemeChoice::Graphite
