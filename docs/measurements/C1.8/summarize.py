@@ -1,15 +1,23 @@
 """Summarize and validate a frozen 10-pass C1.8 (`HC2`) campaign archive (`raw.tar.gz`).
 
 Reads an archive path (`raw.tar.gz`) or attempt directory argument, or runs `--self-test`.
-Performs explicit runtime validation (never `assert`, so `python -O` / `PYTHONOPTIMIZE` cannot
+Performs explicit runtime validation (never `assert`, so `python3 -O` / `PYTHONOPTIMIZE` cannot
 bypass any check):
-  - frozen 40-case timed set covering CB1 (8 command-boundary + 6 C1.7), CB2, CB3, CB4, CB5,
-    CB6, XD9, and CQ7 split-tail cases,
+  - frozen 40-case timed set covering CB1 (8 command-boundary at 1,000 samples + 6 C1.7),
+    CB2, CB3, CB4, CB5, CB6, XD9, and CQ7 split-tail cases,
   - exact pass coverage (`01` through `10`) with frozen per-case sample counts,
   - `planned-order.txt` matches the frozen 400-invocation 10-pass rotating schedule and
     `order.txt` matches `planned-order.txt` 1-for-1,
-  - before and after condition snapshots exist for every timed invocation,
-  - `cq1_key_churn_10k.csv` and `memory-cb10_circuit_10k.csv` exist and validate.
+  - `machine.txt` and `preserved.txt` exist, are non-empty, record matching `HEAD`, `TIMING_BIN`,
+    and `MEM_PROBE_BIN` SHA-256 digests, record staged `rustc -Vv`, `cargo -V`, `rust-toolchain.toml`,
+    and `Cargo.lock` provenance, and report a clean `git status` on reference runs,
+  - before and after condition snapshots exist and are non-empty and well-formed for every
+    timed invocation (UTC ISO timestamp, process list, plus AC Mains online, `performance`
+    governors, and loadavg on reference runs),
+  - `cq1_key_churn_10k.csv` and `memory-cb10_circuit_10k.csv` exist and validate internal
+    consistency (`circuit_bytes > 0`, `journal_bytes > 0`, `outline_cache_bytes > 0`, and
+    `total_resident_bytes == circuit_bytes + journal_bytes + outline_cache_bytes`),
+  - `--allow-dev-obs` is refused unless `DEV_MODE` is present in the archive.
 
 Computes nearest-rank p50, p95, p99, max, and mean per pass, reports the median of run p99s
 and full run-p99 range across the 10 passes, and compares against `context-plan.md` section 3
@@ -23,7 +31,7 @@ from __future__ import annotations
 
 import csv
 import io
-import math
+import re
 import statistics
 import sys
 import tarfile
@@ -34,18 +42,23 @@ MIB = 1024 * 1024
 CB10_LIMIT_BYTES = 40 * MIB
 
 EXPECTED_PASSES = {f"{i:02d}" for i in range(1, 11)}
+SHA256_RE = re.compile(r"^([0-9a-f]{64})(?:\s+(.+))?$")
+HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+UTC_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+LOADAVG_RE = re.compile(r"^\d+\.\d+\s+\d+\.\d+\s+\d+\.\d+\s+\d+/\d+\s+\d+$")
+BAD_GOVERNORS = {"powersave", "ondemand", "conservative", "schedutil", "userspace"}
 
 # Frozen case list: (name, budget_id, expected_samples, budget_limit_ms_or_None, has_apply_ns)
 CASES: tuple[tuple[str, str, int, float | None, bool], ...] = (
     # CB1: 8 frozen command-boundary cases paired with Circuit::update + Journal + OutlineCache
     ("cb1_doc_10k_wire_add", "CB1", 1000, 0.2, True),
     ("cb1_doc_10k_wire_delete", "CB1", 1000, 0.2, True),
-    ("cb1_doc_10k_move_100", "CB1", 100, 0.2, True),
-    ("cb1_doc_10k_move_100_connected", "CB1", 100, 0.2, True),
-    ("cb1_doc_chain_20k_add", "CB1", 100, 0.2, True),
-    ("cb1_doc_chain_20k_delete", "CB1", 100, 0.2, True),
-    ("cb1_doc_label_bridge_add", "CB1", 100, 0.2, True),
-    ("cb1_doc_label_bridge_delete", "CB1", 100, 0.2, True),
+    ("cb1_doc_10k_move_100", "CB1", 1000, 0.2, True),
+    ("cb1_doc_10k_move_100_connected", "CB1", 1000, 0.2, True),
+    ("cb1_doc_chain_20k_add", "CB1", 1000, 0.2, True),
+    ("cb1_doc_chain_20k_delete", "CB1", 1000, 0.2, True),
+    ("cb1_doc_label_bridge_add", "CB1", 1000, 0.2, True),
+    ("cb1_doc_label_bridge_delete", "CB1", 1000, 0.2, True),
     # CB1: C1.7 apply/undo comparability cases
     ("cb1_move_100_parts_10k_apply", "CB1", 100, 0.2, False),
     ("cb1_move_100_parts_10k_undo", "CB1", 100, 0.2, False),
@@ -117,6 +130,105 @@ def expected_schedule() -> list[str]:
     return schedule
 
 
+def _extract_sha_line(raw_val: str, label: str) -> str:
+    m = SHA256_RE.match(raw_val.strip())
+    check(m is not None, f"malformed SHA-256 value for {label}: {raw_val!r}")
+    return m.group(1)
+
+
+def _extract_heredoc(text: str, marker: str) -> str | None:
+    lines = text.splitlines()
+    start_tag = f"{marker}<<EOF"
+    for i, ln in enumerate(lines):
+        if ln.strip() == start_tag:
+            buf: list[str] = []
+            for j in range(i + 1, len(lines)):
+                if lines[j].strip() == "EOF":
+                    return "\n".join(buf)
+                buf.append(lines[j])
+            check(False, f"unterminated {start_tag} block")
+    return None
+
+
+def _parse_kv(text: str) -> dict[str, str]:
+    kv: dict[str, str] = {}
+    for ln in text.splitlines():
+        if "=" in ln and not ln.startswith((" ", "\t")):
+            k, v = ln.split("=", 1)
+            if k.isidentifier() or k.replace("_", "").isalnum():
+                kv[k] = v.strip()
+    return kv
+
+
+def _validate_provenance(machine_text: str | None, preserved_text: str | None, is_dev_run: bool) -> None:
+    check(machine_text is not None and bool(machine_text.strip()), "missing or empty machine.txt in archive")
+    check(preserved_text is not None and bool(preserved_text.strip()), "missing or empty preserved.txt in archive")
+
+    mkv = _parse_kv(machine_text)
+    pkv = _parse_kv(preserved_text)
+
+    for key in ("HEAD", "TIMING_BIN", "MEM_PROBE_BIN"):
+        check(key in mkv, f"machine.txt missing {key}")
+        check(key in pkv, f"preserved.txt missing {key}")
+
+    check(HEAD_RE.match(mkv["HEAD"]) is not None, f"machine.txt invalid HEAD: {mkv['HEAD']!r}")
+    check(mkv["HEAD"] == pkv["HEAD"], f"HEAD mismatch between machine.txt and preserved.txt: {mkv['HEAD']} != {pkv['HEAD']}")
+
+    m_timing = _extract_sha_line(mkv["TIMING_BIN"], "machine.txt TIMING_BIN")
+    p_timing = _extract_sha_line(pkv["TIMING_BIN"], "preserved.txt TIMING_BIN")
+    check(m_timing == p_timing, f"TIMING_BIN sha256 mismatch: {m_timing} != {p_timing}")
+
+    m_mem = _extract_sha_line(mkv["MEM_PROBE_BIN"], "machine.txt MEM_PROBE_BIN")
+    p_mem = _extract_sha_line(pkv["MEM_PROBE_BIN"], "preserved.txt MEM_PROBE_BIN")
+    check(m_mem == p_mem, f"MEM_PROBE_BIN sha256 mismatch: {m_mem} != {p_mem}")
+
+    check("rustc " in machine_text, "machine.txt missing staged rustc -Vv")
+    check("cargo " in machine_text, "machine.txt missing staged cargo -V")
+    check("STAGE_RUST_TOOLCHAIN" in mkv, "machine.txt missing STAGE_RUST_TOOLCHAIN")
+    check("STAGE_RUNNER_CARGO_LOCK" in mkv, "machine.txt missing STAGE_RUNNER_CARGO_LOCK")
+    _extract_sha_line(mkv["STAGE_RUST_TOOLCHAIN"], "STAGE_RUST_TOOLCHAIN")
+    _extract_sha_line(mkv["STAGE_RUNNER_CARGO_LOCK"], "STAGE_RUNNER_CARGO_LOCK")
+
+    if not is_dev_run:
+        check(mkv.get("DEV_MODE") == "0", f"reference machine.txt DEV_MODE must be 0, got {mkv.get('DEV_MODE')!r}")
+        before_status = _extract_heredoc(machine_text, "GIT_STATUS_BEFORE")
+        after_status = _extract_heredoc(preserved_text, "GIT_STATUS_AFTER")
+        check(before_status is not None, "machine.txt missing GIT_STATUS_BEFORE<<EOF block")
+        check(after_status is not None, "preserved.txt missing GIT_STATUS_AFTER<<EOF block")
+        check(before_status.strip() == "", f"reference machine.txt git status not clean: {before_status!r}")
+        check(after_status.strip() == "", f"reference preserved.txt git status not clean: {after_status!r}")
+
+
+def _validate_snapshot(tag: str, kind: str, text: str, is_dev_run: bool) -> None:
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    check(bool(lines), f"empty {kind} condition snapshot for {tag}")
+    check(
+        UTC_TS_RE.match(lines[0].strip()) is not None,
+        f"{tag}.{kind}.txt: first line must be UTC ISO timestamp, got {lines[0]!r}",
+    )
+
+    pid_idx: int | None = None
+    for idx, ln in enumerate(lines):
+        tokens = ln.split()
+        if len(tokens) >= 2 and tokens[0] == "PID" and "PPID" in tokens:
+            pid_idx = idx
+            break
+    check(pid_idx is not None, f"{tag}.{kind}.txt: missing process list header")
+    proc_lines = [ln for ln in lines[pid_idx + 1 :] if ln.strip()]
+    check(bool(proc_lines), f"{tag}.{kind}.txt: process list has no rows")
+
+    if not is_dev_run:
+        pre_ps = lines[1:pid_idx]
+        has_mains = any(ln.strip() == "POWER_SUPPLY_TYPE=Mains" for ln in pre_ps)
+        has_online = any(ln.strip() == "POWER_SUPPLY_ONLINE=1" for ln in pre_ps)
+        check(has_mains and has_online, f"{tag}.{kind}.txt: AC Mains online not verified")
+        perf_count = sum(1 for ln in pre_ps if ln.strip() == "performance")
+        bad_gov = [ln.strip() for ln in pre_ps if ln.strip() in BAD_GOVERNORS]
+        check(perf_count >= 1 and not bad_gov, f"{tag}.{kind}.txt: non-performance governor detected: {bad_gov}")
+        has_loadavg = any(LOADAVG_RE.match(ln.strip()) is not None for ln in pre_ps)
+        check(has_loadavg, f"{tag}.{kind}.txt: missing /proc/loadavg line")
+
+
 def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
     check(archive_path.is_file(), f"archive not found: {archive_path}")
 
@@ -124,12 +236,15 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
     groups: dict[str, list[tuple[float, float, float, float, float]]] = {}
     apply_groups: dict[str, list[tuple[float, float, float, float, float]]] = {}
     passes: dict[str, set[str]] = {}
+    row_counts: dict[str, int] = {}
     mem_probe: dict[str, int] | None = None
     cq1_churn: dict[str, int] | None = None
     planned_lines: list[str] | None = None
     order_tags: list[str] | None = None
-    before_tags: set[str] = set()
-    after_tags: set[str] = set()
+    before_snapshots: dict[str, str] = {}
+    after_snapshots: dict[str, str] = {}
+    machine_text: str | None = None
+    preserved_text: str | None = None
     is_dev_run = False
 
     with tarfile.open(archive_path) as archive:
@@ -143,6 +258,14 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
 
             if name == "DEV_MODE":
                 is_dev_run = True
+                continue
+
+            if name == "machine.txt":
+                machine_text = decode_text(raw_bytes)
+                continue
+
+            if name == "preserved.txt":
+                preserved_text = decode_text(raw_bytes)
                 continue
 
             if name == "planned-order.txt":
@@ -160,11 +283,11 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
                 continue
 
             if name.endswith(".before.txt"):
-                before_tags.add(name[: -len(".before.txt")])
+                before_snapshots[name[: -len(".before.txt")]] = decode_text(raw_bytes)
                 continue
 
             if name.endswith(".after.txt"):
-                after_tags.add(name[: -len(".after.txt")])
+                after_snapshots[name[: -len(".after.txt")]] = decode_text(raw_bytes)
                 continue
 
             if not name.endswith(".csv"):
@@ -194,6 +317,16 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
                 check(all(v >= 0 for v in parsed.values()), f"{member.name}: negative value in {parsed}")
                 check(parsed["parts"] == 10_000, f"{member.name}: expected 10000 parts, got {parsed['parts']}")
                 check(parsed["wires"] == 20_000, f"{member.name}: expected 20000 wires, got {parsed['wires']}")
+                check(parsed["circuit_bytes"] > 0, f"{member.name}: circuit_bytes must be > 0")
+                check(parsed["journal_bytes"] > 0, f"{member.name}: journal_bytes must be > 0")
+                check(parsed["outline_cache_bytes"] > 0, f"{member.name}: outline_cache_bytes must be > 0")
+                expected_total = (
+                    parsed["circuit_bytes"] + parsed["journal_bytes"] + parsed["outline_cache_bytes"]
+                )
+                check(
+                    parsed["total_resident_bytes"] == expected_total,
+                    f"{member.name}: total_resident_bytes {parsed['total_resident_bytes']} != sum {expected_total}",
+                )
                 check(
                     parsed["limit_bytes"] == CB10_LIMIT_BYTES,
                     f"{member.name}: limit_bytes {parsed['limit_bytes']} != {CB10_LIMIT_BYTES}",
@@ -226,14 +359,9 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
             pass_id, case = stem.split("-", 1)
             check(pass_id in EXPECTED_PASSES, f"invalid pass in {stem}")
             check(case in CASE_META, f"unexpected case in {stem}")
-            _, expected_obs, _, has_apply = CASE_META[case]
-            if not allow_dev_obs:
-                check(
-                    len(rows) == expected_obs,
-                    f"{member.name}: expected {expected_obs} rows, got {len(rows)}",
-                )
-            else:
-                check(len(rows) > 0, f"{member.name}: expected >0 rows")
+            _, _, _, has_apply = CASE_META[case]
+            check(len(rows) > 0, f"{member.name}: expected >0 rows")
+            row_counts[f"{member.name}|{case}"] = len(rows)
 
             samples = [int(row["sample"]) for row in rows]
             check(
@@ -269,6 +397,19 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
                     )
                 )
 
+    if allow_dev_obs:
+        check(is_dev_run, "--allow-dev-obs requires DEV_MODE marker in archive")
+    else:
+        for key, count in row_counts.items():
+            member_name, case = key.rsplit("|", 1)
+            expected_obs = CASE_META[case][1]
+            check(
+                count == expected_obs,
+                f"{member_name}: expected {expected_obs} rows, got {count}",
+            )
+
+    _validate_provenance(machine_text, preserved_text, is_dev_run)
+
     expected_order = expected_schedule()
     check(planned_lines is not None, "missing planned-order.txt in archive")
     check(order_tags is not None, "missing order.txt in archive")
@@ -278,14 +419,17 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
     )
     check(
         order_tags == expected_order,
-        f"order.txt mismatch against planned-order.txt",
+        "order.txt mismatch against planned-order.txt",
     )
 
     expected_tag_set = set(expected_order)
-    missing_before = sorted(expected_tag_set - before_tags)
-    missing_after = sorted(expected_tag_set - after_tags)
+    missing_before = sorted(expected_tag_set - set(before_snapshots))
+    missing_after = sorted(expected_tag_set - set(after_snapshots))
     check(not missing_before, f"missing before condition snapshots: {missing_before[:5]}")
     check(not missing_after, f"missing after condition snapshots: {missing_after[:5]}")
+    for tag in expected_order:
+        _validate_snapshot(tag, "before", before_snapshots[tag], is_dev_run)
+        _validate_snapshot(tag, "after", after_snapshots[tag], is_dev_run)
 
     check(
         set(groups) == set(EXPECTED_CASE_NAMES),
@@ -311,7 +455,11 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
     lines.append("CB10 Resident Memory (mem-probe binary; allocator-tracked heap bytes, 1 MiB = 1,048,576 B):")
     total_b = mem_probe["total_resident_bytes"]
     total_mib = total_b / MIB
-    cb10_status = "within <= 40.000 MiB" if total_b <= CB10_LIMIT_BYTES else f"OVER > 40.000 MiB (+{(total_b - CB10_LIMIT_BYTES) / MIB:.3f} MiB)"
+    cb10_status = (
+        "within <= 40.000 MiB"
+        if total_b <= CB10_LIMIT_BYTES
+        else f"OVER > 40.000 MiB (+{(total_b - CB10_LIMIT_BYTES) / MIB:.3f} MiB)"
+    )
     lines.append(
         f"  cb10_circuit_10k: parts={mem_probe['parts']} wires={mem_probe['wires']} "
         f"nets={mem_probe['nets']} pins={mem_probe['pins']} "
@@ -355,7 +503,6 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
         max_all = max(maxs)
         mean_all = statistics.mean(means)
 
-        budget_note = ""
         if limit_ms is not None:
             if case == "cb2_circuit_build_10k":
                 cmp = f"median_p99 < {limit_ms:.1f} ms" if med_p99 < limit_ms else f"OVER median_p99 >= {limit_ms:.1f} ms"
@@ -390,14 +537,62 @@ def _write_synthetic_archive(
     drop_case: str | None = None,
     swap_order: bool = False,
     drop_snapshot: bool = False,
+    empty_snapshot: bool = False,
     drop_mem: bool = False,
+    bad_mem_mode: str | None = None,
+    drop_machine: bool = False,
+    mismatch_head: bool = False,
+    dev_mode: bool = False,
+    obs_override: int | None = None,
 ) -> None:
+    head = "a" * 40
+    t_sha = "1" * 64
+    m_sha = "2" * 64
+    tc_sha = "3" * 64
+    lock_sha = "4" * 64
+    snap_ok = (
+        "2026-12-04T00:00:00Z\n"
+        "POWER_SUPPLY_TYPE=Mains\n"
+        "POWER_SUPPLY_ONLINE=1\n"
+        "performance\n"
+        "performance\n"
+        "power profile: performance\n"
+        "0.12 0.10 0.08 1/200 1234\n"
+        "  PID  PPID COMMAND %CPU\n"
+        "    1     0 systemd  0.0\n"
+    )
     with tarfile.open(dest, "w:gz") as tar:
         def add_text(rel: str, text: str) -> None:
             data = text.encode("utf-8")
             info = tarfile.TarInfo(name=rel)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
+
+        if dev_mode:
+            add_text("raw/DEV_MODE", "NON-REFERENCE DEV RUN\n")
+
+        if not drop_machine:
+            add_text(
+                "raw/machine.txt",
+                "rustc 1.98.1 (48a229cea 2026-09-01)\n"
+                "cargo 1.98.1 (797e8a9bc 2026-08-05)\n"
+                f"STAGE_RUST_TOOLCHAIN={tc_sha}  rust-toolchain.toml\n"
+                f"STAGE_RUNNER_CARGO_LOCK={lock_sha}  Cargo.lock\n"
+                f"DEV_MODE={1 if dev_mode else 0}\n"
+                f"TIMING_BIN={t_sha}  /tmp/timing\n"
+                f"MEM_PROBE_BIN={m_sha}  /tmp/mem\n"
+                f"HEAD={head}\n"
+                "GIT_STATUS_BEFORE<<EOF\n"
+                "EOF\n",
+            )
+        add_text(
+            "raw/preserved.txt",
+            f"TIMING_BIN={t_sha}  /tmp/timing\n"
+            f"MEM_PROBE_BIN={m_sha}  /tmp/mem\n"
+            f"HEAD={'b' * 40 if mismatch_head else head}\n"
+            "GIT_STATUS_AFTER<<EOF\n"
+            "EOF\n",
+        )
 
         sched = expected_schedule()
         add_text("raw/planned-order.txt", "\n".join(sched) + "\n")
@@ -408,29 +603,40 @@ def _write_synthetic_archive(
 
         for tag in sched:
             if not (drop_snapshot and tag == sched[0]):
-                add_text(f"raw/{tag}.before.txt", "ok\n")
-            add_text(f"raw/{tag}.after.txt", "ok\n")
+                add_text(
+                    f"raw/{tag}.before.txt",
+                    "" if (empty_snapshot and tag == sched[0]) else snap_ok,
+                )
+            add_text(f"raw/{tag}.after.txt", snap_ok)
             pass_id, case = tag.split("-", 1)
             if drop_case == case and pass_id == "10":
                 continue
             _, obs, _, has_apply = CASE_META[case]
+            n = obs_override if obs_override is not None else obs
             header = "sample,ns,apply_ns\n" if has_apply else "sample,ns\n"
             rows = [
                 f"{i},{1000 + i},{2000 + i}\n" if has_apply else f"{i},{1000 + i}\n"
-                for i in range(obs)
+                for i in range(n)
             ]
             add_text(f"raw/{tag}.csv", header + "".join(rows))
 
         if not drop_mem:
+            c_b, j_b, o_b = 22440895, 32704128, 1668856
+            tot_b = c_b + j_b + o_b
+            if bad_mem_mode == "zero_circuit":
+                c_b = 0
+                tot_b = c_b + j_b + o_b
+            elif bad_mem_mode == "mismatch_total":
+                tot_b += 1
             add_text(
                 "raw/memory-cb10_circuit_10k.csv",
                 "case,parts,wires,nets,pins,circuit_bytes,journal_bytes,outline_cache_bytes,total_resident_bytes,build_peak_extra_bytes,limit_bytes\n"
-                f"cb10_circuit_10k,10000,20000,24650,25130,22440895,32704128,1668856,56813879,56813879,{CB10_LIMIT_BYTES}\n",
+                f"cb10_circuit_10k,10000,20000,24650,25130,{c_b},{j_b},{o_b},{tot_b},{tot_b},{CB10_LIMIT_BYTES}\n",
             )
         add_text(
             "raw/cq1_key_churn_10k.csv",
             "case,revisions_recorded,total_facts_recorded,unlabelled_net_rekeys,unlabelled_pin_fact_churn,labelled_net_rekeys,wire_net_rekeys,evicted_entries,oversized_entries\n"
-            "cq1_key_churn_10k,120,450,40,85,20,0,0,0\n",
+            "cq1_key_churn_10k,140,5658,144,204,2,0,0,0\n",
         )
 
 
@@ -444,21 +650,34 @@ def run_self_test() -> None:
         check("cq1_key_churn_10k" in out, "self-test missing CQ1 output")
         check("cq7_largest_net_10k_split" in out, "self-test missing CQ7 output")
 
-        for label, kwargs in (
-            ("missing pass", {"drop_case": "cb2_circuit_build_10k"}),
-            ("swapped order", {"swap_order": True}),
-            ("missing before snapshot", {"drop_snapshot": True}),
-            ("missing mem probe", {"drop_mem": True}),
-        ):
+        # --allow-dev-obs succeeds only with DEV_MODE
+        good_dev = tdir / "good-dev.tar.gz"
+        _write_synthetic_archive(good_dev, dev_mode=True, obs_override=5)
+        out_dev = summarize_archive(good_dev, allow_dev_obs=True)
+        check("NON-REFERENCE DEV RUN" in out_dev, "self-test missing dev mode banner")
+
+        neg_cases: tuple[tuple[str, dict[str, object], bool], ...] = (
+            ("missing pass", {"drop_case": "cb2_circuit_build_10k"}, False),
+            ("swapped order", {"swap_order": True}, False),
+            ("missing before snapshot", {"drop_snapshot": True}, False),
+            ("empty before snapshot", {"empty_snapshot": True}, False),
+            ("missing mem probe", {"drop_mem": True}, False),
+            ("cb10 zero circuit_bytes", {"bad_mem_mode": "zero_circuit"}, False),
+            ("cb10 mismatched total_resident_bytes", {"bad_mem_mode": "mismatch_total"}, False),
+            ("missing machine.txt", {"drop_machine": True}, False),
+            ("mismatched HEAD", {"mismatch_head": True}, False),
+            ("allow-dev-obs without DEV_MODE", {"dev_mode": False}, True),
+        )
+        for label, kwargs, allow_dev in neg_cases:
             bad = tdir / f"bad-{label.replace(' ', '_')}.tar.gz"
-            _write_synthetic_archive(bad, **kwargs)
+            _write_synthetic_archive(bad, **kwargs)  # type: ignore[arg-type]
             failed = False
             try:
-                summarize_archive(bad)
+                summarize_archive(bad, allow_dev_obs=allow_dev)
             except SystemExit:
                 failed = True
             check(failed, f"self-test negative check did not reject {label}")
-    print("SELF-TEST PASSED: valid archive summarized and all 4 negative checks rejected.")
+    print("SELF-TEST PASSED: valid archive summarized and all 10 negative checks rejected.")
 
 
 def main() -> None:
