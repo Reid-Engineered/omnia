@@ -1006,15 +1006,28 @@ mod tests {
         let (h, cx) = open_shell(cx);
         assert_eq!(to_mouse(&h, cx), (0, 0));
 
-        let (layer, strip, toolbar, tab_strip, status_bar, readouts) = cx.update(|_, cx| {
+        let (
+            layer,
+            title_bar,
+            menu_bar,
+            strip,
+            toolbar,
+            tab_strip,
+            status_bar,
+            readouts,
+            toast_layer,
+        ) = cx.update(|_, cx| {
             let ws = h.workspace.read(cx);
             (
                 ws.instrument_layer().unwrap().clone(),
+                ws.title_bar().unwrap().clone(),
+                ws.menu_bar().unwrap().clone(),
                 ws.instrument_strip().unwrap().clone(),
                 ws.toolbar().unwrap().clone(),
                 ws.tab_strip().unwrap().clone(),
                 ws.status_bar().unwrap().clone(),
                 ws.readouts().unwrap().clone(),
+                ws.toast_layer().unwrap().clone(),
             )
         });
         let overlay = cx.update(|_, cx| h.canvas.read(cx).overlay().unwrap());
@@ -1052,48 +1065,107 @@ mod tests {
             )
         });
 
+        #[derive(Clone, Copy)]
+        struct FullShellCounts {
+            sheet_paints: u64,
+            overlay_paints: u64,
+            canvas_renders: u64,
+            title_bar_renders: u64,
+            menu_bar_renders: u64,
+            strip_renders: u64,
+            toolbar_renders: u64,
+            tab_strip_renders: u64,
+            status_bar_renders: u64,
+            readouts_renders: u64,
+            toast_layer_renders: u64,
+            fg_paints: u64,
+            scope_paints: u64,
+        }
+
+        fn assert_sibling_counts_unchanged(
+            before: FullShellCounts,
+            after: FullShellCounts,
+            label: &str,
+        ) {
+            assert_eq!(
+                after.sheet_paints, before.sheet_paints,
+                "INV11: SheetView must not repaint ({label})"
+            );
+            assert_eq!(
+                after.overlay_paints, before.overlay_paints,
+                "OverlayView must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.canvas_renders, before.canvas_renders,
+                "SheetCanvas must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.title_bar_renders, before.title_bar_renders,
+                "TitleBar must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.menu_bar_renders, before.menu_bar_renders,
+                "MenuBar must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.strip_renders, before.strip_renders,
+                "InstrumentStrip must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.toolbar_renders, before.toolbar_renders,
+                "Toolbar must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.tab_strip_renders, before.tab_strip_renders,
+                "TabStrip must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.status_bar_renders, before.status_bar_renders,
+                "StatusBar must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.readouts_renders, before.readouts_renders,
+                "Readouts must replay from cache ({label})"
+            );
+            assert_eq!(
+                after.toast_layer_renders, before.toast_layer_renders,
+                "ToastLayer must replay from cache ({label})"
+            );
+        }
+
         let snapshot = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| {
-                (
-                    overlay.read(cx).sheet_paint_count(cx),
-                    overlay.read(cx).overlay_paint_count(),
-                    h.canvas.read(cx).render_count(),
-                    strip.read(cx).render_count(),
-                    toolbar.read(cx).render_count(),
-                    tab_strip.read(cx).render_count(),
-                    status_bar.read(cx).render_count(),
-                    readouts.read(cx).render_count(),
-                    fg_stub.read(cx).paint_count(),
-                    scope_stub.read(cx).paint_count(),
-                )
+            cx.update(|_, cx| FullShellCounts {
+                sheet_paints: overlay.read(cx).sheet_paint_count(cx),
+                overlay_paints: overlay.read(cx).overlay_paint_count(),
+                canvas_renders: h.canvas.read(cx).render_count(),
+                title_bar_renders: title_bar.read(cx).render_count(),
+                menu_bar_renders: menu_bar.read(cx).render_count(),
+                strip_renders: strip.read(cx).render_count(),
+                toolbar_renders: toolbar.read(cx).render_count(),
+                tab_strip_renders: tab_strip.read(cx).render_count(),
+                status_bar_renders: status_bar.read(cx).render_count(),
+                readouts_renders: readouts.read(cx).render_count(),
+                toast_layer_renders: toast_layer.read(cx).render_count(),
+                fg_paints: fg_stub.read(cx).paint_count(),
+                scope_paints: scope_stub.read(cx).paint_count(),
             })
         };
         let before = snapshot(cx);
 
-        // Animate 30 frames inside the full shell: SheetView and sibling cached chrome stay untouched.
+        // Animate 30 frames inside the full shell: SheetView and all sibling cached chrome stay untouched.
         for _ in 0..30 {
             let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
             assert_eq!(ran, 2);
             cx.run_until_parked();
         }
         let after = snapshot(cx);
-        assert_eq!(
-            after.0, before.0,
-            "INV11: SheetView must not repaint while instruments animate in full shell"
-        );
-        assert_eq!(after.1, before.1, "OverlayView must replay from cache");
-        assert_eq!(after.2, before.2, "SheetCanvas must replay from cache");
-        assert_eq!(after.3, before.3, "InstrumentStrip must replay from cache");
-        assert_eq!(after.4, before.4, "Toolbar must replay from cache");
-        assert_eq!(after.5, before.5, "TabStrip must replay from cache");
-        assert_eq!(after.6, before.6, "StatusBar must replay from cache");
-        assert_eq!(after.7, before.7, "Readouts must replay from cache");
-        assert_eq!(after.8, before.8 + 30);
-        assert_eq!(after.9, before.9 + 30);
+        assert_sibling_counts_unchanged(before, after, "60 Hz");
+        assert_eq!(after.fg_paints, before.fg_paints + 30);
+        assert_eq!(after.scope_paints, before.scope_paints + 30);
         assert_eq!(sheet_notifies.get(), 0);
 
         // Full-shell 30 Hz isolation + UG19 cache boundary check: pause FunctionGenerator and switch
-        // Oscilloscope to 30 Hz. All 8 sibling Workspace cached views outside InstrumentLayer stay
+        // Oscilloscope to 30 Hz. All 11 sibling Workspace views outside InstrumentLayer stay
         // untouched (+0), Oscilloscope ticks and paints +15, and paused FunctionGenerator re-renders
         // inside dirty InstrumentLayer (+15 paints, +0 ticks).
         cx.update(|_, cx| {
@@ -1119,40 +1191,9 @@ mod tests {
             cx.run_until_parked();
         }
         let after_30 = snapshot(cx);
-        assert_eq!(
-            after_30.0, before_30.0,
-            "INV11: SheetView must not repaint at 30 Hz"
-        );
-        assert_eq!(
-            after_30.1, before_30.1,
-            "OverlayView must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.2, before_30.2,
-            "SheetCanvas must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.3, before_30.3,
-            "InstrumentStrip must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.4, before_30.4,
-            "Toolbar must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.5, before_30.5,
-            "TabStrip must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.6, before_30.6,
-            "StatusBar must replay from cache at 30 Hz"
-        );
-        assert_eq!(
-            after_30.7, before_30.7,
-            "Readouts must replay from cache at 30 Hz"
-        );
-        assert_eq!(after_30.8, before_30.8 + 15);
-        assert_eq!(after_30.9, before_30.9 + 15);
+        assert_sibling_counts_unchanged(before_30, after_30, "30 Hz");
+        assert_eq!(after_30.fg_paints, before_30.fg_paints + 15);
+        assert_eq!(after_30.scope_paints, before_30.scope_paints + 15);
         assert_eq!(sheet_notifies.get(), 0);
         cx.update(|_, cx| {
             assert_eq!(fg_stub.read(cx).tick_count(), fg_ticks_30);
