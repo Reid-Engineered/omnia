@@ -1000,63 +1000,106 @@ mod utc_theme {
         );
 
         // Case B: older `rev 1` (Gray) already holds `io_lock` when `rev 2` (Graphite) tries to
-        // write; prove `t2` blocks on `io_lock` rather than writing out of order before releasing `t1`.
+        // write; synchronize both threads at the save boundary, always release `t1` and join both
+        // threads before asserting so detecting a lock regression can never hang.
         let dir_inflight = TempDir::new("older-inflight-save");
         let inflight_path = dir_inflight.0.join("prefs.ron");
         let lock = std::sync::Mutex::new(());
         let latest = AtomicU64::new(1);
         let saved = AtomicU64::new(0);
+        let t1_in_write = std::sync::atomic::AtomicBool::new(false);
+        let t1_done_save = std::sync::atomic::AtomicBool::new(false);
+        let t1_saw_overlap = std::sync::atomic::AtomicBool::new(false);
+        let t2_entered = std::sync::atomic::AtomicBool::new(false);
         let graphite_prefs = Prefs::default();
-        let (locked_tx, locked_rx) = mpsc::channel();
-        let (go_tx, go_rx) = mpsc::channel();
-        let (t2_started_tx, t2_started_rx) = mpsc::channel();
-        let (t2_done_tx, t2_done_rx) = mpsc::channel();
 
         let lock_ref = &lock;
         let latest_ref = &latest;
         let saved_ref = &saved;
+        let t1_in_write_ref = &t1_in_write;
+        let t1_done_save_ref = &t1_done_save;
+        let t1_saw_overlap_ref = &t1_saw_overlap;
+        let t2_entered_ref = &t2_entered;
         let gray_ref = &gray_prefs;
         let graphite_ref = &graphite_prefs;
         let path_ref = &inflight_path;
 
-        let wrote_new = std::thread::scope(|scope| {
+        let (t1_res, t2_res, entered_while_locked, t2_entry) = std::thread::scope(|scope| {
+            let (t1_writing_tx, t1_writing_rx) = mpsc::channel();
+            let (t1_release_tx, t1_release_rx) = mpsc::channel();
+            let (t2_started_tx, t2_started_rx) = mpsc::channel();
+            let (t2_entered_tx, t2_entered_rx) = mpsc::channel();
+
             let t1 = scope.spawn(move || {
-                let _guard = lock_ref.lock().unwrap();
-                locked_tx.send(()).unwrap();
-                go_rx.recv().unwrap();
-                gray_ref.save(path_ref).unwrap();
-                saved_ref.fetch_max(1, Ordering::AcqRel);
+                crate::shell::write_prefs_revision_locked_with(
+                    1,
+                    path_ref,
+                    gray_ref,
+                    lock_ref,
+                    latest_ref,
+                    saved_ref,
+                    |p, s| {
+                        t1_in_write_ref.store(true, Ordering::SeqCst);
+                        let _ = t1_writing_tx.send(());
+                        let _ = t1_release_rx.recv();
+                        let overlap = t2_entered_ref.load(Ordering::SeqCst);
+                        let res = s.save(p);
+                        t1_in_write_ref.store(false, Ordering::SeqCst);
+                        t1_done_save_ref.store(true, Ordering::SeqCst);
+                        t1_saw_overlap_ref.store(overlap, Ordering::SeqCst);
+                        res
+                    },
+                )
             });
-            locked_rx.recv().unwrap();
+
+            let _ = t1_writing_rx.recv();
             latest_ref.store(2, Ordering::Release);
+
             let t2 = scope.spawn(move || {
-                t2_started_tx.send(()).unwrap();
-                let wrote = crate::shell::write_prefs_revision_locked(
+                let _ = t2_started_tx.send(());
+                crate::shell::write_prefs_revision_locked_with(
                     2,
                     path_ref,
                     graphite_ref,
                     lock_ref,
                     latest_ref,
                     saved_ref,
+                    |p, s| {
+                        t2_entered_ref.store(true, Ordering::SeqCst);
+                        let saw_t1_active = t1_in_write_ref.load(Ordering::SeqCst);
+                        let saw_t1_done = t1_done_save_ref.load(Ordering::SeqCst);
+                        let _ = t2_entered_tx.send((saw_t1_active, saw_t1_done));
+                        s.save(p)
+                    },
                 )
-                .unwrap();
-                t2_done_tx.send(wrote).unwrap();
             });
-            t2_started_rx.recv().unwrap();
-            assert!(
-                matches!(
-                    t2_done_rx.recv_timeout(std::time::Duration::from_millis(50)),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ),
-                "newer write must block on io_lock while older write holds it"
-            );
-            go_tx.send(()).unwrap();
-            let wrote = t2_done_rx.recv().unwrap();
-            t1.join().unwrap();
-            t2.join().unwrap();
-            wrote
+
+            let _ = t2_started_rx.recv();
+            let entered_while_locked = t2_entered_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .ok();
+            let _ = t1_release_tx.send(());
+            let t1_res = t1.join().unwrap();
+            let t2_res = t2.join().unwrap();
+            let t2_entry = entered_while_locked.or_else(|| t2_entered_rx.try_recv().ok());
+            (t1_res, t2_res, entered_while_locked, t2_entry)
         });
-        assert!(wrote_new, "newer flush must serialize behind lock and win");
+
+        assert!(
+            entered_while_locked.is_none(),
+            "newer writer entered save callback while older writer held io_lock: {entered_while_locked:?}"
+        );
+        assert!(
+            !t1_saw_overlap.load(Ordering::SeqCst),
+            "older writer observed concurrent newer writer inside save"
+        );
+        assert_eq!(
+            t2_entry,
+            Some((false, true)),
+            "newer writer must enter only after older save finished"
+        );
+        assert!(t1_res.unwrap());
+        assert!(t2_res.unwrap());
         assert_eq!(saved.load(Ordering::Acquire), 2);
         assert_eq!(
             Prefs::load(&inflight_path).unwrap().theme,
