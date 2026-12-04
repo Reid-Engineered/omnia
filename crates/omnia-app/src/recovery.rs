@@ -16,7 +16,7 @@ use crate::{
     document::{DocState, Document},
     files::{self, OMNIA_EXTENSION},
     persist::{self, PersistError, Prefs},
-    theme,
+    theme::{self, ThemeObserver},
     toast::{ToastKind, ToastLayer},
     widgets::{ButtonVariant, Icon, TextButton},
     workspace::Workspace,
@@ -1178,6 +1178,7 @@ pub struct RecoveryDialog {
     later_focus: FocusHandle,
     restore_all_focus: FocusHandle,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<RecoveryDialogEvent> for RecoveryDialog {}
@@ -1194,6 +1195,7 @@ impl RecoveryDialog {
             })
             .collect();
         Self {
+            theme_observer: ThemeObserver::default(),
             rows,
             discard_all_focus: cx.focus_handle(),
             later_focus: cx.focus_handle(),
@@ -1303,7 +1305,7 @@ fn origin_subtitle(meta: &RecoveryMeta) -> SharedString {
 impl Render for RecoveryDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let multi = self.rows.len() > 1;
 
         let title: SharedString = if multi {
