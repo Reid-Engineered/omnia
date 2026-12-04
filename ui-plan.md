@@ -119,10 +119,10 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
 | UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo tile 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11); radius 6. Menu labels Inter 13 starting 4 px after the logo tile (x = 48 on Windows/Linux), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
-| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). |
+| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
 | UK4 | Sheet area and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
-| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned, 32 high, `rule` stroke, label Inter 12, shortcut Source Code Pro 10.5. |
-| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. |
+| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned, 32 high, `rule` stroke, label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
+| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 96 is kept for the ERC indicator (`ERC_RESERVE`), so the hint is drawn in a status bar at least 476 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 96). |
 | UK7 | Type | UI text Inter 400/500/600 at 11 to 14 px; screen titles Inter SemiBold 22 (Home) and 30 (First boot). Values, shortcuts, readouts and counts Source Code Pro 10 to 11.5. No other faces. |
 | UK8 | Home | Sidebar 288 wide at (12, 44), radius 14, `bg/panel`; main panel from x = 312 to 12 from the right, radius 14. Cards 3 per row, 236 high, 16 apart, `bg/card`, radius 12, thumbnail 152 high on `stage/paper`. Template tiles 6 per row, 110 high, `bg/inset`. |
 | UK9 | First boot | Frameless except the window controls. Hero panel 588 wide at (12, 12), radius 18. Setup column at x = 640, 760 wide. Footer buttons "Open a sample" and "Start designing" (primary). |
@@ -385,7 +385,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 | `Workspace` | documents, active index, chrome entities, dock layout | tab switch, dock toggle or resize |
 | `Document` | `Entity<Doc>`, `Entity<SheetCanvas>`, path, saved cursor, load/save/autosave state | its own lifecycle; emits `DocumentEvent` |
 | `TitleBar`, `MenuBar` | title text; open menu, highlighted item | title or modified change; its own input |
-| `Toolbar` | picker open state | `CommandState` flips it shows; its own input |
+| `Toolbar` | picker open state, give-way step, overflow popover page and highlight | `CommandState` flips it shows; its own input; its laid-out width; part-picker data while collapsed |
 | `TabStrip` | scroll offset, hover | document list, modified flags, active index, dock toggles |
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
@@ -545,6 +545,26 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   chevrons once they overflow. The instruments strip scrolls vertically. The status bar drops,
   in order, the context hint, the counts, then the simulation time. Docks collapse before the
   sheet area goes below 320x240.
+- Each step is taken when the one before no longer fits with 8 between the left controls and the
+  analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
+  "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
+  client-decoration inset, the zoom group still fits.
+- The toolbar, tab strip and status bar choose from their own laid-out width, in the frame that
+  lays them out, never from the window's width.
+- The "Place" popover lists the twelve categories, and "In use · N parts" once that has
+  collapsed too; a category or "In use" opens its list in the same popover. The "Zoom" popover
+  lists the zoom actions. They follow UQ14: arrows and Tab move over enabled rows, Enter
+  chooses, Right opens a list, Left and Esc go back one level, and no pointer input moves GPUI
+  focus. A resize that removes a trigger closes its popover and moves focus held by a removed
+  control to the control that replaced it.
+- Overflowing tabs scroll by chevron or wheel; "+" and the panel toggles do not move. A tab that
+  becomes active or takes keyboard focus is scrolled into view.
+- The context hint depends on the status bar's width, and the message takes its room. The counts
+  and the simulation time depend on the readouts' own width (UK6's view is fixed at 600): text
+  that does not fit it drops the counts, then also the simulation time. The cursor, grid and
+  zoom are never dropped.
+- A dock that gives way or collapses keeps the size the user chose; a splitter drag that cannot
+  move changes nothing.
 - Home: card columns 3, 2, 1 as the main panel narrows; the sidebar stays.
 - Minimum window size is 960x600 logical pixels (UK1) at every scale factor, so at 150% the
   window is at least 1440x900 device pixels. The give-way order above is defined down to that
@@ -633,6 +653,9 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   when a message, hint, ERC state or the active tab changes. US3 (2026-11-17, Windows) confirmed 0
   allocations per frame of our code across subscribe, render, layout, prepaint and paint with
   `status_bar_renders = 0` in the sibling layout; the shared-cell paint fallback is not needed.
+- Text longer than the readouts view drops slots in UD12's order. `Readout` keeps the byte
+  offsets of the cursor and of the gap before the counts in its one stack buffer and paints a
+  slice of it, so dropping allocates nothing (UB5).
 - Counts need `Doc::part_count` and `Doc::net_count` (section 14).
 
 ### UD19 Simulation placeholders. DECIDED
@@ -773,19 +796,20 @@ crates/omnia-app/src/
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
-  chrome/tab_strip.rs  TabStrip, panel toggles                                       (U1.7)
-  status_bar.rs        StatusBar (T1.5's file, extended), Readouts                   (U1.8)
-  readout.rs           Readout element                                               (U1.8)
+  chrome/tab_strip.rs  TabStrip, panel toggles, scrolling                            (U1.7, U4.3)
+  status_bar.rs        StatusBar (T1.5's file, extended), hint dropping              (U1.8, U4.3)
+  readout.rs           Readout element, Readouts, slot dropping                      (U1.8, U4.3)
   dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs        (U2.4, U3.3)
   toast.rs             ToastLayer                                                    (U2.4)
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
-  panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7)
+  panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, preview.rs                      (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)
   widgets/             button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
-crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows)
+crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows),
+                         small_sizes_golden.rs: 960x600 goldens (Windows, U4.3)
 crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for idle (U2.8), start/run (U1.10)
 xtask/src/golden.rs, tests/golden/shell/   golden harness and shell PNGs              (U1.9)
 ```
@@ -956,7 +980,25 @@ impl MenuBar { pub fn focus_handle(&self) -> &FocusHandle; }             // U4.5
 impl Toolbar {
     pub fn action_focus(&self, id: &str) -> Option<&FocusHandle>;        // U4.5
     pub fn analysis_focus(&self) -> &FocusHandle;                        // U4.5
+    pub fn place_focus(&self) -> &FocusHandle;                           // U4.3
+    pub fn zoom_focus(&self) -> &FocusHandle;                            // U4.3
+    pub fn overflow(&self) -> ToolbarOverflow;                           // U4.3
 }
+pub enum ToolbarPicker { Analysis, Place, InUse, Zoom }                  // Place, InUse, Zoom: U4.3
+pub enum ToolbarOverflow { None, PlaceStrip, InUsePicker, ZoomGroup }    // U4.3, UD12 order
+impl ToolbarOverflow {
+    pub const ALL: [Self; 4];
+    pub fn min_width(self) -> f32;
+    pub fn for_width(width: f32) -> Self;
+}
+pub const TOOLBAR_PADDING_X: f32 = 10.0;                                 // U4.3, UK3
+pub const PLACE_BUTTON_WIDTH: f32 = 80.0;
+pub const ZOOM_BUTTON_WIDTH: f32 = 80.0;
+pub const OVERFLOW_POPOVER_WIDTH: f32 = 220.0;
+pub const OVERFLOW_LIST_MAX_HEIGHT: f32 = 440.0;
+pub const PLACE_OVERFLOW_POPOVER: PopoverId;
+pub const IN_USE_OVERFLOW_POPOVER: PopoverId;
+pub const ZOOM_OVERFLOW_POPOVER: PopoverId;
 pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
@@ -967,6 +1009,20 @@ impl TabStrip {
     pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle>;       // U4.5
     pub fn new_tab_focus(&self) -> Option<&FocusHandle>;                 // U4.5
     pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle>;    // U4.5
+    pub fn viewport(&self) -> &TabViewport;                              // U4.3
+    pub fn scroll_offset(&self) -> f32;                                  // U4.3
+}
+pub const TAB_CHEVRON_WIDTH: f32 = 24.0;                                 // U4.3, UK5
+pub const fn chevron_selector(forward: bool) -> &'static str;            // U4.3
+pub struct TabViewport { /* tab extents, content and viewport width */ } // U4.3
+impl TabViewport {
+    pub fn new(widths: impl IntoIterator<Item = f32>, room: f32) -> Self;
+    pub fn overflows(&self) -> bool;
+    pub fn width(&self) -> f32;
+    pub fn max_offset(&self) -> f32;
+    pub fn clamp(&self, offset: f32) -> f32;
+    pub fn reveal(&self, offset: f32, index: usize) -> f32;
+    pub fn step(&self, offset: f32, forward: bool) -> f32;
 }
 impl StatusBar { pub fn focus_handle(&self) -> Option<&FocusHandle>; }   // U4.5
 impl IconButton {
@@ -1319,6 +1375,10 @@ impl InstrumentStrip {
 }
 
 // ---- status_bar.rs & readout.rs ----
+pub const HINT_MIN_WIDTH: f32 = 160.0;                                   // U4.3, UK6
+pub const ERC_RESERVE: f32 = 96.0;
+pub const HINT_MIN_BAR_WIDTH: f32 = 476.0; // 14 + 192 + 14 + HINT_MIN_WIDTH + ERC_RESERVE
+pub fn shows_hint(width: f32) -> bool;                                   // U4.3, UD12
 impl StatusBar {
     pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // Workspace::apply_theme (UD13)
     pub fn theme(&self) -> &'static Theme;
@@ -1328,8 +1388,8 @@ impl Readouts {
     pub fn theme(&self) -> &'static Theme;
 }
 pub struct ReadoutCache { /* one ShapedLine per character in "0123456789.,-%: —·" per size */ }
-pub struct Readout { /* text: ArrayString-like fixed buffer, cache: Rc<ReadoutCache>, color: Hsla */ }
-impl gpui::Element for Readout { /* layout: char count × advance; paint: cached glyph lines */ }
+pub struct Readout { /* text: fixed buffer and droppable-slot offsets, cache: Rc<ReadoutCache>, color: Hsla */ }
+impl gpui::Element for Readout { /* layout: fills its view; paint: cached glyph lines, right-aligned, UD12 slots */ }
 ```
 
 Additions needed outside `omnia-app` (section 14 lists the owning tasks):
