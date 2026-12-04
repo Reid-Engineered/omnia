@@ -34,16 +34,20 @@ pub enum StressSheet {
     Parts1k,
     Parts10k,
     Embedded10k,
+    Modelled1k,
+    Modelled10k,
     DenseWiring,
     TextHeavy,
 }
 
 impl StressSheet {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Parts100,
         Self::Parts1k,
         Self::Parts10k,
         Self::Embedded10k,
+        Self::Modelled1k,
+        Self::Modelled10k,
         Self::DenseWiring,
         Self::TextHeavy,
     ];
@@ -52,8 +56,8 @@ impl StressSheet {
     pub const fn counts(self) -> (usize, usize) {
         match self {
             Self::Parts100 => (100, 200),
-            Self::Parts1k | Self::TextHeavy => (1_000, 2_000),
-            Self::Parts10k | Self::Embedded10k => (10_000, 20_000),
+            Self::Parts1k | Self::Modelled1k | Self::TextHeavy => (1_000, 2_000),
+            Self::Parts10k | Self::Embedded10k | Self::Modelled10k => (10_000, 20_000),
             Self::DenseWiring => (1_000, 12_000),
         }
     }
@@ -89,6 +93,9 @@ impl SplitMix64 {
 pub fn generate(sheet: StressSheet, seed: u64) -> Doc {
     if sheet == StressSheet::Embedded10k {
         return build_embedded_10k(seed, false).0;
+    }
+    if matches!(sheet, StressSheet::Modelled1k | StressSheet::Modelled10k) {
+        return build_modelled(sheet, seed);
     }
     let symbols = SymbolLibrary::builtin();
     let defs: Vec<_> = STRESS_SYMBOLS.iter().map(|&id| symbols.get(id)).collect();
@@ -302,6 +309,111 @@ pub fn generate_embedded_10k_pair(seed: u64) -> Embedded10kPair {
         embedded,
         unmodelled: unmodelled.expect("baseline requested"),
     }
+}
+
+/// Builds `Modelled1k` or `Modelled10k` (`SB1`, `SB2`, `S2.3`) strictly through public APIs
+/// (`Catalog::place_symbol` and `Doc::apply`), binding every part to a built-in library
+/// definition with `15 * PIN_LATTICE_NM` spacing so no neighbour wire touches an op-amp supply
+/// pin (`ERC008`) and every sheet clears ERC and lowers to `CircuitIr` + SPICE text.
+fn build_modelled(sheet: StressSheet, seed: u64) -> Doc {
+    struct SymbolTemplate {
+        value: Arc<str>,
+        local_pins: Vec<Pt>,
+        local_bounds: omnia_doc::Rect,
+        def: PlaceDef,
+        params: Params,
+    }
+
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+    let templates: Vec<SymbolTemplate> = STRESS_SYMBOLS
+        .iter()
+        .map(|&sym_id| {
+            match catalog
+                .place_symbol(sym_id, Pt::ZERO, Orient::IDENTITY, Arc::from(""), None)
+                .expect("built-in stress symbol has a valid default placement")
+            {
+                Command::PlacePart {
+                    part,
+                    local_pins,
+                    local_bounds,
+                    def,
+                    params,
+                } => {
+                    assert!(
+                        matches!(def, PlaceDef::Embed(_)),
+                        "stress symbol {sym_id:?} must resolve to an embedded library definition"
+                    );
+                    SymbolTemplate {
+                        value: part.value,
+                        local_pins,
+                        local_bounds,
+                        def,
+                        params,
+                    }
+                }
+                other => unreachable!("Catalog::place_symbol returned non-PlacePart: {other:?}"),
+            }
+        })
+        .collect();
+
+    let (count, wire_count) = sheet.counts();
+    let columns = if count == 10_000 { 100 } else { 32 };
+    let rows = count.div_ceil(columns);
+    let pitch = 15 * PIN_LATTICE_NM;
+    let mut rng = SplitMix64(seed);
+    let mut wires = Vec::with_capacity(wire_count);
+    let mut placements = Vec::with_capacity(count);
+
+    for i in 0..count {
+        let sym_idx = (rng.next() % STRESS_SYMBOLS.len() as u64) as usize;
+        let sym_id = STRESS_SYMBOLS[sym_idx];
+        let def = symbols.get(sym_id);
+        let tmpl = &templates[sym_idx];
+        let orient = Orient::ALL[(rng.next() % 8) as usize];
+        let at = Pt {
+            x: (i % columns) as i32 * pitch
+                - (columns as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+            y: (i / columns) as i32 * pitch
+                - (rows as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+        };
+        let pin = at + orient.apply(def.pins[0].at);
+        for j in 0..wire_count / count {
+            let distance = PIN_LATTICE_NM;
+            let delta = match j % 4 {
+                0 => Pt { x: distance, y: 0 },
+                1 => Pt { x: 0, y: distance },
+                2 => Pt { x: -distance, y: 0 },
+                _ => Pt { x: 0, y: -distance },
+            };
+            let a = pin
+                + Pt {
+                    x: delta.x * (j / 4) as i32,
+                    y: delta.y * (j / 4) as i32,
+                };
+            wires.push(Wire { a, b: a + delta });
+        }
+        placements.push(Command::PlacePart {
+            part: Part {
+                symbol: sym_id,
+                at,
+                orient,
+                designator: Arc::from(format!("U{}", i + 1)),
+                value: Arc::clone(&tmpl.value),
+            },
+            local_pins: tmpl.local_pins.clone(),
+            local_bounds: tmpl.local_bounds,
+            def: tmpl.def.clone(),
+            params: tmpl.params.clone(),
+        });
+    }
+
+    let mut doc = Doc::from_items(std::iter::empty(), wires, std::iter::empty::<Label>())
+        .expect("modelled sheet wires fit K1");
+    for cmd in placements {
+        doc.apply(cmd).expect("modelled PlacePart succeeds");
+    }
+    round_trip_clear_history(&doc)
 }
 
 #[cfg(test)]
@@ -533,11 +645,71 @@ mod tests {
     }
 
     #[test]
+    fn modelled_sheets_bound_to_builtin_defs_clear_erc_and_lower() {
+        use omnia_circuit::Circuit;
+        use omnia_doc::EmbeddedSimBinding;
+        use omnia_sim::{Analysis, CircuitIr, SolverOptions, blocks_run, emit_netlist, run_erc};
+
+        let symbols = SymbolLibrary::builtin();
+        for sheet in [StressSheet::Modelled1k, StressSheet::Modelled10k] {
+            let (expected_parts, expected_wires) = sheet.counts();
+            for seed in [42_u64, 0] {
+                let doc = generate(sheet, seed);
+                assert_eq!(doc.parts().count(), expected_parts);
+                assert_eq!(doc.wires().count(), expected_wires);
+                assert!(!doc.can_undo());
+                assert!(!doc.can_redo());
+
+                let mut primitives = 0usize;
+                let mut models = 0usize;
+                let mut subckts = 0usize;
+                for (pid, _) in doc.parts() {
+                    let def_id = doc.part_def_id(pid).expect("every part has embedded def");
+                    let def = doc.part_def(def_id).expect("def exists in table");
+                    assert!(
+                        def.source_id.starts_with("omnia:"),
+                        "expected built-in source_id, got {}",
+                        def.source_id
+                    );
+                    assert!(def.content_hash.is_some(), "expected built-in PK5 hash");
+                    match &def.sim {
+                        EmbeddedSimBinding::Primitive { .. } => primitives += 1,
+                        EmbeddedSimBinding::Model { .. } => models += 1,
+                        EmbeddedSimBinding::Subckt { .. } => subckts += 1,
+                        EmbeddedSimBinding::None => {
+                            panic!("unexpected unmodelled part {pid:?} in {sheet:?}")
+                        }
+                    }
+                }
+                assert!(primitives > 0 && models > 0 && subckts > 0);
+
+                let circuit = Circuit::build(&doc, &symbols);
+                let bindings = circuit.bindings(&doc).expect("fresh bindings");
+                let diags = run_erc(&doc, &bindings).expect("fresh ERC");
+                assert!(
+                    !blocks_run(&diags),
+                    "{sheet:?} seed={seed} has blocking ERC errors: {:?}",
+                    diags
+                        .iter()
+                        .filter(|d| d.severity.blocks_run())
+                        .collect::<Vec<_>>()
+                );
+                let (ir, _sm) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
+                    .expect("modelled sheet lowers cleanly");
+                let netlist =
+                    emit_netlist(&ir, &SolverOptions::INTERACTIVE).expect("netlist emits cleanly");
+                assert!(!netlist.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn stress_sheet_fingerprints_stay_fixed_across_symbol_additions() {
         // Expected 64-bit FNV-1a fingerprints: the original five stress sheets were computed on
         // `main` before adding new symbols to `crates/omnia-symbols/pins.toml` (PD11, P1.4), and
-        // `Embedded10k` was recorded when added in `P2.5`.
-        const EXPECTED: [(StressSheet, u64, u64); 12] = [
+        // `Embedded10k` was recorded when added in `P2.5`. `Modelled1k` and `Modelled10k` were
+        // recorded when added in `S2.3`.
+        const EXPECTED: [(StressSheet, u64, u64); 16] = [
             (StressSheet::Parts100, 42, 0x30a1_33dc_d049_3e6c),
             (StressSheet::Parts100, 0, 0xd5fe_6d0d_75ee_ae8f),
             (StressSheet::Parts1k, 42, 0xf5c4_aef3_7200_22c0),
@@ -546,6 +718,10 @@ mod tests {
             (StressSheet::Parts10k, 0, 0xe083_fb50_1369_ea9f),
             (StressSheet::Embedded10k, 42, 0xeffa_39cf_91a2_3590),
             (StressSheet::Embedded10k, 0, 0x46df_b4fe_ec81_8de4),
+            (StressSheet::Modelled1k, 42, 0xe878_47da_68e0_a2b5),
+            (StressSheet::Modelled1k, 0, 0xe479_d4d2_da76_e255),
+            (StressSheet::Modelled10k, 42, 0xfb49_80a4_6cbb_8cf7),
+            (StressSheet::Modelled10k, 0, 0x0523_3da8_2b61_995e),
             (StressSheet::DenseWiring, 42, 0x103a_ab79_5b4e_ba2b),
             (StressSheet::DenseWiring, 0, 0x9498_8e48_0e27_6044),
             (StressSheet::TextHeavy, 42, 0x8438_4af0_5621_420e),
