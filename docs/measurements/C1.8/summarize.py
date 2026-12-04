@@ -244,26 +244,45 @@ def _parse_power_supply_records(pre_ps: list[str], label: str) -> list[dict[str,
     return records
 
 
+def _is_valid_ps_header(tokens: list[str], is_dev_run: bool) -> bool:
+    is_5col = (
+        len(tokens) == 5
+        and tokens[0] == "PID"
+        and tokens[1] == "PPID"
+        and tokens[2] in {"COMMAND", "COMM"}
+        and tokens[3] == "%CPU"
+        and tokens[4] in {"COMMAND", "ARGS", "CMD"}
+    )
+    if not is_dev_run:
+        return is_5col
+    is_4col = (
+        len(tokens) == 4
+        and tokens[0] == "PID"
+        and tokens[1] == "PPID"
+        and tokens[2] in {"COMM", "COMMAND"}
+        and tokens[3] == "%CPU"
+    )
+    return is_5col or is_4col
+
+
 def _validate_snapshot(tag: str, kind: str, text: str, is_dev_run: bool) -> None:
-    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    raw_lines = [ln.rstrip("\r\n") for ln in text.splitlines()]
     label = f"{tag}.{kind}.txt"
-    check(bool(lines), f"empty {kind} condition snapshot for {tag}")
-    _validate_utc_ts(lines[0].strip(), label)
+    check(bool(raw_lines) and bool(raw_lines[0].strip()), f"empty {kind} condition snapshot for {tag}")
+    _validate_utc_ts(raw_lines[0].strip(), label)
 
     pid_idx: int | None = None
-    for idx, ln in enumerate(lines):
+    for idx, ln in enumerate(raw_lines):
         tokens = ln.split()
-        if len(tokens) >= 4 and tokens[0] == "PID" and tokens[1] == "PPID" and "%CPU" in tokens:
+        if _is_valid_ps_header(tokens, is_dev_run):
             pid_idx = idx
             break
-    check(pid_idx is not None, f"{label}: missing process list header")
-    header_tokens = lines[pid_idx].split()
-    if not is_dev_run:
-        check(len(header_tokens) >= 5, f"{label}: reference process list header must include args column")
-    proc_lines = [ln for ln in lines[pid_idx + 1 :] if ln.strip()]
+    check(pid_idx is not None, f"{label}: missing or invalid process list header")
+    header_tokens = raw_lines[pid_idx].split()
+    proc_lines = [ln for ln in raw_lines[pid_idx + 1 :] if ln.strip()]
     check(bool(proc_lines), f"{label}: process list has no rows")
 
-    proc_re = PROC_ROW_5_RE if len(header_tokens) >= 5 else PROC_ROW_4_RE
+    proc_re = PROC_ROW_5_RE if len(header_tokens) == 5 else PROC_ROW_4_RE
     for row in proc_lines:
         m = proc_re.match(row)
         check(m is not None, f"{label}: malformed process row: {row!r}")
@@ -274,13 +293,15 @@ def _validate_snapshot(tag: str, kind: str, text: str, is_dev_run: bool) -> None
         check(pid >= 1 and ppid >= 0 and bool(comm) and pcpu >= 0.0, f"{label}: invalid process row values: {row!r}")
 
     if not is_dev_run:
-        pre_ps = lines[1:pid_idx]
+        pre_ps = raw_lines[1:pid_idx]
         supply_records = _parse_power_supply_records(pre_ps, label)
         has_mains_online = any(
-            rec.get("POWER_SUPPLY_TYPE") == "Mains" and rec.get("POWER_SUPPLY_ONLINE") == "1"
+            bool(rec.get("POWER_SUPPLY_NAME", "").strip())
+            and rec.get("POWER_SUPPLY_TYPE") == "Mains"
+            and rec.get("POWER_SUPPLY_ONLINE") == "1"
             for rec in supply_records
         )
-        check(has_mains_online, f"{label}: AC Mains supply with POWER_SUPPLY_ONLINE=1 not verified")
+        check(has_mains_online, f"{label}: identified AC Mains supply with POWER_SUPPLY_ONLINE=1 not verified")
         perf_count = sum(1 for ln in pre_ps if ln.strip() == "performance")
         bad_gov = [ln.strip() for ln in pre_ps if ln.strip() in BAD_GOVERNORS]
         check(perf_count >= 1 and not bad_gov, f"{label}: non-performance governor detected: {bad_gov}")
@@ -681,6 +702,27 @@ def _write_synthetic_archive(
                         before_body = snap_default.replace("2026-12-04T00:00:00Z", "2026-99-99T99:99:99Z", 1)
                     elif bad_snap_mode == "bad_proc":
                         before_body = snap_default + "bogus process row\n"
+                    elif bad_snap_mode == "split_mains_blank_line":
+                        before_body = (
+                            "2026-12-04T00:00:00Z\n"
+                            "DEVTYPE=power_supply\n"
+                            "POWER_SUPPLY_NAME=AC\n"
+                            "POWER_SUPPLY_TYPE=Mains\n"
+                            "\n"
+                            "POWER_SUPPLY_ONLINE=1\n"
+                            "performance\n"
+                            "performance\n"
+                            "power profile: performance\n"
+                            "0.12 0.10 0.08 1/200 1234\n"
+                            "  PID  PPID COMMAND         %CPU COMMAND\n"
+                            "    1     0 systemd          0.0 /sbin/init\n"
+                        )
+                    elif bad_snap_mode == "bad_ps_header":
+                        before_body = snap_default.replace(
+                            "  PID  PPID COMMAND         %CPU COMMAND",
+                            "  PID  PPID NOT_A_COMMAND NOT_CPU %CPU",
+                            1,
+                        )
                     elif bad_snap_mode == "offline_mains_online_usb":
                         before_body = (
                             "2026-12-04T00:00:00Z\n"
@@ -756,6 +798,8 @@ def run_self_test() -> None:
             ("empty before snapshot", {"empty_snapshot": True}, False),
             ("bad snapshot calendar timestamp", {"bad_snap_mode": "bad_ts"}, False),
             ("bogus snapshot process row", {"bad_snap_mode": "bad_proc"}, False),
+            ("split mains across blank line", {"bad_snap_mode": "split_mains_blank_line"}, False),
+            ("invalid reference ps header", {"bad_snap_mode": "bad_ps_header"}, False),
             ("offline mains with online usb", {"bad_snap_mode": "offline_mains_online_usb"}, False),
             ("missing mem probe", {"drop_mem": True}, False),
             ("cb10 zero circuit_bytes", {"bad_mem_mode": "zero_circuit"}, False),

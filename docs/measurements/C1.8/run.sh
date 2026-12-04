@@ -183,20 +183,53 @@ repo_cargo_v=$("$repo_cargo_path" -V)
 [[ $repo_rustc_vv == "rustc $pinned_channel "* ]] || fail "expected rustc $pinned_channel, got: $repo_rustc_vv"
 [[ $repo_cargo_v == "cargo $pinned_channel "* ]] || fail "expected cargo $pinned_channel, got: $repo_cargo_v"
 
+tmp_root=""
+active_pid=""
+cancelled=0
+
+cleanup_tmp() {
+    [[ -z $tmp_root ]] || rm -rf "$tmp_root" >/dev/null 2>&1 || true
+}
+
+on_signal() {
+    local code=$1
+    cancelled=1
+    if [[ -n $active_pid ]]; then
+        kill -TERM "$active_pid" 2>/dev/null || true
+        wait "$active_pid" 2>/dev/null || true
+        active_pid=""
+    fi
+    exit "$code"
+}
+
+run_in_dir() {
+    local dir=$1 rc=0
+    shift
+    ( cd "$dir" && exec "$@" ) &
+    active_pid=$!
+    wait "$active_pid" || rc=$?
+    active_pid=""
+    (( cancelled == 0 )) || return 143
+    return "$rc"
+}
+
+trap cleanup_tmp EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
 # Populate cargo cache for offline staging builds and post-timing checks.
-RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked --offline >/dev/null 2>&1 ||
-    RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked >/dev/null
+fetch_rc=0
+run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked --offline >/dev/null 2>&1 || fetch_rc=$?
+if (( fetch_rc != 0 )); then
+    (( cancelled == 0 )) || exit "$fetch_rc"
+    (( fetch_rc < 128 )) || exit "$fetch_rc"
+    run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked >/dev/null || fail 'cargo fetch --locked failed'
+fi
 
 # Stage standalone runner in /tmp outside the git checkout so builds never contend with
 # desktop indexers or dirty the workspace.
 phase=Build
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-c18-stage.XXXXXXXX")
-cleanup_tmp() {
-    rm -rf "$tmp_root" >/dev/null 2>&1 || true
-}
-trap cleanup_tmp EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 stage_src=$tmp_root/src
 target_timing=$tmp_root/target-timing
@@ -250,20 +283,32 @@ stage_cargo_v=$("$stage_cargo_path" -V)
 [[ $stage_rustc_path == "$repo_rustc_path" ]] || fail "staged rustc ($stage_rustc_path) != repo rustc ($repo_rustc_path)"
 [[ $stage_cargo_path == "$repo_cargo_path" ]] || fail "staged cargo ($stage_cargo_path) != repo cargo ($repo_cargo_path)"
 
-(
-    cd "$stage_src"
-    CARGO_TARGET_DIR="$target_timing" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --offline >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_timing" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked >/dev/null
-) || fail 'failed to build uninstrumented timing runner'
+build_staged_runner() {
+    local label=$1 target_dir=$2
+    shift 2
+    local rc=0
+    run_in_dir "$stage_src" env CARGO_TARGET_DIR="$target_dir" RUSTC="$stage_rustc_path" \
+        "$stage_cargo_path" build --release --locked --offline "$@" >/dev/null 2>&1 || rc=$?
+    if (( rc != 0 )); then
+        (( cancelled == 0 )) || exit "$rc"
+        (( rc < 128 )) || exit "$rc"
+        rc=0
+        run_in_dir "$stage_src" env CARGO_TARGET_DIR="$target_dir" RUSTC="$stage_rustc_path" \
+            "$stage_cargo_path" build --release --locked "$@" >/dev/null || rc=$?
+        if (( rc != 0 )); then
+            (( cancelled == 0 )) || exit "$rc"
+            (( rc < 128 )) || exit "$rc"
+            fail "failed to build $label"
+        fi
+    fi
+}
+
+build_staged_runner 'uninstrumented timing runner' "$target_timing"
 verify_checkout_frozen 'timing binary build'
 timing_bin=$target_timing/release/c1-8-runner
 [[ -x $timing_bin ]] || fail "built timing binary is not executable: $timing_bin"
 
-(
-    cd "$stage_src"
-    CARGO_TARGET_DIR="$target_mem" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --offline --features mem-probe >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_mem" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --features mem-probe >/dev/null
-) || fail 'failed to build mem-probe runner'
+build_staged_runner 'mem-probe runner' "$target_mem" --features mem-probe
 verify_checkout_frozen 'mem-probe binary build'
 mem_bin=$target_mem/release/c1-8-runner
 [[ -x $mem_bin ]] || fail "built mem-probe binary is not executable: $mem_bin"
@@ -294,8 +339,8 @@ on_exit() {
     cleanup_tmp
 }
 trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
 mkdir -p "$evidence"
 printf 'INCOMPLETE\n' > "$attempt/status.txt"

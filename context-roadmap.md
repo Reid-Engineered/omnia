@@ -839,7 +839,7 @@ and `CB10` (`56,813,879 B` / `54.182 MiB` vs `40 MiB`); recorded `CQ7` split tai
 `Parts10k` bridged largest net, `0.187 ms` 512-pin / 1,535-wire hub, `0.274 ms` 20k wire-only
 chain; `Doc::apply` `0.004` / `0.081` / `0.785 ms`) and `CQ1` key churn (`144` unlabelled rekeys
 across `140` revisions, `204` / `3.61%` unlabelled pin-fact churn). Verified `bash -n`, `run.sh
---help`, default Orion preflight refusal on macOS, `python3 -O summarize.py --self-test` (`13`
+--help`, default Orion preflight refusal on macOS, `python3 -O summarize.py --self-test` (`15`
 negative checks), byte-identical `local-dev/raw.tar.gz` replay, `cargo test --release --locked -p
 omnia-circuit` (`106` passed), `cargo clippy -p omnia-circuit --all-targets -- -D warnings`,
 `cargo fmt --all --check`, `cargo deny check`, `python3 -m unittest discover -s .github/wiki`, and
