@@ -1,0 +1,23 @@
+NON-REFERENCE DEV SUMMARY (certifies NO budgets)
+Case                     Budget Target        Med p50    Med p95    Med p99 p99 Range                      Max Check
+------------------------------------------------------------------------------------------------------------------------
+sb1_erc_cold_1k          SB1    < 5 ms          6.519      6.903      7.178 [6.831..9.797]               9.797 OVER
+sb1_erc_inc_1k           SB1    < 5 ms          1.380      1.468      1.697 [1.647..1.859]               1.859 PASS
+sb1_erc_cached_1k        SB1    < 5 ms          0.000      0.000      0.000 [0.000..0.000]               0.000 PASS
+sb1_erc_cold_10k         SB1    < 40 ms        80.590     83.563     84.809 [81.404..130.145]          130.145 OVER
+sb1_erc_inc_10k          SB1    < 40 ms        15.979     16.484     16.800 [16.222..19.502]            19.502 PASS
+sb1_erc_cached_10k       SB1    < 40 ms         0.000      0.000      0.000 [0.000..0.000]               0.000 PASS
+sb2_lower_cold_1k        SB2    < 5 ms          6.954      7.342      7.521 [7.090..7.710]               7.710 OVER
+sb2_lower_inc_1k         SB2    < 5 ms          1.776      1.893      2.022 [1.958..2.401]               2.401 PASS
+sb2_lower_cached_1k      SB2    < 5 ms          0.000      0.000      0.000 [0.000..0.000]               0.000 PASS
+sb2_lower_cold_10k       SB2    < 40 ms        85.441     88.635     89.238 [86.423..92.012]            92.012 OVER
+sb2_lower_inc_10k        SB2    < 40 ms        20.446     21.365     22.168 [21.402..23.831]            23.831 PASS
+sb2_lower_cached_10k     SB2    < 40 ms         0.000      0.000      0.000 [0.000..0.000]               0.000 PASS
+xd9_bindings_cold_1k     XD9    record          0.008      0.008      0.008 [0.008..0.010]               0.015 RECORD
+xd9_bindings_inc_1k      XD9    record          0.009      0.009      0.009 [0.009..0.013]               0.019 RECORD
+xd9_bindings_cold_10k    XD9    record          0.080      0.085      0.093 [0.083..0.119]               0.139 RECORD
+xd9_bindings_inc_10k     XD9    record          0.084      0.091      0.101 [0.086..0.143]               0.156 RECORD
+sb3_wien_ngspice         SB3    < 150 ms        5.855      6.607      7.326 [6.206..11.931]             11.931 PASS
+sb3_wien_risc            SB3    < 50 ms         0.325      0.367      0.376 [0.344..10.152]             10.152 PASS
+sb4_cancel_ngspice       SB4    < 100 ms        0.741      0.844      0.844 [0.759..0.975]               0.975 PASS
+sb4_cancel_risc          SB4    < 100 ms        1.436      1.860      1.860 [1.669..2.183]               2.183 PASS

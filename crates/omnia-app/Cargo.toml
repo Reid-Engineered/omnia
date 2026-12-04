@@ -33,6 +33,10 @@ name = "golden_shell"
 harness = false
 
 [[test]]
+name = "home_preview_golden"
+harness = false
+
+[[test]]
 name = "icons"
 harness = false
 
