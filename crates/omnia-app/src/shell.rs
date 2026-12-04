@@ -30,7 +30,7 @@ use crate::{
     home::{HomeEvent, HomeScreen},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
-    persist::Prefs,
+    persist::{PersistError, Prefs},
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     toast::ToastKind,
@@ -38,35 +38,174 @@ use crate::{
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, IntoElement, Render, Role,
-    StyleRefinement, Subscription, Task, Window, deferred, div, prelude::*,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, prelude::*,
 };
 use omnia_canvas::tool::ToolState;
-use std::{num::NonZeroU64, rc::Rc};
+use std::{
+    num::NonZeroU64,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// Paint priority of the modal layer over every other deferred layer (menus, popovers).
 pub const MODAL_PRIORITY: usize = 100;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct PrefsSavePending(bool);
+/// App-scoped coordinator serializing all `prefs.ron` writes across windows and tracking which
+/// preference revision reached disk so an older background write never overwrites a newer change
+/// or a close/Quit flush (`UD10`, `UD14`).
+#[derive(Default)]
+struct PrefsSaver {
+    io_lock: Arc<Mutex<()>>,
+    latest_rev: Arc<AtomicU64>,
+    saved_rev: Arc<AtomicU64>,
+    worker_done_rev: u64,
+    task: Option<Task<()>>,
+    toast_target: Option<WeakEntity<Workspace>>,
+}
 
-impl Global for PrefsSavePending {}
+impl Global for PrefsSaver {}
 
-/// Synchronously writes `Prefs` to `PrefsPath` when a debounced save is still pending,
-/// ensuring neither native close nor `Quit` (`Workspace::finish_quit`) loses a recent change
-/// while leaving untouched or unreadable `prefs.ron` files unmodified when clean.
-pub(crate) fn flush_pending_prefs_save(cx: &mut App) {
-    if cx
-        .try_global::<PrefsSavePending>()
-        .is_some_and(|pending| pending.0)
-    {
-        cx.set_global(PrefsSavePending(false));
-        if let (Some(path), Some(prefs)) = (
-            cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
-            cx.try_global::<Prefs>().cloned(),
-        ) {
-            let _ = prefs.save(&path);
-        }
+pub(crate) fn write_prefs_revision_locked(
+    rev: u64,
+    path: &Path,
+    snapshot: &Prefs,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+) -> Result<bool, PersistError> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
+        return Ok(false);
     }
+    snapshot.save(path)?;
+    saved_rev.fetch_max(rev, Ordering::AcqRel);
+    Ok(true)
+}
+
+#[cfg(test)]
+pub(crate) fn prefs_saver_handles(
+    cx: &mut App,
+) -> (Arc<Mutex<()>>, Arc<AtomicU64>, Arc<AtomicU64>) {
+    let saver = cx.default_global::<PrefsSaver>();
+    (
+        Arc::clone(&saver.io_lock),
+        Arc::clone(&saver.latest_rev),
+        Arc::clone(&saver.saved_rev),
+    )
+}
+
+/// Synchronously flushes the latest scheduled `Prefs` revision to `PrefsPath` when any change
+/// has not yet reached disk, while leaving absent or unreadable `prefs.ron` files untouched when
+/// no save is pending (`UD10`, `UD14`).
+pub(crate) fn flush_pending_prefs_save(cx: &mut App) {
+    let Some((io_lock, latest_rev, saved_rev)) = cx.try_global::<PrefsSaver>().map(|saver| {
+        (
+            Arc::clone(&saver.io_lock),
+            Arc::clone(&saver.latest_rev),
+            Arc::clone(&saver.saved_rev),
+        )
+    }) else {
+        return;
+    };
+    let latest = latest_rev.load(Ordering::Acquire);
+    if latest == 0 || saved_rev.load(Ordering::Acquire) >= latest {
+        return;
+    }
+    if let (Some(path), Some(prefs)) = (
+        cx.try_global::<PrefsPath>().map(|p| p.0.clone()),
+        cx.try_global::<Prefs>().cloned(),
+    ) {
+        let _ =
+            write_prefs_revision_locked(latest, &path, &prefs, &io_lock, &latest_rev, &saved_rev);
+    }
+}
+
+fn schedule_prefs_save_app(ws: Entity<Workspace>, cx: &mut App) {
+    let needs_spawn = {
+        let saver = cx.default_global::<PrefsSaver>();
+        saver.latest_rev.fetch_add(1, Ordering::AcqRel);
+        saver.toast_target = Some(ws.downgrade());
+        saver.task.is_none()
+    };
+    if !needs_spawn {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        loop {
+            let job = cx.update(|cx| {
+                let (latest, saved, worker_done_rev, io_lock, latest_rev, saved_rev) = {
+                    let saver = cx.try_global::<PrefsSaver>()?;
+                    (
+                        saver.latest_rev.load(Ordering::Acquire),
+                        saver.saved_rev.load(Ordering::Acquire),
+                        saver.worker_done_rev,
+                        Arc::clone(&saver.io_lock),
+                        Arc::clone(&saver.latest_rev),
+                        Arc::clone(&saver.saved_rev),
+                    )
+                };
+                if saved >= latest || worker_done_rev >= latest {
+                    cx.global_mut::<PrefsSaver>().task = None;
+                    return None;
+                }
+                let path = cx.try_global::<PrefsPath>().map(|p| p.0.clone());
+                let snapshot = cx.try_global::<Prefs>().cloned();
+                match (path, snapshot) {
+                    (Some(path), Some(snapshot)) => {
+                        Some((latest, path, snapshot, io_lock, latest_rev, saved_rev))
+                    }
+                    _ => {
+                        let saver = cx.global_mut::<PrefsSaver>();
+                        saver.worker_done_rev = saver.worker_done_rev.max(latest);
+                        saver.task = None;
+                        None
+                    }
+                }
+            });
+            let Some((rev, path, snapshot, io_lock, latest_rev, saved_rev)) = job else {
+                break;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    write_prefs_revision_locked(
+                        rev,
+                        &path,
+                        &snapshot,
+                        &io_lock,
+                        &latest_rev,
+                        &saved_rev,
+                    )
+                })
+                .await;
+            cx.update(|cx| {
+                let toast_target = if cx.has_global::<PrefsSaver>() {
+                    let saver = cx.global_mut::<PrefsSaver>();
+                    saver.worker_done_rev = saver.worker_done_rev.max(rev);
+                    saver.toast_target.clone()
+                } else {
+                    None
+                };
+                if let Err(err) = result
+                    && let Some(target) = toast_target
+                {
+                    let _ = target.update(cx, |ws, cx| {
+                        ws.push_toast(
+                            ToastKind::Warning,
+                            "Could not save preferences.",
+                            Some(err.to_string().into()),
+                            cx,
+                        );
+                    });
+                }
+            });
+        }
+    });
+    cx.global_mut::<PrefsSaver>().task = Some(task);
 }
 
 /// The screen `Shell` shows. `FirstBoot` and `Home` reuse the `Shell`-hosted router outside any
@@ -106,8 +245,6 @@ pub struct Shell {
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
     recovery_dialog: Option<Entity<RecoveryDialog>>,
-    prefs_save_dirty: bool,
-    prefs_save_task: Option<Task<()>>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _first_boot_subscription: Option<Subscription>,
@@ -196,8 +333,6 @@ impl Shell {
             modal,
             modal_kind: None,
             recovery_dialog: None,
-            prefs_save_dirty: false,
-            prefs_save_task: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _first_boot_subscription: first_boot_subscription,
@@ -422,8 +557,6 @@ impl Shell {
         let ws = self.workspace.clone();
         let dirty = ws.read(cx).dirty_documents(cx);
         if dirty.is_empty() {
-            self.prefs_save_dirty = false;
-            self.prefs_save_task = None;
             ws.update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
             return true;
         }
@@ -787,54 +920,7 @@ impl Shell {
     }
 
     fn schedule_prefs_save(&mut self, ws: Entity<Workspace>, cx: &mut Context<Self>) {
-        self.prefs_save_dirty = true;
-        cx.set_global(PrefsSavePending(true));
-        if self.prefs_save_task.is_some() {
-            return;
-        }
-        let task = cx.spawn(async move |shell, cx| {
-            loop {
-                let job = shell
-                    .update(cx, |shell, cx| {
-                        if !shell.prefs_save_dirty {
-                            shell.prefs_save_task = None;
-                            cx.set_global(PrefsSavePending(false));
-                            return None;
-                        }
-                        shell.prefs_save_dirty = false;
-                        let path = cx.try_global::<PrefsPath>().map(|p| p.0.clone());
-                        let snapshot = cx.try_global::<Prefs>().cloned();
-                        match (path, snapshot) {
-                            (Some(path), Some(snapshot)) => Some((path, snapshot)),
-                            _ => {
-                                shell.prefs_save_task = None;
-                                cx.set_global(PrefsSavePending(false));
-                                None
-                            }
-                        }
-                    })
-                    .ok()
-                    .flatten();
-                let Some((path, snapshot)) = job else {
-                    break;
-                };
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { snapshot.save(&path) })
-                    .await;
-                if let Err(err) = result {
-                    ws.update(cx, |ws, cx| {
-                        ws.push_toast(
-                            ToastKind::Warning,
-                            "Could not save preferences.",
-                            Some(err.to_string().into()),
-                            cx,
-                        );
-                    });
-                }
-            }
-        });
-        self.prefs_save_task = Some(task);
+        schedule_prefs_save_app(ws, cx);
     }
 
     /// Opens the modal Preferences dialog (`UD14`, `UINV5`, `UINV13`).

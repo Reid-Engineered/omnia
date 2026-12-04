@@ -891,4 +891,209 @@ mod utc_theme {
             "Quit without a preference change must leave existing prefs.ron untouched"
         );
     }
+
+    /// An older background save cannot overwrite a newer `Quit` flush, whether the older save runs
+    /// after `Quit` already flushed or was already holding the I/O lock when the newer preference
+    /// flushed (`UD14`).
+    #[gpui::test]
+    fn ud14_older_background_save_cannot_overwrite_quit_flush(cx: &mut TestAppContext) {
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            mpsc,
+        };
+
+        let dir = TempDir::new("older-bg-save");
+        let prefs_path = dir.0.join("prefs.ron");
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(Prefs::default());
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let (_shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+        cx.run_until_parked();
+
+        // Case A: Gray (`rev 1`) queued, immediately followed by Graphite (`rev 2`) + `Quit`.
+        let (io_lock, latest_rev, saved_rev) =
+            cx.update(|_, cx| crate::shell::prefs_saver_handles(cx));
+        cx.dispatch_action(SetTheme {
+            choice: ThemeChoice::Gray,
+        });
+        cx.dispatch_action(SetTheme {
+            choice: ThemeChoice::Graphite,
+        });
+        cx.dispatch_action(Quit);
+        assert!(cx.windows().is_empty());
+        assert_eq!(
+            Prefs::load(&prefs_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 2);
+
+        let gray_prefs = Prefs {
+            theme: ThemeChoice::Gray,
+            ..Prefs::default()
+        };
+        let stale_wrote = crate::shell::write_prefs_revision_locked(
+            1,
+            &prefs_path,
+            &gray_prefs,
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        )
+        .unwrap();
+        assert!(
+            !stale_wrote,
+            "older revision must be skipped after Quit flush"
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            Prefs::load(&prefs_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+
+        // Case B: older `rev 1` (Gray) already holds `io_lock` when `rev 2` (Graphite) flushes.
+        let dir_inflight = TempDir::new("older-inflight-save");
+        let inflight_path = dir_inflight.0.join("prefs.ron");
+        let lock = std::sync::Mutex::new(());
+        let latest = AtomicU64::new(1);
+        let saved = AtomicU64::new(0);
+        let graphite_prefs = Prefs::default();
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+
+        let lock_ref = &lock;
+        let latest_ref = &latest;
+        let saved_ref = &saved;
+        let gray_ref = &gray_prefs;
+        let graphite_ref = &graphite_prefs;
+        let path_ref = &inflight_path;
+
+        let wrote_new = std::thread::scope(|scope| {
+            let t1 = scope.spawn(move || {
+                let _guard = lock_ref.lock().unwrap();
+                locked_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+                gray_ref.save(path_ref).unwrap();
+                saved_ref.fetch_max(1, Ordering::AcqRel);
+            });
+            locked_rx.recv().unwrap();
+            latest_ref.store(2, Ordering::Release);
+            let t2 = scope.spawn(move || {
+                crate::shell::write_prefs_revision_locked(
+                    2,
+                    path_ref,
+                    graphite_ref,
+                    lock_ref,
+                    latest_ref,
+                    saved_ref,
+                )
+                .unwrap()
+            });
+            go_tx.send(()).unwrap();
+            t1.join().unwrap();
+            t2.join().unwrap()
+        });
+        assert!(wrote_new, "newer flush must serialize behind lock and win");
+        assert_eq!(saved.load(Ordering::Acquire), 2);
+        assert_eq!(
+            Prefs::load(&inflight_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+    }
+
+    /// Two open windows serialize preference writes through one app-scoped coordinator so one
+    /// window completing or closing never clears another window's pending preference change
+    /// (`UD14`).
+    #[gpui::test]
+    fn ud14_two_windows_serialize_saves_without_clearing_other_windows_pending_change(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        let dir = TempDir::new("two-windows-prefs");
+        let prefs_path = dir.0.join("prefs.ron");
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(Prefs::default());
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let win_a = cx.add_window(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+        let win_b = cx.add_window(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(None).with_sheet(cx));
+            Shell::new(workspace, window, cx)
+        });
+
+        // Window A switches to Gray (`rev 1`), then Window B switches to System (`rev 2`).
+        {
+            let mut vcx_a = VisualTestContext::from_window(win_a.into(), cx);
+            vcx_a.run_until_parked();
+            vcx_a.dispatch_action(SetTheme {
+                choice: ThemeChoice::Gray,
+            });
+        }
+        {
+            let mut vcx_b = VisualTestContext::from_window(win_b.into(), cx);
+            vcx_b.dispatch_action(SetTheme {
+                choice: ThemeChoice::System,
+            });
+        }
+
+        let (io_lock, latest_rev, saved_rev) = cx.update(crate::shell::prefs_saver_handles);
+        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+
+        // Even if Window A's `rev 1` runs after `rev 2` was scheduled, it is skipped.
+        let stale_wrote = crate::shell::write_prefs_revision_locked(
+            1,
+            &prefs_path,
+            &Prefs {
+                theme: ThemeChoice::Gray,
+                ..Prefs::default()
+            },
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        )
+        .unwrap();
+        assert!(!stale_wrote);
+
+        // Closing Window A immediately flushes Window B's pending `System` (`rev 2`), not dropping it.
+        {
+            let mut vcx_a = VisualTestContext::from_window(win_a.into(), cx);
+            assert!(vcx_a.simulate_close());
+        }
+        win_a
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        assert_eq!(Prefs::load(&prefs_path).unwrap().theme, ThemeChoice::System);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 2);
+
+        // Window B switches to Graphite (`rev 3`) and immediately quits before parking.
+        {
+            let mut vcx_b = VisualTestContext::from_window(win_b.into(), cx);
+            vcx_b.dispatch_action(SetTheme {
+                choice: ThemeChoice::Graphite,
+            });
+            vcx_b.dispatch_action(Quit);
+            assert_eq!(
+                Prefs::load(&prefs_path).unwrap().theme,
+                ThemeChoice::Graphite
+            );
+            vcx_b.run_until_parked();
+        }
+        assert_eq!(
+            Prefs::load(&prefs_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+        assert!(cx.windows().is_empty());
+    }
 }
