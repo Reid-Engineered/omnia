@@ -20,8 +20,9 @@ use omnia_doc::{
 };
 use omnia_parts::Catalog;
 use omnia_sim::{
-    Analysis, CircuitIr, EngineKind, ProbeSpec, Sample, SampleRing, SampleRingProducer, SimError,
-    SimRunHandle, SimState, SolverOptions, SourceMap, blocks_run, run_erc, validate_probes,
+    Analysis, CircuitIr, EngineKind, ProbeSpec, Sample, SampleRing, SampleRingConsumer,
+    SampleRingProducer, SimError, SimRunHandle, SimState, SolverOptions, SourceMap, blocks_run,
+    run_erc, validate_probes,
 };
 use omnia_sim_ngspice::{NgspiceConfig, NgspiceEngine, pid_is_alive};
 use omnia_sim_risc::RiscEngine;
@@ -492,34 +493,86 @@ fn build_heavy_cancel_circuit() -> Result<LoweredCircuit, String> {
     })
 }
 
-fn wait_until_running(handle: &dyn SimRunHandle, label: &str) -> Result<(), String> {
-    let deadline = Instant::now() + CANCEL_WAIT_RUNNING_TIMEOUT;
-    while !matches!(handle.state(), SimState::Running { .. }) {
-        match handle.state() {
+#[derive(Debug, Clone, Copy)]
+struct CancelObservation {
+    cancel_ns: u64,
+    t1: f64,
+    t2: f64,
+    final_t: f64,
+}
+
+fn wait_until_active_transient(
+    handle: &dyn SimRunHandle,
+    rx: &mut SampleRingConsumer,
+    timeout: Duration,
+    label: &str,
+) -> Result<(f64, f64), String> {
+    let half_stop = CANCEL_STOP_S * 0.5;
+    let deadline = Instant::now() + timeout;
+    let mut first_pos_t: Option<f64> = None;
+    let mut second_pos_t: Option<f64> = None;
+
+    loop {
+        while let Some(sample) = rx.pop() {
+            if !sample.t.is_finite() || !sample.y.is_finite() {
+                handle.cancel();
+                return Err(format!(
+                    "{label}: non-finite sample observed before cancel: {sample:?}"
+                ));
+            }
+            if sample.t > 0.0 {
+                if sample.t >= half_stop {
+                    handle.cancel();
+                    return Err(format!(
+                        "{label}: transient sample {} s reached >= half_stop ({half_stop} s) before cancel",
+                        sample.t
+                    ));
+                }
+                match first_pos_t {
+                    None => first_pos_t = Some(sample.t),
+                    Some(t1) if sample.t > t1 && second_pos_t.is_none() => {
+                        second_pos_t = Some(sample.t);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let state = handle.state();
+        match &state {
             SimState::Failed(err) => {
                 return Err(format!(
-                    "{label}: run failed before reaching Running: {err:?}"
+                    "{label}: run failed before active transient progress: {err:?}"
                 ));
             }
             SimState::Completed => {
                 return Err(format!("{label}: run completed before cancel could fire"));
             }
-            _ => {}
+            SimState::Running { sim_time_s, .. } => {
+                if *sim_time_s >= half_stop {
+                    handle.cancel();
+                    return Err(format!(
+                        "{label}: sim_time_s {sim_time_s} reached >= half_stop ({half_stop} s) before cancel"
+                    ));
+                }
+                if *sim_time_s > 0.0
+                    && let (Some(t1), Some(t2)) = (first_pos_t, second_pos_t)
+                {
+                    return Ok((t1, t2));
+                }
+            }
+            SimState::Idle | SimState::Paused { .. } => {}
         }
+
         if Instant::now() >= deadline {
             handle.cancel();
-            return Err(format!("{label}: timed out waiting to enter Running state"));
+            return Err(format!(
+                "{label}: timed out waiting for advancing positive transient progress \
+                 (state={state:?}, first_pos_t={first_pos_t:?}, second_pos_t={second_pos_t:?})"
+            ));
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    std::thread::sleep(Duration::from_millis(20));
-    if !matches!(handle.state(), SimState::Running { .. }) {
-        return Err(format!(
-            "{label}: expected active Running state before cancel, got {:?}",
-            handle.state()
-        ));
-    }
-    Ok(())
 }
 
 fn run_cancel_once(
@@ -529,8 +582,8 @@ fn run_cancel_once(
     tran: &Analysis,
     ngspice: Option<&NgspiceEngine>,
     risc: Option<&RiscEngine>,
-) -> Result<u64, String> {
-    let (tx, _rx) = SampleRing::split();
+) -> Result<CancelObservation, String> {
+    let (tx, mut rx) = SampleRing::split();
     let (handle, pid): (Box<dyn SimRunHandle>, Option<u32>) = match engine_kind {
         EngineKind::Ngspice => {
             let (h, pid) = ngspice
@@ -560,7 +613,24 @@ fn run_cancel_once(
         }
     };
 
-    wait_until_running(&*handle, engine_name(engine_kind))?;
+    let (t1, t2) = wait_until_active_transient(
+        &*handle,
+        &mut rx,
+        CANCEL_WAIT_RUNNING_TIMEOUT,
+        engine_name(engine_kind),
+    )?;
+
+    if let Some(worker_pid) = pid {
+        let alive = pid_is_alive(worker_pid)
+            .map_err(|e| format!("pid_is_alive({worker_pid}) failed before cancel: {e}"))?;
+        if !alive {
+            let _ = handle.wait();
+            return Err(format!(
+                "{}: worker pid {worker_pid} exited before cancel",
+                engine_name(engine_kind)
+            ));
+        }
+    }
 
     let t0 = Instant::now();
     handle.cancel();
@@ -577,6 +647,26 @@ fn run_cancel_once(
         }
     }
 
+    let half_stop = CANCEL_STOP_S * 0.5;
+    let mut final_t = t2;
+    while let Some(sample) = rx.pop() {
+        if !sample.t.is_finite() || !sample.y.is_finite() {
+            return Err(format!(
+                "{}: non-finite sample drained after cancel: {sample:?}",
+                engine_name(engine_kind)
+            ));
+        }
+        if sample.t > final_t {
+            final_t = sample.t;
+        }
+    }
+    if !(final_t > 0.0 && final_t < half_stop) {
+        return Err(format!(
+            "{}: expected interrupted final_t in (0.0, {half_stop}), got {final_t}",
+            engine_name(engine_kind)
+        ));
+    }
+
     if let Some(worker_pid) = pid {
         let alive = pid_is_alive(worker_pid)
             .map_err(|e| format!("pid_is_alive({worker_pid}) failed: {e}"))?;
@@ -587,7 +677,12 @@ fn run_cancel_once(
         }
     }
 
-    Ok(duration_ns(cancel_elapsed))
+    Ok(CancelObservation {
+        cancel_ns: duration_ns(cancel_elapsed),
+        t1,
+        t2,
+        final_t,
+    })
 }
 
 fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, String> {
@@ -617,6 +712,7 @@ fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, Str
     };
 
     let mut metrics = Map::new();
+    let mut progress_by_engine = Map::new();
     for kind in selected {
         for _ in 0..config.warmup {
             let _ = run_cancel_once(
@@ -632,8 +728,11 @@ fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, Str
         let n = config.iterations as usize;
         let mut samples_ns = Vec::with_capacity(n);
         let mut samples_ms = Vec::with_capacity(n);
+        let mut min_t1 = f64::INFINITY;
+        let mut min_t2 = f64::INFINITY;
+        let mut max_final_t = 0.0_f64;
         for _ in 0..n {
-            let ns = run_cancel_once(
+            let obs = run_cancel_once(
                 kind,
                 &circuit.ir,
                 &circuit.source_map,
@@ -641,8 +740,11 @@ fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, Str
                 ngspice.as_ref(),
                 risc.as_ref(),
             )?;
-            samples_ns.push(ns);
-            samples_ms.push(ns as f64 / 1e6);
+            min_t1 = min_t1.min(obs.t1);
+            min_t2 = min_t2.min(obs.t2);
+            max_final_t = max_final_t.max(obs.final_t);
+            samples_ns.push(obs.cancel_ns);
+            samples_ms.push(obs.cancel_ns as f64 / 1e6);
         }
 
         if let Some(csv_path) = config.csv.as_deref() {
@@ -656,6 +758,14 @@ fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, Str
             "cancel_ms".to_owned()
         };
         metrics.insert(metric_key, summary.to_json());
+        progress_by_engine.insert(
+            engine_name(kind).to_owned(),
+            json!({
+                "min_t1_s": min_t1,
+                "min_t2_s": min_t2,
+                "max_final_t_s": max_final_t,
+            }),
+        );
     }
 
     Ok(json!({
@@ -671,6 +781,7 @@ fn run_cancel(engine_arg: SimEngineArg, config: &SimConfig) -> Result<Value, Str
         },
         "environment": environment_json(),
         "orphans": 0,
+        "transient_progress_s": progress_by_engine,
         "metrics": metrics,
         "reference_machine": false,
         "note": "SB4 requires the Q4 Orion reference machine; this report does not certify the gate"
@@ -763,5 +874,86 @@ mod tests {
         })
         .expect("RIS-C cancel smoke succeeds");
         assert!(cancel_report["metrics"]["cancel_ms"]["p99"].is_number());
+    }
+
+    #[test]
+    fn wait_until_active_transient_rejects_stuck_at_zero() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct StuckZeroHandle {
+            cancelled: Arc<AtomicBool>,
+        }
+
+        impl SimRunHandle for StuckZeroHandle {
+            fn state(&self) -> SimState {
+                SimState::Running {
+                    sim_time_s: 0.0,
+                    progress: Some(0.0),
+                }
+            }
+
+            fn pause(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+
+            fn resume(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+
+            fn cancel(&self) {
+                self.cancelled.store(true, Ordering::Relaxed);
+            }
+
+            fn wait(self: Box<Self>) -> Result<omnia_sim::SimResult, SimError> {
+                Err(SimError::Cancelled)
+            }
+        }
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let handle = StuckZeroHandle {
+            cancelled: Arc::clone(&cancelled),
+        };
+        let (mut tx, mut rx) = SampleRing::split();
+        assert!(tx.push(Sample { t: 0.0, y: 0.0 }));
+
+        let err =
+            wait_until_active_transient(&handle, &mut rx, Duration::from_millis(30), "stuck-zero")
+                .expect_err("stuck sim_time_s == 0.0 handle must be rejected");
+        assert!(
+            err.contains("timed out waiting for advancing positive transient progress"),
+            "unexpected error message: {err}"
+        );
+        assert!(
+            cancelled.load(Ordering::Relaxed),
+            "timed-out handle should be cancelled"
+        );
+    }
+
+    #[test]
+    fn risc_run_cancel_once_observes_advancing_positive_samples() {
+        let circuit = build_heavy_cancel_circuit().expect("cancel circuit lowers");
+        let risc = RiscEngine::new();
+        let obs = run_cancel_once(
+            EngineKind::RisC,
+            &circuit.ir,
+            &circuit.source_map,
+            &circuit.analysis,
+            None,
+            Some(&risc),
+        )
+        .expect("run_cancel_once observes advancing transient and interrupts");
+        assert!(obs.t1 > 0.0, "expected positive t1, got {}", obs.t1);
+        assert!(
+            obs.t2 > obs.t1,
+            "expected strictly advancing t2 > t1 (t1={}, t2={})",
+            obs.t1,
+            obs.t2
+        );
+        assert!(
+            obs.final_t >= obs.t2 && obs.final_t < CANCEL_STOP_S * 0.5,
+            "expected interruption well before CANCEL_STOP_S ({}), got final_t={}",
+            CANCEL_STOP_S,
+            obs.final_t
+        );
     }
 }
