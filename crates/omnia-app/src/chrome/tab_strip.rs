@@ -12,7 +12,7 @@ use crate::{
     key_target::KeyTargetRouter,
     keymap,
     panels::Panel,
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{Icon, button::no_pointer_focus},
 };
 use gpui::{
@@ -167,6 +167,7 @@ pub struct TabStrip {
     new_tab_focus: Option<FocusHandle>,
     toggle_focus: Option<[FocusHandle; 3]>,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<TabStripEvent> for TabStrip {}
@@ -174,6 +175,7 @@ impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
     pub fn new(tabs: Vec<TabInfo>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             tabs,
             tab_keys: Vec::new(),
             active: 0,
@@ -195,6 +197,7 @@ impl TabStrip {
             infos.push(info);
         }
         Self {
+            theme_observer: ThemeObserver::default(),
             tabs: infos,
             tab_keys: keys,
             active: 0,
@@ -671,6 +674,7 @@ impl TabStrip {
 impl Render for TabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.theme_observer.theme(cx);
         self.ensure_focus(cx);
         self.recover_dropped_focus(window, cx);
         let strip = cx.weak_entity();

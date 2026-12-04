@@ -3,7 +3,7 @@
 
 use super::{attach_dialog_nav, dialog_card};
 use crate::{
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
@@ -41,6 +41,7 @@ pub struct UnsavedDialog {
     save_focus: FocusHandle,
     cancel_focus: FocusHandle,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<UnsavedDialogEvent> for UnsavedDialog {}
@@ -49,6 +50,7 @@ impl UnsavedDialog {
     /// Single-document mode for closing one dirty tab ("Save", "Don't Save", "Cancel").
     pub fn single(item: UnsavedItem, cx: &mut Context<Self>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             multi: false,
             items: vec![item],
             dont_save_focus: cx.focus_handle(),
@@ -62,6 +64,7 @@ impl UnsavedDialog {
     /// ("Save All", "Don't Save", "Cancel").
     pub fn multiple(items: Vec<UnsavedItem>, cx: &mut Context<Self>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             multi: true,
             items,
             dont_save_focus: cx.focus_handle(),
@@ -109,7 +112,7 @@ impl UnsavedDialog {
 impl Render for UnsavedDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
 
         let title: SharedString = if self.multi {
             if self.items.len() == 1 {
