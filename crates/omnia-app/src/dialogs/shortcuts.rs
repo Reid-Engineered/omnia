@@ -4,7 +4,8 @@
 use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
     actions::{ACTIONS, MenuPlace, TopMenu, menu_actions},
-    keymap, theme,
+    keymap,
+    theme::{self, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
@@ -107,6 +108,7 @@ pub struct ShortcutsDialog {
     scroll_focus: FocusHandle,
     close_focus: FocusHandle,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<ShortcutsDialogEvent> for ShortcutsDialog {}
@@ -120,6 +122,7 @@ impl ShortcutsDialog {
     /// Builds the Keyboard Shortcuts dialog formatted for a specific [`OperatingSystem`].
     pub fn for_os(os: OperatingSystem, cx: &mut Context<Self>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             groups: registry_shortcuts(os),
             scroll_handle: ScrollHandle::new(),
             scroll_focus: cx.focus_handle().tab_stop(true),
@@ -171,7 +174,7 @@ impl ShortcutsDialog {
 impl Render for ShortcutsDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
 
         let mut list = div()
             .id("dialog-shortcuts-list")

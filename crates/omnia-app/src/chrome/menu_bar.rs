@@ -24,7 +24,7 @@ use crate::actions::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav};
 use crate::keymap::{self, NavCancel, NavConfirm, NavDown, NavLeft, NavRight, OpenMenu};
 use crate::parts::picker::{in_use_entries, part_menu};
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::{Icon, Popover, button::no_pointer_focus};
 use gpui::{
     Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
@@ -259,6 +259,7 @@ pub struct MenuBar {
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl MenuBar {
@@ -275,6 +276,7 @@ impl MenuBar {
             }
         });
         Self {
+            theme_observer: ThemeObserver::default(),
             state,
             library,
             in_use: Vec::new(),
@@ -902,7 +904,7 @@ impl Render for MenuBar {
         // One recorded panel per open level; a closed submenu's area no longer counts as inside.
         let open_levels = self.open.as_ref().map_or(0, |open| open.levels.len());
         self.panel_bounds.borrow_mut().truncate(open_levels);
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let bar_bounds = self.bar_bounds.clone();
         let mut labels = no_pointer_focus(div().id("menu-bar-labels"))

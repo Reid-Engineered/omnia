@@ -2,7 +2,10 @@
 //! The GPUI input-handler and element wiring is adapted from its input example.
 
 use crate::{
-    actions::KeyContext, key_target::KeyTargetRouter, keymap::NAV_KEYS, theme,
+    actions::KeyContext,
+    key_target::KeyTargetRouter,
+    keymap::NAV_KEYS,
+    theme::{self, ThemeObserver},
     widgets::button::FOCUS_RING_WIDTH,
 };
 use gpui::{
@@ -37,6 +40,7 @@ pub struct TextField {
     cached: Option<CachedLine>,
     viewport: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
+    theme_observer: ThemeObserver,
 }
 
 impl TextField {
@@ -81,6 +85,7 @@ impl TextField {
             Cow::Owned(clean) => clean.into(),
         };
         Self {
+            theme_observer: ThemeObserver::default(),
             focus,
             _keystrokes: keystrokes,
             text: "".into(),
@@ -488,7 +493,7 @@ impl EntityInputHandler for TextField {
 
 impl Render for TextField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let (label, value, child) = text_field_paint(|| {
             (
                 self.label.clone(),
