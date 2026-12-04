@@ -2513,6 +2513,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: 0,
+                preview: None,
             });
             cx.set_global(recent);
             h.workspace

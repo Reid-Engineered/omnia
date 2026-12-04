@@ -1025,7 +1025,8 @@ pub struct WiringPrefsFile { pub follow_on_move: bool, pub follow_pin_threshold:
 impl WiringPrefsFile { pub fn to_prefs(&self) -> Result<omnia_doc::prefs::WiringPrefs, omnia_doc::prefs::InvalidFollowThreshold>; }
 pub struct RecentFiles { /* Vec<RecentEntry>, cap UK13 */ }
 pub struct RecentEntry { pub path: PathBuf, pub opened: SystemTime, pub center: (i32, i32),
-                         pub zoom: f64, pub parts: u32 }
+                         pub zoom: f64, pub parts: u32,
+                         pub preview: Option<crate::home::preview::PreviewSummary> } // U4.6
 pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pub y: Option<f32>,
                          pub maximized: bool, pub display: Option<String> }
 
@@ -1033,6 +1034,8 @@ pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pu
 pub struct RecentFilesPath(pub PathBuf);
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
+// Note: crate-private `RecentSaver` serializes background `recent.ron` writes under `io_lock`
+// with monotonic revision tracking and `flush_pending_recent_save(cx)` in `persist_state_on_close`.
 pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
@@ -1140,7 +1143,24 @@ impl ModalLayer {
     pub fn is_open(&self) -> bool;
 }
 
-// ---- home/mod.rs, home/sidebar.rs, home/cards.rs ----
+// ---- home/mod.rs, home/sidebar.rs, home/cards.rs, home/preview.rs ----
+pub const MAX_PREVIEW_PRIMITIVES: usize = 2_000;                          // UD15, U4.6
+pub struct PreviewBox { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y: i32 }
+impl PreviewBox { pub const fn from_rect(rect: Rect) -> Self; }
+pub struct PreviewWire { pub vertical: bool, pub line: i32, pub start: i32, pub end: i32 }
+impl PreviewWire { pub fn from_wire(wire: Wire) -> Self; }
+pub struct PreviewSummary { pub bounds: PreviewBox, pub boxes: Arc<[PreviewBox]>, pub wires: Arc<[PreviewWire]> }
+impl PreviewSummary {
+    pub fn from_doc(doc: &Doc) -> Option<Self>;
+    pub fn validate(&self) -> Result<(), PersistError>;
+    pub fn len(&self) -> usize;
+    pub fn is_empty(&self) -> bool;
+    pub fn paint_quads(&self, bounds: Bounds<Pixels>, scale_factor: f32, ink: Hsla,
+                       emit: impl FnMut(PaintQuad));
+}
+pub struct HomePreviewElement { /* summary: PreviewSummary, ink: Hsla */ }
+impl HomePreviewElement { pub fn new(summary: PreviewSummary, ink: Hsla) -> Self; }
+impl gpui::Element for HomePreviewElement { /* device-snapped stage/ink quads (D4, D5, INV6) */ }
 pub enum HomeSection { Home, Recent }
 pub enum HomeViewMode { Grid, List }
 pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }
