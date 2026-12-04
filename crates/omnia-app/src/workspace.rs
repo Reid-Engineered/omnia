@@ -30,7 +30,7 @@ use crate::{
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
-    theme,
+    theme::{self, ActiveTheme, ThemeObserver},
     toast::{ToastKind, ToastLayer},
     widgets::splitter::{Splitter, SplitterDragEvent},
 };
@@ -178,6 +178,7 @@ struct SaveOutcome {
 pub struct Workspace {
     frames_remaining: Option<NonZeroU64>,
     sheet: Option<Sheet>,
+    theme_observer: ThemeObserver,
     renders: u64,
 }
 
@@ -216,6 +217,7 @@ struct Sheet {
     doc_subscriptions: Vec<Subscription>,
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
+    _theme_subscription: Subscription,
     /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
@@ -230,6 +232,7 @@ impl Workspace {
         Self {
             frames_remaining,
             sheet: None,
+            theme_observer: ThemeObserver::default(),
             renders: 0,
         }
     }
@@ -313,6 +316,7 @@ impl Workspace {
             untitled,
             has_clip: SheetCanvas::has_clip(cx),
             canvas_edits: CanvasEdits::workspace(),
+            theme: theme_choice(cx),
             ..CommandState::default()
         });
         let menu_bar = cx.new(|cx| MenuBar::new(state.clone(), library.clone(), cx));
@@ -336,6 +340,7 @@ impl Workspace {
         let clipboard_subscription = cx.observe_global::<CanvasClipboard>(|this, cx| {
             this.sync_clipboard_state(cx);
         });
+        let theme_subscription = cx.observe_global::<ActiveTheme>(|this, cx| this.apply_theme(cx));
         self.sheet = Some(Sheet {
             documents,
             active,
@@ -368,6 +373,7 @@ impl Workspace {
             doc_subscriptions,
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
+            _theme_subscription: theme_subscription,
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
@@ -375,6 +381,33 @@ impl Workspace {
             window_subscriptions_bound: false,
         });
         self
+    }
+
+    /// Hands [`ActiveTheme`] to what stores a theme (UD13): the status bar, the readouts, the
+    /// menus' checked entry and the active tab's sheet, which repaints once (D7). Hidden
+    /// tabs' sheets wait for [`activate`](Self::activate). Each of these notifies only on a
+    /// change, so calling this again does nothing.
+    pub fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let theme = theme::theme(cx);
+        let choice = theme_choice(cx);
+        sheet.state.update(cx, |state, cx| {
+            if state.theme != choice {
+                state.theme = choice;
+                cx.notify();
+            }
+        });
+        sheet
+            .status_bar
+            .update(cx, |bar, cx| bar.set_theme(theme, cx));
+        sheet
+            .readouts
+            .update(cx, |readouts, cx| readouts.set_theme(theme, cx));
+        if let Some(canvas) = &sheet.canvas {
+            theme::theme_sheet(canvas, cx);
+        }
     }
 
     /// Shows the document name in the drawn and the window title (UD1), scans for leftover recovery
@@ -565,6 +598,10 @@ impl Workspace {
             sheet.history_subscription = new_canvas
                 .as_ref()
                 .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
+        }
+        // UD13: a tab hidden during a theme switch gets the theme now.
+        if let Some(canvas) = &new_canvas {
+            theme::theme_sheet(canvas, cx);
         }
         let on_workspace = sheet.state.read(cx).screen == ScreenKind::Workspace;
         sheet.canvas = new_canvas.clone();
@@ -1602,9 +1639,10 @@ impl Workspace {
         }
     }
 
-    /// Deletes autosave recovery files and writes `recent.ron` and `window.ron` synchronously
-    /// when their paths are configured (`UD7`, `UD9`, `UD10`).
+    /// Deletes autosave recovery files and flushes `prefs.ron`, `recent.ron`, and `window.ron`
+    /// synchronously when their paths are configured (`UD7`, `UD9`, `UD10`, `UD14`).
     pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::shell::flush_pending_prefs_save(cx);
         let recovery_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
         if let Some(sheet) = &mut self.sheet {
             sheet.recovery.clean_quit(recovery_dir.as_deref());
@@ -3029,6 +3067,11 @@ impl Workspace {
     }
 }
 
+fn theme_choice(cx: &App) -> theme::ThemeChoice {
+    cx.try_global::<ActiveTheme>()
+        .map_or_else(Default::default, |active| active.choice)
+}
+
 fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
     recent.get(path).or_else(|| {
         recent
@@ -3178,7 +3221,7 @@ fn canvas_action<A: gpui::Action>(
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         if let Some(remaining) = self.frames_remaining {
             self.frames_remaining = NonZeroU64::new(remaining.get() - 1);
             if self.frames_remaining.is_some() {

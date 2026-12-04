@@ -8,7 +8,7 @@
 //! shown (`UINV9`).
 
 use crate::{
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{Icon, IconButton},
 };
 use gpui::{
@@ -61,6 +61,7 @@ pub struct ToastLayer {
     timer_deadline: Option<Instant>,
     timer_generation: u64,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl ToastLayer {
@@ -178,11 +179,11 @@ impl ToastLayer {
 impl Render for ToastLayer {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        let active = self.theme_observer.theme(cx);
         if self.toasts.is_empty() {
             // Empty, the layer has no hitbox and lets every sheet event through.
             return div();
         }
-        let active = theme::theme(cx);
         let mut stack = div()
             .id("toast-layer")
             .debug_selector(|| "toast-layer".to_owned())

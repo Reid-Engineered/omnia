@@ -554,11 +554,15 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 
 - `ActiveTheme` is a global holding `&'static Theme` and the preference (`Graphite`, `Gray`,
   `System`). Every shell view reads colours from it at render through one helper and observes
-  the global, so a switch notifies each shell view once. Each open document's `SheetCanvas` gets
-  `set_theme` (canvas plan section 9), which repaints that sheet once (D7); inactive documents
-  get it when they become active.
+  the global, so a change of theme notifies each shell view once; a change of preference that
+  keeps the theme notifies none. `Workspace` also hands the theme to the status bar, the
+  readouts and the active document's sheet, through the `SheetCanvas`'s gesture owner
+  (`OverlayView::set_theme`, canvas plan section 9), which repaints that sheet once (D7);
+  inactive documents get it when they become active.
 - `System` follows `Window::appearance()` and `observe_window_appearance`: dark appearances map
   to Graphite, light to Gray.
+- View > Theme, Preferences and First boot set one preference. View > Theme and Preferences
+  store it at once (UD14); First boot previews it and stores it on accept (UD15).
 - No colour literal in `omnia-app` (UINV1). The mockup's few colours that are not tokens are added
   to the overlay token file (UQ6).
 
@@ -791,8 +795,20 @@ Signatures are a sketch: names and shapes to build toward, not a frozen interfac
 ```rust
 // ---- theme.rs ----
 pub enum ThemeChoice { Graphite, Gray, System }
+impl ThemeChoice {
+    pub const fn resolve(self) -> &'static omnia_theme::Theme;          // no window: System is Graphite
+    pub const fn resolve_in(self, appearance: gpui::WindowAppearance) -> &'static omnia_theme::Theme;
+}
+pub const fn theme_for_appearance(appearance: gpui::WindowAppearance) -> &'static omnia_theme::Theme;
 pub struct ActiveTheme { pub theme: &'static omnia_theme::Theme, pub choice: ThemeChoice }
 impl gpui::Global for ActiveTheme {}
+impl ActiveTheme {
+    pub const fn new(choice: ThemeChoice) -> Self;
+    pub const fn in_appearance(choice: ThemeChoice, appearance: gpui::WindowAppearance) -> Self;
+    pub fn install(cx: &mut gpui::App);
+}
+pub fn set_choice(choice: ThemeChoice, cx: &mut gpui::App);                       // U3.2
+pub fn follow_appearance(appearance: gpui::WindowAppearance, cx: &mut gpui::App); // U3.2, UG12
 pub fn color(c: omnia_theme::Rgba) -> gpui::Hsla;          // the only token-to-GPUI conversion
 pub fn theme(cx: &gpui::App) -> &'static omnia_theme::Theme;
 
@@ -1031,6 +1047,7 @@ impl Workspace {
     pub fn with_sheet(self, cx: &mut Context<Self>) -> Self;
     pub fn with_paths(self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self;
     pub fn with_empty_sheet(self, cx: &mut Context<Self>) -> Self;
+    pub fn apply_theme(&mut self, cx: &mut Context<Self>); // U3.2 (UD13): run on ActiveTheme changes
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
     pub fn open_doc(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
@@ -1303,11 +1320,11 @@ impl InstrumentStrip {
 
 // ---- status_bar.rs & readout.rs ----
 impl StatusBar {
-    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // temporary push until U3.2
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // Workspace::apply_theme (UD13)
     pub fn theme(&self) -> &'static Theme;
 }
 impl Readouts {
-    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; temporary push until U3.2
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; Workspace::apply_theme
     pub fn theme(&self) -> &'static Theme;
 }
 pub struct ReadoutCache { /* one ShapedLine per character in "0123456789.,-%: —·" per size */ }

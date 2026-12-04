@@ -10,7 +10,11 @@
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
 
-use crate::{actions::KeyContext, theme, widgets::splitter::SPLITTER_HIT_SIZE};
+use crate::{
+    actions::KeyContext,
+    theme::{self, ThemeObserver},
+    widgets::splitter::SPLITTER_HIT_SIZE,
+};
 use gpui::{
     Context, FontWeight, IntoElement, Render, Role, SharedString, Window, div, prelude::*, px,
 };
@@ -205,11 +209,16 @@ impl DockLayout {
 pub struct StubPanel {
     panel: Panel,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl StubPanel {
     pub fn new(panel: Panel) -> Self {
-        Self { panel, renders: 0 }
+        Self {
+            panel,
+            renders: 0,
+            theme_observer: ThemeObserver::default(),
+        }
     }
 
     pub fn panel(&self) -> Panel {
@@ -225,7 +234,7 @@ impl StubPanel {
 impl Render for StubPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let selector = self.panel.selector();
         let title: SharedString = self.panel.label().into();
         div()
