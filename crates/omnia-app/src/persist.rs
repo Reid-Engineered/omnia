@@ -1574,5 +1574,75 @@ mod tests {
             invalid.to_ron_string(),
             Err(PersistError::InvalidRecent(_))
         ));
+
+        // Zero-width and zero-height PreviewBox entries in `boxes` are rejected on RON load.
+        for bad_box in [
+            PreviewBox {
+                min_x: 50,
+                min_y: 0,
+                max_x: 50,
+                max_y: 100,
+            },
+            PreviewBox {
+                min_x: 0,
+                min_y: 50,
+                max_x: 100,
+                max_y: 50,
+            },
+        ] {
+            let mut bad_recent = RecentFiles::new();
+            bad_recent.record(RecentEntry {
+                path: dir.path().join("collapsed.omnia"),
+                opened: UNIX_EPOCH + Duration::from_secs(20),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 1,
+                preview: Some(PreviewSummary {
+                    bounds: PreviewBox {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 100,
+                        max_y: 100,
+                    },
+                    boxes: Arc::from([bad_box]),
+                    wires: Arc::from([]),
+                }),
+            });
+            let raw = to_ron_bytes(&bad_recent).expect("serialize test fixture");
+            assert!(matches!(
+                RecentFiles::from_ron_str(&raw),
+                Err(PersistError::InvalidRecent(_))
+            ));
+        }
+
+        // Single 1D wire (zero-height bounds) round-trips cleanly through RON.
+        let mut wire_only = RecentFiles::new();
+        wire_only.record(RecentEntry {
+            path: dir.path().join("wire_only.omnia"),
+            opened: UNIX_EPOCH + Duration::from_secs(30),
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 0,
+            preview: Some(PreviewSummary {
+                bounds: PreviewBox {
+                    min_x: 0,
+                    min_y: 0,
+                    max_x: 2_540_000,
+                    max_y: 0,
+                },
+                boxes: Arc::from([]),
+                wires: Arc::from([PreviewWire {
+                    vertical: false,
+                    line: 0,
+                    start: 0,
+                    end: 2_540_000,
+                }]),
+            }),
+        });
+        let wire_ron = wire_only.to_ron_string().expect("serialize 1D wire recent");
+        assert_eq!(
+            RecentFiles::from_ron_str(&wire_ron).expect("reload 1D wire recent"),
+            wire_only
+        );
     }
 }

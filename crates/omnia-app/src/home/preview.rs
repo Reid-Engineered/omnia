@@ -52,7 +52,7 @@ impl PreviewBox {
         }
     }
 
-    fn validate(self, label: &str) -> Result<(), PersistError> {
+    fn validate_envelope(self, label: &str) -> Result<(), PersistError> {
         if !Pt::in_bounds_coord(self.min_x)
             || !Pt::in_bounds_coord(self.min_y)
             || !Pt::in_bounds_coord(self.max_x)
@@ -66,6 +66,26 @@ impl PreviewBox {
         if self.min_x > self.max_x || self.min_y > self.max_y {
             return Err(PersistError::InvalidRecent(format!(
                 "{label} bounds ({}, {})..({}, {}) are inverted",
+                self.min_x, self.min_y, self.max_x, self.max_y
+            )));
+        }
+        Ok(())
+    }
+
+    fn validate_part_box(self) -> Result<(), PersistError> {
+        if !Pt::in_bounds_coord(self.min_x)
+            || !Pt::in_bounds_coord(self.min_y)
+            || !Pt::in_bounds_coord(self.max_x)
+            || !Pt::in_bounds_coord(self.max_y)
+        {
+            return Err(PersistError::InvalidRecent(format!(
+                "preview box coordinates ({}, {})..({}, {}) lie outside sheet bounds",
+                self.min_x, self.min_y, self.max_x, self.max_y
+            )));
+        }
+        if self.min_x >= self.max_x || self.min_y >= self.max_y {
+            return Err(PersistError::InvalidRecent(format!(
+                "preview box ({}, {})..({}, {}) must have strictly positive area",
                 self.min_x, self.min_y, self.max_x, self.max_y
             )));
         }
@@ -159,7 +179,10 @@ impl PreviewSummary {
         let mut boxes = Vec::with_capacity(doc.part_count());
 
         for (id, _) in doc.parts() {
-            if let Some(body) = doc.part_body(id) {
+            if let Some(body) = doc.part_body(id)
+                && body.min.x < body.max.x
+                && body.min.y < body.max.y
+            {
                 union_rect(&mut doc_bounds, body);
                 boxes.push(PreviewBox::from_rect(body));
             }
@@ -209,7 +232,7 @@ impl PreviewSummary {
 
     /// Validates bounds, coordinate limits, and the [`MAX_PREVIEW_PRIMITIVES`] cap.
     pub fn validate(&self) -> Result<(), PersistError> {
-        self.bounds.validate("preview bounds")?;
+        self.bounds.validate_envelope("preview bounds")?;
         let total = self.boxes.len().saturating_add(self.wires.len());
         if total > MAX_PREVIEW_PRIMITIVES {
             return Err(PersistError::InvalidRecent(format!(
@@ -217,7 +240,7 @@ impl PreviewSummary {
             )));
         }
         for b in self.boxes.iter() {
-            b.validate("preview box")?;
+            b.validate_part_box()?;
         }
         for w in self.wires.iter() {
             w.validate()?;
@@ -968,5 +991,119 @@ mod tests {
         let mut lod_quads = Vec::new();
         far_circuit.paint_quads(small_bounds, 1.5, ink, |q| lod_quads.push(q.bounds));
         assert_eq!(lod_quads.len(), 1);
+    }
+
+    #[test]
+    fn preview_validation_allows_1d_wire_bounds_and_rejects_or_skips_collapsed_part_boxes() {
+        use omnia_doc::{Part, PlaceDef, SymbolId};
+
+        // (a) Single horizontal and single vertical wires with 1D bounds pass validation.
+        let mut h_doc = Doc::new();
+        h_doc
+            .apply(Command::AddWires(vec![Wire {
+                a: Pt { x: 0, y: GRID_NM },
+                b: Pt {
+                    x: 4 * GRID_NM,
+                    y: GRID_NM,
+                },
+            }]))
+            .unwrap();
+        let h_summary = PreviewSummary::from_doc(&h_doc).expect("horizontal wire summary");
+        assert_eq!(h_summary.bounds.min_y, h_summary.bounds.max_y);
+        assert!(h_summary.bounds.min_x < h_summary.bounds.max_x);
+        h_summary
+            .validate()
+            .expect("1D horizontal wire bounds valid");
+
+        let mut v_doc = Doc::new();
+        v_doc
+            .apply(Command::AddWires(vec![Wire {
+                a: Pt { x: GRID_NM, y: 0 },
+                b: Pt {
+                    x: GRID_NM,
+                    y: 4 * GRID_NM,
+                },
+            }]))
+            .unwrap();
+        let v_summary = PreviewSummary::from_doc(&v_doc).expect("vertical wire summary");
+        assert_eq!(v_summary.bounds.min_x, v_summary.bounds.max_x);
+        assert!(v_summary.bounds.min_y < v_summary.bounds.max_y);
+        v_summary.validate().expect("1D vertical wire bounds valid");
+
+        // (b) PreviewSummary::validate rejects zero-width and zero-height boxes in `boxes`.
+        let zero_width = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 100,
+                max_y: 100,
+            },
+            boxes: Arc::from([PreviewBox {
+                min_x: 50,
+                min_y: 10,
+                max_x: 50,
+                max_y: 90,
+            }]),
+            wires: Arc::from([]),
+        };
+        assert!(zero_width.validate().is_err());
+
+        let zero_height = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 100,
+                max_y: 100,
+            },
+            boxes: Arc::from([PreviewBox {
+                min_x: 10,
+                min_y: 50,
+                max_x: 90,
+                max_y: 50,
+            }]),
+            wires: Arc::from([]),
+        };
+        assert!(zero_height.validate().is_err());
+
+        // (c) Collapsed part geometry during `from_doc` skips collapsed boxes and returns `None`
+        // when no drawable primitives remain, or a valid wire-only summary when wires exist.
+        let collapsed_cmd = |designator: &str, min_x, min_y, max_x, max_y| Command::PlacePart {
+            part: Part {
+                symbol: SymbolId(0),
+                at: Pt::ZERO,
+                orient: Orient::default(),
+                designator: designator.into(),
+                value: "1k".into(),
+            },
+            local_pins: Vec::new(),
+            local_bounds: Rect::new(Pt { x: min_x, y: min_y }, Pt { x: max_x, y: max_y }).unwrap(),
+            def: PlaceDef::Unmodelled,
+            params: Default::default(),
+        };
+        let mut only_collapsed = Doc::new();
+        only_collapsed
+            .apply(collapsed_cmd("U1", 0, 0, 0, GRID_NM))
+            .unwrap();
+        only_collapsed
+            .apply(collapsed_cmd("U2", 0, 0, GRID_NM, 0))
+            .unwrap();
+        assert!(PreviewSummary::from_doc(&only_collapsed).is_none());
+
+        only_collapsed
+            .apply(Command::AddWires(vec![Wire {
+                a: Pt { x: 0, y: 0 },
+                b: Pt {
+                    x: 4 * GRID_NM,
+                    y: 0,
+                },
+            }]))
+            .unwrap();
+        let with_wire = PreviewSummary::from_doc(&only_collapsed)
+            .expect("wire keeps summary valid when parts are collapsed");
+        assert!(with_wire.boxes.is_empty());
+        assert_eq!(with_wire.wires.len(), 1);
+        with_wire
+            .validate()
+            .expect("collapsed boxes skipped cleanly");
     }
 }
