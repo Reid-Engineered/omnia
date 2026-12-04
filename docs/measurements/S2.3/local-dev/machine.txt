@@ -20,11 +20,11 @@ LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
 RUST_TOOLCHAIN=887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/rust-toolchain.toml
 DEV_MODE=1
-SIM_BENCH_BIN=83960b0170cc1eff902ede756f587d9d7c0da8ba68ecb3216bf694c5208c12d5  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/deps/sim-380d382db4e9c0a5
-BENCH_BIN=ec5866b60281bd2094c1470e03906b5371c5c201ca702cb61f02cd058de37fb7  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-bench
+SIM_BENCH_BIN=6f5350197ea2ebfd58f34b3e94392bf80433e40fcc79e2e9505eab2da72bc5d8  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/deps/sim-380d382db4e9c0a5
+BENCH_BIN=fc19cd77e021396da8d96675f78fff20c7deb6080a3a1517d1499820edc1b48e  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-bench
 WORKER_BIN=5edf0251ac0b01614e8fad2ecbfab5ba27a351452bf327488831612d0bf38f23  /Users/marcus/.t3/worktrees/omnia/t3-cd498c25-44de25a464597513/target/release/omnia-ngspice-worker
 NGSPICE_LIB=40628849ff3346f624b82120b27d1ca93066bc2b486bd8dc9ae00d6466a60373  /private/tmp/omnia-ngspice-local/libngspice.dylib
-HEAD=147458cf590133c7d1103656280975c8806029b9
+HEAD=f640ed0a98267e1bedff757d794c536d53548cb4
 GIT_STATUS_BEFORE<<EOF
 EOF
 
@@ -159,8 +159,8 @@ bc0ac4fef51140cc93f0df3826b425408d20dd08b92a2a87a102c186c8021ba9  tests/sim/test
 0d6a2b2d5ae36c6b41f8105a884c693a0e7b48e3babb45dea3b714960f5e848d  crates/omnia-bench/Cargo.toml
 bb060d5799b496728a5f9a562674c8109cb1886a25d724cfe95ba2177029eec1  crates/omnia-bench/src/generate.rs
 29527cfd7281be2ad2c2576143c17184a9de71f84d87febab733ac62884b8d30  crates/omnia-bench/src/scene.rs
-55d02f61ca126cc163f1380308fc2727f95d66ea5129938557423b9af53a6fc6  crates/omnia-bench/src/sim.rs
+f1e1fe24b7deb593608070a6ab323cf64fbe4fc7313e746fbfb9f74d5be58c1a  crates/omnia-bench/src/sim.rs
 b634b2b114103c8a07d0d52bd8bdf963c18decca6e22dedec4261c142c2c3ddf  crates/omnia-bench/src/main.rs
 3b88f825477433a355beb8d0794727a9e3976e2d6a57deec0d33d9511ebd9413  crates/omnia-bench/benches/sim.rs
 4a9dbbb07b1f8cd79afd416d5e61a461ecbb498087b6c06af11b5b191bcb5f31  docs/measurements/S2.3/run.sh
-8bb4fac1fe17cfc6ea85f9210ebfea303cccd800fe89fb16a1c80c06a3218f62  docs/measurements/S2.3/summarize.py
+3e199cab65ed9c9a38bb502f821bfd8e4997c2fb8aade63b746fe4e786dd71e0  docs/measurements/S2.3/summarize.py
