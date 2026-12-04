@@ -30,6 +30,7 @@ complete campaign on Orion under canvas-plan section 2.1 and owner review at HC2
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 import io
 import re
 import statistics
@@ -46,6 +47,8 @@ SHA256_RE = re.compile(r"^([0-9a-f]{64})(?:\s+(.+))?$")
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 UTC_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 LOADAVG_RE = re.compile(r"^\d+\.\d+\s+\d+\.\d+\s+\d+\.\d+\s+\d+/\d+\s+\d+$")
+PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+\.\d+)\s+(\S.*)$")
+PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+\.\d+)\s*$")
 BAD_GOVERNORS = {"powersave", "ondemand", "conservative", "schedutil", "userspace"}
 
 # Frozen case list: (name, budget_id, expected_samples, budget_limit_ms_or_None, has_apply_ns)
@@ -199,34 +202,90 @@ def _validate_provenance(machine_text: str | None, preserved_text: str | None, i
         check(after_status.strip() == "", f"reference preserved.txt git status not clean: {after_status!r}")
 
 
+def _validate_utc_ts(ts: str, label: str) -> None:
+    check(UTC_TS_RE.match(ts) is not None, f"{label}: invalid UTC ISO timestamp format: {ts!r}")
+    try:
+        datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError as exc:
+        check(False, f"{label}: invalid UTC calendar timestamp {ts!r}: {exc}")
+
+
+def _parse_power_supply_records(pre_ps: list[str], label: str) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
+    cur: dict[str, str] | None = None
+    for raw in pre_ps:
+        ln = raw.strip()
+        if not ln.startswith("POWER_SUPPLY_") and ln != "DEVTYPE=power_supply":
+            if cur is not None:
+                records.append(cur)
+                cur = None
+            continue
+        if ln == "DEVTYPE=power_supply":
+            if cur is not None:
+                records.append(cur)
+            cur = {"DEVTYPE": "power_supply"}
+            continue
+        if "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        if cur is None:
+            cur = {}
+        elif (
+            (k == "POWER_SUPPLY_NAME" and "POWER_SUPPLY_NAME" in cur)
+            or (k == "POWER_SUPPLY_TYPE" and "POWER_SUPPLY_TYPE" in cur and cur["POWER_SUPPLY_TYPE"] != v)
+        ):
+            records.append(cur)
+            cur = {}
+        if k == "POWER_SUPPLY_ONLINE" and "POWER_SUPPLY_ONLINE" in cur and cur["POWER_SUPPLY_ONLINE"] != v:
+            check(False, f"{label}: conflicting POWER_SUPPLY_ONLINE values in one supply record: {cur}")
+        cur[k] = v
+    if cur is not None:
+        records.append(cur)
+    return records
+
+
 def _validate_snapshot(tag: str, kind: str, text: str, is_dev_run: bool) -> None:
     lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    label = f"{tag}.{kind}.txt"
     check(bool(lines), f"empty {kind} condition snapshot for {tag}")
-    check(
-        UTC_TS_RE.match(lines[0].strip()) is not None,
-        f"{tag}.{kind}.txt: first line must be UTC ISO timestamp, got {lines[0]!r}",
-    )
+    _validate_utc_ts(lines[0].strip(), label)
 
     pid_idx: int | None = None
     for idx, ln in enumerate(lines):
         tokens = ln.split()
-        if len(tokens) >= 2 and tokens[0] == "PID" and "PPID" in tokens:
+        if len(tokens) >= 4 and tokens[0] == "PID" and tokens[1] == "PPID" and "%CPU" in tokens:
             pid_idx = idx
             break
-    check(pid_idx is not None, f"{tag}.{kind}.txt: missing process list header")
+    check(pid_idx is not None, f"{label}: missing process list header")
+    header_tokens = lines[pid_idx].split()
+    if not is_dev_run:
+        check(len(header_tokens) >= 5, f"{label}: reference process list header must include args column")
     proc_lines = [ln for ln in lines[pid_idx + 1 :] if ln.strip()]
-    check(bool(proc_lines), f"{tag}.{kind}.txt: process list has no rows")
+    check(bool(proc_lines), f"{label}: process list has no rows")
+
+    proc_re = PROC_ROW_5_RE if len(header_tokens) >= 5 else PROC_ROW_4_RE
+    for row in proc_lines:
+        m = proc_re.match(row)
+        check(m is not None, f"{label}: malformed process row: {row!r}")
+        pid = int(m.group(1))
+        ppid = int(m.group(2))
+        comm = m.group(3).strip()
+        pcpu = float(m.group(4))
+        check(pid >= 1 and ppid >= 0 and bool(comm) and pcpu >= 0.0, f"{label}: invalid process row values: {row!r}")
 
     if not is_dev_run:
         pre_ps = lines[1:pid_idx]
-        has_mains = any(ln.strip() == "POWER_SUPPLY_TYPE=Mains" for ln in pre_ps)
-        has_online = any(ln.strip() == "POWER_SUPPLY_ONLINE=1" for ln in pre_ps)
-        check(has_mains and has_online, f"{tag}.{kind}.txt: AC Mains online not verified")
+        supply_records = _parse_power_supply_records(pre_ps, label)
+        has_mains_online = any(
+            rec.get("POWER_SUPPLY_TYPE") == "Mains" and rec.get("POWER_SUPPLY_ONLINE") == "1"
+            for rec in supply_records
+        )
+        check(has_mains_online, f"{label}: AC Mains supply with POWER_SUPPLY_ONLINE=1 not verified")
         perf_count = sum(1 for ln in pre_ps if ln.strip() == "performance")
         bad_gov = [ln.strip() for ln in pre_ps if ln.strip() in BAD_GOVERNORS]
-        check(perf_count >= 1 and not bad_gov, f"{tag}.{kind}.txt: non-performance governor detected: {bad_gov}")
+        check(perf_count >= 1 and not bad_gov, f"{label}: non-performance governor detected: {bad_gov}")
         has_loadavg = any(LOADAVG_RE.match(ln.strip()) is not None for ln in pre_ps)
-        check(has_loadavg, f"{tag}.{kind}.txt: missing /proc/loadavg line")
+        check(has_loadavg, f"{label}: missing /proc/loadavg line")
 
 
 def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
@@ -278,6 +337,7 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
                 for ln in lines:
                     parts = ln.split()
                     check(len(parts) >= 2, f"malformed order.txt line: {ln!r}")
+                    _validate_utc_ts(parts[0], "order.txt")
                     tags.append(parts[-1])
                 order_tags = tags
                 continue
@@ -538,6 +598,7 @@ def _write_synthetic_archive(
     swap_order: bool = False,
     drop_snapshot: bool = False,
     empty_snapshot: bool = False,
+    bad_snap_mode: str | None = None,
     drop_mem: bool = False,
     bad_mem_mode: str | None = None,
     drop_machine: bool = False,
@@ -552,14 +613,22 @@ def _write_synthetic_archive(
     lock_sha = "4" * 64
     snap_ok = (
         "2026-12-04T00:00:00Z\n"
+        "DEVTYPE=power_supply\n"
+        "POWER_SUPPLY_NAME=AC\n"
         "POWER_SUPPLY_TYPE=Mains\n"
         "POWER_SUPPLY_ONLINE=1\n"
         "performance\n"
         "performance\n"
         "power profile: performance\n"
         "0.12 0.10 0.08 1/200 1234\n"
-        "  PID  PPID COMMAND %CPU\n"
-        "    1     0 systemd  0.0\n"
+        "  PID  PPID COMMAND         %CPU COMMAND\n"
+        "    1     0 systemd          0.0 /sbin/init\n"
+    )
+    snap_dev = (
+        "2026-12-04T00:00:00Z\n"
+        "Darwin arm64\n"
+        "  PID  PPID COMM              %CPU\n"
+        "    1     0 /sbin/launchd      1.2\n"
     )
     with tarfile.open(dest, "w:gz") as tar:
         def add_text(rel: str, text: str) -> None:
@@ -601,13 +670,37 @@ def _write_synthetic_archive(
             order[0], order[1] = order[1], order[0]
         add_text("raw/order.txt", "\n".join(f"2026-12-04T00:00:00Z {t}" for t in order) + "\n")
 
+        snap_default = snap_dev if dev_mode else snap_ok
         for tag in sched:
             if not (drop_snapshot and tag == sched[0]):
-                add_text(
-                    f"raw/{tag}.before.txt",
-                    "" if (empty_snapshot and tag == sched[0]) else snap_ok,
-                )
-            add_text(f"raw/{tag}.after.txt", snap_ok)
+                before_body = snap_default
+                if empty_snapshot and tag == sched[0]:
+                    before_body = ""
+                elif bad_snap_mode is not None and tag == sched[0]:
+                    if bad_snap_mode == "bad_ts":
+                        before_body = snap_default.replace("2026-12-04T00:00:00Z", "2026-99-99T99:99:99Z", 1)
+                    elif bad_snap_mode == "bad_proc":
+                        before_body = snap_default + "bogus process row\n"
+                    elif bad_snap_mode == "offline_mains_online_usb":
+                        before_body = (
+                            "2026-12-04T00:00:00Z\n"
+                            "DEVTYPE=power_supply\n"
+                            "POWER_SUPPLY_NAME=AC\n"
+                            "POWER_SUPPLY_TYPE=Mains\n"
+                            "POWER_SUPPLY_ONLINE=0\n"
+                            "DEVTYPE=power_supply\n"
+                            "POWER_SUPPLY_NAME=ucsi-source-psy-USBC000:001\n"
+                            "POWER_SUPPLY_TYPE=USB\n"
+                            "POWER_SUPPLY_ONLINE=1\n"
+                            "performance\n"
+                            "performance\n"
+                            "power profile: performance\n"
+                            "0.12 0.10 0.08 1/200 1234\n"
+                            "  PID  PPID COMMAND         %CPU COMMAND\n"
+                            "    1     0 systemd          0.0 /sbin/init\n"
+                        )
+                add_text(f"raw/{tag}.before.txt", before_body)
+            add_text(f"raw/{tag}.after.txt", snap_default)
             pass_id, case = tag.split("-", 1)
             if drop_case == case and pass_id == "10":
                 continue
@@ -661,6 +754,9 @@ def run_self_test() -> None:
             ("swapped order", {"swap_order": True}, False),
             ("missing before snapshot", {"drop_snapshot": True}, False),
             ("empty before snapshot", {"empty_snapshot": True}, False),
+            ("bad snapshot calendar timestamp", {"bad_snap_mode": "bad_ts"}, False),
+            ("bogus snapshot process row", {"bad_snap_mode": "bad_proc"}, False),
+            ("offline mains with online usb", {"bad_snap_mode": "offline_mains_online_usb"}, False),
             ("missing mem probe", {"drop_mem": True}, False),
             ("cb10 zero circuit_bytes", {"bad_mem_mode": "zero_circuit"}, False),
             ("cb10 mismatched total_resident_bytes", {"bad_mem_mode": "mismatch_total"}, False),
@@ -677,7 +773,7 @@ def run_self_test() -> None:
             except SystemExit:
                 failed = True
             check(failed, f"self-test negative check did not reject {label}")
-    print("SELF-TEST PASSED: valid archive summarized and all 10 negative checks rejected.")
+    print(f"SELF-TEST PASSED: valid archive summarized and all {len(neg_cases)} negative checks rejected.")
 
 
 def main() -> None:

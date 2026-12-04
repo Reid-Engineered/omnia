@@ -146,8 +146,46 @@ verify_checkout_frozen() {
     check_checkout_clean
 }
 
+# Prevent inherited toolchain/compiler overrides from bypassing the pinned toolchain.
+unset RUSTUP_TOOLCHAIN RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
+    CARGO CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+
+pinned_channel=$(python3 -c '
+import re, sys
+with open(sys.argv[1], "rb") as f:
+    raw = f.read()
+try:
+    import tomllib
+    print(tomllib.loads(raw.decode("utf-8"))["toolchain"]["channel"])
+except ModuleNotFoundError:
+    m = re.search(r"(?m)^channel\s*=\s*\"([^\"]+)\"", raw.decode("utf-8"))
+    if not m:
+        raise SystemExit("missing channel in rust-toolchain.toml")
+    print(m.group(1))
+' "$REPO_ROOT/rust-toolchain.toml") || fail 'failed to parse pinned toolchain channel from rust-toolchain.toml'
+[[ -n $pinned_channel ]] || fail 'empty pinned toolchain channel in rust-toolchain.toml'
+
+resolve_pinned_tool() {
+    local tool=$1 resolved
+    if command -v rustup >/dev/null; then
+        resolved=$(rustup which "$tool" 2>/dev/null) || fail "rustup which $tool failed"
+    else
+        resolved=$(command -v "$tool" 2>/dev/null) || fail "missing tool: $tool"
+    fi
+    [[ -x $resolved ]] || fail "resolved $tool is not executable: $resolved"
+    printf '%s\n' "$resolved"
+}
+
+repo_rustc_path=$(resolve_pinned_tool rustc)
+repo_cargo_path=$(resolve_pinned_tool cargo)
+repo_rustc_vv=$("$repo_rustc_path" -Vv)
+repo_cargo_v=$("$repo_cargo_path" -V)
+[[ $repo_rustc_vv == "rustc $pinned_channel "* ]] || fail "expected rustc $pinned_channel, got: $repo_rustc_vv"
+[[ $repo_cargo_v == "cargo $pinned_channel "* ]] || fail "expected cargo $pinned_channel, got: $repo_cargo_v"
+
 # Populate cargo cache for offline staging builds and post-timing checks.
-cargo fetch --locked --offline >/dev/null 2>&1 || cargo fetch --locked >/dev/null
+RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked --offline >/dev/null 2>&1 ||
+    RUSTC="$repo_rustc_path" "$repo_cargo_path" fetch --locked >/dev/null
 
 # Stage standalone runner in /tmp outside the git checkout so builds never contend with
 # desktop indexers or dirty the workspace.
@@ -156,7 +194,9 @@ tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-c18-stage.XXXXXXXX")
 cleanup_tmp() {
     rm -rf "$tmp_root" >/dev/null 2>&1 || true
 }
-trap cleanup_tmp EXIT INT TERM
+trap cleanup_tmp EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 stage_src=$tmp_root/src
 target_timing=$tmp_root/target-timing
@@ -201,10 +241,19 @@ stage_lock_sha_before=$(cd "$stage_src" && sha_digest "Cargo.lock")
 [[ $repo_toolchain_sha == "$stage_toolchain_sha_before" ]] || fail 'staged rust-toolchain.toml sha256 mismatch before build'
 [[ $repo_lock_sha == "$stage_lock_sha_before" ]] || fail 'staged Cargo.lock sha256 mismatch before build'
 
+stage_rustc_path=$(cd "$stage_src" && resolve_pinned_tool rustc)
+stage_cargo_path=$(cd "$stage_src" && resolve_pinned_tool cargo)
+stage_rustc_vv=$("$stage_rustc_path" -Vv)
+stage_cargo_v=$("$stage_cargo_path" -V)
+[[ $stage_rustc_vv == "rustc $pinned_channel "* ]] || fail "staged rustc mismatch: $stage_rustc_vv"
+[[ $stage_cargo_v == "cargo $pinned_channel "* ]] || fail "staged cargo mismatch: $stage_cargo_v"
+[[ $stage_rustc_path == "$repo_rustc_path" ]] || fail "staged rustc ($stage_rustc_path) != repo rustc ($repo_rustc_path)"
+[[ $stage_cargo_path == "$repo_cargo_path" ]] || fail "staged cargo ($stage_cargo_path) != repo cargo ($repo_cargo_path)"
+
 (
     cd "$stage_src"
-    CARGO_TARGET_DIR="$target_timing" cargo build --release --locked --offline >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_timing" cargo build --release --locked >/dev/null
+    CARGO_TARGET_DIR="$target_timing" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --offline >/dev/null 2>&1 ||
+        CARGO_TARGET_DIR="$target_timing" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked >/dev/null
 ) || fail 'failed to build uninstrumented timing runner'
 verify_checkout_frozen 'timing binary build'
 timing_bin=$target_timing/release/c1-8-runner
@@ -212,8 +261,8 @@ timing_bin=$target_timing/release/c1-8-runner
 
 (
     cd "$stage_src"
-    CARGO_TARGET_DIR="$target_mem" cargo build --release --locked --offline --features mem-probe >/dev/null 2>&1 ||
-        CARGO_TARGET_DIR="$target_mem" cargo build --release --locked --features mem-probe >/dev/null
+    CARGO_TARGET_DIR="$target_mem" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --offline --features mem-probe >/dev/null 2>&1 ||
+        CARGO_TARGET_DIR="$target_mem" RUSTC="$stage_rustc_path" "$stage_cargo_path" build --release --locked --features mem-probe >/dev/null
 ) || fail 'failed to build mem-probe runner'
 verify_checkout_frozen 'mem-probe binary build'
 mem_bin=$target_mem/release/c1-8-runner
@@ -223,8 +272,6 @@ stage_toolchain_sha_after=$(cd "$stage_src" && sha_digest "rust-toolchain.toml")
 stage_lock_sha_after=$(cd "$stage_src" && sha_digest "Cargo.lock")
 [[ $stage_toolchain_sha_before == "$stage_toolchain_sha_after" ]] || fail 'staged rust-toolchain.toml sha256 changed during build'
 [[ $stage_lock_sha_before == "$stage_lock_sha_after" ]] || fail 'staged Cargo.lock sha256 changed during build'
-stage_rustc_vv=$(cd "$stage_src" && rustc -Vv)
-stage_cargo_v=$(cd "$stage_src" && cargo -V)
 stage_toolchain_hash_line=$(cd "$stage_src" && hash_cmd "rust-toolchain.toml")
 stage_lock_hash_line=$(cd "$stage_src" && hash_cmd "Cargo.lock")
 
@@ -294,6 +341,8 @@ mem_bin_sha_before=$(hash_cmd "$mem_bin")
     fi
     printf '%s\n' "$stage_rustc_vv"
     printf '%s\n' "$stage_cargo_v"
+    printf 'STAGE_RUSTC_PATH=%s\n' "$stage_rustc_path"
+    printf 'STAGE_CARGO_PATH=%s\n' "$stage_cargo_path"
     printf 'STAGE_RUST_TOOLCHAIN=%s\n' "$stage_toolchain_hash_line"
     printf 'STAGE_RUNNER_CARGO_LOCK=%s\n' "$stage_lock_hash_line"
     printf 'DEV_MODE=%s\n' "$dev_mode"
@@ -437,8 +486,8 @@ printf '\nRunning post-timing CB9/CINV* release checks. Output: %s\n' "$attempt/
     printf 'C1.8 post-timing invariant checks\n'
     printf 'commit=%s\n' "$head_after"
     printf 'date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    cargo test --release --locked -p omnia-circuit --test alloc_circuit
-    cargo test --release --locked -p omnia-circuit
+    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit --test alloc_circuit
+    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit
 } > "$attempt/invariants-release.txt" 2>&1
 verify_checkout_frozen 'post-timing invariant checks'
 
