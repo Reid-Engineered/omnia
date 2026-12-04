@@ -3,8 +3,8 @@
 //!
 //! Once the tabs overflow the room left of the toggles, they scroll horizontally between two
 //! chevrons while "+" and the toggles stay put (UD12). The wheel scrolls the tabs too. A tab
-//! that becomes active or takes keyboard focus is scrolled into view, as is the active tab
-//! after a resize. The arithmetic ([`TabViewport`]) uses the tabs' shaped label widths, so
+//! that becomes active or takes keyboard focus is scrolled into view, as is, after a resize,
+//! the keyboard-focused tab or else the active one. The arithmetic ([`TabViewport`]) uses the tabs' shaped label widths, so
 //! the frame that first overflows already draws the chevrons.
 //!
 //! A cached view (UD4), notified only by the document list, the modified flags, the active
@@ -628,8 +628,12 @@ impl TabStrip {
         self.keyboard_focused = focused_key;
 
         let mut offset = self.scroll_offset();
-        if std::mem::take(&mut self.reveal_active) || resized {
+        if std::mem::take(&mut self.reveal_active) {
             offset = self.viewport.reveal(offset, self.active);
+        } else if resized {
+            // A resize keeps the keyboard-focused tab, whose focus ring must stay seen
+            // (UD20); with none, the active tab.
+            offset = self.viewport.reveal(offset, focused.unwrap_or(self.active));
         }
         if let Some(index) = newly_focused {
             offset = self.viewport.reveal(offset, index);
@@ -1367,6 +1371,36 @@ mod scroll_tests {
         assert_eq!(cx.update(|_, cx| strip.read(cx).scroll_offset()), 0.0);
     }
 
+    /// UD20: narrowing the window keeps an inactive tab that holds keyboard focus in view,
+    /// rather than scrolling back to the active tab and clipping the focus ring.
+    #[gpui::test]
+    fn ud12_a_resize_keeps_the_keyboard_focused_tab_in_view(cx: &mut TestAppContext) {
+        let (strip, cx) = open(cx, 12);
+        assert_eq!(cx.update(|_, cx| strip.read(cx).active()), 0);
+        cx.simulate_keystrokes("f19");
+        let focus = cx.update(|_, cx| strip.read(cx).tab_focus(11).unwrap().clone());
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        assert!(whole(cx, 11), "taking focus reveals the last tab");
+
+        for width in [800.0, 700.0, 960.0, 720.0] {
+            cx.simulate_resize(size(px(width), px(600.0)));
+            cx.run_until_parked();
+            cx.update(|window, _| {
+                assert!(window.last_input_was_keyboard());
+                assert!(focus.is_focused(window), "focus stays on the last tab");
+            });
+            assert!(whole(cx, 11), "{width}: the focused tab stays in view");
+            assert!(!whole(cx, 0), "{width}: the active tab is scrolled away");
+        }
+
+        // With focus elsewhere a resize brings the active tab back.
+        cx.update(|window, cx| window.blur(cx));
+        cx.simulate_resize(size(px(800.0), px(600.0)));
+        cx.run_until_parked();
+        assert!(whole(cx, 0));
+    }
+
     #[gpui::test]
     fn ud12_tabs_scroll_by_chevron_wheel_activation_and_focus(cx: &mut TestAppContext) {
         let (strip, cx) = open(cx, 12);
@@ -1396,16 +1430,24 @@ mod scroll_tests {
         click(cx, chevron_selector(false));
         assert!(offset(cx) < max);
 
-        // The wheel scrolls too, and cannot pass either end.
+        // The wheel scrolls too, and cannot pass either end: sideways, and by the vertical
+        // turn of a conventional mouse wheel, in pixels or lines.
         let middle = at(cx, "tab-scroll").unwrap().center();
-        for (delta, end) in [(5000.0, 0.0), (-5000.0, max)] {
+        for (delta, end) in [
+            (ScrollDelta::Pixels(point(px(5000.0), px(0.0))), 0.0),
+            (ScrollDelta::Pixels(point(px(-5000.0), px(0.0))), max),
+            (ScrollDelta::Pixels(point(px(0.0), px(5000.0))), 0.0),
+            (ScrollDelta::Pixels(point(px(0.0), px(-5000.0))), max),
+            (ScrollDelta::Lines(point(0.0, 500.0)), 0.0),
+            (ScrollDelta::Lines(point(0.0, -500.0)), max),
+        ] {
             cx.simulate_event(ScrollEvent {
                 position: middle,
-                delta: ScrollDelta::Pixels(point(px(delta), px(0.0))),
+                delta,
                 ..Default::default()
             });
             cx.run_until_parked();
-            assert!((offset(cx) - end).abs() <= 1.0, "{delta}: {}", offset(cx));
+            assert!((offset(cx) - end).abs() <= 1.0, "{delta:?}: {}", offset(cx));
         }
 
         // Activating a tab scrolls it into view.
