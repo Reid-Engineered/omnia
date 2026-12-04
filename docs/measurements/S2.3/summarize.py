@@ -360,8 +360,10 @@ def summarize(path: Path, allow_dev_obs: bool = False) -> str:
 
     lines = []
     mode_banner = "NON-REFERENCE DEV SUMMARY (certifies NO budgets)" if is_dev_run else "S2.3 CAMPAIGN SUMMARY (requires Orion §2.1 & owner review)"
-    lines.append(mode_banner)
-    lines.append(f"{'Case':<24} {'Budget':<6} {'Target':<10} {'Med p50':>10} {'Med p95':>10} {'Med p99':>10} {'p99 Range':<23} {'Max':>10} {'Check':<8}")
+    lines.append(mode_banner.rstrip())
+    lines.append(
+        f"{'Case':<24} {'Budget':<6} {'Target':<10} {'Med p50':>10} {'Med p95':>10} {'Med p99':>10} {'p99 Range':<23} {'Max':>10} Check".rstrip()
+    )
     lines.append("-" * 120)
 
     for name, budget, _obs, limit in CASES:
@@ -383,9 +385,9 @@ def summarize(path: Path, allow_dev_obs: bool = False) -> str:
             status = "OVER"
         rng_str = f"[{lo_p99:.3f}..{hi_p99:.3f}]"
         lines.append(
-            f"{name:<24} {budget:<6} {target_str:<10} {med_p50:10.3f} {med_p95:10.3f} {med_p99:10.3f} {rng_str:<23} {worst_max:10.3f} {status:<8}"
+            f"{name:<24} {budget:<6} {target_str:<10} {med_p50:10.3f} {med_p95:10.3f} {med_p99:10.3f} {rng_str:<23} {worst_max:10.3f} {status}".rstrip()
         )
-    return "\n".join(lines) + "\n"
+    return "\n".join(line.rstrip() for line in lines) + "\n"
 
 
 def _make_mock_archive(root: Path, dev: bool = False) -> Path:
@@ -457,12 +459,20 @@ def self_test() -> None:
         out = summarize(ref_tar, allow_dev_obs=False)
         check("S2.3 CAMPAIGN SUMMARY" in out, "missing reference banner")
         check("PASS" in out, "expected PASS rows in mock summary")
+        check(
+            all(not line.endswith((" ", "\t")) for line in out.splitlines()),
+            "reference summary contains trailing whitespace",
+        )
 
         dev_dir = Path(tmp) / "dev"
         dev_dir.mkdir()
         dev_tar = _make_mock_archive(dev_dir, dev=True)
         out_dev = summarize(dev_tar, allow_dev_obs=True)
         check("NON-REFERENCE DEV SUMMARY" in out_dev, "missing dev banner")
+        check(
+            all(not line.endswith((" ", "\t")) for line in out_dev.splitlines()),
+            "dev summary contains trailing whitespace",
+        )
 
         # Negative test: dev archive without --allow-dev-obs must refuse.
         refused = False
