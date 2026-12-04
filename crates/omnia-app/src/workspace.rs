@@ -1675,12 +1675,14 @@ impl Workspace {
         };
         let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
         let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let preview = crate::home::preview::PreviewSummary::from_doc(doc.doc().read(cx));
         let entry = RecentEntry {
             path: path.clone(),
             opened: SystemTime::now(),
             center: (center.x, center.y),
             zoom,
             parts,
+            preview,
         };
         let recent = cx.default_global::<RecentFiles>();
         // Remove any symlink/relative alias before recording the latest entry at index 0.
@@ -5036,6 +5038,7 @@ mod tests {
                 zoom: 1.0,
                 opened: SystemTime::now(),
                 parts: 3,
+                preview: None,
             });
             cx.set_global(recent);
             ws.update(cx, |ws, cx| ws.open_recent_index(0, window, cx));

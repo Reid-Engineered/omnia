@@ -16,6 +16,7 @@
 //!   `WD12`).
 
 use crate::chrome::title_bar::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
+use crate::home::preview::PreviewSummary;
 use crate::theme::ThemeChoice;
 use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Window, WindowBounds, point, px, size};
 use omnia_canvas::Camera;
@@ -479,7 +480,8 @@ impl Prefs {
     }
 }
 
-/// One entry in `recent.ron`, keeping camera and part count per path (`UD7`, `UD8`, `UK13`).
+/// One entry in `recent.ron`, keeping camera, part count and capped preview summary per path
+/// (`UD7`, `UD8`, `UD15`, `UK13`, `U4.6`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecentEntry {
     pub path: PathBuf,
@@ -487,6 +489,8 @@ pub struct RecentEntry {
     pub center: (i32, i32),
     pub zoom: f64,
     pub parts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<PreviewSummary>,
 }
 
 impl RecentEntry {
@@ -524,6 +528,9 @@ impl RecentEntry {
             return Err(PersistError::InvalidRecent(
                 "opened timestamp must not precede the Unix epoch".to_owned(),
             ));
+        }
+        if let Some(preview) = &self.preview {
+            preview.validate()?;
         }
         Ok(())
     }
@@ -1070,6 +1077,7 @@ mod tests {
             center: (-12_500_000, 7_500_000),
             zoom: 1.375,
             parts: 42,
+            preview: None,
         });
         recent.record(RecentEntry {
             path: dir.path().join("beta.omnia"),
@@ -1077,6 +1085,7 @@ mod tests {
             center: (0, 0),
             zoom: 0.5,
             parts: 0,
+            preview: None,
         });
 
         recent.save(&path).expect("save recent");
@@ -1224,6 +1233,7 @@ mod tests {
                 center: (i as i32 * 100_000, -(i as i32) * 50_000),
                 zoom: 0.5 + f64::from(i) * 0.1,
                 parts: i * 3,
+                preview: None,
             });
         }
 
@@ -1277,6 +1287,7 @@ mod tests {
             center: (100, 200),
             zoom: 1.0,
             parts: 1,
+            preview: None,
         });
         recent.record(RecentEntry {
             path: p2.clone(),
@@ -1284,6 +1295,7 @@ mod tests {
             center: (300, 400),
             zoom: 2.0,
             parts: 2,
+            preview: None,
         });
         recent.record(RecentEntry {
             path: p1.clone(),
@@ -1291,6 +1303,7 @@ mod tests {
             center: (500, 600),
             zoom: 1.5,
             parts: 5,
+            preview: None,
         });
 
         assert_eq!(recent.len(), 2);
@@ -1411,6 +1424,7 @@ mod tests {
                 center: (0, 0),
                 zoom: 1.0,
                 parts: i,
+                preview: None,
             });
         }
         // Duplicate the first path near the end to confirm deduplication keeps newest first.
@@ -1450,5 +1464,115 @@ mod tests {
             size(px(1200.0), px(760.0))
         );
         assert!(!matches!(resolved_bounds, WindowBounds::Maximized(_)));
+    }
+
+    #[test]
+    fn u4_6_recent_files_backward_compat_and_preview_round_trip() {
+        use crate::home::preview::{MAX_PREVIEW_PRIMITIVES, PreviewBox, PreviewWire};
+        use std::sync::Arc;
+
+        // Legacy recent.ron without `preview` deserializes cleanly with `preview: None`.
+        let legacy_ron = r#"RecentFiles(
+    entries: [
+        RecentEntry(
+            path: "/tmp/legacy.omnia",
+            opened: SystemTime(
+                secs_since_epoch: 1700000000,
+                nanos_since_epoch: 0,
+            ),
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 7,
+        ),
+    ],
+)
+"#;
+        let legacy = RecentFiles::from_ron_str(legacy_ron).expect("legacy recent.ron loads");
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy.entries()[0].parts, 7);
+        assert!(legacy.entries()[0].preview.is_none());
+        assert_eq!(
+            legacy.to_ron_string().expect("re-serialize legacy"),
+            legacy_ron,
+            "UINV10: legacy recent entry without preview stays identical"
+        );
+
+        let dir = TempDir::new("preview-rt");
+        let path = dir.path().join(RECENT_FILE_NAME);
+        let summary = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: -5_080_000,
+                min_y: -2_540_000,
+                max_x: 10_160_000,
+                max_y: 5_080_000,
+            },
+            boxes: Arc::from([PreviewBox {
+                min_x: -2_540_000,
+                min_y: -1_270_000,
+                max_x: 2_540_000,
+                max_y: 1_270_000,
+            }]),
+            wires: Arc::from([PreviewWire {
+                vertical: false,
+                line: 0,
+                start: 2_540_000,
+                end: 10_160_000,
+            }]),
+        };
+
+        let mut recent = RecentFiles::new();
+        recent.record(RecentEntry {
+            path: dir.path().join("with_preview.omnia"),
+            opened: UNIX_EPOCH + Duration::from_secs(1_700_000_500),
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 1,
+            preview: Some(summary.clone()),
+        });
+
+        recent.save(&path).expect("save recent with preview");
+        let bytes1 = fs::read(&path).expect("read saved recent");
+        let reloaded = RecentFiles::load(&path).expect("load recent with preview");
+        assert_eq!(reloaded.entries()[0].preview.as_ref(), Some(&summary));
+        reloaded.save(&path).expect("re-save recent with preview");
+        let bytes2 = fs::read(&path).expect("re-read recent");
+        assert_eq!(
+            bytes1, bytes2,
+            "UINV10: recent.ron with preview must round-trip byte for byte"
+        );
+
+        // Oversized preview summary is rejected by validation.
+        let mut too_many = Vec::with_capacity(MAX_PREVIEW_PRIMITIVES + 1);
+        for i in 0..=MAX_PREVIEW_PRIMITIVES {
+            let x = i as i32 * 10;
+            too_many.push(PreviewBox {
+                min_x: x,
+                min_y: 0,
+                max_x: x + 5,
+                max_y: 5,
+            });
+        }
+        let mut invalid = RecentFiles::new();
+        invalid.record(RecentEntry {
+            path: dir.path().join("oversized.omnia"),
+            opened: UNIX_EPOCH + Duration::from_secs(10),
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 2001,
+            preview: Some(PreviewSummary {
+                bounds: PreviewBox {
+                    min_x: 0,
+                    min_y: 0,
+                    max_x: 30_000,
+                    max_y: 5,
+                },
+                boxes: Arc::from(too_many),
+                wires: Arc::from([]),
+            }),
+        });
+        assert!(matches!(
+            invalid.to_ron_string(),
+            Err(PersistError::InvalidRecent(_))
+        ));
     }
 }
