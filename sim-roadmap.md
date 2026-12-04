@@ -201,7 +201,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: create `omnia-sim-tests` running both `omnia-sim-ngspice` and `omnia-sim-risc` under tightened `SK2` tolerances on `STC-lin-01`, `STC-lin-02`, `STC-nl-01`–`STC-nl-04` (diode, BJT, MOSFET, op-amp saturation), `STC-ac-01`, `STC-ac-02`, `STC-tran-01`, `STC-tran-02`, and `STC-err-01` (singular/non-convergent + mid-run Stop).
 - Done when: `cargo test -p omnia-sim-tests` passes with `RIS-C` matching `ngspice` within `SK4` (linear) and `SK5` (nonlinear/AC/TRAN) on every circuit.
 
-### S2.2 Wien bridge oscillator reference verification (`STC-wien-01`) · todo
+### S2.2 Wien bridge oscillator reference verification (`STC-wien-01`) · done
 - Lane: sim-tests · Depends: S2.1 · Read: `sim-plan.md` STC-wien-01, SB7, SK5, SINV10, XD1, XD3; `parts-plan.md` PD11, P2.4; `tests/golden/wien-oscillator.ron`
 - Owns: `tests/sim/tests/wien.rs`, `tests/sim/fixtures/wien-oscillator-sim.ron`
 - Do: build a separately modelled Wien bridge oscillator fixture from the topology of the unmodified v2 golden `tests/golden/wien-oscillator.ron` (`XD1`): a RON v3 sheet whose parts carry embedded library definitions and typed parameters (`R1`/`R2` `resistance = 10k`, `C1`/`C2` `capacitance = 22n`, `R4` `resistance = 22k`, pot `R3` `resistance = 20k` and `wiper = 0.5`, `D1`/`D2` bound to the signal-diode definition, plus `±12 V` `rail` parts). Build through public commands and select `U1`'s dual-JFET op-amp macromodel by source id with `Catalog::place_command(source_id, …)`. Observe the output and `N+` nets through named headless `ProbeSpec`s. Run `TRAN` on both `ngspice` and `RIS-C` and verify clean oscillation startup, steady-state frequency (`≈ 723.4 Hz`, `<= 0.5%` diff), and amplitude (`<= 1%` diff).
@@ -1061,4 +1061,30 @@ attribution + 14 parity). cargo test --workspace --no-fail-fast has only the thr
 unsupported-macOS spike::plugin_surface failures; both standard Clippy commands stop on the
 known dead code in that file. Windows standard checks are left to CI. No tolerance, lint or
 budget changed. S2.2 is unblocked once this merges.
+
+2026-12-04 S2.2 done (STC-wien-01, SB7, SK5, SINV10, XD1, XD3) — Added the separately modelled
+RON v3 Wien bridge oscillator fixture (`tests/sim/fixtures/wien-oscillator-sim.ron`) built strictly
+through public `Catalog` (`place_command` for `omnia:opamp-jfet` `U1`, `omnia:diode-signal`
+`D1`/`D2`, `omnia:ground`, `±12 V` rails; `place_command_with_value` for `R1`/`R2 = 10k`,
+`R4 = 22k`, `C1`/`C2 = 22n`, `R3 = 20k`) and `omnia-doc` commands (`SetParam` for `R3` `wiper = 0.5`
+and `C2` `ic = 5m` V, `AddWires`, `AddLabel` for `N+` and `OUT`). Matches the unmodified v2 golden
+`tests/golden/wien-oscillator.ron` topology, with `R3`'s wiper wired to ground as a 10 kΩ rheostat
+so the non-inverting loop gain starts at 3.2× with zero ERC diagnostics. `tests/sim/tests/wien.rs`
+runs `TRAN` (`0..40 ms`, `20 µs` step, `uic = true`) on both `RIS-C` and `ngspice` under `SK2`
+differential tolerances (`SolverOptions::DIFFERENTIAL`), checking startup growth, `20..40 ms`
+settling, steady-state frequency, and peak-to-peak amplitude on both `OUT` and `N+`, plus `SINV10`
+byte/hash verification (`5841` bytes, FNV-1a `0x699b7e67e2ab9f7a`) and v2 load of
+`tests/golden/wien-oscillator.ron`. Observed on non-reference macOS M1 Max (pinned Rust 1.98.1,
+local `/private/tmp/omnia-ngspice-local/libngspice.dylib`, `OMNIA_NGSPICE_REQUIRED=1`; certifies
+no budget): `OUT` `RIS-C` `718.8482 Hz` / `0.934797 Vpp` vs `ngspice` `718.6785 Hz` / `0.934870 Vpp`
+(`0.0236%` freq diff, `0.0078%` Vpp diff); `N+` `RIS-C` `718.8482 Hz` / `0.322047 Vpp` vs
+`ngspice` `718.6785 Hz` / `0.322084 Vpp` (`0.0236%` freq diff, `0.0115%` Vpp diff); within `0.17%`
+of the `719.8413 Hz` loaded bridge frequency (`OPAMP_JFET` `Rout = 100 Ω` in series with `R1 = 10 kΩ`)
+and `0.66%` of ideal `723.4316 Hz`.
+Checks: `cargo fmt -p omnia-sim-tests --check`, `cargo clippy -p omnia-sim-tests --all-targets -- -D warnings`,
+`cargo deny check`, `cargo xtask parts --check`, `python3 -m unittest discover -s .github/wiki`,
+`git diff --check`, and `OMNIA_NGSPICE_REQUIRED=1 cargo test -p omnia-sim-tests` (2 unit + 4
+attribution + 14 parity + 2 wien) all pass; `cargo fmt --all --check` reports only pre-existing
+diffs in untouched `crates/omnia-agent/src/schema/codec.rs`. Full workspace/bench Clippy,
+workspace tests, and Windows checks are left to CI. No tolerance, lint, or budget weakened.
 ```
