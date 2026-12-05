@@ -113,6 +113,10 @@ pub enum BundleError {
         plugin_id: String,
         state: String,
     },
+    SourceMismatch {
+        plugin_id: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for BundleError {
@@ -170,6 +174,10 @@ impl fmt::Display for BundleError {
             Self::PluginNotRunnable { plugin_id, state } => write!(
                 f,
                 "plugin {plugin_id:?} cannot mount Level 0 bundles while in state {state}"
+            ),
+            Self::SourceMismatch { plugin_id, reason } => write!(
+                f,
+                "plugin {plugin_id:?} changed on disk after discovery: {reason}"
             ),
         }
     }
@@ -258,23 +266,24 @@ struct TempPackFile {
 impl TempPackFile {
     fn create(kind: PartPackKind, bytes: &[u8]) -> Result<Self, BundleError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
         let dir = loop {
             let candidate = std::env::temp_dir().join(format!(
                 "omnia-tier0-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            match fs::create_dir(&candidate) {
+            match builder.create(&candidate) {
                 Ok(()) => break candidate,
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(err) => return Err(err.into()),
             }
         };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-        }
         let file_path = dir.join(format!("pack.{}", kind.extension()));
         let write_result = (|| -> io::Result<()> {
             let mut file = File::create_new(&file_path)?;
@@ -437,8 +446,7 @@ struct RawThemeFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawThemeVariant {
-    #[serde(default)]
-    base: ThemeBase,
+    base: Option<ThemeBase>,
     #[serde(default)]
     tokens: BTreeMap<String, String>,
 }
@@ -592,11 +600,19 @@ fn parse_theme_toml(
 
     let (dark, light) = if has_split {
         let dark = match raw.dark {
-            Some(variant) => Some(build_theme_variant(path, variant.base, &variant.tokens)?),
+            Some(variant) => Some(build_theme_variant(
+                path,
+                variant.base.unwrap_or(ThemeBase::Graphite),
+                &variant.tokens,
+            )?),
             None => None,
         };
         let light = match raw.light {
-            Some(variant) => Some(build_theme_variant(path, variant.base, &variant.tokens)?),
+            Some(variant) => Some(build_theme_variant(
+                path,
+                variant.base.unwrap_or(ThemeBase::Gray),
+                &variant.tokens,
+            )?),
             None => None,
         };
         (dark, light)
@@ -1929,7 +1945,9 @@ impl Level0Registry {
         Ok(())
     }
 
-    /// Validates and enables a runnable [`PluginRecord`] from [`PluginHost`] (`EINV8`).
+    /// Validates and enables a runnable [`PluginRecord`] from [`PluginHost`] (`EINV8`),
+    /// re-verifying the live source's `id`, `tree_digest`, and `archive_digest` against the
+    /// discovered record before mounting.
     pub fn enable_record(
         &mut self,
         record: &PluginRecord,
@@ -1941,34 +1959,41 @@ impl Level0Registry {
                 state: record.state.label().to_owned(),
             });
         }
-        let source = PluginSource::open_with_options(&record.path, load_options)?;
+        let source = open_verified_record_source(record, load_options)?;
         self.enable_from_source(&source)
     }
 
     /// Disables `id` and removes all of its mounted parts, themes, templates, and keymap presets
     /// cleanly (`ETC-bundle-load`).
     ///
-    /// Returns `true` if `id` had been enabled.
-    pub fn disable(&mut self, id: &PluginId) -> bool {
-        if self.bundles.remove(id).is_none() {
-            return false;
+    /// Returns `Ok(true)` if `id` had been enabled, or `Ok(false)` if it was not present. If
+    /// rebuilding the remaining catalog fails on transient I/O, `self` is left untouched and the
+    /// error is returned.
+    pub fn disable(&mut self, id: &PluginId) -> Result<bool, BundleError> {
+        if !self.bundles.contains_key(id) {
+            return Ok(false);
         }
-        self.catalog = build_catalog(&self.base_catalog, &self.bundles)
-            .expect("remaining already-validated bundles must rebuild cleanly");
-        let (next_themes, next_templates, next_keymaps) = build_asset_maps(&self.bundles);
+        let mut next_bundles = self.bundles.clone();
+        next_bundles.remove(id);
+        let next_catalog = build_catalog(&self.base_catalog, &next_bundles)?;
+        let (next_themes, next_templates, next_keymaps) = build_asset_maps(&next_bundles);
+        self.bundles = next_bundles;
+        self.catalog = next_catalog;
         self.themes = next_themes;
         self.templates = next_templates;
         self.keymaps = next_keymaps;
         self.prune_selections();
-        true
+        Ok(true)
     }
 
     /// Synchronizes this Level 0 registry against every record in `host` in deterministic
     /// `PluginId` order (`ED12`, `EINV8`, `EINV9`).
     ///
     /// Non-runnable plugins (`Disabled`, `UntrustedWorkspace`, `PendingConsent`, `Faulted`, etc.)
-    /// are cleanly torn down; valid runnable plugins with bundle contributions are enabled; any
-    /// runnable plugin whose bundle assets fail validation is skipped and its error is returned.
+    /// are cleanly torn down; valid runnable plugins with bundle contributions are verified against
+    /// their discovered `id`, `tree_digest`, and `archive_digest` before enabling; any runnable
+    /// plugin whose bundle assets fail verification or validation is skipped and its error is
+    /// returned.
     pub fn sync_from_host(&mut self, host: &PluginHost) -> BTreeMap<PluginId, BundleError> {
         let mut errors = BTreeMap::new();
         let mut next_bundles = BTreeMap::new();
@@ -1983,8 +2008,7 @@ impl Level0Registry {
             if !has_bundle_assets {
                 continue;
             }
-            match PluginSource::open_with_options(&record.path, load_options)
-                .map_err(BundleError::from)
+            match open_verified_record_source(record, load_options)
                 .and_then(|source| LoadedBundle::from_source(&source))
             {
                 Ok(bundle) => {
@@ -2149,6 +2173,41 @@ impl Level0Registry {
             self.selected_keymap_id = None;
         }
     }
+}
+
+fn open_verified_record_source(
+    record: &PluginRecord,
+    load_options: LoadOptions,
+) -> Result<PluginSource, BundleError> {
+    let source = PluginSource::open_with_options(&record.path, load_options)?;
+    if source.manifest().id != record.id {
+        return Err(BundleError::SourceMismatch {
+            plugin_id: record.id.to_string(),
+            reason: format!(
+                "expected plugin id {:?}, found {:?}",
+                record.id,
+                source.manifest().id
+            ),
+        });
+    }
+    let tree_digest = source.tree_digest()?;
+    if tree_digest != record.tree_digest {
+        return Err(BundleError::SourceMismatch {
+            plugin_id: record.id.to_string(),
+            reason: format!(
+                "tree digest mismatch (discovered {}, on disk {})",
+                record.tree_digest, tree_digest
+            ),
+        });
+    }
+    let archive_digest = source.archive_digest()?;
+    if archive_digest != record.archive_digest {
+        return Err(BundleError::SourceMismatch {
+            plugin_id: record.id.to_string(),
+            reason: "archive digest mismatch against discovered record".to_owned(),
+        });
+    }
+    Ok(source)
 }
 
 fn build_catalog(

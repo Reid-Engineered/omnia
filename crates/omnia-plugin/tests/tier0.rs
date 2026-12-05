@@ -1136,11 +1136,149 @@ parts = ["assets/parts/custom-resistor.opart"]
     assert_eq!(&*part.embedded.name, "Custom Precision Resistor");
 
     let id = PluginId::parse("example.omnia.opart-bundle").unwrap();
-    assert!(registry.disable(&id));
+    assert!(registry.disable(&id).unwrap());
+    assert!(!registry.disable(&id).unwrap());
     assert!(matches!(
         registry.catalog().resolve("custom:custom-resistor"),
         Err(LibraryError::MissingEntry(_))
     ));
+}
+
+#[test]
+fn review_p1_1_split_light_theme_defaults_to_gray_base() {
+    let scratch = Scratch::new();
+    let dir = scratch.path().join("split-default-base");
+    write_file(
+        &dir,
+        "plugin.toml",
+        br#"schema = 1
+id = "example.omnia.split-base"
+name = "Split Base Theme"
+version = "0.1.0"
+api = "^0.1"
+level = "bundle"
+
+[permissions]
+capabilities = ["bundle.themes"]
+
+[contributions.bundles]
+themes = ["assets/themes/split.toml"]
+"#,
+    );
+    write_file(
+        &dir,
+        "assets/themes/split.toml",
+        br##"schema = 1
+id = "split"
+name = "Split Defaults"
+
+[dark.tokens]
+"accent/mint" = "#4EE0A8"
+
+[light.tokens]
+"accent/mint" = "#1E7A56"
+"##,
+    );
+
+    let src = PluginSource::open(&dir).unwrap();
+    let bundle = LoadedBundle::from_source(&src).unwrap();
+    let theme = &bundle.themes[0];
+    let dark = theme.resolve(true);
+    let light = theme.resolve(false);
+
+    // Omitting `base` under `[dark]` inherits GRAPHITE; omitting `base` under `[light]` inherits
+    // GRAY (not GRAPHITE).
+    assert_eq!(dark.bg_backdrop, GRAPHITE.bg_backdrop);
+    assert_eq!(dark.text_primary, GRAPHITE.text_primary);
+    assert_eq!(light.bg_backdrop, GRAY.bg_backdrop);
+    assert_eq!(light.text_primary, GRAY.text_primary);
+    assert_ne!(light.bg_backdrop, GRAPHITE.bg_backdrop);
+}
+
+#[test]
+fn review_p1_2_einv8_post_discovery_tamper_or_swap_refused_in_enable_record_and_sync() {
+    let scratch = Scratch::new();
+    let plugins_dir = scratch.path().join("plugins");
+    let bundle_dir = plugins_dir.join("tamper-bundle");
+
+    write_file(
+        &bundle_dir,
+        "plugin.toml",
+        br#"schema = 1
+id = "example.omnia.tamper-test"
+name = "Tamper Test"
+version = "0.1.0"
+api = "^0.1"
+level = "bundle"
+
+[permissions]
+capabilities = ["bundle.themes"]
+
+[contributions.bundles]
+themes = ["assets/themes/slate.toml"]
+"#,
+    );
+    write_file(
+        &bundle_dir,
+        "assets/themes/slate.toml",
+        b"schema = 1\nid = \"slate\"\nname = \"Slate\"\n[tokens]\n\"accent/mint\" = \"#112233\"\n",
+    );
+
+    let cfg = DiscoveryConfig::default().with_user_plugins_dir(&plugins_dir);
+    let host = PluginHost::discover(cfg, TrustStore::new()).unwrap();
+    let id = PluginId::parse("example.omnia.tamper-test").unwrap();
+    let rec = host.get(&id).unwrap().clone();
+    assert_eq!(rec.state, PluginState::Ready);
+
+    // Case 1: Tamper with an asset file on disk after discovery (same plugin_id, changed tree_digest).
+    write_file(
+        &bundle_dir,
+        "assets/themes/slate.toml",
+        b"schema = 1\nid = \"slate\"\nname = \"Slate\"\n[tokens]\n\"accent/mint\" = \"#445566\"\n",
+    );
+
+    let mut registry = Level0Registry::new();
+    assert!(matches!(
+        registry.enable_record(&rec, host.config().load_options),
+        Err(BundleError::SourceMismatch { .. })
+    ));
+    let sync_errors = registry.sync_from_host(&host);
+    assert!(matches!(
+        sync_errors.get(&id),
+        Some(BundleError::SourceMismatch { .. })
+    ));
+    assert!(!registry.is_enabled(&id));
+    assert!(registry.themes().is_empty());
+
+    // Case 2: Swap manifest `id` at `record.path` after discovery.
+    write_file(
+        &bundle_dir,
+        "plugin.toml",
+        br#"schema = 1
+id = "example.omnia.swapped-id"
+name = "Swapped"
+version = "0.1.0"
+api = "^0.1"
+level = "bundle"
+
+[permissions]
+capabilities = ["bundle.themes"]
+
+[contributions.bundles]
+themes = ["assets/themes/slate.toml"]
+"#,
+    );
+    assert!(matches!(
+        registry.enable_record(&rec, host.config().load_options),
+        Err(BundleError::SourceMismatch { .. })
+    ));
+    let sync_errors = registry.sync_from_host(&host);
+    assert!(matches!(
+        sync_errors.get(&id),
+        Some(BundleError::SourceMismatch { .. })
+    ));
+    assert!(!registry.is_enabled(&id));
+    assert!(registry.themes().is_empty());
 }
 
 #[test]
