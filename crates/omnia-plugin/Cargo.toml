@@ -8,6 +8,10 @@ publish.workspace = true
 [dependencies]
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+omnia-doc = { path = "../omnia-doc" }
+omnia-parts = { path = "../omnia-parts" }
+omnia-symbols = { path = "../omnia-symbols" }
+omnia-theme = { path = "../omnia-theme" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
