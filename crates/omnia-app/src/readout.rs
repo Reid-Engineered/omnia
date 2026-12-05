@@ -8,6 +8,10 @@
 //! the bottom row: GPUI's `mark_view_dirty` walks ancestor views, so nesting this view inside
 //! `StatusBar` would re-render `StatusBar` on every status update (US3, U0.6). `StatusBar`
 //! then re-renders only when a message, hint, ERC state or the active tab changes.
+//!
+//! Text too long for the view gives up whole slots rather than spilling over the status bar
+//! (UD12): the counts first, then the simulation time. The cursor, grid and zoom stay. The
+//! choice is made at paint from the view's own width, as a slice of the one formatted text.
 
 use crate::theme;
 use gpui::{
@@ -32,8 +36,8 @@ const SLOT_GAP: &str = "     ";
 pub const SIM_TIME_IDLE: &str = "Tran: —";
 /// Counts until U2.2 supplies `Doc` counts (UD18 section 14, U1.8's task line).
 pub const COUNTS_PLACEHOLDER: &str = "— parts · — nets";
-/// The bottom-row width reserved for the readouts view: the longest readout text
-/// (a full cursor position) at Source Code Pro's advance, plus its right inset.
+/// The bottom-row width reserved for the readouts view: ordinary readout text at Source
+/// Code Pro's advance, plus its right inset. Longer text drops slots (UD12).
 pub const READOUTS_WIDTH: f32 = 600.0;
 
 // ---- Fixed-capacity stack text -------------------------------------------------------------
@@ -126,29 +130,68 @@ fn format_grid_into(out: &mut FixedText<192>, step_nm: i32) {
     out.push_str(tmp.as_str());
 }
 
+/// The formatted readout text and where its droppable slots begin (UD12), all on the stack.
+#[derive(Clone, Copy)]
+struct ReadoutText {
+    all: FixedText<192>,
+    /// Byte offset of the cursor slot: before it are the simulation time and its gap.
+    cursor_start: usize,
+    /// Byte offset of the gap before the counts: from it to the end goes with the counts.
+    counts_start: usize,
+}
+
+impl ReadoutText {
+    /// Formats every slot in UD18's order; allocates nothing.
+    fn new(status: &CanvasStatus, counts: Option<(usize, usize)>) -> Self {
+        use core::fmt::Write as _;
+        let mut out = FixedText::<192>::new();
+        out.push_str(SIM_TIME_IDLE);
+        out.push_str(SLOT_GAP);
+        let cursor_start = out.len;
+        format_cursor_into(&mut out, status.cursor);
+        out.push_str(SLOT_GAP);
+        out.push_str("grid ");
+        format_grid_into(&mut out, status.grid);
+        out.push_str(SLOT_GAP);
+        let _ = write!(out, "zoom {:.0}%", f64::from(status.zoom) * 100.0);
+        let counts_start = out.len;
+        out.push_str(SLOT_GAP);
+        match counts {
+            Some((parts, nets)) => {
+                let _ = write!(out, "{parts} parts · {nets} nets");
+            }
+            None => out.push_str(COUNTS_PLACEHOLDER),
+        }
+        Self {
+            all: out,
+            cursor_start,
+            counts_start,
+        }
+    }
+
+    /// The widest of UD12's forms whose characters, `advance` apart, fit in `room`: every
+    /// slot; without the counts; without the counts and the simulation time. The last is
+    /// returned even when it does not fit: nothing further is dropped.
+    fn fitting(&self, advance: Pixels, room: Pixels) -> &str {
+        let all = self.all.as_str();
+        let fits = |text: &str| advance * text.chars().count() as f32 <= room;
+        if fits(all) {
+            return all;
+        }
+        let without_counts = &all[..self.counts_start];
+        if fits(without_counts) {
+            return without_counts;
+        }
+        &all[self.cursor_start..self.counts_start]
+    }
+}
+
 /// The whole right-hand readout text in UD18's order: simulation time, cursor (UQ8: kept
 /// from T1.5, before grid), grid, zoom, counts. Counts are the active document's
 /// `(parts, nets)` once the workspace supplies them (U2.2), and the placeholder before
 /// that. Formatted on the stack; allocates nothing.
 pub fn format_readouts(status: &CanvasStatus, counts: Option<(usize, usize)>) -> FixedText<192> {
-    use core::fmt::Write as _;
-    let mut out = FixedText::<192>::new();
-    out.push_str(SIM_TIME_IDLE);
-    out.push_str(SLOT_GAP);
-    format_cursor_into(&mut out, status.cursor);
-    out.push_str(SLOT_GAP);
-    out.push_str("grid ");
-    format_grid_into(&mut out, status.grid);
-    out.push_str(SLOT_GAP);
-    let _ = write!(out, "zoom {:.0}%", f64::from(status.zoom) * 100.0);
-    out.push_str(SLOT_GAP);
-    match counts {
-        Some((parts, nets)) => {
-            let _ = write!(out, "{parts} parts · {nets} nets");
-        }
-        None => out.push_str(COUNTS_PLACEHOLDER),
-    }
-    out
+    ReadoutText::new(status, counts).all
 }
 
 // ---- Cached glyph lines --------------------------------------------------------------------
@@ -215,10 +258,11 @@ impl ReadoutCache {
 // ---- The Readout element -------------------------------------------------------------------
 
 /// Custom element that paints a fixed-buffer readout string using cached `ShapedLine`
-/// glyphs, right-aligned inside its bounds. Once the glyph cache is warm, `request_layout`,
-/// `prepaint` and `paint` allocate nothing from our code (UB5).
+/// glyphs, right-aligned inside its bounds, dropping slots that do not fit (UD12). Once the
+/// glyph cache is warm, `request_layout`, `prepaint` and `paint` allocate nothing from our
+/// code (UB5).
 pub struct Readout {
-    text: FixedText<192>,
+    text: ReadoutText,
     cache: Rc<ReadoutCache>,
     color: Hsla,
 }
@@ -267,6 +311,27 @@ mod phase_stats {
                 c.set(0);
             }
         });
+    }
+}
+
+/// What the last paint drew, for the UD12 tests. Recording allocates nothing.
+#[cfg(test)]
+mod painted {
+    use super::FixedText;
+    use std::cell::Cell;
+
+    thread_local! {
+        static LAST: Cell<Option<FixedText<192>>> = const { Cell::new(None) };
+    }
+
+    pub fn record(text: &str) {
+        let mut copy = FixedText::<192>::new();
+        copy.push_str(text);
+        LAST.set(Some(copy));
+    }
+
+    pub fn last() -> String {
+        LAST.get().expect("a readout painted").as_str().to_owned()
     }
 }
 
@@ -321,13 +386,18 @@ impl Element for Readout {
     ) {
         readout_paint(3, || {
             window.paint_layer(|window| {
-                let char_count = self.text.as_str().chars().count();
-                let total_width = self.cache.advance * char_count as f32;
+                let text = self.text.fitting(
+                    self.cache.advance,
+                    bounds.size.width - px(READOUT_RIGHT_INSET),
+                );
+                #[cfg(test)]
+                painted::record(text);
+                let total_width = self.cache.advance * text.chars().count() as f32;
                 let mut x = bounds.right() - total_width - px(READOUT_RIGHT_INSET);
                 let baseline_y = bounds.origin.y
                     + (bounds.size.height - self.cache.ascent - self.cache.descent) / 2.0
                     + self.cache.ascent;
-                for ch in self.text.as_str().chars() {
+                for ch in text.chars() {
                     if let Some(line) = self.cache.line_for(ch) {
                         for run in &line.runs {
                             for glyph in &run.glyphs {
@@ -455,7 +525,7 @@ impl Render for Readouts {
         // would make GPUI box it inside the counting scope, and that box is GPUI's
         // allocation, not ours (UB5 gates our code only, Q5).
         readout_paint(0, || Readout {
-            text: format_readouts(&self.status, self.counts),
+            text: ReadoutText::new(&self.status, self.counts),
             cache,
             color,
         })
@@ -503,6 +573,110 @@ mod tests {
             text.as_str(),
             "Tran: —     12.70, -5.08 mm     grid 0.079375     zoom 119%     — parts · — nets"
         );
+    }
+
+    /// Large coordinates and counts: 97 characters, more than the 600 px view holds.
+    const LONG_STATUS: CanvasStatus = CanvasStatus {
+        cursor: Some(Pt {
+            x: -1_270_000_000,
+            y: -1_270_000_000,
+        }),
+        grid: GRID_NM >> 5,
+        zoom: 64.0,
+    };
+    const LONG_COUNTS: (usize, usize) = (100_000, 200_000);
+    const LONG_ALL: &str = "Tran: —     -1270.00, -1270.00 mm     grid 0.079375     zoom 6400%     100000 parts · 200000 nets";
+    const LONG_NO_COUNTS: &str =
+        "Tran: —     -1270.00, -1270.00 mm     grid 0.079375     zoom 6400%";
+    const LONG_NO_TIME: &str = "-1270.00, -1270.00 mm     grid 0.079375     zoom 6400%";
+
+    /// UD12 at the boundaries: each form is kept down to exactly its own width, then the
+    /// counts go, then the simulation time, and the cursor, grid and zoom always stay.
+    #[test]
+    fn ud12_readouts_drop_counts_then_simulation_time() {
+        let text = ReadoutText::new(&LONG_STATUS, Some(LONG_COUNTS));
+        assert_eq!(
+            format_readouts(&LONG_STATUS, Some(LONG_COUNTS)).as_str(),
+            LONG_ALL,
+            "format_readouts keeps every slot"
+        );
+        // A whole-pixel advance keeps the boundaries exact.
+        let advance = px(7.0);
+        let room = |form: &str| advance * form.chars().count() as f32;
+        for (form, narrower) in [
+            (LONG_ALL, LONG_NO_COUNTS),
+            (LONG_NO_COUNTS, LONG_NO_TIME),
+            (LONG_NO_TIME, LONG_NO_TIME),
+        ] {
+            assert_eq!(text.fitting(advance, room(form)), form);
+            assert_eq!(text.fitting(advance, room(form) - px(1.0)), narrower);
+        }
+        assert_eq!(text.fitting(advance, px(0.0)), LONG_NO_TIME);
+
+        // The placeholder counts are a counts slot too.
+        let status = CanvasStatus {
+            cursor: None,
+            grid: GRID_NM,
+            zoom: 1.0,
+        };
+        let text = ReadoutText::new(&status, None);
+        let all = "Tran: —     —     grid 2.54     zoom 100%     — parts · — nets";
+        assert_eq!(
+            text.fitting(advance, room(all) - px(1.0)),
+            "Tran: —     —     grid 2.54     zoom 100%"
+        );
+    }
+
+    /// The painted element chooses from its own width: all five slots of ordinary text at
+    /// 600 px; the long text without counts there; without the simulation time when
+    /// narrower.
+    #[gpui::test]
+    fn ud12_painted_readouts_follow_the_view_width(cx: &mut TestAppContext) {
+        let (host, cx) = cx.add_window_view(Host::new);
+        let readouts = cx.update(|_, cx| host.read(cx).readouts.clone());
+        let at_width = |cx: &mut gpui::VisualTestContext, width: f32| {
+            cx.simulate_resize(gpui::size(px(width), px(40.0)));
+            cx.run_until_parked();
+            painted::last()
+        };
+        let status = CanvasStatus {
+            cursor: Some(Pt {
+                x: 12_700_000,
+                y: -5_080_000,
+            }),
+            grid: GRID_NM,
+            zoom: 1.0,
+        };
+        cx.update(|_, cx| {
+            readouts.update(cx, |this, cx| {
+                this.update_status(status, cx);
+                this.set_counts((2, 4), cx);
+            })
+        });
+        assert_eq!(
+            at_width(cx, READOUTS_WIDTH),
+            "Tran: —     12.70, -5.08 mm     grid 2.54     zoom 100%     2 parts · 4 nets",
+            "ordinary text keeps all five slots at 600 px"
+        );
+
+        cx.update(|_, cx| {
+            readouts.update(cx, |this, cx| {
+                this.update_status(LONG_STATUS, cx);
+                this.set_counts(LONG_COUNTS, cx);
+            })
+        });
+        assert_eq!(at_width(cx, READOUTS_WIDTH), LONG_NO_COUNTS);
+        let advance = cx.update(|_, cx| {
+            let cache = readouts.read(cx).cache.as_ref().expect("warm").clone();
+            f32::from(cache.advance)
+        });
+        // Half a character past each form's width, to stay clear of rounding.
+        let width_for = |form: &str| {
+            (advance * (form.chars().count() as f32 + 0.5) + READOUT_RIGHT_INSET).ceil()
+        };
+        assert_eq!(at_width(cx, width_for(LONG_ALL)), LONG_ALL);
+        assert_eq!(at_width(cx, width_for(LONG_NO_COUNTS)), LONG_NO_COUNTS);
+        assert_eq!(at_width(cx, width_for(LONG_NO_TIME)), LONG_NO_TIME);
     }
 
     struct Host {
@@ -605,5 +779,45 @@ mod tests {
             "UB5: a warm readout update allocated from our code"
         );
         let _ = &readouts;
+    }
+
+    /// UB5 while slots are dropped (UD12): choosing the slice allocates nothing either.
+    #[gpui::test]
+    fn ub5_warm_update_with_dropped_slots_allocates_nothing(cx: &mut TestAppContext) {
+        let (host, cx) = cx.add_window_view(Host::new);
+        let readouts = cx.update(|_, cx| host.read(cx).readouts.clone());
+        cx.simulate_resize(gpui::size(px(READOUTS_WIDTH), px(40.0)));
+        let update = |cx: &mut gpui::VisualTestContext, zoom: f32| {
+            cx.update(|_, cx| {
+                readouts.update(cx, |this, cx| {
+                    this.set_counts(LONG_COUNTS, cx);
+                    this.update_status(
+                        CanvasStatus {
+                            zoom,
+                            ..LONG_STATUS
+                        },
+                        cx,
+                    )
+                })
+            });
+            cx.run_until_parked();
+        };
+        for zoom in [64.0, 32.0, 64.0] {
+            update(cx, zoom);
+        }
+        reset_alloc_count();
+        phase_stats::reset();
+        update(cx, 16.0);
+        assert_eq!(
+            painted::last(),
+            "Tran: —     -1270.00, -1270.00 mm     grid 0.079375     zoom 1600%",
+            "the measured frame painted, without the counts"
+        );
+        assert_eq!(
+            phase_stats::get(),
+            [0, 0, 0, 0],
+            "UB5: per-phase allocations"
+        );
+        assert_eq!(alloc_count(), 0, "UB5: allocations from our code");
     }
 }
