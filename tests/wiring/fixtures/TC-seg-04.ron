@@ -1,0 +1,56 @@
+// TC-seg-04: Drag a segment until a neighbour has zero length -> neighbour removed; result in normal form.
+(
+    id: "TC-seg-04",
+    description: "Drag a segment until a neighbour has zero length",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Lattice(0, 0),
+                pins: [Lattice(2, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+            (
+                designator: "P2",
+                at: Lattice(12, 4),
+                pins: [Lattice(0, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+        ],
+        wires: [
+            (Lattice(2, 0), Lattice(6, 0)),
+            (Lattice(6, 0), Lattice(6, 4)),
+            (Lattice(6, 4), Lattice(12, 4)),
+        ],
+    ),
+    action: DragSegment(
+        wire: 0,
+        offset: Lattice(4),
+        check_gesture: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Lattice(0, 0),
+                    pins: [Lattice(2, 0)],
+                    bounds: (Lattice(0, 0), Lattice(2, 2)),
+                ),
+                (
+                    designator: "P2",
+                    at: Lattice(12, 4),
+                    pins: [Lattice(0, 0)],
+                    bounds: (Lattice(0, 0), Lattice(2, 2)),
+                ),
+            ],
+            wires: [
+                (Lattice(2, 0), Lattice(2, 4)),
+                (Lattice(2, 4), Lattice(12, 4)),
+            ],
+        ),
+        net_checks: [
+            (a: Lattice(2, 0), b: Lattice(12, 4), same_net: true),
+        ],
+    ),
+)

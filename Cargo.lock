@@ -4069,6 +4069,17 @@ name = "omnia-theme"
 version = "0.1.0"
 
 [[package]]
+name = "omnia-wiring-tests"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "omnia-canvas",
+ "omnia-doc",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

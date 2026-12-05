@@ -1,0 +1,37 @@
+// TC-snap-09: The same world layout at 25% and 800% zoom -> same class wins at same screen distance.
+(
+    id: "TC-snap-09",
+    description: "The same world layout at 25% and 800% zoom",
+    initial: (
+        parts: [
+            (
+                designator: "P0",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            // WireEnd at Grid(10, 0), Junction at Grid(20, 0), WireBody at Grid(30..36, 0).
+            (Grid(10, 0), Grid(10, 6)),
+            (Grid(20, 0), Grid(20, -4)),
+            (Grid(20, 0), Grid(20, 4)),
+            (Grid(20, 0), Grid(24, 0)),
+            (Grid(30, 0), Grid(36, 0)),
+        ],
+    ),
+    action: SnapAtZoom(
+        zooms: [0.25, 8.0],
+        probes: [
+            (world_target: Grid(0, 0), offset_px: (8.0, 0.0), expected_class: Pin),
+            (world_target: Grid(0, 0), offset_px: (12.0, 0.0), expected_class: Grid),
+            (world_target: Grid(10, 0), offset_px: (8.0, 0.0), expected_class: WireEnd),
+            (world_target: Grid(10, 0), offset_px: (12.0, 0.0), expected_class: Grid),
+            (world_target: Grid(20, 0), offset_px: (-8.0, 0.0), expected_class: Junction),
+            (world_target: Grid(20, 0), offset_px: (-12.0, 0.0), expected_class: Grid),
+            (world_target: Grid(33, 0), offset_px: (0.0, 8.0), expected_class: WireBody),
+            (world_target: Grid(33, 0), offset_px: (0.0, 12.0), expected_class: Grid),
+        ],
+    ),
+    expected: SnapMatch,
+)

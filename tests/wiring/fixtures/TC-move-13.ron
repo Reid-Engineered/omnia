@@ -1,0 +1,56 @@
+// TC-move-13: Move a part into a spot where no candidate is valid -> refused; ghost in mark/conflict; doc unchanged.
+(
+    id: "TC-move-13",
+    description: "Move a part into a spot where no candidate is valid",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P_far",
+                at: Grid(-6, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "B_right",
+                at: Grid(5, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "B_left",
+                at: Grid(3, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "B_down",
+                at: Grid(4, 1),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "B_up",
+                at: Grid(4, -1),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(-6, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(4, 0),
+        check_drag_preview: true,
+    ),
+    expected: Refused(
+        error: FollowNoRoute(Pin(part: 3, pin: 0)),
+    ),
+)

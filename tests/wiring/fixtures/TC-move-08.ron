@@ -1,0 +1,70 @@
+// TC-move-08: TC-move-06, but translated run would land on a third part's pin -> re-routed, third pin not connected.
+(
+    id: "TC-move-08",
+    description: "TC-move-06, but the translated run would land on a third part's pin",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(4, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P3",
+                at: Grid(5, 2),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(0, 2)),
+            (Grid(0, 2), Grid(4, 2)),
+            (Grid(4, 2), Grid(4, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Part(1)],
+        delta: Grid(1, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(5, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P3",
+                    at: Grid(5, 2),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(5, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Rerouted),
+        ]),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(5, 0), same_net: true),
+            (a: Grid(1, 0), b: Grid(5, 2), same_net: false),
+        ],
+    ),
+)

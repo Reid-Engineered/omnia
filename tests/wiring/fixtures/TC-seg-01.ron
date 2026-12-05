@@ -1,0 +1,59 @@
+// TC-seg-01: Drag the middle segment of a Z-shaped run -> neighbours stretch; still one run.
+(
+    id: "TC-seg-01",
+    description: "Drag the middle segment of a Z-shaped run",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Lattice(0, 0),
+                pins: [Lattice(2, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+            (
+                designator: "P2",
+                at: Lattice(10, 6),
+                pins: [Lattice(0, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+        ],
+        wires: [
+            (Lattice(2, 0), Lattice(6, 0)),
+            (Lattice(6, 0), Lattice(6, 6)),
+            (Lattice(6, 6), Lattice(10, 6)),
+        ],
+    ),
+    action: DragSegment(
+        wire: 1,
+        offset: Lattice(2),
+        check_gesture: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Lattice(0, 0),
+                    pins: [Lattice(2, 0)],
+                    bounds: (Lattice(0, 0), Lattice(2, 2)),
+                ),
+                (
+                    designator: "P2",
+                    at: Lattice(10, 6),
+                    pins: [Lattice(0, 0)],
+                    bounds: (Lattice(0, 0), Lattice(2, 2)),
+                ),
+            ],
+            wires: [
+                (Lattice(2, 0), Lattice(8, 0)),
+                (Lattice(8, 0), Lattice(8, 6)),
+                (Lattice(8, 6), Lattice(10, 6)),
+            ],
+        ),
+        kept_wire_ids: [1],
+        run_wire_count: Some((1, 3)),
+        net_checks: [
+            (a: Lattice(2, 0), b: Lattice(10, 6), same_net: true),
+        ],
+    ),
+)
