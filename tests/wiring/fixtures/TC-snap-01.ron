@@ -1,0 +1,27 @@
+// TC-snap-01: Cursor 8 px from a pin and 2 px from a wire body -> Pin.
+(
+    id: "TC-snap-01",
+    description: "Cursor 8 px from a pin and 2 px from a wire body",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Px100(-200, 10), Px100(200, 10)),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Px100(0, 8),
+                expected: Pin(part: 0, pin: 0, at: Grid(0, 0)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)

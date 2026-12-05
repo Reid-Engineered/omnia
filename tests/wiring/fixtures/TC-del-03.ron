@@ -1,0 +1,33 @@
+// TC-del-03: TC-del-01 where a run ends on a junction -> run goes; junction's other wires stay and merge if collinear.
+(
+    id: "TC-del-03",
+    description: "TC-del-01 where a run ends on a junction",
+    initial: (
+        parts: [
+            (
+                designator: "R1",
+                at: Grid(-6, 0),
+                pins: [Grid(-2, 0), Grid(2, 0)],
+                bounds: (Grid(-2, -1), Grid(2, 1)),
+            ),
+        ],
+        wires: [
+            (Grid(-4, 0), Grid(0, 0)),
+            (Grid(0, 0), Grid(0, 6)),
+            (Grid(-6, 6), Grid(0, 6)),
+            (Grid(0, 6), Grid(6, 6)),
+        ],
+    ),
+    action: Delete(
+        items: [Part(0)],
+        with_wires: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [],
+            wires: [
+                (Grid(-6, 6), Grid(6, 6)),
+            ],
+        ),
+    ),
+)
