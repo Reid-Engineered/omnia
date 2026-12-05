@@ -653,11 +653,20 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
         }
         Command::DragSegment { wire, offset } => {
             ensure_exists(doc, ItemId::Wire(wire))?;
-            let Some(plan) = crate::route::plan_segment_drag_inner(doc, wire, offset)
-                .map_err(CommandError::Segment)?
-            else {
+            let mut plan = crate::route::AddWiresPlan::default();
+            let mut scratch = crate::route::WirePlanScratch::default();
+            if !crate::route::plan_segment_drag_inner(
+                doc,
+                wire,
+                offset,
+                &mut plan.remove,
+                &mut plan.insert,
+                &mut scratch,
+            )
+            .map_err(CommandError::Segment)?
+            {
                 return Ok(UndoOp::Batch(Vec::new()));
-            };
+            }
             Ok(apply_wire_plan(doc, plan, acc))
         }
         Command::Delete {
