@@ -9,7 +9,6 @@ use std::{
 };
 
 use rustc_hash::FxHasher;
-use smallvec::SmallVec;
 
 /// Non-iterable O(1) hash lookup table backed by `rustc_hash::FxHasher` (CD7, CINV10).
 ///
@@ -37,6 +36,7 @@ impl<K, V> LookupMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         if capacity == 0 {
             return Self::new();
@@ -114,7 +114,7 @@ impl<K: Eq + Hash, V> LookupMap<K, V> {
         }
     }
 
-    #[inline]
+    #[cfg(test)]
     pub(crate) fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
@@ -248,14 +248,145 @@ impl<K: Eq + Hash, V> LookupMap<K, V> {
         self.len += 1;
         &mut self.slots[vacant_idx].as_mut().expect("slot populated").1
     }
+}
+
+/// Empty-slot sentinel for [`IndexTable`]; never a valid dense id.
+const VACANT: u32 = u32::MAX;
+
+#[derive(Debug, Clone, Copy)]
+struct IndexSlot {
+    hash: u32,
+    id: u32,
+}
+
+/// Compact open-addressing index from a 32-bit hash to a dense `u32` id whose key lives in the
+/// caller's own column (`CD7`, `CB10`).
+///
+/// Eight bytes per slot and no stored keys: the caller supplies equality against its column. Like
+/// [`LookupMap`] it exposes no iteration, so unordered traversal is impossible (`CINV10`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct IndexTable {
+    slots: Vec<IndexSlot>,
+    len: usize,
+}
+
+impl IndexTable {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        if capacity == 0 {
+            return Self::default();
+        }
+        Self {
+            slots: vacant_slots(Self::slots_for(capacity)),
+            len: 0,
+        }
+    }
+
+    /// Smallest power-of-two slot count holding `entries` at no more than 80% load.
+    fn slots_for(entries: usize) -> usize {
+        entries
+            .saturating_mul(5)
+            .div_ceil(4)
+            .max(8)
+            .next_power_of_two()
+    }
+
+    /// 32-bit hash of `key` as stored in the table.
+    #[inline]
+    pub(crate) fn hash_of<Q: Hash + ?Sized>(key: &Q) -> u32 {
+        let mut hasher = FxHasher::default();
+        key.hash(&mut hasher);
+        hasher.finish() as u32
+    }
 
     #[inline]
-    pub(crate) fn get_or_default(&mut self, key: K) -> &mut V
-    where
-        V: Default,
-    {
-        self.get_or_insert_with(key, V::default)
+    fn probe(&self, hash: u32, mut is_match: impl FnMut(u32) -> bool) -> Option<usize> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let mut idx = hash as usize & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.id == VACANT {
+                return None;
+            }
+            if slot.hash == hash && is_match(slot.id) {
+                return Some(idx);
+            }
+            idx = (idx + 1) & mask;
+        }
     }
+
+    /// Returns the id stored under `hash` for which `is_match` holds.
+    #[inline]
+    pub(crate) fn find(&self, hash: u32, is_match: impl FnMut(u32) -> bool) -> Option<u32> {
+        self.probe(hash, is_match).map(|idx| self.slots[idx].id)
+    }
+
+    /// Stores `id` under `hash`, replacing the first stored id for which `is_match` holds.
+    pub(crate) fn upsert(&mut self, hash: u32, is_match: impl FnMut(u32) -> bool, id: u32) {
+        if let Some(idx) = self.probe(hash, is_match) {
+            self.slots[idx].id = id;
+        } else {
+            self.insert_new(hash, id);
+        }
+    }
+
+    /// Stores `id` under `hash`; the caller guarantees no entry for the same key exists.
+    pub(crate) fn insert_new(&mut self, hash: u32, id: u32) {
+        debug_assert_ne!(id, VACANT);
+        if (self.len + 1).saturating_mul(5) > self.slots.len().saturating_mul(4) {
+            let new_len = (self.slots.len() * 2).max(8);
+            let old = std::mem::replace(&mut self.slots, vacant_slots(new_len));
+            for slot in old {
+                if slot.id != VACANT {
+                    self.place(slot);
+                }
+            }
+        }
+        self.place(IndexSlot { hash, id });
+        self.len += 1;
+    }
+
+    fn place(&mut self, slot: IndexSlot) {
+        let mask = self.slots.len() - 1;
+        let mut idx = slot.hash as usize & mask;
+        while self.slots[idx].id != VACANT {
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = slot;
+    }
+
+    /// Removes the entry under `hash` for which `is_match` holds, returning its id.
+    pub(crate) fn remove(&mut self, hash: u32, is_match: impl FnMut(u32) -> bool) -> Option<u32> {
+        let idx = self.probe(hash, is_match)?;
+        let removed = self.slots[idx].id;
+        let mask = self.slots.len() - 1;
+        // Backward-shift the rest of the probe run so linear probing needs no tombstones.
+        let mut hole = idx;
+        let mut probe = (idx + 1) & mask;
+        while self.slots[probe].id != VACANT {
+            let ideal = self.slots[probe].hash as usize & mask;
+            if (probe.wrapping_sub(ideal) & mask) >= (probe.wrapping_sub(hole) & mask) {
+                self.slots[hole] = self.slots[probe];
+                hole = probe;
+            }
+            probe = (probe + 1) & mask;
+        }
+        self.slots[hole] = IndexSlot {
+            hash: 0,
+            id: VACANT,
+        };
+        self.len -= 1;
+        Some(removed)
+    }
+}
+
+fn vacant_slots(len: usize) -> Vec<IndexSlot> {
+    vec![
+        IndexSlot {
+            hash: 0,
+            id: VACANT,
+        };
+        len
+    ]
 }
 
 /// Opaque interned string handle (`u32`, CD7).
@@ -274,15 +405,16 @@ impl StrId {
     }
 }
 
-/// Compact string interner: one contiguous byte buffer, one offset vector, and a `rustc-hash`
-/// lookup table that is never iterated (CD7, CINV10).
+/// Compact string interner: one contiguous byte buffer, one offset vector, and a compact
+/// open-addressed index from an `FxHasher` hash to the id, which is never iterated (CD7,
+/// CINV10).
 #[derive(Debug, Clone)]
 pub struct Interner {
     bytes: String,
     /// Byte offsets into `bytes`; length is `len + 1` with `offsets[0] == 0`.
     offsets: Vec<u32>,
-    /// Hash -> bucket of matching interned ids; zero string duplication and zero allocation on hit.
-    buckets: LookupMap<u64, SmallVec<[StrId; 1]>>,
+    /// Hash -> interned id; zero string duplication and zero allocation on hit.
+    index: IndexTable,
 }
 
 impl Default for Interner {
@@ -297,7 +429,7 @@ impl Interner {
         Self {
             bytes: String::new(),
             offsets: vec![0],
-            buckets: LookupMap::new(),
+            index: IndexTable::default(),
         }
     }
 
@@ -309,7 +441,7 @@ impl Interner {
         Self {
             bytes: String::with_capacity(bytes),
             offsets,
-            buckets: LookupMap::with_capacity(strings),
+            index: IndexTable::with_capacity(strings),
         }
     }
 
@@ -328,9 +460,14 @@ impl Interner {
     /// Looks up `s` without inserting or allocating.
     #[inline]
     pub fn get(&self, s: &str) -> Option<StrId> {
-        let hash = hash_str(s);
-        let bucket = self.buckets.get(&hash)?;
-        bucket.iter().copied().find(|&id| self.resolve(id) == s)
+        self.find_hashed(hash_str(s), s)
+    }
+
+    #[inline]
+    fn find_hashed(&self, hash: u32, s: &str) -> Option<StrId> {
+        self.index
+            .find(hash, |id| self.resolve(StrId(id)) == s)
+            .map(StrId)
     }
 
     /// Returns the [`StrId`] for `s`, inserting it into the byte buffer if not already present.
@@ -338,18 +475,15 @@ impl Interner {
     /// Allocates nothing when `s` is already interned.
     pub fn intern(&mut self, s: &str) -> StrId {
         let hash = hash_str(s);
-        if let Some(bucket) = self.buckets.get(&hash)
-            && let Some(&existing) = bucket.iter().find(|&&id| self.resolve(id) == s)
-        {
+        if let Some(existing) = self.find_hashed(hash, s) {
             return existing;
         }
         let idx = u32::try_from(self.len()).expect("interner string count overflow");
         self.bytes.push_str(s);
         let end = u32::try_from(self.bytes.len()).expect("interner byte buffer overflow");
         self.offsets.push(end);
-        let id = StrId(idx);
-        self.buckets.get_or_default(hash).push(id);
-        id
+        self.index.insert_new(hash, idx);
+        StrId(idx)
     }
 
     /// Resolves an interned [`StrId`] back to its string slice in O(1).
@@ -363,10 +497,10 @@ impl Interner {
 }
 
 #[inline]
-fn hash_str(s: &str) -> u64 {
+fn hash_str(s: &str) -> u32 {
     let mut hasher = FxHasher::default();
     hasher.write(s.as_bytes());
-    hasher.finish()
+    hasher.finish() as u32
 }
 
 #[cfg(test)]
@@ -405,13 +539,43 @@ mod tests {
         let mut interner = Interner::with_capacity(4, 16);
         let first = interner.intern("alpha");
         let second = interner.intern("beta");
-        // Simulate a hash collision by adding `second` into `first`'s hash bucket.
-        let h_first = hash_str("alpha");
-        interner.buckets.get_or_default(h_first).push(second);
+        // Simulate a hash collision by also indexing `second` under `first`'s hash.
+        interner.index.insert_new(hash_str("alpha"), second.0);
         assert_eq!(interner.get("alpha"), Some(first));
         assert_eq!(interner.intern("alpha"), first);
         assert_eq!(interner.resolve(first), "alpha");
         assert_eq!(interner.resolve(second), "beta");
+    }
+
+    #[test]
+    fn index_table_matches_oracle_through_collisions_growth_and_removal() {
+        use std::collections::BTreeMap;
+
+        // Ids index into `keys`; a deliberately weak hash forces long wrapped probe runs.
+        let keys: Vec<u32> = (0..64).collect();
+        let hash = |key: u32| key % 5 * 7;
+        let mut table = IndexTable::with_capacity(4);
+        let mut oracle: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..4_000u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let key = (rng as u32) % 64;
+            let found = |id: u32| keys[id as usize] == key;
+            if (rng >> 32).is_multiple_of(3) {
+                assert_eq!(table.remove(hash(key), found), oracle.remove(&key));
+            } else {
+                table.upsert(hash(key), found, key);
+                oracle.insert(key, key);
+            }
+            for k in 0..64u32 {
+                assert_eq!(
+                    table.find(hash(k), |id| keys[id as usize] == k),
+                    oracle.get(&k).copied()
+                );
+            }
+        }
     }
 
     #[test]
