@@ -15,7 +15,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -641,29 +641,36 @@ impl Drop for StartupPanicGuard {
 
 enum JobPhaseState {
     Pending(Option<StartFn>),
-    Starting(Arc<Mutex<StartupSlot>>),
-    Running(Box<dyn SimRunHandle>),
+    Starting {
+        slot: Arc<Mutex<StartupSlot>>,
+        risc_reaper: Option<mpsc::Sender<Box<dyn SimRunHandle>>>,
+    },
+    Running {
+        handle: Box<dyn SimRunHandle>,
+        risc_reaper: Option<mpsc::Sender<Box<dyn SimRunHandle>>>,
+    },
     Done,
 }
 
-/// Cancels `handle` and releases it without blocking the dispatch loop on synchronous `RIS-C`
-/// AC/DC sweeps (`S4.1`, `SK11`, `SINV5`).
+/// Cancels `handle` and releases it without blocking the dispatch loop or spawning threads on
+/// cancellation (`S4.1`, `SK11`, `SINV5`).
 ///
 /// For `EngineName::Ngspice` (and already-terminal `RIS-C` handles), drops synchronously so
 /// `omnia-ngspice-worker` reaping completes immediately with zero orphans. For still-running
-/// `EngineName::Risc` handles, hands drop off to a detached cleanup thread because
-/// `omnia-sim-risc` runs synchronous `risc-c` AC/DC sweeps and joins inside `RiscRunHandle::drop`.
-fn cancel_and_release_handle(engine: EngineName, handle: Box<dyn SimRunHandle>) {
+/// `EngineName::Risc` handles, hands drop off to the pre-established per-run `sim-start` reaper
+/// thread over `risc_reaper` because `omnia-sim-risc` runs synchronous `risc-c` AC/DC sweeps and
+/// joins inside `RiscRunHandle::drop`.
+fn cancel_and_release_handle(
+    engine: EngineName,
+    handle: Box<dyn SimRunHandle>,
+    risc_reaper: Option<mpsc::Sender<Box<dyn SimRunHandle>>>,
+) {
     handle.cancel();
     if engine == EngineName::Risc
         && !matches!(handle.state(), SimState::Completed | SimState::Failed(_))
+        && let Some(reaper) = risc_reaper
     {
-        if let Err(err) = thread::Builder::new()
-            .name("sim-risc-reap".into())
-            .spawn(move || drop(handle))
-        {
-            let _ = err;
-        }
+        let _ = reaper.send(handle);
         return;
     }
     drop(handle);
@@ -766,17 +773,20 @@ impl SimRunJob {
     fn cancel_active(&mut self) {
         match std::mem::replace(&mut self.state, JobPhaseState::Done) {
             JobPhaseState::Pending(_) | JobPhaseState::Done => {}
-            JobPhaseState::Starting(slot) => {
+            JobPhaseState::Starting { slot, risc_reaper } => {
                 let prev = {
                     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                     std::mem::replace(&mut *guard, StartupSlot::Cancelled)
                 };
                 if let StartupSlot::Ready(Ok(handle)) = prev {
-                    cancel_and_release_handle(self.engine, handle);
+                    cancel_and_release_handle(self.engine, handle, risc_reaper);
                 }
             }
-            JobPhaseState::Running(handle) => {
-                cancel_and_release_handle(self.engine, handle);
+            JobPhaseState::Running {
+                handle,
+                risc_reaper,
+            } => {
+                cancel_and_release_handle(self.engine, handle, risc_reaper);
             }
         }
     }
@@ -802,7 +812,12 @@ impl StepJob for SimRunJob {
                 })?;
                 let slot = Arc::new(Mutex::new(StartupSlot::Pending));
                 let thread_slot = Arc::clone(&slot);
-                let engine = self.engine;
+                let (reap_tx, reap_rx) = if self.engine == EngineName::Risc {
+                    let (tx, rx) = mpsc::channel::<Box<dyn SimRunHandle>>();
+                    (Some(tx), Some(rx))
+                } else {
+                    (None, None)
+                };
                 let join_handle = thread::Builder::new()
                     .name("sim-start".into())
                     .spawn(move || {
@@ -815,18 +830,29 @@ impl StepJob for SimRunJob {
                             }
                         }
                         let result = starter();
-                        let cancelled_handle = {
+                        let (published_ok, cancelled_handle) = {
                             let mut guard = thread_slot.lock().unwrap_or_else(|e| e.into_inner());
                             panic_guard.0 = None;
                             if matches!(*guard, StartupSlot::Pending) {
+                                let ok = result.is_ok();
                                 *guard = StartupSlot::Ready(result);
-                                None
+                                (ok, None)
                             } else {
-                                result.ok()
+                                (false, result.ok())
                             }
                         };
                         if let Some(handle) = cancelled_handle {
-                            cancel_and_release_handle(engine, handle);
+                            // Already off the dispatch thread: cancel and drop directly without
+                            // spawning another thread.
+                            handle.cancel();
+                            drop(handle);
+                            return;
+                        }
+                        if published_ok
+                            && let Some(rx) = reap_rx
+                            && let Ok(handle) = rx.recv()
+                        {
+                            drop(handle);
                         }
                     })
                     .map_err(|_| {
@@ -838,12 +864,15 @@ impl StepJob for SimRunJob {
                 if self.engine == EngineName::Ngspice {
                     self.ngspice_startups.track(join_handle);
                 }
-                self.state = JobPhaseState::Starting(slot);
+                self.state = JobPhaseState::Starting {
+                    slot,
+                    risc_reaper: reap_tx,
+                };
                 self.last_percent = Some(0);
                 cx.report(Progress::new(0, Some(100), "percent").with_message("starting"));
                 Ok(StepOutcome::Continue)
             }
-            JobPhaseState::Starting(slot) => {
+            JobPhaseState::Starting { slot, risc_reaper } => {
                 let taken = {
                     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                     match *guard {
@@ -862,8 +891,12 @@ impl StepJob for SimRunJob {
                         Ok(StepOutcome::Continue)
                     }
                     Some(StartupSlot::Ready(Ok(handle))) => {
+                        let risc_reaper = risc_reaper.take();
                         self.ngspice_startups.prune_finished();
-                        self.state = JobPhaseState::Running(handle);
+                        self.state = JobPhaseState::Running {
+                            handle,
+                            risc_reaper,
+                        };
                         self.last_percent = Some(0);
                         cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
                         Ok(StepOutcome::Continue)
@@ -896,17 +929,22 @@ impl StepJob for SimRunJob {
                     }
                 }
             }
-            JobPhaseState::Running(handle) => match handle.state() {
+            JobPhaseState::Running { handle, .. } => match handle.state() {
                 SimState::Completed | SimState::Failed(_) => {
-                    let JobPhaseState::Running(handle) =
-                        std::mem::replace(&mut self.state, JobPhaseState::Done)
+                    let JobPhaseState::Running {
+                        handle,
+                        risc_reaper,
+                    } = std::mem::replace(&mut self.state, JobPhaseState::Done)
                     else {
                         unreachable!();
                     };
                     if cx.is_cancelled() {
-                        cancel_and_release_handle(self.engine, handle);
+                        cancel_and_release_handle(self.engine, handle, risc_reaper);
                         return Err(AgentError::new(ErrorKind::Cancelled));
                     }
+                    // Release the per-run RIS-C reaper channel before waiting so `sim-start` exits
+                    // promptly on normal completion.
+                    drop(risc_reaper);
                     let sim_result = handle.wait().map_err(|e| {
                         map_sim_error(e, self.engine, &self.net_keys, &self.name_to_net_keys)
                     })?;
@@ -1319,10 +1357,7 @@ pub(crate) fn sim_measure(
 mod tests {
     use std::{
         f64::consts::PI,
-        sync::{
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        },
+        sync::atomic::{AtomicBool, Ordering},
     };
 
     use omnia_doc::{Command, Doc, ItemId, Label, Orient, PIN_LATTICE_NM, Pt};
@@ -2009,7 +2044,7 @@ mod tests {
             // Wait deterministically until the starter thread has published Ready(Ok(handle))
             // into the StartupSlot WITHOUT calling job.step() again.
             let slot = match &job.state {
-                JobPhaseState::Starting(slot) => Arc::clone(slot),
+                JobPhaseState::Starting { slot, .. } => Arc::clone(slot),
                 _ => panic!("expected JobPhaseState::Starting"),
             };
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -2063,62 +2098,85 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
+        let (drop_done_tx, drop_done_rx) = mpsc::channel::<(bool, bool)>();
         let handle_cancelled = Arc::new(AtomicBool::new(false));
-        let hc = Arc::clone(&handle_cancelled);
+        let hc_starter = Arc::clone(&handle_cancelled);
+        let hc_dropper = Arc::clone(&handle_cancelled);
 
-        let mut svc = AgentService::headless();
-        let session = svc.open_session();
-        let tracker = svc.ngspice_startups();
-        let job = SimRunJob::with_starter_tracked(
-            EngineName::Ngspice,
-            vec!["vout".into()],
-            Arc::new(Mutex::new(None)),
-            tracker,
-            Box::new(move || {
-                let _ = entered_tx.send(());
-                let _ = release_rx.recv_timeout(Duration::from_secs(5));
-                Ok(Box::new(MockHandle {
-                    cancelled: hc,
-                    drop_gate: None,
-                    dropped_tx: Mutex::new(Some(dropped_tx)),
-                }))
-            }),
-        );
-        svc.jobs_mut(session)
-            .unwrap()
-            .enqueue(Box::new(job), None)
-            .unwrap();
+        let result_slot: Arc<Mutex<Option<SimResult>>> = Arc::new(Mutex::new(None));
+        let weak_result = Arc::downgrade(&result_slot);
 
-        let cancel = CancelToken::new();
-        let mut sink = NoopProgress;
-        let _ = svc.poll_job(session, &mut CallContext::new(&cancel, &mut sink));
-        entered_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("ngspice starter thread must enter handshake");
+        let dropper = thread::spawn(move || {
+            let mut svc = AgentService::headless();
+            let session = svc.open_session();
+            let tracker = svc.ngspice_startups();
+            // Move `result_slot` into `SimRunJob` so it is the sole strong owner.
+            let job = SimRunJob::with_starter_tracked(
+                EngineName::Ngspice,
+                vec!["vout".into()],
+                result_slot,
+                tracker,
+                Box::new(move || {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                    Ok(Box::new(MockHandle {
+                        cancelled: hc_starter,
+                        drop_gate: None,
+                        dropped_tx: Mutex::new(Some(dropped_tx)),
+                    }))
+                }),
+            );
+            svc.jobs_mut(session)
+                .unwrap()
+                .enqueue(Box::new(job), None)
+                .unwrap();
 
-        // Release the stalled startup after 40 ms so we prove AgentService::drop waits for
-        // the starter thread to finish cancelling and reaping the handle before returning.
-        let releaser = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(40));
-            let _ = release_tx.send(());
+            let cancel = CancelToken::new();
+            let mut sink = NoopProgress;
+            let _ = svc.poll_job(session, &mut CallContext::new(&cancel, &mut sink));
+            entered_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("ngspice starter thread must enter handshake");
+
+            drop(svc);
+            let cancelled_at_return = hc_dropper.load(Ordering::Acquire);
+            let dropped_at_return = dropped_rx.try_recv().is_ok();
+            let _ = drop_done_tx.send((cancelled_at_return, dropped_at_return));
         });
 
-        let t_drop = std::time::Instant::now();
-        drop(svc);
-        let elapsed = t_drop.elapsed();
-        let _ = releaser.join();
+        // Wait deterministically until AgentService::drop has cleared `sessions` and dropped
+        // `SimRunJob` (marking `StartupSlot::Cancelled`).
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while weak_result.strong_count() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "AgentService::drop did not drop SimRunJob in time"
+            );
+            thread::yield_now();
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        // While `release_tx` is still held, AgentService::drop must remain blocked in `join_all()`.
+        assert!(
+            drop_done_rx
+                .recv_timeout(Duration::from_millis(50))
+                .is_err(),
+            "AgentService::drop returned before in-flight ngspice startup finished cleanup"
+        );
+
+        release_tx.send(()).unwrap();
+        let (cancelled_at_return, dropped_at_return) = drop_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("AgentService::drop must return once ngspice startup unblocks");
+        dropper.join().expect("dropper thread must exit cleanly");
 
         assert!(
-            elapsed >= Duration::from_millis(30),
-            "AgentService::drop must wait for in-flight ngspice startup cleanup (elapsed={elapsed:?})"
+            cancelled_at_return,
+            "in-flight ngspice handle must have cancel() called before AgentService::drop returns"
         );
         assert!(
-            dropped_rx.try_recv().is_ok(),
+            dropped_at_return,
             "in-flight ngspice handle must be dropped before AgentService::drop returns"
-        );
-        assert!(
-            handle_cancelled.load(Ordering::Acquire),
-            "in-flight ngspice handle must have cancel() called before drop"
         );
     }
 
@@ -2153,11 +2211,11 @@ mod tests {
         // Wait briefly for the startup thread to deliver the handle to Starting -> Running.
         for _ in 0..100 {
             let _ = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
-            if matches!(job.state, JobPhaseState::Running(_)) {
+            if matches!(job.state, JobPhaseState::Running { .. }) {
                 break;
             }
         }
-        assert!(matches!(job.state, JobPhaseState::Running(_)));
+        assert!(matches!(job.state, JobPhaseState::Running { .. }));
 
         // Cancel must return promptly without waiting for MockHandle::drop's blocking gate.
         cancel.cancel_by_client();
