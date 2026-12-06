@@ -19,7 +19,7 @@ use std::{
 
 use omnia_agent::{
     AgentError, AgentService, ErrorKind, MAX_REQUEST_BYTES, Request, Response, SessionId,
-    error::Limit, schema::parse_strict,
+    error::Limit, schema::parse_envelope,
 };
 use serde_json::Value;
 
@@ -205,7 +205,7 @@ pub(crate) fn answer(service: &mut AgentService, session: SessionId, frame: &Fra
     if frame.oversized() {
         return refusal(frame.limit_error()).to_json();
     }
-    let value = match parse_strict(frame.bytes()) {
+    let value = match parse_envelope(frame.bytes()) {
         Ok(value) => value,
         Err(error) => return refusal(error).to_json(),
     };

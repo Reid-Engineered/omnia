@@ -45,13 +45,15 @@ In scope:
   session (`omnia-cli`, binary `omnia`).
 - Capability discovery, typed schemas, structured errors, approvals for destructive effects,
   idempotency, optimistic concurrency, jobs with progress and cancellation.
+- Simulation tools (`sim_erc`, `sim_run`, `sim_results`, `sim_measure`; added in simulation
+  `S4.1`, `sim-plan.md` `SD14`, `SQ10`, `XD8`), running document ERC, cancellable `A3` solver
+  jobs on `ngspice` or `RIS-C`, paged waveform/operating-point reads, and deterministic
+  measurements.
 - Later, the same service hosted inside the running app on the document a person is editing.
 - A tested contract document for agents (`docs/agent/`).
 
 Out of scope:
 
-- Simulation tools. There is no simulation plan yet (ROADMAP stage 3); the job model in
-  section 11 is designed so simulation runs can use it later.
 - GUI input automation: synthetic clicks, drags, keys or window screenshots (AD9).
 - A network transport, until HA3 (section 12.3).
 - Product file formats. Agents open RON v4/v3 (and migrated v2) test sheets and save RON v3
@@ -219,7 +221,7 @@ Enforced in `omnia-agent`, not in any user interface, so every surface meets the
 
 | Tier | Effect | Headless (AQ4 default) | App mode (AQ7 default) |
 | --- | --- | --- | --- |
-| 0 | Read, validate, preview, open inside roots | Allowed | Allowed |
+| 0 | Read, validate, preview, open inside roots; `sim_erc`, `sim_results`, `sim_measure`; `sim_run` (read-only + bounded worker process execution under `SK11`/`SK12`: spawns `omnia-ngspice-worker` when `engine = "ngspice"`, runs `RIS-C` in-process when `engine = "risc"`, mutates no document; `sim-plan.md` `SD14`, `SQ10`) | Allowed | Allowed |
 | 1 | Undoable document edit | Allowed | The person approves the preview. The grant is bound to `preview_id` and the revision, is used once and expires on any revision change. |
 | 2 | Write a new file inside roots | Allowed | The person approves |
 | 3 | Irreversible: overwrite a file, discard unsaved changes | Refused with `approval_required` and an `effect_digest`; the retry must echo that digest. The tool is annotated destructive so the client asks its user. | The person approves in the app. The agent cannot approve itself. |
@@ -232,7 +234,13 @@ Enforced in `omnia-agent`, not in any user interface, so every surface meets the
   lowest label id. Raw `NetId`s are never exposed; a `NetId` is valid only until the next edit.
   A net's members are sorted, and nets are listed in key order: pin keys by `(part, pin)`, then
   wire keys, then label keys (A1.4).
-- DTOs contain no hash maps and no floats; field order is fixed by struct order.
+- DTOs contain no hash maps; field order is fixed by struct order. Non-simulation payloads
+  contain no floats. Exclusively for `sim.*` payloads (`sim_erc`, `sim_run`, `sim_results`,
+  `sim_measure`; `S4.1`, `sim-plan.md` `SD14`, `XD8`), finite IEEE-754 JSON numbers are
+  permitted (`FiniteNum`): `NaN`/`Inf` and non-finite overflow are rejected with a typed error
+  (`invalid_request`), `-0.0` is normalised to `0.0`, and values are emitted in canonical
+  shortest round-trip decimal representation (with exact IEEE-754 decimal round-trip parsing) so
+  `AINV5` byte-identical JSON still holds.
 - The same document and request give byte-identical JSON (AINV5).
 
 ### AD9 No GUI input automation. DECIDED
@@ -254,7 +262,12 @@ an `H*`, `HW*` or `HA*` checkpoint, or marks a budget met. Human checkpoints sta
 
 ### AD12 Units and ids. DECIDED
 
-- Points are integer nanometres (AK8). Floats never appear in the schema.
+- Points are integer nanometres (AK8). Schematic and all non-simulation schemas never contain
+  floats. Under the `S4.1` `sim.*`-scoped amendment (`sim-plan.md` `SD14`, `XD8`), only `sim.*`
+  payloads allow finite IEEE-754 numbers (`FiniteNum`); document parameters keep the parts
+  plan's text-plus-value encoding and every other payload keeps `AD12` integer-only parsing.
+  `sim.*` payloads identify nets by `NetKey` or net names and parts by `PartRef` (`XD4`); solver
+  `NodeId`s never appear.
 - Ids are typed strings, 0-based like the arenas: `part:3`, `wire:7`, `label:2` (AQ5).
 - Orientations are named after the `Orient` constants in `geom.rs`: `identity`, `rot_90`,
   `rot_180`, `rot_270`, `flip_x`, `flip_x_rot_90`, `flip_y`, `flip_x_rot_270`.
@@ -371,7 +384,8 @@ Decoding rules, fixed at A1.3 (2026-11-21; amended by its three review rounds th
   value serializes to a document its own decoder accepts. Property tests build values from
   parts that may break the rules and check that whatever is accepted decodes back to itself.
 - A successful response whose result belongs to a document (`new`, `open`, `close`,
-  `inspect`, `query`, `nets`, `validate`, `preview`, `apply`, `apply_job`, `undo`, `redo`, `save`) carries
+  `inspect`, `query`, `nets`, `validate`, `preview`, `apply`, `apply_job`, `undo`, `redo`, `save`,
+  `route`, `snap`, `hit`, `render_svg`, `sim_erc`, `sim_run`, `sim_results`, `sim_measure`) carries
   `doc_id` and `revision`, which a client needs for AD4; the schema requires them and
   `Response::new` refuses a result without them. Audited at the same time: no other result has
   a field a client must have that the schema leaves optional (`path` is absent for a new
@@ -601,6 +615,10 @@ Tier is the AD7 tier. Annotations are MCP tool annotations.
 | `omnia_route {doc_id, from, to, first_leg?}`, `omnia_snap {doc_id, at, radius, grid?}`, `omnia_hit {doc_id, at, tolerance}` | 0 | read-only, idempotent | A2 |
 | `omnia_render_svg {doc_id, area?, theme}` | 0 | read-only, idempotent | A2 |
 | `omnia_job_status`, `omnia_job_cancel` | 0 | — | A3; `jobs.rs` model in A3.1, wired and listed in A3.2 |
+| `omnia_sim_erc {doc_id}` | 0 | read-only, idempotent | sim S4.1 (`SD8`, `SD14`, `XD8`) |
+| `omnia_sim_run {doc_id, engine?, analysis, probes?}` | 0 (+ bounded worker) | read-only | sim S4.1 (`SD14`, `SQ10`, `AD7`) |
+| `omnia_sim_results {doc_id, sim_run_id, signal?, cursor?, limit?, stride?}` | 0 | read-only, idempotent | sim S4.1 (`SD14`) |
+| `omnia_sim_measure {doc_id, sim_run_id, signal, measures, t_start?, t_stop?}` | 0 | read-only, idempotent | sim S4.1 (`SD14`, `SK5`) |
 | `omnia_context {doc_id, views, budget?, format?}` | 0 | read-only, idempotent | context C2.1 (`circuit?` on preview and apply: C2.2) |
 
 Every tool declares an `inputSchema` and an `outputSchema`. A result carries
@@ -834,7 +852,10 @@ Added at A1.5 (2026-11-22: `src/service.rs`, `src/host.rs`, `src/ops.rs`, `src/p
 - A job that edits computes on a fork and commits once at the end, as one `Command`, only if
   the document's revision and lineage (`CD18`) have not changed (and no user gesture is active,
   `AINV13`); otherwise it ends `failed` with `stale_revision` (or `user_gesture_in_progress`).
-  Simulation jobs, once planned, never edit the document.
+  Simulation jobs (`sim_run`, `S4.1`) never edit the document (`JobOutcome::ReadOnly`), run Run
+  preflight (document ERC + request probe validation + lowering) before enqueueing, report
+  percentage progress (`unit: "percent"`), and cancel their underlying solver handle (terminating
+  `omnia-ngspice-worker` or stopping `RIS-C`) on client cancel, document close, or session EOF.
 - MCP: every AK1 revision uses Omnia's job tools (`omnia_job_status`, `omnia_job_cancel`)
   and `omnia://jobs/{id}` with subscriptions, by era `resources/subscribe` or
   `subscriptions/listen` (10.5); nothing polls (AQ15). Omnia never advertises tasks: no
@@ -969,7 +990,8 @@ protocol's authorization flow, TLS and a threat-model review by the owner.
 
 - Capabilities, each with an evidence tier: implemented and tested, implemented (read in
   code), planned.
-- Known limitations: test-sheet format only, no simulation, follow only after W2.2.
+- Known limitations: test-sheet format only, follow only after W2.2 (`docs/agent/sim.md`
+  documents the `S4.1` simulation tools).
 - What an agent must not do: drive the GUI, treat the test sheet as a product format, invent
   ids, params or symbol names, edit the only copy of a file.
 - The safe loop:
