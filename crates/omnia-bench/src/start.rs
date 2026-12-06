@@ -22,21 +22,28 @@ pub struct StartConfig {
     pub size: (f32, f32),
     pub sheet: Sheet,
     pub runs: u32,
+    /// UB1: the child mounts the full shell (`Shell` + `Workspace`) on an empty sheet.
+    pub shell: bool,
 }
 
 pub fn start(config: StartConfig) -> Result<Value, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let mut samples_ms = Vec::with_capacity(config.runs as usize);
     for run in 0..config.runs {
+        let size = format!("{}x{}", config.size.0, config.size.1);
+        let mut args = vec![
+            "start-child",
+            "--sheet",
+            config.sheet.name(),
+            "--size",
+            &size,
+        ];
+        if config.shell {
+            args.push("--shell");
+        }
         let begin = Instant::now();
         let mut child = Command::new(&exe)
-            .args([
-                "start-child",
-                "--sheet",
-                config.sheet.name(),
-                "--size",
-                &format!("{}x{}", config.size.0, config.size.1),
-            ])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -73,6 +80,7 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         "kind": "start",
         "config": {
             "sheet": config.sheet.name(),
+            "shell": config.shell,
             "runs": config.runs,
             "window_logical": [config.size.0, config.size.1],
         },

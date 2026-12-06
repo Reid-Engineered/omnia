@@ -7,7 +7,7 @@ use omnia_bench::scene::Sheet;
 use omnia_bench::sim::{self, SimConfig, SimEngineArg, SimTarget};
 use omnia_bench::spike::SpikeError;
 use omnia_bench::start::{self, StartConfig};
-use omnia_bench::ui::{self, SHELL_WINDOW, ShellIdleConfig, UiConfig, UiScript};
+use omnia_bench::ui::{self, SHELL_WINDOW, ShellIdleConfig, ShellRunConfig, UiConfig, UiScript};
 use omnia_bench::{CountingAlloc, stats::round};
 use omnia_sim::EngineKind;
 use serde_json::Value;
@@ -23,10 +23,13 @@ usage: bench <command> [options]
 
   run     [--sheet S] [--script pan|zoom|hover|drag-part|drag-segment|drag-wire] [--frames 600] [--warmup 60]
           [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--headless] [--json FILE]
-  spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--runs 10] [--size 960x640] [--json FILE]
+  run     --shell [--sheet empty|1k|...] [--script pan|zoom] [--frames 600] [--warmup 60]
+          [--size 1440x900] [--json FILE]
+  spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell] [--runs 10] [--size 960x640] [--json FILE]
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
           [--docs N] [--modified] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
-  ui      --script open|save|autosave|tabs [--sheet 1k|10k|embedded-10k|empty|...]
+  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize
+          [--sheet 1k|10k|embedded-10k|empty|...]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
   sim     --circuit wien --engine ngspice|risc [--iterations 20] [--warmup 2]
@@ -185,9 +188,30 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "instrument-hz",
             "json",
         ],
-        &["headless", "instrument"],
+        &["headless", "instrument", "shell"],
     ))?;
     usage(args.no_positionals())?;
+    if args.flag("shell") {
+        if args.flag("headless") || args.flag("instrument") || args.get("instrument-hz").is_some() {
+            return Err(Failure::Usage(
+                "--shell cannot be combined with --headless or --instrument".into(),
+            ));
+        }
+        let size = match args.get("size") {
+            Some(text) => usage(parse_size(text))?,
+            None => SHELL_WINDOW,
+        };
+        let config = ShellRunConfig {
+            sheet: usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?,
+            script: usage(Script::parse(args.get("script").unwrap_or("pan")))?,
+            frames: positive("frames", usage(args.number("frames", 600))?)?,
+            warmup: positive("warmup", usage(args.number("warmup", 60))?)?,
+            size,
+        };
+        let config = usage(config.validate())?;
+        let report = ui::run_shell(config).map_err(Failure::Run)?;
+        return finish(&report, args.get("json"));
+    }
     let size = usage(parse_size(args.get("size").unwrap_or("1280x800")))?;
     let instrument = if args.flag("instrument") {
         let hz = usage(args.number("instrument-hz", 60u32))?;
@@ -244,21 +268,37 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
 }
 
 fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
-    let args = usage(Args::parse(args, &["sheet", "runs", "size", "json"]))?;
+    let args = usage(Args::parse_with_flags(
+        args,
+        &["sheet", "runs", "size", "json"],
+        &["shell"],
+    ))?;
     usage(args.no_positionals())?;
+    let shell = args.flag("shell");
+    let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?;
+    if shell && sheet != Sheet::Empty {
+        return Err(Failure::Usage(
+            "start --shell measures the shell on the empty sheet (UB1)".into(),
+        ));
+    }
     let config = StartConfig {
         size: usage(parse_size(args.get("size").unwrap_or("960x640")))?,
-        sheet: usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?,
+        sheet,
         runs: positive("runs", usage(args.number("runs", 10))?)?,
+        shell,
     };
     let report = start::start(config).map_err(Failure::Run)?;
     finish(&report, args.get("json"))
 }
 
 fn cmd_start_child(args: impl Iterator<Item = String>) -> Result<(), Failure> {
-    let args = usage(Args::parse(args, &["sheet", "size"]))?;
+    let args = usage(Args::parse_with_flags(args, &["sheet", "size"], &["shell"]))?;
     usage(args.no_positionals())?;
     let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("empty")))?;
+    if args.flag("shell") {
+        return ui::start_child_shell(usage(parse_size(args.get("size").unwrap_or("960x640")))?)
+            .map_err(Failure::Run);
+    }
     harness::start_child(
         sheet,
         usage(parse_size(args.get("size").unwrap_or("960x640")))?,
@@ -326,9 +366,12 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         ],
     ))?;
     usage(args.no_positionals())?;
-    let script_name = args
-        .get("script")
-        .ok_or_else(|| Failure::Usage("ui requires --script open|save|autosave|tabs".into()))?;
+    let script_name = args.get("script").ok_or_else(|| {
+        Failure::Usage(format!(
+            "ui requires --script {}",
+            UiScript::NAMES.join("|")
+        ))
+    })?;
     let script = usage(UiScript::parse(script_name))?;
     let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("1k")))?;
     let docs: usize = usage(args.number("docs", script.default_docs()))?;
