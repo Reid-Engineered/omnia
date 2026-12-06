@@ -3909,6 +3909,7 @@ dependencies = [
  "omnia-circuit",
  "omnia-doc",
  "omnia-parts",
+ "omnia-plugin",
  "omnia-sim",
  "omnia-sim-ngspice",
  "omnia-sim-risc",
@@ -3950,8 +3951,10 @@ dependencies = [
  "omnia-agent",
  "omnia-doc",
  "omnia-parts",
+ "omnia-plugin",
  "omnia-sim-ngspice",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

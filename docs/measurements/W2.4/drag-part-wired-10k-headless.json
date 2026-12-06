@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "kind": "headless-run",
+  "config": {
+    "sheet": "10k",
+    "script": "drag-part",
+    "frames": 600,
+    "warmup": 60,
+    "window_logical": [
+      1280.0,
+      800.0
+    ],
+    "scale_factor": 2.0,
+    "wired": true
+  },
+  "environment": {
+    "platform": "gpui-test",
+    "os": "macos"
+  },
+  "scene_details": {
+    "seed": 42,
+    "parts": 10000,
+    "wires": 20000
+  },
+  "drag": {
+    "part_id": 4950,
+    "overlay_paints": 600,
+    "sheet_paints": 0,
+    "press_sheet_paints": 0,
+    "lift_sheet_paints": 1,
+    "transitions": 600,
+    "mismatches": 0,
+    "revision_changes": 0,
+    "waypoints": 22,
+    "affected_wires": 2,
+    "plan_calls": 660,
+    "refused_frames": 0
+  },
+  "metrics": {
+    "sheet_paints": 0,
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 34.6167,
+        "p50": 42.0,
+        "p95": 45.0,
+        "p99": 45.0,
+        "max": 45.0
+      }
+    },
+    "primitives": {
+      "peak": {
+        "batches": 11,
+        "monochrome_sprites": 163,
+        "paint_operations": 3000,
+        "paths": 0,
+        "polychrome_sprites": 0,
+        "quads": 2819,
+        "shadows": 0,
+        "subpixel_sprites": 0,
+        "surfaces": 0,
+        "underlines": 0
+      },
+      "sweep": {
+        "monochrome_sprites": 97773,
+        "paths": 0,
+        "polychrome_sprites": 0,
+        "quads": 1689376,
+        "shadows": 0,
+        "subpixel_sprites": 0,
+        "surfaces": 0,
+        "underlines": 0
+      },
+      "sweep_total": 1787149
+    }
+  }
+}
