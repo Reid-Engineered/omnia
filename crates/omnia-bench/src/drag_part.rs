@@ -7,6 +7,7 @@
 
 use crate::alloc::AllocCounts;
 use crate::driver::Script;
+use crate::follow::part_has_attached_run;
 use crate::harness::{
     RunConfig, RunReportInput, build_run_report, fullscreen_requested, register_sheet_fonts,
     run_app, watchdog, window_options,
@@ -27,7 +28,10 @@ use omnia_canvas::{
         move_::{drag_anchor_pin, drag_delta, selection_pivot},
     },
 };
-use omnia_doc::{Doc, GRID_NM, Hit, ItemId, Orient, PartId, Pt, Rect, SHEET_LIMIT_NM, hit_test};
+use omnia_doc::{
+    Boundary, Doc, GRID_NM, Hit, ItemId, Orient, PartId, Pt, Rect, SHEET_LIMIT_NM, hit_test,
+    prefs::{SelectMode, WiringPrefs},
+};
 use omnia_theme::GRAPHITE;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -164,6 +168,25 @@ pub fn build_drag_plan(
     camera: &SheetCamera,
     bounds: Bounds<Pixels>,
 ) -> Result<DragPlan, String> {
+    build_drag_plan_inner(doc, camera, bounds, false)
+}
+
+/// Selects a visible wired part (with at least one attached run) near the viewport centre and
+/// builds a deterministic drag trajectory (`wiring-plan.md` WB4, `--wired`).
+pub fn build_wired_drag_plan(
+    doc: &Doc,
+    camera: &SheetCamera,
+    bounds: Bounds<Pixels>,
+) -> Result<DragPlan, String> {
+    build_drag_plan_inner(doc, camera, bounds, true)
+}
+
+fn build_drag_plan_inner(
+    doc: &Doc,
+    camera: &SheetCamera,
+    bounds: Bounds<Pixels>,
+    wired_only: bool,
+) -> Result<DragPlan, String> {
     let margin = (f64::from(bounds.size.width).min(f64::from(bounds.size.height)) * 0.05)
         .clamp(4.0, VIEWPORT_MARGIN_PX);
     if f64::from(bounds.size.width) <= 2.0 * margin || f64::from(bounds.size.height) <= 2.0 * margin
@@ -187,6 +210,8 @@ pub fn build_drag_plan(
 
     let tol = hit_tolerance_nm(camera);
     let mut scratch = Vec::new();
+    let mut boundary = Boundary::default();
+    let mut runs = Vec::new();
     let cx = f64::from(bounds.left()) + f64::from(bounds.size.width) * 0.5;
     let cy = f64::from(bounds.top()) + f64::from(bounds.size.height) * 0.5;
 
@@ -195,6 +220,9 @@ pub fn build_drag_plan(
         let ItemId::Part(id) = item else {
             continue;
         };
+        if wired_only && !part_has_attached_run(doc, id, &mut boundary, &mut runs) {
+            continue;
+        }
         let Some(body) = doc.part_body(id) else {
             continue;
         };
@@ -216,7 +244,11 @@ pub fn build_drag_plan(
     }
 
     if candidates.is_empty() {
-        return Err("drag-part found no hit-testable visible part".into());
+        return Err(if wired_only {
+            "drag-part --wired found no hit-testable visible wired part".into()
+        } else {
+            "drag-part found no hit-testable visible part".into()
+        });
     }
 
     candidates.sort_by(|a, b| a.3.total_cmp(&b.3).then_with(|| a.0.0.cmp(&b.0.0)));
@@ -354,6 +386,7 @@ fn advance_settle(
 
 struct DragDriver {
     config: RunConfig,
+    wired: bool,
     expect_fullscreen: bool,
     doc: Entity<Doc>,
     overlay: Entity<OverlayView>,
@@ -374,6 +407,7 @@ struct DragDriver {
     allocs: Vec<AllocCounts>,
     drag_transitions: u64,
     drag_mismatches: u64,
+    refused_frames: u64,
     revision_changes: u64,
     last_delta: Option<Pt>,
     expected_delta: Option<Pt>,
@@ -424,7 +458,8 @@ impl DragDriver {
         if self.phase == DragPhase::Press {
             let camera = self.overlay.read(cx).camera().clone();
             let viewport = self.overlay.read(cx).viewport();
-            let plan = match build_drag_plan(self.doc.read(cx), &camera, viewport) {
+            let plan = match build_drag_plan_inner(self.doc.read(cx), &camera, viewport, self.wired)
+            {
                 Ok(plan) => plan,
                 Err(error) => return self.fail(error, window),
             };
@@ -507,6 +542,11 @@ impl DragDriver {
                 self.drag_transitions += 1;
                 self.last_delta = current;
             }
+            if self.wired
+                && matches!(view.tool_state(), ToolState::Dragging(drag) if drag.is_refused())
+            {
+                self.refused_frames += 1;
+            }
             if self.doc.read(cx).revision() != self.doc_revision_start {
                 self.revision_changes += 1;
             }
@@ -578,6 +618,16 @@ impl DragDriver {
             ));
         }
 
+        let (plan_calls, affected_wires) = match view.tool_state() {
+            ToolState::Dragging(drag) => (drag.plan_calls(), drag.affected_wires().len()),
+            _ => (0, 0),
+        };
+        if self.wired && (affected_wires == 0 || plan_calls == 0) {
+            extra_warnings.push(format!(
+                "drag-part --wired expected active follow preview (affected_wires={affected_wires}, plan_calls={plan_calls})"
+            ));
+        }
+
         let mut report = build_run_report(RunReportInput {
             config: self.config,
             scene_details: Some(self.scene_details.clone()),
@@ -594,7 +644,10 @@ impl DragDriver {
             extra_metrics,
             extra_warnings,
         })?;
-        report["drag"] = json!({
+        if self.wired {
+            report["config"]["wired"] = json!(true);
+        }
+        let mut drag = json!({
             "part_id": plan.part_id.0,
             "overlay_paints": overlay_paints,
             "sheet_paints": sheet_paints,
@@ -605,6 +658,12 @@ impl DragDriver {
             "revision_changes": self.revision_changes,
             "waypoints": plan.waypoints.len(),
         });
+        if self.wired {
+            drag["affected_wires"] = json!(affected_wires);
+            drag["plan_calls"] = json!(plan_calls);
+            drag["refused_frames"] = json!(self.refused_frames);
+        }
+        report["drag"] = drag;
         Ok(report)
     }
 }
@@ -639,7 +698,21 @@ impl Render for DragRootView {
     }
 }
 
+pub(crate) fn wired_follow_prefs() -> WiringPrefs {
+    WiringPrefs::new(true, 10, SelectMode::Intersecting, false).expect("WK10 prefs")
+}
+
 pub fn run_drag_part(config: RunConfig) -> Result<Value, String> {
+    run_drag_part_with_mode(config, false)
+}
+
+/// Runs `bench run --script drag-part --wired` (`wiring-plan.md` WB4): chooses a wired part
+/// and keeps the live follow preview active throughout the drag.
+pub fn run_drag_part_wired(config: RunConfig) -> Result<Value, String> {
+    run_drag_part_with_mode(config, true)
+}
+
+fn run_drag_part_with_mode(config: RunConfig, wired: bool) -> Result<Value, String> {
     let Sheet::Stress(stress) = config.sheet else {
         return Err(
             "--script drag-part needs a generated document (100, 1k, 10k, dense, or text)".into(),
@@ -668,8 +741,12 @@ pub fn run_drag_part(config: RunConfig) -> Result<Value, String> {
             );
             let camera = SheetCamera::new(Pt::ZERO, 1.0, viewport);
             let overlay = cx.new(|cx| {
-                OverlayView::new(doc.clone(), camera, &GRAPHITE, cx)
-                    .with_paint_scope(Rc::new(BenchOverlayScope))
+                let mut view = OverlayView::new(doc.clone(), camera, &GRAPHITE, cx)
+                    .with_paint_scope(Rc::new(BenchOverlayScope));
+                if wired {
+                    view.apply_prefs(&wired_follow_prefs(), cx);
+                }
+                view
             });
             // T4.3/T5.2: focus OverlayView at open so drag input never triggers a focus-transfer refresh.
             let focus = overlay.read(cx).focus_handle().clone();
@@ -678,6 +755,7 @@ pub fn run_drag_part(config: RunConfig) -> Result<Value, String> {
             let expect_fullscreen = fullscreen_requested();
             let driver = Rc::new(RefCell::new(DragDriver {
                 config,
+                wired,
                 expect_fullscreen,
                 doc,
                 overlay: overlay.clone(),
@@ -701,6 +779,7 @@ pub fn run_drag_part(config: RunConfig) -> Result<Value, String> {
                 allocs: Vec::with_capacity(frames),
                 drag_transitions: 0,
                 drag_mismatches: 0,
+                refused_frames: 0,
                 revision_changes: 0,
                 last_delta: None,
                 expected_delta: None,
@@ -885,5 +964,101 @@ mod tests {
         assert_eq!(report["drag"]["transitions"], 30);
         assert_eq!(report["drag"]["mismatches"], 0);
         assert_eq!(report["drag"]["revision_changes"], 0);
+    }
+
+    #[test]
+    fn build_wired_drag_plan_skips_unwired_center_part_and_succeeds_on_stress_sheets() {
+        use omnia_doc::{Label, PIN_LATTICE_NM, Part, SymbolId, Wire};
+        use omnia_symbols::SymbolLibrary;
+
+        let symbols = SymbolLibrary::builtin();
+        let def = symbols.get(SymbolId(0));
+        let local_pins: Vec<Pt> = def.pins.iter().map(|p| p.at).collect();
+
+        let make_part = |at: Pt, name: &str| {
+            (
+                Part {
+                    symbol: def.id,
+                    at,
+                    orient: Orient::IDENTITY,
+                    designator: name.into(),
+                    value: "10k".into(),
+                },
+                local_pins.clone(),
+                def.bounds,
+            )
+        };
+
+        let center_at = Pt::ZERO;
+        let wired_at = Pt {
+            x: 10 * GRID_NM,
+            y: 0,
+        };
+        let wired_pin = wired_at + def.pins[0].at;
+        let wire_end = wired_pin
+            + Pt {
+                x: 0,
+                y: 2 * PIN_LATTICE_NM,
+            };
+
+        let doc_mixed = Doc::from_items(
+            [make_part(center_at, "U1"), make_part(wired_at, "U2")],
+            [Wire {
+                a: wired_pin,
+                b: wire_end,
+            }],
+            std::iter::empty::<Label>(),
+        )
+        .unwrap();
+
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1536.0), px(864.0)));
+        let camera = SheetCamera::new(Pt::ZERO, 1.0, bounds);
+        let unwired_plan = build_drag_plan(&doc_mixed, &camera, bounds).unwrap();
+        assert_eq!(unwired_plan.part_id, PartId(0));
+
+        let wired_plan = build_wired_drag_plan(&doc_mixed, &camera, bounds).unwrap();
+        assert_eq!(wired_plan.part_id, PartId(1));
+
+        let doc_unwired_only = Doc::from_items(
+            [make_part(center_at, "U1")],
+            std::iter::empty::<Wire>(),
+            std::iter::empty::<Label>(),
+        )
+        .unwrap();
+        assert!(build_wired_drag_plan(&doc_unwired_only, &camera, bounds).is_err());
+
+        for sheet in StressSheet::ALL {
+            let doc = generate(sheet, STRESS_SEED);
+            let plan = build_wired_drag_plan(&doc, &camera, bounds)
+                .unwrap_or_else(|e| panic!("wired plan {sheet:?}: {e}"));
+            assert!(plan.waypoints.len() >= 4);
+        }
+    }
+
+    #[cfg(feature = "headless")]
+    #[test]
+    fn headless_drag_part_wired_drives_follow_preview_and_inv11_on_100() {
+        let config = RunConfig {
+            sheet: Sheet::Stress(StressSheet::Parts100),
+            script: Script::DragPart,
+            frames: 30,
+            warmup: 10,
+            size: (1280.0, 800.0),
+            instrument: None,
+        };
+        let report =
+            crate::scripts::run_headless_drag_part_wired(config).expect("headless wired drag-part");
+        assert_eq!(report["config"]["script"], "drag-part");
+        assert_eq!(report["config"]["wired"], json!(true));
+        assert_eq!(report["metrics"]["sheet_paints"], 0);
+        assert_eq!(report["drag"]["press_sheet_paints"], 0);
+        assert_eq!(report["drag"]["lift_sheet_paints"], 1);
+        assert_eq!(report["drag"]["sheet_paints"], 0);
+        assert_eq!(report["drag"]["overlay_paints"], 30);
+        assert_eq!(report["drag"]["transitions"], 30);
+        assert_eq!(report["drag"]["mismatches"], 0);
+        assert_eq!(report["drag"]["revision_changes"], 0);
+        assert!(report["drag"]["affected_wires"].as_u64().unwrap() > 0);
+        assert!(report["drag"]["plan_calls"].as_u64().unwrap() > 0);
     }
 }

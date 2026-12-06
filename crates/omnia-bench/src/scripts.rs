@@ -3,7 +3,9 @@
 
 use crate::alloc::{AllocCounts, ours};
 use crate::compare::SCHEMA;
-use crate::drag_part::{build_drag_plan, mouse_left_down, mouse_left_drag};
+use crate::drag_part::{
+    build_drag_plan, build_wired_drag_plan, mouse_left_down, mouse_left_drag, wired_follow_prefs,
+};
 use crate::drag_segment::build_drag_segment_plan;
 use crate::drag_wire::{WireSnapCounters, build_wire_plan, mouse_left_up};
 use crate::driver::Script;
@@ -363,9 +365,27 @@ fn run_headless_hover(
     }))
 }
 
+/// Runs headless `drag-part --wired` over a generated stress sheet with follow preview enabled.
+pub fn run_headless_drag_part_wired(config: RunConfig) -> Result<Value, String> {
+    let Sheet::Stress(stress) = config.sheet else {
+        return Err(
+            "--headless --script drag-part --wired needs a generated document (100, 1k, 10k, dense, or text)".into(),
+        );
+    };
+    run_headless_drag_part_inner(config, stress, true)
+}
+
 fn run_headless_drag_part(
     config: RunConfig,
     stress: crate::generate::StressSheet,
+) -> Result<Value, String> {
+    run_headless_drag_part_inner(config, stress, false)
+}
+
+fn run_headless_drag_part_inner(
+    config: RunConfig,
+    stress: crate::generate::StressSheet,
+    wired: bool,
 ) -> Result<Value, String> {
     let end = config
         .warmup
@@ -391,8 +411,12 @@ fn run_headless_drag_part(
             doc_entity = Some(doc.clone());
             let camera = SheetCamera::new(Pt::ZERO, 1.0, bounds);
             let overlay = cx.new(|cx| {
-                OverlayView::new(doc, camera, &GRAPHITE, cx)
-                    .with_paint_scope(Rc::new(BenchOverlayScope))
+                let mut view = OverlayView::new(doc, camera, &GRAPHITE, cx)
+                    .with_paint_scope(Rc::new(BenchOverlayScope));
+                if wired {
+                    view.apply_prefs(&wired_follow_prefs(), cx);
+                }
+                view
             });
             let focus = overlay.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
@@ -407,7 +431,11 @@ fn run_headless_drag_part(
         let overlay = overlay_entity.read(cx);
         let camera = overlay.camera().clone();
         let viewport = overlay.viewport();
-        build_drag_plan(doc_entity.read(cx), &camera, viewport)
+        if wired {
+            build_wired_drag_plan(doc_entity.read(cx), &camera, viewport)
+        } else {
+            build_drag_plan(doc_entity.read(cx), &camera, viewport)
+        }
     })?;
     let doc_revision_start = window.update(|_, _, cx| doc_entity.read(cx).revision());
     let sheet_paints_before_press =
@@ -439,6 +467,7 @@ fn run_headless_drag_part(
     let mut overlay_paints_start = 0u64;
     let mut drag_transitions = 0u64;
     let mut drag_mismatches = 0u64;
+    let mut refused_frames = 0u64;
     let mut revision_changes = 0u64;
     let mut last_delta = None;
     for frame_index in 0..end {
@@ -482,17 +511,17 @@ fn run_headless_drag_part(
         });
         if frame_index >= config.warmup {
             ours_per_frame.push(AllocCounts::now().since(before).ours_allocs as f64);
-            let (delta, rev) = window.update(|_, _, cx| {
+            let (delta, refused, rev) = window.update(|_, _, cx| {
                 let overlay = overlay_entity.read(cx);
-                let delta = match overlay.tool_state() {
+                let (delta, refused) = match overlay.tool_state() {
                     ToolState::Dragging(drag)
                         if drag.is_lifted() && drag.pressed == ItemId::Part(plan.part_id) =>
                     {
-                        Some(drag.delta())
+                        (Some(drag.delta()), drag.is_refused())
                     }
-                    _ => None,
+                    _ => (None, false),
                 };
-                (delta, doc_entity.read(cx).revision())
+                (delta, refused, doc_entity.read(cx).revision())
             });
             if delta != Some(wp.expected_delta) {
                 drag_mismatches += 1;
@@ -500,6 +529,9 @@ fn run_headless_drag_part(
             if delta.is_some() && delta != last_delta {
                 drag_transitions += 1;
                 last_delta = delta;
+            }
+            if wired && refused {
+                refused_frames += 1;
             }
             if rev != doc_revision_start {
                 revision_changes += 1;
@@ -515,37 +547,55 @@ fn run_headless_drag_part(
             }
         }
     }
-    let (sheet_paints_end, overlay_paints_end) = window.update(|_, _, cx| {
-        let overlay = overlay_entity.read(cx);
-        (overlay.sheet_paint_count(cx), overlay.overlay_paint_count())
-    });
+    let (sheet_paints_end, overlay_paints_end, plan_calls, affected_wires) =
+        window.update(|_, _, cx| {
+            let overlay = overlay_entity.read(cx);
+            let (plan_calls, affected_wires) = match overlay.tool_state() {
+                ToolState::Dragging(drag) => (drag.plan_calls(), drag.affected_wires().len()),
+                _ => (0, 0),
+            };
+            (
+                overlay.sheet_paint_count(cx),
+                overlay.overlay_paint_count(),
+                plan_calls,
+                affected_wires,
+            )
+        });
     let sheet_paints = sheet_paints_end.saturating_sub(sheet_paints_start);
     let overlay_paints = overlay_paints_end.saturating_sub(overlay_paints_start);
     let sweep_total: u64 = sweep_primitives.values().sum();
+    let mut cfg = json!({
+        "sheet": config.sheet.name(),
+        "script": config.script.name(),
+        "frames": config.frames,
+        "warmup": config.warmup,
+        "window_logical": [config.size.0, config.size.1],
+        "scale_factor": scale_factor,
+    });
+    let mut drag = json!({
+        "part_id": plan.part_id.0,
+        "overlay_paints": overlay_paints,
+        "sheet_paints": sheet_paints,
+        "press_sheet_paints": press_sheet_paints,
+        "lift_sheet_paints": lift_sheet_paints,
+        "transitions": drag_transitions,
+        "mismatches": drag_mismatches,
+        "revision_changes": revision_changes,
+        "waypoints": plan.waypoints.len(),
+    });
+    if wired {
+        cfg["wired"] = json!(true);
+        drag["affected_wires"] = json!(affected_wires);
+        drag["plan_calls"] = json!(plan_calls);
+        drag["refused_frames"] = json!(refused_frames);
+    }
     Ok(json!({
         "schema": SCHEMA,
         "kind": "headless-run",
-        "config": {
-            "sheet": config.sheet.name(),
-            "script": config.script.name(),
-            "frames": config.frames,
-            "warmup": config.warmup,
-            "window_logical": [config.size.0, config.size.1],
-            "scale_factor": scale_factor,
-        },
+        "config": cfg,
         "environment": { "platform": "gpui-test", "os": std::env::consts::OS },
         "scene_details": scene_details,
-        "drag": {
-            "part_id": plan.part_id.0,
-            "overlay_paints": overlay_paints,
-            "sheet_paints": sheet_paints,
-            "press_sheet_paints": press_sheet_paints,
-            "lift_sheet_paints": lift_sheet_paints,
-            "transitions": drag_transitions,
-            "mismatches": drag_mismatches,
-            "revision_changes": revision_changes,
-            "waypoints": plan.waypoints.len(),
-        },
+        "drag": drag,
         "metrics": {
             "sheet_paints": sheet_paints,
             "allocs_per_frame": {
