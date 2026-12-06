@@ -14,20 +14,23 @@ pub mod validate;
 mod tests;
 
 pub use codec::{
-    Bounds, DocId, InvalidId, ItemRef, JobId, LabelRef, ORIENT_NAMES, OrientName, PartRef, Point,
-    PreviewId, TEXT_FIELD_NAMES, TextFieldName, WireRef,
+    Bounds, DocId, FiniteNum, InvalidId, ItemRef, JobId, LabelRef, ORIENT_NAMES, OrientName,
+    PartRef, Point, PreviewId, TEXT_FIELD_NAMES, TextFieldName, WireRef,
 };
 pub use json::{schema_files, schema_text, to_canonical_json};
 pub use request::{
-    ApplyArgs, ApprovalEcho, AxisName, CloseArgs, EditArgs, EditOp, HitArgs, Include, InspectArgs,
-    JobArgs, KeyArgs, NetsArgs, NoArgs, OpenArgs, Operation, QueryArgs, QueryMode, RenderSvgArgs,
-    Request, RevArgs, RouteArgs, SaveArgs, SnapArgs, THEME_NAMES, ThemeName, parse_strict,
+    AcSweepName, ApplyArgs, ApprovalEcho, AxisName, CloseArgs, EditArgs, EditOp, EngineName,
+    HitArgs, Include, InspectArgs, JobArgs, KeyArgs, MeasureName, NetsArgs, NoArgs, OpenArgs,
+    Operation, QueryArgs, QueryMode, RenderSvgArgs, Request, RevArgs, RouteArgs, SaveArgs,
+    SimAnalysis, SimErcArgs, SimMeasureArgs, SimProbe, SimResultsArgs, SimRunArgs, SnapArgs,
+    THEME_NAMES, ThemeName, parse_envelope, parse_sim, parse_strict,
 };
 pub use response::{
-    ChangeDto, ChangeResult, CloseResult, Diff, DocInfo, EditResult, HitResult, HitTarget,
-    InspectResult, InvalidResponse, Item, ItemsPage, JobPhase, JobState, LabelBody, LabelItem,
-    LabelModified, Modified, Net, NetKey, NetsResult, Output, PartBody, PartItem, PartModified,
-    PinRef, PreviewResult, Progress, RenderSvgResult, RequestStatus, Response, RouteResult,
-    SaveResult, SnapResult, StoredResponse, Summary, ValidateResult, Warning, WireBody, WireItem,
-    WireModified,
+    ChangeDto, ChangeResult, CloseResult, Diff, DocInfo, EditResult, ErcCodeDto, ErcDiagnosticDto,
+    ErcSeverityDto, HitResult, HitTarget, InspectResult, InvalidResponse, Item, ItemsPage,
+    JobPhase, JobState, LabelBody, LabelItem, LabelModified, Modified, Net, NetKey, NetsResult,
+    Output, PartBody, PartItem, PartModified, PinRef, PreviewResult, Progress, RenderSvgResult,
+    RequestStatus, Response, RouteResult, SaveResult, SimAcSample, SimErcResult, SimMeasureEntry,
+    SimMeasureResult, SimOpEntry, SimResultsResult, SimRunResult, SimSample, SimTraceKind,
+    SnapResult, StoredResponse, Summary, ValidateResult, Warning, WireBody, WireItem, WireModified,
 };
