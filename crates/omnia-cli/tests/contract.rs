@@ -669,9 +669,10 @@ fn a1_9_contract_check_detects_missing_and_extra_entries() {
     );
 
     // 4. Counts, units/limits, orientations, text fields, planned overlap, missing heading.
+    let err_count = catalog.error_codes.len();
     let wrong_count = contract.replace(
-        "| Structured error codes | `33` |",
-        "| Structured error codes | `32` |",
+        &format!("| Structured error codes | `{err_count}` |"),
+        &format!("| Structured error codes | `{}` |", err_count - 1),
     );
     assert!(
         check_contract_against_catalog(&wrong_count, &catalog, schema_count, pair_count).is_err(),

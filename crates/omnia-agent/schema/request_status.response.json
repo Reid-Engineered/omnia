@@ -286,6 +286,76 @@
       ],
       "type": "object"
     },
+    "EngineName": {
+      "enum": [
+        "ngspice",
+        "risc"
+      ],
+      "type": "string"
+    },
+    "ErcDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ERC001",
+            "ERC002",
+            "ERC003",
+            "ERC004",
+            "ERC005",
+            "ERC006",
+            "ERC008",
+            "ERC009",
+            "ERC010"
+          ],
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nets": {
+          "items": {
+            "$ref": "#/$defs/NetKey"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PartRef"
+          },
+          "type": "array"
+        },
+        "pin": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "probe": {
+          "type": "string"
+        },
+        "requested_net": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "parts",
+        "message"
+      ],
+      "type": "object"
+    },
     "Error": {
       "additionalProperties": false,
       "description": "A structured error (AD6, section 9.4).",
@@ -912,6 +982,154 @@
         {
           "properties": {
             "code": {
+              "const": "sim_erc_failed"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "diagnostics": {
+                  "items": {
+                    "$ref": "#/$defs/ErcDiagnostic"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "diagnostics"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_engine_unavailable"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "engine": {
+                  "$ref": "#/$defs/EngineName"
+                }
+              },
+              "required": [
+                "engine"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_not_ready"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "sim_run_id": {
+                  "$ref": "#/$defs/JobId"
+                },
+                "state": {
+                  "enum": [
+                    "queued",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "cancelled_by_client",
+                    "cancelled_by_system"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sim_run_id",
+                "state"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_signal_not_found"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "sim_run_id": {
+                  "$ref": "#/$defs/JobId"
+                }
+              },
+              "required": [
+                "sim_run_id"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_failed"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "singular_matrix",
+                    "no_convergence",
+                    "timestep_too_small",
+                    "worker_crashed",
+                    "result_cap_reached",
+                    "invalid_analysis",
+                    "lower_error"
+                  ],
+                  "type": "string"
+                },
+                "nets": {
+                  "items": {
+                    "$ref": "#/$defs/NetKey"
+                  },
+                  "type": "array"
+                },
+                "parts": {
+                  "items": {
+                    "$ref": "#/$defs/PartRef"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "parts",
+                "nets"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
               "const": "internal"
             },
             "details": {
@@ -984,6 +1202,11 @@
         "unsupported_file_version",
         "cancelled",
         "job_not_found",
+        "sim_erc_failed",
+        "sim_engine_unavailable",
+        "sim_not_ready",
+        "sim_signal_not_found",
+        "sim_failed",
         "internal"
       ],
       "type": "string"
@@ -1160,6 +1383,65 @@
             "id",
             "before",
             "after"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NetKey": {
+      "description": "Lowest pin, else lowest wire, else lowest label (AD8).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "pin"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            },
+            "pin": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "pin"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "wire"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "label"
+            },
+            "label": {
+              "$ref": "#/$defs/LabelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "label"
           ],
           "type": "object"
         }
