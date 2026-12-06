@@ -12,13 +12,22 @@ omnia-doc = { path = "../omnia-doc" }
 omnia-symbols = { path = "../omnia-symbols" }
 # Colour tokens for deterministic SVG rendering (A2.4, INV6); GPUI-free (AINV8).
 omnia-theme = { path = "../omnia-theme" }
+# Circuit bindings and simulation engines for sim.* tools (S4.1, SD14, XD8); GPUI-free (AINV8, SINV1).
+omnia-circuit = { path = "../omnia-circuit" }
+omnia-sim = { path = "../omnia-sim" }
+omnia-sim-ngspice = { path = "../omnia-sim-ngspice" }
+omnia-sim-risc = { path = "../omnia-sim-risc" }
 # Canvas plan section 10 (MIT OR Apache-2.0); already in Cargo.lock.
 serde = { version = "1", features = ["derive"] }
 # Canvas plan section 10: the agent wire schema (MIT OR Apache-2.0); already in Cargo.lock.
-serde_json = "1"
+# `float_roundtrip` uses stdlib exact decimal-to-f64 parsing (zero extra crates) so `FiniteNum`
+# round-trips bit-identically across JSON for `sim.*` payloads (`SD14`, `AINV5`).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Canvas plan section 10 (MIT OR Apache-2.0), already in Cargo.lock: preview ids and request
 # hashes (mcp-plan.md sections 11.2 and 11.3, AQ10).
 rustc-hash = "2"
 
 [dev-dependencies]
+# Test fixtures only: build modelled reference circuits through the built-in catalog (sim-plan §5).
+omnia-parts = { path = "../omnia-parts" }
 proptest = "1"

@@ -38,7 +38,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     hash::Hasher,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use omnia_doc::{Doc, prefs::WiringPrefs};
@@ -57,9 +57,11 @@ use crate::{
     ops, plan_tools, preview, read, render,
     schema::{
         ApplyArgs, ChangeResult, CloseArgs, CloseResult, DocId, DocInfo, EditArgs, EditResult,
-        JobId, JobState, KeyArgs, OpenArgs, PreviewResult, RequestStatus, RevArgs, SaveArgs,
-        SaveResult, StoredResponse, ValidateResult,
+        JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult, Progress, RequestStatus,
+        RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs, SimRunArgs, StoredResponse,
+        ValidateResult,
     },
+    sim::{self, SimRunJob, SimRunRecord},
 };
 
 /// A session: one transport connection (section 11.1). Issued by
@@ -134,6 +136,8 @@ struct Session {
     approvals: ApprovalStore,
     /// The session's jobs (section 11.5); hosts enqueue, [`AgentService::poll_job`] advances.
     jobs: JobRegistry,
+    /// Completed and in-flight simulation runs owned by this session (`S4.1`, `SD14`).
+    sim_runs: BTreeMap<JobId, SimRunRecord>,
 }
 
 /// An open document resolved for one request.
@@ -503,6 +507,18 @@ impl<H: DocHost> AgentService<H> {
                 Ok(state) => success(None, None, Output::Job(state)),
                 Err(e) => failure(None, None, e),
             },
+            Operation::SimErc(a) => self.on_doc(session, a.doc_id, |svc, t| {
+                sim::sim_erc(svc.host.doc(t.handle)?, &svc.symbols).map(Output::SimErc)
+            }),
+            Operation::SimRun(a) => {
+                self.on_doc(session, a.doc_id, |svc, t| svc.sim_run(session, t, a, cx))
+            }
+            Operation::SimResults(a) => {
+                self.on_doc(session, a.doc_id, |svc, t| svc.sim_results(session, t, a))
+            }
+            Operation::SimMeasure(a) => {
+                self.on_doc(session, a.doc_id, |svc, t| svc.sim_measure(session, t, a))
+            }
         }
     }
 
@@ -793,7 +809,116 @@ impl<H: DocHost> AgentService<H> {
         s.approvals.consume(grant);
         s.docs.remove(&t.doc_id);
         s.jobs.cancel_document(t.handle);
+        s.sim_runs.retain(|_, r| r.doc_id != t.doc_id);
         Ok(Output::Closed(CloseResult { discarded: dirty }))
+    }
+
+    fn sim_run(
+        &mut self,
+        session: SessionId,
+        t: Target,
+        a: &SimRunArgs,
+        cx: &mut CallContext<'_>,
+    ) -> Result<Output, AgentError> {
+        let prepared = sim::prepare_sim_run(self.host.doc(t.handle)?, &self.symbols, a)?;
+        let engine = prepared.engine;
+        let kind = prepared.kind;
+        let signal_names = prepared.signal_names.clone();
+        let result_slot = Arc::new(Mutex::new(None));
+        let job_slot = Arc::clone(&result_slot);
+        let initial_progress = Progress::new(0, Some(100), "percent").with_message("queued");
+        let s = self.sessions.get_mut(&session).expect("checked session");
+        let id = s.jobs.enqueue_on_doc_with_cancel(
+            &self.host,
+            t.handle,
+            Some(initial_progress.clone()),
+            cx.cancel,
+            move |_fork| SimRunJob::new(prepared, job_slot),
+        )?;
+        s.sim_runs.insert(
+            id,
+            SimRunRecord {
+                doc_id: t.doc_id,
+                engine,
+                kind,
+                signal_names,
+                result: result_slot,
+            },
+        );
+        cx.report(initial_progress);
+        Ok(Output::SimRun(s.jobs.status(id)?))
+    }
+
+    fn sim_results(
+        &mut self,
+        session: SessionId,
+        t: Target,
+        a: &SimResultsArgs,
+    ) -> Result<Output, AgentError> {
+        let s = self.session(session);
+        let state = s.jobs.status(a.sim_run_id)?;
+        let Some(record) = s.sim_runs.get(&a.sim_run_id) else {
+            return Err(AgentError::with_message(
+                ErrorKind::JobNotFound,
+                "no simulation run has this id",
+            ));
+        };
+        if record.doc_id != t.doc_id {
+            return Err(AgentError::with_message(
+                ErrorKind::JobNotFound,
+                "no simulation run for this document has this id",
+            ));
+        }
+        if state.state != JobPhase::Succeeded {
+            return Err(AgentError::new(ErrorKind::SimNotReady {
+                sim_run_id: a.sim_run_id,
+                state: state.state,
+            }));
+        }
+        let guard = record.result.lock().expect("sim result mutex not poisoned");
+        let Some(sim_result) = guard.as_ref() else {
+            return Err(AgentError::with_message(
+                ErrorKind::Internal,
+                "completed simulation run has no stored result",
+            ));
+        };
+        sim::sim_results(a.sim_run_id, record, sim_result, a).map(Output::SimResults)
+    }
+
+    fn sim_measure(
+        &mut self,
+        session: SessionId,
+        t: Target,
+        a: &SimMeasureArgs,
+    ) -> Result<Output, AgentError> {
+        let s = self.session(session);
+        let state = s.jobs.status(a.sim_run_id)?;
+        let Some(record) = s.sim_runs.get(&a.sim_run_id) else {
+            return Err(AgentError::with_message(
+                ErrorKind::JobNotFound,
+                "no simulation run has this id",
+            ));
+        };
+        if record.doc_id != t.doc_id {
+            return Err(AgentError::with_message(
+                ErrorKind::JobNotFound,
+                "no simulation run for this document has this id",
+            ));
+        }
+        if state.state != JobPhase::Succeeded {
+            return Err(AgentError::new(ErrorKind::SimNotReady {
+                sim_run_id: a.sim_run_id,
+                state: state.state,
+            }));
+        }
+        let guard = record.result.lock().expect("sim result mutex not poisoned");
+        let Some(sim_result) = guard.as_ref() else {
+            return Err(AgentError::with_message(
+                ErrorKind::Internal,
+                "completed simulation run has no stored result",
+            ));
+        };
+        sim::sim_measure(a.sim_run_id, sim_result, a).map(Output::SimMeasure)
     }
 
     fn request_status(&self, session: SessionId, a: &KeyArgs) -> RequestStatus {

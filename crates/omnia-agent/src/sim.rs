@@ -1,0 +1,1588 @@
+//! Simulation operations for `omnia-agent` (`S4.1`, `SD8`, `SD14`, `SQ10`, `XD4`, `XD8`).
+//!
+//! Exposes four read-only tier-0 operations (`sim_erc`, `sim_run`, `sim_results`, `sim_measure`):
+//! - `sim_erc`: runs document ERC (`omnia_sim::run_erc`) over `omnia_circuit::Circuit::bindings`
+//!   and returns typed `ErcDiagnosticDto`s with canonical `NetKey`s (never raw `NetId`s or solver
+//!   `NodeId`s, `XD4`).
+//! - `sim_run`: runs full Run preflight (document ERC + request probe validation + lowering) and
+//!   enqueues a cancellable `A3` [`StepJob`] driving `omnia-sim-ngspice` (bounded worker process,
+//!   `AD7`, `SK11`/`SK12`) or `omnia-sim-risc` (`SQ10`). Never mutates the document.
+//! - `sim_results`: returns a paged/decimated waveform slice or operating-point table for a
+//!   completed `sim_run_id`.
+//! - `sim_measure`: computes deterministic waveform and AC measurements (`vpp`, `vrms`, `vavg`,
+//!   `vmin`, `vmax`, `freq`, `duty`, `rise_time`, `fall_time`, `bandwidth_3db`, `phase_margin`).
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+use omnia_circuit::Circuit;
+use omnia_doc::{Doc, NetId, PartId};
+use omnia_sim::{
+    AcSample, AcSweep, Analysis, CircuitIr, ErcCode, ErcDiagnostic, ErcSeverity, LowerError,
+    ProbeSpec, Sample, SimError, SimResult, SimRunHandle, SimState, SolverOptions, SourceMap,
+    Trace, TraceKind, blocks_run, emit_netlist_with, measure, run_erc, validate_probes,
+};
+use omnia_sim_ngspice::NgspiceEngine;
+use omnia_sim_risc::RiscEngine;
+use omnia_symbols::SymbolLibrary;
+
+use crate::{
+    AgentError, DEFAULT_PAGE_SIZE, ErrorKind,
+    error::SimFailureKind,
+    jobs::{CallContext, JobOutcome, StepJob, StepOutcome},
+    read::{CURSOR_PATH, net_key_order},
+    schema::{
+        AcSweepName, DocId, EngineName, ErcCodeDto, ErcDiagnosticDto, ErcSeverityDto, FiniteNum,
+        JobId, MeasureName, NetKey, PartRef, PinRef, Progress, SimAcSample, SimAnalysis,
+        SimErcResult, SimMeasureArgs, SimMeasureEntry, SimMeasureResult, SimOpEntry, SimProbe,
+        SimResultsArgs, SimResultsResult, SimRunArgs, SimSample, SimTraceKind,
+    },
+};
+
+/// Sleep interval while polling a background solver handle from `StepJob::step`, keeping
+/// CPU usage low while remaining responsive to cooperative cancellation (`SK11`).
+const POLL_BACKOFF: Duration = Duration::from_millis(5);
+
+/// Session record for one enqueued or completed simulation run.
+#[derive(Debug)]
+pub(crate) struct SimRunRecord {
+    pub doc_id: DocId,
+    pub engine: EngineName,
+    pub kind: SimTraceKind,
+    pub signal_names: Vec<String>,
+    pub result: Arc<Mutex<Option<SimResult>>>,
+}
+
+/// Prepared simulation inputs after passing Run preflight (`SD8`, `SD14`).
+pub(crate) struct PreparedSimRun {
+    pub engine: EngineName,
+    pub kind: SimTraceKind,
+    pub signal_names: Vec<String>,
+    pub ir: Arc<CircuitIr>,
+    pub source_map: Arc<SourceMap>,
+    pub analysis: Analysis,
+    pub net_keys: BTreeMap<NetId, NetKey>,
+    pub name_to_net_keys: BTreeMap<String, Vec<NetKey>>,
+}
+
+/// Maps every live `NetId` of `doc` to its canonical `NetKey` (`AD8`, `XD4`) and back.
+fn build_net_key_maps(doc: &Doc) -> (BTreeMap<NetId, NetKey>, BTreeMap<NetKey, NetId>) {
+    #[derive(Default)]
+    struct Members {
+        pins: Vec<PinRef>,
+        wires: Vec<omnia_doc::WireId>,
+        labels: Vec<omnia_doc::LabelId>,
+    }
+
+    let mut groups: BTreeMap<NetId, Members> = BTreeMap::new();
+    for (id, _) in doc.parts() {
+        for (index, &at) in doc.pins(id).unwrap_or_default().iter().enumerate() {
+            if let Some(net) = doc.net_at(at) {
+                groups.entry(net).or_default().pins.push(PinRef {
+                    part: id.into(),
+                    pin: u32::try_from(index).expect("pin index fits u32"),
+                });
+            }
+        }
+    }
+    for (id, _) in doc.wires() {
+        if let Some(net) = doc.net_of(id) {
+            groups.entry(net).or_default().wires.push(id);
+        }
+    }
+    for (id, label) in doc.labels() {
+        if let Some(net) = doc.net_at(label.at) {
+            groups.entry(net).or_default().labels.push(id);
+        }
+    }
+
+    let mut id_to_key = BTreeMap::new();
+    let mut key_to_id = BTreeMap::new();
+    for (net_id, members) in groups {
+        let key = if let Some(pin) = members.pins.first() {
+            NetKey::Pin {
+                part: pin.part,
+                pin: pin.pin,
+            }
+        } else if let Some(&wire) = members.wires.first() {
+            NetKey::Wire { wire: wire.into() }
+        } else {
+            let label = *members
+                .labels
+                .first()
+                .expect("a net has at least one member");
+            NetKey::Label {
+                label: label.into(),
+            }
+        };
+        id_to_key.insert(net_id, key);
+        key_to_id.insert(key, net_id);
+    }
+    (id_to_key, key_to_id)
+}
+
+fn map_severity(severity: ErcSeverity) -> ErcSeverityDto {
+    match severity {
+        ErcSeverity::Error => ErcSeverityDto::Error,
+        ErcSeverity::Warning => ErcSeverityDto::Warning,
+        ErcSeverity::Info => ErcSeverityDto::Info,
+    }
+}
+
+fn map_code(code: ErcCode) -> ErcCodeDto {
+    match code {
+        ErcCode::Erc001 => ErcCodeDto::Erc001,
+        ErcCode::Erc002 => ErcCodeDto::Erc002,
+        ErcCode::Erc003 => ErcCodeDto::Erc003,
+        ErcCode::Erc004 => ErcCodeDto::Erc004,
+        ErcCode::Erc005 => ErcCodeDto::Erc005,
+        ErcCode::Erc006 => ErcCodeDto::Erc006,
+        ErcCode::Erc008 => ErcCodeDto::Erc008,
+        ErcCode::Erc009 => ErcCodeDto::Erc009,
+        ErcCode::Erc010 => ErcCodeDto::Erc010,
+    }
+}
+
+fn map_erc_diagnostic(
+    diag: &ErcDiagnostic,
+    id_to_key: &BTreeMap<NetId, NetKey>,
+) -> ErcDiagnosticDto {
+    let mut nets: Vec<NetKey> = diag
+        .nets
+        .iter()
+        .filter_map(|net_id| id_to_key.get(net_id).copied())
+        .collect();
+    nets.sort_unstable_by_key(|k| net_key_order(*k));
+    nets.dedup();
+    ErcDiagnosticDto {
+        severity: map_severity(diag.severity),
+        code: map_code(diag.code),
+        parts: diag.parts.iter().copied().map(PartRef::from).collect(),
+        pin: diag.pin,
+        nets,
+        probe: diag.probe.clone(),
+        requested_net: diag.requested_net.clone(),
+        message: diag.message.clone(),
+        hint: diag.hint.clone(),
+    }
+}
+
+/// Runs document ERC for Run preflight (`SD8`, `SD14`). Never mutates `doc` (`AINV3`).
+pub fn sim_erc(doc: &Doc, symbols: &SymbolLibrary) -> Result<SimErcResult, AgentError> {
+    let circuit = Circuit::build(doc, symbols);
+    let bindings = circuit
+        .bindings(doc)
+        .map_err(|_| AgentError::with_message(ErrorKind::Internal, "circuit bindings stale"))?;
+    let raw = run_erc(doc, &bindings)
+        .map_err(|_| AgentError::with_message(ErrorKind::Internal, "circuit bindings stale"))?;
+    let (id_to_key, _) = build_net_key_maps(doc);
+    let diagnostics = raw
+        .iter()
+        .map(|d| map_erc_diagnostic(d, &id_to_key))
+        .collect();
+    Ok(SimErcResult {
+        diagnostics,
+        blocks_run: blocks_run(&raw),
+    })
+}
+
+fn convert_analysis(analysis: &SimAnalysis) -> Result<(Analysis, SimTraceKind), AgentError> {
+    let invalid = |msg: &'static str| {
+        Err(AgentError::with_message(
+            ErrorKind::SimFailed {
+                kind: SimFailureKind::InvalidAnalysis,
+                parts: Vec::new(),
+                nets: Vec::new(),
+            },
+            msg,
+        ))
+    };
+    match analysis {
+        SimAnalysis::Op {} => Ok((Analysis::Op, SimTraceKind::OperatingPoint)),
+        SimAnalysis::Tran {
+            step_s,
+            stop_s,
+            start_s,
+            max_step_s,
+            uic,
+        } => {
+            let step = step_s.get();
+            let stop = stop_s.get();
+            let start = start_s.map_or(0.0, FiniteNum::get);
+            let max_step = max_step_s.map(FiniteNum::get);
+            if step <= 0.0 || stop <= 0.0 || start < 0.0 || start >= stop {
+                return invalid("transient analysis requires 0 <= start_s < stop_s and step_s > 0");
+            }
+            if max_step.is_some_and(|m| m <= 0.0) {
+                return invalid("transient analysis requires max_step_s > 0");
+            }
+            Ok((
+                Analysis::Tran {
+                    step_s: step,
+                    stop_s: stop,
+                    start_s: start,
+                    max_step_s: max_step,
+                    uic: *uic,
+                },
+                SimTraceKind::Transient,
+            ))
+        }
+        SimAnalysis::Ac {
+            sweep,
+            points,
+            f_start_hz,
+            f_stop_hz,
+        } => {
+            let f_start = f_start_hz.get();
+            let f_stop = f_stop_hz.get();
+            if *points == 0 || f_start <= 0.0 || f_stop < f_start {
+                return invalid("AC analysis requires points >= 1 and 0 < f_start_hz <= f_stop_hz");
+            }
+            let sweep = match sweep {
+                AcSweepName::Dec => AcSweep::Dec,
+                AcSweepName::Oct => AcSweep::Oct,
+                AcSweepName::Lin => AcSweep::Lin,
+            };
+            Ok((
+                Analysis::Ac {
+                    sweep,
+                    points: *points,
+                    f_start_hz: f_start,
+                    f_stop_hz: f_stop,
+                },
+                SimTraceKind::Ac,
+            ))
+        }
+        SimAnalysis::Dc {
+            source,
+            start,
+            stop,
+            step,
+        } => {
+            let step_val = step.get();
+            if step_val == 0.0 {
+                return invalid("DC sweep requires non-zero step");
+            }
+            Ok((
+                Analysis::Dc {
+                    source: PartId::from(*source),
+                    start: start.get(),
+                    stop: stop.get(),
+                    step: step_val,
+                },
+                SimTraceKind::Dc,
+            ))
+        }
+    }
+}
+
+/// Runs Run preflight (document ERC + request probe validation + lowering + engine availability
+/// check) synchronously before enqueueing a `sim_run` job (`SD8`, `SD14`, `SQ10`).
+pub(crate) fn prepare_sim_run(
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    args: &SimRunArgs,
+) -> Result<PreparedSimRun, AgentError> {
+    let engine = args.engine.unwrap_or(EngineName::Ngspice);
+    let circuit = Circuit::build(doc, symbols);
+    let bindings = circuit
+        .bindings(doc)
+        .map_err(|_| AgentError::with_message(ErrorKind::Internal, "circuit bindings stale"))?;
+    let (id_to_key, key_to_id) = build_net_key_maps(doc);
+
+    let mut raw_diags = run_erc(doc, &bindings)
+        .map_err(|_| AgentError::with_message(ErrorKind::Internal, "circuit bindings stale"))?;
+
+    let mut probes = Vec::with_capacity(args.probes.len());
+    let mut extra_probe_diags = Vec::new();
+    for probe in &args.probes {
+        match probe {
+            SimProbe::NetVoltage { name, net } => {
+                probes.push(ProbeSpec::net_voltage(name.clone(), net.clone()));
+            }
+            SimProbe::NetKeyVoltage { name, net } => {
+                if let Some(&net_id) = key_to_id.get(net) {
+                    probes.push(ProbeSpec::net_id_voltage(name.clone(), net_id));
+                } else {
+                    extra_probe_diags.push(ErcDiagnosticDto {
+                        severity: ErcSeverityDto::Error,
+                        code: ErcCodeDto::Erc005,
+                        parts: Vec::new(),
+                        pin: None,
+                        nets: vec![*net],
+                        probe: Some(name.clone()),
+                        requested_net: None,
+                        message: "Probe references a net key not present in the document"
+                            .to_owned(),
+                        hint: Some(
+                            "Read `omnia_nets` for the current canonical net keys.".to_owned(),
+                        ),
+                    });
+                }
+            }
+            SimProbe::DiffVoltage { name, pos, neg } => {
+                probes.push(ProbeSpec::diff_voltage(
+                    name.clone(),
+                    pos.clone(),
+                    neg.clone(),
+                ));
+            }
+            SimProbe::BranchCurrent { name, part } => {
+                probes.push(ProbeSpec::branch_current(name.clone(), PartId::from(*part)));
+            }
+        }
+    }
+
+    let probe_diags = validate_probes(doc, &bindings, &probes)
+        .map_err(|_| AgentError::with_message(ErrorKind::Internal, "circuit bindings stale"))?;
+    raw_diags.extend(probe_diags);
+
+    let mut diagnostics: Vec<ErcDiagnosticDto> = raw_diags
+        .iter()
+        .map(|d| map_erc_diagnostic(d, &id_to_key))
+        .collect();
+    diagnostics.extend(extra_probe_diags);
+
+    if diagnostics
+        .iter()
+        .any(|d| d.severity == ErcSeverityDto::Error)
+    {
+        return Err(AgentError::new(ErrorKind::SimErcFailed { diagnostics }));
+    }
+
+    let (analysis, kind) = convert_analysis(&args.analysis)?;
+
+    let (ir, source_map) =
+        CircuitIr::lower(doc, &bindings, &analysis, &probes).map_err(map_lower_error)?;
+    let lowered_analysis = ir
+        .resolve_analysis(&analysis, &source_map)
+        .map_err(map_lower_error)?;
+    emit_netlist_with(&ir, &lowered_analysis, &SolverOptions::INTERACTIVE).map_err(|_| {
+        AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::InvalidAnalysis,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        })
+    })?;
+
+    if engine == EngineName::Ngspice && NgspiceEngine::new().resolve_paths().is_err() {
+        return Err(AgentError::new(ErrorKind::SimEngineUnavailable { engine }));
+    }
+
+    let mut signal_names: Vec<String> = probes.iter().map(|p| p.name.clone()).collect();
+    signal_names.sort();
+
+    let mut name_to_net_keys: BTreeMap<String, Vec<NetKey>> = BTreeMap::new();
+    for (_, label) in doc.labels() {
+        if let Some(net_id) = doc.net_at(label.at)
+            && let Some(&key) = id_to_key.get(&net_id)
+        {
+            let entry = name_to_net_keys
+                .entry(omnia_sim::fold_ascii_name(&label.text))
+                .or_default();
+            if !entry.contains(&key) {
+                entry.push(key);
+            }
+        }
+    }
+
+    Ok(PreparedSimRun {
+        engine,
+        kind,
+        signal_names,
+        ir: Arc::new(ir),
+        source_map: Arc::new(source_map),
+        analysis,
+        net_keys: id_to_key,
+        name_to_net_keys,
+    })
+}
+
+fn map_lower_error(err: LowerError) -> AgentError {
+    match err {
+        LowerError::InvalidAnalysis { .. } => AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::InvalidAnalysis,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        }),
+        _ => AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::LowerError,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        }),
+    }
+}
+
+fn map_sim_error(
+    err: SimError,
+    engine: EngineName,
+    net_keys: &BTreeMap<NetId, NetKey>,
+    name_to_net_keys: &BTreeMap<String, Vec<NetKey>>,
+) -> AgentError {
+    let collect_attrs = |nodes: &[omnia_sim::SimNodeDiagnostic]| {
+        let mut parts = BTreeSet::new();
+        let mut nets = BTreeSet::new();
+        for node in nodes {
+            for &part in &node.parts {
+                parts.insert(PartRef::from(part));
+            }
+            for net_name in &node.nets {
+                let folded = omnia_sim::fold_ascii_name(net_name);
+                if let Some(keys) = name_to_net_keys.get(&folded) {
+                    for &key in keys {
+                        nets.insert(key);
+                    }
+                }
+            }
+        }
+        let parts: Vec<PartRef> = parts.into_iter().collect();
+        let mut nets: Vec<NetKey> = nets.into_iter().collect();
+        nets.sort_unstable_by_key(|k| net_key_order(*k));
+        (parts, nets)
+    };
+
+    match err {
+        SimError::ErcFailed(diags) => AgentError::new(ErrorKind::SimErcFailed {
+            diagnostics: diags
+                .iter()
+                .map(|d| map_erc_diagnostic(d, net_keys))
+                .collect(),
+        }),
+        SimError::SingularMatrix { nodes } => {
+            let (parts, nets) = collect_attrs(&nodes);
+            AgentError::new(ErrorKind::SimFailed {
+                kind: SimFailureKind::SingularMatrix,
+                parts,
+                nets,
+            })
+        }
+        SimError::NoConvergence { nodes, .. } => {
+            let (parts, nets) = collect_attrs(&nodes);
+            AgentError::new(ErrorKind::SimFailed {
+                kind: SimFailureKind::NoConvergence,
+                parts,
+                nets,
+            })
+        }
+        SimError::TimestepTooSmall { .. } => AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::TimestepTooSmall,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        }),
+        SimError::WorkerCrashed => AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::WorkerCrashed,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        }),
+        SimError::Cancelled => AgentError::new(ErrorKind::Cancelled),
+        SimError::ResultCapReached => AgentError::new(ErrorKind::SimFailed {
+            kind: SimFailureKind::ResultCapReached,
+            parts: Vec::new(),
+            nets: Vec::new(),
+        }),
+        SimError::EngineUnavailable => AgentError::new(ErrorKind::SimEngineUnavailable { engine }),
+        SimError::MissingSignal { .. } | SimError::InvalidRequest(_) => {
+            AgentError::new(ErrorKind::SimFailed {
+                kind: SimFailureKind::InvalidAnalysis,
+                parts: Vec::new(),
+                nets: Vec::new(),
+            })
+        }
+    }
+}
+
+/// Validates that every stored sample value in `result` is finite (`SD14`, `AINV5`).
+fn verify_result_finite(result: &SimResult, signal_names: &[String]) -> Result<(), AgentError> {
+    for name in signal_names {
+        let trace = result.trace(name).map_err(|_| {
+            AgentError::with_message(ErrorKind::Internal, "simulation trace missing from result")
+        })?;
+        match trace {
+            Trace::Real(_, samples) => {
+                for s in samples {
+                    if !s.t.is_finite() || !s.y.is_finite() {
+                        return Err(AgentError::with_message(
+                            ErrorKind::SimFailed {
+                                kind: SimFailureKind::NoConvergence,
+                                parts: Vec::new(),
+                                nets: Vec::new(),
+                            },
+                            "simulation produced non-finite sample (NaN/Inf)",
+                        ));
+                    }
+                }
+            }
+            Trace::Ac(samples) => {
+                for s in samples {
+                    if !s.hz.is_finite() || !s.magnitude.is_finite() || !s.phase_deg.is_finite() {
+                        return Err(AgentError::with_message(
+                            ErrorKind::SimFailed {
+                                kind: SimFailureKind::NoConvergence,
+                                parts: Vec::new(),
+                                nets: Vec::new(),
+                            },
+                            "simulation produced non-finite AC sample (NaN/Inf)",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+enum JobPhaseState {
+    Pending(Option<Box<PreparedSimRun>>),
+    Running(Box<dyn SimRunHandle>),
+    Done,
+}
+
+/// Cancellable `A3` [`StepJob`] driving an out-of-process `ngspice` worker or in-process
+/// `RIS-C` simulation run (`SD14`, `SQ10`, `SK11`).
+///
+/// Dropping this job while a solver handle is active immediately invokes `SimRunHandle::cancel`
+/// so worker subprocesses never leak on client cancel, document close, or session EOF (`SINV5`).
+pub(crate) struct SimRunJob {
+    engine: EngineName,
+    signal_names: Vec<String>,
+    net_keys: BTreeMap<NetId, NetKey>,
+    name_to_net_keys: BTreeMap<String, Vec<NetKey>>,
+    result_slot: Arc<Mutex<Option<SimResult>>>,
+    state: JobPhaseState,
+    last_percent: Option<u64>,
+}
+
+impl SimRunJob {
+    pub(crate) fn new(
+        prepared: PreparedSimRun,
+        result_slot: Arc<Mutex<Option<SimResult>>>,
+    ) -> Self {
+        let engine = prepared.engine;
+        let signal_names = prepared.signal_names.clone();
+        let net_keys = prepared.net_keys.clone();
+        let name_to_net_keys = prepared.name_to_net_keys.clone();
+        Self {
+            engine,
+            signal_names,
+            net_keys,
+            name_to_net_keys,
+            result_slot,
+            state: JobPhaseState::Pending(Some(Box::new(prepared))),
+            last_percent: None,
+        }
+    }
+}
+
+impl Drop for SimRunJob {
+    fn drop(&mut self) {
+        if let JobPhaseState::Running(handle) = &self.state {
+            handle.cancel();
+        }
+    }
+}
+
+impl StepJob for SimRunJob {
+    fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError> {
+        if cx.is_cancelled() {
+            if let JobPhaseState::Running(handle) =
+                std::mem::replace(&mut self.state, JobPhaseState::Done)
+            {
+                handle.cancel();
+            }
+            return Err(AgentError::new(ErrorKind::Cancelled));
+        }
+
+        match &mut self.state {
+            JobPhaseState::Pending(slot) => {
+                let prepared = slot.take().ok_or_else(|| {
+                    AgentError::with_message(ErrorKind::Internal, "sim job spent")
+                })?;
+                let handle = match prepared.engine {
+                    EngineName::Ngspice => NgspiceEngine::new().start_with_source_map(
+                        prepared.ir,
+                        prepared.source_map,
+                        prepared.analysis,
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                    EngineName::Risc => RiscEngine::new().start_with_source_map(
+                        prepared.ir,
+                        prepared.source_map,
+                        prepared.analysis,
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                }
+                .map_err(|e| {
+                    map_sim_error(e, self.engine, &self.net_keys, &self.name_to_net_keys)
+                })?;
+                self.state = JobPhaseState::Running(handle);
+                self.last_percent = Some(0);
+                cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
+                Ok(StepOutcome::Continue)
+            }
+            JobPhaseState::Running(handle) => match handle.state() {
+                SimState::Completed | SimState::Failed(_) => {
+                    let JobPhaseState::Running(handle) =
+                        std::mem::replace(&mut self.state, JobPhaseState::Done)
+                    else {
+                        unreachable!();
+                    };
+                    if cx.is_cancelled() {
+                        handle.cancel();
+                        return Err(AgentError::new(ErrorKind::Cancelled));
+                    }
+                    let sim_result = handle.wait().map_err(|e| {
+                        map_sim_error(e, self.engine, &self.net_keys, &self.name_to_net_keys)
+                    })?;
+                    verify_result_finite(&sim_result, &self.signal_names)?;
+                    *self
+                        .result_slot
+                        .lock()
+                        .expect("sim result mutex not poisoned") = Some(sim_result);
+                    self.last_percent = Some(100);
+                    cx.report(Progress::new(100, Some(100), "percent").with_message("completed"));
+                    Ok(StepOutcome::Finish(JobOutcome::ReadOnly))
+                }
+                SimState::Idle | SimState::Running { .. } | SimState::Paused { .. } => {
+                    if let SimState::Running {
+                        progress: Some(frac),
+                        ..
+                    } = handle.state()
+                        && frac.is_finite()
+                    {
+                        let pct = ((frac.clamp(0.0, 1.0) * 100.0).round() as u64).min(99);
+                        if self.last_percent.is_none_or(|prev| pct > prev) {
+                            self.last_percent = Some(pct);
+                            cx.report(
+                                Progress::new(pct, Some(100), "percent").with_message("running"),
+                            );
+                        }
+                    }
+                    thread::sleep(POLL_BACKOFF);
+                    Ok(StepOutcome::Continue)
+                }
+            },
+            JobPhaseState::Done => Err(AgentError::with_message(
+                ErrorKind::Internal,
+                "sim job already completed",
+            )),
+        }
+    }
+}
+
+/// Parses a canonical decimal page offset cursor (`"0"`, `"500"`, ...).
+fn parse_cursor(cursor: Option<&str>) -> Result<usize, AgentError> {
+    let Some(raw) = cursor else {
+        return Ok(0);
+    };
+    let canonical = !raw.is_empty()
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && (raw == "0" || !raw.starts_with('0'));
+    if !canonical {
+        return Err(AgentError::with_message(
+            ErrorKind::SchemaViolation {
+                path: CURSOR_PATH.to_owned(),
+            },
+            "cursor must be a canonical non-negative integer offset",
+        ));
+    }
+    raw.parse::<usize>().map_err(|_| {
+        AgentError::with_message(
+            ErrorKind::SchemaViolation {
+                path: CURSOR_PATH.to_owned(),
+            },
+            "cursor offset out of range",
+        )
+    })
+}
+
+fn finite_or_err(value: f64) -> Result<FiniteNum, AgentError> {
+    FiniteNum::new(value).ok_or_else(|| {
+        AgentError::with_message(
+            ErrorKind::SimFailed {
+                kind: SimFailureKind::NoConvergence,
+                parts: Vec::new(),
+                nets: Vec::new(),
+            },
+            "simulation result contains non-finite value (NaN/Inf)",
+        )
+    })
+}
+
+/// Reads a paged/decimated waveform slice or operating-point table (`SD14`, `AINV5`).
+pub(crate) fn sim_results(
+    sim_run_id: JobId,
+    record: &SimRunRecord,
+    result: &SimResult,
+    args: &SimResultsArgs,
+) -> Result<SimResultsResult, AgentError> {
+    let offset = parse_cursor(args.cursor.as_deref())?;
+    let limit = usize::try_from(args.limit.unwrap_or(DEFAULT_PAGE_SIZE)).unwrap_or(usize::MAX);
+    let stride = usize::try_from(args.stride.unwrap_or(1))
+        .unwrap_or(1)
+        .max(1);
+
+    if record.kind == SimTraceKind::OperatingPoint && args.signal.is_none() {
+        let mut rows = Vec::with_capacity(record.signal_names.len());
+        for name in &record.signal_names {
+            if let Ok(Trace::Real(TraceKind::OperatingPoint, samples)) = result.trace(name)
+                && let Some(first) = samples.first()
+            {
+                rows.push(SimOpEntry {
+                    signal: name.clone(),
+                    value: finite_or_err(first.y)?,
+                });
+            }
+        }
+        let total = rows.len();
+        let page: Vec<SimOpEntry> = rows.into_iter().skip(offset).take(limit).collect();
+        let next_cursor = (offset.saturating_add(page.len()) < total)
+            .then(|| offset.saturating_add(page.len()).to_string());
+        return Ok(SimResultsResult {
+            sim_run_id,
+            engine: record.engine,
+            kind: record.kind,
+            signals: record.signal_names.clone(),
+            signal: None,
+            operating_point: page,
+            samples: Vec::new(),
+            ac_samples: Vec::new(),
+            total: u64::try_from(total).unwrap_or(u64::MAX),
+            next_cursor,
+        });
+    }
+
+    let selected = match args.signal.as_deref() {
+        Some(name) => {
+            if !record.signal_names.iter().any(|s| s == name) {
+                return Err(AgentError::new(ErrorKind::SimSignalNotFound { sim_run_id }));
+            }
+            Some(name)
+        }
+        None => record.signal_names.first().map(String::as_str),
+    };
+
+    let Some(signal) = selected else {
+        return Ok(SimResultsResult {
+            sim_run_id,
+            engine: record.engine,
+            kind: record.kind,
+            signals: record.signal_names.clone(),
+            signal: None,
+            operating_point: Vec::new(),
+            samples: Vec::new(),
+            ac_samples: Vec::new(),
+            total: 0,
+            next_cursor: None,
+        });
+    };
+
+    let trace = result
+        .trace(signal)
+        .map_err(|_| AgentError::new(ErrorKind::SimSignalNotFound { sim_run_id }))?;
+
+    match trace {
+        Trace::Real(_, samples) => {
+            let total_strided = if samples.is_empty() {
+                0
+            } else {
+                1 + (samples.len() - 1) / stride
+            };
+            let mut page = Vec::new();
+            for s in samples.iter().step_by(stride).skip(offset).take(limit) {
+                page.push(SimSample {
+                    x: finite_or_err(s.t)?,
+                    y: finite_or_err(s.y)?,
+                });
+            }
+            let next_cursor = (offset.saturating_add(page.len()) < total_strided)
+                .then(|| offset.saturating_add(page.len()).to_string());
+            Ok(SimResultsResult {
+                sim_run_id,
+                engine: record.engine,
+                kind: record.kind,
+                signals: record.signal_names.clone(),
+                signal: Some(signal.to_owned()),
+                operating_point: Vec::new(),
+                samples: page,
+                ac_samples: Vec::new(),
+                total: u64::try_from(total_strided).unwrap_or(u64::MAX),
+                next_cursor,
+            })
+        }
+        Trace::Ac(ac_samples) => {
+            let total_strided = if ac_samples.is_empty() {
+                0
+            } else {
+                1 + (ac_samples.len() - 1) / stride
+            };
+            let mut page = Vec::new();
+            for s in ac_samples.iter().step_by(stride).skip(offset).take(limit) {
+                page.push(SimAcSample {
+                    hz: finite_or_err(s.hz)?,
+                    magnitude: finite_or_err(s.magnitude)?,
+                    phase_deg: finite_or_err(s.phase_deg)?,
+                });
+            }
+            let next_cursor = (offset.saturating_add(page.len()) < total_strided)
+                .then(|| offset.saturating_add(page.len()).to_string());
+            Ok(SimResultsResult {
+                sim_run_id,
+                engine: record.engine,
+                kind: record.kind,
+                signals: record.signal_names.clone(),
+                signal: Some(signal.to_owned()),
+                operating_point: Vec::new(),
+                samples: Vec::new(),
+                ac_samples: page,
+                total: u64::try_from(total_strided).unwrap_or(u64::MAX),
+                next_cursor,
+            })
+        }
+    }
+}
+
+fn slice_real_window(
+    samples: &[Sample],
+    t_start: Option<FiniteNum>,
+    t_stop: Option<FiniteNum>,
+) -> Vec<Sample> {
+    let lo = t_start.map_or(f64::NEG_INFINITY, FiniteNum::get);
+    let hi = t_stop.map_or(f64::INFINITY, FiniteNum::get);
+    samples
+        .iter()
+        .copied()
+        .filter(|s| s.t >= lo && s.t <= hi)
+        .collect()
+}
+
+fn slice_ac_window(
+    samples: &[AcSample],
+    t_start: Option<FiniteNum>,
+    t_stop: Option<FiniteNum>,
+) -> Vec<AcSample> {
+    let lo = t_start.map_or(f64::NEG_INFINITY, FiniteNum::get);
+    let hi = t_stop.map_or(f64::INFINITY, FiniteNum::get);
+    samples
+        .iter()
+        .copied()
+        .filter(|s| s.hz >= lo && s.hz <= hi)
+        .collect()
+}
+
+fn vmin(samples: &[Sample]) -> Option<f64> {
+    let first = samples.first()?;
+    let mut low = first.y;
+    for s in samples {
+        if !s.t.is_finite() || !s.y.is_finite() {
+            return None;
+        }
+        low = low.min(s.y);
+    }
+    low.is_finite().then_some(low)
+}
+
+fn vmax(samples: &[Sample]) -> Option<f64> {
+    let first = samples.first()?;
+    let mut high = first.y;
+    for s in samples {
+        if !s.t.is_finite() || !s.y.is_finite() {
+            return None;
+        }
+        high = high.max(s.y);
+    }
+    high.is_finite().then_some(high)
+}
+
+/// First complete falling 90%-to-10% transition in seconds (exact mirror of
+/// `omnia_sim::measure::rise_time`, `SD14`).
+fn fall_time(samples: &[Sample]) -> Option<f64> {
+    let low = vmin(samples)?;
+    let high = vmax(samples)?;
+    if samples.windows(2).any(|p| p[0].t > p[1].t) {
+        return None;
+    }
+    let span = samples.last()?.t - samples.first()?.t;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let lower = low * 0.9 + high * 0.1;
+    let upper = low * 0.1 + high * 0.9;
+    if lower >= upper {
+        return None;
+    }
+    let falling = |a: Sample, b: Sample, level: f64| a.y > level && b.y <= level;
+    let crossing = |a: Sample, b: Sample, level: f64| {
+        let span_y = b.y - a.y;
+        let frac = if span_y.is_finite() {
+            (level - a.y) / span_y
+        } else {
+            (level * 0.5 - a.y * 0.5) / (b.y * 0.5 - a.y * 0.5)
+        };
+        a.t + frac * (b.t - a.t)
+    };
+    let mut start = None;
+    for pair in samples.windows(2) {
+        let [a, b] = [pair[0], pair[1]];
+        if b.y > upper {
+            start = None;
+        } else if falling(a, b, upper) {
+            start = Some(crossing(a, b, upper));
+        }
+        if falling(a, b, lower)
+            && let Some(start) = start
+        {
+            let dt = crossing(a, b, lower) - start;
+            return dt.is_finite().then_some(dt);
+        }
+    }
+    None
+}
+
+/// Computes deterministic measurements on a probed signal of a completed run (`SD14`, `AINV5`).
+pub(crate) fn sim_measure(
+    sim_run_id: JobId,
+    result: &SimResult,
+    args: &SimMeasureArgs,
+) -> Result<SimMeasureResult, AgentError> {
+    if let (Some(lo), Some(hi)) = (args.t_start, args.t_stop)
+        && lo.get() > hi.get()
+    {
+        return Err(AgentError::with_message(
+            ErrorKind::SchemaViolation {
+                path: "/params".to_owned(),
+            },
+            "t_start must be <= t_stop",
+        ));
+    }
+
+    let trace = result
+        .trace(&args.signal)
+        .map_err(|_| AgentError::new(ErrorKind::SimSignalNotFound { sim_run_id }))?;
+
+    let measures = match trace {
+        Trace::Real(_, samples) => {
+            let owned;
+            let slice: &[Sample] = if args.t_start.is_some() || args.t_stop.is_some() {
+                owned = slice_real_window(samples, args.t_start, args.t_stop);
+                &owned
+            } else {
+                samples
+            };
+            args.measures
+                .iter()
+                .map(|&name| {
+                    let raw = match name {
+                        MeasureName::Vpp => measure::vpp(slice),
+                        MeasureName::Vrms => measure::vrms(slice),
+                        MeasureName::Vavg => measure::vavg(slice),
+                        MeasureName::Vmin => vmin(slice),
+                        MeasureName::Vmax => vmax(slice),
+                        MeasureName::Freq => measure::freq(slice),
+                        MeasureName::Duty => measure::duty(slice),
+                        MeasureName::RiseTime => measure::rise_time(slice),
+                        MeasureName::FallTime => fall_time(slice),
+                        MeasureName::Bandwidth3db | MeasureName::PhaseMargin => None,
+                    };
+                    SimMeasureEntry {
+                        name,
+                        value: raw.and_then(FiniteNum::new),
+                    }
+                })
+                .collect()
+        }
+        Trace::Ac(samples) => {
+            let owned;
+            let slice: &[AcSample] = if args.t_start.is_some() || args.t_stop.is_some() {
+                owned = slice_ac_window(samples, args.t_start, args.t_stop);
+                &owned
+            } else {
+                samples
+            };
+            args.measures
+                .iter()
+                .map(|&name| {
+                    let raw = match name {
+                        MeasureName::Bandwidth3db => measure::bandwidth_3db(slice),
+                        MeasureName::PhaseMargin => measure::phase_margin(slice),
+                        MeasureName::Vpp
+                        | MeasureName::Vrms
+                        | MeasureName::Vavg
+                        | MeasureName::Vmin
+                        | MeasureName::Vmax
+                        | MeasureName::Freq
+                        | MeasureName::Duty
+                        | MeasureName::RiseTime
+                        | MeasureName::FallTime => None,
+                    };
+                    SimMeasureEntry {
+                        name,
+                        value: raw.and_then(FiniteNum::new),
+                    }
+                })
+                .collect()
+        }
+    };
+
+    Ok(SimMeasureResult {
+        sim_run_id,
+        signal: args.signal.clone(),
+        measures,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use omnia_doc::{Command, Doc, ItemId, Label, Orient, PIN_LATTICE_NM, Pt};
+    use omnia_parts::Catalog;
+
+    use super::*;
+    use crate::{
+        AgentService, CancelToken, ErrorCode, NoopProgress, OpName, Output, Request, Response,
+        schema::{JobPhase, Operation, SimErcArgs},
+    };
+
+    const L: i32 = PIN_LATTICE_NM;
+
+    fn pt(x: i32, y: i32) -> Pt {
+        Pt::new(x * L, y * L).expect("valid pt")
+    }
+
+    /// Builds a modelled RC low-pass filter (`V1` sine 1 kHz + AC 1V, `R1 = 1k`,
+    /// `C1 = 159.15494309n` -> f_3dB = 1000 Hz, grounded with `GND`).
+    fn build_rc_filter_doc() -> Doc {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+
+        // Place V1 (default 1V AC + 1V 1kHz sine), R1 (1k), C1 (159.15494309n), GND.
+        let v1_change = doc
+            .apply(
+                catalog
+                    .place_command("omnia:vsource-ac", pt(0, 0), Orient::IDENTITY, "V1".into())
+                    .expect("place V1"),
+            )
+            .expect("apply V1");
+        let v1_id = match v1_change.added.as_slice() {
+            [ItemId::Part(id)] => *id,
+            other => panic!("expected one part, got {other:?}"),
+        };
+
+        let r1_change = doc
+            .apply(
+                catalog
+                    .place_command_with_value(
+                        "omnia:resistor",
+                        pt(20, 0),
+                        Orient::IDENTITY,
+                        "R1".into(),
+                        Some("1k"),
+                    )
+                    .expect("place R1"),
+            )
+            .expect("apply R1");
+        let r1_id = match r1_change.added.as_slice() {
+            [ItemId::Part(id)] => *id,
+            other => panic!("expected one part, got {other:?}"),
+        };
+
+        let c1_change = doc
+            .apply(
+                catalog
+                    .place_command_with_value(
+                        "omnia:capacitor",
+                        pt(40, 0),
+                        Orient::IDENTITY,
+                        "C1".into(),
+                        Some("159.15494309n"),
+                    )
+                    .expect("place C1"),
+            )
+            .expect("apply C1");
+        let c1_id = match c1_change.added.as_slice() {
+            [ItemId::Part(id)] => *id,
+            other => panic!("expected one part, got {other:?}"),
+        };
+
+        let gnd_change = doc
+            .apply(
+                catalog
+                    .place_command("omnia:ground", pt(0, 20), Orient::IDENTITY, "".into())
+                    .expect("place GND"),
+            )
+            .expect("apply GND");
+        let gnd_id = match gnd_change.added.as_slice() {
+            [ItemId::Part(id)] => *id,
+            other => panic!("expected one part, got {other:?}"),
+        };
+
+        // Connect pins via net labels: V1(+) <-> R1(0) = "in"; R1(1) <-> C1(0) = "out";
+        // V1(-), C1(1), GND(0) = "com".
+        let v1_pins = doc.pins(v1_id).unwrap().to_vec();
+        let r1_pins = doc.pins(r1_id).unwrap().to_vec();
+        let c1_pins = doc.pins(c1_id).unwrap().to_vec();
+        let gnd_pins = doc.pins(gnd_id).unwrap().to_vec();
+
+        doc.apply(Command::Batch(vec![
+            Command::AddLabel(Label {
+                at: v1_pins[0],
+                text: "in".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r1_pins[0],
+                text: "in".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r1_pins[1],
+                text: "out".into(),
+            }),
+            Command::AddLabel(Label {
+                at: c1_pins[0],
+                text: "out".into(),
+            }),
+            Command::AddLabel(Label {
+                at: v1_pins[1],
+                text: "com".into(),
+            }),
+            Command::AddLabel(Label {
+                at: c1_pins[1],
+                text: "com".into(),
+            }),
+            Command::AddLabel(Label {
+                at: gnd_pins[0],
+                text: "com".into(),
+            }),
+        ]))
+        .expect("apply net labels");
+
+        doc
+    }
+
+    fn drain_job(svc: &mut AgentService, session: crate::SessionId, job_id: JobId) -> JobPhase {
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        for _ in 0..10_000 {
+            let status = svc.job_status(session, job_id).unwrap();
+            if status.state.is_terminal() {
+                return status.state;
+            }
+            let mut cx = CallContext::new(&cancel, &mut sink);
+            if svc.poll_job(session, &mut cx).is_none() {
+                break;
+            }
+        }
+        svc.job_status(session, job_id).unwrap().state
+    }
+
+    #[test]
+    fn s4_1_finite_num_normalises_negative_zero_and_rejects_non_finite() {
+        assert_eq!(FiniteNum::new(f64::NAN), None);
+        assert_eq!(FiniteNum::new(f64::INFINITY), None);
+        assert_eq!(FiniteNum::new(f64::NEG_INFINITY), None);
+
+        let neg_zero = FiniteNum::new(-0.0).expect("-0.0 normalises");
+        let pos_zero = FiniteNum::new(0.0).expect("0.0 valid");
+        assert_eq!(neg_zero, pos_zero);
+        assert_eq!(neg_zero.get().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(serde_json::to_string(&neg_zero).unwrap(), "0.0");
+
+        // JSON -0.0 and 0.0 decode identically and produce byte-identical canonical JSON (AINV5).
+        let a = Request::from_slice(
+            br#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":1e-5,"stop_s":1e-3,"start_s":-0.0}}}"#,
+        )
+        .unwrap();
+        let b = Request::from_slice(
+            br#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":0.00001,"stop_s":0.001,"start_s":0.0}}}"#,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.to_json(), b.to_json());
+
+        // Non-finite overflow (1e400) and non-JSON NaN/Infinity rejected cleanly on sim_run.
+        for bad in [
+            r#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":1e400,"stop_s":1.0}}}"#,
+            r#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":-1e400,"stop_s":1.0}}}"#,
+            r#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":NaN,"stop_s":1.0}}}"#,
+            r#"{"op":"sim_run","params":{"doc_id":"d1","analysis":{"kind":"tran","step_s":Infinity,"stop_s":1.0}}}"#,
+        ] {
+            let err = Request::from_slice(bad.as_bytes()).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::InvalidRequest, "bad={bad}");
+        }
+
+        // String "NaN" / "Infinity" rejected as schema_violation.
+        let str_nan = Request::from_arguments(
+            OpName::SimRun,
+            br#"{"doc_id":"d1","analysis":{"kind":"tran","step_s":"NaN","stop_s":1.0}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(str_nan.code(), ErrorCode::SchemaViolation);
+
+        // Non-sim operations keep strict AD12 integer-only parsing (XD8).
+        let non_sim = Request::from_slice(
+            br#"{"op":"inspect","params":{"doc_id":"d1","include":["summary"],"limit":10.0}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(non_sim.code(), ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn s4_1_erc_preflight_and_rc_filter_ac_tran_measures() {
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+
+        // 1. Ungrounded resistor triggers ERC001 and blocks sim_run before spawning a job.
+        let mut bad_doc = Doc::new();
+        bad_doc
+            .apply(
+                Catalog::builtin()
+                    .place_command_with_value(
+                        "omnia:resistor",
+                        pt(0, 0),
+                        Orient::IDENTITY,
+                        "R1".into(),
+                        Some("1k"),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        let (bad_id, _) = svc.adopt(session, bad_doc, None).unwrap();
+        let erc_resp = svc.handle(
+            session,
+            &Request::new(Operation::SimErc(SimErcArgs { doc_id: bad_id }), None).unwrap(),
+        );
+        let Output::SimErc(erc) = erc_resp.outcome().as_ref().unwrap() else {
+            panic!("expected SimErc");
+        };
+        assert!(erc.blocks_run);
+        assert!(erc.diagnostics.iter().any(|d| d.code == ErcCodeDto::Erc001));
+
+        let blocked = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id: bad_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Op {},
+                    probes: Vec::new(),
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let err = blocked.outcome().as_ref().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::SimErcFailed);
+        assert!(
+            svc.list_jobs(session).is_empty(),
+            "blocked run creates no job"
+        );
+
+        // 2. Valid RC filter passes ERC, fails preflight on missing probe (ERC005).
+        let rc_doc = build_rc_filter_doc();
+        let rc_before = rc_doc.fork();
+        let (doc_id, _) = svc.adopt(session, rc_doc, None).unwrap();
+
+        let erc_ok = svc.handle(
+            session,
+            &Request::new(Operation::SimErc(SimErcArgs { doc_id }), None).unwrap(),
+        );
+        let Output::SimErc(erc_res) = erc_ok.outcome().as_ref().unwrap() else {
+            panic!("expected SimErc");
+        };
+        assert!(!erc_res.blocks_run, "RC filter ERC failed: {erc_res:?}");
+
+        let bad_probe = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Op {},
+                    probes: vec![SimProbe::NetVoltage {
+                        name: "missing".into(),
+                        net: "no_such_net".into(),
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let err = bad_probe.outcome().as_ref().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::SimErcFailed);
+        let ErrorKind::SimErcFailed { diagnostics } = &err.kind else {
+            panic!("expected SimErcFailed");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == ErcCodeDto::Erc005 && d.probe.as_deref() == Some("missing"))
+        );
+
+        // 3. AC sweep on RIS-C: verify bandwidth_3db ≈ 1000 Hz within SK5 and paging/stride.
+        let ac_start = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Ac {
+                        sweep: AcSweepName::Dec,
+                        points: 40,
+                        f_start_hz: FiniteNum::new(10.0).unwrap(),
+                        f_stop_hz: FiniteNum::new(100_000.0).unwrap(),
+                    },
+                    probes: vec![SimProbe::NetVoltage {
+                        name: "vout".into(),
+                        net: "out".into(),
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimRun(job) = ac_start.outcome().as_ref().unwrap() else {
+            panic!("expected SimRun");
+        };
+        let ac_run_id = job.job_id;
+        assert_eq!(drain_job(&mut svc, session, ac_run_id), JobPhase::Succeeded);
+
+        let res_req = Request::new(
+            Operation::SimResults(SimResultsArgs {
+                doc_id,
+                sim_run_id: ac_run_id,
+                signal: Some("vout".into()),
+                cursor: None,
+                limit: Some(10),
+                stride: Some(2),
+            }),
+            None,
+        )
+        .unwrap();
+        let res_a = svc.handle(session, &res_req);
+        let res_b = svc.handle(session, &res_req);
+        assert_eq!(
+            res_a.to_json(),
+            res_b.to_json(),
+            "AINV5 byte-identical JSON"
+        );
+        let Output::SimResults(page) = res_a.outcome().as_ref().unwrap() else {
+            panic!("expected SimResults");
+        };
+        assert_eq!(page.kind, SimTraceKind::Ac);
+        assert_eq!(page.ac_samples.len(), 10);
+        assert!(page.next_cursor.is_some());
+
+        let meas_resp = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimMeasure(SimMeasureArgs {
+                    doc_id,
+                    sim_run_id: ac_run_id,
+                    signal: "vout".into(),
+                    measures: vec![MeasureName::Bandwidth3db, MeasureName::Vpp],
+                    t_start: None,
+                    t_stop: None,
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimMeasure(meas) = meas_resp.outcome().as_ref().unwrap() else {
+            panic!("expected SimMeasure");
+        };
+        let bw = meas.measures[0].value.expect("bandwidth_3db defined").get();
+        let expected_bw = 1.0 / (2.0 * PI * 1000.0 * 159.15494309e-9);
+        let rel_err = (bw - expected_bw).abs() / expected_bw;
+        assert!(
+            rel_err < 0.005,
+            "bandwidth_3db={bw} Hz vs expected {expected_bw} Hz (rel_err={rel_err})"
+        );
+        assert_eq!(meas.measures[1].value, None, "vpp undefined on AC trace");
+
+        // 4. TRAN on RIS-C: verify freq ≈ 1000 Hz and NetKeyVoltage probe works.
+        let nets_resp = svc.handle(
+            session,
+            &Request::new(
+                Operation::Nets(crate::schema::NetsArgs {
+                    doc_id,
+                    at: None,
+                    wire: None,
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::Nets(nets) = nets_resp.outcome().as_ref().unwrap() else {
+            panic!("expected Nets");
+        };
+        let out_net = nets
+            .nets
+            .iter()
+            .find(|n| {
+                n.labels.iter().any(|l| {
+                    svc.document(session, doc_id)
+                        .unwrap()
+                        .label((*l).into())
+                        .is_some_and(|lbl| lbl.text.as_ref() == "out")
+                })
+            })
+            .expect("find out net key");
+
+        let tran_start = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Tran {
+                        step_s: FiniteNum::new(20e-6).unwrap(),
+                        stop_s: FiniteNum::new(10e-3).unwrap(),
+                        start_s: None,
+                        max_step_s: None,
+                        uic: false,
+                    },
+                    probes: vec![SimProbe::NetKeyVoltage {
+                        name: "vout_key".into(),
+                        net: out_net.key,
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimRun(tran_job) = tran_start.outcome().as_ref().unwrap() else {
+            panic!("expected SimRun");
+        };
+        assert_eq!(
+            drain_job(&mut svc, session, tran_job.job_id),
+            JobPhase::Succeeded
+        );
+        let tran_meas = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimMeasure(SimMeasureArgs {
+                    doc_id,
+                    sim_run_id: tran_job.job_id,
+                    signal: "vout_key".into(),
+                    measures: vec![
+                        MeasureName::Freq,
+                        MeasureName::Vpp,
+                        MeasureName::Vmin,
+                        MeasureName::Vmax,
+                        MeasureName::Vrms,
+                        MeasureName::Vavg,
+                        MeasureName::Duty,
+                        MeasureName::RiseTime,
+                        MeasureName::FallTime,
+                    ],
+                    t_start: Some(FiniteNum::new(3e-3).unwrap()),
+                    t_stop: Some(FiniteNum::new(10e-3).unwrap()),
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimMeasure(tm) = tran_meas.outcome().as_ref().unwrap() else {
+            panic!("expected SimMeasure");
+        };
+        let freq = tm.measures[0].value.expect("freq defined").get();
+        assert!(
+            (freq - 1000.0).abs() / 1000.0 < 0.005,
+            "RC sine freq={freq} Hz (expected 1000 Hz)"
+        );
+        assert!(tm.measures[7].value.is_some(), "rise_time defined");
+        assert!(tm.measures[8].value.is_some(), "fall_time defined");
+
+        // Verify AINV3: document never changed across all sim operations.
+        assert!(
+            svc.document(session, doc_id)
+                .unwrap()
+                .content_eq(&rc_before)
+        );
+        assert_eq!(
+            svc.document(session, doc_id).unwrap().revision(),
+            rc_before.revision()
+        );
+        // Verify Response::from_slice round-trips all sim responses cleanly.
+        assert_eq!(
+            Response::from_slice(OpName::SimMeasure, tran_meas.to_json().as_bytes()).unwrap(),
+            tran_meas
+        );
+    }
+
+    #[test]
+    fn s4_1_cancel_sim_run_cleanly() {
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+        let (doc_id, _) = svc.adopt(session, build_rc_filter_doc(), None).unwrap();
+
+        let start = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Tran {
+                        step_s: FiniteNum::new(1e-6).unwrap(),
+                        stop_s: FiniteNum::new(5.0).unwrap(),
+                        start_s: None,
+                        max_step_s: None,
+                        uic: false,
+                    },
+                    probes: vec![SimProbe::NetVoltage {
+                        name: "vout".into(),
+                        net: "out".into(),
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimRun(job) = start.outcome().as_ref().unwrap() else {
+            panic!("expected SimRun");
+        };
+        let job_id = job.job_id;
+        // Advance once so the solver thread is actually Running.
+        let cancel_tok = CancelToken::new();
+        let mut sink = NoopProgress;
+        let _ = svc.poll_job(session, &mut CallContext::new(&cancel_tok, &mut sink));
+
+        // Cancel via job_cancel and advance once to finalize cancellation.
+        let _ = svc.handle(
+            session,
+            &Request::new(
+                Operation::JobCancel(crate::schema::JobArgs { job_id }),
+                None,
+            )
+            .unwrap(),
+        );
+        let _ = svc.poll_job(session, &mut CallContext::new(&cancel_tok, &mut sink));
+        let status = svc.job_status(session, job_id).unwrap();
+        assert_eq!(status.state, JobPhase::CancelledByClient);
+
+        // sim_results on cancelled run returns sim_not_ready.
+        let res = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimResults(SimResultsArgs {
+                    doc_id,
+                    sim_run_id: job_id,
+                    signal: Some("vout".into()),
+                    cursor: None,
+                    limit: None,
+                    stride: None,
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let err = res.outcome().as_ref().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::SimNotReady);
+        assert!(err.retryable());
+    }
+}

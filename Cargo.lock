@@ -3862,7 +3862,12 @@ dependencies = [
 name = "omnia-agent"
 version = "0.1.0"
 dependencies = [
+ "omnia-circuit",
  "omnia-doc",
+ "omnia-parts",
+ "omnia-sim",
+ "omnia-sim-ngspice",
+ "omnia-sim-risc",
  "omnia-symbols",
  "omnia-theme",
  "proptest",
@@ -3943,6 +3948,9 @@ name = "omnia-cli"
 version = "0.1.0"
 dependencies = [
  "omnia-agent",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-sim-ngspice",
  "serde_json",
 ]
 
