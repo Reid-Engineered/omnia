@@ -1,0 +1,32 @@
+// TC-count-01: Part with two pins on the same net, 9 connected pins in all -> counts 9: pins, not nets.
+(
+    id: "TC-count-01",
+    description: "Part with two pins on the same net, 9 connected pins in all",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0), Grid(2, 0), Grid(4, 0), Grid(6, 0), Grid(8, 0), Grid(10, 0), Grid(12, 0), Grid(14, 0), Grid(16, 0), Grid(18, 0)],
+                bounds: (Grid(0, -1), Grid(18, 1)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(2, 0)),
+            (Grid(4, 0), Grid(4, -2)),
+            (Grid(6, 0), Grid(6, -2)),
+            (Grid(8, 0), Grid(8, -2)),
+            (Grid(10, 0), Grid(10, -2)),
+            (Grid(12, 0), Grid(12, -2)),
+            (Grid(14, 0), Grid(14, -2)),
+            (Grid(16, 0), Grid(16, -2)),
+        ],
+    ),
+    action: CountConnectedPins(part: 0),
+    expected: Count(
+        count: 9,
+        net_checks: [
+            (a: Grid(0, 0), b: Grid(2, 0), same_net: true),
+        ],
+    ),
+)

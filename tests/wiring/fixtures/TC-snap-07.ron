@@ -1,0 +1,28 @@
+// TC-snap-07: Pin that already has two wires -> accepted.
+(
+    id: "TC-snap-07",
+    description: "Pin that already has two wires",
+    initial: (
+        parts: [
+            (
+                designator: "P0",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(4, 0)),
+            (Grid(0, 0), Grid(0, 4)),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Px100(3, 4),
+                expected: Pin(part: 0, pin: 0, at: Grid(0, 0)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)
