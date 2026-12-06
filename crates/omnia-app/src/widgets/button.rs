@@ -392,7 +392,8 @@ impl RenderOnce for IconButton {
         let debug_id = self.id.to_string();
         let element_id = self.id.clone();
         let icon_color = if self.disabled {
-            active_theme.text_muted
+            // UQ1/UD20: `text/muted` fails 3.0:1 in Gray; step up to `text/secondary`.
+            active_theme.text_secondary
         } else if self.active {
             active_theme.text_primary
         } else {
@@ -640,10 +641,12 @@ impl RenderOnce for TextButton {
         let debug_id = self.id.to_string();
         let element_id = self.id.clone();
         let (bg, fg, shortcut_fg) = if self.disabled {
+            // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1 on
+            // `bg/inset`; use `text/primary`.
             (
                 active_theme.bg_inset,
-                active_theme.text_muted,
-                active_theme.text_muted,
+                active_theme.text_primary,
+                active_theme.text_primary,
             )
         } else {
             match self.variant {
