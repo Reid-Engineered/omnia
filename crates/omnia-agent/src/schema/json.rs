@@ -524,6 +524,252 @@ fn job_args(g: &mut Gen) -> Value {
     obj(vec![("job_id", g.r("JobId", job_id))], &["job_id"])
 }
 
+fn finite_num(_: &mut Gen) -> Value {
+    described(
+        json!({ "type": "number" }),
+        "A finite IEEE-754 number; NaN/Inf rejected, -0.0 normalised to 0.0 (SD14).",
+    )
+}
+
+fn sim_analysis(g: &mut Gen) -> Value {
+    let n = g.r("FiniteNum", finite_num);
+    tagged(
+        "kind",
+        vec![
+            ("op", vec![], &[]),
+            (
+                "tran",
+                vec![
+                    ("step_s", n.clone()),
+                    ("stop_s", n.clone()),
+                    ("start_s", n.clone()),
+                    ("max_step_s", n.clone()),
+                    ("uic", boolean()),
+                ],
+                &["step_s", "stop_s"],
+            ),
+            (
+                "ac",
+                vec![
+                    ("sweep", enum_of(["dec", "oct", "lin"])),
+                    ("points", u32_()),
+                    ("f_start_hz", n.clone()),
+                    ("f_stop_hz", n.clone()),
+                ],
+                &["sweep", "points", "f_start_hz", "f_stop_hz"],
+            ),
+            (
+                "dc",
+                vec![
+                    ("source", g.r("PartRef", part_ref)),
+                    ("start", n.clone()),
+                    ("stop", n.clone()),
+                    ("step", n),
+                ],
+                &["source", "start", "stop", "step"],
+            ),
+        ],
+    )
+}
+
+fn engine_name(_: &mut Gen) -> Value {
+    enum_of(["ngspice", "risc"])
+}
+
+fn measure_name(_: &mut Gen) -> Value {
+    enum_of([
+        "vpp",
+        "vrms",
+        "vavg",
+        "vmin",
+        "vmax",
+        "freq",
+        "duty",
+        "rise_time",
+        "fall_time",
+        "bandwidth_3db",
+        "phase_margin",
+    ])
+}
+
+fn sim_probe(g: &mut Gen) -> Value {
+    tagged(
+        "kind",
+        vec![
+            (
+                "net_voltage",
+                vec![("name", string()), ("net", string())],
+                &["name", "net"],
+            ),
+            (
+                "net_key_voltage",
+                vec![("name", string()), ("net", g.r("NetKey", net_key))],
+                &["name", "net"],
+            ),
+            (
+                "diff_voltage",
+                vec![("name", string()), ("pos", string()), ("neg", string())],
+                &["name", "pos", "neg"],
+            ),
+            (
+                "branch_current",
+                vec![("name", string()), ("part", g.r("PartRef", part_ref))],
+                &["name", "part"],
+            ),
+        ],
+    )
+}
+
+fn sim_erc_args(g: &mut Gen) -> Value {
+    obj(vec![("doc_id", g.r("DocId", doc_id))], &["doc_id"])
+}
+
+fn sim_run_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("engine", g.r("EngineName", engine_name)),
+            ("analysis", g.r("SimAnalysis", sim_analysis)),
+            ("probes", array(g.r("SimProbe", sim_probe))),
+        ],
+        &["doc_id", "analysis"],
+    )
+}
+
+fn sim_results_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("sim_run_id", g.r("JobId", job_id)),
+            ("signal", string()),
+            ("cursor", string()),
+            ("limit", page_limit()),
+            (
+                "stride",
+                json!({ "type": "integer", "minimum": 1, "maximum": u32::MAX }),
+            ),
+        ],
+        &["doc_id", "sim_run_id"],
+    )
+}
+
+fn sim_measure_args(g: &mut Gen) -> Value {
+    let n = g.r("FiniteNum", finite_num);
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("sim_run_id", g.r("JobId", job_id)),
+            ("signal", string()),
+            ("measures", array(g.r("MeasureName", measure_name))),
+            ("t_start", n.clone()),
+            ("t_stop", n),
+        ],
+        &["doc_id", "sim_run_id", "signal", "measures"],
+    )
+}
+
+fn erc_diagnostic(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("severity", enum_of(["error", "warning", "info"])),
+            (
+                "code",
+                enum_of([
+                    "ERC001", "ERC002", "ERC003", "ERC004", "ERC005", "ERC006", "ERC008", "ERC009",
+                    "ERC010",
+                ]),
+            ),
+            ("parts", array(g.r("PartRef", part_ref))),
+            ("pin", u32_()),
+            ("nets", array(g.r("NetKey", net_key))),
+            ("probe", string()),
+            ("requested_net", string()),
+            ("message", string()),
+            ("hint", string()),
+        ],
+        &["severity", "code", "parts", "message"],
+    )
+}
+
+fn sim_erc_result(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("diagnostics", array(g.r("ErcDiagnostic", erc_diagnostic))),
+            ("blocks_run", boolean()),
+        ],
+        &["diagnostics", "blocks_run"],
+    )
+}
+
+fn sim_op_entry(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("signal", string()),
+            ("value", g.r("FiniteNum", finite_num)),
+        ],
+        &["signal", "value"],
+    )
+}
+
+fn sim_sample(g: &mut Gen) -> Value {
+    let n = g.r("FiniteNum", finite_num);
+    obj(vec![("x", n.clone()), ("y", n)], &["x", "y"])
+}
+
+fn sim_ac_sample(g: &mut Gen) -> Value {
+    let n = g.r("FiniteNum", finite_num);
+    obj(
+        vec![
+            ("hz", n.clone()),
+            ("magnitude", n.clone()),
+            ("phase_deg", n),
+        ],
+        &["hz", "magnitude", "phase_deg"],
+    )
+}
+
+fn sim_results_result(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("sim_run_id", g.r("JobId", job_id)),
+            ("engine", g.r("EngineName", engine_name)),
+            (
+                "kind",
+                enum_of(["operating_point", "dc", "transient", "ac"]),
+            ),
+            ("signals", array(string())),
+            ("signal", string()),
+            ("operating_point", array(g.r("SimOpEntry", sim_op_entry))),
+            ("samples", array(g.r("SimSample", sim_sample))),
+            ("ac_samples", array(g.r("SimAcSample", sim_ac_sample))),
+            ("total", u64_()),
+            ("next_cursor", string()),
+        ],
+        &["sim_run_id", "engine", "kind", "signals", "total"],
+    )
+}
+
+fn sim_measure_entry(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("name", g.r("MeasureName", measure_name)),
+            ("value", g.r("FiniteNum", finite_num)),
+        ],
+        &["name"],
+    )
+}
+
+fn sim_measure_result(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("sim_run_id", g.r("JobId", job_id)),
+            ("signal", string()),
+            ("measures", array(g.r("SimMeasureEntry", sim_measure_entry))),
+        ],
+        &["sim_run_id", "signal", "measures"],
+    )
+}
+
 /// The params definition of `op`. Exhaustive, with no wildcard arm.
 const fn params_def(op: OpName) -> (&'static str, Build) {
     match op {
@@ -543,6 +789,10 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::Hit => ("HitArgs", hit_args),
         OpName::RenderSvg => ("RenderSvgArgs", render_svg_args),
         OpName::JobStatus | OpName::JobCancel => ("JobArgs", job_args),
+        OpName::SimErc => ("SimErcArgs", sim_erc_args),
+        OpName::SimRun => ("SimRunArgs", sim_run_args),
+        OpName::SimResults => ("SimResultsArgs", sim_results_args),
+        OpName::SimMeasure => ("SimMeasureArgs", sim_measure_args),
     }
 }
 
@@ -647,6 +897,53 @@ fn details(g: &mut Gen, code: ErrorCode) -> Value {
                 ("effect_digest", string()),
             ],
             &["approval_id", "tier", "effect", "effect_digest"],
+        ),
+        ErrorCode::SimErcFailed => obj(
+            vec![("diagnostics", array(g.r("ErcDiagnostic", erc_diagnostic)))],
+            &["diagnostics"],
+        ),
+        ErrorCode::SimEngineUnavailable => obj(
+            vec![("engine", g.r("EngineName", engine_name))],
+            &["engine"],
+        ),
+        ErrorCode::SimNotReady => obj(
+            vec![
+                ("sim_run_id", g.r("JobId", job_id)),
+                (
+                    "state",
+                    enum_of([
+                        "queued",
+                        "running",
+                        "succeeded",
+                        "failed",
+                        "cancelled_by_client",
+                        "cancelled_by_system",
+                    ]),
+                ),
+            ],
+            &["sim_run_id", "state"],
+        ),
+        ErrorCode::SimSignalNotFound => {
+            obj(vec![("sim_run_id", g.r("JobId", job_id))], &["sim_run_id"])
+        }
+        ErrorCode::SimFailed => obj(
+            vec![
+                (
+                    "kind",
+                    enum_of([
+                        "singular_matrix",
+                        "no_convergence",
+                        "timestep_too_small",
+                        "worker_crashed",
+                        "result_cap_reached",
+                        "invalid_analysis",
+                        "lower_error",
+                    ]),
+                ),
+                ("parts", array(g.r("PartRef", part_ref))),
+                ("nets", array(g.r("NetKey", net_key))),
+            ],
+            &["kind", "parts", "nets"],
         ),
         ErrorCode::InvalidRequest
         | ErrorCode::UnknownOperation
@@ -1196,8 +1493,11 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::Snap => ("SnapResult", snap_result),
         OpName::Hit => ("HitResult", hit_result),
         OpName::RenderSvg => ("RenderSvgResult", render_svg_result),
-        OpName::ApplyJob => ("JobStart", job_state),
+        OpName::ApplyJob | OpName::SimRun => ("JobStart", job_state),
         OpName::JobStatus | OpName::JobCancel => ("JobState", job_state),
+        OpName::SimErc => ("SimErcResult", sim_erc_result),
+        OpName::SimResults => ("SimResultsResult", sim_results_result),
+        OpName::SimMeasure => ("SimMeasureResult", sim_measure_result),
     }
 }
 
@@ -1292,7 +1592,11 @@ const fn success_def(op: OpName) -> Option<(&'static str, Build)> {
         | OpName::Hit
         | OpName::RenderSvg
         | OpName::JobStatus
-        | OpName::JobCancel => None,
+        | OpName::JobCancel
+        | OpName::SimErc
+        | OpName::SimRun
+        | OpName::SimResults
+        | OpName::SimMeasure => None,
     }
 }
 
