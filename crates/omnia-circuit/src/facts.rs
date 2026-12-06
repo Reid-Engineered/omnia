@@ -2,7 +2,9 @@
 //!
 //! `CK8` preallocates 262,144 fact slots. A [`Fact`] with its strings and keys takes 64 bytes; a
 //! [`PackedFact`] takes 20, naming each string and definition hash by its id in [`FactTables`].
-//! Equal content always has equal ids, so packed facts compare and cancel without being unpacked.
+//! Retained facts of equal content always name the same id, so packed facts compare and cancel
+//! without being unpacked. Each table entry counts the ring slots naming it, so a payload leaves
+//! with the history that referred to it.
 
 use std::{cmp::Ordering, sync::Arc};
 
@@ -33,6 +35,10 @@ const KEY_WIRE: u8 = 2;
 
 const NO_HASH: u32 = u32::MAX;
 
+/// Use-count flag of a string interned to be shared by current state. It stays until
+/// [`FactTables::clear`], so that a value returning to current state finds it without allocating.
+const PINNED: u32 = 1 << 31;
+
 /// One signed fact in 20 bytes. `words` hold the variant's fields; a net key is always in the
 /// last two.
 #[derive(Debug, Clone, Copy)]
@@ -62,18 +68,34 @@ struct StoredFinding {
 
 /// Shared strings and definition hashes referenced by journal state and packed facts.
 ///
-/// Entries live until [`FactTables::clear`], so ids stay valid for as long as any fact names them.
-/// Looking up content that is already present allocates nothing (`CINV6`).
+/// A string is either *pinned*, because current state shares it through [`FactTables::intern`], or
+/// held only for the ring slots that name it, as label texts, label keys and parameter names are:
+/// their callers already own an `Arc`, and the table keeps a clone until the last such slot is
+/// released. Definition hashes are held only for ring slots; current state stores them inline.
+/// Freed entries are reused through free lists sized with their tables, so releasing never
+/// allocates, and neither does naming content that is present or re-entering a freed entry with
+/// the caller's `Arc` (`CINV6`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FactTables {
-    strings: Vec<Arc<str>>,
+    strings: Vec<Option<Arc<str>>>,
+    /// Ring slots naming each string, plus [`PINNED`].
+    string_uses: Vec<u32>,
+    string_free: Vec<u32>,
     string_index: IndexTable,
     /// The two most recently named strings: a re-keying edit alternates between two keys.
     recent: [u32; 2],
     hashes: Vec<[u8; 32]>,
+    /// Ring slots naming each definition hash.
+    hash_uses: Vec<u32>,
+    hash_free: Vec<u32>,
     hash_index: IndexTable,
     findings: Vec<Option<StoredFinding>>,
     finding_free: Vec<u32>,
+}
+
+/// Grows `free` so that it can hold every one of `entries` ids without allocating.
+fn cover(free: &mut Vec<u32>, entries: usize) {
+    free.reserve(entries.saturating_sub(free.len()));
 }
 
 impl FactTables {
@@ -84,69 +106,138 @@ impl FactTables {
     /// Presizes the string table for about `strings` distinct entries.
     pub(crate) fn reserve(&mut self, strings: usize) {
         self.strings.reserve(strings);
+        self.string_uses.reserve(strings);
+        cover(&mut self.string_free, strings);
         self.string_index = IndexTable::with_capacity(strings);
     }
 
     fn find_string(&self, hash: u32, text: &str) -> Option<u32> {
-        self.string_index
-            .find(hash, |id| &*self.strings[id as usize] == text)
+        self.string_index.find(hash, |id| {
+            self.strings[id as usize].as_deref() == Some(text)
+        })
     }
 
-    fn push_string(&mut self, hash: u32, text: Arc<str>) -> u32 {
-        let id = u32::try_from(self.strings.len()).expect("journal string overflow");
-        self.strings.push(text);
+    fn add_string(&mut self, hash: u32, text: Arc<str>) -> u32 {
+        let id = if let Some(id) = self.string_free.pop() {
+            self.strings[id as usize] = Some(text);
+            id
+        } else {
+            let id = u32::try_from(self.strings.len()).expect("journal string overflow");
+            self.strings.push(Some(text));
+            self.string_uses.push(0);
+            cover(&mut self.string_free, self.strings.len());
+            id
+        };
         self.string_index.insert_new(hash, id);
         id
     }
 
-    /// The shared `Arc` holding `text`.
+    /// The shared `Arc` holding `text`, pinned for current state.
     pub(crate) fn intern(&mut self, text: &str) -> Arc<str> {
         let hash = IndexTable::hash_of(text);
         let id = match self.find_string(hash, text) {
             Some(id) => id,
-            None => self.push_string(hash, Arc::from(text)),
+            None => self.add_string(hash, Arc::from(text)),
         };
-        Arc::clone(&self.strings[id as usize])
+        self.string_uses[id as usize] |= PINNED;
+        Arc::clone(self.string(id))
     }
 
-    /// The id of `text`, sharing the caller's `Arc` if the content is new.
-    fn id_of(&mut self, text: &Arc<str>) -> u32 {
-        for id in self.recent {
-            if self
-                .strings
+    /// The id of `text` for one more ring slot, sharing the caller's `Arc` if the content is new.
+    fn name_string(&mut self, text: &Arc<str>) -> u32 {
+        let recent = self.recent.into_iter().find(|&id| {
+            self.strings
                 .get(id as usize)
+                .and_then(Option::as_ref)
                 .is_some_and(|s| Arc::ptr_eq(s, text))
-            {
-                return id;
-            }
-        }
-        let hash = IndexTable::hash_of(&**text);
-        let id = match self.find_string(hash, text) {
-            Some(id) => id,
-            None => self.push_string(hash, Arc::clone(text)),
+        });
+        let id = if let Some(id) = recent {
+            id
+        } else {
+            let hash = IndexTable::hash_of(&**text);
+            let id = match self.find_string(hash, text) {
+                Some(id) => id,
+                None => self.add_string(hash, Arc::clone(text)),
+            };
+            self.recent = [id, self.recent[0]];
+            id
         };
-        self.recent = [id, self.recent[0]];
+        self.string_uses[id as usize] += 1;
         id
     }
 
-    fn hash_id(&mut self, content: [u8; 32]) -> u32 {
-        let hash = IndexTable::hash_of(&content);
-        if let Some(id) = self
-            .hash_index
-            .find(hash, |id| self.hashes[id as usize] == content)
-        {
-            return id;
+    fn release_string(&mut self, id: u32) {
+        let uses = &mut self.string_uses[id as usize];
+        *uses -= 1;
+        if *uses == 0 {
+            let text = self.strings[id as usize]
+                .take()
+                .expect("named string is present");
+            self.string_index
+                .remove(IndexTable::hash_of(&*text), |stored| stored == id);
+            self.string_free.push(id);
         }
-        let id = u32::try_from(self.hashes.len()).expect("journal hash overflow");
-        self.hashes.push(content);
-        self.hash_index.insert_new(hash, id);
+    }
+
+    /// The id of definition hash `content` for one more ring slot.
+    fn name_hash(&mut self, content: [u8; 32]) -> u32 {
+        let hash = IndexTable::hash_of(&content);
+        let found = self
+            .hash_index
+            .find(hash, |id| self.hashes[id as usize] == content);
+        let id = if let Some(id) = found {
+            id
+        } else {
+            let id = if let Some(id) = self.hash_free.pop() {
+                self.hashes[id as usize] = content;
+                id
+            } else {
+                let id = u32::try_from(self.hashes.len()).expect("journal hash overflow");
+                self.hashes.push(content);
+                self.hash_uses.push(0);
+                cover(&mut self.hash_free, self.hashes.len());
+                id
+            };
+            self.hash_index.insert_new(hash, id);
+            id
+        };
+        self.hash_uses[id as usize] += 1;
         id
+    }
+
+    fn release_hash(&mut self, id: u32) {
+        let uses = &mut self.hash_uses[id as usize];
+        *uses -= 1;
+        if *uses == 0 {
+            let hash = IndexTable::hash_of(&self.hashes[id as usize]);
+            self.hash_index.remove(hash, |stored| stored == id);
+            self.hashes[id as usize] = [0; 32];
+            self.hash_free.push(id);
+        }
+    }
+
+    /// Strings currently held, pinned or named by a ring slot.
+    #[cfg(test)]
+    pub(crate) fn live_strings(&self) -> usize {
+        self.strings.iter().flatten().count()
+    }
+
+    /// Definition hashes currently named by a ring slot.
+    #[cfg(test)]
+    pub(crate) fn live_hashes(&self) -> usize {
+        self.hash_uses.iter().filter(|&&uses| uses > 0).count()
+    }
+
+    /// Entries ever allocated in the string and hash tables.
+    #[cfg(test)]
+    pub(crate) fn table_slots(&self) -> (usize, usize) {
+        (self.strings.len(), self.hashes.len())
     }
 
     fn pack_key(&mut self, key: &CircuitKey, words: &mut [u32; 4]) -> u8 {
         match key {
             CircuitKey::Label(text) => {
-                words[2] = self.id_of(text);
+                words[2] = self.name_string(text);
                 KEY_LABEL
             }
             CircuitKey::Pin { part, pin } => {
@@ -175,7 +266,9 @@ impl FactTables {
 
     #[inline]
     fn string(&self, id: u32) -> &Arc<str> {
-        &self.strings[id as usize]
+        self.strings[id as usize]
+            .as_ref()
+            .expect("named string is present")
     }
 
     pub(crate) fn pack(&mut self, signed: SignedFact) -> PackedFact {
@@ -195,11 +288,11 @@ impl FactTables {
             }
             Fact::LabelText { label, text } => {
                 words[0] = label.0;
-                words[1] = self.id_of(&text);
+                words[1] = self.name_string(&text);
                 LABEL_TEXT
             }
             Fact::NetName { key, name } => {
-                words[1] = self.id_of(&name);
+                words[1] = self.name_string(&name);
                 key_tag = self.pack_key(&key, &mut words);
                 NET_NAME
             }
@@ -214,13 +307,13 @@ impl FactTables {
                     PartFieldKind::Designator => 0,
                     PartFieldKind::Value => 1,
                 };
-                words[2] = self.id_of(&value);
+                words[2] = self.name_string(&value);
                 PART_FIELD
             }
             Fact::PartParam { part, name, raw } => {
                 words[0] = part.0;
-                words[1] = self.id_of(&name);
-                words[2] = self.id_of(&raw);
+                words[1] = self.name_string(&name);
+                words[2] = self.name_string(&raw);
                 PART_PARAM
             }
             Fact::PartDef {
@@ -229,8 +322,8 @@ impl FactTables {
                 content_hash,
             } => {
                 words[0] = part.0;
-                words[1] = self.id_of(&source_id);
-                words[2] = content_hash.map_or(NO_HASH, |h| self.hash_id(h));
+                words[1] = self.name_string(&source_id);
+                words[2] = content_hash.map_or(NO_HASH, |h| self.name_hash(h));
                 PART_DEF
             }
             Fact::Finding { id, handles } => {
@@ -256,10 +349,33 @@ impl FactTables {
         }
     }
 
-    /// Frees any out-of-line storage of an evicted fact.
+    /// Drops an evicted fact's claim on its strings, definition hash or out-of-line storage.
+    /// `packed` must have come from [`FactTables::pack`] and not been released, or be
+    /// [`PackedFact::VACANT`].
     pub(crate) fn release(&mut self, packed: &PackedFact) {
-        if packed.tag == FINDING && self.findings[packed.words[0] as usize].take().is_some() {
-            self.finding_free.push(packed.words[0]);
+        let [a, b, c, _] = packed.words;
+        let keyed = matches!(packed.tag, PIN_ON_NET | LABEL_ON_NET | NET_NAME | NET_KIND);
+        if keyed && packed.key_tag == KEY_LABEL {
+            self.release_string(c);
+        }
+        match packed.tag {
+            LABEL_TEXT | NET_NAME => self.release_string(b),
+            PART_FIELD => self.release_string(c),
+            PART_PARAM => {
+                self.release_string(b);
+                self.release_string(c);
+            }
+            PART_DEF => {
+                self.release_string(b);
+                if c != NO_HASH {
+                    self.release_hash(c);
+                }
+            }
+            FINDING => {
+                self.findings[a as usize] = None;
+                self.finding_free.push(a);
+            }
+            _ => {}
         }
     }
 
@@ -457,6 +573,53 @@ mod tests {
         assert_eq!(std::mem::size_of::<PackedFact>(), 20);
     }
 
+    /// `CK8`: releasing and packing in any interleaving keeps survivors readable, reuses freed
+    /// entries, and keeps what current state pinned.
+    #[test]
+    fn ck8_released_entries_are_reused_and_pinned_strings_stay() {
+        let mut tables = FactTables::default();
+        let pinned = tables.intern("kept");
+        let label = |text: &str| SignedFact {
+            fact: Fact::LabelText {
+                label: LabelId(0),
+                text: Arc::from(text),
+            },
+            sign: 1,
+        };
+        let definition = |hash: u8| SignedFact {
+            fact: Fact::PartDef {
+                part: PartId(0),
+                source_id: Arc::clone(&pinned),
+                content_hash: Some([hash; 32]),
+            },
+            sign: 1,
+        };
+        let mut previous = [tables.pack(label("kept")), tables.pack(definition(0))];
+        for round in 1..200u8 {
+            let next = [
+                tables.pack(label(&format!("text {round}"))),
+                tables.pack(definition(round)),
+            ];
+            for old in &previous {
+                tables.release(old);
+            }
+            assert_eq!(
+                tables.unpack(&next[0]).fact,
+                label(&format!("text {round}")).fact
+            );
+            assert_eq!(tables.unpack(&next[1]).fact, definition(round).fact);
+            previous = next;
+        }
+        for old in &previous {
+            tables.release(old);
+        }
+        tables.release(&PackedFact::VACANT);
+        assert_eq!(tables.live_strings(), 1);
+        assert_eq!(tables.live_hashes(), 0);
+        assert_eq!(tables.table_slots(), (3, 2));
+        assert!(Arc::ptr_eq(&tables.intern("kept"), &pinned));
+    }
+
     proptest! {
         /// `CD6`: packing loses nothing, and packed order equals `Fact` order.
         #[test]
@@ -478,6 +641,11 @@ mod tests {
                     prop_assert_eq!(tables.cmp(pa, pb), fa.cmp(fb));
                 }
             }
+            for p in &packed {
+                tables.release(p);
+            }
+            prop_assert_eq!(tables.live_strings(), 0);
+            prop_assert_eq!(tables.live_hashes(), 0);
         }
     }
 }

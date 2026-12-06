@@ -24,8 +24,9 @@ pub(crate) struct Splice {
     inserts: Vec<u32>,
     /// New index of each insertion.
     slots: Vec<u32>,
-    /// Surviving segments `(start, end, shift)` in old coordinates.
-    segments: Vec<(u32, u32, i32)>,
+    /// Surviving segments `(start, end, shift)` in old coordinates. A column may hold up to
+    /// `u32::MAX` elements, so a shift in either direction needs more than 32 bits.
+    segments: Vec<(u32, u32, i64)>,
 }
 
 impl Splice {
@@ -166,7 +167,7 @@ impl Splice {
     pub(crate) fn apply(&mut self, len: usize, mut rotate: impl FnMut(Range<usize>, bool, usize)) {
         self.slots.clear();
         self.segments.clear();
-        let (mut start, mut shift) = (0u32, 0i32);
+        let (mut start, mut shift) = (0u32, 0i64);
         let (mut r, mut i) = (0usize, 0usize);
         loop {
             let next_removal = self.removals.get(r).copied();
@@ -174,7 +175,7 @@ impl Splice {
             match (next_removal, next_insert) {
                 (removal, Some(at)) if removal.is_none_or(|rm| at <= rm) => {
                     self.segments.push((start, at, shift));
-                    self.slots.push(at.wrapping_add_signed(shift));
+                    self.slots.push(displaced(at, shift));
                     shift += 1;
                     i += 1;
                     start = at;
@@ -196,13 +197,13 @@ impl Splice {
         // reshuffles the vacated places.
         for &(s, e, d) in &self.segments {
             if d < 0 && e > s {
-                let k = d.unsigned_abs() as usize;
+                let k = usize::try_from(d.unsigned_abs()).expect("splice shift overflow");
                 rotate(s as usize - k..e as usize, true, k);
             }
         }
         for &(s, e, d) in self.segments.iter().rev() {
             if d > 0 && e > s {
-                let k = d.unsigned_abs() as usize;
+                let k = usize::try_from(d.unsigned_abs()).expect("splice shift overflow");
                 rotate(s as usize..e as usize + k, false, k);
             }
         }
@@ -219,8 +220,14 @@ impl Splice {
         self.segments
             .iter()
             .filter(|&&(s, e, d)| d != 0 && e > s)
-            .map(|&(s, e, d)| s.wrapping_add_signed(d) as usize..e.wrapping_add_signed(d) as usize)
+            .map(|&(s, e, d)| displaced(s, d) as usize..displaced(e, d) as usize)
     }
+}
+
+/// The new index of old position `at` after a displacement of `shift`.
+#[inline]
+fn displaced(at: u32, shift: i64) -> u32 {
+    u32::try_from(i64::from(at) + shift).expect("splice position within the column")
 }
 
 /// Applies one [`Splice::apply`] rotation to a column.
@@ -239,6 +246,19 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// The whole `u32` index range displaces both ways, including by more than `i32` holds.
+    #[test]
+    fn displacement_covers_the_documented_index_range() {
+        let beyond_i32 = i64::from(i32::MAX) + 5;
+        assert_eq!(
+            displaced(u32::MAX - 1, -beyond_i32),
+            u32::MAX - 1 - (1 << 31) - 4
+        );
+        assert_eq!(displaced(7, beyond_i32), (1 << 31) + 11);
+        assert_eq!(displaced(u32::MAX, -i64::from(u32::MAX)), 0);
+        assert_eq!(displaced(0, i64::from(u32::MAX)), u32::MAX);
+    }
 
     proptest! {
         /// A splice equals removing then merging into a freshly sorted vector, with any hint.

@@ -330,6 +330,10 @@ fn run(ops: &[Op]) {
     let opened = journal.revision();
     let first = Journal::snapshot_facts(&circuit, &doc);
     let mut previous = first.clone();
+    // A ring small enough that most edits evict, so packed entries are freed and reused, and some
+    // edits take the oversized path.
+    let mut small = Journal::with_limits(&circuit, &doc, 3, 48);
+    let mut history = vec![(opened, first.clone())];
 
     for op in ops {
         let Some(change) = perform(&mut doc, &symbols, op) else {
@@ -338,6 +342,7 @@ fn run(ops: &[Op]) {
         let revision_before = journal.revision();
         circuit.update(&doc, &symbols, &change);
         journal.record(&circuit, &doc, &change);
+        small.record(&circuit, &doc, &change);
         cache.update(&circuit, &doc, &symbols, &change);
 
         check_circuit(&circuit, &doc, &symbols);
@@ -349,6 +354,18 @@ fn run(ops: &[Op]) {
                 .expect("one revision is retained"),
             snapshot_diff(&previous, &now)
         );
+        history.push((small.revision(), now.clone()));
+        for (revision, then) in &history {
+            if *revision >= small.base_revision() {
+                assert_eq!(
+                    small
+                        .consolidate_facts(*revision, small.revision())
+                        .expect("revisions from base are retained"),
+                    snapshot_diff(then, &now)
+                );
+            }
+        }
+        history.retain(|(revision, _)| *revision >= small.base_revision());
         previous = now;
     }
     assert_eq!(

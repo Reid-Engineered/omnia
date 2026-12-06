@@ -405,8 +405,9 @@ impl StrId {
     }
 }
 
-/// Compact string interner: one contiguous byte buffer, one offset vector, and a `rustc-hash`
-/// lookup table that is never iterated (CD7, CINV10).
+/// Compact string interner: one contiguous byte buffer, one offset vector, and a compact
+/// open-addressed index from an `FxHasher` hash to the id, which is never iterated (CD7,
+/// CINV10).
 #[derive(Debug, Clone)]
 pub struct Interner {
     bytes: String,
