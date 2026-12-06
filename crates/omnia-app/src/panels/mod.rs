@@ -268,7 +268,9 @@ impl Render for StubPanel {
                 div()
                     .font_family("Inter")
                     .text_size(px(12.0))
-                    .text_color(theme::color(active.text_muted))
+                    // UQ1/UD20: `text/muted` on `bg/panel` fails 4.5:1; step up to
+                    // `text/secondary` (4.95:1+ in both themes).
+                    .text_color(theme::color(active.text_secondary))
                     .child("Nothing here yet"),
             )
     }

@@ -253,12 +253,13 @@ impl StatusBar {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        // A `Mark`-style dot (UD18); muted while ERC has not run.
+                        // A `Mark`-style dot (UD18); `text/secondary` (UQ1/UD20: `text/muted` on
+                        // `bg/panel` fails 3.0:1 in Gray) while ERC has not run.
                         div()
                             .w(px(8.0))
                             .h(px(8.0))
                             .rounded_full()
-                            .bg(theme::color(self.theme.text_muted)),
+                            .bg(theme::color(self.theme.text_secondary)),
                     )
                     .child(ERC_NOT_RUN),
             )
