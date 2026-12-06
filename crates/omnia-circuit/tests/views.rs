@@ -5691,3 +5691,73 @@ fn focus_lines_and_json_format_parity_and_cross_format_cursors() {
         }
     }
 }
+
+/// `CB6` / `CD7`: the unbudgeted whole-sheet JSON outline is written without building rows, and
+/// its bytes equal the serialization of the structured document, through every escape, key kind
+/// and the long-string cases that still need truncation.
+#[test]
+fn cb6_whole_outline_json_bytes_equal_structured_serialization() {
+    let symbols = SymbolLibrary::builtin();
+    let long_label = "L".repeat(200);
+    let escaped_long = "\u{1}".repeat(300);
+    let long_designator = "R".repeat(1_500);
+    // The longest label always written whole, in its worst-escaping form.
+    let escaped_whole = "\u{1}".repeat(128);
+    let cases: [(&str, &str, &str); 7] = [
+        ("R5", "1k", escaped_whole.as_str()),
+        ("R1", "10k", "VCC"),
+        ("R \"2\"\\", "µ≈4k7\n", "In → \"x\"\\ y\u{7f}"),
+        ("", "", "0"),
+        ("R3", "1k", long_label.as_str()),
+        ("R4", "1k", escaped_long.as_str()),
+        (long_designator.as_str(), "1k", "GND"),
+    ];
+    for (designator, value, label) in cases {
+        let mut doc = Doc::new();
+        let part = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            Pt { x: 0, y: 0 },
+            Orient::IDENTITY,
+            designator,
+            value,
+        );
+        place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            Pt { x: 40 * STEP, y: 0 },
+            Orient::IDENTITY,
+            "U10",
+            "22k",
+        );
+        let pin = doc.pins(part).expect("placed part has pins")[0];
+        add_label(&mut doc, pin, label);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let mut cache = OutlineCache::build(&circuit, &doc, &symbols);
+        for limit in [None, Some(2), Some(500)] {
+            let req = ViewRequest {
+                views: vec![ViewSpec::Outline { limit }],
+                budget: RenderBudget::Unlimited,
+                format: Format::Json,
+            };
+            let mut ctx = ViewContext::new(&circuit, &doc, &symbols).with_outline_cache(&mut cache);
+            let mut out = Vec::new();
+            let rendered =
+                Circuit::render_with_context(&mut ctx, &req, &mut out).expect("render outline");
+            let structured =
+                Circuit::render_structured(&mut ctx, &req).expect("render structured outline");
+            let expected = serde_json::to_vec(&structured).expect("serialize outline");
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&expected)
+            );
+            assert_eq!(rendered.bytes, expected.len());
+            assert_eq!(rendered.json_channel_bytes, expected.len());
+            assert_eq!(rendered.views, 1);
+            assert!(!rendered.elided);
+        }
+    }
+}
