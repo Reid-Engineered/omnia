@@ -988,6 +988,19 @@ struct TrackedLabel {
     key: CircuitKey,
 }
 
+/// The key of a slot that names no net.
+const NO_KEY: CircuitKey = CircuitKey::Wire(omnia_doc::WireId(0));
+
+/// The name current state keeps for `row`. A label net is named by its label text, so it shares
+/// the key's `Arc` and the text can leave with the history that named it; every other name is
+/// interned.
+fn net_name_arc(arcs: &mut FactTables, circuit: &Circuit, row: NetRow) -> Arc<str> {
+    match circuit.net_key(row) {
+        CircuitKey::Label(text) => Arc::clone(text),
+        CircuitKey::Pin { .. } | CircuitKey::Wire(_) => arcs.intern(circuit.net_display_name(row)),
+    }
+}
+
 impl Default for TrackedLabel {
     fn default() -> Self {
         Self {
@@ -1195,6 +1208,9 @@ impl CurrentFactState {
     fn release_net(&mut self, slot: usize) {
         let hash = IndexTable::hash_of(&self.tracked_nets[slot].key);
         self.net_index.remove(hash, |s| s as usize == slot);
+        // A free slot owns no payload: its label key and name leave with their history.
+        self.tracked_nets[slot].key = NO_KEY;
+        self.tracked_nets[slot].name = Arc::clone(&self.empty_arc);
         if self.tracked_nets[slot].labels.capacity() > 0 {
             self.free_label_net_slots.push(slot);
         } else {
@@ -1657,7 +1673,7 @@ impl Journal {
         for net_row in circuit.net_rows() {
             let doc_net_id = circuit.net_doc_id(net_row);
             let key = circuit.net_key(net_row).clone();
-            let name = self.current.arcs.intern(circuit.net_display_name(net_row));
+            let name = net_name_arc(&mut self.current.arcs, circuit, net_row);
             let kind = circuit.net_kind(net_row);
 
             self.current.net_id_to_key.insert(doc_net_id, key.clone());
@@ -1941,7 +1957,10 @@ impl Journal {
                             },
                             sign: -1,
                         });
-                        self.current.labels[l_idx].live = false;
+                        let dead = &mut self.current.labels[l_idx];
+                        dead.live = false;
+                        dead.text = Arc::clone(&self.current.empty_arc);
+                        dead.key = NO_KEY;
                     }
                 }
                 ItemId::Wire(_) => {}
@@ -2446,7 +2465,7 @@ impl Journal {
                 let name_str = circuit.net_display_name(row);
                 let name = match old_state.as_ref() {
                     Some((old_name, _)) if old_name.as_ref() == name_str => Arc::clone(old_name),
-                    _ => self.current.arcs.intern(name_str),
+                    _ => net_name_arc(&mut self.current.arcs, circuit, row),
                 };
                 (name, circuit.net_kind(row))
             });
@@ -2547,6 +2566,11 @@ impl Journal {
         // 9. Sort, coalesce opposing signs, and append to the bounded ring (`CD6`, `CK8`).
         coalesce_signed_facts(&mut self.scratch.delta);
         self.push_entry(doc_revision);
+        // Keys of this revision now live in current state or the ring, not in scratch.
+        self.scratch.touched_keys.clear();
+        self.scratch.renumbered_keys.clear();
+        self.scratch.retired_old_keys.clear();
+        self.scratch.new_params.clear();
     }
 
     fn push_entry(&mut self, rev: u64) {
@@ -4811,6 +4835,188 @@ mod tests {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    // ---- CK8 payload reclaim ----
+
+    /// Applies `command`, records it, and checks `CINV4` over the one retained revision.
+    fn record_and_check(
+        doc: &mut Doc,
+        circuit: &mut Circuit,
+        journal: &mut Journal,
+        symbols: &SymbolLibrary,
+        command: Command,
+    ) {
+        let before = Journal::snapshot_facts(circuit, doc);
+        let revision = journal.revision();
+        let change = doc.apply(command).expect("edit applies");
+        circuit.update(doc, symbols, &change);
+        journal.record(circuit, doc, &change);
+        let after = Journal::snapshot_facts(circuit, doc);
+        let diff = journal
+            .consolidate_facts(revision, journal.revision())
+            .expect("the newest revision is retained");
+        for signed in &diff {
+            let (has, lacks) = if signed.sign > 0 {
+                (&after, &before)
+            } else {
+                (&before, &after)
+            };
+            assert!(has.contains(&signed.fact) && !lacks.contains(&signed.fact));
+        }
+        let changed = after.iter().filter(|f| !before.contains(f)).count()
+            + before.iter().filter(|f| !after.contains(f)).count();
+        assert_eq!(diff.len(), changed);
+    }
+
+    fn set_text(item: ItemId, field: TextField, text: &str) -> Command {
+        Command::SetText {
+            item,
+            field,
+            text: Arc::from(text),
+        }
+    }
+
+    /// `CK8`: a label text leaves the journal with the last retained fact naming it, whether the
+    /// label was a secondary name or the net's key, and whether it was renamed or deleted.
+    #[test]
+    fn ck8_evicted_label_texts_are_reclaimed_while_the_journal_lives() {
+        for (secondary, delete) in [(true, false), (false, false), (true, true), (false, true)] {
+            let symbols = SymbolLibrary::builtin();
+            let mut doc = Doc::new();
+            let part = place_symbol(
+                &mut doc,
+                &symbols,
+                "Resistor-IEEE-Standard",
+                pt(0, 0),
+                Orient::IDENTITY,
+                "R1",
+                "10k",
+            );
+            let pin = doc.pins(part).unwrap()[0];
+            if secondary {
+                add_label(&mut doc, pin, "AAA primary");
+            }
+            let label = add_label(&mut doc, pin, "zz original");
+            let mut circuit = Circuit::build(&doc, &symbols);
+            let mut journal = Journal::with_limits(&circuit, &doc, 1, JOURNAL_MAX_FACTS);
+            let original = Arc::downgrade(&doc.label(label).unwrap().text);
+
+            let mut edit = |doc: &mut Doc, journal: &mut Journal, command| {
+                record_and_check(doc, &mut circuit, journal, &symbols, command);
+            };
+            if delete {
+                edit(
+                    &mut doc,
+                    &mut journal,
+                    Command::Delete {
+                        items: vec![ItemId::Label(label)],
+                        with_wires: false,
+                    },
+                );
+            }
+            let mut settled = 0;
+            for round in 0..40 {
+                let command = if delete {
+                    set_text(
+                        ItemId::Part(part),
+                        TextField::Value,
+                        if round % 2 == 0 { "1k" } else { "2k" },
+                    )
+                } else {
+                    set_text(
+                        ItemId::Label(label),
+                        TextField::Label,
+                        &format!("zz rename {round}"),
+                    )
+                };
+                edit(&mut doc, &mut journal, command);
+                if round == 3 {
+                    settled = journal.current.arcs.table_slots().0;
+                }
+            }
+            assert!(
+                journal.current.arcs.table_slots().0 <= settled,
+                "freed string entries are reused"
+            );
+
+            drop(doc);
+            drop(circuit);
+            assert_eq!(
+                original.strong_count(),
+                0,
+                "secondary={secondary} delete={delete}"
+            );
+            assert_eq!(journal.retained_revisions(), 1);
+        }
+    }
+
+    /// `CK8`: definition hashes are held only while a retained fact names them.
+    #[test]
+    fn ck8_evicted_definition_hashes_are_reclaimed() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let def = modelled_resistor_def(&symbols, "1k");
+        let change = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: def.symbol,
+                    at: lpt(0, 0),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from("R1"),
+                    value: Arc::from("1k"),
+                },
+                local_pins: def.local_pins.clone(),
+                local_bounds: def.local_bounds,
+                def: PlaceDef::Embed(Arc::clone(&def)),
+                params: Params::new(),
+            })
+            .expect("modelled part places");
+        let ItemId::Part(modelled) = change.added[0] else {
+            panic!("expected a part");
+        };
+        let other = place_symbol(
+            &mut doc,
+            &symbols,
+            "Resistor-IEEE-Standard",
+            lpt(12, 0),
+            Orient::IDENTITY,
+            "R2",
+            "10k",
+        );
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::with_limits(&circuit, &doc, 1, JOURNAL_MAX_FACTS);
+
+        for revision in 1..=40u8 {
+            let from = doc.part_def_id(modelled).expect("modelled");
+            let mut next = doc.part_def(from).expect("definition").clone();
+            next.source_id = Arc::from(format!("omnia:resistor:rev{revision}"));
+            next.content_hash = Some([revision.wrapping_add(0x40); 32]);
+            record_and_check(
+                &mut doc,
+                &mut circuit,
+                &mut journal,
+                &symbols,
+                Command::UpdatePartDef {
+                    from,
+                    to: Arc::new(next),
+                },
+            );
+            // The retained revision retracts one hash and asserts another.
+            assert_eq!(journal.current.arcs.live_hashes(), 2);
+        }
+        record_and_check(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &symbols,
+            set_text(ItemId::Part(other), TextField::Value, "22k"),
+        );
+        assert_eq!(journal.current.arcs.live_hashes(), 0);
+        assert!(
+            journal.current.arcs.table_slots().1 <= 3,
+            "freed hash entries are reused"
+        );
     }
 
     // ---- CTC scenarios ----
