@@ -1,0 +1,37 @@
+schema = 1
+id = "slate"
+name = "Starter Slate"
+
+[dark]
+base = "graphite"
+
+[dark.tokens]
+"accent/mint" = "#4EE0A8"
+"bg/backdrop" = "#0A0D12"
+"bg/inset" = "#0E1218"
+"bg/panel" = "#121720"
+"bg/card" = "#181F2B"
+"bg/raised" = "#222B3A"
+"rail/shell" = "#0A0D12"
+"rail/bg" = "#10151E"
+"rail/active" = "#1E2736"
+"stage/select" = "#3B82F6"
+"focus/ring" = "stage/select"
+"stage/net-highlight" = "stage/select"
+"stage/snap" = "accent/mint"
+
+[light]
+base = "gray"
+
+[light.tokens]
+"accent/mint" = "#1E7A56"
+"bg/backdrop" = "#C8CDD5"
+"bg/inset" = "#CED3DB"
+"bg/panel" = "#D6DBE3"
+"bg/card" = "#E2E6ED"
+"bg/raised" = "#EDF0F5"
+"rail/shell" = "#CFD4DC"
+"stage/select" = "#2563EB"
+"focus/ring" = "stage/select"
+"stage/net-highlight" = "stage/select"
+"stage/snap" = "accent/mint"

@@ -3997,6 +3997,10 @@ dependencies = [
  "crc32fast",
  "flate2",
  "libc",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-symbols",
+ "omnia-theme",
  "proptest",
  "ron",
  "serde",
@@ -4067,6 +4071,17 @@ dependencies = [
 [[package]]
 name = "omnia-theme"
 version = "0.1.0"
+
+[[package]]
+name = "omnia-wiring-tests"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "omnia-canvas",
+ "omnia-doc",
+ "ron",
+ "serde",
+]
 
 [[package]]
 name = "once_cell"

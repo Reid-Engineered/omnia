@@ -1,0 +1,24 @@
+// TC-snap-06: Wire body only; cursor between two grid points along it -> nearer grid point on the segment.
+(
+    id: "TC-snap-06",
+    description: "Wire body only; cursor between two grid points along it",
+    initial: (
+        wires: [
+            (Grid(-4, 0), Grid(4, 0)),
+            (Grid(10, -4), Grid(10, 4)),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Nm(3440000, 200000),
+                expected: WireBody(wire: 0, at: Grid(1, 0)),
+            ),
+            (
+                cursor: Nm(25200000, 4140000),
+                expected: WireBody(wire: 1, at: Grid(10, 2)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)
