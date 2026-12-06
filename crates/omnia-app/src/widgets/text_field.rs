@@ -14,8 +14,9 @@ use gpui::{
     Focusable, Font, GlobalElementId, Hsla, InputPreference, InspectorElementId, Keystroke,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     Role, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, UTF16Selection,
-    Window, div, fill, point, prelude::*, px, relative, size,
+    Window, div, fill, point, prelude::*, px, relative,
 };
+use omnia_canvas::snap_px::{device_rect, round_device, stroke_device_px, to_device};
 use std::{borrow::Cow, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -603,6 +604,7 @@ impl TextField {
             let selection = self.selection();
             let rect = |range| range_bounds(bounds, line, range, self.scroll_x);
             let caret_x = bounds.left() + caret_x - self.scroll_x;
+            let sf = window.scale_factor();
             LinePaint {
                 line: line.clone(),
                 origin: point(bounds.left() - self.scroll_x, bounds.top()),
@@ -613,21 +615,29 @@ impl TextField {
                     )
                 }),
                 caret: (focused && self.anchor == self.caret).then(|| {
+                    let caret_w = stroke_device_px(1.0, sf);
+                    let min_x = round_device(to_device(f64::from(bounds.left()), sf));
+                    let max_x = (round_device(to_device(f64::from(bounds.right()), sf))
+                        - f64::from(caret_w))
+                    .max(min_x);
+                    let left = round_device(to_device(f64::from(caret_x), sf)).clamp(min_x, max_x);
+                    let top = round_device(to_device(f64::from(bounds.top()), sf));
+                    let bottom = round_device(to_device(f64::from(bounds.bottom()), sf));
+                    let height = (bottom - top).max(1.0) as u32;
                     fill(
-                        Bounds::new(
-                            point(caret_x, bounds.top()),
-                            size(px(1.), bounds.size.height),
-                        ),
+                        device_rect(left, top, caret_w, height, sf),
                         theme::color(active.text_primary),
                     )
                 }),
                 marked: self.marked.clone().filter(|_| focused).map(|range| {
                     let area = rect(range);
+                    let line_h = stroke_device_px(1.0, sf);
+                    let left = round_device(to_device(f64::from(area.left()), sf));
+                    let right = round_device(to_device(f64::from(area.right()), sf));
+                    let width = (right - left).max(1.0) as u32;
+                    let bottom = round_device(to_device(f64::from(area.bottom()), sf));
                     fill(
-                        Bounds::new(
-                            point(area.left(), area.bottom() - px(1.)),
-                            size(area.size.width, px(1.)),
-                        ),
+                        device_rect(left, bottom - f64::from(line_h), width, line_h, sf),
                         theme::color(active.text_primary),
                     )
                 }),
