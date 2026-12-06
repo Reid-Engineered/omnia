@@ -266,12 +266,15 @@ struct TempPackFile {
 impl TempPackFile {
     fn create(kind: PartPackKind, bytes: &[u8]) -> Result<Self, BundleError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = fs::DirBuilder::new();
             builder.mode(0o700);
-        }
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         let dir = loop {
             let candidate = std::env::temp_dir().join(format!(
                 "omnia-tier0-{}-{}",
