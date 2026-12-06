@@ -1067,18 +1067,16 @@ impl Toolbar {
                     .debug_selector(move || label_selector.to_string())
                     .font_family("Inter")
                     .text_size(px(12.0))
-                    .text_color(theme::color(if enabled {
-                        active.text_primary
-                    } else {
-                        active.text_muted
-                    }))
+                    // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1
+                    // on `bg/inset`; use `text/primary`.
+                    .text_color(theme::color(active.text_primary))
                     .child(label),
             )
-            .child(Icon::new("chevron-down").size(px(16.0)).color(if enabled {
-                active.text_secondary
-            } else {
-                active.text_muted
-            }))
+            .child(Icon::new("chevron-down").size(px(16.0)).color(
+                // UQ1/UD20: `text/muted` on `bg/inset` fails 3.0:1 in Gray; step up to
+                // `text/secondary` (4.43:1).
+                active.text_secondary,
+            ))
             .when(focus_visible, |this| {
                 this.child(
                     div()
@@ -1512,11 +1510,10 @@ impl Toolbar {
                                     .font_family("Inter")
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(12.0))
-                                    .text_color(theme::color(if sim_unavailable {
-                                        active.text_muted
-                                    } else {
-                                        active.text_primary
-                                    }))
+                                    // UQ1/UD20: the analysis pill sits on `bg/inset`, where
+                                    // `text/muted` and Gray `text/secondary` (4.43:1) fail 4.5:1;
+                                    // step up to `text/primary` (flagged in U1.9.md item 8).
+                                    .text_color(theme::color(active.text_primary))
                                     .child("Transient"),
                             )
                             .child(

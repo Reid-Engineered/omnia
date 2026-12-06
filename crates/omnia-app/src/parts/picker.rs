@@ -627,11 +627,9 @@ impl PartPicker {
         let popover = PickerPopover::InUse;
         let enabled = self.in_use_total > 0;
         let label = in_use_label(self.in_use_total);
-        let text_color = if enabled {
-            active.text_primary
-        } else {
-            active.text_muted
-        };
+        // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1 on
+        // `bg/inset`; use `text/primary`.
+        let text_color = active.text_primary;
         let open_here = self.open == Some(popover);
         let focus_visible =
             enabled && self.in_use_focus.is_focused(window) && window.last_input_was_keyboard();
@@ -664,11 +662,11 @@ impl PartPicker {
                     .text_color(theme::color(text_color))
                     .child(label),
             )
-            .child(Icon::new("chevron-down").size(px(16.0)).color(if enabled {
-                active.text_secondary
-            } else {
-                active.text_muted
-            }));
+            .child(Icon::new("chevron-down").size(px(16.0)).color(
+                // UQ1/UD20: `text/muted` on `bg/inset` fails 3.0:1 in Gray; step up to
+                // `text/secondary` (4.43:1).
+                active.text_secondary,
+            ));
         let trigger = no_pointer_focus(trigger).track_focus(&in_use_focus);
         let trigger = if enabled {
             trigger

@@ -547,11 +547,9 @@ impl TextField {
         let (font, font_size, color, reuse) = text_field_paint(|| {
             let font = style.font();
             let font_size = style.font_size.to_pixels(window.rem_size());
-            let color = theme::color(if self.text.is_empty() {
-                active.text_muted
-            } else {
-                active.text_primary
-            });
+            // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1 on
+            // `bg/inset`; placeholder and value text both use `text/primary`.
+            let color = theme::color(active.text_primary);
             let reuse = self.cached.as_ref().is_some_and(|cached| {
                 cached.font == font && cached.font_size == font_size && cached.color == color
             });
