@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "kind": "follow",
+  "config": {
+    "sheet": "dense",
+    "mode": "parts",
+    "seed": 42,
+    "parts": 1,
+    "moves": 1000,
+    "grid_nm": 2540000
+  },
+  "environment": {
+    "os": "macos",
+    "arch": "aarch64",
+    "window": null
+  },
+  "parts": 1000,
+  "wires": 12000,
+  "wired_parts": 1000,
+  "wired_part_share": 1.0,
+  "moves": 1000,
+  "accepted": 745,
+  "refused": 255,
+  "blocker_kinds": {
+    "pin": 12,
+    "wire_end": 194,
+    "wire_body": 13,
+    "label": 0,
+    "overlap": 36,
+    "sheet": 0
+  },
+  "runs_per_plan": {
+    "min": 4,
+    "max": 12,
+    "total": 4369,
+    "mean": 4.369,
+    "p50": 4.0,
+    "p95": 7.0,
+    "p99": 8.0
+  },
+  "metrics": {
+    "plan_follow_ms": {
+      "mean": 0.0261,
+      "p50": 0.0147,
+      "p95": 0.0449,
+      "p99": 0.1196,
+      "max": 4.0432
+    }
+  },
+  "reference_machine": false,
+  "note": "WB1/WB2 require the Orion reference machine; this report does not certify the gate"
+}
