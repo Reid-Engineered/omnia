@@ -9,8 +9,9 @@ use smallvec::SmallVec;
 
 use crate::{
     bindings::Stale,
+    facts::{FactTables, PackedFact},
     graph::{Circuit, NetKind, NetRow},
-    intern::LookupMap,
+    intern::IndexTable,
     keys::{CircuitKey, push_ck9_field},
     update::UpdateOutcome,
 };
@@ -29,7 +30,7 @@ pub enum PartFieldKind {
 }
 
 #[inline]
-const fn net_kind_rank(kind: NetKind) -> u8 {
+pub(crate) const fn net_kind_rank(kind: NetKind) -> u8 {
     match kind {
         NetKind::Signal => 0,
         NetKind::Power => 1,
@@ -999,20 +1000,23 @@ impl Default for TrackedLabel {
 
 #[derive(Debug, Clone)]
 struct TrackedNet {
+    /// The key this slot is indexed under in [`CurrentFactState`].
+    key: CircuitKey,
     has_net_facts: bool,
     name: Arc<str>,
     kind: NetKind,
-    pins: Vec<(PartId, u32)>,
+    pins: SmallVec<[(PartId, u32); 2]>,
     labels: Vec<LabelId>,
 }
 
 impl Default for TrackedNet {
     fn default() -> Self {
         Self {
+            key: CircuitKey::Wire(omnia_doc::WireId(0)),
             has_net_facts: false,
             name: Arc::from(""),
             kind: NetKind::Signal,
-            pins: Vec::new(),
+            pins: SmallVec::new(),
             labels: Vec::new(),
         }
     }
@@ -1025,29 +1029,112 @@ struct RetiredPinNumbers {
     numbers: SmallVec<[Option<Arc<str>>; 4]>,
 }
 
+/// `NetId` -> key at the recorded revision. Net ids are small reused arena ids.
 #[derive(Debug, Clone, Default)]
-struct ArcInterner {
-    buckets: LookupMap<u64, SmallVec<[Arc<str>; 1]>>,
-}
+struct NetKeys(Vec<Option<CircuitKey>>);
 
-impl ArcInterner {
-    fn clear(&mut self) {
-        self.buckets = LookupMap::new();
+impl NetKeys {
+    fn get(&self, id: NetId) -> Option<&CircuitKey> {
+        self.0.get(id.0 as usize)?.as_ref()
     }
 
-    fn intern(&mut self, s: &str) -> Arc<str> {
-        use std::hash::{Hash, Hasher};
-        let mut h = rustc_hash::FxHasher::default();
-        s.as_bytes().hash(&mut h);
-        let hash = h.finish();
-        if let Some(bucket) = self.buckets.get(&hash)
-            && let Some(found) = bucket.iter().find(|arc| arc.as_ref() == s)
-        {
-            return Arc::clone(found);
+    fn insert(&mut self, id: NetId, key: CircuitKey) -> Option<CircuitKey> {
+        let idx = id.0 as usize;
+        if idx >= self.0.len() {
+            self.0.resize(idx + 1, None);
         }
-        let arc: Arc<str> = Arc::from(s);
-        self.buckets.get_or_default(hash).push(Arc::clone(&arc));
-        arc
+        self.0[idx].replace(key)
+    }
+
+    fn remove(&mut self, id: NetId) -> Option<CircuitKey> {
+        self.0.get_mut(id.0 as usize)?.take()
+    }
+}
+
+/// One membership change of a tracked net, ordered so each net's changes apply in one merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct MemberOp {
+    slot: u32,
+    is_label: bool,
+    /// `(part, pin)`, or `(label, 0)`.
+    member: (u32, u32),
+    add: bool,
+}
+
+/// Applies `ops` (sorted by member, each member at most once) to the sorted `members`.
+fn apply_sorted_ops<T: Copy>(
+    members: &mut impl SortedMembers<T>,
+    ops: &[MemberOp],
+    merged: &mut Vec<T>,
+    key_of: impl Fn(T) -> (u32, u32),
+    item_of: impl Fn((u32, u32)) -> T,
+) {
+    // A few changes shift less than a merge copies.
+    if ops.len() <= 8 {
+        for op in ops {
+            let found = members
+                .as_slice()
+                .binary_search_by_key(&op.member, |&m| key_of(m));
+            match found {
+                Ok(at) if !op.add => members.remove_at(at),
+                Err(at) if op.add => members.insert_at(at, item_of(op.member)),
+                _ => {}
+            }
+        }
+        return;
+    }
+    merged.clear();
+    let old = members.as_slice();
+    let mut at = 0usize;
+    for op in ops {
+        let place = at + old[at..].partition_point(|&m| key_of(m) < op.member);
+        merged.extend_from_slice(&old[at..place]);
+        let present = old.get(place).is_some_and(|&m| key_of(m) == op.member);
+        if op.add {
+            merged.push(item_of(op.member));
+        }
+        at = place + usize::from(present);
+    }
+    merged.extend_from_slice(&old[at..]);
+    members.replace_with(merged);
+}
+
+trait SortedMembers<T> {
+    fn as_slice(&self) -> &[T];
+    fn insert_at(&mut self, at: usize, item: T);
+    fn remove_at(&mut self, at: usize);
+    fn replace_with(&mut self, items: &[T]);
+}
+
+impl<T: Copy> SortedMembers<T> for Vec<T> {
+    fn as_slice(&self) -> &[T] {
+        self
+    }
+    fn insert_at(&mut self, at: usize, item: T) {
+        self.insert(at, item);
+    }
+    fn remove_at(&mut self, at: usize) {
+        self.remove(at);
+    }
+    fn replace_with(&mut self, items: &[T]) {
+        self.clear();
+        self.extend_from_slice(items);
+    }
+}
+
+impl<T: Copy> SortedMembers<T> for SmallVec<[T; 2]> {
+    fn as_slice(&self) -> &[T] {
+        self
+    }
+    fn insert_at(&mut self, at: usize, item: T) {
+        self.insert(at, item);
+    }
+    fn remove_at(&mut self, at: usize) {
+        self.remove(at);
+    }
+    fn replace_with(&mut self, items: &[T]) {
+        self.clear();
+        self.extend_from_slice(items);
     }
 }
 
@@ -1055,11 +1142,14 @@ impl ArcInterner {
 struct CurrentFactState {
     parts: Vec<TrackedPart>,
     labels: Vec<TrackedLabel>,
-    net_id_to_key: LookupMap<NetId, CircuitKey>,
-    nets_by_key: LookupMap<CircuitKey, usize>,
+    net_id_to_key: NetKeys,
+    /// Key -> index in `tracked_nets`.
+    net_index: IndexTable,
     tracked_nets: Vec<TrackedNet>,
+    /// Free slots without label storage, and free slots that kept some (`CB9`).
     free_net_slots: Vec<usize>,
-    arcs: ArcInterner,
+    free_label_net_slots: Vec<usize>,
+    arcs: FactTables,
     empty_arc: Arc<str>,
     /// Pin numbers of deleted or modified parts retained while those revisions stay in the journal,
     /// so historical `interval(r0, r1)` queries still resolve `R3.2` after `R3` is removed later.
@@ -1071,13 +1161,44 @@ impl Default for CurrentFactState {
         Self {
             parts: Vec::new(),
             labels: Vec::new(),
-            net_id_to_key: LookupMap::new(),
-            nets_by_key: LookupMap::new(),
+            net_id_to_key: NetKeys::default(),
+            net_index: IndexTable::default(),
             tracked_nets: Vec::new(),
             free_net_slots: Vec::new(),
-            arcs: ArcInterner::default(),
+            free_label_net_slots: Vec::new(),
+            arcs: FactTables::default(),
             empty_arc: Arc::from(""),
             retired_pin_numbers: VecDeque::new(),
+        }
+    }
+}
+
+impl CurrentFactState {
+    fn net_slot(&self, key: &CircuitKey) -> Option<usize> {
+        self.net_index
+            .find(IndexTable::hash_of(key), |slot| {
+                &self.tracked_nets[slot as usize].key == key
+            })
+            .map(|slot| slot as usize)
+    }
+
+    /// Indexes the unindexed `slot` under `key`, which no other slot holds.
+    fn index_net(&mut self, key: &CircuitKey, slot: usize) {
+        self.tracked_nets[slot].key = key.clone();
+        self.net_index.insert_new(
+            IndexTable::hash_of(key),
+            u32::try_from(slot).expect("tracked net overflow"),
+        );
+    }
+
+    /// Drops `slot` from the index and returns it to the free list.
+    fn release_net(&mut self, slot: usize) {
+        let hash = IndexTable::hash_of(&self.tracked_nets[slot].key);
+        self.net_index.remove(hash, |s| s as usize == slot);
+        if self.tracked_nets[slot].labels.capacity() > 0 {
+            self.free_label_net_slots.push(slot);
+        } else {
+            self.free_net_slots.push(slot);
         }
     }
 }
@@ -1095,6 +1216,10 @@ struct RecordScratch {
     retired_old_keys: Vec<(NetId, CircuitKey)>,
     new_params: Vec<(Arc<str>, Arc<str>)>,
     unmoved_surviving_pins_tmp: Vec<u32>,
+    member_ops: Vec<MemberOp>,
+    member_adds: Vec<MemberOp>,
+    merged_pins: Vec<(PartId, u32)>,
+    merged_labels: Vec<LabelId>,
 }
 
 impl RecordScratch {
@@ -1109,6 +1234,8 @@ impl RecordScratch {
             retired_old_keys: Vec::with_capacity(16),
             new_params: Vec::with_capacity(16),
             unmoved_surviving_pins_tmp: Vec::with_capacity(16),
+            member_ops: Vec::with_capacity(64),
+            member_adds: Vec::with_capacity(32),
             ..Self::default()
         }
     }
@@ -1123,6 +1250,8 @@ impl RecordScratch {
         self.retired_old_keys.clear();
         self.new_params.clear();
         self.unmoved_surviving_pins_tmp.clear();
+        self.member_ops.clear();
+        self.member_adds.clear();
 
         let mut stamp = self.mark_gen.wrapping_add(1);
         if stamp == 0 {
@@ -1132,6 +1261,35 @@ impl RecordScratch {
         self.mark_gen = stamp;
         if self.net_mark.len() < net_cap {
             self.net_mark.resize(net_cap, 0);
+        }
+    }
+
+    /// Lists `key` for name and kind reconciliation, skipping an immediate repeat.
+    #[inline]
+    fn touch_key(&mut self, key: &CircuitKey) {
+        if self.touched_keys.last() != Some(key) {
+            self.touched_keys.push(key.clone());
+        }
+    }
+
+    /// Appends the two facts of a member changing net, lower fact first, so that a large re-key
+    /// arrives already in order.
+    #[inline]
+    fn push_rekey(&mut self, retracted: Fact, asserted: Fact) {
+        let retract = SignedFact {
+            fact: retracted,
+            sign: -1,
+        };
+        let assert = SignedFact {
+            fact: asserted,
+            sign: 1,
+        };
+        if assert.fact < retract.fact {
+            self.delta.push(assert);
+            self.delta.push(retract);
+        } else {
+            self.delta.push(retract);
+            self.delta.push(assert);
         }
     }
 
@@ -1158,7 +1316,7 @@ pub struct Journal {
     max_facts: usize,
 
     // Preallocated flat circular ring for normal entries (`len <= max_facts`).
-    facts_ring: Vec<Option<SignedFact>>,
+    facts_ring: Vec<PackedFact>,
     ring_head: usize,
     ring_len: usize,
     entries: VecDeque<EntryMeta>,
@@ -1187,8 +1345,7 @@ impl Journal {
     ) -> Self {
         let max_revisions = max_revisions.max(1);
         let max_facts = max_facts.max(1);
-        let mut facts_ring = Vec::with_capacity(max_facts);
-        facts_ring.resize_with(max_facts, || None);
+        let facts_ring = vec![PackedFact::VACANT; max_facts];
 
         let mut journal = Self {
             lineage: circuit.lineage(),
@@ -1222,12 +1379,18 @@ impl Journal {
         self.seed_current(circuit, doc);
     }
 
+    /// Frees anything `meta`'s slots hold out of line.
+    fn release_entry(&mut self, meta: EntryMeta) {
+        for offset in 0..meta.len {
+            let idx = (meta.start + offset) % self.max_facts;
+            self.current.arcs.release(&self.facts_ring[idx]);
+            self.facts_ring[idx] = PackedFact::VACANT;
+        }
+    }
+
     fn clear_ring(&mut self) {
         while let Some(meta) = self.entries.pop_front() {
-            for offset in 0..meta.len {
-                let idx = (meta.start + offset) % self.max_facts;
-                self.facts_ring[idx] = None;
-            }
+            self.release_entry(meta);
         }
         self.ring_head = 0;
         self.ring_len = 0;
@@ -1423,12 +1586,27 @@ impl Journal {
         for l in &mut self.current.labels {
             l.live = false;
         }
-        self.current.net_id_to_key = LookupMap::with_capacity(circuit.net_count());
-        self.current.nets_by_key = LookupMap::with_capacity(circuit.net_count());
+        let net_count = circuit.net_count();
+        self.current.net_id_to_key.0.clear();
+        self.current.net_index = IndexTable::with_capacity(net_count);
         self.current.tracked_nets.clear();
+        self.current.tracked_nets.reserve_exact(net_count);
         self.current.free_net_slots.clear();
+        self.current.free_label_net_slots.clear();
         self.current.arcs.clear();
+        // Distinct strings: net names, then designators, values and pin numbers.
+        self.current
+            .arcs
+            .reserve(net_count + circuit.part_count() + 256);
         self.current.retired_pin_numbers.clear();
+        let part_slots = circuit.part_id_to_row.len();
+        self.current
+            .parts
+            .reserve_exact(part_slots.saturating_sub(self.current.parts.len()));
+        let label_slots = circuit.label_id_to_net.len();
+        self.current
+            .labels
+            .reserve_exact(label_slots.saturating_sub(self.current.labels.len()));
 
         for part_row in circuit.part_rows() {
             let part_id = circuit.part_id(part_row);
@@ -1460,6 +1638,9 @@ impl Journal {
                 }
             }
             self.current.parts[idx].pin_keys.clear();
+            self.current.parts[idx]
+                .pin_keys
+                .reserve_exact(circuit.part_pin_rows(part_row).len());
             self.current.parts[idx].pin_numbers.clear();
             for pin_row in circuit.part_pin_rows(part_row) {
                 let net_row = circuit.pin_net_row(pin_row);
@@ -1491,7 +1672,7 @@ impl Journal {
             tn.labels.clear();
             tn.labels.extend_from_slice(circuit.net_labels(net_row));
             tn.labels.sort_unstable_by_key(|l| l.0);
-            self.current.nets_by_key.insert(key.clone(), slot_idx);
+            self.current.index_net(&key, slot_idx);
 
             for &label_id in circuit.net_labels(net_row) {
                 let l_idx = label_id.0 as usize;
@@ -1514,23 +1695,18 @@ impl Journal {
     }
 
     fn alloc_tracked_net_slot_pref(&mut self, prefer_labels: bool) -> usize {
-        let pos = if prefer_labels {
-            self.current
-                .free_net_slots
-                .iter()
-                .rposition(|&s| self.current.tracked_nets[s].labels.capacity() > 0)
+        let (preferred, other) = if prefer_labels {
+            (
+                &mut self.current.free_label_net_slots,
+                &mut self.current.free_net_slots,
+            )
         } else {
-            self.current
-                .free_net_slots
-                .iter()
-                .rposition(|&s| self.current.tracked_nets[s].labels.capacity() == 0)
+            (
+                &mut self.current.free_net_slots,
+                &mut self.current.free_label_net_slots,
+            )
         };
-        let slot_opt = if let Some(idx) = pos {
-            Some(self.current.free_net_slots.swap_remove(idx))
-        } else {
-            self.current.free_net_slots.pop()
-        };
-        if let Some(slot) = slot_opt {
+        if let Some(slot) = preferred.pop().or_else(|| other.pop()) {
             let tn = &mut self.current.tracked_nets[slot];
             tn.has_net_facts = false;
             tn.pins.clear();
@@ -1544,11 +1720,15 @@ impl Journal {
     }
 
     fn get_or_create_tracked_net_slot(&mut self, key: &CircuitKey) -> usize {
-        if let Some(&slot) = self.current.nets_by_key.get(key) {
+        self.tracked_net_slot_pref(key, false)
+    }
+
+    fn tracked_net_slot_pref(&mut self, key: &CircuitKey, prefer_labels: bool) -> usize {
+        if let Some(slot) = self.current.net_slot(key) {
             return slot;
         }
-        let slot = self.alloc_tracked_net_slot_pref(false);
-        self.current.nets_by_key.insert(key.clone(), slot);
+        let slot = self.alloc_tracked_net_slot_pref(prefer_labels);
+        self.current.index_net(key, slot);
         slot
     }
 
@@ -1562,7 +1742,7 @@ impl Journal {
     }
 
     fn remove_pin_from_tracked_net(&mut self, key: &CircuitKey, part: PartId, pin: u32) {
-        if let Some(&slot) = self.current.nets_by_key.get(key) {
+        if let Some(slot) = self.current.net_slot(key) {
             let pins = &mut self.current.tracked_nets[slot].pins;
             if let Ok(pos) = pins.binary_search_by_key(&(part.0, pin), |&(p, pi)| (p.0, pi)) {
                 pins.remove(pos);
@@ -1571,13 +1751,7 @@ impl Journal {
     }
 
     fn add_label_to_tracked_net(&mut self, key: &CircuitKey, label: LabelId) {
-        let slot = if let Some(&slot) = self.current.nets_by_key.get(key) {
-            slot
-        } else {
-            let slot = self.alloc_tracked_net_slot_pref(true);
-            self.current.nets_by_key.insert(key.clone(), slot);
-            slot
-        };
+        let slot = self.tracked_net_slot_pref(key, true);
         let labels = &mut self.current.tracked_nets[slot].labels;
         let pos = labels.partition_point(|&l| l.0 < label.0);
         if labels.get(pos) != Some(&label) {
@@ -1586,12 +1760,57 @@ impl Journal {
     }
 
     fn remove_label_from_tracked_net(&mut self, key: &CircuitKey, label: LabelId) {
-        if let Some(&slot) = self.current.nets_by_key.get(key) {
+        if let Some(slot) = self.current.net_slot(key) {
             let labels = &mut self.current.tracked_nets[slot].labels;
             if let Ok(pos) = labels.binary_search_by_key(&label.0, |l| l.0) {
                 labels.remove(pos);
             }
         }
+    }
+
+    /// Applies the staged membership changes, one merge per tracked net and member kind.
+    fn apply_member_ops(&mut self) {
+        let mut ops = std::mem::take(&mut self.scratch.member_ops);
+        // Removals and additions were each listed in member order, so a bulk re-key between two
+        // nets concatenates into sorted order and the sort only has to confirm it.
+        let adds = &mut self.scratch.member_adds;
+        if adds.first() < ops.first() {
+            std::mem::swap(adds, &mut ops);
+        }
+        ops.append(adds);
+        ops.sort_unstable();
+        let mut start = 0usize;
+        while start < ops.len() {
+            let head = ops[start];
+            let mut end = start + 1;
+            while end < ops.len()
+                && ops[end].slot == head.slot
+                && ops[end].is_label == head.is_label
+            {
+                end += 1;
+            }
+            let tracked = &mut self.current.tracked_nets[head.slot as usize];
+            if head.is_label {
+                apply_sorted_ops(
+                    &mut tracked.labels,
+                    &ops[start..end],
+                    &mut self.scratch.merged_labels,
+                    |label| (label.0, 0),
+                    |(label, _)| LabelId(label),
+                );
+            } else {
+                apply_sorted_ops(
+                    &mut tracked.pins,
+                    &ops[start..end],
+                    &mut self.scratch.merged_pins,
+                    |(part, pin)| (part.0, pin),
+                    |(part, pin)| (PartId(part), pin),
+                );
+            }
+            start = end;
+        }
+        ops.clear();
+        self.scratch.member_ops = ops;
     }
 
     fn record_incremental(
@@ -1613,13 +1832,14 @@ impl Journal {
                 NetMember::Label(label_id) => {
                     self.scratch.moved_labels.push(label_id);
                 }
-                NetMember::Wire(_) => {}
+                // Wires are not facts; `mapping` and `retired` name the nets they changed.
+                NetMember::Wire(_) => continue,
             }
             if let Some(row) = circuit.net_row_by_doc_id(moved.to) {
                 self.scratch.mark_net(row);
             }
-            if let Some(old_key) = self.current.net_id_to_key.get(&moved.from) {
-                self.scratch.touched_keys.push(old_key.clone());
+            if let Some(old_key) = self.current.net_id_to_key.get(moved.from) {
+                self.scratch.touch_key(old_key);
             }
         }
         self.scratch
@@ -1731,13 +1951,13 @@ impl Journal {
         // 2. Apply retired and renumbered NetIds in `net_id_to_key` (capturing old keys before
         // overwrite).
         for &net_id in &change.net_delta.retired {
-            if let Some(old_key) = self.current.net_id_to_key.remove(&net_id) {
+            if let Some(old_key) = self.current.net_id_to_key.remove(net_id) {
                 self.scratch.touched_keys.push(old_key.clone());
                 self.scratch.retired_old_keys.push((net_id, old_key));
             }
         }
         for &ren in &change.net_delta.renumbered {
-            if let Some(key) = self.current.net_id_to_key.remove(&ren.from) {
+            if let Some(key) = self.current.net_id_to_key.remove(ren.from) {
                 self.scratch.renumbered_keys.push((ren.to, key));
             }
         }
@@ -2075,22 +2295,27 @@ impl Journal {
             }
         }
 
-        // 7. Reconcile membership (`PinOnNet` and `LabelOnNet`) on every touched post-edit net,
-        // and record CQ1 key-churn counters for surviving nets.
+        // 7. Reconcile membership (`PinOnNet` and `LabelOnNet`) on every touched post-edit net
+        // whose record changed (`CD5` backdates the rest), and record CQ1 key-churn counters for
+        // surviving nets.
         for ti in 0..self.scratch.touched_nets.len() {
             let net_row = self.scratch.touched_nets[ti];
+            if circuit.net_changed_at(net_row) != doc_revision {
+                continue;
+            }
             let doc_net_id = circuit.net_doc_id(net_row);
             let new_key = circuit.net_key(net_row).clone();
-            self.scratch.touched_keys.push(new_key.clone());
+            self.scratch.touch_key(&new_key);
 
             let prev_key_for_net_id = self
                 .current
                 .net_id_to_key
                 .insert(doc_net_id, new_key.clone());
             let mut surviving_unmoved_pin_rekeys: u64 = 0;
+            let mut new_slot = None;
 
             if let Some(ref prev_key) = prev_key_for_net_id {
-                self.scratch.touched_keys.push(prev_key.clone());
+                self.scratch.touch_key(prev_key);
             }
 
             for &(part_id, pin_idx) in circuit.net_pins(net_row) {
@@ -2107,52 +2332,80 @@ impl Journal {
                     {
                         surviving_unmoved_pin_rekeys += 1;
                     }
-                    self.scratch.touched_keys.push(old_key_owned.clone());
-                    self.remove_pin_from_tracked_net(&old_key_owned, part_id, pin_idx);
-                    self.add_pin_to_tracked_net(&new_key, part_id, pin_idx);
+                    self.scratch.touch_key(&old_key_owned);
+                    let member = (part_id.0, pin_idx);
+                    if let Some(slot) = self.current.net_slot(&old_key_owned) {
+                        self.scratch.member_ops.push(MemberOp {
+                            slot: slot as u32,
+                            is_label: false,
+                            member,
+                            add: false,
+                        });
+                    }
+                    let slot = *new_slot
+                        .get_or_insert_with(|| self.get_or_create_tracked_net_slot(&new_key));
+                    self.scratch.member_adds.push(MemberOp {
+                        slot: slot as u32,
+                        is_label: false,
+                        member,
+                        add: true,
+                    });
                     self.current.parts[p_idx].pin_keys[pin_idx as usize] = new_key.clone();
-                    self.scratch.delta.push(SignedFact {
-                        fact: Fact::PinOnNet {
+                    self.scratch.push_rekey(
+                        Fact::PinOnNet {
                             part: part_id,
                             pin: pin_idx,
                             key: old_key_owned,
                         },
-                        sign: -1,
-                    });
-                    self.scratch.delta.push(SignedFact {
-                        fact: Fact::PinOnNet {
+                        Fact::PinOnNet {
                             part: part_id,
                             pin: pin_idx,
                             key: new_key.clone(),
                         },
-                        sign: 1,
-                    });
+                    );
                 }
             }
 
+            // Labels that re-key together come from one net: look its slot up once.
+            let mut old_slot: Option<(CircuitKey, Option<usize>)> = None;
             for &label_id in circuit.net_labels(net_row) {
                 let l_idx = label_id.0 as usize;
                 let old_key = &self.current.labels[l_idx].key;
                 if old_key != &new_key {
                     let old_key_owned = old_key.clone();
-                    self.scratch.touched_keys.push(old_key_owned.clone());
-                    self.remove_label_from_tracked_net(&old_key_owned, label_id);
-                    self.add_label_to_tracked_net(&new_key, label_id);
+                    self.scratch.touch_key(&old_key_owned);
+                    if old_slot.as_ref().is_none_or(|(k, _)| k != &old_key_owned) {
+                        let slot = self.current.net_slot(&old_key_owned);
+                        old_slot = Some((old_key_owned.clone(), slot));
+                    }
+                    let member = (label_id.0, 0);
+                    if let Some((_, Some(slot))) = old_slot {
+                        self.scratch.member_ops.push(MemberOp {
+                            slot: slot as u32,
+                            is_label: true,
+                            member,
+                            add: false,
+                        });
+                    }
+                    let slot =
+                        *new_slot.get_or_insert_with(|| self.tracked_net_slot_pref(&new_key, true));
+                    self.scratch.member_adds.push(MemberOp {
+                        slot: slot as u32,
+                        is_label: true,
+                        member,
+                        add: true,
+                    });
                     self.current.labels[l_idx].key = new_key.clone();
-                    self.scratch.delta.push(SignedFact {
-                        fact: Fact::LabelOnNet {
+                    self.scratch.push_rekey(
+                        Fact::LabelOnNet {
                             label: label_id,
                             key: old_key_owned,
                         },
-                        sign: -1,
-                    });
-                    self.scratch.delta.push(SignedFact {
-                        fact: Fact::LabelOnNet {
+                        Fact::LabelOnNet {
                             label: label_id,
                             key: new_key.clone(),
                         },
-                        sign: 1,
-                    });
+                    );
                 }
             }
 
@@ -2175,13 +2428,14 @@ impl Journal {
                 }
             }
         }
+        self.apply_member_ops();
 
         // 8. Reconcile `NetName` and `NetKind` across all touched `CircuitKey`s.
         self.scratch.touched_keys.sort_unstable();
         self.scratch.touched_keys.dedup();
         for ki in 0..self.scratch.touched_keys.len() {
             let key = self.scratch.touched_keys[ki].clone();
-            let old_slot = self.current.nets_by_key.get(&key).copied();
+            let old_slot = self.current.net_slot(&key);
             let new_row = circuit.net_by_key(&key).map(|r| r.row());
 
             let old_state = old_slot.and_then(|s| {
@@ -2255,8 +2509,7 @@ impl Journal {
                     if self.current.tracked_nets[slot].pins.is_empty()
                         && self.current.tracked_nets[slot].labels.is_empty()
                     {
-                        self.current.nets_by_key.remove(&key);
-                        self.current.free_net_slots.push(slot);
+                        self.current.release_net(slot);
                     }
                 }
                 (None, Some((new_name, new_kind))) => {
@@ -2285,8 +2538,7 @@ impl Journal {
                         && self.current.tracked_nets[slot].pins.is_empty()
                         && self.current.tracked_nets[slot].labels.is_empty()
                     {
-                        self.current.nets_by_key.remove(&key);
-                        self.current.free_net_slots.push(slot);
+                        self.current.release_net(slot);
                     }
                 }
             }
@@ -2333,7 +2585,7 @@ impl Journal {
         let start = (self.ring_head + self.ring_len) % self.max_facts;
         for (i, item) in self.scratch.delta.drain(..).enumerate() {
             let idx = (start + i) % self.max_facts;
-            self.facts_ring[idx] = Some(item);
+            self.facts_ring[idx] = self.current.arcs.pack(item);
         }
         self.ring_len += entry_len;
         self.entries.push_back(EntryMeta {
@@ -2349,10 +2601,7 @@ impl Journal {
             let _ = over_rev;
         }
         while let Some(meta) = self.entries.pop_front() {
-            for offset in 0..meta.len {
-                let idx = (meta.start + offset) % self.max_facts;
-                self.facts_ring[idx] = None;
-            }
+            self.release_entry(meta);
             self.churn.evicted_entries += 1;
         }
         self.ring_head = 0;
@@ -2365,10 +2614,7 @@ impl Journal {
         let Some(meta) = self.entries.pop_front() else {
             return false;
         };
-        for offset in 0..meta.len {
-            let idx = (meta.start + offset) % self.max_facts;
-            self.facts_ring[idx] = None;
-        }
+        self.release_entry(meta);
         self.ring_head = (self.ring_head + meta.len) % self.max_facts;
         self.ring_len -= meta.len;
         self.churn.evicted_entries += 1;
@@ -2403,11 +2649,12 @@ impl Journal {
         Some(meta)
     }
 
-    fn get_ring_fact(&self, meta: EntryMeta, offset: usize) -> &SignedFact {
-        let idx = (meta.start + offset) % self.max_facts;
-        self.facts_ring[idx]
-            .as_ref()
-            .expect("retained ring slot populated")
+    fn ring_slot(&self, meta: EntryMeta, offset: usize) -> &PackedFact {
+        &self.facts_ring[(meta.start + offset) % self.max_facts]
+    }
+
+    fn ring_fact(&self, meta: EntryMeta, offset: usize) -> SignedFact {
+        self.current.arcs.unpack(self.ring_slot(meta, offset))
     }
 
     /// Returns the consolidated signed fact diff over `(r0, r1]` if `base <= r0 <= r1 <= now`.
@@ -2447,7 +2694,7 @@ impl Journal {
         if k == 1 {
             if let Some(meta) = self.entry_meta_at(r1) {
                 for off in 0..meta.len {
-                    out.push(self.get_ring_fact(meta, off).clone());
+                    out.push(self.ring_fact(meta, off));
                 }
             }
             return;
@@ -2465,15 +2712,10 @@ impl Journal {
         }
 
         while let Some(first_stream) = self.merge_heap_pop(heap_buf, heads_buf) {
-            let first_sf =
-                self.get_ring_fact(heads_buf[first_stream].meta, heads_buf[first_stream].offset);
-            let min_fact = &first_sf.fact;
-            let mut net_sign = i32::from(first_sf.sign);
+            let first =
+                *self.ring_slot(heads_buf[first_stream].meta, heads_buf[first_stream].offset);
+            let mut net_sign = i32::from(first.sign);
 
-            // Collect additional streams with the same `min_fact` before advancing `first_stream`,
-            // or advance after reading `min_fact`? Wait: advancing `first_stream` only changes
-            // `heads_buf[first_stream].offset`; `min_fact` borrows from `self.facts_ring`, NOT
-            // from `heads_buf`! So advancing `first_stream` keeps `min_fact` valid.
             let head = &mut heads_buf[first_stream];
             head.offset += 1;
             if head.offset < head.meta.len {
@@ -2482,14 +2724,14 @@ impl Journal {
 
             while let Some(&peek_stream) = heap_buf.first() {
                 let peek_head = heads_buf[peek_stream];
-                let peek_sf = self.get_ring_fact(peek_head.meta, peek_head.offset);
-                if &peek_sf.fact != min_fact {
+                let peek = self.ring_slot(peek_head.meta, peek_head.offset);
+                if self.current.arcs.cmp(peek, &first) != Ordering::Equal {
                     break;
                 }
+                net_sign += i32::from(peek.sign);
                 let same_stream = self
                     .merge_heap_pop(heap_buf, heads_buf)
                     .expect("peeked heap item");
-                net_sign += i32::from(peek_sf.sign);
                 let h = &mut heads_buf[same_stream];
                 h.offset += 1;
                 if h.offset < h.meta.len {
@@ -2499,10 +2741,9 @@ impl Journal {
 
             if net_sign != 0 {
                 debug_assert!(net_sign == 1 || net_sign == -1);
-                out.push(SignedFact {
-                    fact: min_fact.clone(),
-                    sign: net_sign as i8,
-                });
+                let mut merged = self.current.arcs.unpack(&first);
+                merged.sign = net_sign as i8;
+                out.push(merged);
             }
         }
     }
@@ -2511,9 +2752,9 @@ impl Journal {
     fn cmp_merge_streams(&self, heads_buf: &[MergeHead], a: usize, b: usize) -> Ordering {
         let ha = heads_buf[a];
         let hb = heads_buf[b];
-        let fa = &self.get_ring_fact(ha.meta, ha.offset).fact;
-        let fb = &self.get_ring_fact(hb.meta, hb.offset).fact;
-        fa.cmp(fb).then_with(|| a.cmp(&b))
+        let fa = self.ring_slot(ha.meta, ha.offset);
+        let fb = self.ring_slot(hb.meta, hb.offset);
+        self.current.arcs.cmp(fa, fb).then_with(|| a.cmp(&b))
     }
 
     fn merge_heap_push(&self, heap: &mut Vec<usize>, heads_buf: &[MergeHead], stream_idx: usize) {
@@ -2718,7 +2959,7 @@ impl Journal {
         for ki in 0..scratch.touched_keys.len() {
             let slot_idx = scratch.alloc_net_slot();
             let key = scratch.touched_keys[ki].clone();
-            if let Some(&tracked_slot) = self.current.nets_by_key.get(&key) {
+            if let Some(tracked_slot) = self.current.net_slot(&key) {
                 let tn = &self.current.tracked_nets[tracked_slot];
                 let rn = &mut scratch.net_pool[slot_idx];
                 if tn.has_net_facts {
@@ -2877,8 +3118,8 @@ impl Journal {
         // Undo `+1` first, then `-1` so single-valued NetName/NetKind never collide.
         for sign_pass in [1i8, -1i8] {
             for off in 0..meta.len {
-                let sf = self.get_ring_fact(meta, off);
-                if sf.sign == sign_pass {
+                if self.ring_slot(meta, off).sign == sign_pass {
+                    let sf = self.ring_fact(meta, off);
                     apply_net_fact_reverse(&sf.fact, sf.sign, nets, net_pool);
                 }
             }
@@ -2903,8 +3144,8 @@ impl Journal {
         };
         for sign_pass in [1i8, -1i8] {
             for off in 0..meta.len {
-                let sf = self.get_ring_fact(meta, off);
-                if sf.sign == sign_pass {
+                if self.ring_slot(meta, off).sign == sign_pass {
+                    let sf = self.ring_fact(meta, off);
                     apply_part_label_fact_reverse(&sf.fact, sf.sign, parts, part_pool, labels);
                 }
             }
@@ -3683,7 +3924,7 @@ fn doc_part_def_info(doc: &Doc, part_id: PartId) -> (Arc<str>, Option<[u8; 32]>)
 fn doc_part_def_info_interned(
     doc: &Doc,
     part_id: PartId,
-    arcs: &mut ArcInterner,
+    arcs: &mut FactTables,
     empty_arc: &Arc<str>,
 ) -> (Arc<str>, Option<[u8; 32]>) {
     if let Some(def_id) = doc.part_def_id(part_id)

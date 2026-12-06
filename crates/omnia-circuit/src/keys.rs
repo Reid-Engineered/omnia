@@ -542,7 +542,7 @@ fn cmp_embedded_part_def(a: Option<&EmbeddedPartDef>, b: Option<&EmbeddedPartDef
 /// Compares pin numbers in natural order (CD18). Two pins without library pin metadata tie at the
 /// pin-number step so geometry and the remaining CD18 tie-breakers decide before stored pin index.
 #[inline]
-fn cmp_pin_number(a_num: Option<&str>, b_num: Option<&str>) -> Ordering {
+pub(crate) fn cmp_pin_number(a_num: Option<&str>, b_num: Option<&str>) -> Ordering {
     match (a_num, b_num) {
         (Some(a), Some(b)) => cmp_natural(a, b),
         (Some(_), None) => Ordering::Less,
