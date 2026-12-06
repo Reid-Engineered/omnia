@@ -1,0 +1,23 @@
+// TC-corner-04: After the choice, move so the other axis dominates -> corner does not flip; Space flips it.
+(
+    id: "TC-corner-04",
+    description: "After the choice, move so the other axis dominates; Space flips it",
+    initial: (),
+    action: WireCorner(
+        start: Grid(0, 0),
+        steps: [
+            MoveTo(at: Grid(2, 0), expected_first_leg: Horizontal),
+            MoveTo(at: Grid(2, 6), expected_first_leg: Horizontal),
+            FlipSpace(expected_first_leg: Vertical),
+        ],
+        commit_at: Grid(2, 6),
+    ),
+    expected: DocChanged(
+        doc: (
+            wires: [
+                (Grid(0, 0), Grid(0, 6)),
+                (Grid(0, 6), Grid(2, 6)),
+            ],
+        ),
+    ),
+)

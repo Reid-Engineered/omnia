@@ -356,7 +356,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 
 ## Milestone W4: scenarios, manual validation, the router
 
-### W4.1 Scenario fixtures · todo
+### W4.1 Scenario fixtures · done
 - Lane: bench · Depends: W3.7 · Read: wiring-plan.md section 8
 - Owns: `tests/wiring/`
 - Do: one RON fixture per `TC` row with the action and the expected document, and one test
@@ -1062,3 +1062,26 @@ headless smoke result captured before `T6.2` [`715061a`, merged in `7337b30`] fi
 call inside that existing wrapper to `pointer_move_with_radii_and_alt`, where
 `plan_segment_drag_inner` allocates per snapped offset change; `B10` left strict at `== 0`
 in `gate.py`). All five standard checks pass locally on Windows; status left `needs-human`.
+
+2026-12-05 W4.1 done — started under explicit 2026-12-05 owner waiver while `W3.7` remains
+`needs-human` on Orion (all `W3.1`–`W3.6` code is `done` on `main`; no `HW2` checkpoint
+crossed). Added workspace test crate `tests/wiring/` (`omnia-wiring-tests`, registered in
+root `Cargo.toml` and `Cargo.lock` with zero new external dependencies) containing 52 human-readable
+RON scenario fixtures in `tests/wiring/fixtures/` (`TC-move-01`..`TC-move-17`,
+`TC-count-01`..`TC-count-02`, `TC-snap-01`..`TC-snap-09`, `TC-corner-01`..`TC-corner-04`,
+`TC-seg-01`..`TC-seg-04`, `TC-band-01`..`TC-band-09`, `TC-label-01`..`TC-label-04`,
+`TC-del-01`..`TC-del-03`) and runner `tests/wiring/tests/scenarios.rs` executing every
+fixture through real `Doc::apply` commands, `omnia_doc::{plan_follow, snap, connected_pins,
+plan_segment_drag}` and pure `omnia_canvas::{Camera, SelectionState, DragGesture,
+SegmentDragGesture, WireGesture}` state machines without a GUI window, checking `WINV3`
+normal form, `WINV4` refusal/undo/redo round-trips, net connectivity, and printing an `id` /
+`result` summary table (`52/52` passed). Relied on `WK10` / `WQ1`–`WQ7` defaults
+(`follow_on_move = true`, `follow_pin_threshold = 10`, `Alt` invert, `select_mode =
+Intersecting`, `delete_wires_with_part = false`, refuse on no route). Local checks on macOS
+(dev host, non-reference, `rustc 1.100.1`): `cargo fmt -p omnia-wiring-tests --check`,
+`cargo clippy -p omnia-doc -p omnia-canvas -p omnia-wiring-tests --all-targets -- -D
+warnings`, `cargo test -p omnia-wiring-tests -- --nocapture` (`52/52` fixtures pass),
+`OMNIA_HEADLESS_CI=1 cargo test -p omnia-doc -p omnia-canvas -p omnia-wiring-tests`, `cargo
+deny check`, `python3 -m unittest discover -s .github/wiki`, and `git diff --check` all
+pass (zero `#[allow]`/`#[expect]`); full `windows-latest` CI (including `omnia-bench`,
+`omnia-plugin`/`omnia-agent` clippy, and `omnia-golden` Windows renders) left to CI.

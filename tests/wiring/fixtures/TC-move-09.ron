@@ -1,0 +1,57 @@
+// TC-move-09: One run shared by two selected parts, selection order reversed -> identical result both ways.
+(
+    id: "TC-move-09",
+    description: "One run shared by two selected parts, selection order reversed",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(4, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(0, 2)),
+            (Grid(0, 2), Grid(4, 2)),
+            (Grid(4, 2), Grid(4, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Part(1)],
+        delta: Grid(1, 0),
+        check_reversed_items: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(5, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(1, 2)),
+                (Grid(1, 2), Grid(5, 2)),
+                (Grid(5, 2), Grid(5, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Translated),
+        ]),
+    ),
+)
