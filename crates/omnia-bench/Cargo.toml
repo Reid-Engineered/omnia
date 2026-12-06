@@ -55,6 +55,7 @@ gpui_platform = { workspace = true, features = ["font-kit"] }
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 omnia-agent = { path = "../omnia-agent" }
+omnia-plugin = { path = "../omnia-plugin" }
 
 [[bench]]
 name = "index"
@@ -106,4 +107,8 @@ harness = false
 
 [[bench]]
 name = "sim"
+harness = false
+
+[[bench]]
+name = "plugin"
 harness = false
