@@ -29,7 +29,7 @@ use super::{
 use crate::{
     AgentError, Catalog, EditOpName, ErrorCode, ErrorKind, OpName,
     catalog::spec,
-    error::{BlockerDto, Effect, Limit},
+    error::{BlockerDto, Effect, Limit, SimFailureKind},
 };
 
 // ---- strategies ----------------------------------------------------------------------------
@@ -201,6 +201,179 @@ fn query_mode() -> impl Strategy<Value = QueryMode> {
     ])
 }
 
+fn net_key() -> impl Strategy<Value = NetKey> {
+    prop_oneof![
+        (part_ref(), any::<u32>()).prop_map(|(part, pin)| NetKey::Pin { part, pin }),
+        wire_ref().prop_map(|wire| NetKey::Wire { wire }),
+        label_ref().prop_map(|label| NetKey::Label { label }),
+    ]
+}
+
+fn finite_num() -> impl Strategy<Value = FiniteNum> {
+    select(vec![
+        -1e6_f64, -12.5, -0.0, 0.0, 1e-9, 1e-6, 1e-3, 0.5, 1.0, 3.3, 1000.0, 1e6,
+    ])
+    .prop_map(|v| FiniteNum::new(v).expect("finite test number"))
+}
+
+fn engine_name() -> impl Strategy<Value = EngineName> {
+    select(vec![EngineName::Ngspice, EngineName::Risc])
+}
+
+fn ac_sweep_name() -> impl Strategy<Value = AcSweepName> {
+    select(vec![AcSweepName::Dec, AcSweepName::Oct, AcSweepName::Lin])
+}
+
+fn measure_name() -> impl Strategy<Value = MeasureName> {
+    select(vec![
+        MeasureName::Vpp,
+        MeasureName::Vrms,
+        MeasureName::Vavg,
+        MeasureName::Vmin,
+        MeasureName::Vmax,
+        MeasureName::Freq,
+        MeasureName::Duty,
+        MeasureName::RiseTime,
+        MeasureName::FallTime,
+        MeasureName::Bandwidth3db,
+        MeasureName::PhaseMargin,
+    ])
+}
+
+fn sim_analysis() -> impl Strategy<Value = SimAnalysis> {
+    prop_oneof![
+        Just(SimAnalysis::Op {}),
+        (
+            finite_num(),
+            finite_num(),
+            option::of(finite_num()),
+            option::of(finite_num()),
+            any::<bool>(),
+        )
+            .prop_map(
+                |(step_s, stop_s, start_s, max_step_s, uic)| SimAnalysis::Tran {
+                    step_s,
+                    stop_s,
+                    start_s,
+                    max_step_s,
+                    uic,
+                },
+            ),
+        (ac_sweep_name(), any::<u32>(), finite_num(), finite_num()).prop_map(
+            |(sweep, points, f_start_hz, f_stop_hz)| SimAnalysis::Ac {
+                sweep,
+                points,
+                f_start_hz,
+                f_stop_hz,
+            },
+        ),
+        (part_ref(), finite_num(), finite_num(), finite_num()).prop_map(
+            |(source, start, stop, step)| SimAnalysis::Dc {
+                source,
+                start,
+                stop,
+                step,
+            },
+        ),
+    ]
+}
+
+fn sim_probe() -> impl Strategy<Value = SimProbe> {
+    prop_oneof![
+        (text(), text()).prop_map(|(name, net)| SimProbe::NetVoltage { name, net }),
+        (text(), net_key()).prop_map(|(name, net)| SimProbe::NetKeyVoltage { name, net }),
+        (text(), text(), text()).prop_map(|(name, pos, neg)| SimProbe::DiffVoltage {
+            name,
+            pos,
+            neg,
+        }),
+        (text(), part_ref()).prop_map(|(name, part)| SimProbe::BranchCurrent { name, part }),
+    ]
+}
+
+fn erc_severity() -> impl Strategy<Value = ErcSeverityDto> {
+    select(vec![
+        ErcSeverityDto::Error,
+        ErcSeverityDto::Warning,
+        ErcSeverityDto::Info,
+    ])
+}
+
+fn erc_code() -> impl Strategy<Value = ErcCodeDto> {
+    select(vec![
+        ErcCodeDto::Erc001,
+        ErcCodeDto::Erc002,
+        ErcCodeDto::Erc003,
+        ErcCodeDto::Erc004,
+        ErcCodeDto::Erc005,
+        ErcCodeDto::Erc006,
+        ErcCodeDto::Erc008,
+        ErcCodeDto::Erc009,
+        ErcCodeDto::Erc010,
+    ])
+}
+
+fn erc_diagnostic() -> impl Strategy<Value = ErcDiagnosticDto> {
+    (
+        erc_severity(),
+        erc_code(),
+        vec(part_ref(), 0..2),
+        option::of(any::<u32>()),
+        vec(net_key(), 0..2),
+        option::of(text()),
+        option::of(text()),
+        text(),
+        option::of(text()),
+    )
+        .prop_map(
+            |(severity, code, parts, pin, nets, probe, requested_net, message, hint)| {
+                ErcDiagnosticDto {
+                    severity,
+                    code,
+                    parts,
+                    pin,
+                    nets,
+                    probe,
+                    requested_net,
+                    message,
+                    hint,
+                }
+            },
+        )
+}
+
+fn sim_failure_kind() -> impl Strategy<Value = SimFailureKind> {
+    select(vec![
+        SimFailureKind::SingularMatrix,
+        SimFailureKind::NoConvergence,
+        SimFailureKind::TimestepTooSmall,
+        SimFailureKind::WorkerCrashed,
+        SimFailureKind::ResultCapReached,
+        SimFailureKind::InvalidAnalysis,
+        SimFailureKind::LowerError,
+    ])
+}
+
+fn sim_trace_kind() -> impl Strategy<Value = SimTraceKind> {
+    select(vec![
+        SimTraceKind::OperatingPoint,
+        SimTraceKind::Dc,
+        SimTraceKind::Transient,
+        SimTraceKind::Ac,
+    ])
+}
+
+fn job_phase() -> impl Strategy<Value = JobPhase> {
+    select(vec![
+        JobPhase::Queued,
+        JobPhase::Running,
+        JobPhase::Succeeded,
+        JobPhase::Failed,
+        JobPhase::CancelledByClient,
+        JobPhase::CancelledBySystem,
+    ])
+}
+
 /// A valid `Operation` named `op`. Exhaustive, with no wildcard arm.
 fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
     match op {
@@ -334,6 +507,62 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
             .boxed(),
         OpName::JobStatus => job_args().prop_map(Operation::JobStatus).boxed(),
         OpName::JobCancel => job_args().prop_map(Operation::JobCancel).boxed(),
+        OpName::SimErc => doc_id()
+            .prop_map(|doc_id| Operation::SimErc(SimErcArgs { doc_id }))
+            .boxed(),
+        OpName::SimRun => (
+            doc_id(),
+            option::of(engine_name()),
+            sim_analysis(),
+            vec(sim_probe(), 0..3),
+        )
+            .prop_map(|(doc_id, engine, analysis, probes)| {
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine,
+                    analysis,
+                    probes,
+                })
+            })
+            .boxed(),
+        OpName::SimResults => (
+            doc_id(),
+            any::<u64>().prop_map(JobId),
+            option::of(text()),
+            option::of(text()),
+            page_limit(),
+            option::of(1u32..=1000u32),
+        )
+            .prop_map(|(doc_id, sim_run_id, signal, cursor, limit, stride)| {
+                Operation::SimResults(SimResultsArgs {
+                    doc_id,
+                    sim_run_id,
+                    signal,
+                    cursor,
+                    limit,
+                    stride,
+                })
+            })
+            .boxed(),
+        OpName::SimMeasure => (
+            doc_id(),
+            any::<u64>().prop_map(JobId),
+            text(),
+            vec(measure_name(), 0..3),
+            option::of(finite_num()),
+            option::of(finite_num()),
+        )
+            .prop_map(|(doc_id, sim_run_id, signal, measures, t_start, t_stop)| {
+                Operation::SimMeasure(SimMeasureArgs {
+                    doc_id,
+                    sim_run_id,
+                    signal,
+                    measures,
+                    t_start,
+                    t_stop,
+                })
+            })
+            .boxed(),
     }
 }
 
@@ -494,6 +723,27 @@ fn kind_for(code: ErrorCode) -> BoxedStrategy<ErrorKind> {
         ErrorCode::UnsupportedFileVersion => Just(ErrorKind::UnsupportedFileVersion).boxed(),
         ErrorCode::Cancelled => Just(ErrorKind::Cancelled).boxed(),
         ErrorCode::JobNotFound => Just(ErrorKind::JobNotFound).boxed(),
+        ErrorCode::SimErcFailed => vec(erc_diagnostic(), 0..2)
+            .prop_map(|diagnostics| ErrorKind::SimErcFailed { diagnostics })
+            .boxed(),
+        ErrorCode::SimEngineUnavailable => engine_name()
+            .prop_map(|engine| ErrorKind::SimEngineUnavailable { engine })
+            .boxed(),
+        ErrorCode::SimNotReady => (any::<u64>().prop_map(JobId), job_phase())
+            .prop_map(|(sim_run_id, state)| ErrorKind::SimNotReady { sim_run_id, state })
+            .boxed(),
+        ErrorCode::SimSignalNotFound => any::<u64>()
+            .prop_map(|id| ErrorKind::SimSignalNotFound {
+                sim_run_id: JobId(id),
+            })
+            .boxed(),
+        ErrorCode::SimFailed => (
+            sim_failure_kind(),
+            vec(part_ref(), 0..2),
+            vec(net_key(), 0..2),
+        )
+            .prop_map(|(kind, parts, nets)| ErrorKind::SimFailed { kind, parts, nets })
+            .boxed(),
         ErrorCode::Internal => Just(ErrorKind::Internal).boxed(),
     }
 }
@@ -765,6 +1015,87 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
             .boxed(),
         OpName::ApplyJob => job_state().prop_map(Output::JobStarted).boxed(),
         OpName::JobStatus | OpName::JobCancel => job_state().prop_map(Output::Job).boxed(),
+        OpName::SimErc => (vec(erc_diagnostic(), 0..3), any::<bool>())
+            .prop_map(|(diagnostics, blocks_run)| {
+                Output::SimErc(SimErcResult {
+                    diagnostics,
+                    blocks_run,
+                })
+            })
+            .boxed(),
+        OpName::SimRun => job_state().prop_map(Output::SimRun).boxed(),
+        OpName::SimResults => (
+            any::<u64>().prop_map(JobId),
+            engine_name(),
+            sim_trace_kind(),
+            vec(text(), 0..2),
+            option::of(text()),
+            vec(
+                (text(), finite_num()).prop_map(|(signal, value)| SimOpEntry { signal, value }),
+                0..2,
+            ),
+            vec(
+                (finite_num(), finite_num()).prop_map(|(x, y)| SimSample { x, y }),
+                0..2,
+            ),
+            vec(
+                (finite_num(), finite_num(), finite_num()).prop_map(
+                    |(hz, magnitude, phase_deg)| SimAcSample {
+                        hz,
+                        magnitude,
+                        phase_deg,
+                    },
+                ),
+                0..2,
+            ),
+            any::<u64>(),
+            option::of(text()),
+        )
+            .prop_map(
+                |(
+                    sim_run_id,
+                    engine,
+                    kind,
+                    signals,
+                    signal,
+                    operating_point,
+                    samples,
+                    ac_samples,
+                    total,
+                    next_cursor,
+                )| {
+                    Output::SimResults(SimResultsResult {
+                        sim_run_id,
+                        engine,
+                        kind,
+                        signals,
+                        signal,
+                        operating_point,
+                        samples,
+                        ac_samples,
+                        total,
+                        next_cursor,
+                    })
+                },
+            )
+            .boxed(),
+        OpName::SimMeasure => (
+            any::<u64>().prop_map(JobId),
+            text(),
+            vec(
+                (measure_name(), option::of(finite_num()))
+                    .prop_map(|(name, value)| SimMeasureEntry { name, value }),
+                0..3,
+            ),
+        )
+            .prop_map(|(sim_run_id, signal, measures)| {
+                Output::SimMeasure(SimMeasureResult {
+                    sim_run_id,
+                    signal,
+                    measures,
+                })
+            })
+            .boxed(),
     }
 }
 
