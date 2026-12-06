@@ -1086,4 +1086,4 @@ deny check`, `python3 -m unittest discover -s .github/wiki`, and `git diff --che
 pass (zero `#[allow]`/`#[expect]`); full `windows-latest` CI (including `omnia-bench`,
 `omnia-plugin`/`omnia-agent` clippy, and `omnia-golden` Windows renders) left to CI.
 
-2026-12-05 W2.3 needs-human — Owner granted a dated 2026-12-05 waiver past `W2.3` so downstream tasks (`W2.4`, `W2.5`, and `U5.4`) may start while `W2.3` remains `needs-human` pending the interactive Orion KDE Wayland `Alt`-drag check.
+2026-12-05 W2.3 needs-human — Owner granted a dated 2026-12-05 waiver past `W2.3` so direct downstream tasks (`W2.4` and `U5.4`; `W2.5` still waits for `W2.4` to be `done`) may start while `W2.3` remains `needs-human` pending the interactive Orion KDE Wayland `Alt`-drag check.
