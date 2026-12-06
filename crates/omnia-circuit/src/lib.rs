@@ -5,12 +5,15 @@
 //! (CK3) and ground evidence (CK4). Never mutates a document (CD1, CINV1).
 
 pub mod bindings;
+mod facts;
 pub mod findings;
 pub mod graph;
 pub mod intern;
 pub mod journal;
 pub mod keys;
 pub mod render;
+mod splice;
+mod stream;
 pub mod update;
 pub mod view;
 
