@@ -14,11 +14,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    fmt,
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -541,12 +538,110 @@ fn verify_result_finite(result: &SimResult, signal_names: &[String]) -> Result<(
 
 type StartFn = Box<dyn FnOnce() -> Result<Box<dyn SimRunHandle>, SimError> + Send>;
 
+/// Tracks in-flight `EngineName::Ngspice` `sim-start` threads on [`crate::AgentService`] so
+/// `AgentService::drop` (e.g., on MCP/JSON-lines EOF) can join bounded startup handshakes and
+/// guarantee zero orphaned `omnia-ngspice-worker` subprocesses (`SINV5`, `SK11`).
+///
+/// Detached in-process `RIS-C` cleanup threads are intentionally never tracked here.
+#[derive(Clone, Default)]
+pub(crate) struct NgspiceStartupTracker {
+    handles: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+}
+
+impl fmt::Debug for NgspiceStartupTracker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = self.handles.lock().map(|h| h.len()).unwrap_or(0);
+        f.debug_struct("NgspiceStartupTracker")
+            .field("in_flight", &count)
+            .finish()
+    }
+}
+
+impl NgspiceStartupTracker {
+    fn take_finished(handles: &mut Vec<thread::JoinHandle<()>>) -> Vec<thread::JoinHandle<()>> {
+        let mut finished = Vec::new();
+        let mut i = 0;
+        while i < handles.len() {
+            if handles[i].is_finished() {
+                finished.push(handles.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        finished
+    }
+
+    /// Prunes already-finished startup threads so the tracker stays bounded over long sessions.
+    pub(crate) fn prune_finished(&self) {
+        let finished = {
+            let mut guard = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+            Self::take_finished(&mut guard)
+        };
+        for handle in finished {
+            let _ = handle.join();
+        }
+    }
+
+    /// Records a newly spawned `ngspice` startup thread after pruning finished entries.
+    pub(crate) fn track(&self, join_handle: thread::JoinHandle<()>) {
+        let finished = {
+            let mut guard = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+            let finished = Self::take_finished(&mut guard);
+            guard.push(join_handle);
+            finished
+        };
+        for handle in finished {
+            let _ = handle.join();
+        }
+    }
+
+    /// Joins every tracked in-flight `ngspice` startup thread on `AgentService::drop`.
+    pub(crate) fn join_all(&self) {
+        let pending = {
+            let mut guard = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for handle in pending {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Serialized handoff state between a `sim-start` thread and the dispatch loop.
+///
+/// Using a single mutex-protected state machine eliminates any race between the starter
+/// publishing a handle and dispatch cancelling/dropping the job: every `Ok(handle)` is
+/// guaranteed to pass through [`cancel_and_release_handle`] if cancelled, never dropped inline
+/// on the dispatch thread.
+enum StartupSlot {
+    /// Starter thread has not published a result yet.
+    Pending,
+    /// Starter thread completed and published its result.
+    Ready(Result<Box<dyn SimRunHandle>, SimError>),
+    /// Starter thread exited abnormally without publishing a result.
+    Disconnected,
+    /// Job was cancelled or dropped before taking the handle; starter owns cleanup if still in flight.
+    Cancelled,
+    /// Dispatch consumed the published result.
+    Taken,
+}
+
+struct StartupPanicGuard(Option<Arc<Mutex<StartupSlot>>>);
+
+impl Drop for StartupPanicGuard {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*guard, StartupSlot::Pending) {
+                *guard = StartupSlot::Disconnected;
+            }
+        }
+    }
+}
+
 enum JobPhaseState {
     Pending(Option<StartFn>),
-    Starting {
-        rx: mpsc::Receiver<Result<Box<dyn SimRunHandle>, SimError>>,
-        cancelled: Arc<AtomicBool>,
-    },
+    Starting(Arc<Mutex<StartupSlot>>),
     Running(Box<dyn SimRunHandle>),
     Done,
 }
@@ -577,16 +672,19 @@ fn cancel_and_release_handle(engine: EngineName, handle: Box<dyn SimRunHandle>) 
 /// Cancellable `A3` [`StepJob`] driving an out-of-process `ngspice` worker or in-process
 /// `RIS-C` simulation run (`SD14`, `SQ10`, `SK11`).
 ///
-/// Startup (`start_with_source_map`) runs on a dedicated thread polled via `try_recv` so a slow
-/// or stalled worker handshake never blocks the MCP/JSON-lines dispatch loop. Dropping or
-/// cancelling the job while `Starting` or `Running` signals cancellation immediately without
-/// stalling the caller and guarantees any produced handle is cancelled and reaped (`SINV5`).
+/// Startup (`start_with_source_map`) runs on a dedicated thread synchronized through a single
+/// [`StartupSlot`] mutex so a slow or stalled worker handshake never blocks MCP/JSON-lines
+/// dispatch. Dropping or cancelling while `Starting` or `Running` signals cancellation
+/// immediately without stalling the caller, routes every cancelled handle through
+/// [`cancel_and_release_handle`], and tracks in-flight `ngspice` startup threads on
+/// [`NgspiceStartupTracker`] so `AgentService::drop` reaps them cleanly on EOF (`SINV5`).
 pub(crate) struct SimRunJob {
     engine: EngineName,
     signal_names: Vec<String>,
     net_keys: BTreeMap<NetId, NetKey>,
     name_to_net_keys: BTreeMap<String, Vec<NetKey>>,
     result_slot: Arc<Mutex<Option<SimResult>>>,
+    ngspice_startups: NgspiceStartupTracker,
     state: JobPhaseState,
     last_percent: Option<u64>,
 }
@@ -595,6 +693,7 @@ impl SimRunJob {
     pub(crate) fn new(
         prepared: PreparedSimRun,
         result_slot: Arc<Mutex<Option<SimResult>>>,
+        ngspice_startups: NgspiceStartupTracker,
     ) -> Self {
         let engine = prepared.engine;
         let signal_names = prepared.signal_names.clone();
@@ -622,6 +721,7 @@ impl SimRunJob {
             net_keys,
             name_to_net_keys,
             result_slot,
+            ngspice_startups,
             state: JobPhaseState::Pending(Some(starter)),
             last_percent: None,
         }
@@ -634,12 +734,30 @@ impl SimRunJob {
         result_slot: Arc<Mutex<Option<SimResult>>>,
         starter: StartFn,
     ) -> Self {
+        Self::with_starter_tracked(
+            engine,
+            signal_names,
+            result_slot,
+            NgspiceStartupTracker::default(),
+            starter,
+        )
+    }
+
+    #[cfg(test)]
+    fn with_starter_tracked(
+        engine: EngineName,
+        signal_names: Vec<String>,
+        result_slot: Arc<Mutex<Option<SimResult>>>,
+        ngspice_startups: NgspiceStartupTracker,
+        starter: StartFn,
+    ) -> Self {
         Self {
             engine,
             signal_names,
             net_keys: BTreeMap::new(),
             name_to_net_keys: BTreeMap::new(),
             result_slot,
+            ngspice_startups,
             state: JobPhaseState::Pending(Some(starter)),
             last_percent: None,
         }
@@ -648,12 +766,14 @@ impl SimRunJob {
     fn cancel_active(&mut self) {
         match std::mem::replace(&mut self.state, JobPhaseState::Done) {
             JobPhaseState::Pending(_) | JobPhaseState::Done => {}
-            JobPhaseState::Starting { rx, cancelled } => {
-                cancelled.store(true, Ordering::Release);
-                if let Ok(Ok(handle)) = rx.try_recv() {
+            JobPhaseState::Starting(slot) => {
+                let prev = {
+                    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    std::mem::replace(&mut *guard, StartupSlot::Cancelled)
+                };
+                if let StartupSlot::Ready(Ok(handle)) = prev {
                     cancel_and_release_handle(self.engine, handle);
                 }
-                drop(rx);
             }
             JobPhaseState::Running(handle) => {
                 cancel_and_release_handle(self.engine, handle);
@@ -676,28 +796,36 @@ impl StepJob for SimRunJob {
         }
 
         match &mut self.state {
-            JobPhaseState::Pending(slot) => {
-                let starter = slot.take().ok_or_else(|| {
+            JobPhaseState::Pending(slot_fn) => {
+                let starter = slot_fn.take().ok_or_else(|| {
                     AgentError::with_message(ErrorKind::Internal, "sim job spent")
                 })?;
-                let (tx, rx) = mpsc::channel();
-                let cancelled = Arc::new(AtomicBool::new(false));
-                let thread_cancelled = Arc::clone(&cancelled);
+                let slot = Arc::new(Mutex::new(StartupSlot::Pending));
+                let thread_slot = Arc::clone(&slot);
                 let engine = self.engine;
-                thread::Builder::new()
+                let join_handle = thread::Builder::new()
                     .name("sim-start".into())
                     .spawn(move || {
-                        if thread_cancelled.load(Ordering::Acquire) {
-                            return;
+                        let mut panic_guard = StartupPanicGuard(Some(Arc::clone(&thread_slot)));
+                        {
+                            let guard = thread_slot.lock().unwrap_or_else(|e| e.into_inner());
+                            if !matches!(*guard, StartupSlot::Pending) {
+                                panic_guard.0 = None;
+                                return;
+                            }
                         }
                         let result = starter();
-                        if thread_cancelled.load(Ordering::Acquire) {
-                            if let Ok(handle) = result {
-                                cancel_and_release_handle(engine, handle);
+                        let cancelled_handle = {
+                            let mut guard = thread_slot.lock().unwrap_or_else(|e| e.into_inner());
+                            panic_guard.0 = None;
+                            if matches!(*guard, StartupSlot::Pending) {
+                                *guard = StartupSlot::Ready(result);
+                                None
+                            } else {
+                                result.ok()
                             }
-                            return;
-                        }
-                        if let Err(mpsc::SendError(Ok(handle))) = tx.send(result) {
+                        };
+                        if let Some(handle) = cancelled_handle {
                             cancel_and_release_handle(engine, handle);
                         }
                     })
@@ -707,43 +835,67 @@ impl StepJob for SimRunJob {
                             "failed to spawn simulation startup thread",
                         )
                     })?;
-                self.state = JobPhaseState::Starting { rx, cancelled };
+                if self.engine == EngineName::Ngspice {
+                    self.ngspice_startups.track(join_handle);
+                }
+                self.state = JobPhaseState::Starting(slot);
                 self.last_percent = Some(0);
                 cx.report(Progress::new(0, Some(100), "percent").with_message("starting"));
                 Ok(StepOutcome::Continue)
             }
-            JobPhaseState::Starting { rx, .. } => match rx.try_recv() {
-                Ok(Ok(handle)) => {
-                    self.state = JobPhaseState::Running(handle);
-                    self.last_percent = Some(0);
-                    cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
-                    Ok(StepOutcome::Continue)
+            JobPhaseState::Starting(slot) => {
+                let taken = {
+                    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    match *guard {
+                        StartupSlot::Pending => None,
+                        StartupSlot::Ready(_)
+                        | StartupSlot::Disconnected
+                        | StartupSlot::Cancelled
+                        | StartupSlot::Taken => {
+                            Some(std::mem::replace(&mut *guard, StartupSlot::Taken))
+                        }
+                    }
+                };
+                match taken {
+                    None => {
+                        thread::sleep(POLL_BACKOFF);
+                        Ok(StepOutcome::Continue)
+                    }
+                    Some(StartupSlot::Ready(Ok(handle))) => {
+                        self.ngspice_startups.prune_finished();
+                        self.state = JobPhaseState::Running(handle);
+                        self.last_percent = Some(0);
+                        cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
+                        Ok(StepOutcome::Continue)
+                    }
+                    Some(StartupSlot::Ready(Err(sim_err))) => {
+                        self.ngspice_startups.prune_finished();
+                        self.state = JobPhaseState::Done;
+                        Err(map_sim_error(
+                            sim_err,
+                            self.engine,
+                            &self.net_keys,
+                            &self.name_to_net_keys,
+                        ))
+                    }
+                    Some(StartupSlot::Disconnected) => {
+                        self.ngspice_startups.prune_finished();
+                        self.state = JobPhaseState::Done;
+                        Err(AgentError::with_message(
+                            ErrorKind::SimFailed {
+                                kind: SimFailureKind::WorkerCrashed,
+                                parts: Vec::new(),
+                                nets: Vec::new(),
+                            },
+                            "simulation startup thread terminated unexpectedly",
+                        ))
+                    }
+                    Some(StartupSlot::Cancelled | StartupSlot::Taken | StartupSlot::Pending) => {
+                        self.state = JobPhaseState::Done;
+                        Err(AgentError::new(ErrorKind::Cancelled))
+                    }
                 }
-                Ok(Err(sim_err)) => {
-                    self.state = JobPhaseState::Done;
-                    Err(map_sim_error(
-                        sim_err,
-                        self.engine,
-                        &self.net_keys,
-                        &self.name_to_net_keys,
-                    ))
-                }
-                Err(mpsc::TryRecvError::Empty) => {
-                    thread::sleep(POLL_BACKOFF);
-                    Ok(StepOutcome::Continue)
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.state = JobPhaseState::Done;
-                    Err(AgentError::with_message(
-                        ErrorKind::SimFailed {
-                            kind: SimFailureKind::WorkerCrashed,
-                            parts: Vec::new(),
-                            nets: Vec::new(),
-                        },
-                        "simulation startup thread terminated unexpectedly",
-                    ))
-                }
-            },
+            }
             JobPhaseState::Running(handle) => match handle.state() {
                 SimState::Completed | SimState::Failed(_) => {
                     let JobPhaseState::Running(handle) =
@@ -1165,7 +1317,13 @@ pub(crate) fn sim_measure(
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::PI;
+    use std::{
+        f64::consts::PI,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+    };
 
     use omnia_doc::{Command, Doc, ItemId, Label, Orient, PIN_LATTICE_NM, Pt};
     use omnia_parts::Catalog;
@@ -1754,6 +1912,7 @@ mod tests {
 
     #[test]
     fn s4_1_cancel_during_stalled_startup_returns_promptly_and_cleans_up_handle() {
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
         let handle_cancelled = Arc::new(AtomicBool::new(false));
@@ -1764,6 +1923,7 @@ mod tests {
             vec!["vout".into()],
             Arc::new(Mutex::new(None)),
             Box::new(move || {
+                let _ = entered_tx.send(());
                 let _ = release_rx.recv_timeout(Duration::from_secs(5));
                 Ok(Box::new(MockHandle {
                     cancelled: hc,
@@ -1780,7 +1940,12 @@ mod tests {
         let t0 = std::time::Instant::now();
         let step0 = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
         assert_eq!(step0, StepOutcome::Continue);
-        // Step 1 polls try_recv while stalled and returns Continue promptly.
+        // Wait until the starter closure is definitely executing the stalled handshake so
+        // cancellation cannot hit the pre-start fast path.
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("starter thread must enter handshake");
+        // Step 1 polls while stalled and returns Continue promptly.
         let step1 = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
         assert_eq!(step1, StepOutcome::Continue);
         assert!(
@@ -1808,6 +1973,152 @@ mod tests {
         assert!(
             handle_cancelled.load(Ordering::Acquire),
             "late-arriving handle must have cancel() called before drop"
+        );
+    }
+
+    #[test]
+    fn s4_1_cancel_after_ready_before_poll_routes_risc_cleanup_off_dispatch() {
+        // Exercise both step()-cancel and direct drop() when StartupSlot::Ready(Ok(handle)) has
+        // already been published by the starter thread before dispatch polls Starting.
+        for via_drop in [false, true] {
+            let (gate_tx, gate_rx) = mpsc::channel::<()>();
+            let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
+            let handle_cancelled = Arc::new(AtomicBool::new(false));
+            let hc = Arc::clone(&handle_cancelled);
+
+            let mut job = SimRunJob::with_starter(
+                EngineName::Risc,
+                vec!["vout".into()],
+                Arc::new(Mutex::new(None)),
+                Box::new(move || {
+                    Ok(Box::new(MockHandle {
+                        cancelled: hc,
+                        drop_gate: Some(Mutex::new(gate_rx)),
+                        dropped_tx: Mutex::new(Some(dropped_tx)),
+                    }))
+                }),
+            );
+
+            let cancel = CancelToken::new();
+            let mut sink = NoopProgress;
+            assert_eq!(
+                job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap(),
+                StepOutcome::Continue
+            );
+
+            // Wait deterministically until the starter thread has published Ready(Ok(handle))
+            // into the StartupSlot WITHOUT calling job.step() again.
+            let slot = match &job.state {
+                JobPhaseState::Starting(slot) => Arc::clone(slot),
+                _ => panic!("expected JobPhaseState::Starting"),
+            };
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                let ready = matches!(
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()),
+                    StartupSlot::Ready(Ok(_))
+                );
+                if ready {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "starter thread did not publish Ready(Ok(handle)) in time"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+
+            let t_cancel = std::time::Instant::now();
+            if via_drop {
+                drop(job);
+            } else {
+                cancel.cancel_by_client();
+                let err = job
+                    .step(&mut CallContext::new(&cancel, &mut sink))
+                    .unwrap_err();
+                assert_eq!(err.code(), ErrorCode::Cancelled);
+            }
+            assert!(
+                t_cancel.elapsed() < Duration::from_millis(100),
+                "ready-before-poll cancel/drop must not drop blocking RIS-C handle on dispatch (via_drop={via_drop})"
+            );
+            assert!(
+                handle_cancelled.load(Ordering::Acquire),
+                "handle.cancel() must be invoked immediately (via_drop={via_drop})"
+            );
+            assert!(
+                dropped_rx.try_recv().is_err(),
+                "handle drop must still be gated off-thread until gate_tx releases (via_drop={via_drop})"
+            );
+
+            gate_tx.send(()).unwrap();
+            dropped_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("detached RIS-C cleanup thread must finish drop");
+        }
+    }
+
+    #[test]
+    fn s4_1_service_drop_waits_for_inflight_ngspice_startup_cleanup() {
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
+        let handle_cancelled = Arc::new(AtomicBool::new(false));
+        let hc = Arc::clone(&handle_cancelled);
+
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+        let tracker = svc.ngspice_startups();
+        let job = SimRunJob::with_starter_tracked(
+            EngineName::Ngspice,
+            vec!["vout".into()],
+            Arc::new(Mutex::new(None)),
+            tracker,
+            Box::new(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                Ok(Box::new(MockHandle {
+                    cancelled: hc,
+                    drop_gate: None,
+                    dropped_tx: Mutex::new(Some(dropped_tx)),
+                }))
+            }),
+        );
+        svc.jobs_mut(session)
+            .unwrap()
+            .enqueue(Box::new(job), None)
+            .unwrap();
+
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        let _ = svc.poll_job(session, &mut CallContext::new(&cancel, &mut sink));
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("ngspice starter thread must enter handshake");
+
+        // Release the stalled startup after 40 ms so we prove AgentService::drop waits for
+        // the starter thread to finish cancelling and reaping the handle before returning.
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40));
+            let _ = release_tx.send(());
+        });
+
+        let t_drop = std::time::Instant::now();
+        drop(svc);
+        let elapsed = t_drop.elapsed();
+        let _ = releaser.join();
+
+        assert!(
+            elapsed >= Duration::from_millis(30),
+            "AgentService::drop must wait for in-flight ngspice startup cleanup (elapsed={elapsed:?})"
+        );
+        assert!(
+            dropped_rx.try_recv().is_ok(),
+            "in-flight ngspice handle must be dropped before AgentService::drop returns"
+        );
+        assert!(
+            handle_cancelled.load(Ordering::Acquire),
+            "in-flight ngspice handle must have cancel() called before drop"
         );
     }
 

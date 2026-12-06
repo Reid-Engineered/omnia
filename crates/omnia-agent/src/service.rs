@@ -61,7 +61,7 @@ use crate::{
         RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs, SimRunArgs, StoredResponse,
         ValidateResult,
     },
-    sim::{self, SimRunJob, SimRunRecord},
+    sim::{self, NgspiceStartupTracker, SimRunJob, SimRunRecord},
 };
 
 /// A session: one transport connection (section 11.1). Issued by
@@ -165,6 +165,25 @@ pub struct AgentService<H: DocHost = HeadlessHost> {
     catalog: Catalog,
     sessions: BTreeMap<SessionId, Session>,
     next_session: u64,
+    /// Tracks in-flight `ngspice` startup threads so `Drop` reaps bounded handshakes on EOF
+    /// with zero orphaned worker subprocesses (`SINV5`, `SK11`).
+    ngspice_startups: NgspiceStartupTracker,
+}
+
+impl<H: DocHost> Drop for AgentService<H> {
+    fn drop(&mut self) {
+        // Cancel every active job across all sessions and drop them first so any `Starting`
+        // slots transition to `Cancelled` before waiting for in-flight `ngspice` startup threads.
+        for s in self.sessions.values_mut() {
+            for state in s.jobs.list() {
+                if !state.state.is_terminal() {
+                    let _ = s.jobs.cancel(state.job_id, CancelReason::System);
+                }
+            }
+        }
+        self.sessions.clear();
+        self.ngspice_startups.join_all();
+    }
 }
 
 impl<H: DocHost> AgentService<H> {
@@ -182,7 +201,13 @@ impl<H: DocHost> AgentService<H> {
             catalog: Catalog::current(),
             sessions: BTreeMap::new(),
             next_session: 1,
+            ngspice_startups: NgspiceStartupTracker::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ngspice_startups(&self) -> NgspiceStartupTracker {
+        self.ngspice_startups.clone()
     }
 
     /// The configured file-root and approval policy (AD7, section 12.1).
@@ -827,13 +852,14 @@ impl<H: DocHost> AgentService<H> {
         let result_slot = Arc::new(Mutex::new(None));
         let job_slot = Arc::clone(&result_slot);
         let initial_progress = Progress::new(0, Some(100), "percent").with_message("queued");
+        let ngspice_startups = self.ngspice_startups.clone();
         let s = self.sessions.get_mut(&session).expect("checked session");
         let id = s.jobs.enqueue_on_doc_with_cancel(
             &self.host,
             t.handle,
             Some(initial_progress.clone()),
             cx.cancel,
-            move |_fork| SimRunJob::new(prepared, job_slot),
+            move |_fork| SimRunJob::new(prepared, job_slot, ngspice_startups),
         )?;
         s.sim_runs.insert(
             id,
