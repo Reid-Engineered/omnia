@@ -576,8 +576,13 @@ impl RouteScratch { pub fn new() -> Self; }
 pub fn route(doc: &Doc, a: Pt, b: Pt, first_leg: Axis, scratch: &mut RouteScratch,
              out: &mut Vec<Wire>) -> Result<(), Blocker>;
 pub struct SegmentDragPlan { pub remove: Vec<WireId>, pub add: Vec<Wire> } // WD7 (W3.2)
+pub struct SegmentDragScratch { /* local wire-plan buffers */ }          // caller-owned, reused (B10)
+impl SegmentDragScratch { pub fn new() -> Self; }
 pub fn plan_segment_drag(doc: &Doc, wire: WireId, offset: i32,
                          plan: &mut SegmentDragPlan) -> Result<(), Blocker>;
+pub fn plan_segment_drag_in(doc: &Doc, wire: WireId, offset: i32,
+                            plan: &mut SegmentDragPlan,
+                            scratch: &mut SegmentDragScratch) -> Result<(), Blocker>; // no allocation warm
 
 // ---- follow.rs ----
 pub enum Isometry { Translate(Pt), Reorient { pivot: Pt, by: Orient },
