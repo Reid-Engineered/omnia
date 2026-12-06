@@ -1,0 +1,59 @@
+// TC-move-06: Two parts joined by a three-segment run; move both -> run translated, shape intact.
+(
+    id: "TC-move-06",
+    description: "Two parts joined by a three-segment run; move both",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(4, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(0, 2)),
+            (Grid(0, 2), Grid(4, 2)),
+            (Grid(4, 2), Grid(4, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Part(1)],
+        delta: Grid(1, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(5, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(1, 2)),
+                (Grid(1, 2), Grid(5, 2)),
+                (Grid(5, 2), Grid(5, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Translated),
+        ]),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(5, 0), same_net: true),
+        ],
+    ),
+)

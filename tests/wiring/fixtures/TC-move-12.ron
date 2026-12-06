@@ -1,0 +1,71 @@
+// TC-move-12: Move a part so the only L crosses its own body -> a dogleg is chosen.
+(
+    id: "TC-move-12",
+    description: "Move a part so the only L crosses its own body",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(-4, -2), Grid(0, 2)),
+            ),
+            (
+                designator: "P_far",
+                at: Grid(-7, 4),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P_blk",
+                at: Grid(-3, 4),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(-7, 0)),
+            (Grid(-7, 0), Grid(-7, 4)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(1, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "U1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(-4, -2), Grid(0, 2)),
+                ),
+                (
+                    designator: "P_far",
+                    at: Grid(-7, 4),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P_blk",
+                    at: Grid(-3, 4),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(1, 2)),
+                (Grid(1, 2), Grid(-7, 2)),
+                (Grid(-7, 2), Grid(-7, 4)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Rerouted),
+        ]),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(-7, 4), same_net: true),
+            (a: Grid(1, 0), b: Grid(-3, 4), same_net: false),
+        ],
+    ),
+)

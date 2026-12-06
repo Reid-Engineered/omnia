@@ -1,0 +1,47 @@
+// TC-move-16: Two pins of two parts touching, no wire; move one -> they separate; no wire appears.
+(
+    id: "TC-move-16",
+    description: "Two pins of two parts touching, no wire; move one",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(1, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(0, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [],
+        ),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(0, 0), same_net: false),
+        ],
+    ),
+)

@@ -1,0 +1,19 @@
+[package]
+name = "omnia-wiring-tests"
+description = "RON scenario fixture suite covering every TC row in wiring-plan.md section 8 (W4.1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Test support only: no product crate depends on this one.
+[dependencies]
+gpui.workspace = true
+omnia-canvas = { path = "../../crates/omnia-canvas" }
+omnia-doc = { path = "../../crates/omnia-doc" }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+
+[lints.clippy]
+# Determinism: reject all hash-map and hash-set iteration paths.
+iter_over_hash_type = "deny"
