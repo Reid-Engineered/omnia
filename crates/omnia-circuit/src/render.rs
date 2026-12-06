@@ -11,6 +11,7 @@ use crate::{
     graph::{Circuit, NetRow, PartRow, PinRow},
     journal::{Journal, JournalEvent, SinceScratch, SinceView},
     keys::{CircuitKey, push_ck9_field, write_ck9_quoted},
+    stream,
 };
 
 use super::view::{
@@ -1241,12 +1242,49 @@ fn write_rendered_doc_bytes(
     }
 }
 
+/// Serves a request for just the whole-sheet JSON `outline` under no byte budget without
+/// building owned rows (`CB6`). Returns `None` for any other request, or when a long string needs
+/// the general renderer.
+fn try_whole_outline_json(
+    ctx: &mut ViewContext<'_>,
+    req: &ViewRequest,
+    out: &mut Vec<u8>,
+) -> Option<Rendered> {
+    if req.format != Format::Json || req.budget != RenderBudget::Unlimited {
+        return None;
+    }
+    let [ViewSpec::Outline { limit }] = req.views.as_slice() else {
+        return None;
+    };
+    let total = ctx.circuit.part_count();
+    if limit.is_some_and(|limit| limit < total) {
+        return None;
+    }
+    let cached = ctx.outline_cache.as_deref().filter(|cache| {
+        cache.lineage() == ctx.circuit.lineage() && cache.revision() == ctx.circuit.revision()
+    });
+    // Without a current cache the general renderer sorts the parts.
+    let order = cached?.ordered_parts();
+    if !stream::write_whole_outline_json(ctx.circuit, ctx.symbols, order, out) {
+        return None;
+    }
+    Some(Rendered {
+        views: 1,
+        elided: false,
+        bytes: out.len(),
+        json_channel_bytes: out.len(),
+    })
+}
+
 pub(crate) fn render_views_inner(
     ctx: &mut ViewContext<'_>,
     req: &ViewRequest,
     out: &mut Vec<u8>,
 ) -> Result<Rendered, ViewError> {
     ctx.check_fresh()?;
+    if let Some(rendered) = try_whole_outline_json(ctx, req, out) {
+        return Ok(rendered);
+    }
     if let Some(scratch) = ctx.scratch.take() {
         let mut env = RenderEnv {
             circuit: ctx.circuit,
@@ -2856,7 +2894,12 @@ fn render_outline_view(
                     &mut scratch.pool,
                 );
 
-                let full_len = measure_json_row(&base_row, &mut scratch.row_scratch);
+                // Rows are only measured to fit a budget.
+                let full_len = if view_budget == usize::MAX {
+                    0
+                } else {
+                    measure_json_row(&base_row, &mut scratch.row_scratch)
+                };
                 let sep = usize::from(!rows.is_empty());
                 if cur_pin == 0
                     && (view_budget == usize::MAX

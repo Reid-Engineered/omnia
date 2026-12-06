@@ -11,6 +11,7 @@ use crate::{
     graph::{Circuit, NetRow, PartRow, PinRow},
     intern::StrId,
     keys::{CircuitKey, cmp_natural},
+    splice::{Splice, rotate_column},
 };
 
 use super::{
@@ -93,10 +94,21 @@ pub struct OutlineCache {
     part_has_long_field: Vec<bool>,
     /// All live `PartRow`s in section 9.1 outline order.
     ordered_parts: Vec<PartRow>,
-    /// Last seen display name `StrId` per `NetRow` so display-name renames mark attached parts
-    /// dirty (`CD5`, `CTC-key-04`).
-    net_display_names: Vec<StrId>,
+    /// Position of each live `PartRow` inside `ordered_parts`.
+    part_positions: Vec<u32>,
+    /// Last seen display name per `NetRow`, and whether it was label text (which is quoted), so
+    /// renames mark attached parts dirty (`CD5`, `CTC-key-04`).
+    net_names: Vec<(StrId, bool)>,
     dirty_parts: Vec<PartRow>,
+    /// Update stamp per `PartRow` already listed in `dirty_parts`.
+    dirty_stamps: Vec<u32>,
+    /// Update stamp per `PartRow` already considered for re-ordering.
+    order_stamps: Vec<u32>,
+    stamp: u32,
+    /// Surviving parts whose sort fields may have changed.
+    edited: Vec<PartRow>,
+    inserts: Vec<(PartRow, u32)>,
+    splice: Splice,
     line_buf: String,
     live_bytes: usize,
     dead_bytes: usize,
@@ -114,8 +126,15 @@ impl OutlineCache {
             part_caps: Vec::new(),
             part_has_long_field: Vec::new(),
             ordered_parts: Vec::with_capacity(circuit.part_count()),
-            net_display_names: Vec::new(),
+            part_positions: Vec::new(),
+            net_names: Vec::new(),
             dirty_parts: Vec::new(),
+            dirty_stamps: Vec::new(),
+            order_stamps: Vec::new(),
+            stamp: 0,
+            edited: Vec::new(),
+            inserts: Vec::new(),
+            splice: Splice::default(),
             line_buf: String::with_capacity(256),
             live_bytes: 0,
             dead_bytes: 0,
@@ -186,39 +205,30 @@ impl OutlineCache {
         {
             return;
         }
+        // Only an incremental `Circuit::update` from the cached revision lists what it changed;
+        // after anything else, rows may have been reassigned.
         if change.revision != circuit.revision()
             || Some(circuit.revision()) != self.revision.checked_add(1)
+            || circuit.derived_revision != Some(circuit.revision())
         {
             self.rebuild_inner(circuit, doc, symbols);
             return;
         }
 
-        let max_part_slots = circuit.part_ids.len();
-        if self.part_ranges.len() < max_part_slots {
-            self.part_ranges.resize(max_part_slots, None);
-            self.part_caps.resize(max_part_slots, None);
-            self.part_has_long_field.resize(max_part_slots, false);
-        }
+        self.begin_marks(circuit);
+        self.splice.clear();
 
-        self.dirty_parts.clear();
-        let mut need_reorder = false;
-
-        // 1. Removed parts.
-        for &item in &change.removed {
-            if let ItemId::Part(_) = item {
-                need_reorder = true;
-            }
-        }
-        // Clear any slots no longer live in `ordered_parts`.
-        self.ordered_parts.retain(|&row| {
-            let pid = circuit.part_id(row);
-            let live = circuit.part_row(pid) == Some(row);
-            if !live && let Some((s, e)) = self.part_ranges[row.index()].take() {
+        // 1. Rows freed by removed parts leave the order; a row reused by an added part is then
+        //    inserted again below.
+        for &row in &circuit.derived_freed_parts {
+            let pr = row.index();
+            if let Some((s, e)) = self.part_ranges[pr].take() {
                 self.live_bytes = self.live_bytes.saturating_sub((e - s) as usize);
-                self.part_has_long_field[row.index()] = false;
             }
-            live
-        });
+            self.part_has_long_field[pr] = false;
+            self.splice.remove(self.part_positions[pr] as usize);
+            self.order_stamps[pr] = self.stamp;
+        }
 
         // 2. Added parts.
         for &item in &change.added {
@@ -226,8 +236,8 @@ impl OutlineCache {
                 && let Some(row) = circuit.part_row(pid)
             {
                 self.mark_part_dirty(row);
-                self.ordered_parts.push(row);
-                need_reorder = true;
+                self.order_stamps[row.index()] = self.stamp;
+                self.inserts.push((row, u32::MAX));
             }
         }
 
@@ -235,7 +245,10 @@ impl OutlineCache {
         for &pid in change.edited_parts.iter().chain(change.modified.iter()) {
             if let Some(row) = circuit.part_row(pid) {
                 self.mark_part_dirty(row);
-                need_reorder = true;
+                if self.order_stamps[row.index()] != self.stamp {
+                    self.order_stamps[row.index()] = self.stamp;
+                    self.edited.push(row);
+                }
             }
         }
 
@@ -247,33 +260,13 @@ impl OutlineCache {
                 self.mark_part_dirty(row);
             }
         }
-
-        let net_cap = circuit.net_ids.len();
-        if self.net_display_names.len() < net_cap {
-            self.net_display_names.resize(net_cap, StrId::PLACEHOLDER);
-        }
-        let rev = circuit.revision();
-        for net_row in circuit.net_rows() {
-            let nr = net_row.index();
-            let cur_name_id = circuit.net_display_name_id(net_row);
-            if circuit.net_changed_at(net_row) == rev || self.net_display_names[nr] != cur_name_id {
-                let name_changed = self.net_display_names[nr] != cur_name_id;
-                self.net_display_names[nr] = cur_name_id;
-                if name_changed {
-                    for &pin_row in circuit.net_pin_rows(net_row) {
-                        let part_row = circuit.pin_part_row(pin_row);
-                        self.mark_part_dirty(part_row);
-                    }
+        for &net_row in &circuit.derived_nets {
+            let name = net_name_of(circuit, net_row);
+            if self.net_names[net_row.index()] != name {
+                self.net_names[net_row.index()] = name;
+                for &pin_row in circuit.net_pin_rows(net_row) {
+                    self.mark_part_dirty(circuit.pin_part_row(pin_row));
                 }
-            }
-        }
-        // Also clear cached net display names on retired nets so slot reuse always detects change.
-        for &net_id in &change.net_delta.retired {
-            let _ = net_id; // Handled via `net_changed_at == rev` on newly created/reused slots.
-        }
-        for net_row in circuit.net_rows() {
-            if circuit.net_changed_at(net_row) == rev {
-                self.net_display_names[net_row.index()] = circuit.net_display_name_id(net_row);
             }
         }
 
@@ -305,13 +298,7 @@ impl OutlineCache {
         }
         self.dead_bytes = self.arena.len().saturating_sub(self.live_bytes);
 
-        if need_reorder {
-            self.ordered_parts
-                .sort_unstable_by(|&a, &b| cmp_part_outline_order(circuit, doc, symbols, a, b));
-            // Same-batch delete+add can reuse a `PartRow` that stayed live across step 1's retain
-            // check and was also pushed in step 2; collapse any reused slot duplicate after sort.
-            self.ordered_parts.dedup();
-        }
+        self.update_order(circuit, doc, symbols);
 
         // Compact arena when dead space exceeds half the buffer (`CD7` idle compaction).
         if self.dead_bytes > 4096 && self.dead_bytes * 2 > self.arena.len() {
@@ -321,14 +308,97 @@ impl OutlineCache {
         self.revision = circuit.revision();
     }
 
+    fn begin_marks(&mut self, circuit: &Circuit) {
+        let part_slots = circuit.part_ids.len();
+        if self.part_ranges.len() < part_slots {
+            self.part_ranges.resize(part_slots, None);
+            self.part_caps.resize(part_slots, None);
+            self.part_has_long_field.resize(part_slots, false);
+            self.part_positions.resize(part_slots, 0);
+            self.dirty_stamps.resize(part_slots, 0);
+            self.order_stamps.resize(part_slots, 0);
+        }
+        let net_slots = circuit.net_ids.len();
+        if self.net_names.len() < net_slots {
+            self.net_names
+                .resize(net_slots, (StrId::PLACEHOLDER, false));
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.dirty_stamps.fill(0);
+            self.order_stamps.fill(0);
+            self.stamp = 1;
+        }
+        self.dirty_parts.clear();
+        self.edited.clear();
+        self.inserts.clear();
+    }
+
+    /// Splices removed, added and moved parts into section 9.1 order. An edit that leaves every
+    /// edited part between its neighbours changes nothing.
+    fn update_order(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) {
+        let cmp = |a: PartRow, b: PartRow| cmp_part_outline_order(circuit, doc, symbols, a, b);
+        if !self.splice.has_removals() && self.inserts.is_empty() {
+            // A column is sorted iff every adjacent pair is, and only pairs touching an edited
+            // part can have changed.
+            let column = &self.ordered_parts;
+            let in_place = self.edited.iter().all(|&row| {
+                let at = self.part_positions[row.index()] as usize;
+                (at == 0 || cmp(column[at - 1], row) == Ordering::Less)
+                    && column
+                        .get(at + 1)
+                        .is_none_or(|&next| cmp(row, next) == Ordering::Less)
+            });
+            if in_place {
+                return;
+            }
+        }
+        for &row in &self.edited {
+            let at = self.part_positions[row.index()];
+            self.splice.remove(at as usize);
+            self.inserts.push((row, at));
+        }
+        self.splice.seal_removals();
+        let len = self.ordered_parts.len();
+        // Each insert's hint becomes its position.
+        for (row, place) in &mut self.inserts {
+            let hint = (*place != u32::MAX).then_some(*place as usize);
+            let column = &self.ordered_parts;
+            let at = self
+                .splice
+                .lower_bound(len, hint, |i| cmp(column[i], *row) == Ordering::Less);
+            *place = u32::try_from(at).expect("part order overflow");
+        }
+        self.inserts
+            .sort_unstable_by(|&(a, at_a), &(b, at_b)| at_a.cmp(&at_b).then_with(|| cmp(a, b)));
+        for &(_, at) in &self.inserts {
+            self.splice.insert(at as usize);
+        }
+        let new_len = self.splice.new_len(len);
+        if new_len > len {
+            let filler = self.inserts[0].0;
+            self.ordered_parts.resize(new_len, filler);
+        }
+        let column = &mut self.ordered_parts;
+        self.splice
+            .apply(len, |range, left, k| rotate_column(column, range, left, k));
+        for (&slot, &(row, _)) in self.splice.inserted_slots().iter().zip(&self.inserts) {
+            column[slot as usize] = row;
+            self.part_positions[row.index()] = slot;
+        }
+        column.truncate(new_len);
+        for range in self.splice.moved_ranges() {
+            for at in range {
+                self.part_positions[column[at].index()] =
+                    u32::try_from(at).expect("part order overflow");
+            }
+        }
+    }
+
     fn mark_part_dirty(&mut self, row: PartRow) {
         let pr = row.index();
-        if self.part_ranges[pr].is_some() {
-            if let Some((s, e)) = self.part_ranges[pr].take() {
-                self.live_bytes = self.live_bytes.saturating_sub((e - s) as usize);
-            }
-            self.dirty_parts.push(row);
-        } else if !self.dirty_parts.contains(&row) {
+        if self.dirty_stamps[pr] != self.stamp {
+            self.dirty_stamps[pr] = self.stamp;
             self.dirty_parts.push(row);
         }
     }
@@ -376,12 +446,22 @@ impl OutlineCache {
         self.part_has_long_field.clear();
         self.part_has_long_field.resize(part_slots, false);
 
-        let net_slots = circuit.net_ids.len();
-        self.net_display_names.clear();
-        self.net_display_names.resize(net_slots, StrId::PLACEHOLDER);
+        self.net_names.clear();
+        self.net_names
+            .resize(circuit.net_ids.len(), (StrId::PLACEHOLDER, false));
         for net_row in circuit.net_rows() {
-            self.net_display_names[net_row.index()] = circuit.net_display_name_id(net_row);
+            self.net_names[net_row.index()] = net_name_of(circuit, net_row);
         }
+
+        self.part_positions.clear();
+        self.part_positions.resize(part_slots, 0);
+        for (at, row) in self.ordered_parts.iter().enumerate() {
+            self.part_positions[row.index()] = u32::try_from(at).expect("part order overflow");
+        }
+        self.dirty_stamps.clear();
+        self.dirty_stamps.resize(part_slots, 0);
+        self.order_stamps.clear();
+        self.order_stamps.resize(part_slots, 0);
 
         for &row in &self.ordered_parts {
             let has_long = format_part_outline_line(circuit, doc, symbols, row, &mut self.line_buf);
@@ -394,6 +474,14 @@ impl OutlineCache {
             self.part_has_long_field[row.index()] = has_long;
         }
     }
+}
+
+/// What a part line shows of a net: its display name, and whether that is label text.
+fn net_name_of(circuit: &Circuit, net_row: NetRow) -> (StrId, bool) {
+    (
+        circuit.net_display_name_id(net_row),
+        matches!(circuit.net_key(net_row), CircuitKey::Label(_)),
+    )
 }
 
 /// Section 9.1 `outline` part order:
