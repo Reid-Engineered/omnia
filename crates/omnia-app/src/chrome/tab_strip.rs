@@ -334,6 +334,9 @@ pub struct TabStrip {
     reveal_active: bool,
     /// The tab that held keyboard focus at the last render, so focus reveals it once.
     keyboard_focused: Option<u64>,
+    /// Scale factor of the last layout; a change re-reveals the focused or active tab because
+    /// Taffy's device-snapped tab widths change slightly across scale factors (U4.4).
+    last_scale_factor: f32,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -357,6 +360,7 @@ impl TabStrip {
             viewport: TabViewport::default(),
             reveal_active: true,
             keyboard_focused: None,
+            last_scale_factor: 0.0,
             renders: 0,
         }
     }
@@ -383,6 +387,7 @@ impl TabStrip {
             viewport: TabViewport::default(),
             reveal_active: true,
             keyboard_focused: None,
+            last_scale_factor: 0.0,
             renders: 0,
         }
     }
@@ -612,7 +617,10 @@ impl TabStrip {
         // The tabs and chevrons share what "+" and the toggles leave of the row.
         let room = (row_width - toggles_width - TAB_GAP - (TAB_GAP + NEW_TAB_SIZE)).max(0.0);
         let viewport = TabViewport::new(widths, room);
-        let resized = viewport.width != self.viewport.width;
+        let scale_factor = window.scale_factor();
+        let scale_changed = self.last_scale_factor != scale_factor;
+        self.last_scale_factor = scale_factor;
+        let resized = viewport.width != self.viewport.width || scale_changed;
         self.viewport = viewport;
 
         let focused = window
@@ -922,8 +930,10 @@ impl TabStrip {
         let active_theme = theme::theme(cx);
         let open = self.is_panel_open(panel);
         let spec = actions::action_spec(panel.action_id()).expect("registered panel toggle");
+        let mut workspace_ctx = gpui::KeyContext::default();
+        workspace_ctx.add(crate::actions::KeyContext::Workspace.as_str());
         let shortcut = window
-            .bindings_for_action((spec.build)().as_ref())
+            .bindings_for_action_in_context((spec.build)().as_ref(), workspace_ctx)
             .last()
             .map(|binding| keymap::format_keybinding(binding, current_os()));
         let selector = toggle_selector(panel);

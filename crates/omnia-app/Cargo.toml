@@ -17,8 +17,8 @@ ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-# TestAppContext, VisualTestContext and #[gpui::test] for the simulated-input test (T1.5).
-gpui = { workspace = true, features = ["test-support"] }
+# TestAppContext, VisualTestContext, #[gpui::test] (T1.5), and rendered_scene() (U4.4).
+gpui = { workspace = true, features = ["test-support", "bench-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 # Golden-image harness for the workspace goldens (U1.9); test targets only.
 omnia-golden = { path = "../../tests/golden" }
@@ -38,6 +38,10 @@ harness = false
 
 [[test]]
 name = "icons"
+harness = false
+
+[[test]]
+name = "scale"
 harness = false
 
 [[test]]
