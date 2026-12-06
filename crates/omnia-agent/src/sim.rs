@@ -14,7 +14,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -535,17 +539,48 @@ fn verify_result_finite(result: &SimResult, signal_names: &[String]) -> Result<(
     Ok(())
 }
 
+type StartFn = Box<dyn FnOnce() -> Result<Box<dyn SimRunHandle>, SimError> + Send>;
+
 enum JobPhaseState {
-    Pending(Option<Box<PreparedSimRun>>),
+    Pending(Option<StartFn>),
+    Starting {
+        rx: mpsc::Receiver<Result<Box<dyn SimRunHandle>, SimError>>,
+        cancelled: Arc<AtomicBool>,
+    },
     Running(Box<dyn SimRunHandle>),
     Done,
+}
+
+/// Cancels `handle` and releases it without blocking the dispatch loop on synchronous `RIS-C`
+/// AC/DC sweeps (`S4.1`, `SK11`, `SINV5`).
+///
+/// For `EngineName::Ngspice` (and already-terminal `RIS-C` handles), drops synchronously so
+/// `omnia-ngspice-worker` reaping completes immediately with zero orphans. For still-running
+/// `EngineName::Risc` handles, hands drop off to a detached cleanup thread because
+/// `omnia-sim-risc` runs synchronous `risc-c` AC/DC sweeps and joins inside `RiscRunHandle::drop`.
+fn cancel_and_release_handle(engine: EngineName, handle: Box<dyn SimRunHandle>) {
+    handle.cancel();
+    if engine == EngineName::Risc
+        && !matches!(handle.state(), SimState::Completed | SimState::Failed(_))
+    {
+        if let Err(err) = thread::Builder::new()
+            .name("sim-risc-reap".into())
+            .spawn(move || drop(handle))
+        {
+            let _ = err;
+        }
+        return;
+    }
+    drop(handle);
 }
 
 /// Cancellable `A3` [`StepJob`] driving an out-of-process `ngspice` worker or in-process
 /// `RIS-C` simulation run (`SD14`, `SQ10`, `SK11`).
 ///
-/// Dropping this job while a solver handle is active immediately invokes `SimRunHandle::cancel`
-/// so worker subprocesses never leak on client cancel, document close, or session EOF (`SINV5`).
+/// Startup (`start_with_source_map`) runs on a dedicated thread polled via `try_recv` so a slow
+/// or stalled worker handshake never blocks the MCP/JSON-lines dispatch loop. Dropping or
+/// cancelling the job while `Starting` or `Running` signals cancellation immediately without
+/// stalling the caller and guarantees any produced handle is cancelled and reaped (`SINV5`).
 pub(crate) struct SimRunJob {
     engine: EngineName,
     signal_names: Vec<String>,
@@ -565,66 +600,150 @@ impl SimRunJob {
         let signal_names = prepared.signal_names.clone();
         let net_keys = prepared.net_keys.clone();
         let name_to_net_keys = prepared.name_to_net_keys.clone();
+        let starter: StartFn = Box::new(move || match prepared.engine {
+            EngineName::Ngspice => NgspiceEngine::new().start_with_source_map(
+                prepared.ir,
+                prepared.source_map,
+                prepared.analysis,
+                Vec::new(),
+                Vec::new(),
+            ),
+            EngineName::Risc => RiscEngine::new().start_with_source_map(
+                prepared.ir,
+                prepared.source_map,
+                prepared.analysis,
+                Vec::new(),
+                Vec::new(),
+            ),
+        });
         Self {
             engine,
             signal_names,
             net_keys,
             name_to_net_keys,
             result_slot,
-            state: JobPhaseState::Pending(Some(Box::new(prepared))),
+            state: JobPhaseState::Pending(Some(starter)),
             last_percent: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_starter(
+        engine: EngineName,
+        signal_names: Vec<String>,
+        result_slot: Arc<Mutex<Option<SimResult>>>,
+        starter: StartFn,
+    ) -> Self {
+        Self {
+            engine,
+            signal_names,
+            net_keys: BTreeMap::new(),
+            name_to_net_keys: BTreeMap::new(),
+            result_slot,
+            state: JobPhaseState::Pending(Some(starter)),
+            last_percent: None,
+        }
+    }
+
+    fn cancel_active(&mut self) {
+        match std::mem::replace(&mut self.state, JobPhaseState::Done) {
+            JobPhaseState::Pending(_) | JobPhaseState::Done => {}
+            JobPhaseState::Starting { rx, cancelled } => {
+                cancelled.store(true, Ordering::Release);
+                if let Ok(Ok(handle)) = rx.try_recv() {
+                    cancel_and_release_handle(self.engine, handle);
+                }
+                drop(rx);
+            }
+            JobPhaseState::Running(handle) => {
+                cancel_and_release_handle(self.engine, handle);
+            }
         }
     }
 }
 
 impl Drop for SimRunJob {
     fn drop(&mut self) {
-        if let JobPhaseState::Running(handle) = &self.state {
-            handle.cancel();
-        }
+        self.cancel_active();
     }
 }
 
 impl StepJob for SimRunJob {
     fn step(&mut self, cx: &mut CallContext<'_>) -> Result<StepOutcome, AgentError> {
         if cx.is_cancelled() {
-            if let JobPhaseState::Running(handle) =
-                std::mem::replace(&mut self.state, JobPhaseState::Done)
-            {
-                handle.cancel();
-            }
+            self.cancel_active();
             return Err(AgentError::new(ErrorKind::Cancelled));
         }
 
         match &mut self.state {
             JobPhaseState::Pending(slot) => {
-                let prepared = slot.take().ok_or_else(|| {
+                let starter = slot.take().ok_or_else(|| {
                     AgentError::with_message(ErrorKind::Internal, "sim job spent")
                 })?;
-                let handle = match prepared.engine {
-                    EngineName::Ngspice => NgspiceEngine::new().start_with_source_map(
-                        prepared.ir,
-                        prepared.source_map,
-                        prepared.analysis,
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                    EngineName::Risc => RiscEngine::new().start_with_source_map(
-                        prepared.ir,
-                        prepared.source_map,
-                        prepared.analysis,
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                }
-                .map_err(|e| {
-                    map_sim_error(e, self.engine, &self.net_keys, &self.name_to_net_keys)
-                })?;
-                self.state = JobPhaseState::Running(handle);
+                let (tx, rx) = mpsc::channel();
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let thread_cancelled = Arc::clone(&cancelled);
+                let engine = self.engine;
+                thread::Builder::new()
+                    .name("sim-start".into())
+                    .spawn(move || {
+                        if thread_cancelled.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let result = starter();
+                        if thread_cancelled.load(Ordering::Acquire) {
+                            if let Ok(handle) = result {
+                                cancel_and_release_handle(engine, handle);
+                            }
+                            return;
+                        }
+                        if let Err(mpsc::SendError(Ok(handle))) = tx.send(result) {
+                            cancel_and_release_handle(engine, handle);
+                        }
+                    })
+                    .map_err(|_| {
+                        AgentError::with_message(
+                            ErrorKind::Internal,
+                            "failed to spawn simulation startup thread",
+                        )
+                    })?;
+                self.state = JobPhaseState::Starting { rx, cancelled };
                 self.last_percent = Some(0);
-                cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
+                cx.report(Progress::new(0, Some(100), "percent").with_message("starting"));
                 Ok(StepOutcome::Continue)
             }
+            JobPhaseState::Starting { rx, .. } => match rx.try_recv() {
+                Ok(Ok(handle)) => {
+                    self.state = JobPhaseState::Running(handle);
+                    self.last_percent = Some(0);
+                    cx.report(Progress::new(0, Some(100), "percent").with_message("running"));
+                    Ok(StepOutcome::Continue)
+                }
+                Ok(Err(sim_err)) => {
+                    self.state = JobPhaseState::Done;
+                    Err(map_sim_error(
+                        sim_err,
+                        self.engine,
+                        &self.net_keys,
+                        &self.name_to_net_keys,
+                    ))
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    thread::sleep(POLL_BACKOFF);
+                    Ok(StepOutcome::Continue)
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.state = JobPhaseState::Done;
+                    Err(AgentError::with_message(
+                        ErrorKind::SimFailed {
+                            kind: SimFailureKind::WorkerCrashed,
+                            parts: Vec::new(),
+                            nets: Vec::new(),
+                        },
+                        "simulation startup thread terminated unexpectedly",
+                    ))
+                }
+            },
             JobPhaseState::Running(handle) => match handle.state() {
                 SimState::Completed | SimState::Failed(_) => {
                     let JobPhaseState::Running(handle) =
@@ -633,7 +752,7 @@ impl StepJob for SimRunJob {
                         unreachable!();
                     };
                     if cx.is_cancelled() {
-                        handle.cancel();
+                        cancel_and_release_handle(self.engine, handle);
                         return Err(AgentError::new(ErrorKind::Cancelled));
                     }
                     let sim_result = handle.wait().map_err(|e| {
@@ -966,7 +1085,7 @@ pub(crate) fn sim_measure(
         .map_err(|_| AgentError::new(ErrorKind::SimSignalNotFound { sim_run_id }))?;
 
     let measures = match trace {
-        Trace::Real(_, samples) => {
+        Trace::Real(kind, samples) => {
             let owned;
             let slice: &[Sample] = if args.t_start.is_some() || args.t_stop.is_some() {
                 owned = slice_real_window(samples, args.t_start, args.t_stop);
@@ -974,6 +1093,9 @@ pub(crate) fn sim_measure(
             } else {
                 samples
             };
+            // Temporal waveform measures are meaningful only for time-domain transient traces;
+            // DC sweeps and operating points do not have a time axis.
+            let is_transient = *kind == TraceKind::Transient;
             args.measures
                 .iter()
                 .map(|&name| {
@@ -983,11 +1105,16 @@ pub(crate) fn sim_measure(
                         MeasureName::Vavg => measure::vavg(slice),
                         MeasureName::Vmin => vmin(slice),
                         MeasureName::Vmax => vmax(slice),
-                        MeasureName::Freq => measure::freq(slice),
-                        MeasureName::Duty => measure::duty(slice),
-                        MeasureName::RiseTime => measure::rise_time(slice),
-                        MeasureName::FallTime => fall_time(slice),
-                        MeasureName::Bandwidth3db | MeasureName::PhaseMargin => None,
+                        MeasureName::Freq if is_transient => measure::freq(slice),
+                        MeasureName::Duty if is_transient => measure::duty(slice),
+                        MeasureName::RiseTime if is_transient => measure::rise_time(slice),
+                        MeasureName::FallTime if is_transient => fall_time(slice),
+                        MeasureName::Freq
+                        | MeasureName::Duty
+                        | MeasureName::RiseTime
+                        | MeasureName::FallTime
+                        | MeasureName::Bandwidth3db
+                        | MeasureName::PhaseMargin => None,
                     };
                     SimMeasureEntry {
                         name,
@@ -1584,5 +1711,417 @@ mod tests {
         let err = res.outcome().as_ref().unwrap_err();
         assert_eq!(err.code(), ErrorCode::SimNotReady);
         assert!(err.retryable());
+    }
+
+    /// Fake handle used to test stalled startup cleanup and blocking-drop non-blocking cancel.
+    struct MockHandle {
+        cancelled: Arc<AtomicBool>,
+        drop_gate: Option<Mutex<mpsc::Receiver<()>>>,
+        dropped_tx: Mutex<Option<mpsc::Sender<()>>>,
+    }
+
+    impl SimRunHandle for MockHandle {
+        fn state(&self) -> SimState {
+            SimState::Running {
+                sim_time_s: 0.0,
+                progress: Some(0.1),
+            }
+        }
+        fn pause(&self) -> Result<(), SimError> {
+            Ok(())
+        }
+        fn resume(&self) -> Result<(), SimError> {
+            Ok(())
+        }
+        fn cancel(&self) {
+            self.cancelled.store(true, Ordering::Release);
+        }
+        fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
+            Err(SimError::Cancelled)
+        }
+    }
+
+    impl Drop for MockHandle {
+        fn drop(&mut self) {
+            if let Some(gate) = &self.drop_gate {
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(5));
+            }
+            if let Some(tx) = self.dropped_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    #[test]
+    fn s4_1_cancel_during_stalled_startup_returns_promptly_and_cleans_up_handle() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
+        let handle_cancelled = Arc::new(AtomicBool::new(false));
+        let hc = Arc::clone(&handle_cancelled);
+
+        let mut job = SimRunJob::with_starter(
+            EngineName::Ngspice,
+            vec!["vout".into()],
+            Arc::new(Mutex::new(None)),
+            Box::new(move || {
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                Ok(Box::new(MockHandle {
+                    cancelled: hc,
+                    drop_gate: None,
+                    dropped_tx: Mutex::new(Some(dropped_tx)),
+                }))
+            }),
+        );
+
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+
+        // Step 0 spawns the startup thread without blocking.
+        let t0 = std::time::Instant::now();
+        let step0 = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
+        assert_eq!(step0, StepOutcome::Continue);
+        // Step 1 polls try_recv while stalled and returns Continue promptly.
+        let step1 = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
+        assert_eq!(step1, StepOutcome::Continue);
+        assert!(
+            t0.elapsed() < Duration::from_millis(250),
+            "startup steps must not block on stalled handshake"
+        );
+
+        // Cancelling during Starting must return Cancelled immediately without waiting for starter.
+        cancel.cancel_by_client();
+        let t_cancel = std::time::Instant::now();
+        let err = job
+            .step(&mut CallContext::new(&cancel, &mut sink))
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Cancelled);
+        assert!(
+            t_cancel.elapsed() < Duration::from_millis(100),
+            "cancel during stalled startup must not block dispatch"
+        );
+
+        // Once the stalled starter finally yields a handle, it must be cancelled and dropped.
+        release_tx.send(()).unwrap();
+        dropped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("late-arriving handle must be dropped");
+        assert!(
+            handle_cancelled.load(Ordering::Acquire),
+            "late-arriving handle must have cancel() called before drop"
+        );
+    }
+
+    #[test]
+    fn s4_1_cancel_running_risc_sweep_does_not_block_dispatch() {
+        // 1. Deterministic check: a RIS-C handle whose Drop blocks (mirroring synchronous
+        // `risc-c` AC/DC sweep join inside `RiscRunHandle::drop`) must not block cancel/drop.
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
+        let handle_cancelled = Arc::new(AtomicBool::new(false));
+        let hc = Arc::clone(&handle_cancelled);
+
+        let mut job = SimRunJob::with_starter(
+            EngineName::Risc,
+            vec!["vout".into()],
+            Arc::new(Mutex::new(None)),
+            Box::new(move || {
+                Ok(Box::new(MockHandle {
+                    cancelled: hc,
+                    drop_gate: Some(Mutex::new(gate_rx)),
+                    dropped_tx: Mutex::new(Some(dropped_tx)),
+                }))
+            }),
+        );
+
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        assert_eq!(
+            job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap(),
+            StepOutcome::Continue
+        );
+        // Wait briefly for the startup thread to deliver the handle to Starting -> Running.
+        for _ in 0..100 {
+            let _ = job.step(&mut CallContext::new(&cancel, &mut sink)).unwrap();
+            if matches!(job.state, JobPhaseState::Running(_)) {
+                break;
+            }
+        }
+        assert!(matches!(job.state, JobPhaseState::Running(_)));
+
+        // Cancel must return promptly without waiting for MockHandle::drop's blocking gate.
+        cancel.cancel_by_client();
+        let t_cancel = std::time::Instant::now();
+        let err = job
+            .step(&mut CallContext::new(&cancel, &mut sink))
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Cancelled);
+        assert!(
+            t_cancel.elapsed() < Duration::from_millis(100),
+            "cancelling in-flight RIS-C sweep must not block dispatch"
+        );
+        assert!(
+            handle_cancelled.load(Ordering::Acquire),
+            "cancel() must be invoked immediately"
+        );
+
+        // Releasing the gate lets the detached cleanup thread finish dropping the handle cleanly.
+        gate_tx.send(()).unwrap();
+        dropped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("detached RIS-C cleanup thread must finish drop");
+
+        // 2. Live RIS-C AC sweep cancellation via AgentService completes promptly.
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+        let (doc_id, _) = svc.adopt(session, build_rc_filter_doc(), None).unwrap();
+        let start = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Ac {
+                        sweep: AcSweepName::Dec,
+                        points: 500,
+                        f_start_hz: FiniteNum::new(1.0).unwrap(),
+                        f_stop_hz: FiniteNum::new(1e7).unwrap(),
+                    },
+                    probes: vec![SimProbe::NetVoltage {
+                        name: "vout".into(),
+                        net: "out".into(),
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimRun(job_state) = start.outcome().as_ref().unwrap() else {
+            panic!("expected SimRun");
+        };
+        let ac_job_id = job_state.job_id;
+        let tok = CancelToken::new();
+        let mut noop = NoopProgress;
+        // Advance through Pending -> Starting so the AC sweep thread is spawned.
+        let _ = svc.poll_job(session, &mut CallContext::new(&tok, &mut noop));
+        let t_ac_cancel = std::time::Instant::now();
+        let _ = svc.handle(
+            session,
+            &Request::new(
+                Operation::JobCancel(crate::schema::JobArgs { job_id: ac_job_id }),
+                None,
+            )
+            .unwrap(),
+        );
+        let _ = svc.poll_job(session, &mut CallContext::new(&tok, &mut noop));
+        assert!(
+            t_ac_cancel.elapsed() < Duration::from_millis(200),
+            "RIS-C AC sweep cancel must return promptly"
+        );
+        let phase = svc.job_status(session, ac_job_id).unwrap().state;
+        assert!(
+            matches!(phase, JobPhase::CancelledByClient | JobPhase::Succeeded),
+            "expected clean cancel or already-completed sweep, got {phase:?}"
+        );
+    }
+
+    #[test]
+    fn s4_1_dc_sweep_gates_temporal_measures_and_supports_sweep_windowing() {
+        // Build a 1:1 resistive voltage divider (`V1` DC + `R1 = 1k` + `R2 = 1k` + `GND`),
+        // so `V(out) = 0.5 * V(in)` across the swept source.
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let place = |doc: &mut Doc, cmd: Command| -> PartId {
+            let change = doc.apply(cmd).expect("valid placement");
+            match change.added.as_slice() {
+                [ItemId::Part(id)] => *id,
+                other => panic!("expected one part, got {other:?}"),
+            }
+        };
+        let v1 = place(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:vsource-dc",
+                    pt(0, 0),
+                    Orient::IDENTITY,
+                    "V1".into(),
+                    Some("0"),
+                )
+                .expect("place V1"),
+        );
+        let r1 = place(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(20, 0),
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    Some("1k"),
+                )
+                .expect("place R1"),
+        );
+        let r2 = place(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(40, 0),
+                    Orient::IDENTITY,
+                    "R2".into(),
+                    Some("1k"),
+                )
+                .expect("place R2"),
+        );
+        let gnd = place(
+            &mut doc,
+            catalog
+                .place_command("omnia:ground", pt(0, 20), Orient::IDENTITY, "".into())
+                .expect("place GND"),
+        );
+        let v1_pins = doc.pins(v1).unwrap().to_vec();
+        let r1_pins = doc.pins(r1).unwrap().to_vec();
+        let r2_pins = doc.pins(r2).unwrap().to_vec();
+        let gnd_pins = doc.pins(gnd).unwrap().to_vec();
+        doc.apply(Command::Batch(vec![
+            Command::AddLabel(Label {
+                at: v1_pins[0],
+                text: "in".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r1_pins[0],
+                text: "in".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r1_pins[1],
+                text: "out".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r2_pins[0],
+                text: "out".into(),
+            }),
+            Command::AddLabel(Label {
+                at: v1_pins[1],
+                text: "com".into(),
+            }),
+            Command::AddLabel(Label {
+                at: r2_pins[1],
+                text: "com".into(),
+            }),
+            Command::AddLabel(Label {
+                at: gnd_pins[0],
+                text: "com".into(),
+            }),
+        ]))
+        .expect("apply labels");
+
+        let mut svc = AgentService::headless();
+        let session = svc.open_session();
+        let (doc_id, _) = svc.adopt(session, doc, None).unwrap();
+
+        let start = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimRun(SimRunArgs {
+                    doc_id,
+                    engine: Some(EngineName::Risc),
+                    analysis: SimAnalysis::Dc {
+                        source: PartRef::from(v1),
+                        start: FiniteNum::new(0.0).unwrap(),
+                        stop: FiniteNum::new(10.0).unwrap(),
+                        step: FiniteNum::new(0.5).unwrap(),
+                    },
+                    probes: vec![SimProbe::NetVoltage {
+                        name: "vout".into(),
+                        net: "out".into(),
+                    }],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimRun(job) = start.outcome().as_ref().unwrap() else {
+            panic!("expected SimRun");
+        };
+        assert_eq!(
+            drain_job(&mut svc, session, job.job_id),
+            JobPhase::Succeeded
+        );
+
+        // Full DC sweep: temporal measures must be None; y-axis measures must be populated.
+        let full = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimMeasure(SimMeasureArgs {
+                    doc_id,
+                    sim_run_id: job.job_id,
+                    signal: "vout".into(),
+                    measures: vec![
+                        MeasureName::Vmin,
+                        MeasureName::Vmax,
+                        MeasureName::Vpp,
+                        MeasureName::Vavg,
+                        MeasureName::Vrms,
+                        MeasureName::Freq,
+                        MeasureName::Duty,
+                        MeasureName::RiseTime,
+                        MeasureName::FallTime,
+                    ],
+                    t_start: None,
+                    t_stop: None,
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimMeasure(res) = full.outcome().as_ref().unwrap() else {
+            panic!("expected SimMeasure");
+        };
+        let by_name = |m: MeasureName| {
+            res.measures
+                .iter()
+                .find(|e| e.name == m)
+                .unwrap()
+                .value
+                .map(FiniteNum::get)
+        };
+        assert!((by_name(MeasureName::Vmin).unwrap() - 0.0).abs() < 1e-6);
+        assert!((by_name(MeasureName::Vmax).unwrap() - 5.0).abs() < 1e-6);
+        assert!((by_name(MeasureName::Vpp).unwrap() - 5.0).abs() < 1e-6);
+        assert!((by_name(MeasureName::Vavg).unwrap() - 2.5).abs() < 1e-5);
+        assert!(by_name(MeasureName::Vrms).is_some());
+        assert_eq!(by_name(MeasureName::Freq), None);
+        assert_eq!(by_name(MeasureName::Duty), None);
+        assert_eq!(by_name(MeasureName::RiseTime), None);
+        assert_eq!(by_name(MeasureName::FallTime), None);
+
+        // Swept-source window [2.0 V, 6.0 V] => V(out) in [1.0 V, 3.0 V], Vpp = 2.0 V.
+        let windowed = svc.handle(
+            session,
+            &Request::new(
+                Operation::SimMeasure(SimMeasureArgs {
+                    doc_id,
+                    sim_run_id: job.job_id,
+                    signal: "vout".into(),
+                    measures: vec![
+                        MeasureName::Vmin,
+                        MeasureName::Vmax,
+                        MeasureName::Vpp,
+                        MeasureName::RiseTime,
+                    ],
+                    t_start: Some(FiniteNum::new(2.0).unwrap()),
+                    t_stop: Some(FiniteNum::new(6.0).unwrap()),
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::SimMeasure(wres) = windowed.outcome().as_ref().unwrap() else {
+            panic!("expected SimMeasure");
+        };
+        assert!((wres.measures[0].value.unwrap().get() - 1.0).abs() < 1e-6);
+        assert!((wres.measures[1].value.unwrap().get() - 3.0).abs() < 1e-6);
+        assert!((wres.measures[2].value.unwrap().get() - 2.0).abs() < 1e-6);
+        assert_eq!(wres.measures[3].value, None);
     }
 }

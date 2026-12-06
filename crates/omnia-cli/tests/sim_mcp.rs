@@ -267,6 +267,34 @@ impl McpClient {
     }
 
     /// Subscribes to `omnia://jobs/{job_id}` and waits for `notifications/resources/updated`
+    /// until `omnia_job_status` reports `state == "running"` with `progress.message == "running"`,
+    /// proving the solver handle has started active execution before cancellation.
+    fn wait_job_running(&mut self, job_id: &str) -> Value {
+        let uri = format!("omnia://jobs/{job_id}");
+        let sub = self.request("resources/subscribe", json!({ "uri": uri }));
+        assert!(sub.get("result").is_some(), "subscribe failed: {sub}");
+
+        loop {
+            let status_resp = self.call_tool("omnia_job_status", json!({ "job_id": job_id }));
+            let state = status_resp["result"]["structuredContent"]["result"].clone();
+            let phase = state["state"].as_str().unwrap_or("");
+            let msg = state["progress"]["message"].as_str().unwrap_or("");
+            if phase == "running" && msg == "running" {
+                return state;
+            }
+            assert!(
+                !matches!(
+                    phase,
+                    "succeeded" | "failed" | "cancelled_by_client" | "cancelled_by_system"
+                ),
+                "job {job_id} terminated before reaching active execution: {state}"
+            );
+            let msg = self.read_msg();
+            self.notifications.push(msg);
+        }
+    }
+
+    /// Subscribes to `omnia://jobs/{job_id}` and waits for `notifications/resources/updated`
     /// until `omnia_job_status` reports a terminal phase, returning the final `JobState`.
     fn wait_job(&mut self, job_id: &str) -> Value {
         let uri = format!("omnia://jobs/{job_id}");
@@ -684,7 +712,8 @@ fn s4_1_end_to_end_headless_mcp_simulation() {
             "Wien SK5 Vpp parity failed: RIS-C {risc_wien_vpp} V vs ngspice {ng_wien_vpp} V"
         );
 
-        // Also verify out-of-process ngspice worker cancels cleanly over MCP stdio.
+        // Also verify out-of-process ngspice worker cancels cleanly during active execution
+        // (after subscribing and observing progress.message == "running") over MCP stdio.
         let ng_cancel_start = client.call_tool(
             "omnia_sim_run",
             json!({
@@ -699,11 +728,33 @@ fn s4_1_end_to_end_headless_mcp_simulation() {
             .as_str()
             .expect("ngspice cancel job_id")
             .to_owned();
+        let ng_running = client.wait_job_running(&ng_cancel_id);
+        assert_eq!(ng_running["state"], json!("running"));
         let ng_cancel_resp =
             client.call_tool("omnia_job_cancel", json!({ "job_id": ng_cancel_id }));
         assert!(ng_cancel_resp["result"]["isError"].is_null());
         let ng_cancel_final = client.wait_job(&ng_cancel_id);
         assert_eq!(ng_cancel_final["state"], json!("cancelled_by_client"));
+
+        // Verify a subsequent ngspice run succeeds after cancellation (clean worker cleanup).
+        let post_cancel_op = client.call_tool(
+            "omnia_sim_run",
+            json!({
+                "doc_id": rc_doc_id,
+                "engine": "ngspice",
+                "analysis": { "kind": "op" },
+                "probes": [{ "kind": "net_voltage", "name": "vout", "net": "out" }]
+            }),
+        );
+        assert!(post_cancel_op["result"]["isError"].is_null());
+        let post_cancel_id = structured(&post_cancel_op)["result"]["job_id"]
+            .as_str()
+            .expect("post-cancel op job_id")
+            .to_owned();
+        assert_eq!(
+            client.wait_job(&post_cancel_id)["state"],
+            json!("succeeded")
+        );
     } else {
         // Without libngspice locally, engine: "ngspice" must refuse cleanly with sim_engine_unavailable.
         let unavail = client.call_tool(
@@ -722,7 +773,7 @@ fn s4_1_end_to_end_headless_mcp_simulation() {
         );
     }
 
-    // 9. Verify clean cancellation over MCP stdio (`cancelled_by_client`).
+    // 9. Verify clean cancellation during active execution over MCP stdio (`cancelled_by_client`).
     let long_start = client.call_tool(
         "omnia_sim_run",
         json!({
@@ -737,6 +788,8 @@ fn s4_1_end_to_end_headless_mcp_simulation() {
         .as_str()
         .expect("cancel job_id")
         .to_owned();
+    let risc_running = client.wait_job_running(&cancel_id);
+    assert_eq!(risc_running["state"], json!("running"));
     let cancel_resp = client.call_tool("omnia_job_cancel", json!({ "job_id": cancel_id }));
     assert!(cancel_resp["result"]["isError"].is_null());
     let cancel_final = client.wait_job(&cancel_id);

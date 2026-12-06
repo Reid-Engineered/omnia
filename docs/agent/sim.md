@@ -94,11 +94,16 @@ job is enqueued and its initial `JobState` is returned (`job_id` is the `sim_run
 **Progress & cancellation (`A3`, `SK11`):**
 - Subscribe to `omnia://jobs/{job_id}` (handshake `resources/subscribe` or stateless
   `subscriptions/listen`) or inspect with `omnia_job_status`.
-- Progress reports `{ "completed": 0..=100, "total": 100, "unit": "percent", "message": "queued" | "running" | "completed" }`.
-- Call `omnia_job_cancel { "job_id": "j1" }` to cancel cooperatively; dropping or cancelling the
-  job immediately cancels its solver handle (`omnia-ngspice-worker` kill-on-cancel / `RIS-C`
-  abort, `SINV5`). Closing the document or ending the session cancels active runs by system and
-  releases stored results.
+- Progress reports `{ "completed": 0..=100, "total": 100, "unit": "percent", "message": "queued" | "starting" | "running" | "completed" }`.
+- Engine startup runs off the dispatch thread (`starting` -> `running`) so a slow worker
+  handshake never stalls MCP or JSON-lines dispatch.
+- Call `omnia_job_cancel { "job_id": "j1" }` to cancel cooperatively at any phase (`queued`,
+  `starting`, or `running`). Dropping or cancelling the job immediately signals cancellation
+  without blocking dispatch: `ngspice` worker handles are cancelled and reaped synchronously
+  (or upon arrival if startup was still in flight, `SINV5`), while in-flight `RIS-C` handles
+  are cancelled immediately and detached for cleanup if still running a synchronous sweep.
+  Closing the document or ending the session cancels active runs by system and releases stored
+  results.
 
 ### `sim_results` (`omnia_sim_results`)
 
@@ -125,11 +130,20 @@ Computes deterministic measurements on a probed signal of a completed run (`SD14
 - `doc_id`, `sim_run_id`, `signal`
 - `measures`: array of `"vpp"`, `"vrms"`, `"vavg"`, `"vmin"`, `"vmax"`, `"freq"`, `"duty"`,
   `"rise_time"`, `"fall_time"`, `"bandwidth_3db"`, `"phase_margin"`.
-- `t_start`, `t_stop` *(optional finite numbers)*: inclusive window (`t` in seconds for real
-  traces, `hz` for AC traces; requires `t_start <= t_stop`).
+- `t_start`, `t_stop` *(optional finite numbers)*: inclusive x-axis window (`t_start <= t_stop`):
+  - **Transient traces (`transient`):** seconds (`s`).
+  - **DC sweeps (`dc`):** swept-source units (volts or amperes of the swept source).
+  - **AC sweeps (`ac`):** frequency in hertz (`Hz`).
 
 **Result:** `{ sim_run_id, signal, measures: [{ name, value? }, ...] }`. Measures that are
-undefined for the trace type or window omit `"value"`.
+undefined for the trace kind or window omit `"value"` (never `null`, per `mcp-plan.md` §9.1):
+- **Transient traces (`transient`):** `vpp`, `vrms`, `vavg`, `vmin`, `vmax`, `freq`, `duty`,
+  `rise_time`, `fall_time` are supported; `bandwidth_3db` and `phase_margin` are omitted.
+- **DC sweeps (`dc`) and operating points (`operating_point`):** y-axis/sweep measures (`vpp`,
+  `vrms`, `vavg`, `vmin`, `vmax`) are supported; temporal measures (`freq`, `duty`, `rise_time`,
+  `fall_time`) and AC measures (`bandwidth_3db`, `phase_margin`) are omitted (undefined).
+- **AC sweeps (`ac`):** `bandwidth_3db` and `phase_margin` are supported; real-trace measures
+  are omitted.
 
 ## Simulation error codes (`SD13`, `SD14`)
 
