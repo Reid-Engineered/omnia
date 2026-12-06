@@ -7,9 +7,12 @@
 //! changing which part comes first. Those are the facts `CB1`'s incremental paths carry over
 //! rather than recompute.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Weak},
+};
 
-use omnia_circuit::{Circuit, Fact, Journal, OutlineCache, SignedFact};
+use omnia_circuit::{Circuit, CircuitKey, Fact, Journal, OutlineCache, SignedFact, Since};
 use omnia_doc::{
     Change, Command, Doc, ItemId, Label, LabelId, Orient, PIN_LATTICE_NM, PartId, Pt, TextField,
     Wire, WireId, prefs::FollowPolicy,
@@ -26,7 +29,8 @@ const SYMBOLS: [&str; 3] = [
 ];
 const DESIGNATORS: [&str; 7] = ["R1", "R2", "r2", "R10", "", "C1", "A1"];
 const VALUES: [&str; 4] = ["1k", "10k", "oops", ""];
-const TEXTS: [&str; 7] = ["A", "a", "B", "0", "GND", "N(R1.1)", "x y"];
+/// Label texts, some of them also designators, values or generated net names.
+const TEXTS: [&str; 9] = ["A", "a", "B", "0", "GND", "N(R1.1)", "x y", "1k", "R1"];
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -392,6 +396,124 @@ proptest! {
     #[test]
     fn cinv2_cinv4_crowded_lattice_edits_match_rebuild(ops in prop::collection::vec(op(), 1..60)) {
         run(&ops);
+    }
+}
+
+/// Records a weak handle to every label payload reachable from `doc` or `since`.
+fn watch_label_payloads(doc: &Doc, journal: &Journal, seen: &mut Vec<Weak<str>>) {
+    seen.extend(doc.labels().map(|(_, label)| Arc::downgrade(&label.text)));
+    let newest = journal.revision().saturating_sub(1);
+    for from in [journal.base_revision(), newest.max(journal.base_revision())] {
+        let Since::Delta { facts, .. } = journal.since(from) else {
+            panic!("revisions from base are retained");
+        };
+        for signed in &facts {
+            if let Fact::LabelText { text, .. } = &signed.fact {
+                seen.push(Arc::downgrade(text));
+            }
+            if let Some(CircuitKey::Label(text)) = signed.fact.net_key() {
+                seen.push(Arc::downgrade(text));
+                if let Fact::NetName { name, .. } = &signed.fact {
+                    seen.push(Arc::downgrade(name));
+                }
+            }
+        }
+    }
+}
+
+/// `CK8`: once the labels are gone and their history has left the ring, a journal that is still
+/// alive keeps none of the label payloads it ever saw, whatever else shared their text, and
+/// whether history left by eviction, by the oversized path or by reset, including a reset to a
+/// state that lost labels the journal never saw removed.
+fn retention(
+    ops: &[Op],
+    max_revisions: usize,
+    max_facts: usize,
+    reset_every: usize,
+    drop_labels_unrecorded: bool,
+) {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut journal = Journal::with_limits(&circuit, &doc, max_revisions, max_facts);
+    let mut seen = Vec::new();
+    for (step, op) in ops.iter().enumerate() {
+        let Some(change) = perform(&mut doc, &symbols, op) else {
+            continue;
+        };
+        circuit.update(&doc, &symbols, &change);
+        journal.record(&circuit, &doc, &change);
+        watch_label_payloads(&doc, &journal, &mut seen);
+        if step % reset_every == reset_every - 1 {
+            let labels: Vec<ItemId> = doc.labels().map(|(id, _)| ItemId::Label(id)).collect();
+            if drop_labels_unrecorded && !labels.is_empty() {
+                doc.apply(Command::Delete {
+                    items: labels,
+                    with_wires: false,
+                })
+                .expect("labels delete");
+            }
+            circuit = Circuit::build(&doc, &symbols);
+            journal.reset(&circuit, &doc);
+        }
+    }
+
+    let labels: Vec<ItemId> = doc.labels().map(|(id, _)| ItemId::Label(id)).collect();
+    let mut finish = |doc: &mut Doc, journal: &mut Journal, command| {
+        let change = doc.apply(command).expect("closing edit applies");
+        circuit.update(doc, &symbols, &change);
+        journal.record(&circuit, doc, &change);
+    };
+    if !labels.is_empty() {
+        finish(
+            &mut doc,
+            &mut journal,
+            Command::Delete {
+                items: labels,
+                with_wires: false,
+            },
+        );
+        watch_label_payloads(&doc, &journal, &mut seen);
+    }
+    for i in 0..=max_revisions {
+        let x = 100 + 3 * i32::try_from(i).expect("small ring");
+        finish(
+            &mut doc,
+            &mut journal,
+            Command::AddWires(vec![Wire {
+                a: at(x, 100),
+                b: at(x + 1, 100),
+            }]),
+        );
+    }
+
+    drop(doc);
+    drop(circuit);
+    for payload in seen {
+        assert_eq!(
+            payload.upgrade(),
+            None,
+            "a label payload outlived its history"
+        );
+    }
+    assert!(journal.retained_revisions() <= max_revisions);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: cases(),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn ck8_no_label_payload_outlives_its_history(
+        ops in prop::collection::vec(op(), 1..40),
+        max_revisions in 1usize..4,
+        max_facts in prop::sample::select(vec![8usize, 48, 4_096]),
+        reset_every in 5usize..60,
+        drop_labels_unrecorded in any::<bool>(),
+    ) {
+        retention(&ops, max_revisions, max_facts, reset_every, drop_labels_unrecorded);
     }
 }
 

@@ -1593,15 +1593,10 @@ impl Journal {
     }
 
     fn seed_current(&mut self, circuit: &Circuit, doc: &Doc) {
-        for p in &mut self.current.parts {
-            p.live = false;
-            p.params.clear();
-            p.pin_keys.clear();
-            p.pin_numbers.clear();
-        }
-        for l in &mut self.current.labels {
-            l.live = false;
-        }
+        // Drop every tracked part and label, keeping the columns' capacity: a slot the new state
+        // does not fill must not keep the old state's payloads.
+        self.current.parts.clear();
+        self.current.labels.clear();
         let net_count = circuit.net_count();
         self.current.net_id_to_key.0.clear();
         self.current.net_index = IndexTable::with_capacity(net_count);
@@ -4948,6 +4943,152 @@ mod tests {
                 "secondary={secondary} delete={delete}"
             );
             assert_eq!(journal.retained_revisions(), 1);
+        }
+    }
+
+    /// Weak handles to every `LabelText` payload that `since` returns for the newest revision.
+    fn since_label_payloads(journal: &Journal, text: &str) -> Vec<std::sync::Weak<str>> {
+        let Since::Delta { facts, .. } = journal.since(journal.revision() - 1) else {
+            panic!("the newest revision is retained");
+        };
+        facts
+            .iter()
+            .filter_map(|signed| match &signed.fact {
+                Fact::LabelText { text: payload, .. } if payload.as_ref() == text => {
+                    Some(Arc::downgrade(payload))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `CK8`: a part value holding the same text as a label, set before or after the label exists,
+    /// does not pin the label's payload.
+    #[test]
+    fn ck8_label_text_shared_with_a_part_value_is_still_reclaimed() {
+        const SHARED: &str = "zz shared text";
+        for (secondary, value_first) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let symbols = SymbolLibrary::builtin();
+            let mut doc = Doc::new();
+            let part = place_symbol(
+                &mut doc,
+                &symbols,
+                "Resistor-IEEE-Standard",
+                pt(0, 0),
+                Orient::IDENTITY,
+                "R1",
+                "10k",
+            );
+            let pin = doc.pins(part).unwrap()[0];
+            if secondary {
+                add_label(&mut doc, pin, "AAA primary");
+            }
+            let mut circuit = Circuit::build(&doc, &symbols);
+            let mut journal = Journal::with_limits(&circuit, &doc, 1, JOURNAL_MAX_FACTS);
+            let mut edit = |doc: &mut Doc, journal: &mut Journal, command| {
+                record_and_check(doc, &mut circuit, journal, &symbols, command);
+            };
+            let value = |text: &str| set_text(ItemId::Part(part), TextField::Value, text);
+
+            if value_first {
+                edit(&mut doc, &mut journal, value(SHARED));
+            }
+            edit(
+                &mut doc,
+                &mut journal,
+                Command::AddLabel(Label {
+                    at: pin,
+                    text: Arc::from(SHARED),
+                }),
+            );
+            let (label, original) = doc
+                .labels()
+                .find(|(_, l)| l.text.as_ref() == SHARED)
+                .map(|(id, l)| (id, Arc::downgrade(&l.text)))
+                .expect("label was added");
+            let mut returned = since_label_payloads(&journal, SHARED);
+            if !value_first {
+                edit(&mut doc, &mut journal, value(SHARED));
+            }
+            edit(
+                &mut doc,
+                &mut journal,
+                set_text(ItemId::Label(label), TextField::Label, "zz renamed"),
+            );
+            returned.extend(since_label_payloads(&journal, SHARED));
+            assert_eq!(returned.len(), 2, "assertion and retraction were both read");
+            edit(&mut doc, &mut journal, value("22k"));
+            edit(&mut doc, &mut journal, value("33k"));
+
+            drop(doc);
+            drop(circuit);
+            let case = format!("secondary={secondary} value_first={value_first}");
+            assert_eq!(original.strong_count(), 0, "label payload, {case}");
+            for payload in returned {
+                assert_eq!(payload.strong_count(), 0, "since payload, {case}");
+            }
+            assert_eq!(journal.retained_revisions(), 1);
+        }
+    }
+
+    /// `CK8`: resetting to a state without a label drops the old state's payloads, both from the
+    /// ring and from tracked current state.
+    #[test]
+    fn ck8_reset_drops_payloads_of_labels_the_new_state_lacks() {
+        for keep_a_part in [false, true] {
+            let symbols = SymbolLibrary::builtin();
+            let mut doc = Doc::new();
+            let part = place_symbol(
+                &mut doc,
+                &symbols,
+                "Resistor-IEEE-Standard",
+                pt(0, 0),
+                Orient::IDENTITY,
+                "R1",
+                "10k",
+            );
+            let pin = doc.pins(part).unwrap()[0];
+            let mut circuit = Circuit::build(&doc, &symbols);
+            let mut journal = Journal::open(&circuit, &doc);
+            for text in ["zz key", "zzz secondary"] {
+                record_and_check(
+                    &mut doc,
+                    &mut circuit,
+                    &mut journal,
+                    &symbols,
+                    Command::AddLabel(Label {
+                        at: pin,
+                        text: Arc::from(text),
+                    }),
+                );
+            }
+            let payloads: Vec<_> = doc
+                .labels()
+                .map(|(_, label)| Arc::downgrade(&label.text))
+                .collect();
+            assert_eq!(payloads.len(), 2);
+
+            let mut replacement = Doc::new();
+            if keep_a_part {
+                place_symbol(
+                    &mut replacement,
+                    &symbols,
+                    "Resistor-IEEE-Standard",
+                    pt(0, 0),
+                    Orient::IDENTITY,
+                    "R1",
+                    "10k",
+                );
+            }
+            let rebuilt = Circuit::build(&replacement, &symbols);
+            journal.reset(&rebuilt, &replacement);
+            drop(doc);
+            drop(circuit);
+            for payload in payloads {
+                assert_eq!(payload.strong_count(), 0, "keep_a_part={keep_a_part}");
+            }
+            assert_eq!(journal.retained_revisions(), 0);
         }
     }
 

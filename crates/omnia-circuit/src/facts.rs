@@ -2,9 +2,9 @@
 //!
 //! `CK8` preallocates 262,144 fact slots. A [`Fact`] with its strings and keys takes 64 bytes; a
 //! [`PackedFact`] takes 20, naming each string and definition hash by its id in [`FactTables`].
-//! Retained facts of equal content always name the same id, so packed facts compare and cancel
-//! without being unpacked. Each table entry counts the ring slots naming it, so a payload leaves
-//! with the history that referred to it.
+//! Packed facts compare by content without being unpacked, so they sort and cancel exactly as
+//! facts do. Each table entry counts the ring slots naming it, so a payload leaves with the
+//! history that referred to it.
 
 use std::{cmp::Ordering, sync::Arc};
 
@@ -66,15 +66,28 @@ struct StoredFinding {
     handles: Vec<Arc<str>>,
 }
 
+/// Which of the two string namespaces an entry belongs to. Equal text may be held once in each;
+/// neither ever resolves to, or changes, an entry of the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Shared with current state through [`FactTables::intern`] and kept until
+    /// [`FactTables::clear`]: designators, values, generated net names, parameter text, definition
+    /// source ids and pin numbers.
+    Pinned,
+    /// Kept only while a ring slot names it: label texts, label keys, label-net names and
+    /// parameter names, all of whose callers already own an `Arc`.
+    Ring,
+}
+
 /// Shared strings and definition hashes referenced by journal state and packed facts.
 ///
-/// A string is either *pinned*, because current state shares it through [`FactTables::intern`], or
-/// held only for the ring slots that name it, as label texts, label keys and parameter names are:
-/// their callers already own an `Arc`, and the table keeps a clone until the last such slot is
-/// released. Definition hashes are held only for ring slots; current state stores them inline.
-/// Freed entries are reused through free lists sized with their tables, so releasing never
-/// allocates, and neither does naming content that is present or re-entering a freed entry with
-/// the caller's `Arc` (`CINV6`).
+/// Strings live in the two namespaces of [`Held`], so a label payload leaves with its history even
+/// while a value or designator of the same text stays pinned. A fact whose field is normally
+/// pinned uses the pinned entry when there is one and otherwise a ring entry; it never pins.
+/// Definition hashes are held only for ring slots; current state stores them inline. Freed entries
+/// are reused through free lists sized with their tables, so releasing never allocates, and
+/// neither does naming content that is present or re-entering a freed entry with the caller's
+/// `Arc` (`CINV6`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FactTables {
     strings: Vec<Option<Arc<str>>>,
@@ -111,13 +124,21 @@ impl FactTables {
         self.string_index = IndexTable::with_capacity(strings);
     }
 
-    fn find_string(&self, hash: u32, text: &str) -> Option<u32> {
+    fn held(&self, id: u32) -> Held {
+        if self.string_uses[id as usize] & PINNED == 0 {
+            Held::Ring
+        } else {
+            Held::Pinned
+        }
+    }
+
+    fn find_string(&self, hash: u32, text: &str, held: Held) -> Option<u32> {
         self.string_index.find(hash, |id| {
-            self.strings[id as usize].as_deref() == Some(text)
+            self.held(id) == held && self.strings[id as usize].as_deref() == Some(text)
         })
     }
 
-    fn add_string(&mut self, hash: u32, text: Arc<str>) -> u32 {
+    fn add_string(&mut self, hash: u32, text: Arc<str>, held: Held) -> u32 {
         let id = if let Some(id) = self.string_free.pop() {
             self.strings[id as usize] = Some(text);
             id
@@ -128,36 +149,45 @@ impl FactTables {
             cover(&mut self.string_free, self.strings.len());
             id
         };
+        self.string_uses[id as usize] = match held {
+            Held::Pinned => PINNED,
+            Held::Ring => 0,
+        };
         self.string_index.insert_new(hash, id);
         id
     }
 
-    /// The shared `Arc` holding `text`, pinned for current state.
+    /// The shared `Arc` holding `text`, pinned for current state. A new entry copies the text, so
+    /// it never keeps a caller's label payload alive.
     pub(crate) fn intern(&mut self, text: &str) -> Arc<str> {
         let hash = IndexTable::hash_of(text);
-        let id = match self.find_string(hash, text) {
+        let id = match self.find_string(hash, text, Held::Pinned) {
             Some(id) => id,
-            None => self.add_string(hash, Arc::from(text)),
+            None => self.add_string(hash, Arc::from(text), Held::Pinned),
         };
-        self.string_uses[id as usize] |= PINNED;
         Arc::clone(self.string(id))
     }
 
-    /// The id of `text` for one more ring slot, sharing the caller's `Arc` if the content is new.
-    fn name_string(&mut self, text: &Arc<str>) -> u32 {
+    /// The id of `text` in namespace `held` for one more ring slot. A pinned field whose text is
+    /// not interned falls back to a ring entry, which shares the caller's `Arc`.
+    fn name_string(&mut self, text: &Arc<str>, held: Held) -> u32 {
         let recent = self.recent.into_iter().find(|&id| {
             self.strings
                 .get(id as usize)
                 .and_then(Option::as_ref)
                 .is_some_and(|s| Arc::ptr_eq(s, text))
+                && self.held(id) == held
         });
         let id = if let Some(id) = recent {
             id
         } else {
             let hash = IndexTable::hash_of(&**text);
-            let id = match self.find_string(hash, text) {
+            let pinned = (held == Held::Pinned)
+                .then(|| self.find_string(hash, text, Held::Pinned))
+                .flatten();
+            let id = match pinned.or_else(|| self.find_string(hash, text, Held::Ring)) {
                 Some(id) => id,
-                None => self.add_string(hash, Arc::clone(text)),
+                None => self.add_string(hash, Arc::clone(text), Held::Ring),
             };
             self.recent = [id, self.recent[0]];
             id
@@ -237,7 +267,7 @@ impl FactTables {
     fn pack_key(&mut self, key: &CircuitKey, words: &mut [u32; 4]) -> u8 {
         match key {
             CircuitKey::Label(text) => {
-                words[2] = self.name_string(text);
+                words[2] = self.name_string(text, Held::Ring);
                 KEY_LABEL
             }
             CircuitKey::Pin { part, pin } => {
@@ -288,11 +318,16 @@ impl FactTables {
             }
             Fact::LabelText { label, text } => {
                 words[0] = label.0;
-                words[1] = self.name_string(&text);
+                words[1] = self.name_string(&text, Held::Ring);
                 LABEL_TEXT
             }
             Fact::NetName { key, name } => {
-                words[1] = self.name_string(&name);
+                // A label net's name is its label text; other net names are generated.
+                let held = match key {
+                    CircuitKey::Label(_) => Held::Ring,
+                    CircuitKey::Pin { .. } | CircuitKey::Wire(_) => Held::Pinned,
+                };
+                words[1] = self.name_string(&name, held);
                 key_tag = self.pack_key(&key, &mut words);
                 NET_NAME
             }
@@ -307,13 +342,13 @@ impl FactTables {
                     PartFieldKind::Designator => 0,
                     PartFieldKind::Value => 1,
                 };
-                words[2] = self.name_string(&value);
+                words[2] = self.name_string(&value, Held::Pinned);
                 PART_FIELD
             }
             Fact::PartParam { part, name, raw } => {
                 words[0] = part.0;
-                words[1] = self.name_string(&name);
-                words[2] = self.name_string(&raw);
+                words[1] = self.name_string(&name, Held::Ring);
+                words[2] = self.name_string(&raw, Held::Pinned);
                 PART_PARAM
             }
             Fact::PartDef {
@@ -322,7 +357,7 @@ impl FactTables {
                 content_hash,
             } => {
                 words[0] = part.0;
-                words[1] = self.name_string(&source_id);
+                words[1] = self.name_string(&source_id, Held::Pinned);
                 words[2] = content_hash.map_or(NO_HASH, |h| self.name_hash(h));
                 PART_DEF
             }
@@ -618,6 +653,48 @@ mod tests {
         assert_eq!(tables.live_hashes(), 0);
         assert_eq!(tables.table_slots(), (3, 2));
         assert!(Arc::ptr_eq(&tables.intern("kept"), &pinned));
+    }
+
+    /// `CK8`: a label payload and pinned text of equal content stay in separate entries, whichever
+    /// arrives first, and only the label payload leaves with its facts.
+    #[test]
+    fn ck8_label_payloads_and_pinned_text_never_share_an_entry() {
+        for label_first in [true, false] {
+            let mut tables = FactTables::default();
+            let payload: Arc<str> = Arc::from("same");
+            let label = Fact::LabelText {
+                label: LabelId(0),
+                text: Arc::clone(&payload),
+            };
+            let pack_label = |tables: &mut FactTables| {
+                tables.pack(SignedFact {
+                    fact: label.clone(),
+                    sign: 1,
+                })
+            };
+            let early = label_first.then(|| pack_label(&mut tables));
+            let pinned = tables.intern("same");
+            assert!(!Arc::ptr_eq(&pinned, &payload));
+            let value = tables.pack(SignedFact {
+                fact: Fact::PartField {
+                    part: PartId(0),
+                    field: PartFieldKind::Value,
+                    value: Arc::clone(&pinned),
+                },
+                sign: 1,
+            });
+            let packed = early.unwrap_or_else(|| pack_label(&mut tables));
+            let again = pack_label(&mut tables);
+            assert_eq!(tables.cmp(&packed, &again), Ordering::Equal);
+            assert_eq!(tables.live_strings(), 2);
+
+            tables.release(&packed);
+            tables.release(&again);
+            tables.release(&value);
+            drop(label);
+            assert_eq!(tables.live_strings(), 1);
+            assert_eq!(Arc::strong_count(&payload), 1);
+        }
     }
 
     proptest! {
