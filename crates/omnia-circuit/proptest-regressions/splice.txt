@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fb011ff23ed84c1d42063ce3701bd316f7904ed35f006fbfe04af01dba4a1c5c # shrinks to old = {0, 1, 2, 3, 4, 5, 6, 7, 8, 30}, doomed = [Index(16602069666338596455)], added = {400, 401, 402, 403, 404, 408, 409}, hints = [0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
