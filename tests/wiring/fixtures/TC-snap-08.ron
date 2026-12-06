@@ -1,0 +1,24 @@
+// TC-snap-08: Nothing in the radius -> Grid.
+(
+    id: "TC-snap-08",
+    description: "Nothing in the radius",
+    initial: (
+        parts: [
+            (
+                designator: "P0",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Nm(8020000, -5580000),
+                expected: Grid(Grid(3, -2)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)

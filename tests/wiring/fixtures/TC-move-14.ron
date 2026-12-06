@@ -1,0 +1,43 @@
+// TC-move-14: Move a part so a pin lands on a foreign wire's body -> wire is split and connected there.
+(
+    id: "TC-move-14",
+    description: "Move a part so a pin lands on a foreign wire's body",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(2, -2), Grid(2, 4)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(2, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "U1",
+                    at: Grid(2, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(2, -2), Grid(2, 0)),
+                (Grid(2, 0), Grid(2, 4)),
+            ],
+        ),
+        kept_wire_ids: [0],
+        net_checks: [
+            (a: Grid(2, 0), b: Grid(2, -2), same_net: true),
+            (a: Grid(2, 0), b: Grid(2, 4), same_net: true),
+        ],
+    ),
+)

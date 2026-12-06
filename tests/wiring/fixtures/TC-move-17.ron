@@ -1,0 +1,58 @@
+// TC-move-17: Select a part and one segment of its run; move -> selected segment moves; rest follows from boundary.
+(
+    id: "TC-move-17",
+    description: "Select a part and one segment of its run; move",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P_far",
+                at: Grid(3, 4),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(3, 0)),
+            (Grid(3, 0), Grid(3, 4)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Wire(0)],
+        delta: Grid(1, 0),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "U1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P_far",
+                    at: Grid(3, 4),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(4, 0)),
+                (Grid(4, 0), Grid(4, 4)),
+                (Grid(4, 4), Grid(3, 4)),
+            ],
+        ),
+        fates: Some([
+            (Grid(3, 0), Rerouted),
+        ]),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(3, 4), same_net: true),
+        ],
+    ),
+)

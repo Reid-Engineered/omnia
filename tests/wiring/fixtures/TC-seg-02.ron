@@ -1,0 +1,43 @@
+// TC-seg-02: Drag a segment whose end is on a pin -> the pin end stays; a jog appears.
+(
+    id: "TC-seg-02",
+    description: "Drag a segment whose end is on a pin",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Lattice(0, 0),
+                pins: [Lattice(2, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+        ],
+        wires: [
+            (Lattice(2, 0), Lattice(8, 0)),
+        ],
+    ),
+    action: DragSegment(
+        wire: 0,
+        offset: Lattice(2),
+        check_gesture: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Lattice(0, 0),
+                    pins: [Lattice(2, 0)],
+                    bounds: (Lattice(0, 0), Lattice(2, 2)),
+                ),
+            ],
+            wires: [
+                (Lattice(2, 0), Lattice(2, 2)),
+                (Lattice(2, 2), Lattice(8, 2)),
+            ],
+        ),
+        kept_wire_ids: [0],
+        net_checks: [
+            (a: Lattice(2, 0), b: Lattice(8, 2), same_net: true),
+        ],
+    ),
+)

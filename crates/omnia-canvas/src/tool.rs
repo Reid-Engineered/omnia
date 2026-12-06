@@ -276,6 +276,7 @@ pub struct ToolMachine {
     state: ToolState,
     prefs: WiringPrefs,
     scratch: Vec<ItemId>,
+    segment_scratch: omnia_doc::route::SegmentDragScratch,
 }
 
 impl ToolMachine {
@@ -831,7 +832,7 @@ impl ToolMachine {
                 if !left_held {
                     return self.cancel();
                 }
-                let changed = seg.update(doc, at);
+                let changed = seg.update_in(doc, at, &mut self.segment_scratch);
                 ToolOutcome {
                     handled: true,
                     preview_changed: changed,
@@ -959,7 +960,7 @@ impl ToolMachine {
                 }
             }
             ToolState::DraggingSegment(seg) => {
-                seg.update(doc, at);
+                seg.update_in(doc, at, &mut self.segment_scratch);
                 let commit = seg.command().map(|command| Commit {
                     command,
                     base: seg.base,

@@ -1,0 +1,74 @@
+// TC-move-15: Run from the part ends on a junction; move the part -> junction stays; only that run is re-routed.
+(
+    id: "TC-move-15",
+    description: "Run from the part ends on a junction; move the part",
+    initial: (
+        parts: [
+            (
+                designator: "U1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P1",
+                at: Grid(4, 3),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(6, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(4, 0)),
+            (Grid(4, 0), Grid(4, 3)),
+            (Grid(4, 0), Grid(6, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(0, 1),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "U1",
+                    at: Grid(0, 1),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P1",
+                    at: Grid(4, 3),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(6, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(0, 1), Grid(0, 0)),
+                (Grid(0, 0), Grid(4, 0)),
+                (Grid(4, 0), Grid(4, 3)),
+                (Grid(4, 0), Grid(6, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Rerouted),
+        ]),
+        kept_wire_ids: [1, 2],
+        net_checks: [
+            (a: Grid(0, 1), b: Grid(4, 0), same_net: true),
+            (a: Grid(0, 1), b: Grid(6, 0), same_net: true),
+        ],
+    ),
+)
