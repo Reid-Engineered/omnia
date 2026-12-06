@@ -1,0 +1,31 @@
+// TC-band-05: Rubber-band NW to SE, Enclosed over a part half inside the box.
+(
+    id: "TC-band-05",
+    description: "Rubber-band NW to SE, Enclosed over a part half inside the box",
+    initial: (
+        parts: [
+            (
+                designator: "R1",
+                at: Grid(0, 0),
+                pins: [Grid(-4, 0), Grid(4, 0)],
+                bounds: (Grid(-2, -1), Grid(2, 1)),
+            ),
+            (
+                designator: "R2",
+                at: Grid(10, 0),
+                pins: [Grid(-1, 0), Grid(1, 0)],
+                bounds: (Grid(-1, -1), Grid(1, 1)),
+            ),
+        ],
+        labels: [
+            (at: Grid(-6, 5), text: "SIG"),
+        ],
+    ),
+    action: RubberBand(
+        mode: Enclosed,
+        drag_start: Grid(0, -2),
+        drag_end: Grid(4, 2),
+        expected_selection: [],
+    ),
+    expected: SelectionMatch,
+)

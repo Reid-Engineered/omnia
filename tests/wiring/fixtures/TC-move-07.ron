@@ -1,0 +1,60 @@
+// TC-move-07: TC-move-06 with Alt held -> same as TC-move-06: rigid ignores the modifier.
+(
+    id: "TC-move-07",
+    description: "TC-move-06 with Alt held",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(4, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(0, 2)),
+            (Grid(0, 2), Grid(4, 2)),
+            (Grid(4, 2), Grid(4, 0)),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Part(1)],
+        delta: Grid(1, 0),
+        policy: (alt: true),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(1, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(5, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(1, 0), Grid(1, 2)),
+                (Grid(1, 2), Grid(5, 2)),
+                (Grid(5, 2), Grid(5, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Translated),
+        ]),
+        net_checks: [
+            (a: Grid(1, 0), b: Grid(5, 0), same_net: true),
+        ],
+    ),
+)

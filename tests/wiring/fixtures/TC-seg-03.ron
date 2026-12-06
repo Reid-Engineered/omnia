@@ -1,0 +1,32 @@
+// TC-seg-03: Drag a segment across a foreign pin -> refused, with the pin outlined.
+(
+    id: "TC-seg-03",
+    description: "Drag a segment across a foreign pin",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Lattice(0, 0),
+                pins: [Lattice(2, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+            (
+                designator: "P_foreign",
+                at: Lattice(4, 2),
+                pins: [Lattice(0, 0)],
+                bounds: (Lattice(0, 0), Lattice(2, 2)),
+            ),
+        ],
+        wires: [
+            (Lattice(2, 0), Lattice(8, 0)),
+        ],
+    ),
+    action: DragSegment(
+        wire: 0,
+        offset: Lattice(2),
+        check_gesture: true,
+    ),
+    expected: Refused(
+        error: Segment(Pin(part: 1, pin: 0)),
+    ),
+)

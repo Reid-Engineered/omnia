@@ -1,0 +1,19 @@
+schema = 1
+id = "cad"
+name = "Classic CAD"
+description = "Opt-in CAD-style navigation and placement shortcuts."
+
+[[bindings]]
+keys = "f9"
+action = "view.zoom_fit"
+context = "Workspace"
+
+[[bindings]]
+keys = "ctrl-shift-k"
+action = "place.wire"
+context = "Sheet"
+
+[[bindings]]
+keys = "ctrl-shift-a"
+action = "view.zoom_area"
+context = "Workspace"

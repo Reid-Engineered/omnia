@@ -1,0 +1,30 @@
+// TC-snap-02: Two pins in the radius at different distances -> the nearer.
+(
+    id: "TC-snap-02",
+    description: "Two pins in the radius at different distances",
+    initial: (
+        parts: [
+            (
+                designator: "P_far",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P_near",
+                at: Px100(6, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Px100(4, 0),
+                expected: Pin(part: 1, pin: 0, at: Px100(6, 0)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)

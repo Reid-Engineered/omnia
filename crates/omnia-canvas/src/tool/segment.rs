@@ -11,7 +11,7 @@
 use crate::{selection::item_sort_key, tool::DocStamp};
 use omnia_doc::{
     Command, Doc, GRID_NM, ItemId, LabelId, Pt, Rect, Wire, WireId,
-    route::{Blocker, SegmentDragPlan, plan_segment_drag},
+    route::{Blocker, SegmentDragPlan, SegmentDragScratch, plan_segment_drag_in},
 };
 
 /// Largest multiple of [`GRID_NM`] representable in `i32`, preserving grid alignment even when
@@ -297,7 +297,7 @@ impl SegmentDragGesture {
         hidden.sort_unstable_by_key(|&item| item_sort_key(item));
         hidden.dedup();
 
-        let mut fallback_wires = Vec::with_capacity(4);
+        let mut fallback_wires = Vec::with_capacity(8);
         build_attempted_wires(original, horizontal, end_a, end_b, 0, &mut fallback_wires);
 
         Some(Self {
@@ -312,8 +312,8 @@ impl SegmentDragGesture {
             hidden,
             offset: 0,
             plan: SegmentDragPlan {
-                remove: Vec::with_capacity(4),
-                add: Vec::with_capacity(4),
+                remove: Vec::with_capacity(8),
+                add: Vec::with_capacity(8),
             },
             fallback_wires,
             preview: SegmentPreview::Accepted,
@@ -340,7 +340,8 @@ impl SegmentDragGesture {
                 y: anchor.y,
             }
         };
-        gesture.apply_offset(Some(doc), offset);
+        let mut scratch = SegmentDragScratch::default();
+        gesture.apply_offset(Some(doc), offset, &mut scratch);
         Some(gesture)
     }
 
@@ -402,16 +403,33 @@ impl SegmentDragGesture {
     /// Updates the pointer position and re-plans against `doc` only when the snapped perpendicular
     /// offset changes (WD11). Returns `true` if the preview changed.
     pub fn update(&mut self, doc: Option<&Doc>, at: Pt) -> bool {
+        let mut scratch = SegmentDragScratch::default();
+        self.update_in(doc, at, &mut scratch)
+    }
+
+    /// Like [`Self::update`], reusing `scratch` so warm offset steps make zero heap allocations
+    /// (`B10`, `WD11`).
+    pub fn update_in(
+        &mut self,
+        doc: Option<&Doc>,
+        at: Pt,
+        scratch: &mut SegmentDragScratch,
+    ) -> bool {
         self.current = at;
         let next_offset = segment_offset(self.horizontal, self.anchor, at);
         if next_offset == self.offset {
             return false;
         }
-        self.apply_offset(doc, next_offset);
+        self.apply_offset(doc, next_offset, scratch);
         true
     }
 
-    fn apply_offset(&mut self, doc: Option<&Doc>, next_offset: i32) {
+    fn apply_offset(
+        &mut self,
+        doc: Option<&Doc>,
+        next_offset: i32,
+        scratch: &mut SegmentDragScratch,
+    ) {
         self.offset = next_offset;
         if next_offset != 0 {
             self.lifted = true;
@@ -431,7 +449,7 @@ impl SegmentDragGesture {
             return;
         }
         if let Some(doc) = doc {
-            match plan_segment_drag(doc, self.wire, next_offset, &mut self.plan) {
+            match plan_segment_drag_in(doc, self.wire, next_offset, &mut self.plan, scratch) {
                 Ok(()) => {
                     self.preview = SegmentPreview::Accepted;
                 }
@@ -681,5 +699,180 @@ mod tests {
         );
         assert!(!g.horizontal);
         assert_eq!(PIN_LATTICE_NM * 2, G);
+    }
+
+    #[test]
+    fn b10_warm_segment_drag_makes_zero_heap_allocations() {
+        use crate::tool::{PointerRadii, ToolMachine, ToolState};
+        use omnia_doc::route::plan_segment_drag;
+
+        let lib = SymbolLibrary::builtin();
+        let res = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        let def = lib.get(res);
+        // Horizontal segment (4, 0)-(10, 0) between:
+        // - a labelled stretching corner at (4, 0) with far end (4, 4), so dragging to +4G
+        //   clamps to zero and adds a jog back to the label at (4, 0);
+        // - an unlabelled stretching corner at (10, 0) with far end (10, -4) and collinear
+        //   continuation (10, -4)-(14, -4), so dragging to -4G clamps and merges collinearly;
+        // - R1 at (7, 3) whose pins at (5, 3) and (9, 3) block +3G (WD4 refusal) without
+        //   blocking +4G or -4G or pressing the wire at (7, 0).
+        let make_doc = || {
+            Doc::from_items(
+                [(
+                    Part {
+                        symbol: res,
+                        at: pt(7, 3),
+                        orient: Orient::IDENTITY,
+                        designator: "R1".into(),
+                        value: "10k".into(),
+                    },
+                    def.pins.iter().map(|p| p.at).collect(),
+                    def.bounds,
+                )],
+                [
+                    Wire {
+                        a: pt(4, 4),
+                        b: pt(4, 0),
+                    },
+                    Wire {
+                        a: pt(4, 0),
+                        b: pt(10, 0),
+                    },
+                    Wire {
+                        a: pt(10, 0),
+                        b: pt(10, -4),
+                    },
+                    Wire {
+                        a: pt(10, -4),
+                        b: pt(14, -4),
+                    },
+                ],
+                [Label {
+                    at: pt(4, 0),
+                    text: "N1".into(),
+                }],
+            )
+            .unwrap()
+        };
+        let doc = make_doc();
+
+        let dragged = doc
+            .wires()
+            .find(|(_, w)| w.a == pt(4, 0) && w.b == pt(10, 0))
+            .unwrap()
+            .0;
+
+        // 1. Direct `plan_segment_drag_in`: warm across accepted (including zero-clamp + merge +
+        //    labelled corner), zero, and refused offsets, then assert 0 heap allocations,
+        //    determinism, and exact equivalence with `plan_segment_drag` and `Command::DragSegment`.
+        let offsets = [G, -G, 3 * G, 4 * G, 6 * G, 0, -4 * G, -6 * G];
+        let mut plan = SegmentDragPlan::default();
+        let mut scratch = SegmentDragScratch::new();
+        let mut expected = Vec::with_capacity(offsets.len());
+        for &offset in &offsets {
+            let res = plan_segment_drag_in(&doc, dragged, offset, &mut plan, &mut scratch);
+            let mut ref_plan = SegmentDragPlan::default();
+            let ref_res = plan_segment_drag(&doc, dragged, offset, &mut ref_plan);
+            assert_eq!(res, ref_res);
+            assert_eq!(plan, ref_plan);
+
+            let mut cloned = make_doc();
+            let applied = cloned.apply(Command::DragSegment {
+                wire: dragged,
+                offset,
+            });
+            match (&res, applied) {
+                (Ok(()), Ok(_)) => {
+                    let expected_count = doc.wires().count() - plan.remove.len() + plan.add.len();
+                    assert_eq!(cloned.wires().count(), expected_count);
+                    for w in &plan.add {
+                        assert!(
+                            cloned.wires().any(|(_, cw)| cw == w),
+                            "WINV5: planned wire {w:?} missing after Command::DragSegment"
+                        );
+                    }
+                }
+                (Err(b1), Err(omnia_doc::CommandError::Segment(b2))) => {
+                    assert_eq!(*b1, b2);
+                }
+                other => panic!("plan vs apply mismatch at offset {offset}: {other:?}"),
+            }
+            expected.push((res, plan.clone()));
+        }
+        assert!(expected.iter().any(|(r, _)| r.is_ok()));
+        assert!(expected.iter().any(|(r, _)| r.is_err()));
+
+        // Control: cold scratch allocates on a non-trivial plan.
+        let prev_cold = crate::sheet::replace_alloc_counter(Some(0));
+        {
+            let mut cold_plan = SegmentDragPlan::default();
+            let mut cold_scratch = SegmentDragScratch::new();
+            let _ = plan_segment_drag_in(&doc, dragged, 4 * G, &mut cold_plan, &mut cold_scratch);
+        }
+        let cold_allocs = crate::sheet::replace_alloc_counter(prev_cold).unwrap_or(0);
+        assert!(
+            cold_allocs > 0,
+            "control: cold plan_segment_drag_in must allocate"
+        );
+
+        // Warm: 0 allocations across repeated accepted and refused offsets.
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for round in 0..3 {
+            for (&offset, (exp_res, exp_plan)) in offsets.iter().zip(&expected) {
+                let res = plan_segment_drag_in(&doc, dragged, offset, &mut plan, &mut scratch);
+                assert_eq!(&res, exp_res, "round {round} offset {offset}");
+                assert_eq!(&plan, exp_plan, "round {round} offset {offset}");
+            }
+        }
+        let plan_allocs = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+        assert_eq!(
+            plan_allocs, 0,
+            "B10: warm plan_segment_drag_in must allocate 0 bytes across accepted and refused offsets"
+        );
+
+        // 2. `ToolMachine::pointer_move_with_radii_and_alt` during `DraggingSegment`: warm across
+        //    snapped perpendicular offset steps (accepted, refused, sub-grid jitter, zero, and a
+        //    second drag on the same machine), then assert 0 heap allocations.
+        let mut tools = ToolMachine::new();
+        let radii = PointerRadii {
+            hit: omnia_doc::PIN_LATTICE_NM * 2 / 5,
+            snap: omnia_doc::PIN_LATTICE_NM,
+        };
+        let selection = vec![ItemId::Wire(dragged)];
+        tools.pointer_down_with_radii(&doc, 1, pt(7, 0), radii, &selection, false);
+        assert!(matches!(tools.state(), ToolState::DraggingSegment(_)));
+
+        let points = [
+            pt(7, 1),
+            pt(7, 3),
+            pt(7, 4),
+            pt(7, 6),
+            pt(7, 0),
+            pt(7, -4),
+            pt(7, -6),
+        ];
+        // Warm every step once.
+        for &p in &points {
+            tools.pointer_move_with_radii_and_alt(&doc, p, radii, true, false);
+        }
+
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for &p in &points {
+            let outcome = tools.pointer_move_with_radii_and_alt(&doc, p, radii, true, false);
+            assert!(outcome.handled && outcome.preview_changed);
+            // Sub-grid motion that keeps the same snapped offset also allocates 0.
+            let jitter = Pt {
+                x: p.x + 123,
+                y: p.y + GRID_NM / 4,
+            };
+            let jitter_outcome =
+                tools.pointer_move_with_radii_and_alt(&doc, jitter, radii, true, false);
+            assert!(jitter_outcome.handled && !jitter_outcome.preview_changed);
+        }
+        let move_allocs = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+        assert_eq!(
+            move_allocs, 0,
+            "B10: warm ToolMachine::pointer_move_with_radii_and_alt in DraggingSegment must make 0 heap allocations"
+        );
     }
 }

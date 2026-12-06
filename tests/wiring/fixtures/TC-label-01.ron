@@ -1,0 +1,66 @@
+// TC-label-01: Label on a corner of a run that is translated -> label moves with it.
+(
+    id: "TC-label-01",
+    description: "Label on a corner of a run that is translated",
+    initial: (
+        parts: [
+            (
+                designator: "P1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(4, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(0, 2)),
+            (Grid(0, 2), Grid(4, 2)),
+            (Grid(4, 2), Grid(4, 0)),
+        ],
+        labels: [
+            (at: Grid(0, 2), text: "SIG"),
+        ],
+    ),
+    action: Move(
+        items: [Part(0), Part(1)],
+        delta: Grid(2, -1),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "P1",
+                    at: Grid(2, -1),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(6, -1),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(2, -1), Grid(2, 1)),
+                (Grid(2, 1), Grid(6, 1)),
+                (Grid(6, 1), Grid(6, -1)),
+            ],
+            labels: [
+                (at: Grid(2, 1), text: "SIG"),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Translated),
+        ]),
+        net_checks: [
+            (a: Grid(2, 1), b: Grid(2, -1), same_net: true),
+            (a: Grid(2, 1), b: Grid(6, -1), same_net: true),
+        ],
+    ),
+)

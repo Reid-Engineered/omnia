@@ -1,0 +1,65 @@
+// TC-label-02: Label on a corner of a run that is re-routed -> lands on new run, nearest lattice point, same net.
+(
+    id: "TC-label-02",
+    description: "Label on a corner of a run that is re-routed",
+    initial: (
+        parts: [
+            (
+                designator: "R1",
+                at: Grid(0, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+            (
+                designator: "R2",
+                at: Grid(6, 2),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+        wires: [
+            (Grid(0, 0), Grid(2, 0)),
+            (Grid(2, 0), Grid(2, 2)),
+            (Grid(2, 2), Grid(6, 2)),
+        ],
+        labels: [
+            (at: Grid(2, 0), text: "CLK"),
+        ],
+    ),
+    action: Move(
+        items: [Part(0)],
+        delta: Grid(0, 2),
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "R1",
+                    at: Grid(0, 2),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+                (
+                    designator: "R2",
+                    at: Grid(6, 2),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(0, 0), Grid(0, 0)),
+                ),
+            ],
+            wires: [
+                (Grid(0, 2), Grid(2, 2)),
+                (Grid(2, 2), Grid(6, 2)),
+            ],
+            labels: [
+                (at: Grid(2, 2), text: "CLK"),
+            ],
+        ),
+        fates: Some([
+            (Grid(0, 0), Rerouted),
+        ]),
+        net_checks: [
+            (a: Grid(2, 2), b: Grid(0, 2), same_net: true),
+            (a: Grid(2, 2), b: Grid(6, 2), same_net: true),
+        ],
+    ),
+)

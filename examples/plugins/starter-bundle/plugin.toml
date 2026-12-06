@@ -1,0 +1,19 @@
+schema = 1
+id = "example.omnia.starter-bundle"
+name = "Starter Bundle"
+version = "0.1.0"
+api = "^0.1"
+level = "bundle"
+description = "Reference Level 0 declarative content bundle with starter parts, dark/light theme, schematic template, and opt-in keymap preset."
+author = "Omnia Contributors"
+license = "CC0-1.0"
+categories = ["libraries", "themes", "templates", "keymaps"]
+
+[permissions]
+capabilities = ["bundle.parts", "bundle.themes", "bundle.templates", "bundle.keymaps"]
+
+[contributions.bundles]
+parts = ["assets/parts/starter.olib"]
+themes = ["assets/themes/slate.toml"]
+templates = ["assets/templates/rc-lowpass.omnia"]
+keymaps = ["assets/keymaps/cad.toml"]
