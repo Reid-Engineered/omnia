@@ -670,11 +670,9 @@ impl MenuBar {
             .flex_row()
             .font_family("Inter")
             .text_size(px(MENU_LABEL_TEXT_SIZE))
-            .text_color(theme::color(if lit {
-                active.text_primary
-            } else {
-                active.text_secondary
-            }))
+            // UQ1/UD20: Gray `text/secondary` on `bg/backdrop` is 4.25:1 (< 4.5:1), so top-level
+            // menu labels use `text/primary` whether unlit or lit.
+            .text_color(theme::color(active.text_primary))
             .child(
                 div()
                     .when(self.keyboard, |this| this.underline())
@@ -820,7 +818,8 @@ impl MenuBar {
         let text = if enabled {
             active.text_primary
         } else {
-            active.text_muted
+            // UQ1/UD20: `text/muted` on `bg/card` fails 4.5:1; step up to `text/secondary`.
+            active.text_secondary
         };
         let shortcut = match entry {
             MenuEntry::Action(spec) => shortcut_text(spec, window),

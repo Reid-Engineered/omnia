@@ -413,7 +413,9 @@ impl Render for TitleBar {
             labels_bounds,
             right_inset: controls_width,
             title: self.title.clone(),
-            text_color: theme::color(active.text_secondary),
+            // UQ1/UD20: Gray `text/secondary` on `bg/backdrop` is 4.25:1 (< 4.5:1), so use
+            // `text/primary`.
+            text_color: theme::color(active.text_primary),
         })
     }
 }
