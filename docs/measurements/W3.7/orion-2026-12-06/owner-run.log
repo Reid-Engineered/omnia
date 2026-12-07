@@ -1,0 +1,161 @@
+owner-run: live output /tmp/omnia-w37-live.tpou3O; copied to /home/marcus/omnia-w37-owner-20261207T015514Z after the gate
+owner-run: sudo is needed once, now, for the governor and tailscaled
+Place your finger on the fingerprint reader
+Verification timed out
+owner-run: building origin/main 716e5fb2b315e39428d05b49fe733ea13e9fc270
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-bench` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 1m 04s
+owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
+s100 1/10 start-empty
+s100 1/10 start-1k
+s100 1/10 dense-drag-segment
+s100 1/10 1k-pan
+s100 1/10 1k-zoom
+s100 1/10 10k-pan
+s100 1/10 10k-zoom
+s100 2/10 dense-drag-segment
+s100 2/10 1k-pan
+s100 2/10 1k-zoom
+s100 2/10 10k-pan
+s100 2/10 10k-zoom
+s100 2/10 start-1k
+s100 2/10 start-empty
+s100 3/10 1k-pan
+s100 3/10 1k-zoom
+s100 3/10 10k-pan
+s100 3/10 10k-zoom
+s100 3/10 start-empty
+s100 3/10 start-1k
+s100 3/10 dense-drag-segment
+s100 4/10 1k-zoom
+s100 4/10 10k-pan
+s100 4/10 10k-zoom
+s100 4/10 start-1k
+s100 4/10 start-empty
+s100 4/10 dense-drag-segment
+s100 4/10 1k-pan
+s100 5/10 10k-pan
+s100 5/10 10k-zoom
+s100 5/10 start-empty
+s100 5/10 start-1k
+s100 5/10 dense-drag-segment
+s100 5/10 1k-pan
+s100 5/10 1k-zoom
+s100 6/10 10k-zoom
+s100 6/10 start-1k
+s100 6/10 start-empty
+s100 6/10 dense-drag-segment
+s100 6/10 1k-pan
+s100 6/10 1k-zoom
+s100 6/10 10k-pan
+s100 7/10 start-empty
+s100 7/10 start-1k
+s100 7/10 dense-drag-segment
+s100 7/10 1k-pan
+s100 7/10 1k-zoom
+s100 7/10 10k-pan
+s100 7/10 10k-zoom
+s100 8/10 dense-drag-segment
+s100 8/10 1k-pan
+s100 8/10 1k-zoom
+s100 8/10 10k-pan
+s100 8/10 10k-zoom
+s100 8/10 start-1k
+s100 8/10 start-empty
+s100 9/10 1k-pan
+s100 9/10 1k-zoom
+s100 9/10 10k-pan
+s100 9/10 10k-zoom
+s100 9/10 start-empty
+s100 9/10 start-1k
+s100 9/10 dense-drag-segment
+s100 10/10 1k-zoom
+s100 10/10 10k-pan
+s100 10/10 10k-zoom
+s100 10/10 start-1k
+s100 10/10 start-empty
+s100 10/10 dense-drag-segment
+s100 10/10 1k-pan
+s125 1/10 start-empty
+s125 1/10 start-1k
+s125 1/10 dense-drag-segment
+s125 1/10 1k-pan
+s125 1/10 1k-zoom
+s125 1/10 10k-pan
+s125 1/10 10k-zoom
+s125 2/10 dense-drag-segment
+s125 2/10 1k-pan
+s125 2/10 1k-zoom
+s125 2/10 10k-pan
+s125 2/10 10k-zoom
+s125 2/10 start-1k
+s125 2/10 start-empty
+s125 3/10 1k-pan
+s125 3/10 1k-zoom
+s125 3/10 10k-pan
+s125 3/10 10k-zoom
+s125 3/10 start-empty
+s125 3/10 start-1k
+s125 3/10 dense-drag-segment
+s125 4/10 1k-zoom
+s125 4/10 10k-pan
+s125 4/10 10k-zoom
+s125 4/10 start-1k
+s125 4/10 start-empty
+s125 4/10 dense-drag-segment
+s125 4/10 1k-pan
+s125 5/10 10k-pan
+s125 5/10 10k-zoom
+s125 5/10 start-empty
+s125 5/10 start-1k
+s125 5/10 dense-drag-segment
+s125 5/10 1k-pan
+s125 5/10 1k-zoom
+s125 6/10 10k-zoom
+s125 6/10 start-1k
+s125 6/10 start-empty
+s125 6/10 dense-drag-segment
+s125 6/10 1k-pan
+s125 6/10 1k-zoom
+s125 6/10 10k-pan
+s125 7/10 start-empty
+s125 7/10 start-1k
+s125 7/10 dense-drag-segment
+s125 7/10 1k-pan
+s125 7/10 1k-zoom
+s125 7/10 10k-pan
+s125 7/10 10k-zoom
+s125 8/10 dense-drag-segment
+s125 8/10 1k-pan
+s125 8/10 1k-zoom
+s125 8/10 10k-pan
+s125 8/10 10k-zoom
+s125 8/10 start-1k
+s125 8/10 start-empty
+s125 9/10 1k-pan
+s125 9/10 1k-zoom
+s125 9/10 10k-pan
+s125 9/10 10k-zoom
+s125 9/10 start-empty
+s125 9/10 start-1k
+s125 9/10 dense-drag-segment
+s125 10/10 1k-zoom
+s125 10/10 10k-pan
+s125 10/10 10k-zoom
+s125 10/10 start-1k
+s125 10/10 start-empty
+s125 10/10 dense-drag-segment
+s125 10/10 1k-pan
+incomplete: /tmp/omnia-w37-live.tpou3O/gate/s100/start-empty-1: unexpected startup configuration
+
+owner-run: gate exit 2 (incomplete)
