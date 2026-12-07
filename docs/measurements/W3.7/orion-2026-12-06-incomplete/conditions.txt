@@ -1,0 +1,32 @@
+mode: remote: tailscaled and the starting SSH link kept running
+ref: origin/main
+commit 5e3f3a26bb263af92f89d160f5e5a816bb513254
+governors before: /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor:powersave /sys/devices/system/cpu/cpu3/cpufreq/scaling_governor:powersave 
+tailscaled before: kept running (active)
+kernel 7.2.7-arch1-1; started 2026-12-07T01:00:43Z
+baloo before:
+Baloo File Indexer is running
+Indexer state: Idle
+Total files indexed: 86194
+Files waiting for content indexing: 0
+Files failed to index: 0
+Current size of index is 4.31 GiB
+SimulateUserActivity before inhibit: exit 0
+finished 2026-12-07T01:15:40Z, gate exit 2
+inhibition 6 s into the inhibitor:
+PowerManagement.HasInhibit: true
+PolicyAgent.HasInhibition(1): true
+PolicyAgent.HasInhibition(4): true
+Brightness/dimming:
+[01;33m	Brightness control: [0;0msupported, set to 30% and dimming to 100%
+[01;33m	Automatic brightness: [0;0munsupported
+brightness/dimming after:
+[01;33m	Brightness control: [0;0msupported, set to 30% and dimming to 100%
+[01;33m	Automatic brightness: [0;0munsupported
+baloo after:
+Baloo File Indexer is running
+Indexer state: Idle
+Total files indexed: 86326
+Files waiting for content indexing: 0
+Files failed to index: 0
+Current size of index is 4.31 GiB

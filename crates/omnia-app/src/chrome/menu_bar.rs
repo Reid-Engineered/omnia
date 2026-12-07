@@ -24,7 +24,7 @@ use crate::actions::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav};
 use crate::keymap::{self, NavCancel, NavConfirm, NavDown, NavLeft, NavRight, OpenMenu};
 use crate::parts::picker::{in_use_entries, part_menu};
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::{Icon, Popover, button::no_pointer_focus};
 use gpui::{
     Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
@@ -259,6 +259,7 @@ pub struct MenuBar {
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl MenuBar {
@@ -275,6 +276,7 @@ impl MenuBar {
             }
         });
         Self {
+            theme_observer: ThemeObserver::default(),
             state,
             library,
             in_use: Vec::new(),
@@ -635,8 +637,17 @@ fn current_os() -> OperatingSystem {
 /// Shortcut text for `spec`: its last binding in the current context (UD2, UQ11).
 fn shortcut_text(spec: &ActionSpec, window: &Window) -> Option<String> {
     let action = (spec.build)();
-    window
-        .bindings_for_action(action.as_ref())
+    let stack = window.context_stack();
+    let bindings = if stack.is_empty() {
+        window.bindings_for_action(action.as_ref())
+    } else {
+        let mut combined = gpui::KeyContext::default();
+        for ctx in &stack {
+            combined.extend(ctx);
+        }
+        window.bindings_for_action_in_context(action.as_ref(), combined)
+    };
+    bindings
         .last()
         .map(|binding| keymap::format_keybinding(binding, current_os()))
 }
@@ -659,11 +670,9 @@ impl MenuBar {
             .flex_row()
             .font_family("Inter")
             .text_size(px(MENU_LABEL_TEXT_SIZE))
-            .text_color(theme::color(if lit {
-                active.text_primary
-            } else {
-                active.text_secondary
-            }))
+            // UQ1/UD20: Gray `text/secondary` on `bg/backdrop` is 4.25:1 (< 4.5:1), so top-level
+            // menu labels use `text/primary` whether unlit or lit.
+            .text_color(theme::color(active.text_primary))
             .child(
                 div()
                     .when(self.keyboard, |this| this.underline())
@@ -809,7 +818,8 @@ impl MenuBar {
         let text = if enabled {
             active.text_primary
         } else {
-            active.text_muted
+            // UQ1/UD20: `text/muted` on `bg/card` fails 4.5:1; step up to `text/secondary`.
+            active.text_secondary
         };
         let shortcut = match entry {
             MenuEntry::Action(spec) => shortcut_text(spec, window),
@@ -902,7 +912,7 @@ impl Render for MenuBar {
         // One recorded panel per open level; a closed submenu's area no longer counts as inside.
         let open_levels = self.open.as_ref().map_or(0, |open| open.levels.len());
         self.panel_bounds.borrow_mut().truncate(open_levels);
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let focus_visible = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let bar_bounds = self.bar_bounds.clone();
         let mut labels = no_pointer_focus(div().id("menu-bar-labels"))

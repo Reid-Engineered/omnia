@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # sim-plan.md section 5, SD5, SD12, SINV1: isolated GPUI-free worker executable dynamically
 # loading replaceable `libngspice` via `libloading` and speaking binary framed stdio IPC.

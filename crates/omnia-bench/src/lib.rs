@@ -11,6 +11,7 @@ pub mod drag_part;
 pub mod drag_segment;
 pub mod drag_wire;
 pub mod driver;
+pub mod follow;
 pub mod generate;
 pub mod harness;
 pub mod hover;
@@ -18,6 +19,7 @@ pub mod paint_probe;
 pub mod scene;
 #[cfg(feature = "headless")]
 pub mod scripts;
+pub mod sim;
 pub mod spike;
 pub mod start;
 pub mod stats;

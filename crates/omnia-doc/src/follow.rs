@@ -2,7 +2,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::{
-    Anchor, Boundary, Doc, ItemId, LabelId, Orient, PartId, Pt, Rect, Run, Wire, WireId,
+    Anchor, Boundary, Doc, ItemId, LabelId, Orient, PartId, Pt, Rect, Wire, WireId,
     index::{CELLS_PER_AXIS, cell_of},
     points::End,
     prefs::FollowPolicy,
@@ -10,6 +10,7 @@ use crate::{
         Axis, Blocker, LocalObstacles, RouteScratch, RouteSheet, SegmentHit, check_new_wires_on,
         route_on,
     },
+    run::{AffectedRunsBuf, FlatRun},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,10 +284,11 @@ fn split_wires_at_points(
         }
         out.push(Wire { a: prev, b: w.b });
     }
-    std::mem::swap(wires, out);
+    wires.clear();
+    wires.extend_from_slice(out);
 }
 
-fn allows_on(v: &View<'_>, run: &Run, policy: FollowPolicy) -> bool {
+fn allows_on(v: &View<'_>, run: &FlatRun, policy: FollowPolicy) -> bool {
     [run.a, run.b]
         .into_iter()
         .filter(|(_, a)| *a == Anchor::Boundary)
@@ -320,7 +322,7 @@ struct MovedPart {
     connected_pins: u16,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum ViewEntry {
     /// Index into `View::parts`.
     MovedPart { idx: u32, envelope: Rect },
@@ -334,7 +336,7 @@ enum ViewEntry {
     Label { id: LabelId, at: Pt },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct CellNode {
     entry: ViewEntry,
     next: u32,
@@ -367,6 +369,10 @@ struct View<'a> {
     doc: &'a Doc,
     base_parts: u32,
     base_wires: u32,
+    /// Scratch for sorting the selection's part ids in [`Self::init`].
+    part_ids: Vec<PartId>,
+    /// Scratch for sorting the selection's label ids in [`Self::init`].
+    label_ids: Vec<LabelId>,
     /// Live selected parts in their final position, by id.
     parts: Vec<MovedPart>,
     /// Compact O(1) membership bitset for `parts`.
@@ -403,33 +409,148 @@ struct View<'a> {
     cell_nodes: Vec<CellNode>,
 }
 
+/// The heap buffers behind a [`View`], kept in [`FollowScratch`] between plans so a warm
+/// view allocates nothing (`B10`). Their contents never carry over: [`View::init`] and
+/// [`View::reset`] rewrite every one before it is read.
+#[derive(Debug, Default)]
+struct ViewBufs {
+    part_ids: Vec<PartId>,
+    label_ids: Vec<LabelId>,
+    parts: Vec<MovedPart>,
+    moved_part_bits: Vec<u64>,
+    pins: Vec<Pt>,
+    selected: Vec<WireId>,
+    moved: Vec<(WireId, Wire)>,
+    hidden: Vec<WireId>,
+    excluded_wire_bits: Vec<u64>,
+    selected_labels: Vec<(LabelId, Pt)>,
+    pin_labels: Vec<(LabelId, Pt)>,
+    hidden_labels: Vec<LabelId>,
+    excluded_label_bits: Vec<u64>,
+    markers: Vec<Pt>,
+    res_yx: Vec<(Pt, PartId)>,
+    res_xy: Vec<(Pt, PartId)>,
+    added: Vec<(Wire, WireId)>,
+    cell_heads: FxHashMap<u32, u32>,
+    cell_nodes: Vec<CellNode>,
+}
+
 impl<'a> View<'a> {
-    /// The selection's parts in their final position. Every failure is [`Blocker::Sheet`].
+    /// A view over `doc` built in `bufs`; [`Self::init`] fills it.
+    fn from_bufs(doc: &'a Doc, bufs: ViewBufs) -> Self {
+        let ViewBufs {
+            part_ids,
+            label_ids,
+            parts,
+            moved_part_bits,
+            pins,
+            selected,
+            moved,
+            hidden,
+            excluded_wire_bits,
+            selected_labels,
+            pin_labels,
+            hidden_labels,
+            excluded_label_bits,
+            markers,
+            res_yx,
+            res_xy,
+            added,
+            cell_heads,
+            cell_nodes,
+        } = bufs;
+        Self {
+            doc,
+            base_parts: u32::try_from(doc.parts.slots.len()).expect("part id space"),
+            base_wires: u32::try_from(doc.wires.slots.len()).expect("wire id space"),
+            part_ids,
+            label_ids,
+            parts,
+            moved_part_bits,
+            pins,
+            selected,
+            moved,
+            hidden,
+            excluded_wire_bits,
+            selected_labels,
+            pin_labels,
+            hidden_labels,
+            excluded_label_bits,
+            markers,
+            res_yx,
+            res_xy,
+            res_sorted: true,
+            added,
+            cell_heads,
+            cell_nodes,
+        }
+    }
+
+    /// A fresh view of the selection in its final position (tests).
+    #[cfg(test)]
     fn new(doc: &'a Doc, items: &[ItemId], t: Isometry) -> Result<Self, Blocker> {
-        let mut ids: Vec<PartId> = items
-            .iter()
-            .filter_map(|item| match *item {
-                ItemId::Part(id) if doc.parts.get(id.0).is_some() => Some(id),
-                _ => None,
-            })
-            .collect();
+        let mut v = Self::from_bufs(doc, ViewBufs::default());
+        v.init(items, t)?;
+        Ok(v)
+    }
+
+    /// Gives the view's buffers back for the next plan.
+    fn into_bufs(self) -> ViewBufs {
+        ViewBufs {
+            part_ids: self.part_ids,
+            label_ids: self.label_ids,
+            parts: self.parts,
+            moved_part_bits: self.moved_part_bits,
+            pins: self.pins,
+            selected: self.selected,
+            moved: self.moved,
+            hidden: self.hidden,
+            excluded_wire_bits: self.excluded_wire_bits,
+            selected_labels: self.selected_labels,
+            pin_labels: self.pin_labels,
+            hidden_labels: self.hidden_labels,
+            excluded_label_bits: self.excluded_label_bits,
+            markers: self.markers,
+            res_yx: self.res_yx,
+            res_xy: self.res_xy,
+            added: self.added,
+            cell_heads: self.cell_heads,
+            cell_nodes: self.cell_nodes,
+        }
+    }
+
+    /// The selection's parts in their final position. Every failure is [`Blocker::Sheet`].
+    fn init(&mut self, items: &[ItemId], t: Isometry) -> Result<(), Blocker> {
+        let doc = self.doc;
+        let ids = &mut self.part_ids;
+        ids.clear();
+        ids.extend(items.iter().filter_map(|item| match *item {
+            ItemId::Part(id) if doc.parts.get(id.0).is_some() => Some(id),
+            _ => None,
+        }));
         ids.sort_unstable_by_key(|id| id.0);
         ids.dedup();
-        let mut selected: Vec<WireId> = items
-            .iter()
-            .filter_map(|item| match *item {
-                ItemId::Wire(id) if doc.wires.get(id.0).is_some() => Some(id),
-                _ => None,
-            })
-            .collect();
+        let selected = &mut self.selected;
+        selected.clear();
+        selected.extend(items.iter().filter_map(|item| match *item {
+            ItemId::Wire(id) if doc.wires.get(id.0).is_some() => Some(id),
+            _ => None,
+        }));
         selected.sort_unstable_by_key(|id| id.0);
         selected.dedup();
-        let mut moved_part_bits = ids
-            .last()
-            .map_or_else(Vec::new, |last| vec![0u64; (last.0 as usize >> 6) + 1]);
-        let mut parts = Vec::with_capacity(ids.len());
-        let mut pins = Vec::new();
-        for id in ids {
+        // A longer bitset left by an earlier plan reads the same once zeroed.
+        self.moved_part_bits.fill(0);
+        if let Some(last) = ids.last() {
+            let words = (last.0 as usize >> 6) + 1;
+            if self.moved_part_bits.len() < words {
+                self.moved_part_bits.resize(words, 0);
+            }
+        }
+        let parts = &mut self.parts;
+        let pins = &mut self.pins;
+        parts.clear();
+        pins.clear();
+        for &id in ids.iter() {
             let stored = doc.parts.get(id.0).expect("live selected part");
             let at = t.apply(stored.part.at).map_err(|_| Blocker::Sheet)?;
             let orient = stored.part.orient.then(t.orient());
@@ -445,7 +566,7 @@ impl<'a> View<'a> {
                 .map_err(|_| Blocker::Sheet)?;
             let body =
                 Doc::part_bounds_at(at, orient, stored.local_bounds).map_err(|_| Blocker::Sheet)?;
-            set_bit(&mut moved_part_bits, id.0);
+            set_bit(&mut self.moved_part_bits, id.0);
             parts.push(MovedPart {
                 id,
                 pins: first..pins.len(),
@@ -454,17 +575,17 @@ impl<'a> View<'a> {
                 connected_pins: doc.connected_pins(id),
             });
         }
-        let mut label_ids: Vec<LabelId> = items
-            .iter()
-            .filter_map(|item| match *item {
-                ItemId::Label(id) if doc.label(id).is_some() => Some(id),
-                _ => None,
-            })
-            .collect();
+        let label_ids = &mut self.label_ids;
+        label_ids.clear();
+        label_ids.extend(items.iter().filter_map(|item| match *item {
+            ItemId::Label(id) if doc.label(id).is_some() => Some(id),
+            _ => None,
+        }));
         label_ids.sort_unstable_by_key(|id| id.0);
         label_ids.dedup();
-        let mut selected_labels = Vec::with_capacity(label_ids.len());
-        for id in label_ids {
+        let selected_labels = &mut self.selected_labels;
+        selected_labels.clear();
+        for &id in label_ids.iter() {
             let at = t
                 .apply(doc.label(id).expect("live selected label").at)
                 .map_err(|_| Blocker::Sheet)?;
@@ -473,8 +594,9 @@ impl<'a> View<'a> {
             }
             selected_labels.push((id, at));
         }
-        let mut pin_labels = Vec::new();
-        for part in &parts {
+        let pin_labels = &mut self.pin_labels;
+        pin_labels.clear();
+        for part in parts.iter() {
             let orig_pins = doc.pins(part.id).expect("live selected part");
             for (&orig_pin, &moved_pin) in orig_pins.iter().zip(&pins[part.pins.clone()]) {
                 for &lid in doc.connectivity.labels_at(orig_pin) {
@@ -489,39 +611,25 @@ impl<'a> View<'a> {
         }
         pin_labels.sort_unstable_by_key(|(id, _)| id.0);
         pin_labels.dedup_by_key(|(id, _)| *id);
-        let cell_cap = parts.len().max(64);
-        let node_cap = parts.len().saturating_mul(6).max(256);
-        Ok(Self {
-            doc,
-            base_parts: u32::try_from(doc.parts.slots.len()).expect("part id space"),
-            base_wires: u32::try_from(doc.wires.slots.len()).expect("wire id space"),
-            parts,
-            moved_part_bits,
-            pins,
-            selected,
-            moved: Vec::new(),
-            hidden: Vec::new(),
-            excluded_wire_bits: Vec::new(),
-            selected_labels,
-            pin_labels,
-            hidden_labels: Vec::new(),
-            excluded_label_bits: Vec::new(),
-            markers: Vec::new(),
-            res_yx: Vec::new(),
-            res_xy: Vec::new(),
-            res_sorted: true,
-            added: Vec::new(),
-            cell_heads: FxHashMap::with_capacity_and_hasher(cell_cap, Default::default()),
-            cell_nodes: Vec::with_capacity(node_cap),
-        })
+        self.cell_heads.clear();
+        self.cell_nodes.clear();
+        self.cell_heads.reserve(parts.len().max(64));
+        self.cell_nodes
+            .reserve(parts.len().saturating_mul(6).max(256));
+        Ok(())
     }
 
     /// Starts a planning pass: hides the wires of the runs that are not detached, moves the
     /// remaining selected wires, and drops earlier reservations and planned wires.
-    fn reset(&mut self, t: Isometry, runs: &[Run], detached: &[bool]) -> Result<(), Blocker> {
+    fn reset(
+        &mut self,
+        t: Isometry,
+        runs: &AffectedRunsBuf,
+        detached: &[bool],
+    ) -> Result<(), Blocker> {
         self.hidden.clear();
-        for (run, _) in runs.iter().zip(detached).filter(|(_, d)| !**d) {
-            self.hidden.extend_from_slice(&run.wires);
+        for (run, _) in runs.runs.iter().zip(detached).filter(|(_, d)| !**d) {
+            self.hidden.extend_from_slice(runs.wires(run));
         }
         self.hidden.sort_unstable_by_key(|id| id.0);
         self.hidden.dedup();
@@ -544,8 +652,8 @@ impl<'a> View<'a> {
             }
         }
         self.hidden_labels.clear();
-        for (run, _) in runs.iter().zip(detached).filter(|(_, d)| !**d) {
-            self.hidden_labels.extend_from_slice(&run.labels);
+        for (run, _) in runs.runs.iter().zip(detached).filter(|(_, d)| !**d) {
+            self.hidden_labels.extend_from_slice(runs.labels(run));
         }
         self.hidden_labels.sort_unstable_by_key(|id| id.0);
         self.hidden_labels.dedup();
@@ -1013,17 +1121,83 @@ impl RouteSheet for View<'_> {
     }
 }
 
+/// Caller-owned buffers for [`plan_follow_in`] (`B10`, `WD11`).
+///
+/// Holds the boundary, the flat affected-run buffers (`AffectedRunsBuf`), the final-geometry
+/// view's buffers, the router's scratch (`RouteScratch`, constructed on the first nonempty-boundary
+/// call), and the reservation and label-split buffers. Internal buffers grow lazily to the
+/// high-water mark of the paths they exercise (for example, switching from detach-only to routed
+/// follow grows routing and validation buffers when routing first runs, and an `Alt` or
+/// orientation change needing larger buffers may grow once); once `plan` and `scratch` have
+/// sufficient capacity for the exercised path, subsequent accepted, detached, and refused plans
+/// allocate nothing. Its contents never affect a plan: every buffer is rewritten before it is
+/// read. Creating one allocates nothing.
+#[derive(Debug, Default)]
+pub struct FollowScratch {
+    boundary: Boundary,
+    runs: AffectedRunsBuf,
+    detached: Vec<bool>,
+    route: Option<RouteScratch>,
+    view: ViewBufs,
+    end_markers: Vec<WireId>,
+    reservations: Vec<(Pt, WireId)>,
+    wires: Vec<Wire>,
+    run_split_pts: Vec<Pt>,
+    split_wires_scratch: Vec<Wire>,
+    split_pts_scratch: Vec<Pt>,
+    riding_old_pts: Vec<Pt>,
+    check_wires: Vec<Wire>,
+    check_split_pts: Vec<Pt>,
+    check_wires_scratch: Vec<Wire>,
+    check_pts_scratch: Vec<Pt>,
+}
+
+impl FollowScratch {
+    /// An empty scratch that warms on first use. Allocates nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// A clone is a fresh, cold scratch: the buffers hold nothing a plan reads.
+impl Clone for FollowScratch {
+    fn clone(&self) -> Self {
+        Self::new()
+    }
+}
+
 /// WD3 / WD9: rigid first, unanimous boundary policy, reroute or detach. On refusal `plan` is empty.
 /// Labels on rigid corners move with the run, labels on rerouted corners land on the nearest
 /// lattice point of the new run (splitting it there), and labels on moved parts' pins move with
 /// the pin. Nonempty plans read the document through a final-geometry view layered over it
 /// (selection, reservations and planned wires only), never a copy of the sheet.
+///
+/// Use [`plan_follow_in`] to reuse buffers across calls (`B10`).
 pub fn plan_follow(
     doc: &Doc,
     items: &[ItemId],
     t: Isometry,
     policy: FollowPolicy,
     plan: &mut FollowPlan,
+) -> Result<(), FollowError> {
+    let mut scratch = FollowScratch::new();
+    plan_follow_in(doc, items, t, policy, plan, &mut scratch)
+}
+
+/// [`plan_follow`] with caller-owned `scratch` (`B10`, `WD11`). The result is identical to
+/// [`plan_follow`]'s for any scratch state; `RouteScratch` is created on the first
+/// nonempty-boundary call, and internal buffers grow lazily as paths are exercised (switching from
+/// detach-only to routed follow grows routing and validation buffers when routing first runs, and
+/// changing `Alt` or orientation may grow buffers once). Once `plan` and `scratch` have sufficient
+/// capacity for the exercised path, subsequent accepted, detached, and refused plans allocate
+/// nothing.
+pub fn plan_follow_in(
+    doc: &Doc,
+    items: &[ItemId],
+    t: Isometry,
+    policy: FollowPolicy,
+    plan: &mut FollowPlan,
+    scratch: &mut FollowScratch,
 ) -> Result<(), FollowError> {
     plan.clear();
     let result = if !has_boundary(doc, items) {
@@ -1032,7 +1206,10 @@ pub fn plan_follow(
         }
         collect_pin_labels_only(doc, items, t, plan)
     } else {
-        build(doc, items, t, policy, plan)
+        let mut v = View::from_bufs(doc, std::mem::take(&mut scratch.view));
+        let result = build(doc, items, t, policy, plan, &mut v, scratch);
+        scratch.view = v.into_bufs();
+        result
     };
     if result.is_err() {
         plan.clear();
@@ -1045,45 +1222,55 @@ fn build(
     t: Isometry,
     policy: FollowPolicy,
     plan: &mut FollowPlan,
+    v: &mut View<'_>,
+    scratch: &mut FollowScratch,
 ) -> Result<(), FollowError> {
-    let mut boundary = Boundary::default();
-    doc.boundary_points(items, &mut boundary);
-    let mut runs = Vec::new();
-    doc.affected_runs(&boundary, &mut runs);
-    let mut detached = vec![false; runs.len()];
-    let mut scratch = RouteScratch::new();
+    let FollowScratch {
+        boundary,
+        runs,
+        detached,
+        route,
+        view: _,
+        end_markers,
+        reservations,
+        wires,
+        run_split_pts,
+        split_wires_scratch,
+        split_pts_scratch,
+        riding_old_pts,
+        check_wires,
+        check_split_pts,
+        check_wires_scratch,
+        check_pts_scratch,
+    } = scratch;
+    doc.boundary_points(items, boundary);
+    doc.affected_runs_flat(boundary, runs);
+    let runs = &*runs;
+    detached.clear();
+    detached.resize(runs.len(), false);
+    let scratch = route.get_or_insert_with(RouteScratch::new);
     let sheet_error = |blocker| FollowError::NoRoute {
-        from: runs[0].a.0,
-        to: runs[0].b.0,
+        from: runs.runs[0].a.0,
+        to: runs.runs[0].b.0,
         blocker,
     };
-    let mut v = View::new(doc, items, t).map_err(sheet_error)?;
-    let mut end_markers = Vec::new();
-    let mut reservations = Vec::new();
-    let mut wires = Vec::new();
-    let mut run_split_pts = Vec::new();
-    let mut split_wires_scratch = Vec::new();
-    let mut split_pts_scratch = Vec::new();
-    let mut riding_old_pts = Vec::new();
-    let mut check_wires = Vec::new();
-    let mut check_split_pts = Vec::new();
-    let mut check_wires_scratch = Vec::new();
-    let mut check_pts_scratch = Vec::new();
+    v.init(items, t).map_err(sheet_error)?;
     // A failed rigid attempt under detach policy introduces old geometry. Restart so every
     // earlier run sees it too. Each restart fixes at least one fate, so termination is bounded.
     'restart: loop {
         plan.clear();
-        v.reset(t, &runs, &detached).map_err(sheet_error)?;
+        v.reset(t, runs, detached).map_err(sheet_error)?;
         // Removing a run also removes its otherwise free far end. Reserve every final
         // endpoint before planning: an earlier corner must not capture a later run's end.
         // Zero-area marker parts affect validity only, not body/crossing scores.
         end_markers.clear();
         reservations.clear();
-        for (i, r) in runs.iter().enumerate() {
+        for (i, r) in runs.runs.iter().enumerate() {
             if detached[i] {
                 continue;
             }
-            for (end, source) in [(r.a, r.wires[0]), (r.b, *r.wires.last().unwrap())] {
+            let r_wires = runs.wires(r);
+            for (end, source) in [(r.a, r_wires[0]), (r.b, *r_wires.last().unwrap())] {
                 let at = if end.1 == Anchor::Boundary {
                     t.apply(end.0).map_err(|_| FollowError::NoRoute {
                         from: r.a.0,
@@ -1101,16 +1288,18 @@ fn build(
         }
         // Marker pin ids must preserve the original lowest-wire-id tie at a shared end.
         reservations.sort_unstable_by_key(|(at, source)| (source.0, at.x, at.y));
-        for &(at, source) in &reservations {
+        for &(at, source) in reservations.iter() {
             v.reserve(at);
             end_markers.push(source);
         }
         v.finish_reservations();
-        for (i, r) in runs.iter().enumerate() {
+        for (i, r) in runs.runs.iter().enumerate() {
             if detached[i] {
                 plan.fates.push((r.a.0, RunFate::Detached));
                 continue;
             }
+            let r_wires = runs.wires(r);
+            let r_labels = runs.labels(r);
             let a = t.apply(r.a.0).map_err(|_| FollowError::NoRoute {
                 from: r.a.0,
                 to: r.b.0,
@@ -1127,7 +1316,7 @@ fn build(
             };
             wires.clear();
             let rigid = r.b.1 == Anchor::Boundary
-                && r.wires
+                && r_wires
                     .iter()
                     .try_for_each(|id| {
                         wires.push(
@@ -1137,73 +1326,65 @@ fn build(
                         Ok::<_, Blocker>(())
                     })
                     .is_ok()
-                && check_new_wires_on(&v, &wires, [a, b]).is_ok();
+                && check_new_wires_on(&*v, wires, [a, b]).is_ok();
             let fate = if rigid {
                 RunFate::Translated
             } else {
                 wires.clear();
-                if !allows_on(&v, r, policy) {
+                if !allows_on(v, r, policy) {
                     detached[i] = true;
                     continue 'restart;
                 }
-                let old = doc.wire(r.wires[0]).unwrap();
+                let old = doc.wire(r_wires[0]).unwrap();
                 let first_leg = if old.a.y == old.b.y {
                     Axis::Horizontal
                 } else {
                     Axis::Vertical
                 };
                 riding_old_pts.clear();
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         riding_old_pts.push(doc.label(id).unwrap().at);
                     }
                 }
                 let has_unmoved_end = r.b.1 != Anchor::Boundary;
                 let route_res = if riding_old_pts.is_empty() {
-                    route_on(&v, a, b, first_leg, &mut scratch, &mut wires)
+                    route_on(&*v, a, b, first_leg, scratch, wires)
                 } else {
                     // WD4 / WD9: validate label-induced segment splits during candidate
                     // selection so a projected riding label cannot land on a foreign wire
                     // crossing and join unrelated nets on commit.
-                    crate::route::route_on_checked(
-                        &v,
-                        a,
-                        b,
-                        first_leg,
-                        &mut scratch,
-                        &mut wires,
-                        |cand| {
-                            check_split_pts.clear();
-                            for &old_at in &riding_old_pts {
-                                check_split_pts.push(nearest_lattice_point_on_run(
-                                    old_at,
-                                    cand,
-                                    a,
-                                    b,
-                                    has_unmoved_end,
-                                ));
-                            }
-                            check_wires.clear();
-                            check_wires.extend_from_slice(cand);
-                            split_wires_at_points(
-                                &mut check_wires,
-                                &check_split_pts,
-                                &mut check_wires_scratch,
-                                &mut check_pts_scratch,
-                            );
-                            check_new_wires_on(&v, &check_wires, [a, b]).err()
-                        },
-                    )
+                    crate::route::route_on_checked(&*v, a, b, first_leg, scratch, wires, |cand| {
+                        check_split_pts.clear();
+                        for &old_at in riding_old_pts.iter() {
+                            check_split_pts.push(nearest_lattice_point_on_run(
+                                old_at,
+                                cand,
+                                a,
+                                b,
+                                has_unmoved_end,
+                            ));
+                        }
+                        check_wires.clear();
+                        check_wires.extend_from_slice(cand);
+                        split_wires_at_points(
+                            check_wires,
+                            check_split_pts,
+                            check_wires_scratch,
+                            check_pts_scratch,
+                        );
+                        check_new_wires_on(&*v, check_wires, [a, b]).err()
+                    })
                 };
                 route_res.map_err(|blocker| FollowError::NoRoute {
                     from: r.a.0,
                     to: r.b.0,
-                    blocker: v.remap(blocker, &end_markers),
+                    blocker: v.remap(blocker, end_markers),
                 })?;
                 RunFate::Rerouted
             };
             if rigid {
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         let p = t.apply(doc.label(id).unwrap().at).map_err(|_| {
                             FollowError::NoRoute {
@@ -1221,10 +1402,10 @@ fn build(
                 // (ties nearer the unmoved end `b`), and the new run is split there.
                 run_split_pts.clear();
                 let has_unmoved_end = r.b.1 != Anchor::Boundary;
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         let old_at = doc.label(id).unwrap().at;
-                        let p = nearest_lattice_point_on_run(old_at, &wires, a, b, has_unmoved_end);
+                        let p = nearest_lattice_point_on_run(old_at, wires, a, b, has_unmoved_end);
                         plan.labels.push((id, p));
                         v.insert_label(id, p);
                         run_split_pts.push(p);
@@ -1232,19 +1413,19 @@ fn build(
                 }
                 if !run_split_pts.is_empty() {
                     split_wires_at_points(
-                        &mut wires,
-                        &run_split_pts,
-                        &mut split_wires_scratch,
-                        &mut split_pts_scratch,
+                        wires,
+                        run_split_pts,
+                        split_wires_scratch,
+                        split_pts_scratch,
                     );
                 }
             }
             // Insertion makes subsequent runs validate against every already planned segment.
-            for &w in &wires {
-                v.insert(w, r.wires[0]);
+            for &w in wires.iter() {
+                v.insert(w, r_wires[0]);
             }
-            plan.remove.extend_from_slice(&r.wires);
-            plan.add.extend_from_slice(&wires);
+            plan.remove.extend_from_slice(r_wires);
+            plan.add.extend_from_slice(wires);
             plan.fates.push((r.a.0, fate));
         }
         // WD9: a label on a moved part's pin moves with the pin.
@@ -2584,7 +2765,7 @@ mod view_tests {
     //! query, the same pins, wires and bodies, and the same reservation and
     //! planned-wire ids.
     use super::*;
-    use crate::{GRID_NM, Label, Part, SymbolId};
+    use crate::{GRID_NM, Label, Part, Run, SymbolId};
     use proptest::prelude::*;
 
     fn g(x: i32, y: i32) -> Pt {
@@ -2777,12 +2958,15 @@ mod view_tests {
             d.boundary_points(&items, &mut boundary);
             let mut runs = Vec::new();
             d.affected_runs(&boundary, &mut runs);
+            let mut flat_runs = AffectedRunsBuf::default();
+            d.affected_runs_flat(&boundary, &mut flat_runs);
+            prop_assert_eq!(flat_runs.len(), runs.len());
             let detached: Vec<bool> = (0..runs.len())
                 .map(|i| detach.get(i).copied().unwrap_or(false))
                 .collect();
 
             let view = View::new(&d, &items, t)
-                .and_then(|mut v| v.reset(t, &runs, &detached).map(|()| v));
+                .and_then(|mut v| v.reset(t, &flat_runs, &detached).map(|()| v));
             let copy = materialize(&d, &items, t, &runs, &detached, &[], &[]);
             prop_assert_eq!(view.is_ok(), copy.is_ok());
             let (Ok(mut view), Ok(copy)) = (view, copy) else {

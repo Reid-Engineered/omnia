@@ -23,21 +23,22 @@ use crate::{
     dialogs::{UnsavedChoice, UnsavedItem},
     document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
+    home::preview::PreviewSummary,
     instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
-    persist::{RecentEntry, RecentFiles, WindowState},
+    persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
-    theme,
+    theme::{self, ActiveTheme, ThemeObserver},
     toast::{ToastKind, ToastLayer},
     widgets::splitter::{Splitter, SplitterDragEvent},
 };
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths, FocusHandle,
     FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, div, point,
+    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Task, Window, div, point,
     prelude::*, px,
 };
 use omnia_canvas::{
@@ -45,7 +46,7 @@ use omnia_canvas::{
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
-use omnia_doc::{Doc, Pt, SymbolId};
+use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -54,7 +55,10 @@ use std::{
     num::NonZeroU64,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Instant, SystemTime},
 };
 
@@ -172,12 +176,15 @@ struct SaveOutcome {
     target: PathBuf,
     update_path: bool,
     cursor: u64,
+    saved_parts: u32,
+    saved_preview: Option<PreviewSummary>,
     result: Result<(), FileError>,
 }
 
 pub struct Workspace {
     frames_remaining: Option<NonZeroU64>,
     sheet: Option<Sheet>,
+    theme_observer: ThemeObserver,
     renders: u64,
 }
 
@@ -216,6 +223,8 @@ struct Sheet {
     doc_subscriptions: Vec<Subscription>,
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
+    _theme_subscription: Subscription,
+    _prefs_subscription: Subscription,
     /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
@@ -230,6 +239,7 @@ impl Workspace {
         Self {
             frames_remaining,
             sheet: None,
+            theme_observer: ThemeObserver::default(),
             renders: 0,
         }
     }
@@ -284,6 +294,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = theme::theme(cx);
+        let wiring_prefs = validated_wiring_prefs(cx);
+        for doc in &documents {
+            let doc_canvas = doc.read(cx).canvas().clone();
+            sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
+        }
+        sync_canvas_wiring_prefs(&readout_canvas, wiring_prefs, cx);
         let library = SymbolLibrary::builtin();
         let tabs: Vec<(u64, TabInfo)> = documents
             .iter()
@@ -313,6 +329,7 @@ impl Workspace {
             untitled,
             has_clip: SheetCanvas::has_clip(cx),
             canvas_edits: CanvasEdits::workspace(),
+            theme: theme_choice(cx),
             ..CommandState::default()
         });
         let menu_bar = cx.new(|cx| MenuBar::new(state.clone(), library.clone(), cx));
@@ -336,6 +353,8 @@ impl Workspace {
         let clipboard_subscription = cx.observe_global::<CanvasClipboard>(|this, cx| {
             this.sync_clipboard_state(cx);
         });
+        let theme_subscription = cx.observe_global::<ActiveTheme>(|this, cx| this.apply_theme(cx));
+        let prefs_subscription = cx.observe_global::<Prefs>(|this, cx| this.apply_wiring_prefs(cx));
         self.sheet = Some(Sheet {
             documents,
             active,
@@ -368,6 +387,8 @@ impl Workspace {
             doc_subscriptions,
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
+            _theme_subscription: theme_subscription,
+            _prefs_subscription: prefs_subscription,
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
@@ -375,6 +396,50 @@ impl Workspace {
             window_subscriptions_bound: false,
         });
         self
+    }
+
+    /// Hands [`ActiveTheme`] to what stores a theme (UD13): the status bar, the readouts, the
+    /// menus' checked entry and the active tab's sheet, which repaints once (D7). Hidden
+    /// tabs' sheets wait for [`activate`](Self::activate). Each of these notifies only on a
+    /// change, so calling this again does nothing.
+    pub fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let theme = theme::theme(cx);
+        let choice = theme_choice(cx);
+        sheet.state.update(cx, |state, cx| {
+            if state.theme != choice {
+                state.theme = choice;
+                cx.notify();
+            }
+        });
+        sheet
+            .status_bar
+            .update(cx, |bar, cx| bar.set_theme(theme, cx));
+        sheet
+            .readouts
+            .update(cx, |readouts, cx| readouts.set_theme(theme, cx));
+        if let Some(canvas) = &sheet.canvas {
+            theme::theme_sheet(canvas, cx);
+        }
+    }
+
+    /// Propagates validated [`WiringPrefs`] from [`Prefs`] to every open canvas (`UD14`, `WD12`),
+    /// without notifying `Workspace` or repainting `SheetView` (`UINV2`, `UB3`).
+    fn apply_wiring_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let prefs = validated_wiring_prefs(cx);
+        let canvases: Vec<Entity<SheetCanvas>> = sheet
+            .documents
+            .iter()
+            .map(|doc| doc.read(cx).canvas().clone())
+            .collect();
+        for canvas in canvases {
+            sync_canvas_wiring_prefs(&canvas, prefs, cx);
+        }
     }
 
     /// Shows the document name in the drawn and the window title (UD1), scans for leftover recovery
@@ -499,6 +564,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.bind_window_subscriptions(window, cx);
+        let wiring_prefs = validated_wiring_prefs(cx);
+        let doc_canvas = document.read(cx).canvas().clone();
+        sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -565,6 +633,10 @@ impl Workspace {
             sheet.history_subscription = new_canvas
                 .as_ref()
                 .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
+        }
+        // UD13: a tab hidden during a theme switch gets the theme now.
+        if let Some(canvas) = &new_canvas {
+            theme::theme_sheet(canvas, cx);
         }
         let on_workspace = sheet.state.read(cx).screen == ScreenKind::Workspace;
         sheet.canvas = new_canvas.clone();
@@ -821,6 +893,9 @@ impl Workspace {
                         cx,
                     );
                 });
+                let wiring_prefs = validated_wiring_prefs(cx);
+                let loaded_canvas = doc_handle.read(cx).canvas().clone();
+                sync_canvas_wiring_prefs(&loaded_canvas, wiring_prefs, cx);
                 let is_active = self
                     .sheet
                     .as_ref()
@@ -830,7 +905,7 @@ impl Workspace {
                 } else {
                     self.sync_active_ui(Some(window), cx);
                 }
-                self.record_recent_for_doc(doc_handle, cx);
+                self.record_recent_for_doc(doc_handle, None, cx);
             }
             Err(err) => {
                 let offer_remove_recent = from_recent
@@ -1007,10 +1082,14 @@ impl Workspace {
         let serialized = {
             let doc_entity = doc_handle.read(cx).doc().clone();
             let doc_ref = doc_entity.read(cx);
-            files::serialize_doc(doc_ref)
+            files::serialize_doc(doc_ref).map(|(bytes, cursor)| {
+                let saved_parts = u32::try_from(doc_ref.part_count()).unwrap_or(u32::MAX);
+                let saved_preview = PreviewSummary::from_doc(doc_ref);
+                (bytes, cursor, saved_parts, saved_preview)
+            })
         };
-        let (bytes, cursor) = match serialized {
-            Ok(pair) => pair,
+        let (bytes, cursor, saved_parts, saved_preview) = match serialized {
+            Ok(tuple) => tuple,
             Err(err) => {
                 self.cancel_pending_close_flow_for(&doc_handle);
                 doc_handle.update(cx, |doc, cx| doc.fail_saving(err.clone(), cx));
@@ -1037,6 +1116,8 @@ impl Workspace {
                         target,
                         update_path,
                         cursor,
+                        saved_parts,
+                        saved_preview,
                         result,
                     },
                     window,
@@ -1061,6 +1142,8 @@ impl Workspace {
             target,
             update_path,
             cursor,
+            saved_parts,
+            saved_preview,
             result,
         } = outcome;
         let is_open = sheet.documents.iter().any(|d| d == doc_handle);
@@ -1081,7 +1164,7 @@ impl Workspace {
                     sheet.recovery.on_doc_saved(doc_handle, &docs, cx);
                 }
                 self.sync_active_ui(Some(window), cx);
-                self.record_recent_for_doc(doc_handle, cx);
+                self.record_recent_for_doc(doc_handle, Some((saved_parts, saved_preview)), cx);
                 let file_name = files::display_file_name(&target);
                 if let Some(sheet) = &self.sheet {
                     sheet.status_bar.update(cx, |bar, cx| {
@@ -1602,9 +1685,10 @@ impl Workspace {
         }
     }
 
-    /// Deletes autosave recovery files and writes `recent.ron` and `window.ron` synchronously
-    /// when their paths are configured (`UD7`, `UD9`, `UD10`).
+    /// Deletes autosave recovery files and flushes `prefs.ron`, `recent.ron`, and `window.ron`
+    /// synchronously when their paths are configured (`UD7`, `UD9`, `UD10`, `UD14`).
     pub fn persist_state_on_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::shell::flush_pending_prefs_save(cx);
         let recovery_dir = cx.try_global::<RecoveryDir>().map(|d| d.0.clone());
         if let Some(sheet) = &mut self.sheet {
             sheet.recovery.clean_quit(recovery_dir.as_deref());
@@ -1614,10 +1698,11 @@ impl Workspace {
             }
         }
         if let Some(recent_path) = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())
-            && let Some(recent) = cx.try_global::<RecentFiles>()
+            && let Some(recent) = cx.try_global::<RecentFiles>().cloned()
         {
-            let _ = recent.save(&recent_path);
+            stage_recent_save(recent_path, recent, cx);
         }
+        flush_pending_recent_save(cx);
         if let Some(window_path) = cx.try_global::<WindowStatePath>().map(|p| p.0.clone()) {
             let state = WindowState::capture(window, cx);
             let _ = state.save(&window_path);
@@ -1630,19 +1715,31 @@ impl Workspace {
         window.remove_window();
     }
 
-    fn record_recent_for_doc(&self, doc_handle: &Entity<Document>, cx: &mut Context<Self>) {
+    fn record_recent_for_doc(
+        &self,
+        doc_handle: &Entity<Document>,
+        saved_snapshot: Option<(u32, Option<PreviewSummary>)>,
+        cx: &mut Context<Self>,
+    ) {
         let doc = doc_handle.read(cx);
         let Some(path) = doc.path().map(Path::to_path_buf) else {
             return;
         };
         let (center, zoom) = capture_camera_state(doc.canvas().read(cx));
-        let parts = u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX);
+        let (parts, preview) = match saved_snapshot {
+            Some(snapshot) => snapshot,
+            None => (
+                u32::try_from(doc.part_count(cx)).unwrap_or(u32::MAX),
+                PreviewSummary::from_doc(doc.doc().read(cx)),
+            ),
+        };
         let entry = RecentEntry {
             path: path.clone(),
             opened: SystemTime::now(),
             center: (center.x, center.y),
             zoom,
             parts,
+            preview,
         };
         let recent = cx.default_global::<RecentFiles>();
         // Remove any symlink/relative alias before recording the latest entry at index 0.
@@ -2931,6 +3028,9 @@ impl Workspace {
                         cx,
                     );
                 });
+                let wiring_prefs = validated_wiring_prefs(cx);
+                let recovered_canvas = doc_handle.read(cx).canvas().clone();
+                sync_canvas_wiring_prefs(&recovered_canvas, wiring_prefs, cx);
 
                 let Some(current_idx) = self
                     .sheet
@@ -3029,6 +3129,27 @@ impl Workspace {
     }
 }
 
+fn theme_choice(cx: &App) -> theme::ThemeChoice {
+    cx.try_global::<ActiveTheme>()
+        .map_or_else(Default::default, |active| active.choice)
+}
+
+/// Returns validated [`WiringPrefs`] from global [`Prefs`], falling back to `WK10` defaults
+/// when absent or invalid (`UD14`, `WD12`, `WK10`).
+fn validated_wiring_prefs(cx: &App) -> WiringPrefs {
+    cx.try_global::<Prefs>()
+        .and_then(|prefs| prefs.validate().ok())
+        .unwrap_or_default()
+}
+
+/// Pushes `prefs` onto `canvas` only when its current [`WiringPrefs`] differ, avoiding
+/// unnecessary overlay or view updates (`UINV2`, `UB3`, `WD12`).
+fn sync_canvas_wiring_prefs(canvas: &Entity<SheetCanvas>, prefs: WiringPrefs, cx: &mut App) {
+    if canvas.read(cx).wiring_prefs() != prefs {
+        canvas.update(cx, |canvas, cx| canvas.set_wiring_prefs(prefs, cx));
+    }
+}
+
 fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
     recent.get(path).or_else(|| {
         recent
@@ -3048,6 +3169,107 @@ fn capture_camera_state(canvas: &SheetCanvas) -> (Pt, f64) {
     (camera.screen_to_world(center_px), camera.zoom())
 }
 
+/// App-scoped coordinator serializing all `recent.ron` writes across windows and tracking which
+/// revision reached disk so an older background write never overwrites a newer preview or a
+/// close/Quit flush (`UD7`, `UD10`, `U4.6`).
+#[derive(Default)]
+struct RecentSaver {
+    io_lock: Arc<Mutex<()>>,
+    latest_rev: Arc<AtomicU64>,
+    saved_rev: Arc<AtomicU64>,
+    worker_done_rev: u64,
+    pending: Option<(PathBuf, RecentFiles)>,
+    task: Option<Task<()>>,
+}
+
+impl Global for RecentSaver {}
+
+pub(crate) fn write_recent_revision_locked_with(
+    rev: u64,
+    path: &Path,
+    snapshot: &RecentFiles,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+    save: impl FnOnce(&Path, &RecentFiles) -> Result<(), PersistError>,
+) -> Result<bool, PersistError> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if rev < latest_rev.load(Ordering::Acquire) || rev <= saved_rev.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    save(path, snapshot)?;
+    saved_rev.fetch_max(rev, Ordering::AcqRel);
+    Ok(true)
+}
+
+pub(crate) fn write_recent_revision_locked(
+    rev: u64,
+    path: &Path,
+    snapshot: &RecentFiles,
+    io_lock: &Mutex<()>,
+    latest_rev: &AtomicU64,
+    saved_rev: &AtomicU64,
+) -> Result<bool, PersistError> {
+    write_recent_revision_locked_with(
+        rev,
+        path,
+        snapshot,
+        io_lock,
+        latest_rev,
+        saved_rev,
+        |p, s| s.save(p),
+    )
+}
+
+fn stage_recent_save(path: PathBuf, snapshot: RecentFiles, cx: &mut App) -> bool {
+    let saver = cx.default_global::<RecentSaver>();
+    saver.latest_rev.fetch_add(1, Ordering::AcqRel);
+    saver.pending = Some((path, snapshot));
+    saver.task.is_none()
+}
+
+/// Synchronously flushes the latest pending `RecentFiles` revision to disk under `io_lock`,
+/// preventing any stale background write from overwriting a newer preview on Quit (`UD7`, `U4.6`).
+pub(crate) fn flush_pending_recent_save(cx: &mut App) {
+    let Some((io_lock, latest_rev, saved_rev, pending)) =
+        cx.try_global::<RecentSaver>().map(|saver| {
+            (
+                Arc::clone(&saver.io_lock),
+                Arc::clone(&saver.latest_rev),
+                Arc::clone(&saver.saved_rev),
+                saver.pending.clone(),
+            )
+        })
+    else {
+        return;
+    };
+    let latest = latest_rev.load(Ordering::Acquire);
+    if latest == 0 || saved_rev.load(Ordering::Acquire) >= latest {
+        return;
+    }
+    let resolved = pending.or_else(|| {
+        let path = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())?;
+        let snapshot = cx.try_global::<RecentFiles>().cloned()?;
+        Some((path, snapshot))
+    });
+    if let Some((path, snapshot)) = resolved {
+        let wrote = write_recent_revision_locked(
+            latest,
+            &path,
+            &snapshot,
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        );
+        if wrote.is_ok()
+            && saved_rev.load(Ordering::Acquire) >= latest_rev.load(Ordering::Acquire)
+            && cx.has_global::<RecentSaver>()
+        {
+            cx.global_mut::<RecentSaver>().pending = None;
+        }
+    }
+}
+
 fn persist_recent_if_configured(cx: &mut App) {
     let Some(path) = cx
         .try_global::<RecentFilesPath>()
@@ -3058,11 +3280,74 @@ fn persist_recent_if_configured(cx: &mut App) {
     let Some(snapshot) = cx.try_global::<RecentFiles>().cloned() else {
         return;
     };
-    cx.background_executor()
-        .spawn(async move {
-            let _ = snapshot.save(&path);
-        })
-        .detach();
+    if !stage_recent_save(path, snapshot, cx) {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        loop {
+            let job = cx.update(|cx| {
+                let (latest, saved, worker_done_rev, pending, io_lock, latest_rev, saved_rev) = {
+                    let saver = cx.try_global::<RecentSaver>()?;
+                    (
+                        saver.latest_rev.load(Ordering::Acquire),
+                        saver.saved_rev.load(Ordering::Acquire),
+                        saver.worker_done_rev,
+                        saver.pending.clone(),
+                        Arc::clone(&saver.io_lock),
+                        Arc::clone(&saver.latest_rev),
+                        Arc::clone(&saver.saved_rev),
+                    )
+                };
+                if saved >= latest || worker_done_rev >= latest {
+                    let saver = cx.global_mut::<RecentSaver>();
+                    if saved >= latest {
+                        saver.pending = None;
+                    }
+                    saver.task = None;
+                    return None;
+                }
+                let resolved = pending.or_else(|| {
+                    let path = cx.try_global::<RecentFilesPath>().map(|p| p.0.clone())?;
+                    let snapshot = cx.try_global::<RecentFiles>().cloned()?;
+                    Some((path, snapshot))
+                });
+                match resolved {
+                    Some((path, snapshot)) => {
+                        Some((latest, path, snapshot, io_lock, latest_rev, saved_rev))
+                    }
+                    None => {
+                        let saver = cx.global_mut::<RecentSaver>();
+                        saver.worker_done_rev = saver.worker_done_rev.max(latest);
+                        saver.task = None;
+                        None
+                    }
+                }
+            });
+            let Some((rev, path, snapshot, io_lock, latest_rev, saved_rev)) = job else {
+                break;
+            };
+            let _ = cx
+                .background_executor()
+                .spawn(async move {
+                    write_recent_revision_locked(
+                        rev,
+                        &path,
+                        &snapshot,
+                        &io_lock,
+                        &latest_rev,
+                        &saved_rev,
+                    )
+                })
+                .await;
+            cx.update(|cx| {
+                if cx.has_global::<RecentSaver>() {
+                    let saver = cx.global_mut::<RecentSaver>();
+                    saver.worker_done_rev = saver.worker_done_rev.max(rev);
+                }
+            });
+        }
+    });
+    cx.global_mut::<RecentSaver>().task = Some(task);
 }
 
 enum RestoreOutcome {
@@ -3178,7 +3463,7 @@ fn canvas_action<A: gpui::Action>(
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         if let Some(remaining) = self.frames_remaining {
             self.frames_remaining = NonZeroU64::new(remaining.get() - 1);
             if self.frames_remaining.is_some() {
@@ -4993,6 +5278,7 @@ mod tests {
                 zoom: 1.0,
                 opened: SystemTime::now(),
                 parts: 3,
+                preview: None,
             });
             cx.set_global(recent);
             ws.update(cx, |ws, cx| ws.open_recent_index(0, window, cx));
@@ -8133,5 +8419,788 @@ mod tests {
             assert!(ws_focus.is_focused(window));
             assert!(!first_canvas_focus.is_focused(window));
         });
+    }
+
+    #[gpui::test]
+    fn u4_6_edit_during_save_records_saved_parts_and_preview_snapshot(cx: &mut TestAppContext) {
+        let dir = TestTempDir::new("u46_edit_during_save");
+        let path = dir.file("snapshot.omnia");
+        let recent_path = dir.file("recent.ron");
+
+        let mut initial = Doc::new();
+        initial
+            .apply(place_symbol_cmd("Resistor-IEEE-Standard", "R1", 0))
+            .unwrap();
+        let (initial_bytes, _) = files::serialize_doc(&initial).unwrap();
+        files::save_bytes(&path, &initial_bytes).unwrap();
+
+        let (h, cx) = open(cx);
+        cx.update(|window, cx| {
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(RecentFiles::default());
+            h.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path.clone()], window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R2", 12))
+                    .unwrap();
+                cx.notify();
+            });
+            h.workspace.update(cx, |ws, cx| {
+                ws.active_document().unwrap().update(cx, |d, cx| d.sync(cx));
+            });
+        });
+        cx.run_until_parked();
+
+        // Initiate Save on the 2-part doc, then mutate to 3 parts before the background write completes.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.save_active(window, cx));
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .active_document()
+                    .unwrap()
+                    .read(cx)
+                    .state(),
+                DocState::Saving
+            );
+            let raw = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Resistor-IEEE-Standard", "R3", 24))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let disk = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
+        assert_eq!(
+            disk.parts().count(),
+            2,
+            "disk contains 2-part saved snapshot"
+        );
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.active_document().unwrap().read(cx).part_count(cx), 3);
+            let recent = cx.global::<RecentFiles>();
+            let entry = recent.get(&path).expect("recent entry recorded on save");
+            assert_eq!(
+                entry.parts, 2,
+                "RecentEntry::parts must reflect the 2 saved parts, not the 3 live parts"
+            );
+            let preview = entry
+                .preview
+                .as_ref()
+                .expect("RecentEntry::preview captured on save");
+            assert_eq!(
+                preview.boxes.len(),
+                2,
+                "RecentEntry::preview must contain only the 2 saved part boxes"
+            );
+        });
+        let disk_recent = RecentFiles::load(&recent_path).expect("load recent.ron");
+        let disk_entry = disk_recent.get(&path).expect("disk recent entry");
+        assert_eq!(disk_entry.parts, 2);
+        assert_eq!(disk_entry.preview.as_ref().unwrap().boxes.len(), 2);
+    }
+
+    #[gpui::test]
+    fn u4_6_recent_saver_serializes_concurrent_writes_and_quit_flush(cx: &mut TestAppContext) {
+        use crate::home::preview::{PreviewBox, PreviewWire};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = TestTempDir::new("u46_recent_saver");
+        let recent_path = dir.file("recent.ron");
+        let path_v1 = dir.file("v1.omnia");
+        let path_v2 = dir.file("v2.omnia");
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+
+        let make_recent = |p: &Path, parts: u32| {
+            let mut rf = RecentFiles::new();
+            rf.record(RecentEntry {
+                path: p.to_path_buf(),
+                opened: now,
+                center: (0, 0),
+                zoom: 1.0,
+                parts,
+                preview: Some(PreviewSummary {
+                    bounds: PreviewBox {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 2_540_000,
+                        max_y: 2_540_000,
+                    },
+                    boxes: Arc::from([PreviewBox {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 2_540_000,
+                        max_y: 2_540_000,
+                    }]),
+                    wires: Arc::from([PreviewWire {
+                        vertical: false,
+                        line: 0,
+                        start: 0,
+                        end: 2_540_000,
+                    }]),
+                }),
+            });
+            rf
+        };
+
+        let recent_v1 = make_recent(&path_v1, 1);
+        let recent_v2 = make_recent(&path_v2, 2);
+
+        // Case A: Queue rev 1 then rev 2, synchronously flush on close (`persist_state_on_close`),
+        // and verify stale rev 1 is skipped and rev 2 wins on disk without deadlock.
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(recent_v1.clone());
+            persist_recent_if_configured(cx);
+            cx.set_global(recent_v2.clone());
+            persist_recent_if_configured(cx);
+        });
+        let (io_lock, latest_rev, saved_rev) = cx.update(|_, cx| {
+            let saver = cx.global::<RecentSaver>();
+            (
+                Arc::clone(&saver.io_lock),
+                Arc::clone(&saver.latest_rev),
+                Arc::clone(&saver.saved_rev),
+            )
+        });
+        assert_eq!(latest_rev.load(Ordering::Acquire), 2);
+        assert_eq!(saved_rev.load(Ordering::Acquire), 0);
+
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.persist_state_on_close(window, cx));
+        });
+        assert_eq!(saved_rev.load(Ordering::Acquire), 3);
+        let on_disk = RecentFiles::load(&recent_path).expect("load flushed recent.ron");
+        assert_eq!(on_disk, recent_v2);
+
+        let stale_wrote = write_recent_revision_locked(
+            1,
+            &recent_path,
+            &recent_v1,
+            &io_lock,
+            &latest_rev,
+            &saved_rev,
+        )
+        .unwrap();
+        assert!(!stale_wrote, "stale rev 1 must be skipped after quit flush");
+        cx.run_until_parked();
+        assert_eq!(RecentFiles::load(&recent_path).unwrap(), recent_v2);
+
+        // Case B: Concurrent writers on separate OS threads contend on `io_lock`; verify strict
+        // serialization (no overlap, no deadlock) and newest revision ends on disk.
+        let concurrent_path = dir.file("concurrent_recent.ron");
+        let lock = Mutex::new(());
+        let latest = AtomicU64::new(1);
+        let saved = AtomicU64::new(0);
+        let t1_in_write = AtomicBool::new(false);
+        let t1_done = AtomicBool::new(false);
+        let t1_saw_overlap = AtomicBool::new(false);
+        let t2_entered = AtomicBool::new(false);
+
+        let (t1_res, t2_res, t1_held, t2_held, t2_entry) = std::thread::scope(|scope| {
+            let (t1_tx, t1_rx) = mpsc::channel();
+            let (t1_rel_tx, t1_rel_rx) = mpsc::channel();
+            let (t2_tx, t2_rx) = mpsc::channel();
+            let (t2_rel_tx, t2_rel_rx) = mpsc::channel();
+
+            let lock_r = &lock;
+            let latest_r = &latest;
+            let saved_r = &saved;
+            let p_r = &concurrent_path;
+            let v1_r = &recent_v1;
+            let v2_r = &recent_v2;
+            let t1_in_r = &t1_in_write;
+            let t1_done_r = &t1_done;
+            let t1_ov_r = &t1_saw_overlap;
+            let t2_ent_r = &t2_entered;
+
+            let t1 = scope.spawn(move || {
+                write_recent_revision_locked_with(
+                    1,
+                    p_r,
+                    v1_r,
+                    lock_r,
+                    latest_r,
+                    saved_r,
+                    |p, s| {
+                        t1_in_r.store(true, Ordering::SeqCst);
+                        let _ = t1_tx.send(());
+                        let _ = t1_rel_rx.recv();
+                        let overlap = t2_ent_r.load(Ordering::SeqCst);
+                        let res = s.save(p);
+                        t1_in_r.store(false, Ordering::SeqCst);
+                        t1_done_r.store(true, Ordering::SeqCst);
+                        t1_ov_r.store(overlap, Ordering::SeqCst);
+                        res
+                    },
+                )
+            });
+
+            let t1_entered = t1_rx.recv().is_ok();
+            let t1_held =
+                t1_entered && matches!(lock_r.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+            latest_r.store(2, Ordering::Release);
+
+            let t2 = scope.spawn(move || {
+                write_recent_revision_locked_with(
+                    2,
+                    p_r,
+                    v2_r,
+                    lock_r,
+                    latest_r,
+                    saved_r,
+                    |p, s| {
+                        t2_ent_r.store(true, Ordering::SeqCst);
+                        let saw_active = t1_in_r.load(Ordering::SeqCst);
+                        let saw_done = t1_done_r.load(Ordering::SeqCst);
+                        let _ = t2_tx.send((saw_active, saw_done));
+                        let _ = t2_rel_rx.recv();
+                        s.save(p)
+                    },
+                )
+            });
+
+            let _ = t1_rel_tx.send(());
+            let t2_entry = t2_rx.recv().ok();
+            let t2_held = t2_entry.is_some()
+                && matches!(lock_r.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+            let _ = t2_rel_tx.send(());
+            (
+                t1.join().unwrap(),
+                t2.join().unwrap(),
+                t1_held,
+                t2_held,
+                t2_entry,
+            )
+        });
+
+        assert!(t1_held);
+        assert!(t2_held);
+        assert!(!t1_saw_overlap.load(Ordering::SeqCst));
+        assert_eq!(t2_entry, Some((false, true)));
+        assert!(t1_res.unwrap());
+        assert!(t2_res.unwrap());
+        assert_eq!(saved.load(Ordering::Acquire), 2);
+        assert_eq!(RecentFiles::load(&concurrent_path).unwrap(), recent_v2);
+    }
+
+    /// U5.4 / UTC-wiring-prefs / WD12 / UD14 / WK10 / UINV2 / UB3:
+    /// Setting follow threshold to 3 in Preferences persists to `prefs.ron`, propagates to all
+    /// open (active and hidden), newly created, background-opened, and restarted canvases with
+    /// zero spurious `SheetView` repaints or `Workspace` renders, drives live move-drag follow
+    /// decisions at threshold 3 (`< 3` follows, `>= 3` detaches), and invalid threshold `0` in
+    /// `prefs.ron` is rejected on restart with a warning toast and `WK10` fallback on the canvas.
+    #[gpui::test]
+    fn u5_4_utc_wiring_prefs_end_to_end(cx: &mut TestAppContext) {
+        use crate::{
+            dialogs::PreferencesDialog,
+            persist::{SymbolStyle, WiringPrefsFile},
+            toast::ToastKind,
+        };
+        use gpui::Focusable as _;
+        use omnia_doc::{Command, ItemId, Wire};
+
+        let dir = TestTempDir::new("utc_wiring_prefs_e2e");
+        let prefs_path = dir.file("prefs.ron");
+        let recent_path = dir.file("recent.ron");
+        let window_path = dir.file("window.ron");
+        let recovery_dir = dir.file("recovery");
+        let opened_path = dir.file("opened.omnia");
+        write_omnia_with_parts(&opened_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(WindowStatePath(window_path.clone()));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+            cx.set_global(RecentFiles::default());
+            cx.set_global(Prefs::default());
+        });
+
+        // Open a second tab so we have both a hidden tab (Tab 0) and an active tab (Tab 1).
+        keys(cx, "ctrl-n");
+        let (canvas0, overlay0, canvas1, overlay1) = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            assert_eq!(ws.active_index(), Some(1));
+            let c0 = ws.documents()[0].read(cx).canvas().clone();
+            let o0 = c0.read(cx).overlay().expect("tab 0 overlay");
+            let c1 = ws.documents()[1].read(cx).canvas().clone();
+            let o1 = c1.read(cx).overlay().expect("tab 1 overlay");
+            assert_eq!(c0.read(cx).wiring_prefs(), WiringPrefs::default());
+            assert_eq!(c1.read(cx).wiring_prefs(), WiringPrefs::default());
+            (c0, o0, c1, o1)
+        });
+
+        // Settle mouse modality so UINV2/UB3 paint checks isolate shell/pref changes cleanly.
+        let _ = to_mouse(&h, cx);
+        let (ws_renders0, sheet0_paints0, sheet1_paints0) = cx.update(|_, cx| {
+            (
+                h.workspace.read(cx).renders,
+                overlay0.read(cx).sheet_paint_count(cx),
+                overlay1.read(cx).sheet_paint_count(cx),
+            )
+        });
+
+        // 1. UINV2/UB3: unrelated Prefs changes and matching WiringPrefs cause 0 SheetView repaints
+        //    and 0 Workspace renders.
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.autosave = false;
+            next.symbols = SymbolStyle::Iec;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).renders, ws_renders0);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_paints0);
+            assert_eq!(overlay1.read(cx).sheet_paint_count(cx), sheet1_paints0);
+            assert_eq!(canvas0.read(cx).wiring_prefs(), WiringPrefs::default());
+            assert_eq!(canvas1.read(cx).wiring_prefs(), WiringPrefs::default());
+        });
+
+        // Setting matching WiringPrefs again is also a 0-repaint no-op.
+        cx.update(|_, cx| {
+            let next = cx.global::<Prefs>().clone();
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).renders, ws_renders0);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_paints0);
+            assert_eq!(overlay1.read(cx).sheet_paint_count(cx), sheet1_paints0);
+        });
+
+        // 2. Open Preferences (Ctrl+,) and set follow pin threshold to 3 (UTC-wiring-prefs).
+        keys(cx, "ctrl-,");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+        cx.update(|window, cx| {
+            let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
+            window.focus(&field_focus, cx);
+        });
+        cx.run_until_parked();
+
+        // Record paint baseline once dialog is open and threshold field is focused.
+        let (canvas0_renders_dialog, canvas1_renders_dialog, sheet0_dialog, sheet1_dialog) = cx
+            .update(|_, cx| {
+                (
+                    canvas0.read(cx).render_count(),
+                    canvas1.read(cx).render_count(),
+                    overlay0.read(cx).sheet_paint_count(cx),
+                    overlay1.read(cx).sheet_paint_count(cx),
+                )
+            });
+
+        keys(cx, "ctrl-a");
+        keys(cx, "3");
+        cx.run_until_parked();
+
+        // Both open canvases (hidden Tab 0 and active Tab 1) and their overlays report 3,
+        // `prefs.ron` persists 3, and SheetView / SheetCanvas did 0 repaints (UINV2/UB3).
+        cx.update(|_, cx| {
+            assert_eq!(canvas0.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(overlay0.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(canvas1.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(overlay1.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(
+                canvas0.read(cx).render_count(),
+                canvas0_renders_dialog,
+                "UINV2: changing wiring prefs must not re-render hidden SheetCanvas"
+            );
+            assert_eq!(
+                canvas1.read(cx).render_count(),
+                canvas1_renders_dialog,
+                "UINV2: changing wiring prefs must not re-render active SheetCanvas"
+            );
+            assert_eq!(
+                overlay0.read(cx).sheet_paint_count(cx),
+                sheet0_dialog,
+                "UINV2/UB3: changing wiring prefs must not repaint hidden SheetView"
+            );
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_dialog,
+                "UINV2/UB3: changing wiring prefs must not repaint active SheetView"
+            );
+        });
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .expect("prefs.ron written")
+                .wiring
+                .follow_pin_threshold,
+            3
+        );
+
+        // Toggle an unrelated preference (autosave) while Preferences is open:
+        // first click switches keyboard->mouse modality (at most 1 UQ15 paint); second click
+        // stays in mouse modality and causes 0 sheet paints (UINV2/UB3).
+        let modality_switches = u64::from(keyboard_modality(cx));
+        click_on(cx, "dialog-prefs-autosave");
+        cx.run_until_parked();
+        let (canvas1_after_first_click, sheet1_after_first_click) = cx.update(|_, cx| {
+            let c1 = canvas1.read(cx).render_count();
+            let s1 = overlay1.read(cx).sheet_paint_count(cx);
+            assert!(
+                c1 - canvas1_renders_dialog <= modality_switches,
+                "UQ15: pointer click after keyboard had {} canvas renders for {modality_switches} switch",
+                c1 - canvas1_renders_dialog
+            );
+            assert!(
+                s1 - sheet1_dialog <= modality_switches,
+                "UQ15: pointer click after keyboard had {} sheet paints for {modality_switches} switch",
+                s1 - sheet1_dialog
+            );
+            assert_eq!(canvas0.read(cx).render_count(), canvas0_renders_dialog);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            (c1, s1)
+        });
+        click_on(cx, "dialog-prefs-autosave");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(canvas0.read(cx).render_count(), canvas0_renders_dialog);
+            assert_eq!(canvas1.read(cx).render_count(), canvas1_after_first_click);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_after_first_click
+            );
+        });
+
+        // Toggle select_mode (Enclosed -> Intersecting) while Preferences is open: propagates to
+        // both open overlays immediately with 0 sheet paints (UINV2/UB3).
+        click_on(cx, "dialog-prefs-select-enclosed");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay0.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Enclosed
+            );
+            assert_eq!(
+                overlay1.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Enclosed
+            );
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_after_first_click
+            );
+        });
+        click_on(cx, "dialog-prefs-select-intersecting");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay0.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Intersecting
+            );
+            assert_eq!(
+                overlay1.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Intersecting
+            );
+        });
+
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+
+        // 3. Newly created tab (Ctrl+N) and background-opened file tab both inherit threshold 3.
+        keys(cx, "ctrl-n");
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                assert_eq!(ws.documents().len(), 3);
+                assert_eq!(
+                    ws.documents()[2]
+                        .read(cx)
+                        .canvas()
+                        .read(cx)
+                        .wiring_prefs()
+                        .follow_pin_threshold(),
+                    3
+                );
+                ws.open_paths(vec![opened_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 4);
+            assert_eq!(ws.documents()[3].read(cx).state(), DocState::Ready);
+            for (idx, doc) in ws.documents().iter().enumerate() {
+                let c = doc.read(cx).canvas().read(cx);
+                assert_eq!(
+                    c.wiring_prefs().follow_pin_threshold(),
+                    3,
+                    "tab {idx} canvas must report threshold 3"
+                );
+                assert_eq!(
+                    c.overlay()
+                        .unwrap()
+                        .read(cx)
+                        .wiring_prefs()
+                        .follow_pin_threshold(),
+                    3,
+                    "tab {idx} overlay must report threshold 3"
+                );
+            }
+        });
+
+        // 4. Simulated restart loads `prefs.ron` (threshold 3) onto initial & newly created
+        //    canvases, and threshold 3 actually drives live move-drag follow decisions (WD12/WK10).
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(WindowStatePath(window_path.clone()));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+            cx.set_global(RecentFiles::default());
+        });
+        let restart_win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let mut restart_v = VisualTestContext::from_window(restart_win.into(), &restart_cx);
+        restart_v.simulate_resize(size(px(1440.0), px(900.0)));
+        restart_v.update(|window, _| window.activate_window());
+        restart_v.run_until_parked();
+
+        let (restart_ws, restart_canvas, restart_doc) = restart_cx.update(|cx| {
+            let ws = restart_win
+                .read(cx)
+                .expect("restart shell")
+                .workspace_entity()
+                .clone();
+            let canvas = ws.read(cx).canvas().unwrap().clone();
+            let doc = ws.read(cx).active_document().unwrap().clone();
+            assert_eq!(canvas.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(
+                canvas
+                    .read(cx)
+                    .overlay()
+                    .unwrap()
+                    .read(cx)
+                    .wiring_prefs()
+                    .follow_pin_threshold(),
+                3
+            );
+            (ws, canvas, doc)
+        });
+
+        // Helper: place a 5-pin OpAmp U1 (if not already present), wire `pin_count` pins
+        // outward, drag U1 down 1 grid step, and report whether all `pin_count` wires followed.
+        let g = omnia_doc::GRID_NM;
+        let drag_opamp_with_connected_pins = |target_doc: &Entity<Document>,
+                                              target_canvas: &Entity<SheetCanvas>,
+                                              pin_count: usize,
+                                              v: &mut VisualTestContext|
+         -> bool {
+            let (raw_doc, start_px, end_px, u1_id, outer_pts) = v.update(|_, cx| {
+                let raw = target_doc.read(cx).doc().clone();
+                let lib = SymbolLibrary::builtin();
+                let opamp = lib.by_name("IC-COM-OpAmp").expect("OpAmp symbol");
+                let offsets = [
+                    Pt { x: -4 * g, y: 0 },
+                    Pt { x: -4 * g, y: 0 },
+                    Pt { x: 4 * g, y: 0 },
+                ];
+                let existing_u1 = raw.read(cx).parts().next().map(|(id, _)| id);
+                let (u1_id, outer_pts, changes) = if let Some(u1_id) = existing_u1 {
+                    let pins = raw.read(cx).pins(u1_id).unwrap().to_vec();
+                    let outers = (0..pin_count).map(|idx| pins[idx] + offsets[idx]).collect();
+                    (u1_id, outers, Vec::new())
+                } else {
+                    raw.update(cx, |doc, cx| {
+                        let place_change = doc
+                            .apply(lib.place_command(
+                                opamp,
+                                Pt::ZERO,
+                                omnia_doc::Orient::default(),
+                                "U1".into(),
+                                "OPAMP".into(),
+                            ))
+                            .unwrap();
+                        let u1_id = match place_change.added[0] {
+                            ItemId::Part(id) => id,
+                            other => panic!("expected Part, got {other:?}"),
+                        };
+                        let pins = doc.pins(u1_id).unwrap().to_vec();
+                        let mut wires = Vec::new();
+                        let mut outers = Vec::new();
+                        for idx in 0..pin_count {
+                            let outer = pins[idx] + offsets[idx];
+                            wires.push(Wire {
+                                a: pins[idx],
+                                b: outer,
+                            });
+                            outers.push(outer);
+                        }
+                        let wire_change = doc.apply(Command::AddWires(wires)).unwrap();
+                        cx.notify();
+                        (u1_id, outers, vec![place_change, wire_change])
+                    })
+                };
+                let overlay = target_canvas.read(cx).overlay().unwrap();
+                if !changes.is_empty() {
+                    overlay.update(cx, |o, cx| {
+                        for change in &changes {
+                            o.on_doc_change(change, cx);
+                        }
+                    });
+                }
+                let body = raw.read(cx).part_body(u1_id).unwrap();
+                let center = Pt {
+                    x: (body.min.x + body.max.x) / 2,
+                    y: (body.min.y + body.max.y) / 2,
+                };
+                let cam = target_canvas.read(cx).camera();
+                (
+                    raw,
+                    cam.world_to_pixels(center),
+                    cam.world_to_pixels(center + Pt { x: 0, y: g }),
+                    u1_id,
+                    outer_pts,
+                )
+            });
+            v.run_until_parked();
+
+            v.simulate_mouse_down(start_px, MouseButton::Left, Modifiers::none());
+            v.simulate_mouse_move(end_px, MouseButton::Left, Modifiers::none());
+            v.simulate_mouse_up(end_px, MouseButton::Left, Modifiers::none());
+            v.run_until_parked();
+
+            v.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                let moved_pins = d.pins(u1_id).unwrap();
+                outer_pts.iter().enumerate().all(|(idx, outer)| {
+                    d.net_at(moved_pins[idx]).is_some()
+                        && d.net_at(moved_pins[idx]) == d.net_at(*outer)
+                })
+            })
+        };
+
+        // At threshold 3: 2 connected pins (< 3) MUST follow.
+        assert!(
+            drag_opamp_with_connected_pins(&restart_doc, &restart_canvas, 2, &mut restart_v),
+            "threshold 3: moving part with 2 connected pins (< 3) must follow"
+        );
+
+        // Open a fresh tab (still inherits threshold 3 on restart) and test 3 connected pins
+        // (>= 3): at threshold 3 it MUST detach, whereas at default threshold 10 it would follow.
+        keys(&mut restart_v, "ctrl-n");
+        let (tab2_canvas, tab2_doc) = restart_v.update(|_, cx| {
+            let ws = restart_ws.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            let c = ws.canvas().unwrap().clone();
+            let d = ws.active_document().unwrap().clone();
+            assert_eq!(c.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            (c, d)
+        });
+        assert!(
+            !drag_opamp_with_connected_pins(&tab2_doc, &tab2_canvas, 3, &mut restart_v),
+            "threshold 3: moving part with 3 connected pins (>= 3) must detach (WK10/WD3)"
+        );
+
+        // Undo the detached move, change threshold back to 10 via Prefs, and confirm the same
+        // 3-pin drag now follows on the live canvas!
+        keys(&mut restart_v, "ctrl-z");
+        restart_v.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.wiring = WiringPrefsFile::from(WiringPrefs::default());
+            cx.set_global(next);
+        });
+        restart_v.run_until_parked();
+        restart_v.update(|_, cx| {
+            assert_eq!(
+                tab2_canvas.read(cx).wiring_prefs().follow_pin_threshold(),
+                10
+            );
+        });
+        assert!(
+            drag_opamp_with_connected_pins(&tab2_doc, &tab2_canvas, 3, &mut restart_v),
+            "default threshold 10: moving the same 3-pin part must follow"
+        );
+
+        // 5. Corrupt `prefs.ron` with `follow_pin_threshold: 0`: rejected on restart with a
+        //    warning toast, default threshold (10) applied to the canvas, and file untouched.
+        let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
+        let zero_ron = saved
+            .to_ron_string()
+            .unwrap()
+            .replace("follow_pin_threshold: 3", "follow_pin_threshold: 0");
+        assert!(zero_ron.contains("follow_pin_threshold: 0"));
+        std::fs::write(&prefs_path, &zero_ron).unwrap();
+
+        let bad_cx = TestAppContext::single();
+        bad_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path));
+            cx.set_global(WindowStatePath(window_path));
+            cx.set_global(RecoveryDir(recovery_dir));
+            cx.set_global(RecentFiles::default());
+        });
+        let bad_win = bad_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart with invalid prefs");
+        let bad_v = VisualTestContext::from_window(bad_win.into(), &bad_cx);
+        bad_v.run_until_parked();
+        bad_cx.update(|cx| {
+            let default_threshold = WiringPrefs::default().follow_pin_threshold();
+            assert_eq!(
+                cx.global::<Prefs>().wiring.follow_pin_threshold,
+                default_threshold
+            );
+            let ws = bad_win
+                .read(cx)
+                .expect("bad prefs shell")
+                .workspace_entity()
+                .read(cx);
+            assert_eq!(
+                ws.canvas()
+                    .unwrap()
+                    .read(cx)
+                    .wiring_prefs()
+                    .follow_pin_threshold(),
+                default_threshold,
+                "invalid threshold 0 must fall back to WK10 default on canvas"
+            );
+            let toasts = ws.toast_layer().unwrap().read(cx).toasts();
+            assert_eq!(toasts.len(), 1);
+            assert_eq!(toasts[0].kind, ToastKind::Warning);
+            assert!(toasts[0].title.contains("Preferences file unreadable"));
+        });
+        assert_eq!(std::fs::read_to_string(&prefs_path).unwrap(), zero_ron);
     }
 }

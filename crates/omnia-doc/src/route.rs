@@ -1853,6 +1853,7 @@ fn normalised(wire: Wire) -> (Pt, Pt, bool) {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 struct SourceSeg {
     lo: Pt,
     hi: Pt,
@@ -1861,20 +1862,23 @@ struct SourceSeg {
     descending: bool,
 }
 
-#[derive(Clone)]
-struct Atomic {
+#[derive(Debug, Clone, Copy)]
+struct AtomicSlot {
     lo: Pt,
     hi: Pt,
     horizontal: bool,
-    existing: Vec<WireId>,
+    /// Head index into `WirePlanScratch::atomic_existing_pool`, or `u32::MAX` if empty.
+    existing_head: u32,
     descending: Option<bool>,
 }
 
-struct FinalSeg {
+#[derive(Debug, Clone, Copy)]
+struct FinalSlot {
     lo: Pt,
     hi: Pt,
     horizontal: bool,
-    existing: Vec<WireId>,
+    existing_start: u32,
+    existing_len: u32,
     descending: bool,
 }
 
@@ -1885,7 +1889,7 @@ struct FinalSeg {
 /// the final wires to put in, in geometry order; `Some(id)` restores a kept
 /// existing id with new geometry, `None` allocates a fresh id. Existing wires
 /// absent from both are untouched and keep their ids.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AddWiresPlan {
     pub remove: Vec<(WireId, Wire)>,
     pub insert: Vec<(Option<WireId>, Wire)>,
@@ -1909,11 +1913,18 @@ fn touches(a: Wire, b: Wire) -> bool {
 /// Pre-existing non-normal geometry elsewhere is left unchanged (W2.2 owns
 /// normalising moved geometry; this is not a document-wide repair pass).
 pub(crate) fn plan_add_wires(doc: &Doc, added: &[Wire]) -> AddWiresPlan {
-    plan_wires_with_replacements(
+    let mut plan = AddWiresPlan::default();
+    let mut scratch = WirePlanScratch::default();
+    let added_pairs: Vec<(Option<WireId>, Wire)> = added.iter().map(|&w| (None, w)).collect();
+    plan_wires_with_replacements_in(
         doc,
         &[],
-        &added.iter().map(|&w| (None, w)).collect::<Vec<_>>(),
-    )
+        &added_pairs,
+        &mut plan.remove,
+        &mut plan.insert,
+        &mut scratch,
+    );
+    plan
 }
 
 /// Fast path for [`plan_add_wires`] when every wire in `added` was validated by
@@ -2087,6 +2098,23 @@ pub struct SegmentDragPlan {
     pub add: Vec<Wire>,
 }
 
+/// Caller-owned buffers for [`plan_segment_drag_in`]. A warm scratch makes
+/// segment-drag planning allocation free once capacities cover the local
+/// neighbourhood (`B10`).
+#[derive(Debug, Clone, Default)]
+pub struct SegmentDragScratch {
+    wire_plan: WirePlanScratch,
+    exec_remove: Vec<(WireId, Wire)>,
+    exec_insert: Vec<(Option<WireId>, Wire)>,
+}
+
+impl SegmentDragScratch {
+    /// Creates an empty scratch buffer ready to warm on first use.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// WD7: pure planner for dragging `wire` by `offset` nm perpendicular to its axis.
 ///
 /// Positive `offset` moves along `+y` for a horizontal segment and `+x` for a
@@ -2099,19 +2127,41 @@ pub struct SegmentDragPlan {
 /// replaced segments), and the result is locally normalised (WINV3).
 ///
 /// Missing `wire` or `offset == 0` leaves `plan` empty and returns `Ok(())`.
+/// Use [`plan_segment_drag_in`] to reuse scratch buffers across calls (`B10`).
 pub fn plan_segment_drag(
     doc: &Doc,
     wire: WireId,
     offset: i32,
     plan: &mut SegmentDragPlan,
 ) -> Result<(), Blocker> {
+    let mut scratch = SegmentDragScratch::default();
+    plan_segment_drag_in(doc, wire, offset, plan, &mut scratch)
+}
+
+/// [`plan_segment_drag`] with caller-owned `scratch` buffers (`B10`). Allocates
+/// nothing once `plan` and `scratch` hold the local neighbourhood.
+pub fn plan_segment_drag_in(
+    doc: &Doc,
+    wire: WireId,
+    offset: i32,
+    plan: &mut SegmentDragPlan,
+    scratch: &mut SegmentDragScratch,
+) -> Result<(), Blocker> {
     plan.remove.clear();
     plan.add.clear();
-    let Some(exec) = plan_segment_drag_inner(doc, wire, offset)? else {
+    if !plan_segment_drag_inner(
+        doc,
+        wire,
+        offset,
+        &mut scratch.exec_remove,
+        &mut scratch.exec_insert,
+        &mut scratch.wire_plan,
+    )? {
         return Ok(());
-    };
-    plan.remove.extend(exec.remove.iter().map(|&(id, _)| id));
-    plan.add.extend(exec.insert.iter().map(|&(_, w)| w));
+    }
+    plan.remove
+        .extend(scratch.exec_remove.iter().map(|&(id, _)| id));
+    plan.add.extend(scratch.exec_insert.iter().map(|&(_, w)| w));
     Ok(())
 }
 
@@ -2119,12 +2169,17 @@ pub(crate) fn plan_segment_drag_inner(
     doc: &Doc,
     wire: WireId,
     offset: i32,
-) -> Result<Option<AddWiresPlan>, Blocker> {
+    out_remove: &mut Vec<(WireId, Wire)>,
+    out_insert: &mut Vec<(Option<WireId>, Wire)>,
+    scratch: &mut WirePlanScratch,
+) -> Result<bool, Blocker> {
+    out_remove.clear();
+    out_insert.clear();
     let Some(&seg) = doc.wire(wire) else {
-        return Ok(None);
+        return Ok(false);
     };
     if offset == 0 {
-        return Ok(None);
+        return Ok(false);
     }
     // Validate the requested displacement before zero-length clamping can change it.
     if offset % crate::PIN_LATTICE_NM != 0 {
@@ -2214,29 +2269,39 @@ pub(crate) fn plan_segment_drag_inner(
     let new_a = shift(seg.a, effective)?;
     let new_b = shift(seg.b, effective)?;
 
-    let mut replaced: Vec<(WireId, Wire)> = vec![(wire, seg)];
-    let mut ignore_ids: Vec<WireId> = vec![wire];
+    let mut replaced = [(wire, seg); 3];
+    let mut replaced_len = 1usize;
+    let mut ignore_ids = [wire; 3];
+    let mut ignore_len = 1usize;
     for end in [end_a, end_b] {
         if let EndKind::Corner { id, wire: w, .. } = end
-            && !ignore_ids.contains(&id)
+            && !ignore_ids[..ignore_len].contains(&id)
         {
-            replaced.push((id, w));
-            ignore_ids.push(id);
+            replaced[replaced_len] = (id, w);
+            replaced_len += 1;
+            ignore_ids[ignore_len] = id;
+            ignore_len += 1;
         }
     }
 
     // Build the changed segments in deterministic walk order from a's side to b's side.
-    let mut check_wires: Vec<Wire> = Vec::with_capacity(3);
-    let mut placed_wires: Vec<(Option<WireId>, Wire)> = Vec::with_capacity(3);
-    let mut own_ends: Vec<Pt> = Vec::with_capacity(2);
+    let mut check_wires = [seg; 5];
+    let mut check_len = 0usize;
+    let mut placed_wires = [(None, seg); 5];
+    let mut placed_len = 0usize;
+    let mut own_ends = [Pt::ZERO; 4];
+    let mut own_len = 0usize;
 
     match end_a {
         EndKind::Free => {}
         EndKind::Anchor => {
-            own_ends.push(seg.a);
+            own_ends[own_len] = seg.a;
+            own_len += 1;
             let jog = Wire { a: seg.a, b: new_a };
-            check_wires.push(jog);
-            placed_wires.push((None, jog));
+            check_wires[check_len] = jog;
+            check_len += 1;
+            placed_wires[placed_len] = (None, jog);
+            placed_len += 1;
         }
         EndKind::Corner {
             id,
@@ -2244,40 +2309,51 @@ pub(crate) fn plan_segment_drag_inner(
             far,
             has_label,
         } => {
-            own_ends.push(far);
+            own_ends[own_len] = far;
+            own_len += 1;
             if has_label {
-                own_ends.push(seg.a);
+                own_ends[own_len] = seg.a;
+                own_len += 1;
             }
             if far != new_a {
-                check_wires.push(Wire { a: far, b: new_a });
+                check_wires[check_len] = Wire { a: far, b: new_a };
+                check_len += 1;
                 let preserved = if w.a == seg.a {
                     Wire { a: new_a, b: far }
                 } else {
                     Wire { a: far, b: new_a }
                 };
-                placed_wires.push((Some(id), preserved));
+                placed_wires[placed_len] = (Some(id), preserved);
+                placed_len += 1;
             }
             if has_label && !contains(Wire { a: far, b: new_a }, seg.a) {
                 // Shrinking leaves the old label beyond the shortened neighbour.
                 // Keep both the far leg and a new jog back to that label (WD7/WD9).
                 let jog = Wire { a: new_a, b: seg.a };
-                check_wires.push(jog);
-                placed_wires.push((None, jog));
+                check_wires[check_len] = jog;
+                check_len += 1;
+                placed_wires[placed_len] = (None, jog);
+                placed_len += 1;
             }
         }
     }
 
     let moved_seg = Wire { a: new_a, b: new_b };
-    check_wires.push(moved_seg);
-    placed_wires.push((Some(wire), moved_seg));
+    check_wires[check_len] = moved_seg;
+    check_len += 1;
+    placed_wires[placed_len] = (Some(wire), moved_seg);
+    placed_len += 1;
 
     match end_b {
         EndKind::Free => {}
         EndKind::Anchor => {
-            own_ends.push(seg.b);
+            own_ends[own_len] = seg.b;
+            own_len += 1;
             let jog = Wire { a: new_b, b: seg.b };
-            check_wires.push(jog);
-            placed_wires.push((None, jog));
+            check_wires[check_len] = jog;
+            check_len += 1;
+            placed_wires[placed_len] = (None, jog);
+            placed_len += 1;
         }
         EndKind::Corner {
             id,
@@ -2285,68 +2361,199 @@ pub(crate) fn plan_segment_drag_inner(
             far,
             has_label,
         } => {
-            own_ends.push(far);
+            own_ends[own_len] = far;
+            own_len += 1;
             if has_label {
-                own_ends.push(seg.b);
+                own_ends[own_len] = seg.b;
+                own_len += 1;
             }
             if far != new_b {
-                check_wires.push(Wire { a: new_b, b: far });
+                check_wires[check_len] = Wire { a: new_b, b: far };
+                check_len += 1;
                 let preserved = if w.a == seg.b {
                     Wire { a: new_b, b: far }
                 } else {
                     Wire { a: far, b: new_b }
                 };
-                placed_wires.push((Some(id), preserved));
+                placed_wires[placed_len] = (Some(id), preserved);
+                placed_len += 1;
             }
             if has_label && !contains(Wire { a: far, b: new_b }, seg.b) {
                 // Shrinking leaves the old label beyond the shortened neighbour.
                 // Keep both the far leg and a new jog back to that label (WD7/WD9).
                 let jog = Wire { a: new_b, b: seg.b };
-                check_wires.push(jog);
-                placed_wires.push((None, jog));
+                check_wires[check_len] = jog;
+                check_len += 1;
+                placed_wires[placed_len] = (None, jog);
+                placed_len += 1;
             }
         }
     }
 
-    check_new_wires_ignoring(doc, &check_wires, &own_ends, &ignore_ids)?;
-
-    Ok(Some(plan_wires_with_replacements(
+    check_new_wires_ignoring(
         doc,
-        &replaced,
-        &placed_wires,
-    )))
+        &check_wires[..check_len],
+        &own_ends[..own_len],
+        &ignore_ids[..ignore_len],
+    )?;
+
+    plan_wires_with_replacements_in(
+        doc,
+        &replaced[..replaced_len],
+        &placed_wires[..placed_len],
+        out_remove,
+        out_insert,
+        scratch,
+    );
+    Ok(true)
 }
 
-fn plan_wires_with_replacements(
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WirePlanScratch {
+    selected: FxHashMap<WireId, Wire>,
+    pins: Vec<Pt>,
+    labels: Vec<Pt>,
+    query: Vec<ItemId>,
+    touched: FxHashSet<Pt>,
+    endpoint_axes: FxHashSet<(Pt, bool)>,
+    neighbours: Vec<(WireId, Wire)>,
+    existing_sorted: Vec<(WireId, Wire)>,
+    added_sorted: Vec<(Option<WireId>, Wire)>,
+    sources: Vec<SourceSeg>,
+    feature: Vec<Pt>,
+    cols: Vec<(i32, i32)>,
+    rows: Vec<(i32, i32)>,
+    atomic_index: FxHashMap<(u8, i32, i32, i32), usize>,
+    atomics: Vec<AtomicSlot>,
+    atomic_existing_pool: Vec<(WireId, u32)>,
+    incidence: FxHashMap<(i32, i32), u32>,
+    pin_keys: Vec<(i32, i32)>,
+    label_keys: Vec<(i32, i32)>,
+    line_items: Vec<(u8, i32, i32, usize)>,
+    finals: Vec<FinalSlot>,
+    final_existing_pool: Vec<WireId>,
+    tmp_existing: Vec<WireId>,
+    run: Vec<usize>,
+    used: FxHashSet<WireId>,
+}
+
+impl WirePlanScratch {
+    fn clear(&mut self) {
+        self.selected.clear();
+        self.pins.clear();
+        self.labels.clear();
+        self.query.clear();
+        self.touched.clear();
+        self.endpoint_axes.clear();
+        self.neighbours.clear();
+        self.existing_sorted.clear();
+        self.added_sorted.clear();
+        self.sources.clear();
+        self.feature.clear();
+        self.cols.clear();
+        self.rows.clear();
+        self.atomic_index.clear();
+        self.atomics.clear();
+        self.atomic_existing_pool.clear();
+        self.incidence.clear();
+        self.pin_keys.clear();
+        self.label_keys.clear();
+        self.line_items.clear();
+        self.finals.clear();
+        self.final_existing_pool.clear();
+        self.tmp_existing.clear();
+        self.run.clear();
+        self.used.clear();
+    }
+
+    fn finish_run(&mut self) {
+        if self.run.is_empty() {
+            return;
+        }
+        let first = self.atomics[self.run[0]];
+        let last = self.atomics[*self.run.last().unwrap()];
+        self.tmp_existing.clear();
+        let mut descending = first.descending;
+        for &idx in &self.run {
+            let atomic = self.atomics[idx];
+            let mut cur = atomic.existing_head;
+            while cur != u32::MAX {
+                let (id, next) = self.atomic_existing_pool[cur as usize];
+                self.tmp_existing.push(id);
+                cur = next;
+            }
+            if atomic.descending != descending {
+                descending = None;
+            }
+        }
+        self.tmp_existing.sort_unstable_by_key(|id| id.0);
+        self.tmp_existing.dedup();
+        let existing_start = self.final_existing_pool.len() as u32;
+        let existing_len = self.tmp_existing.len() as u32;
+        self.final_existing_pool
+            .extend_from_slice(&self.tmp_existing);
+        self.finals.push(FinalSlot {
+            lo: first.lo,
+            hi: last.hi,
+            horizontal: first.horizontal,
+            existing_start,
+            existing_len,
+            descending: descending.unwrap_or(false),
+        });
+        self.run.clear();
+    }
+}
+
+fn is_mergeable(doc: &Doc, scratch: &WirePlanScratch, at: Pt) -> bool {
+    scratch.touched.contains(&at)
+        && scratch.incidence.get(&pt_key(at)).copied().unwrap_or(0)
+            + doc
+                .points
+                .at(at)
+                .iter()
+                .filter(|end| matches!(end, End::Wire(id) if !scratch.selected.contains_key(id)))
+                .count() as u32
+            == 2
+        && scratch.pin_keys.binary_search(&pt_key(at)).is_err()
+        && scratch.label_keys.binary_search(&pt_key(at)).is_err()
+}
+
+fn plan_wires_with_replacements_in(
     doc: &Doc,
     replaced: &[(WireId, Wire)],
     added: &[(Option<WireId>, Wire)],
-) -> AddWiresPlan {
-    let mut selected: FxHashMap<WireId, Wire> = replaced.iter().copied().collect();
-    let mut pins = Vec::new();
-    let mut labels = Vec::new();
-    let mut scratch = Vec::new();
-    let mut touched = FxHashSet::default();
-    for &(_, wire) in replaced {
-        touched.extend([wire.a, wire.b]);
+    out_remove: &mut Vec<(WireId, Wire)>,
+    out_insert: &mut Vec<(Option<WireId>, Wire)>,
+    scratch: &mut WirePlanScratch,
+) {
+    out_remove.clear();
+    out_insert.clear();
+    scratch.clear();
+
+    for &(id, wire) in replaced {
+        scratch.selected.insert(id, wire);
+        scratch.touched.extend([wire.a, wire.b]);
     }
     for &(_, wire) in added {
-        touched.extend([wire.a, wire.b]);
-        doc.query(Rect::from_points(wire.a, wire.b).unwrap(), &mut scratch);
-        for &item in &scratch {
+        scratch.touched.extend([wire.a, wire.b]);
+        doc.query(
+            Rect::from_points(wire.a, wire.b).unwrap(),
+            &mut scratch.query,
+        );
+        for &item in &scratch.query {
             match item {
                 ItemId::Wire(id) => {
-                    if selected.contains_key(&id) {
+                    if scratch.selected.contains_key(&id) {
                         continue;
                     }
                     let other = *doc.wire(id).unwrap();
                     if touches(wire, other) {
-                        selected.insert(id, other);
-                        touched.extend([other.a, other.b]);
+                        scratch.selected.insert(id, other);
+                        scratch.touched.extend([other.a, other.b]);
                     }
                 }
                 ItemId::Part(id) => {
-                    pins.extend(
+                    scratch.pins.extend(
                         doc.pins(id)
                             .unwrap()
                             .iter()
@@ -2354,37 +2561,39 @@ fn plan_wires_with_replacements(
                             .filter(|&p| contains(wire, p)),
                     );
                 }
-                ItemId::Label(id) => labels.push(doc.label(id).unwrap().at),
+                ItemId::Label(id) => scratch.labels.push(doc.label(id).unwrap().at),
             }
         }
     }
-    touched.extend(pins.iter().copied());
-    touched.extend(labels.iter().copied());
+    scratch.touched.extend(scratch.pins.iter().copied());
+    scratch.touched.extend(scratch.labels.iter().copied());
     // One boundary expansion at fixed touched points, using the point store.
     // Only collinear neighbours can merge. Perpendicular untouched ends remain
     // blockers, without being copied or replanned.
-    let mut endpoint_axes = FxHashSet::default();
-    for (&id, &wire) in &selected {
+    for (&id, &wire) in &scratch.selected {
         if replaced.iter().any(|&(rid, _)| rid == id) {
             continue;
         }
         let horizontal = wire.a.y == wire.b.y;
-        endpoint_axes.extend([(wire.a, horizontal), (wire.b, horizontal)]);
+        scratch
+            .endpoint_axes
+            .extend([(wire.a, horizontal), (wire.b, horizontal)]);
     }
     for &(_, wire) in added {
         let horizontal = wire.a.y == wire.b.y;
-        endpoint_axes.extend([(wire.a, horizontal), (wire.b, horizontal)]);
+        scratch
+            .endpoint_axes
+            .extend([(wire.a, horizontal), (wire.b, horizontal)]);
     }
-    let mut neighbours = Vec::new();
-    for &at in &touched {
+    for &at in &scratch.touched {
         for end in doc.points.at(at) {
             if let End::Wire(id) = end {
-                if selected.contains_key(&id) {
+                if scratch.selected.contains_key(&id) {
                     continue;
                 }
                 let wire = *doc.wire(id).unwrap();
-                if endpoint_axes.contains(&(at, wire.a.y == wire.b.y)) {
-                    neighbours.push((id, wire));
+                if scratch.endpoint_axes.contains(&(at, wire.a.y == wire.b.y)) {
+                    scratch.neighbours.push((id, wire));
                 }
             }
         }
@@ -2406,62 +2615,64 @@ fn plan_wires_with_replacements(
                 let wa = *doc.wire(a).unwrap();
                 let wb = *doc.wire(b).unwrap();
                 if (wa.a.y == wa.b.y) == (wb.a.y == wb.b.y) && !shared_stretch(wa, wb) {
-                    neighbours.push((a, wa));
-                    neighbours.push((b, wb));
+                    scratch.neighbours.push((a, wa));
+                    scratch.neighbours.push((b, wb));
                 }
             }
         }
     }
-    selected.extend(neighbours);
-    let mut existing_sorted: Vec<_> = selected.iter().map(|(&id, &wire)| (id, wire)).collect();
-    existing_sorted.sort_by_key(|(id, _)| id.0);
+    scratch.selected.extend(scratch.neighbours.iter().copied());
+    scratch
+        .existing_sorted
+        .extend(scratch.selected.iter().map(|(&id, &wire)| (id, wire)));
+    scratch.existing_sorted.sort_unstable_by_key(|(id, _)| id.0);
     // Pins/labels at retained outer ends also prevent merging, even when those
     // points lie outside the new segments. Query points, never the whole sheet.
-    for &at in &touched {
+    for &at in &scratch.touched {
         if doc
             .points
             .at(at)
             .iter()
             .any(|end| matches!(end, End::Pin { .. }))
         {
-            pins.push(at);
+            scratch.pins.push(at);
         }
         // Labels are indexed at their anchor point, which is where the
         // connectivity keeps them.
         if !doc.connectivity.labels_at(at).is_empty() {
-            labels.push(at);
+            scratch.labels.push(at);
         }
     }
     // Canonical added order: geometry first, so fresh ids do not depend on the
     // caller's wire order.
-    let mut added_sorted: Vec<(Option<WireId>, Wire)> = added.to_vec();
-    added_sorted.sort_by(|&(lid, lhs), &(rid, rhs)| {
-        let (llo, lhi, _) = normalised(lhs);
-        let (rlo, rhi, _) = normalised(rhs);
-        (
-            pt_key(llo),
-            pt_key(lhi),
-            pt_key(lhs.a),
-            pt_key(lhs.b),
-            lid.map(|id| id.0),
-        )
-            .cmp(&(
-                pt_key(rlo),
-                pt_key(rhi),
-                pt_key(rhs.a),
-                pt_key(rhs.b),
-                rid.map(|id| id.0),
-            ))
-    });
+    scratch.added_sorted.extend_from_slice(added);
+    scratch
+        .added_sorted
+        .sort_unstable_by(|&(lid, lhs), &(rid, rhs)| {
+            let (llo, lhi, _) = normalised(lhs);
+            let (rlo, rhi, _) = normalised(rhs);
+            (
+                pt_key(llo),
+                pt_key(lhi),
+                pt_key(lhs.a),
+                pt_key(lhs.b),
+                lid.map(|id| id.0),
+            )
+                .cmp(&(
+                    pt_key(rlo),
+                    pt_key(rhi),
+                    pt_key(rhs.a),
+                    pt_key(rhs.b),
+                    rid.map(|id| id.0),
+                ))
+        });
 
-    let mut sources: Vec<SourceSeg> =
-        Vec::with_capacity(existing_sorted.len() + added_sorted.len());
-    for &(id, wire) in &existing_sorted {
+    for &(id, wire) in &scratch.existing_sorted {
         if replaced.iter().any(|&(rid, _)| rid == id) {
             continue;
         }
         let (lo, hi, horizontal) = normalised(wire);
-        sources.push(SourceSeg {
+        scratch.sources.push(SourceSeg {
             lo,
             hi,
             horizontal,
@@ -2469,9 +2680,9 @@ fn plan_wires_with_replacements(
             descending: wire.a != lo,
         });
     }
-    for &(keep, wire) in added_sorted.iter() {
+    for &(keep, wire) in &scratch.added_sorted {
         let (lo, hi, horizontal) = normalised(wire);
-        sources.push(SourceSeg {
+        scratch.sources.push(SourceSeg {
             lo,
             hi,
             horizontal,
@@ -2482,32 +2693,33 @@ fn plan_wires_with_replacements(
 
     // Feature points: every segment end, pin and label point. A segment is
     // split at every feature point in its interior (INV2, WD9).
-    let mut feature: Vec<Pt> = Vec::new();
-    for source in &sources {
-        feature.push(source.lo);
-        feature.push(source.hi);
+    for source in &scratch.sources {
+        scratch.feature.push(source.lo);
+        scratch.feature.push(source.hi);
     }
-    feature.extend_from_slice(&pins);
-    feature.extend_from_slice(&labels);
-    feature.sort_unstable_by_key(|&p| pt_key(p));
-    feature.dedup();
+    scratch.feature.extend_from_slice(&scratch.pins);
+    scratch.feature.extend_from_slice(&scratch.labels);
+    scratch.feature.sort_unstable_by_key(|&p| pt_key(p));
+    scratch.feature.dedup();
 
     // Feature points along each line, as (fixed, along) pairs sorted without
     // repeats: columns by (x, y), rows by (y, x).
-    let cols: Vec<(i32, i32)> = feature.iter().map(|p| (p.x, p.y)).collect();
-    let mut rows: Vec<(i32, i32)> = feature.iter().map(|p| (p.y, p.x)).collect();
-    rows.sort_unstable();
+    scratch
+        .cols
+        .extend(scratch.feature.iter().map(|p| (p.x, p.y)));
+    scratch
+        .rows
+        .extend(scratch.feature.iter().map(|p| (p.y, p.x)));
+    scratch.rows.sort_unstable();
 
     // Atomic pieces: maximal sub-segments free of interior feature points.
     // Identical pieces from overlapping wires are deduplicated here, so no two
     // final wires can share a stretch.
-    let mut atomic_index: FxHashMap<(u8, i32, i32, i32), usize> = FxHashMap::default();
-    let mut atomics: Vec<Atomic> = Vec::new();
-    for source in &sources {
+    for source in &scratch.sources {
         let (line, fixed, low, high) = if source.horizontal {
-            (&rows, source.lo.y, source.lo.x, source.hi.x)
+            (&scratch.rows, source.lo.y, source.lo.x, source.hi.x)
         } else {
-            (&cols, source.lo.x, source.lo.y, source.hi.y)
+            (&scratch.cols, source.lo.x, source.lo.y, source.hi.y)
         };
         // Feature coordinates strictly between the source's ends, in order.
         let start = line.partition_point(|&c| c <= (fixed, low));
@@ -2535,19 +2747,23 @@ fn plan_wires_with_replacements(
                 if source.horizontal { lo.x } else { lo.y },
                 if source.horizontal { hi.x } else { hi.y },
             );
-            let idx = *atomic_index.entry(key).or_insert_with(|| {
-                atomics.push(Atomic {
+            let idx = *scratch.atomic_index.entry(key).or_insert_with(|| {
+                scratch.atomics.push(AtomicSlot {
                     lo,
                     hi,
                     horizontal: source.horizontal,
-                    existing: Vec::new(),
+                    existing_head: u32::MAX,
                     descending: Some(source.descending),
                 });
-                atomics.len() - 1
+                scratch.atomics.len() - 1
             });
-            let atomic = &mut atomics[idx];
+            let atomic = &mut scratch.atomics[idx];
             if let Some(id) = source.existing {
-                atomic.existing.push(id);
+                let node = scratch.atomic_existing_pool.len() as u32;
+                scratch
+                    .atomic_existing_pool
+                    .push((id, atomic.existing_head));
+                atomic.existing_head = node;
             }
             if atomic.descending != Some(source.descending) {
                 atomic.descending = None;
@@ -2558,105 +2774,67 @@ fn plan_wires_with_replacements(
 
     // Ends per point over the deduplicated pieces: a merge point must hold
     // exactly the two ends being joined, and no pin or label.
-    let mut incidence: FxHashMap<(i32, i32), u32> = FxHashMap::default();
-    for atomic in &atomics {
-        *incidence.entry(pt_key(atomic.lo)).or_default() += 1;
-        *incidence.entry(pt_key(atomic.hi)).or_default() += 1;
+    for atomic in &scratch.atomics {
+        *scratch.incidence.entry(pt_key(atomic.lo)).or_default() += 1;
+        *scratch.incidence.entry(pt_key(atomic.hi)).or_default() += 1;
     }
-    let mut pin_keys: Vec<(i32, i32)> = pins.iter().map(|&p| pt_key(p)).collect();
-    pin_keys.sort_unstable();
-    pin_keys.dedup();
-    let mut label_keys: Vec<(i32, i32)> = labels.iter().map(|&p| pt_key(p)).collect();
-    label_keys.sort_unstable();
-    label_keys.dedup();
-    let mergeable = |at: Pt| {
-        touched.contains(&at)
-            && incidence.get(&pt_key(at)).copied().unwrap_or(0)
-                + doc
-                    .points
-                    .at(at)
-                    .iter()
-                    .filter(|end| matches!(end, End::Wire(id) if !selected.contains_key(id)))
-                    .count() as u32
-                == 2
-            && pin_keys.binary_search(&pt_key(at)).is_err()
-            && label_keys.binary_search(&pt_key(at)).is_err()
-    };
+    scratch
+        .pin_keys
+        .extend(scratch.pins.iter().map(|&p| pt_key(p)));
+    scratch.pin_keys.sort_unstable();
+    scratch.pin_keys.dedup();
+    scratch
+        .label_keys
+        .extend(scratch.labels.iter().map(|&p| pt_key(p)));
+    scratch.label_keys.sort_unstable();
+    scratch.label_keys.dedup();
 
     // Merge collinear neighbours along each line, farthest first by geometry.
-    let mut line_items: Vec<(u8, i32, i32, usize)> = Vec::with_capacity(atomics.len());
-    for (idx, atomic) in atomics.iter().enumerate() {
+    for (idx, atomic) in scratch.atomics.iter().enumerate() {
         let (fixed, along) = if atomic.horizontal {
             (atomic.lo.y, atomic.lo.x)
         } else {
             (atomic.lo.x, atomic.lo.y)
         };
-        line_items.push((u8::from(!atomic.horizontal), fixed, along, idx));
+        scratch
+            .line_items
+            .push((u8::from(!atomic.horizontal), fixed, along, idx));
     }
-    line_items.sort_unstable();
-    let mut finals: Vec<FinalSeg> = Vec::with_capacity(atomics.len());
-    let mut run: Vec<usize> = Vec::new();
-    let finish_run = |run: &mut Vec<usize>, finals: &mut Vec<FinalSeg>| {
-        if run.is_empty() {
-            return;
-        }
-        let first = &atomics[run[0]];
-        let last = &atomics[*run.last().unwrap()];
-        let mut seg_existing: Vec<WireId> = Vec::new();
-        let mut descending = atomics[run[0]].descending;
-        for &idx in run.iter() {
-            seg_existing.extend_from_slice(&atomics[idx].existing);
-            if atomics[idx].descending != descending {
-                descending = None;
-            }
-        }
-        seg_existing.sort_unstable_by_key(|id| id.0);
-        seg_existing.dedup();
-        finals.push(FinalSeg {
-            lo: first.lo,
-            hi: last.hi,
-            horizontal: first.horizontal,
-            existing: seg_existing,
-            descending: descending.unwrap_or(false),
-        });
-        run.clear();
-    };
+    scratch.line_items.sort_unstable();
     let mut group_start = 0;
-    while group_start < line_items.len() {
-        let (orient, fixed, _, _) = line_items[group_start];
+    while group_start < scratch.line_items.len() {
+        let (orient, fixed, _, _) = scratch.line_items[group_start];
         let mut group_end = group_start + 1;
-        while group_end < line_items.len()
-            && line_items[group_end].0 == orient
-            && line_items[group_end].1 == fixed
+        while group_end < scratch.line_items.len()
+            && scratch.line_items[group_end].0 == orient
+            && scratch.line_items[group_end].1 == fixed
         {
             group_end += 1;
         }
-        for &(_, _, _, idx) in &line_items[group_start..group_end] {
-            if let Some(&last_idx) = run.last() {
-                let junction = atomics[last_idx].hi;
-                if atomics[idx].lo != junction || !mergeable(junction) {
-                    finish_run(&mut run, &mut finals);
+        for i in group_start..group_end {
+            let idx = scratch.line_items[i].3;
+            if let Some(&last_idx) = scratch.run.last() {
+                let junction = scratch.atomics[last_idx].hi;
+                if scratch.atomics[idx].lo != junction || !is_mergeable(doc, scratch, junction) {
+                    scratch.finish_run();
                 }
             }
-            run.push(idx);
+            scratch.run.push(idx);
         }
-        finish_run(&mut run, &mut finals);
+        scratch.finish_run();
         group_start = group_end;
     }
 
     // Keep the lowest surviving existing id per final segment; the first final
     // segment (in geometry order) wins a split wire's id.
-    finals.sort_unstable_by(|lhs, rhs| {
+    scratch.finals.sort_unstable_by(|lhs, rhs| {
         (pt_key(lhs.lo), pt_key(lhs.hi), lhs.horizontal).cmp(&(
             pt_key(rhs.lo),
             pt_key(rhs.hi),
             rhs.horizontal,
         ))
     });
-    let mut used = FxHashSet::default();
-    let mut remove: Vec<(WireId, Wire)> = Vec::new();
-    let mut insert: Vec<(Option<WireId>, Wire)> = Vec::new();
-    for seg in &finals {
+    for seg in &scratch.finals {
         let wire = if seg.descending {
             Wire {
                 a: seg.hi,
@@ -2668,30 +2846,34 @@ fn plan_wires_with_replacements(
                 b: seg.hi,
             }
         };
-        let keep = seg.existing.iter().copied().find(|id| !used.contains(id));
+        let range = seg.existing_start as usize..(seg.existing_start + seg.existing_len) as usize;
+        let keep = scratch.final_existing_pool[range]
+            .iter()
+            .copied()
+            .find(|id| !scratch.used.contains(id));
         match keep {
             Some(id) => {
-                used.insert(id);
-                let pos = existing_sorted
+                scratch.used.insert(id);
+                let pos = scratch
+                    .existing_sorted
                     .binary_search_by_key(&id.0, |(eid, _)| eid.0)
                     .expect("kept existing wire is in existing_sorted");
-                let old = existing_sorted[pos].1;
+                let old = scratch.existing_sorted[pos].1;
                 let (old_lo, old_hi, _) = normalised(old);
                 if old_lo != seg.lo || old_hi != seg.hi {
-                    remove.push((id, old));
-                    insert.push((Some(id), wire));
+                    out_remove.push((id, old));
+                    out_insert.push((Some(id), wire));
                 }
             }
-            None => insert.push((None, wire)),
+            None => out_insert.push((None, wire)),
         }
     }
-    for &(id, wire) in &existing_sorted {
-        if !used.contains(&id) {
-            remove.push((id, wire));
+    for &(id, wire) in &scratch.existing_sorted {
+        if !scratch.used.contains(&id) {
+            out_remove.push((id, wire));
         }
     }
-    remove.sort_unstable_by_key(|(id, _)| id.0);
-    AddWiresPlan { remove, insert }
+    out_remove.sort_unstable_by_key(|(id, _)| id.0);
 }
 
 #[cfg(test)]
@@ -4448,6 +4630,8 @@ mod tests {
             drags in prop::collection::vec((any::<usize>(), -6i32..=6, any::<bool>()), 1..12),
         ) {
             let mut doc = random_sheet(&parts, batches);
+            let mut reused_plan = SegmentDragPlan::default();
+            let mut scratch = SegmentDragScratch::new();
             for (pick, steps, off_lattice_fuzz) in drags {
                 let live: Vec<WireId> = doc.wires().map(|(id, _)| id).collect();
                 if live.is_empty() {
@@ -4465,6 +4649,10 @@ mod tests {
 
                 let mut preview = SegmentDragPlan::default();
                 let planned = plan_segment_drag(&doc, wire, offset, &mut preview);
+                let planned_reused =
+                    plan_segment_drag_in(&doc, wire, offset, &mut reused_plan, &mut scratch);
+                prop_assert_eq!(planned_reused, planned);
+                prop_assert_eq!(&reused_plan, &preview);
                 let applied = doc.apply(Command::DragSegment { wire, offset });
 
                 match (planned, applied) {

@@ -14,7 +14,7 @@
 use super::{attach_dialog_nav, dialog_card};
 use crate::{
     persist::{Prefs, SelectModeFile, SymbolStyle, WiringPrefsFile},
-    theme::{self, ThemeChoice},
+    theme::{self, ThemeChoice, ThemeObserver},
     widgets::{
         ButtonGroup, ButtonVariant, Icon, TextButton,
         text_field::{TextField, TextFieldEvent},
@@ -61,6 +61,7 @@ pub struct PreferencesDialog {
     controls: Vec<(PrefControl, FocusHandle)>,
     close_index: usize,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<PreferencesDialogEvent> for PreferencesDialog {}
@@ -108,6 +109,7 @@ impl PreferencesDialog {
         let close_index = controls.len() - 1;
 
         Self {
+            theme_observer: ThemeObserver::default(),
             prefs,
             threshold_field,
             threshold_error: None,
@@ -355,7 +357,7 @@ fn pref_row(
 impl Render for PreferencesDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
 
         let theme_group = ButtonGroup::new("dialog-prefs-theme-group")
             .aria_label("Appearance")

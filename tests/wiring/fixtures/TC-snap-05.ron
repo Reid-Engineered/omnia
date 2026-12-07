@@ -1,0 +1,20 @@
+// TC-snap-05: Wire end and wire body in the radius -> the end.
+(
+    id: "TC-snap-05",
+    description: "Wire end and wire body in the radius",
+    initial: (
+        wires: [
+            (Grid(-10, 0), Grid(10, 0)),
+            (Px100(0, 8), Grid(0, 10)),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Px100(0, 1),
+                expected: WireEnd(wire: 1, at: Px100(0, 8)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)

@@ -245,6 +245,71 @@ impl FromStr for PreviewId {
 
 string_codec!(PreviewId, "a preview id such as `pv-5f0c1d2e3a4b5c6d`");
 
+/// A finite IEEE-754 number for `sim.*` payloads only (`SD14`, `AD8`/`AD12` amendment).
+///
+/// Construction normalises `-0.0` to `0.0` and rejects `NaN`/`Inf`, so equality is by
+/// canonical bit pattern and serialization is the shortest round-trip decimal (`AINV5`).
+#[derive(Debug, Clone, Copy)]
+pub struct FiniteNum(f64);
+
+impl FiniteNum {
+    /// `None` for `NaN`/`Inf`; `-0.0` becomes `0.0`.
+    pub fn new(v: f64) -> Option<Self> {
+        v.is_finite()
+            .then_some(Self(if v == 0.0 { 0.0 } else { v }))
+    }
+
+    /// The finite value.
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for FiniteNum {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for FiniteNum {}
+
+impl std::hash::Hash for FiniteNum {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
+    }
+}
+
+impl PartialOrd for FiniteNum {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FiniteNum {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl fmt::Display for FiniteNum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl Serialize for FiniteNum {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for FiniteNum {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let v = f64::deserialize(deserializer)?;
+        Self::new(v).ok_or_else(|| de::Error::custom("sim numbers must be finite (no NaN/Inf)"))
+    }
+}
+
 /// A point or displacement on the wire: `[x, y]` in integer nanometres (AK8, D1).
 ///
 /// The codec accepts any `i32` pair. Whether a position lies inside K1 is the document's

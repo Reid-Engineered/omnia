@@ -7,16 +7,15 @@ use omnia_doc::{
     Change, Doc, ItemId, LabelId, NetId, NetMapping, NetMember, NetRenumber, PartId, WireId,
 };
 use omnia_symbols::SymbolLibrary;
-use smallvec::SmallVec;
 
 use crate::{
     graph::{
-        Circuit, CsrRange, FreeRanges, NetComputeInputs, NetRow, PartRow, PinKeyCols, PinRole,
-        PinRow, ROW_NONE, classify_symbol, cmp_cd18_net_repr, compute_net_derived,
-        make_label_sort_key,
+        Circuit, CsrRange, FreeRanges, NetComputeInputs, NetRow, PartRow, PinRole, PinRow,
+        ROW_NONE, classify_symbol, compute_net_derived, make_label_sort_key,
     },
-    intern::{LookupMap, StrId},
+    intern::StrId,
     keys::{CircuitKey, WireSortKey},
+    splice::rotate_column,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +87,6 @@ impl Circuit {
         }
 
         // 3. Retire vanished pre-command nets.
-        let any_retired = !change.net_delta.retired.is_empty();
         if !self.apply_retired_nets(&change.net_delta.retired) {
             *self = Self::build(doc, symbols);
             return UpdateOutcome::Rebuilt;
@@ -124,16 +122,18 @@ impl Circuit {
             return UpdateOutcome::Rebuilt;
         }
 
-        // 9. Recompute only touched live nets, backdating unchanged ones (CD5).
-        self.recompute_touched_nets(doc, doc_revision);
+        // 9. Re-derive only the touched nets whose members or anchor can have changed,
+        //    backdating unchanged ones (CD5).
+        self.recompute_touched_nets(doc, change, doc_revision);
 
-        // 10. Maintain CD18 net ordering and `name_to_nets` order if any net was retired or touched.
-        if any_retired || !self.scratch.order_insert.is_empty() {
-            self.update_cd18_net_order(doc);
-        }
+        // 10. Splice retired, new and re-anchored nets into CD18 order and keep shared name
+        //     buckets in that order.
+        self.update_cd18_net_order(doc);
 
-        self.tier0_reconcile(doc, symbols);
+        self.clear_displaced_findings();
+        self.tier0_reconcile(doc, symbols, change.dirty);
         self.revision = doc_revision;
+        self.derived_revision = Some(doc_revision);
         UpdateOutcome::Incremental
     }
 
@@ -141,18 +141,21 @@ impl Circuit {
         let mut stamp = self.scratch.mark_gen.wrapping_add(1);
         if stamp == 0 {
             self.scratch.net_mark_gen.fill(0);
-            self.scratch.net_membership_dirty.fill(0);
+            self.scratch.net_stale.fill(0);
             self.scratch.net_created.fill(0);
+            self.scratch.net_displaced.fill(0);
             self.scratch.pin_incoming_gen.fill(0);
             self.scratch.label_incoming_gen.fill(0);
+            self.scratch.order_pin_hint.fill((0, 0));
             stamp = 1;
         }
         self.scratch.mark_gen = stamp;
         let net_cap = self.net_ids.len();
         if self.scratch.net_mark_gen.len() < net_cap {
             self.scratch.net_mark_gen.resize(net_cap, 0);
-            self.scratch.net_membership_dirty.resize(net_cap, 0);
+            self.scratch.net_stale.resize(net_cap, 0);
             self.scratch.net_created.resize(net_cap, 0);
+            self.scratch.net_displaced.resize(net_cap, 0);
         }
         let pin_cap = self.pin_part_rows.len();
         if self.scratch.pin_incoming_gen.len() < pin_cap {
@@ -163,23 +166,34 @@ impl Circuit {
             self.scratch.label_incoming_gen.resize(label_cap, 0);
         }
         self.scratch.touched_nets.clear();
+        self.scratch.refresh_nets.clear();
+        self.scratch.order.clear();
         self.scratch.order_insert.clear();
+        self.scratch.renamed.clear();
+        self.scratch.wire_sources.clear();
+        self.scratch.wire_candidates.clear();
+        self.scratch.fresh_wires.clear();
+        self.derived_nets.clear();
+        self.derived_freed_parts.clear();
+        self.derived_revision = None;
         self.scratch.moved_resolved.clear();
         self.scratch.renumbered_resolved.clear();
         self.scratch.incoming_pins.clear();
         self.scratch.incoming_labels.clear();
     }
 
+    /// Marks `row` touched; `stale` additionally records that a pin or label joined, left or
+    /// changed, so its derived facts have to be recomputed.
     #[inline]
-    fn mark_net(&mut self, row: NetRow, membership_dirty: bool) {
+    fn mark_net(&mut self, row: NetRow, stale: bool) {
         let stamp = self.scratch.mark_gen;
         let idx = row.index();
         if self.scratch.net_mark_gen[idx] != stamp {
             self.scratch.net_mark_gen[idx] = stamp;
             self.scratch.touched_nets.push(row);
         }
-        if membership_dirty {
-            self.scratch.net_membership_dirty[idx] = stamp;
+        if stale {
+            self.scratch.net_stale[idx] = stamp;
         }
     }
 
@@ -214,6 +228,7 @@ impl Circuit {
                     }
                     self.part_id_to_row[part_id.0 as usize] = ROW_NONE;
                     self.part_free.push(part_row);
+                    self.derived_freed_parts.push(part_row);
                 }
                 ItemId::Label(label_id) => {
                     let old_net_raw = self
@@ -234,8 +249,24 @@ impl Circuit {
     }
 
     fn resolve_moved_sources(&mut self, change: &Change) -> bool {
+        // Wires carry no circuit facts of their own: only each distinct `(from, to)` pair matters,
+        // for the CK1 anchor of a bare wire island. A merge or split lists thousands in a row.
+        let mut last_wire_pair: Option<(NetId, NetId)> = None;
         for &moved in &change.net_delta.moved {
-            let Some(&from_row) = self.net_id_to_row.get(&moved.from) else {
+            if matches!(moved.member, NetMember::Wire(_)) {
+                if last_wire_pair == Some((moved.from, moved.to)) {
+                    continue;
+                }
+                last_wire_pair = Some((moved.from, moved.to));
+                let Some(from_row) = self.net_id_to_row.get(moved.from) else {
+                    return false;
+                };
+                let anchor = self.island_key_wire(from_row);
+                self.scratch.wire_sources.push((moved.to, anchor));
+                self.mark_net(from_row, false);
+                continue;
+            }
+            let Some(from_row) = self.net_id_to_row.get(moved.from) else {
                 return false;
             };
             match moved.member {
@@ -269,20 +300,46 @@ impl Circuit {
         true
     }
 
+    /// The anchor wire of `row` if it is a bare wire island.
+    fn island_key_wire(&self, row: NetRow) -> Option<WireId> {
+        let r = row.index();
+        match self.net_keys[r] {
+            CircuitKey::Wire(wire)
+                if self.net_pin_ranges[r].len == 0 && self.net_label_ranges[r].len == 0 =>
+            {
+                Some(wire)
+            }
+            _ => None,
+        }
+    }
+
+    /// Stages removal of `row` from the CD18 net order, remembering where its anchor pin sorted.
+    fn unorder_net(&mut self, row: NetRow) {
+        let r = row.index();
+        let at = self.net_order_pos[r];
+        self.scratch.order.remove(at as usize);
+        if let Some(&pin) = self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()].first() {
+            let p = pin.index();
+            if p >= self.scratch.order_pin_hint.len() {
+                self.scratch.order_pin_hint.resize(p + 1, (0, 0));
+            }
+            self.scratch.order_pin_hint[p] = (self.scratch.mark_gen, at);
+        }
+    }
+
     fn apply_retired_nets(&mut self, retired: &[NetId]) -> bool {
         for &net_id in retired {
-            let Some(row) = self.net_id_to_row.remove(&net_id) else {
+            let Some(row) = self.net_id_to_row.remove(net_id) else {
                 return false;
             };
             let r = row.index();
-            if self.key_to_net.get(&self.net_keys[r]) == Some(&row) {
-                self.key_to_net.remove(&self.net_keys[r]);
-            }
-            remove_net_from_name_bucket(&mut self.name_to_nets, self.net_display_names[r], row);
+            self.unorder_net(row);
+            self.key_to_net.remove(row, &self.net_keys);
+            self.name_to_nets.remove(self.net_display_names[r], row);
             let cand_range = self.net_candidate_ranges[r].as_usize_range();
             for i in cand_range {
                 let cand_id = self.csr_candidates[i];
-                remove_net_from_name_bucket(&mut self.name_to_nets, cand_id, row);
+                self.name_to_nets.remove(cand_id, row);
             }
 
             self.csr_pin_free.push(self.net_pin_ranges[r]);
@@ -302,7 +359,7 @@ impl Circuit {
 
     fn apply_renumbered_nets(&mut self, renumbered: &[NetRenumber]) -> bool {
         for &NetRenumber { from, to } in renumbered {
-            let Some(row) = self.net_id_to_row.remove(&from) else {
+            let Some(row) = self.net_id_to_row.remove(from) else {
                 return false;
             };
             self.scratch.renumbered_resolved.push((row, to));
@@ -320,7 +377,7 @@ impl Circuit {
     fn apply_created_nets(&mut self, created: &[NetId], doc_revision: u64) -> bool {
         let stamp = self.scratch.mark_gen;
         for &net_id in created {
-            if self.net_id_to_row.get(&net_id).is_some() {
+            if self.net_id_to_row.get(net_id).is_some() {
                 return false;
             }
             let row = if let Some(reused) = self.net_free.pop() {
@@ -344,9 +401,11 @@ impl Circuit {
                 self.net_label_ranges.push(CsrRange::default());
                 self.net_candidate_ranges.push(CsrRange::default());
                 self.net_ground_ranges.push(CsrRange::default());
+                self.net_order_pos.push(0);
                 self.scratch.net_mark_gen.push(0);
-                self.scratch.net_membership_dirty.push(0);
+                self.scratch.net_stale.push(0);
                 self.scratch.net_created.push(0);
+                self.scratch.net_displaced.push(0);
                 row
             };
             self.net_id_to_row.insert(net_id, row);
@@ -361,7 +420,7 @@ impl Circuit {
         let stamp = self.scratch.mark_gen;
         for i in 0..self.scratch.moved_resolved.len() {
             let (member, _from_row, to) = self.scratch.moved_resolved[i];
-            let Some(&to_row) = self.net_id_to_row.get(&to) else {
+            let Some(to_row) = self.net_id_to_row.get(to) else {
                 return false;
             };
             self.mark_net(to_row, true);
@@ -390,10 +449,10 @@ impl Circuit {
             }
         }
         for entry in mapping {
-            let Some(&row) = self.net_id_to_row.get(&entry.net) else {
+            let Some(row) = self.net_id_to_row.get(entry.net) else {
                 return false;
             };
-            self.mark_net(row, true);
+            self.mark_net(row, false);
         }
         true
     }
@@ -475,7 +534,7 @@ impl Circuit {
                         let Some(net_id) = doc.net_at(at) else {
                             return false;
                         };
-                        let Some(&net_row) = self.net_id_to_row.get(&net_id) else {
+                        let Some(net_row) = self.net_id_to_row.get(net_id) else {
                             return false;
                         };
 
@@ -498,7 +557,7 @@ impl Circuit {
                     let Some(net_id) = doc.net_at(label.at) else {
                         return false;
                     };
-                    let Some(&net_row) = self.net_id_to_row.get(&net_id) else {
+                    let Some(net_row) = self.net_id_to_row.get(net_id) else {
                         return false;
                     };
                     let l_idx = label_id.0 as usize;
@@ -520,10 +579,12 @@ impl Circuit {
                     let Some(net_id) = doc.net_of(wire_id) else {
                         return false;
                     };
-                    let Some(&net_row) = self.net_id_to_row.get(&net_id) else {
+                    let Some(net_row) = self.net_id_to_row.get(net_id) else {
                         return false;
                     };
-                    self.mark_net(net_row, true);
+                    self.mark_net(net_row, false);
+                    self.scratch.wire_candidates.push((net_row, wire_id));
+                    self.scratch.fresh_wires.push(wire_id);
                 }
             }
         }
@@ -577,11 +638,9 @@ impl Circuit {
             for (idx, &at) in world_pins.iter().enumerate() {
                 let p_idx = range.start as usize + idx;
                 self.pin_positions[p_idx] = at;
-                let net_row = self.pin_nets[p_idx];
-                if net_row.0 == ROW_NONE {
+                if !self.mark_pin_edited(PinRow(range.start + idx as u32)) {
                     return false;
                 }
-                self.mark_net(net_row, false);
             }
         }
 
@@ -602,11 +661,9 @@ impl Circuit {
             });
             let range = self.part_pin_ranges[pr];
             for p_idx in range.as_usize_range() {
-                let net_row = self.pin_nets[p_idx];
-                if net_row.0 == ROW_NONE {
+                if !self.mark_pin_edited(PinRow(p_idx as u32)) {
                     return false;
                 }
-                self.mark_net(net_row, false);
             }
         }
 
@@ -623,23 +680,48 @@ impl Circuit {
             if net_raw == ROW_NONE {
                 return false;
             }
-            self.mark_net(NetRow(net_raw), false);
+            let net_row = NetRow(net_raw);
+            self.mark_net(net_row, true);
+            let l_idx = label_id.0 as usize;
+            if l_idx >= self.scratch.label_incoming_gen.len() {
+                self.scratch.label_incoming_gen.resize(l_idx + 1, 0);
+            }
+            if self.scratch.label_incoming_gen[l_idx] != self.scratch.mark_gen {
+                self.scratch.label_incoming_gen[l_idx] = self.scratch.mark_gen;
+                self.scratch.incoming_labels.push((net_row, label_id));
+            }
         }
 
         for &wire_id in &change.modified_wires {
             let Some(net_id) = doc.net_of(wire_id) else {
                 return false;
             };
-            let Some(&net_row) = self.net_id_to_row.get(&net_id) else {
+            let Some(net_row) = self.net_id_to_row.get(net_id) else {
                 return false;
             };
             self.mark_net(net_row, false);
+            self.scratch.wire_candidates.push((net_row, wire_id));
         }
 
         true
     }
 
-    fn recompute_touched_nets(&mut self, doc: &Doc, doc_revision: u64) {
+    /// Treats the pin of an edited part as re-entering its net: its CD18 position may have moved.
+    fn mark_pin_edited(&mut self, pin_row: PinRow) -> bool {
+        let p_idx = pin_row.index();
+        let net_row = self.pin_nets[p_idx];
+        if net_row.0 == ROW_NONE {
+            return false;
+        }
+        self.mark_net(net_row, true);
+        if self.scratch.pin_incoming_gen[p_idx] != self.scratch.mark_gen {
+            self.scratch.pin_incoming_gen[p_idx] = self.scratch.mark_gen;
+            self.scratch.incoming_pins.push((net_row, pin_row));
+        }
+        true
+    }
+
+    fn recompute_touched_nets(&mut self, doc: &Doc, change: &Change, doc_revision: u64) {
         let stamp = self.scratch.mark_gen;
 
         // Filter out nets retired during this update and sort by NetRow for linear merge with
@@ -654,6 +736,13 @@ impl Circuit {
         self.scratch
             .incoming_labels
             .sort_unstable_by_key(|&(r, _)| r);
+        self.scratch
+            .wire_sources
+            .sort_unstable_by_key(|&(to, _)| to);
+        self.scratch
+            .wire_candidates
+            .sort_unstable_by_key(|&(r, _)| r);
+        self.scratch.fresh_wires.sort_unstable_by_key(|w| w.0);
 
         let mut pin_cursor = 0usize;
         let mut label_cursor = 0usize;
@@ -662,81 +751,38 @@ impl Circuit {
             let net_row = self.scratch.touched_nets[ti];
             let r = net_row.index();
             let is_created = self.scratch.net_created[r] == stamp;
-            let is_membership_dirty = self.scratch.net_membership_dirty[r] == stamp;
-            if !is_created {
-                self.tier0_clear_net_findings(net_row);
-            }
+            let is_stale = is_created || self.scratch.net_stale[r] == stamp;
 
-            // Advance incoming cursors past any retired targets (shouldn't happen, defensive) and
-            // collect incoming pins/labels for `net_row`.
-            while pin_cursor < self.scratch.incoming_pins.len()
-                && self.scratch.incoming_pins[pin_cursor].0 < net_row
+            let pin_in = group_of(&self.scratch.incoming_pins, &mut pin_cursor, net_row);
+            let label_in = group_of(&self.scratch.incoming_labels, &mut label_cursor, net_row);
+
+            // Only wires touched a net that has pins or labels: nothing derived reads wires there.
+            let is_island = self.net_pin_ranges[r].len == 0 && self.net_label_ranges[r].len == 0;
+            if !is_stale && !is_island {
+                continue;
+            }
+            self.derived_nets.push(net_row);
+
+            // Members that stayed and did not change keep their relative CD18 order; arrivals
+            // and edited members are sorted on their own and merged in.
+            self.scratch.survivors.clear();
+            for &pin_row in &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()] {
+                if self.pin_nets[pin_row.index()] == net_row
+                    && self.scratch.pin_incoming_gen[pin_row.index()] != stamp
+                {
+                    self.scratch.survivors.push(pin_row);
+                }
+            }
+            self.scratch.label_survivors.clear();
+            for &label_id in &self.csr_labels[self.net_label_ranges[r].as_usize_range()] {
+                if self.label_id_to_net[label_id.0 as usize] == net_row.0
+                    && self.scratch.label_incoming_gen[label_id.0 as usize] != stamp
+                {
+                    self.scratch.label_survivors.push(label_id);
+                }
+            }
             {
-                pin_cursor += 1;
-            }
-            let pin_in_start = pin_cursor;
-            while pin_cursor < self.scratch.incoming_pins.len()
-                && self.scratch.incoming_pins[pin_cursor].0 == net_row
-            {
-                pin_cursor += 1;
-            }
-
-            while label_cursor < self.scratch.incoming_labels.len()
-                && self.scratch.incoming_labels[label_cursor].0 < net_row
-            {
-                label_cursor += 1;
-            }
-            let label_in_start = label_cursor;
-            while label_cursor < self.scratch.incoming_labels.len()
-                && self.scratch.incoming_labels[label_cursor].0 == net_row
-            {
-                label_cursor += 1;
-            }
-
-            // Stage candidate pin & label lists in `scratch`.
-            self.scratch.pins.clear();
-            self.scratch.labels.clear();
-
-            if is_created {
-                for &(_, pin_row) in &self.scratch.incoming_pins[pin_in_start..pin_cursor] {
-                    self.scratch.pins.push(pin_row);
-                }
-                for &(_, label_id) in &self.scratch.incoming_labels[label_in_start..label_cursor] {
-                    self.scratch.labels.push(label_id);
-                }
-            } else if is_membership_dirty {
-                for &pin_row in &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()] {
-                    if self.pin_nets[pin_row.index()] == net_row
-                        && self.scratch.pin_incoming_gen[pin_row.index()] != stamp
-                    {
-                        self.scratch.pins.push(pin_row);
-                    }
-                }
-                for &(_, pin_row) in &self.scratch.incoming_pins[pin_in_start..pin_cursor] {
-                    self.scratch.pins.push(pin_row);
-                }
-                for &label_id in &self.csr_labels[self.net_label_ranges[r].as_usize_range()] {
-                    if self.label_id_to_net[label_id.0 as usize] == net_row.0
-                        && self.scratch.label_incoming_gen[label_id.0 as usize] != stamp
-                    {
-                        self.scratch.labels.push(label_id);
-                    }
-                }
-                for &(_, label_id) in &self.scratch.incoming_labels[label_in_start..label_cursor] {
-                    self.scratch.labels.push(label_id);
-                }
-            } else {
-                self.scratch
-                    .pins
-                    .extend_from_slice(&self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()]);
-                self.scratch
-                    .labels
-                    .extend_from_slice(&self.csr_labels[self.net_label_ranges[r].as_usize_range()]);
-            }
-
-            // Sort pins and labels in CD18 order.
-            if self.scratch.pins.len() > 1 {
-                let key_cols = PinKeyCols {
+                let key_cols = crate::graph::PinKeyCols {
                     doc,
                     interner: &self.interner,
                     part_ids: &self.part_ids,
@@ -750,29 +796,30 @@ impl Circuit {
                     pin_numbers: &self.pin_numbers,
                     pin_positions: &self.pin_positions,
                 };
-                self.scratch
-                    .pins
-                    .sort_unstable_by(|&a, &b| key_cols.pin_key(a).cmp_cd18(&key_cols.pin_key(b)));
-            }
-            if self.scratch.labels.len() > 1 {
-                self.scratch.labels.sort_unstable_by(|&a, &b| {
+                let arrivals = &mut self.scratch.incoming_pins[pin_in];
+                arrivals.sort_unstable_by(|&(_, a), &(_, b)| key_cols.cmp_pins(a, b));
+                merge_members(
+                    &self.scratch.survivors,
+                    arrivals,
+                    &mut self.scratch.pins,
+                    |a, b| key_cols.cmp_pins(a, b),
+                );
+                let cmp_labels = |a: LabelId, b: LabelId| {
                     make_label_sort_key(doc, a).cmp_cd18(&make_label_sort_key(doc, b))
-                });
+                };
+                let arrivals = &mut self.scratch.incoming_labels[label_in];
+                arrivals.sort_unstable_by(|&(_, a), &(_, b)| cmp_labels(a, b));
+                merge_members(
+                    &self.scratch.label_survivors,
+                    arrivals,
+                    &mut self.scratch.labels,
+                    cmp_labels,
+                );
             }
 
             // Find anchor wire only for wire-only islands.
             let anchor_wire = if self.scratch.pins.is_empty() && self.scratch.labels.is_empty() {
-                self.scratch.wires.clear();
-                doc.net_wires(self.net_ids[r], &mut self.scratch.wires);
-                let mut best: Option<(WireId, WireSortKey)> = None;
-                for &wire_id in &self.scratch.wires {
-                    let wire = *doc.wire(wire_id).expect("live wire exists");
-                    let cand = WireSortKey::from_wire(wire_id, wire);
-                    if best.is_none_or(|(_, b)| cand < b) {
-                        best = Some((wire_id, cand));
-                    }
-                }
-                best.map(|(w, _)| w)
+                self.island_anchor(doc, change, net_row, is_created)
             } else {
                 None
             };
@@ -798,6 +845,34 @@ impl Circuit {
                 &mut self.scratch.seen_ground_parts,
                 &mut self.scratch.name_buf,
             );
+
+            // Even if `(PartId, u32)` pin refs stay equal across a same-batch delete+add of the
+            // same PartId, `csr_pin_rows` must follow the newly allocated PinRows.
+            let pin_rows_changed = !is_created
+                && self.scratch.pins.as_slice()
+                    != &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()];
+
+            // The net keeps its CD18 place unless what it sorts by changed.
+            let reorder = is_created || self.sort_anchor_changed(change, net_row, anchor_wire);
+            if reorder {
+                let hint = self
+                    .scratch
+                    .pins
+                    .first()
+                    .and_then(|pin| self.scratch.order_pin_hint.get(pin.index()))
+                    .filter(|&&(at_stamp, _)| at_stamp == stamp)
+                    .map(|&(_, at)| at);
+                let hint = if is_created {
+                    hint
+                } else {
+                    let old = self.net_order_pos[r];
+                    self.unorder_net(net_row);
+                    Some(hint.unwrap_or(old))
+                };
+                self.scratch
+                    .order_insert
+                    .push((net_row, hint.unwrap_or(ROW_NONE)));
+            }
 
             if is_created {
                 write_pin_csr_slice(
@@ -827,15 +902,14 @@ impl Circuit {
                     &mut self.csr_ground_free,
                 );
 
-                self.key_to_net.insert(derived.key.clone(), net_row);
-                self.name_to_nets
-                    .get_or_default(derived.display_name_id)
-                    .push(net_row);
-                for &cand_id in &self.scratch.candidates {
-                    self.name_to_nets.get_or_default(cand_id).push(net_row);
-                }
-
                 self.net_keys[r] = derived.key;
+                self.key_to_net.insert(net_row, &self.net_keys);
+                self.name_to_nets.push(derived.display_name_id, net_row);
+                for &cand_id in &self.scratch.candidates {
+                    self.name_to_nets.push(cand_id, net_row);
+                }
+                self.scratch.renamed.push(net_row);
+
                 self.net_display_names[r] = derived.display_name_id;
                 self.net_kinds[r] = derived.kind;
                 self.net_kind_evidence[r] = derived.evidence;
@@ -859,19 +933,15 @@ impl Circuit {
                     || self.scratch.labels.as_slice() != old_labels
                     || self.scratch.ground.as_slice() != old_ground;
 
-                // Even if `(PartId, u32)` pin refs stayed equal across a same-batch delete+add of
-                // the same PartId, keep `csr_pin_rows` matching the newly allocated PinRows.
-                let pin_rows_changed = is_membership_dirty
-                    && self.scratch.pins.as_slice()
-                        != &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()];
+                if names_changed || reorder {
+                    self.scratch.renamed.push(net_row);
+                }
 
                 if logical_changed {
                     if key_changed {
-                        if self.key_to_net.get(&self.net_keys[r]) == Some(&net_row) {
-                            self.key_to_net.remove(&self.net_keys[r]);
-                        }
-                        self.key_to_net.insert(derived.key.clone(), net_row);
+                        self.key_to_net.remove(net_row, &self.net_keys);
                         self.net_keys[r] = derived.key;
+                        self.key_to_net.insert(net_row, &self.net_keys);
                     }
 
                     if names_changed {
@@ -879,16 +949,14 @@ impl Circuit {
                         self.scratch.old_candidates.clear();
                         self.scratch.old_candidates.extend_from_slice(old_cands);
 
-                        remove_net_from_name_bucket(&mut self.name_to_nets, old_disp, net_row);
+                        self.name_to_nets.remove(old_disp, net_row);
                         for &old_cand in &self.scratch.old_candidates {
-                            remove_net_from_name_bucket(&mut self.name_to_nets, old_cand, net_row);
+                            self.name_to_nets.remove(old_cand, net_row);
                         }
 
-                        self.name_to_nets
-                            .get_or_default(derived.display_name_id)
-                            .push(net_row);
+                        self.name_to_nets.push(derived.display_name_id, net_row);
                         for &cand_id in &self.scratch.candidates {
-                            self.name_to_nets.get_or_default(cand_id).push(net_row);
+                            self.name_to_nets.push(cand_id, net_row);
                         }
                         self.net_display_names[r] = derived.display_name_id;
                     }
@@ -937,178 +1005,267 @@ impl Circuit {
                 }
             }
 
+            let hint_changed = self.tier0.net_ground_name_hint[r] != derived.has_ground_name_hint;
             self.tier0.net_ground_name_hint[r] = derived.has_ground_name_hint;
-            self.scratch.order_insert.push(net_row);
+            // Findings that read only this record stay put unless it changes. `names.multiple`
+            // also sorts by label position, so a net that has it is always refreshed.
+            let record_changed = is_created
+                || hint_changed
+                || self.net_changed_at[r] == doc_revision
+                || pin_rows_changed
+                || self.net_candidate_ranges[r].len > 0
+                || self.tier0.net_names_multiple_active[r];
+            if record_changed {
+                self.scratch.net_displaced[r] = stamp;
+            }
         }
+    }
+
+    /// Clears the findings of every re-derived net whose record or CD18 place changed, leaving
+    /// those nets listed for [`Circuit::tier0_reconcile`] to restate.
+    fn clear_displaced_findings(&mut self) {
+        let stamp = self.scratch.mark_gen;
+        self.scratch.refresh_nets.clear();
+        for i in 0..self.derived_nets.len() {
+            let net_row = self.derived_nets[i];
+            if self.scratch.net_displaced[net_row.index()] != stamp {
+                continue;
+            }
+            if self.scratch.net_created[net_row.index()] != stamp {
+                self.tier0_clear_net_findings(net_row);
+            }
+            self.scratch.refresh_nets.push(net_row);
+        }
+    }
+
+    /// Whether the member `row` sorts by under CD18 differs from before this update. Compares the
+    /// still-unwritten CSR slices with the newly merged members.
+    fn sort_anchor_changed(&self, change: &Change, row: NetRow, anchor: Option<WireId>) -> bool {
+        let stamp = self.scratch.mark_gen;
+        let r = row.index();
+        let old_pins = &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()];
+        let old_labels = &self.csr_labels[self.net_label_ranges[r].as_usize_range()];
+        if let Some(&pin) = self.scratch.pins.first() {
+            old_pins.first() != Some(&pin) || self.scratch.pin_incoming_gen[pin.index()] == stamp
+        } else if let Some(&label) = self.scratch.labels.first() {
+            !old_pins.is_empty()
+                || old_labels.first() != Some(&label)
+                || self.scratch.label_incoming_gen[label.0 as usize] == stamp
+        } else {
+            self.island_key_wire(row) != anchor
+                || anchor.is_none_or(|wire| self.wire_geometry_changed(change, wire))
+        }
+    }
+
+    /// Whether `wire` was added or had its endpoints changed by this update.
+    fn wire_geometry_changed(&self, change: &Change, wire: WireId) -> bool {
+        change
+            .modified_wires
+            .binary_search_by_key(&wire.0, |w| w.0)
+            .is_ok()
+            || self
+                .scratch
+                .fresh_wires
+                .binary_search_by_key(&wire.0, |w| w.0)
+                .is_ok()
+    }
+
+    /// The CK1 anchor of the bare wire island `row`.
+    ///
+    /// Its wires are those it kept, those that moved in, and those added. While the previous
+    /// anchor of every contributing net is still here unchanged, the new anchor is the lowest of
+    /// those anchors and the added or edited wires; otherwise the island is scanned.
+    fn island_anchor(
+        &mut self,
+        doc: &Doc,
+        change: &Change,
+        row: NetRow,
+        is_created: bool,
+    ) -> Option<WireId> {
+        let net_id = self.net_ids[row.index()];
+        let mut best: Option<(WireSortKey, WireId)> = None;
+
+        let first = self
+            .scratch
+            .wire_sources
+            .partition_point(|&(to, _)| to < net_id);
+        let kept = (!is_created).then(|| self.island_key_wire(row));
+        let moved_in = self.scratch.wire_sources[first..]
+            .iter()
+            .take_while(|&&(to, _)| to == net_id)
+            .map(|&(_, anchor)| anchor);
+        let mut carried = true;
+        for anchor in kept.into_iter().chain(moved_in) {
+            match anchor {
+                Some(wire)
+                    if doc.net_of(wire) == Some(net_id)
+                        && !self.wire_geometry_changed(change, wire) =>
+                {
+                    offer_anchor(doc, &mut best, wire);
+                }
+                _ => {
+                    carried = false;
+                    break;
+                }
+            }
+        }
+
+        if carried {
+            let first = self
+                .scratch
+                .wire_candidates
+                .partition_point(|&(r, _)| r < row);
+            for &(_, wire) in self.scratch.wire_candidates[first..]
+                .iter()
+                .take_while(|&&(r, _)| r == row)
+            {
+                offer_anchor(doc, &mut best, wire);
+            }
+            if let Some((_, wire)) = best {
+                return Some(wire);
+            }
+        }
+
+        best = None;
+        self.scratch.wires.clear();
+        doc.net_wires(net_id, &mut self.scratch.wires);
+        for &wire in &self.scratch.wires {
+            offer_anchor(doc, &mut best, wire);
+        }
+        best.map(|(_, wire)| wire)
     }
 
     fn update_cd18_net_order(&mut self, doc: &Doc) {
-        let stamp = self.scratch.mark_gen;
-        let net_live = &self.net_live;
-        let net_mark_gen = &self.scratch.net_mark_gen;
-        self.net_rows_ordered
-            .retain(|&r| net_live[r.index()] && net_mark_gen[r.index()] != stamp);
-
-        let key_cols = PinKeyCols {
-            doc,
-            interner: &self.interner,
-            part_ids: &self.part_ids,
-            part_designators: &self.part_designators,
-            part_values: &self.part_values,
-            part_symbols: &self.part_symbols,
-            part_bodies: &self.part_bodies,
-            part_pin_ranges: &self.part_pin_ranges,
-            pin_part_rows: &self.pin_part_rows,
-            pin_indices: &self.pin_indices,
-            pin_numbers: &self.pin_numbers,
-            pin_positions: &self.pin_positions,
-        };
-
-        let order_cols = NetOrderCols {
-            key_cols: &key_cols,
-            net_keys: &self.net_keys,
-            net_pin_ranges: &self.net_pin_ranges,
-            csr_pin_rows: &self.csr_pin_rows,
-            net_label_ranges: &self.net_label_ranges,
-            csr_labels: &self.csr_labels,
-        };
-
-        let cmp_rows = |a: NetRow, b: NetRow| -> Ordering { order_cols.cmp_rows(a, b) };
-
-        if !self.scratch.order_insert.is_empty() {
-            self.scratch
-                .order_insert
-                .sort_unstable_by(|&a, &b| cmp_rows(a, b));
-
-            if self.scratch.order_insert.len() <= 4 {
-                for &row in &self.scratch.order_insert {
-                    let pos = self
-                        .net_rows_ordered
-                        .partition_point(|&other| cmp_rows(other, row) == Ordering::Less);
-                    self.net_rows_ordered.insert(pos, row);
-                }
-            } else {
-                // Linear O(N + k) backward merge into `net_rows_ordered`.
-                let old_len = self.net_rows_ordered.len();
-                let add_len = self.scratch.order_insert.len();
-                self.net_rows_ordered.resize(old_len + add_len, NetRow(0));
-                let mut i = old_len;
-                let mut j = add_len;
-                let mut out = old_len + add_len;
-                while i > 0 && j > 0 {
-                    out -= 1;
-                    let left = self.net_rows_ordered[i - 1];
-                    let right = self.scratch.order_insert[j - 1];
-                    if cmp_rows(left, right) == Ordering::Greater {
-                        self.net_rows_ordered[out] = left;
-                        i -= 1;
-                    } else {
-                        self.net_rows_ordered[out] = right;
-                        j -= 1;
-                    }
-                }
-                while j > 0 {
-                    out -= 1;
-                    j -= 1;
-                    self.net_rows_ordered[out] = self.scratch.order_insert[j];
-                }
+        let mut splice = std::mem::take(&mut self.scratch.order);
+        let mut inserts = std::mem::take(&mut self.scratch.order_insert);
+        if splice.has_removals() || !inserts.is_empty() {
+            splice.seal_removals();
+            let len = self.net_rows_ordered.len();
+            let stamp = self.scratch.mark_gen;
+            // Each insert's hint becomes its position.
+            for (row, place) in &mut inserts {
+                let hint = (*place != ROW_NONE).then_some(*place as usize);
+                let at = splice.lower_bound(len, hint, |i| {
+                    self.cmp_cd18_net_rows(doc, self.net_rows_ordered[i], *row) == Ordering::Less
+                });
+                *place = u32::try_from(at).expect("net row overflow");
             }
-
-            // Re-sort any multi-net `name_to_nets` buckets touched by reordered nets.
-            for &row in &self.scratch.order_insert {
+            inserts.sort_unstable_by(|&(a, at_a), &(b, at_b)| {
+                at_a.cmp(&at_b)
+                    .then_with(|| self.cmp_cd18_net_rows(doc, a, b))
+            });
+            // Nets that go back into the places they left, still in their old relative order,
+            // have not moved among the others; every other insert is a displaced net.
+            let mut last_kept: Option<u32> = None;
+            for &(row, at) in &inserts {
+                splice.insert(at as usize);
                 let r = row.index();
-                let disp = self.net_display_names[r];
-                if let Some(list) = self.name_to_nets.get_mut(&disp)
-                    && list.len() > 1
+                let old = self.net_order_pos[r];
+                if self.scratch.net_created[r] != stamp
+                    && splice.refills(at as usize, old as usize)
+                    && last_kept.is_none_or(|kept| old > kept)
                 {
-                    list.sort_unstable_by(|&a, &b| cmp_rows(a, b));
+                    last_kept = Some(old);
+                } else {
+                    self.scratch.net_displaced[r] = stamp;
                 }
-                for i in self.net_candidate_ranges[r].as_usize_range() {
-                    let cand_id = self.csr_candidates[i];
-                    if let Some(list) = self.name_to_nets.get_mut(&cand_id)
-                        && list.len() > 1
-                    {
-                        list.sort_unstable_by(|&a, &b| cmp_rows(a, b));
-                    }
+            }
+            let new_len = splice.new_len(len);
+            if new_len > len {
+                self.net_rows_ordered.resize(new_len, NetRow(ROW_NONE));
+            }
+            splice.apply(len, |range, left, k| {
+                rotate_column(&mut self.net_rows_ordered, range, left, k);
+            });
+            for (&slot, &(row, _)) in splice.inserted_slots().iter().zip(&inserts) {
+                self.net_rows_ordered[slot as usize] = row;
+                self.net_order_pos[row.index()] = slot;
+            }
+            self.net_rows_ordered.truncate(new_len);
+            for range in splice.moved_ranges() {
+                for at in range {
+                    let row = self.net_rows_ordered[at];
+                    self.net_order_pos[row.index()] = u32::try_from(at).expect("net row overflow");
                 }
             }
         }
+        self.scratch.order = splice;
+        inserts.clear();
+        self.scratch.order_insert = inserts;
+
+        // Re-sort, once each, the names shared by several nets that a renamed or re-anchored net
+        // carries.
+        let mut names = std::mem::take(&mut self.name_to_nets);
+        let mut shared = std::mem::take(&mut self.scratch.renamed_names);
+        shared.clear();
+        for &row in &self.scratch.renamed {
+            let r = row.index();
+            let candidates = &self.csr_candidates[self.net_candidate_ranges[r].as_usize_range()];
+            for &name in std::iter::once(&self.net_display_names[r]).chain(candidates) {
+                if names.shared_mut(name).is_some() {
+                    shared.push(name);
+                }
+            }
+        }
+        // Id order only groups repeats; each bucket itself is put into CD18 order.
+        shared.sort_unstable_by_key(|name| name.raw());
+        shared.dedup();
+        for &name in &shared {
+            if let Some(list) = names.shared_mut(name) {
+                list.sort_unstable_by(|&a, &b| self.cmp_cd18_net_rows(doc, a, b));
+            }
+        }
+        self.scratch.renamed_names = shared;
+        self.name_to_nets = names;
     }
 }
 
-struct NetOrderCols<'a> {
-    key_cols: &'a PinKeyCols<'a>,
-    net_keys: &'a [CircuitKey],
-    net_pin_ranges: &'a [CsrRange],
-    csr_pin_rows: &'a [PinRow],
-    net_label_ranges: &'a [CsrRange],
-    csr_labels: &'a [LabelId],
-}
-
-impl NetOrderCols<'_> {
-    fn cmp_rows(&self, a: NetRow, b: NetRow) -> Ordering {
-        let ra = a.index();
-        let rb = b.index();
-        let pins_a = &self.csr_pin_rows[self.net_pin_ranges[ra].as_usize_range()];
-        let pins_b = &self.csr_pin_rows[self.net_pin_ranges[rb].as_usize_range()];
-        let labels_a = &self.csr_labels[self.net_label_ranges[ra].as_usize_range()];
-        let labels_b = &self.csr_labels[self.net_label_ranges[rb].as_usize_range()];
-        let wire_a = if pins_a.is_empty() && labels_a.is_empty() {
-            if let CircuitKey::Wire(wire_id) = self.net_keys[ra] {
-                let wire = *self
-                    .key_cols
-                    .doc
-                    .wire(wire_id)
-                    .expect("live anchor wire exists");
-                Some(WireSortKey::from_wire(wire_id, wire))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let wire_b = if pins_b.is_empty() && labels_b.is_empty() {
-            if let CircuitKey::Wire(wire_id) = self.net_keys[rb] {
-                let wire = *self
-                    .key_cols
-                    .doc
-                    .wire(wire_id)
-                    .expect("live anchor wire exists");
-                Some(WireSortKey::from_wire(wire_id, wire))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        cmp_cd18_net_repr(
-            pins_a,
-            labels_a,
-            wire_a,
-            pins_b,
-            labels_b,
-            wire_b,
-            self.key_cols,
-        )
+/// Keeps `best` at the lowest CK1 wire offered so far.
+fn offer_anchor(doc: &Doc, best: &mut Option<(WireSortKey, WireId)>, wire: WireId) {
+    let key = WireSortKey::from_wire(wire, *doc.wire(wire).expect("live wire exists"));
+    if best.is_none_or(|(current, _)| key < current) {
+        *best = Some((key, wire));
     }
 }
 
-fn remove_net_from_name_bucket(
-    name_to_nets: &mut LookupMap<StrId, SmallVec<[NetRow; 1]>>,
-    name_id: StrId,
-    net_row: NetRow,
+/// The range of `entries` (sorted by net) addressed to `row`, advancing `cursor` past it.
+fn group_of<T>(entries: &[(NetRow, T)], cursor: &mut usize, row: NetRow) -> std::ops::Range<usize> {
+    while *cursor < entries.len() && entries[*cursor].0 < row {
+        *cursor += 1;
+    }
+    let start = *cursor;
+    while *cursor < entries.len() && entries[*cursor].0 == row {
+        *cursor += 1;
+    }
+    start..*cursor
+}
+
+/// Merges the sorted `arrivals` into the sorted `survivors`, galloping so that a few arrivals
+/// into a large net, or one large block, cost few comparisons.
+fn merge_members<T: Copy>(
+    survivors: &[T],
+    arrivals: &[(NetRow, T)],
+    out: &mut Vec<T>,
+    mut cmp: impl FnMut(T, T) -> Ordering,
 ) {
-    let should_remove_key = if let Some(list) = name_to_nets.get_mut(&name_id) {
-        if let Some(pos) = list.iter().position(|&r| r == net_row) {
-            list.remove(pos);
+    out.clear();
+    let mut at = 0usize;
+    for &(_, item) in arrivals {
+        let mut low = at;
+        let mut high = at;
+        let mut step = 1usize;
+        while high < survivors.len() && cmp(survivors[high], item) == Ordering::Less {
+            low = high + 1;
+            high += step;
+            step *= 2;
         }
-        list.is_empty()
-    } else {
-        false
-    };
-    if should_remove_key {
-        name_to_nets.remove(&name_id);
+        let high = high.min(survivors.len());
+        let place = low + survivors[low..high].partition_point(|&s| cmp(s, item) == Ordering::Less);
+        out.extend_from_slice(&survivors[at..place]);
+        out.push(item);
+        at = place;
     }
+    out.extend_from_slice(&survivors[at..]);
 }
 
 fn write_csr_slice<T: Copy>(

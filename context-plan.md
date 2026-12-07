@@ -365,9 +365,10 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   order is deterministic by construction. Slices an edit grows move to the end behind a
   free list; compaction runs at idle, never inside `update`, once free space passes a quarter
   of the array.
-- Designators, net names and values are interned to `u32` with a small in-crate interner (one
-  byte buffer, a `rustc-hash` map, a vector). Interner order depends on insertion order, so
-  output is never sorted by interned id.
+- Designators, net names and values are interned to `u32` with a small in-crate interner: one
+  byte buffer, an offset vector, and a compact open-addressed index from a 32-bit `FxHasher`
+  hash (`rustc-hash`) to the id, which stores no keys and compares against the buffer. Interner
+  order depends on insertion order, so output is never sorted by interned id.
 - No hash map is ever iterated into output. `omnia-circuit` carries a crate-level
   `clippy.toml` that disallows iterating `FxHashMap` and `HashMap` (CINV10).
 - Rendering writes straight into one reused `Vec<u8>` per host: no `serde_json::Value`, no

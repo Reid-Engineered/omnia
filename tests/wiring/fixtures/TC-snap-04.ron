@@ -1,0 +1,28 @@
+// TC-snap-04: Target exactly at the radius -> accepted (3-4-5 triangle: 6 px, 8 px -> 10 px = Lattice(1)).
+(
+    id: "TC-snap-04",
+    description: "Target exactly at the radius",
+    initial: (
+        parts: [
+            (
+                designator: "P0",
+                at: Nm(1500000, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(0, 0), Grid(0, 0)),
+            ),
+        ],
+    ),
+    action: Snap(
+        probes: [
+            (
+                cursor: Nm(738000, 1016000),
+                expected: Pin(part: 0, pin: 0, at: Nm(1500000, 0)),
+            ),
+            (
+                cursor: Nm(737999, 1016000),
+                expected: Grid(Grid(0, 0)),
+            ),
+        ],
+    ),
+    expected: SnapMatch,
+)

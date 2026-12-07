@@ -35,7 +35,7 @@ use crate::chrome::toolbar::{
     IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PlaceCategory, TOOLBAR_GROUP_GAP,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{
     BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
 };
@@ -243,6 +243,7 @@ pub struct PartPicker {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
+    theme_observer: ThemeObserver,
 }
 
 impl PartPicker {
@@ -265,6 +266,7 @@ impl PartPicker {
             }
         });
         Self {
+            theme_observer: ThemeObserver::default(),
             state,
             categories: part_menu(&library)
                 .into_iter()
@@ -625,11 +627,9 @@ impl PartPicker {
         let popover = PickerPopover::InUse;
         let enabled = self.in_use_total > 0;
         let label = in_use_label(self.in_use_total);
-        let text_color = if enabled {
-            active.text_primary
-        } else {
-            active.text_muted
-        };
+        // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1 on
+        // `bg/inset`; use `text/primary`.
+        let text_color = active.text_primary;
         let open_here = self.open == Some(popover);
         let focus_visible =
             enabled && self.in_use_focus.is_focused(window) && window.last_input_was_keyboard();
@@ -662,11 +662,11 @@ impl PartPicker {
                     .text_color(theme::color(text_color))
                     .child(label),
             )
-            .child(Icon::new("chevron-down").size(px(16.0)).color(if enabled {
-                active.text_secondary
-            } else {
-                active.text_muted
-            }));
+            .child(Icon::new("chevron-down").size(px(16.0)).color(
+                // UQ1/UD20: `text/muted` on `bg/inset` fails 3.0:1 in Gray; step up to
+                // `text/secondary` (4.43:1).
+                active.text_secondary,
+            ));
         let trigger = no_pointer_focus(trigger).track_focus(&in_use_focus);
         let trigger = if enabled {
             trigger
@@ -739,6 +739,7 @@ fn step_highlight(current: Option<usize>, rows: usize, forward: bool) -> Option<
 impl Render for PartPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        self.theme_observer.theme(cx);
         let bounds = self.bounds.clone();
         let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {

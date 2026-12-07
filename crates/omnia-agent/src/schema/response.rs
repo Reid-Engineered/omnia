@@ -17,9 +17,14 @@ use serde::{
 use serde_json::Value;
 
 use super::codec::{
-    Bounds, DocId, ItemRef, JobId, LabelRef, OrientName, PartRef, Point, PreviewId, WireRef,
+    Bounds, DocId, FiniteNum, ItemRef, JobId, LabelRef, OrientName, PartRef, Point, PreviewId,
+    WireRef,
 };
-use super::{json::schema_value, request::parse_strict_raw, validate::validate};
+use super::{
+    json::schema_value,
+    request::{EngineName, MeasureName, is_sim_op, parse_sim_raw, parse_strict_raw},
+    validate::validate,
+};
 use crate::{AgentError, Catalog, OpName, SCHEMA, catalog::spec, error::BlockerDto};
 
 /// A warning on a response. Schema version 1 defines no warning codes and emits none.
@@ -147,7 +152,7 @@ pub struct PinRef {
 }
 
 /// A net's canonical key (AD8): its lowest pin, else its lowest wire, else its lowest label.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NetKey {
     Pin { part: PartRef, pin: u32 },
@@ -530,6 +535,143 @@ pub struct RenderSvgResult {
     pub svg: String,
 }
 
+/// ERC severity on the wire (`SD8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErcSeverityDto {
+    Error,
+    Warning,
+    Info,
+}
+
+/// ERC code on the wire (`SD8`, `XD9`; retired `ERC007` is absent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ErcCodeDto {
+    #[serde(rename = "ERC001")]
+    Erc001,
+    #[serde(rename = "ERC002")]
+    Erc002,
+    #[serde(rename = "ERC003")]
+    Erc003,
+    #[serde(rename = "ERC004")]
+    Erc004,
+    #[serde(rename = "ERC005")]
+    Erc005,
+    #[serde(rename = "ERC006")]
+    Erc006,
+    #[serde(rename = "ERC008")]
+    Erc008,
+    #[serde(rename = "ERC009")]
+    Erc009,
+    #[serde(rename = "ERC010")]
+    Erc010,
+}
+
+/// One ERC diagnostic on the wire (`SD8`, `SD14`); solver node ids never appear (`XD4`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErcDiagnosticDto {
+    pub severity: ErcSeverityDto,
+    pub code: ErcCodeDto,
+    pub parts: Vec<PartRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nets: Vec<NetKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_net: Option<String>,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+/// The result of `sim_erc` (`SD14`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimErcResult {
+    pub diagnostics: Vec<ErcDiagnosticDto>,
+    pub blocks_run: bool,
+}
+
+/// The result of `sim_run`: the started job (its id is the `sim_run_id`).
+pub type SimRunResult = JobState;
+
+/// Trace kind returned by `sim_results` (`SD2`, `SD14`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimTraceKind {
+    OperatingPoint,
+    Dc,
+    Transient,
+    Ac,
+}
+
+/// One operating-point row `{signal, value}` with finite numbers (`SD14`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimOpEntry {
+    pub signal: String,
+    pub value: FiniteNum,
+}
+
+/// One waveform sample `{x, y}` with finite numbers (`SD14`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimSample {
+    pub x: FiniteNum,
+    pub y: FiniteNum,
+}
+
+/// One AC sample `{hz, magnitude, phase_deg}` with finite numbers (`SD14`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimAcSample {
+    pub hz: FiniteNum,
+    pub magnitude: FiniteNum,
+    pub phase_deg: FiniteNum,
+}
+
+/// The result of `sim_results`: one signal's paged slice or operating-point table (`SD14`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimResultsResult {
+    pub sim_run_id: JobId,
+    pub engine: EngineName,
+    pub kind: SimTraceKind,
+    pub signals: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operating_point: Vec<SimOpEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<SimSample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ac_samples: Vec<SimAcSample>,
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// One measured value; omitted `value` means undefined for the signal (`SD14`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimMeasureEntry {
+    pub name: MeasureName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<FiniteNum>,
+}
+
+/// The result of `sim_measure` (`SD14`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimMeasureResult {
+    pub sim_run_id: JobId,
+    pub signal: String,
+    pub measures: Vec<SimMeasureEntry>,
+}
+
 /// The result of a successful request. Which variant answers which operation is fixed by
 /// [`Output::decode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,6 +694,10 @@ pub enum Output {
     RenderSvg(RenderSvgResult),
     Job(JobState),
     JobStarted(JobState),
+    SimErc(SimErcResult),
+    SimRun(JobState),
+    SimResults(SimResultsResult),
+    SimMeasure(SimMeasureResult),
 }
 
 fn result_of<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
@@ -580,6 +726,10 @@ impl Output {
             OpName::RenderSvg => Self::RenderSvg(result_of(value)?),
             OpName::ApplyJob => Self::JobStarted(result_of(value)?),
             OpName::JobStatus | OpName::JobCancel => Self::Job(result_of(value)?),
+            OpName::SimErc => Self::SimErc(result_of(value)?),
+            OpName::SimRun => Self::SimRun(result_of(value)?),
+            OpName::SimResults => Self::SimResults(result_of(value)?),
+            OpName::SimMeasure => Self::SimMeasure(result_of(value)?),
         })
     }
 
@@ -601,7 +751,11 @@ impl Output {
             | Self::Route(_)
             | Self::Snap(_)
             | Self::Hit(_)
-            | Self::RenderSvg(_) => true,
+            | Self::RenderSvg(_)
+            | Self::SimErc(_)
+            | Self::SimRun(_)
+            | Self::SimResults(_)
+            | Self::SimMeasure(_) => true,
             Self::Capabilities(_) | Self::RequestStatus(_) | Self::Job(_) => false,
         }
     }
@@ -628,6 +782,10 @@ impl Output {
                 | (Self::Hit(_), OpName::Hit)
                 | (Self::RenderSvg(_), OpName::RenderSvg)
                 | (Self::Job(_), OpName::JobStatus | OpName::JobCancel)
+                | (Self::SimErc(_), OpName::SimErc)
+                | (Self::SimRun(_), OpName::SimRun)
+                | (Self::SimResults(_), OpName::SimResults)
+                | (Self::SimMeasure(_), OpName::SimMeasure)
         )
     }
 }
@@ -651,7 +809,10 @@ impl Serialize for Output {
             Self::Snap(v) => v.serialize(s),
             Self::Hit(v) => v.serialize(s),
             Self::RenderSvg(v) => v.serialize(s),
-            Self::Job(v) | Self::JobStarted(v) => v.serialize(s),
+            Self::Job(v) | Self::JobStarted(v) | Self::SimRun(v) => v.serialize(s),
+            Self::SimErc(v) => v.serialize(s),
+            Self::SimResults(v) => v.serialize(s),
+            Self::SimMeasure(v) => v.serialize(s),
         }
     }
 }
@@ -734,7 +895,12 @@ impl Response {
     /// Decodes the response to a request of `op`: strict parsing, then the `<op>.response`
     /// schema, then the DTOs.
     pub fn from_slice(op: OpName, bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        Self::from_value(op, parse_strict_raw(bytes)?)
+        let value = if is_sim_op(op) {
+            parse_sim_raw(bytes)?
+        } else {
+            parse_strict_raw(bytes)?
+        };
+        Self::from_value(op, value)
     }
 
     /// Decodes the response to a request of `op` from a JSON value.
