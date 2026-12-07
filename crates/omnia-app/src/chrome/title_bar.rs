@@ -19,7 +19,7 @@
 //! from theme tokens only (UINV1).
 
 use super::menu_bar::MenuBar;
-use crate::theme;
+use crate::theme::{self, ThemeObserver};
 use crate::widgets::Icon;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Decorations, Div, Element, ElementId, Entity,
@@ -262,12 +262,14 @@ pub struct TitleBar {
     menu_bar: Entity<MenuBar>,
     title: SharedString,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl TitleBar {
     /// Creates the row around `menu_bar` with the title `Omnia`.
     pub fn new(menu_bar: Entity<MenuBar>) -> Self {
         Self {
+            theme_observer: ThemeObserver::default(),
             menu_bar,
             title: APP_NAME.into(),
             renders: 0,
@@ -347,7 +349,7 @@ fn window_control(control: WindowControl, cx: &App) -> Stateful<Div> {
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let controls = draws_window_controls(window);
         let mut row = div()
             .id("title-bar")
@@ -411,7 +413,9 @@ impl Render for TitleBar {
             labels_bounds,
             right_inset: controls_width,
             title: self.title.clone(),
-            text_color: theme::color(active.text_secondary),
+            // UQ1/UD20: Gray `text/secondary` on `bg/backdrop` is 4.25:1 (< 4.5:1), so use
+            // `text/primary`.
+            text_color: theme::color(active.text_primary),
         })
     }
 }

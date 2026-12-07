@@ -7,8 +7,9 @@ code, unit, limit, orientation, and text field below is checked in CI against th
 `crates/omnia-agent/schema/`. Every protocol example points to an exact transcript fixture under
 `crates/omnia-cli/tests/transcripts/` that runs byte-for-byte in CI.
 
-See [evidence.md](evidence.md) for the invariant, scenario and test evidence register, and
-[CHANGES.md](CHANGES.md) for schema and contract history.
+See [sim.md](sim.md) for the simulation tools contract (`sim_erc`, `sim_run`, `sim_results`,
+`sim_measure`; `S4.1`, `SD14`), [evidence.md](evidence.md) for the invariant, scenario and test
+evidence register, and [CHANGES.md](CHANGES.md) for schema and contract history.
 
 ## Evidence tiers
 
@@ -30,20 +31,23 @@ All counts match `omnia capabilities`, `omnia schema`, and `omnia mcp` for schem
 | --- | --- | --- |
 | Schema version | `omnia.agent/1` | `AK7` |
 | Pinned MCP protocol revisions | `3` | `AK1` (`2026-07-28`, `2025-11-25`, `2025-06-18`) |
-| Available operations / MCP tools | `21` | `omnia capabilities` (`operations`) |
+| Available operations / MCP tools | `25` | `omnia capabilities` (`operations`) |
 | Edit operations | `7` | `omnia capabilities` (`edit_operations`) |
-| Structured error codes | `33` | `omnia capabilities` (`error_codes`) |
-| Retryable error codes | `4` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error` |
+| Structured error codes | `38` | `omnia capabilities` (`error_codes`) |
+| Retryable error codes | `5` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error`, `sim_not_ready` |
 | Orientations | `8` | `omnia capabilities` (`orientations`) |
 | Text fields | `3` | `omnia capabilities` (`text_fields`) |
-| Committed JSON Schema files | `65` | `crates/omnia-agent/schema/` (`omnia schema`) |
+| Committed JSON Schema files | `77` | `crates/omnia-agent/schema/` (`omnia schema`) |
 | MCP-published symbol schemas | `2` | `omnia://schema/symbols`, `omnia://schema/symbol` |
 | Static MCP prompts | `3` | `prompts/list` |
 | Exact CI transcript fixture pairs | `8` | `crates/omnia-cli/tests/transcripts/` |
 
 ## Units and limits
 
-Points are `[x, y]` integer nanometres (`AK8`, `AD12`); floats never appear in the schema.
+Points are `[x, y]` integer nanometres (`AK8`, `AD12`); floats never appear in schematic or
+non-simulation schemas (`AD8`/`AD12`). Exclusively for `sim_*` payloads (`SD14`, `XD8`), finite
+IEEE-754 JSON numbers are permitted (`NaN`/`Inf` rejected, `-0.0` normalised to `0.0`, canonical
+shortest decimal for `AINV5`; see [sim.md](sim.md)).
 Item ids are 0-based typed strings (`part:0`, `wire:0`, `label:0`); document ids are `d<n>`
 starting at `d1` per session and are never reused.
 
@@ -94,6 +98,10 @@ and MCP `tools/list`.
 | `render_svg` | `omnia_render_svg` | `0` | `true` | `false` | `true` | `false` | `render_svg.params`, `render_svg.arguments`, `render_svg.response` | `implemented and tested` |
 | `job_status` | `omnia_job_status` | `0` | `true` | `false` | `true` | `false` | `job_status.params`, `job_status.arguments`, `job_status.response` | `implemented and tested` |
 | `job_cancel` | `omnia_job_cancel` | `0` | `false` | `false` | `false` | `false` | `job_cancel.params`, `job_cancel.arguments`, `job_cancel.response` | `implemented and tested` |
+| `sim_erc` | `omnia_sim_erc` | `0` | `true` | `false` | `true` | `false` | `sim_erc.params`, `sim_erc.arguments`, `sim_erc.response` | `implemented and tested` |
+| `sim_run` | `omnia_sim_run` | `0` | `true` | `false` | `false` | `false` | `sim_run.params`, `sim_run.arguments`, `sim_run.response` | `implemented and tested` |
+| `sim_results` | `omnia_sim_results` | `0` | `true` | `false` | `true` | `false` | `sim_results.params`, `sim_results.arguments`, `sim_results.response` | `implemented and tested` |
+| `sim_measure` | `omnia_sim_measure` | `0` | `true` | `false` | `true` | `false` | `sim_measure.params`, `sim_measure.arguments`, `sim_measure.response` | `implemented and tested` |
 
 ### Edit operations
 
@@ -153,6 +161,11 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | `unsupported_file_version` | `false` | `{}` | `implemented and tested` |
 | `cancelled` | `false` | `{}` (cancelled tool request) | `implemented and tested` |
 | `job_not_found` | `false` | `{}` (returned by `job_status`/`job_cancel` since A3.2) | `implemented and tested` |
+| `sim_erc_failed` | `false` | `{diagnostics}` (Run preflight ERC or probe validation failure, `SD8`/`SD14`) | `implemented and tested` |
+| `sim_engine_unavailable` | `false` | `{engine}` (worker binary or `libngspice` not found, `SD14`) | `implemented and tested` |
+| `sim_not_ready` | `true` | `{sim_run_id, state}` (`sim_results`/`sim_measure` called before `succeeded`) | `implemented and tested` |
+| `sim_signal_not_found` | `false` | `{sim_run_id}` (requested signal not in run traces) | `implemented and tested` |
+| `sim_failed` | `false` | `{kind, parts, nets}` (solver, lowering, or analysis failure, `SD13`) | `implemented and tested` |
 | `internal` | `false` | `{}` | `implemented and tested` |
 
 ### Transports, MCP resources and prompts
@@ -160,7 +173,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | Surface | Details | Evidence |
 | --- | --- | --- |
 | `omnia capabilities` | Prints the `capabilities` result JSON byte-for-byte | `implemented and tested` |
-| `omnia schema [NAME]` | Lists the 65 committed schema names or prints one schema | `implemented and tested` |
+| `omnia schema [NAME]` | Lists the 77 committed schema names or prints one schema | `implemented and tested` |
 | `omnia call [--root DIR]... [--] REQUEST` | One-shot request envelope (or `-` for stdin); exit `0` ok, `1` tool/I/O error, `2` usage error | `implemented and tested` |
 | `omnia serve [--root DIR]...` | Long-lived JSON-lines session on stdin/stdout with optional echoed `"id"` | `implemented and tested` |
 | `omnia mcp [--root DIR]...` | Dual-era MCP server over stdio (`2026-07-28` stateless; `2025-11-25` and `2025-06-18` handshake); one era per process; tasks never advertised (`AQ15`) | `implemented and tested` |
@@ -192,8 +205,10 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 
 1. **Test-sheet file format only (`AQ12`).** `omnia_open` and `omnia_save` read and write the
    RON v2 test-sheet format (`Doc::load` / `Doc::save`), with no product compatibility guarantee.
-2. **No simulation tools.** Circuit simulation is out of scope for A1; simulation tools will
-   build on the A3 job model once the simulation roadmap delivers them.
+2. **Simulation tools (`S4.1`).** `sim_erc`, `sim_run`, `sim_results`, and `sim_measure` are
+   active over CLI, JSON-lines, and MCP stdio (`SD14`, `SQ10`; see [sim.md](sim.md)).
+   `engine: "ngspice"` requires `omnia-ngspice-worker` and `libngspice`; `engine: "risc"` runs
+   in-process with no external shared library.
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).

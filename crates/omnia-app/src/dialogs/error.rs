@@ -3,7 +3,7 @@
 use super::{attach_dialog_nav, dialog_card};
 use crate::{
     files::{ErrorAction, FileErrorReport},
-    theme,
+    theme::{self, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
@@ -24,6 +24,7 @@ pub struct ErrorDialog {
     buttons: Vec<(ErrorAction, FocusHandle)>,
     safe_index: usize,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl EventEmitter<ErrorDialogEvent> for ErrorDialog {}
@@ -45,6 +46,7 @@ impl ErrorDialog {
             .position(|(action, _)| *action == ErrorAction::Cancel)
             .unwrap_or_else(|| buttons.len() - 1);
         Self {
+            theme_observer: ThemeObserver::default(),
             report,
             buttons,
             safe_index,
@@ -98,7 +100,7 @@ const fn action_label(action: ErrorAction) -> &'static str {
 impl Render for ErrorDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let title = self.report.title.clone();
         let file_name = self.report.file_name.clone();
         let reason = self.report.reason.clone();

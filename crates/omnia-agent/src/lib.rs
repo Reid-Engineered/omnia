@@ -30,6 +30,7 @@ pub mod read;
 pub mod render;
 pub mod schema;
 pub mod service;
+pub mod sim;
 
 pub use approval::{GuardedEffect, Policy, Tier, TierDecision};
 pub use catalog::{Catalog, EditOpName, OpName, OpSpec};

@@ -1,0 +1,21 @@
+// TC-corner-01: Start a wire and leave the start to the right -> horizontal first.
+(
+    id: "TC-corner-01",
+    description: "Start a wire and leave the start to the right",
+    initial: (),
+    action: WireCorner(
+        start: Grid(0, 0),
+        steps: [
+            MoveTo(at: Grid(2, 0), expected_first_leg: Horizontal),
+        ],
+        commit_at: Grid(2, 3),
+    ),
+    expected: DocChanged(
+        doc: (
+            wires: [
+                (Grid(0, 0), Grid(2, 0)),
+                (Grid(2, 0), Grid(2, 3)),
+            ],
+        ),
+    ),
+)

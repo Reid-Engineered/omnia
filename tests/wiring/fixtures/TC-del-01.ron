@@ -1,0 +1,54 @@
+// TC-del-01: Delete a wired part with delete_wires_with_part on -> its runs go, up to their far anchors.
+(
+    id: "TC-del-01",
+    description: "Delete a wired part with delete_wires_with_part on",
+    initial: (
+        parts: [
+            (
+                designator: "R1",
+                at: Grid(-6, 0),
+                pins: [Grid(-2, 0), Grid(2, 0)],
+                bounds: (Grid(-2, -1), Grid(2, 1)),
+            ),
+            (
+                designator: "C1",
+                at: Grid(6, 6),
+                pins: [Grid(-2, 0), Grid(2, 0)],
+                bounds: (Grid(-2, -1), Grid(2, 1)),
+            ),
+        ],
+        wires: [
+            (Grid(-4, 0), Grid(0, 0)),
+            (Grid(0, 0), Grid(0, 6)),
+            (Grid(0, 6), Grid(4, 6)),
+            (Grid(8, 6), Grid(12, 6)),
+            (Grid(-12, 0), Grid(-8, 0)),
+        ],
+        labels: [
+            (at: Grid(12, 6), text: "OUT"),
+        ],
+    ),
+    action: Delete(
+        items: [Part(0)],
+        with_wires: true,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "C1",
+                    at: Grid(6, 6),
+                    pins: [Grid(-2, 0), Grid(2, 0)],
+                    bounds: (Grid(-2, -1), Grid(2, 1)),
+                ),
+            ],
+            wires: [
+                (Grid(8, 6), Grid(12, 6)),
+            ],
+            labels: [
+                (at: Grid(12, 6), text: "OUT"),
+            ],
+        ),
+        kept_wire_ids: [3],
+    ),
+)

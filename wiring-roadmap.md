@@ -241,7 +241,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   preview and a refused one in both themes. On the reference machine, check that Alt during
   a drag reaches the app under the reference desktop session and log the result.
 
-### W2.4 Follow benchmarks · todo
+### W2.4 Follow benchmarks · done
 - Lane: bench · Depends: W2.3, T5.4 · Read: wiring-plan.md sections 2 and 10 (bench additions)
 - Owns: `crates/schematic-bench/src/follow.rs`, the `--wired` option of `drag-part`
 - Do: `bench follow` in both forms and `bench run --script drag-part --wired`. The stress
@@ -250,7 +250,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: all three write their JSON unattended on `1k`, `10k` and `dense`; the refusal
   report lists blocker kinds; raw numbers are in `docs/measurements/W2.4.md`.
 
-### W2.5 Gate: milestone W2 · todo
+### W2.5 Gate: milestone W2 · done
 - Lane: bench · Depends: W2.4, T6.4
 - Do: run and record:
 
@@ -345,7 +345,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: the WINV9 property test passes; TC-label-01 to TC-label-04 pass; INV10 holds
   through each.
 
-### W3.7 Gate: milestone W3 · needs-human
+### W3.7 Gate: milestone W3 · done
 - Lane: bench · Depends: W3.1, W3.3, W3.4, W3.5, W3.6
 - Owns: `docs/measurements/W3.7.md`, `docs/measurements/W3.7/`, and the `#[cfg(test)]`
   `proptest_config` scaling updates in `crates/omnia-doc/src/{follow.rs,route.rs,run.rs}`
@@ -356,7 +356,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 
 ## Milestone W4: scenarios, manual validation, the router
 
-### W4.1 Scenario fixtures · todo
+### W4.1 Scenario fixtures · done
 - Lane: bench · Depends: W3.7 · Read: wiring-plan.md section 8
 - Owns: `tests/wiring/`
 - Do: one RON fixture per `TC` row with the action and the expected document, and one test
@@ -365,7 +365,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: every `TC` row has a fixture and passes; the test prints a table of id and
   result.
 
-### W4.2 Manual scenario validation · todo → HW2
+### W4.2 Manual scenario validation · done → HW2
 - Lane: bench · Depends: W4.1 · Read: rule 14
 - Owns: `docs/measurements/W4.2.md`
 - Do: write the checklist of the "MT" scenarios as steps a person can follow in the
@@ -377,7 +377,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: the table exists. Differences that no `WD` explains are listed for the owner;
   nothing is changed in code by this task.
 
-### W4.3 Router decision · todo → HW3
+### W4.3 Router decision · done → HW3
 - Lane: any · Depends: W2.4 · Read: wiring-plan.md section 9, WB7, WQ7
 - Do: report the measured refusal rate and the blocker kinds from W2.4. If it is over 2%,
   set `needs-human` for the owner to choose: build W4.4, switch WQ7 to detach on failure,
@@ -385,7 +385,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: the decision is in the log. At or under 2%, set W4.4 to
   `blocked (not needed)`.
 
-### W4.4 Maze router · todo (optional)
+### W4.4 Maze router · blocked (not needed)
 - Lane: doc · Depends: W4.3 says build · Read: wiring-plan.md section 9, WK9, WINV10
 - Owns: `crates/schematic-doc/src/maze.rs`
 - Do: the search in section 9, called by `route` only after every WD4 candidate fails.
@@ -393,9 +393,9 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   or under 2%; WB1, WB2 and WB4 still pass, or the router is restricted to commit time and
   that is recorded in the plan.
 
-### W4.5 Final wiring report · todo → HW4
+### W4.5 Final wiring report · needs-human → HW4
 - Lane: bench · Depends: W4.2, W4.3 (and W4.4 if built)
-- Owns: `docs/wiring-report.md`
+- Owns: `docs/wiring-report.md`, `docs/measurements/W4.5/` (`owner-run.sh`, `gate.py`, `test_gate.py`)
 - Do: measure WB1 to WB7 on the reference machine, run every `WINV` test and the `TC`
   fixtures. Write one table: id, measured or pass, miss. Add the HW2 differences.
 - Done when: the report exists. A miss is reported as a miss, with the measurement.
@@ -1062,3 +1062,90 @@ headless smoke result captured before `T6.2` [`715061a`, merged in `7337b30`] fi
 call inside that existing wrapper to `pointer_move_with_radii_and_alt`, where
 `plan_segment_drag_inner` allocates per snapped offset change; `B10` left strict at `== 0`
 in `gate.py`). All five standard checks pass locally on Windows; status left `needs-human`.
+
+2026-12-05 W4.1 done — started under explicit 2026-12-05 owner waiver while `W3.7` remains
+`needs-human` on Orion (all `W3.1`–`W3.6` code is `done` on `main`; no `HW2` checkpoint
+crossed). Added workspace test crate `tests/wiring/` (`omnia-wiring-tests`, registered in
+root `Cargo.toml` and `Cargo.lock` with zero new external dependencies) containing 52 human-readable
+RON scenario fixtures in `tests/wiring/fixtures/` (`TC-move-01`..`TC-move-17`,
+`TC-count-01`..`TC-count-02`, `TC-snap-01`..`TC-snap-09`, `TC-corner-01`..`TC-corner-04`,
+`TC-seg-01`..`TC-seg-04`, `TC-band-01`..`TC-band-09`, `TC-label-01`..`TC-label-04`,
+`TC-del-01`..`TC-del-03`) and runner `tests/wiring/tests/scenarios.rs` executing every
+fixture through real `Doc::apply` commands, `omnia_doc::{plan_follow, snap, connected_pins,
+plan_segment_drag}` and pure `omnia_canvas::{Camera, SelectionState, DragGesture,
+SegmentDragGesture, WireGesture}` state machines without a GUI window, checking `WINV3`
+normal form, `WINV4` refusal/undo/redo round-trips, net connectivity, and printing an `id` /
+`result` summary table (`52/52` passed). Relied on `WK10` / `WQ1`–`WQ7` defaults
+(`follow_on_move = true`, `follow_pin_threshold = 10`, `Alt` invert, `select_mode =
+Intersecting`, `delete_wires_with_part = false`, refuse on no route). Local checks on macOS
+(dev host, non-reference, `rustc 1.100.1`): `cargo fmt -p omnia-wiring-tests --check`,
+`cargo clippy -p omnia-doc -p omnia-canvas -p omnia-wiring-tests --all-targets -- -D
+warnings`, `cargo test -p omnia-wiring-tests -- --nocapture` (`52/52` fixtures pass),
+`OMNIA_HEADLESS_CI=1 cargo test -p omnia-doc -p omnia-canvas -p omnia-wiring-tests`, `cargo
+deny check`, `python3 -m unittest discover -s .github/wiki`, and `git diff --check` all
+pass (zero `#[allow]`/`#[expect]`); full `windows-latest` CI (including `omnia-bench`,
+`omnia-plugin`/`omnia-agent` clippy, and `omnia-golden` Windows renders) left to CI.
+
+2026-12-05 W2.3 needs-human — Owner granted a dated 2026-12-05 waiver past `W2.3` so direct downstream tasks (`W2.4` and `U5.4`; `W2.5` still waits for `W2.4` to be `done`) may start while `W2.3` remains `needs-human` pending the interactive Orion KDE Wayland `Alt`-drag check.
+
+2026-12-06 W2.4 done — started under the explicit `2026-12-05` owner waiver past `W2.3` (`needs-human`; `T5.4` is `done`). Implemented `bench follow` (`crates/omnia-bench/src/follow.rs`, `lib.rs`, `main.rs`) in both `--parts N [--moves M]` (`WB1`, `WB2`) and `--refusals` (`WB7`) forms with `Blocker`-kind breakdown (`pin`, `wire_end`, `wire_body`, `label`, `overlap`, `sheet`), plus `bench run --script drag-part --wired` (`WB4`; `crates/omnia-bench/src/{drag_part.rs,main.rs,scripts.rs}`) choosing a wired part (`part_has_attached_run`) and applying `WK10` follow preferences (`follow_on_move = true`, `follow_pin_threshold = 10`). Preserved `parts-plan.md` `PD11` (`generate.rs` untouched; `stress_sheet_fingerprints_stay_fixed_across_symbol_additions` passes): T2.4's stress sheets already attach wires at `def.pins[0]` for `100%` of parts (`1k`: `1,000/1,000`, 2 runs/part; `10k`: `10,000/10,000`, 2 runs/part; `dense`: `1,000/1,000`, 4 runs/part). Added unit tests for determinism and `compare` compatibility, wired-part share, `Blocker`-kind reporting, `--wired` part selection skipping unwired center parts, and headless `--wired` follow preview (`plan_calls > 0`, `INV5`, `INV11`). Non-reference macOS release diagnostics (`Apple M1 Max`, 10 CPUs, 32-core GPU, macOS `27.2.1`, `1728×1117` @ `2.0x` `120 Hz`, battery `56%`, `rustc 1.98.1`, `docs/measurements/W2.4.md` + `docs/measurements/W2.4/*.json`; certifies no Orion budget): `follow --parts 1` p50/p99 `0.0020/0.0109 ms` (`1k`), `0.0056/0.0342 ms` (`10k`), `0.0147/0.1196 ms` (`dense`); `--parts 100` p50/p99 `0.2605/12.0037 ms` (`1k`), `0.3125/10.2099 ms` (`10k`, 35/1000 refusals), `0.3049/3.9852 ms` (`dense`, 1000/1000 refusals); `--refusals` `0.0%` (`1k`), `0.1%` (`10k`, `wire_end: 1`), `25.5%` (`dense`, `255/1000`: `pin: 12`, `wire_end: 194`, `wire_body: 13`, `overlap: 36`, `label: 0`, `sheet: 0`); headless `drag-part --wired` (`60` warmup + `600` frames) gave `sheet_paints = 0`, `press = 0`, `lift = 1`, `plan_calls = 660`, `transitions = 600`, `mismatches = 0`, `revision_changes = 0`, `allocs_per_frame.ours.max = 45/45/63` (`1k`/`10k`/`dense`; `plan_follow` inside `run_omnia` per `wiring-plan.md` §10); native macOS `bench run` runs exited `0` after drawing all frames (`gpui_macos` `cx.quit()` terminates via AppKit before `harness::run_app` returns to write `--json`, so Orion/Windows captures `WB4` native timing in `W2.5`). Local checks (`rustc 1.98.1`): `cargo fmt --all --check`, `cargo clippy -p omnia-doc -p omnia-canvas -p omnia-wiring-tests --all-targets -- -D warnings`, `cargo clippy -p omnia-bench --all-targets --features scene-counts,readback` / `--features headless` (zero warnings in touched files; 2 pre-existing macOS-only `dead_code` warnings in `spike/plugin_surface.rs`), `cargo test -p omnia-bench --lib` (`78/82` pass, 1 ignored, 3 pre-existing macOS `ek10_*` failures in `spike/plugin_surface.rs`), `cargo test -p omnia-bench --lib --features headless headless_drag_part_wired` (`1/1`), `OMNIA_HEADLESS_CI=1 cargo test -p omnia-doc -p omnia-canvas -p omnia-wiring-tests` (`236` + `2` + `3` + `256` + `35` + `2` = `534` pass), `cargo deny check`, `python3 -m unittest discover -s .github/wiki` (`35/35`), `git diff --check`, and zero `#[allow]`/`#[expect]` added; `windows-latest` workspace clippy/tests left to CI.
+2026-12-06 W4.3 done — recorded W2.4's deterministic `bench follow --refusals` (`seed = 42`, `moves = 1000`, non-reference Apple M1 Max macOS diagnostics in `docs/measurements/W2.4.md` and `docs/measurements/W2.4/follow-{1k,10k,dense}-refusals.json`; certifies no Orion budget) refusal rates and blocker-kind breakdowns: `1k` `0.00%` (`0/1000`), `10k` `0.10%` (`1/1000`: `wire_end: 1`), and `dense` `25.50%` (`255/1000`: `wire_end: 194`, `overlap: 36`, `wire_body: 13`, `pin: 12`, `label: 0`, `sheet: 0`). Because the geometry-deterministic `dense` refusal rate (`25.50%`) exceeds WB7's 2% threshold (`WK8`), this diagnostic prompted the owner's 2026-12-06 `HW3` decision: accept the refusal rate, keep `WQ7 = Refuse`, and mark `W4.4` `blocked (not needed)` (per wiring-roadmap.md rule 16, updated `wiring-plan.md` section 9 and section 12 `WQ7`). Orion `W2.5` will still confirm `WB7` on the reference machine per canvas plan §2.1. Verified locally with `python3 -m unittest discover -s .github/wiki`, `git diff --check`, and Rule 1 scan; Rust/Cargo standard checks left to CI (docs-only change).
+
+2026-12-06 W4.2 needs-human — created the HW2 manual scenario validation checklist, pre-flight guide, and results tabulation template in `docs/measurements/W4.2.md` covering all 41 expanded `MT: yes` scenarios from `wiring-plan.md` §8 (31 MT rows, with `TC-corner-01..03`, `TC-band-01..08`, and `TC-del-01, 02` expanded to individual scenario IDs and all 11 `MT: no` rows excluded). Included explicit step-by-step `Alt` modifier verification (`WK3`, live `ModifiersChangedEvent` preview toggle and `Alt`-held-at-mouse-up commit) for `TC-move-04` (`>= 10` connected pins) and `TC-move-05` (`< 10` connected pins, using a fixture-matched sheet so neither pin reconnects to its old wire), `WK10` / `WQ1`–`WQ7` default settings (`follow_on_move = true`, `follow_pin_threshold = 10`, `select_mode = Intersecting`, `delete_wires_with_part = false`, `WQ7 = Refuse`), pre-flight notes for `.omnia` extension handling (`tests/golden/inverting-amp.ron` copy vs scratch sheets vs Appendix A fixture-matched `.omnia` templates covering 9/10-pin, label, `TC-move-01`/`05`/`15`, `TC-snap-01`/`05`/`07`, and `TC-del-01`–`03` topologies while `PlaceNetLabel` stays disabled), explicit wire-chain `Esc`/diagonal-step rules for `TC-corner-01..03`, and the five-column HW2 results table (`Scenario`, `Specified result`, `Observed result`, `Same or different`, `Explaining WD`) plus `Unexplained differences (for owner review)`. Docs only; nothing in code changed (`rule 14`). Verified programmatically that all 41 MT scenarios appear in both the checklist and results table (and zero `MT: no` scenarios appear), `python3 -m unittest discover -s .github/wiki` (`35/35`), `git diff --check`, and Rule 1 neutral-reference scan; `HW2` owner execution pending.
+
+2026-12-06 W2.5 todo (pre-gate fix on `fix/W2.5-follow-perf-allocs`; W2.5 status unchanged) — Added `FollowScratch` / `plan_follow_in` (`wiring-plan.md` §10): the boundary, flat affected-run buffers (`Doc::affected_runs_flat` into `AffectedRunsBuf`, so output sorting never permutes heap allocations across slots), final-geometry view buffers, `RouteScratch` (created on the first nonempty-boundary call), and `split_wires_at_points` buffers (copying `out` back into `wires` via `clear` + `extend_from_slice` so neither vector drops capacity) persist across calls, and `plan_follow` calls `plan_follow_in` with a fresh scratch. Internal buffers grow lazily when routing, `Alt`/orientation changes, or busier junctions first exercise them; once `FollowScratch` and `DragGesture`'s preview buffers (`FollowPlan`, junction-candidate, preview-junction, and spatial-query scratch buffers, e.g. `query_scratch`) hold sufficient capacity for the exercised path, subsequent accepted, detached, and refused preview steps allocate nothing. `ToolMachine` owns one and `DragGesture::update_preview_in` / `set_alt_in` plan through it on pointer move, `Alt`, mid-drag reorient and the final preview check in `pointer_up_inner` (release commit cloning and `format_follow_refusal` stay release-only outside the drag-motion loop). `B10`: `tests/follow_alloc.rs` (empty boundary, pin labels only, rigid with corner label, rerouted with riding label, spilled six-segment run with two labels plus a pin label, detach restart, caged refusal, reorient, first-repeat sort-swap regression `b10_first_repeat_zero_alloc_when_sort_swaps_short_and_spilled_run`, and label-heavy split regression `b10_first_repeat_zero_alloc_on_label_heavy_split`) asserts `0` warm allocations and equality with cold `plan_follow` at every step; `b10_warm_follow_drag_makes_zero_heap_allocations` verifies cold `plan_follow` equality during warm-up and `0` allocations, preview state, and replan activity on the measured pass; non-reference headless `drag-part --wired` diagnostics (Apple M1 Max, 10 CPUs, macOS 27.2.1, `rustc 1.98.1`, `--locked --release`; certifies no budget) now give `allocs_per_frame.ours.max = 0.0` on `1k`/`10k`/`dense` (was `45/45/63`), with `plan_calls = 660`, `refused_frames = 27/0/380`, `press = 0`, `lift = 1`, `mismatches = 0`, `revision_changes = 0` unchanged. Qualified `docs/measurements/W2.4.md` line 60 so its `WB2` tail note is stated as a hypothesis consistent with what W2.4's aggregate JSON recorded; WD4 routing/scoring logic and `bench follow` are unchanged, and Orion `W2.5` certifies `WB2` under canvas plan §2.1. Planner semantics are bit-for-bit unchanged: `Debug` dumps of every `FollowPlan`/`FollowError` over 1,000 moves of `1k`/`10k`/`dense` × `--parts 1`/`100` match `origin/main` for cold `plan_follow` and for one warm scratch shared across all moves, and `bench follow` `accepted`/`refused`/`blocker_kinds`/`runs_per_plan` match on all nine `--parts`/`--refusals` cases. `bench follow` still measures cold `plan_follow` and is unchanged.
+
+2026-12-06 W2.5 needs-human — Prepared the 200-invocation Orion gate (`docs/measurements/W2.5/{gate.py,owner-run.sh}`) for WB1–WB4, WB7, and T2.7 with frozen binaries, ten rotating repetitions per case, raw evidence, and eDP-1 DPMS wake verification before inhibition. The hardware-independent syntax and order self-check and synthetic replay passed. On the non-reference macOS Apple M1 Max with Rust 1.98.1, `PROPTEST_CASES=2560 cargo test --locked -p omnia-doc --lib` passed 256/256, including WINV1, WINV2, WINV4, WINV6, and WINV8 at 2,560 cases per listed property. See `docs/measurements/W2.5.md` for commands and results. Orion timing and the same-commit 10× WINV run await the owner. HW3 is resolved with WQ7 = Refuse and W4.4 blocked (not needed).
+
+2026-12-06 W3.7 needs-human — Archived the Orion reference campaign on `716e5fb`
+(Core i5-7300U, Intel HD Graphics 620 Mesa Vulkan, Linux `7.2.7-arch1-1` Wayland,
+native `eDP-1` 1920×1080 at 60 Hz, AC, `performance` governor). WB6 dirty-to-present
+median run p99 was 2.145 ms [2.080, 2.249] at 100% and 1.564 ms [1.536, 1.641] at 125%
+against a 16.664 ms refresh. T2.7 passed at both scales, with zero counted missed
+refreshes and zero maximum Omnia allocations per frame across all 100 motion runs.
+The live gate exited 2 during post-collection summarization because its startup schema
+predated UB1's `"shell": false` field. The corrected validator replayed all 140
+invocations with exit 0. The original exit and logs are preserved. The earlier
+`2026-12-07T01:00:43Z` attempt is archived as incomplete after DPMS blanked the panel
+during the 13m02s cold build. On the measured commit, `PROPTEST_CASES=2560` passed
+256/256 `omnia-doc --lib` tests and 3/3 `omnia-canvas --lib wd8_rubber_band` tests.
+See `docs/measurements/W3.7.md` for the tables and evidence. The W2.5 Orion table
+remains pending.
+
+2026-12-06 W4.2 done — owner signed off `HW2` after running all 13 Batch 1 Move scenarios on macOS with an Apple M1 Max and debug `omnia-app` build `7d5e434`. Twelve matched the specified result. `TC-move-11` kept electrical connectivity and showed a pin-stub approach overlap and symbol collision on rotation. Logged that difference and the `U1` half-grid snap jump in `docs/measurements/W4.2.md`. The owner waived manual execution of the remaining 28 scenarios at sign-off based on the passing automated `W4.1` `TC` suite. No code changed under rule 14, and the session certifies no timed budget. Local checks covered `cargo fmt --all --check`, all 35 wiki unit tests, `git diff --check`, all 41 scenario rows and checklist states, absence of pending placeholders in the results, and the Hard Rule 1 neutral-reference scan.
+
+2026-12-06 W2.5 done — The 200-invocation Orion gate passed at release commit
+`ff24e25b7b3adc328a84b0cef2fb19cc6fa20963` with `rustc 1.98.1` on the Intel Core
+i5-7300U at 2.60 GHz (four logical CPUs), Intel HD Graphics 620 (KBL GT2) hardware
+Vulkan with the Intel open-source Mesa driver, and Linux `7.2.7-arch1-1` Wayland.
+Native `eDP-1` ran fullscreen at 1920×1080 and 60 Hz (1920×1080 logical at 100%,
+1536×864 at 125%), with AC and all four governors at `performance` before and
+after each invocation. WB1, WB2 and WB3 median run p99s in ms were
+0.025 [0.023, 0.026], 0.735 [0.712, 0.766], and 1.846 [1.825, 1.961].
+WB4 1k dirty-to-present p99s were 1.938 [1.910, 1.987] and 1.454 [1.407, 1.525]
+at 100% and 125%. WB4 10k values were 1.942 [1.855, 2.066] and
+1.444 [1.418, 1.463], all within 16.664445 ms. The 1k and 10k drag frame p99
+medians were 1.003 / 1.024 ms at 100% and 0.762 / 0.761 ms at 125%. INV5 and
+INV11 recorded zero revision changes and zero motion or press sheet paints.
+D7 recorded one lift paint per drag. WB7 recorded 25.50% refusals (255/1,000,
+with 194 wire-end, 36 overlap, 13 wire-body, 12 pin, zero label and zero sheet
+blockers). HW3 already resolved to keep WQ7 = Refuse.
+T2.7 passed B2–B5, B9 and B10 at both scales. B2 paired medians were 50.768 and
+53.326 ms. B3 pan/zoom frame p99 medians were 1.725/2.815 and 1.187/2.255 ms.
+B4 pan/zoom medians were 2.233/5.419 and 1.680/5.335 ms. B5 worst frames across
+drag, pan and zoom were 4.119/3.021 ms for 1k and 5.915/7.127 ms for 10k.
+B9 private memory peaked at 180.406 MB at 100% and 177.484 MB at 125%.
+Across all 120 motion runs, B10 recorded zero maximum Omnia allocations per
+frame and attribution counted zero missed refreshes. Same-commit 10× WINV
+(WINV1, WINV2, WINV4, WINV6, WINV8) passed 256/256 with zero failures and zero
+ignored in 1338.31 s. See `docs/measurements/W2.5.md` for the full tables and
+archive. Verified with the pinned `cargo fmt --all --check`, gate self-check,
+byte-exact archive replay (exit 0), 35 wiki tests, `git diff --check`, and the
+Hard Rule 1 neutral-reference scan. Remaining Rust workspace checks left to CI.
+
+2026-12-07 W3.7 done — all Milestone W3 gate requirements pass on Orion.
+W2.5 certified the Orion table (WB1–WB4, WB7, T2.7 and 10× WINV on `ff24e25`)
+and W3.7 recorded passing WB6, T2.7 and 10× WINV on `716e5fb`.
+See [W3.7 measurement record](docs/measurements/W3.7.md).
+
+2026-12-07 W4.5 needs-human — wrote the final wiring report in `docs/wiring-report.md` consolidating certified Orion results from `W2.5` (`ff24e25`: `WB1` `0.025 ms`, `WB2` `0.735 ms`, `WB3` `1.846 ms`, `WB4` `1k`/`10k` `1.938`/`1.942 ms` at 100% and `1.454`/`1.444 ms` at 125%, `WB7` `25.50%` resolved at `W4.3` to keep `WQ7 = Refuse` / `W4.4` not needed) and `W3.7` (`716e5fb`: `WB6` `2.145`/`1.564 ms`, `B10 = 0`, `0` missed refreshes across all 220 motion runs, 10× `WINV` `PROPTEST_CASES=2560`), `HW2` differences from `W4.2` (`12/13` Same, `TC-move-11` visual/routing difference with connectivity intact, `U1` half-grid snap note, `28/41` waived), and fresh `origin/main` (`a2c4269`) verification (`52/52` `omnia-wiring-tests` `TC` fixtures, `256/256` `omnia-doc --lib`, `38/38` non-ignored `omnia-doc --tests`, `237/237` `omnia-canvas --lib`). Added the one-command Orion `WB5` campaign runner and validator in `docs/measurements/W4.5/{owner-run.sh,gate.py,test_gate.py}` (`10/10` unit tests passed, `bash -n` passed). Non-reference macOS diagnostic (`Apple M1 Max`, `32 GB RAM`, `macOS 27.2.1`, battery `39%` discharging, `rustc 1.98.1`, commit `a2c4269`; certifies nothing) measured `hit --sheet 10k --snap` p99 `0.0003 ms` (max `0.0030 ms`) and `dense` p99 `0.0003 ms` (max `0.0022 ms`). Left `needs-human → HW4` because `WB5` has not yet been measured on Orion (`AGENTS.md` Hard Rule 3) and `HW4` awaits owner review of the completed report. Local checks (macOS, pinned `rustc 1.98.1` via `~/.cargo/bin`): `cargo +1.98.1 fmt --all --check`, `cargo test --locked -p omnia-wiring-tests -- --nocapture` (`52/52`), `cargo test --locked -p omnia-doc --tests` (`256` lib + `38` integration, `1` ignored), `cargo test --locked -p omnia-canvas --lib` (`237/237`), `python3 -B docs/measurements/W4.5/test_gate.py -v` (`10/10`), `bash -n docs/measurements/W4.5/owner-run.sh`, `python3 -m unittest discover -s .github/wiki` (`35/35`), `cargo deny check bans licenses sources` (`advisories` flags two pre-existing upstream `serde_json` advisories on `origin/main`, untouched here), `git diff --check`, and Hard Rule 1 scan passed; full workspace Clippy and Windows test matrix left to CI. Next: run `bash docs/measurements/W4.5/owner-run.sh` on Orion, archive `WB5`, and close `W4.5`/`HW4`.

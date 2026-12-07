@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [features]
 # Primitive and batch counts from Window::rendered_scene, which GPUI gates behind its
@@ -20,8 +21,12 @@ circuit-mem-probe = []
 
 [dependencies]
 omnia-app = { path = "../omnia-app" }
+omnia-circuit = { path = "../omnia-circuit" }
 omnia-doc = { path = "../omnia-doc" }
 omnia-parts = { path = "../omnia-parts" }
+omnia-sim = { path = "../omnia-sim" }
+omnia-sim-ngspice = { path = "../omnia-sim-ngspice" }
+omnia-sim-risc = { path = "../omnia-sim-risc" }
 omnia-symbols = { path = "../omnia-symbols" }
 # profiler: Window::frame_duration_snapshot (G13).
 gpui = { workspace = true, features = ["profiler"] }
@@ -51,7 +56,7 @@ gpui_platform = { workspace = true, features = ["font-kit"] }
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 omnia-agent = { path = "../omnia-agent" }
-omnia-circuit = { path = "../omnia-circuit" }
+omnia-plugin = { path = "../omnia-plugin" }
 
 [[bench]]
 name = "index"
@@ -99,4 +104,12 @@ harness = false
 
 [[bench]]
 name = "circuit"
+harness = false
+
+[[bench]]
+name = "sim"
+harness = false
+
+[[bench]]
+name = "plugin"
 harness = false

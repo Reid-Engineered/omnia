@@ -5,12 +5,17 @@
 //! and their sizes) and [`DockLayout::resolve`] turns it into what is drawn for a given body:
 //! sizes are clamped to the UK11 limits, a dock shrinks toward its minimum before the sheet goes
 //! below [`SHEET_MIN_WIDTH`] x [`SHEET_MIN_HEIGHT`], and a dock that would still push it below
-//! collapses. Splitter drags change the chosen size through [`DockLayout::drag_toolbox`] and
+//! collapses. Giving way never changes what the user chose, so a larger window shows it again.
+//! Splitter drags change the chosen size through [`DockLayout::drag_toolbox`] and
 //! [`DockLayout::drag_bottom`], clamped the same way.
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
 
-use crate::{actions::KeyContext, theme, widgets::splitter::SPLITTER_HIT_SIZE};
+use crate::{
+    actions::KeyContext,
+    theme::{self, ThemeObserver},
+    widgets::splitter::SPLITTER_HIT_SIZE,
+};
 use gpui::{
     Context, FontWeight, IntoElement, Render, Role, SharedString, Window, div, prelude::*, px,
 };
@@ -173,7 +178,8 @@ impl DockLayout {
     }
 
     /// A Toolbox splitter drag by `delta` (positive widens), from the drawn width, clamped to
-    /// UK11 and the sheet's minimum. Returns whether the width changed.
+    /// UK11 and the sheet's minimum. Returns whether the width changed; a drag that cannot
+    /// move the splitter leaves the chosen width alone.
     pub fn drag_toolbox(&mut self, delta: f32, area: (f32, f32)) -> bool {
         let Some(drawn) = self.resolve(area).toolbox else {
             return false;
@@ -181,13 +187,15 @@ impl DockLayout {
         let room = toolbox_room(area.0);
         let width = (drawn + delta).clamp(TOOLBOX_MIN_WIDTH, room.max(TOOLBOX_MIN_WIDTH));
         let changed = width != drawn;
-        self.toolbox_width = width;
+        if changed {
+            self.toolbox_width = width;
+        }
         changed
     }
 
     /// A bottom splitter drag by `delta` (positive moves the splitter down, so the dock
     /// shrinks), from the drawn height, clamped to UK11 and the sheet's minimum. Returns whether
-    /// the height changed.
+    /// the height changed; a drag that cannot move the splitter leaves the chosen height alone.
     pub fn drag_bottom(&mut self, delta: f32, area: (f32, f32)) -> bool {
         let Some(drawn) = self.resolve(area).bottom else {
             return false;
@@ -195,7 +203,9 @@ impl DockLayout {
         let room = bottom_room(area.1);
         let height = (drawn - delta).clamp(BOTTOM_MIN_HEIGHT, room.max(BOTTOM_MIN_HEIGHT));
         let changed = height != drawn;
-        self.bottom_height = height;
+        if changed {
+            self.bottom_height = height;
+        }
         changed
     }
 }
@@ -205,11 +215,16 @@ impl DockLayout {
 pub struct StubPanel {
     panel: Panel,
     renders: u64,
+    theme_observer: ThemeObserver,
 }
 
 impl StubPanel {
     pub fn new(panel: Panel) -> Self {
-        Self { panel, renders: 0 }
+        Self {
+            panel,
+            renders: 0,
+            theme_observer: ThemeObserver::default(),
+        }
     }
 
     pub fn panel(&self) -> Panel {
@@ -225,7 +240,7 @@ impl StubPanel {
 impl Render for StubPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let active = theme::theme(cx);
+        let active = self.theme_observer.theme(cx);
         let selector = self.panel.selector();
         let title: SharedString = self.panel.label().into();
         div()
@@ -253,7 +268,9 @@ impl Render for StubPanel {
                 div()
                     .font_family("Inter")
                     .text_size(px(12.0))
-                    .text_color(theme::color(active.text_muted))
+                    // UQ1/UD20: `text/muted` on `bg/panel` fails 4.5:1; step up to
+                    // `text/secondary` (4.95:1+ in both themes).
+                    .text_color(theme::color(active.text_secondary))
                     .child("Nothing here yet"),
             )
     }
@@ -351,6 +368,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// UD12 at the UK1 minimum: with every dock open both give way no further than they must
+    /// and neither collapses; just below what even their minimums need, each collapses.
+    #[test]
+    fn utc_small_docks_at_the_minimum_window() {
+        let layout = DockLayout {
+            toolbox: true,
+            spreadsheet: true,
+            results: true,
+            ..DockLayout::default()
+        };
+        let area = crate::workspace::dock_area((960.0, 600.0));
+        let resolved = layout.resolve(area);
+        assert_eq!(resolved.toolbox, Some(TOOLBOX_DEFAULT_WIDTH));
+        assert_eq!(
+            resolved.bottom,
+            Some(area.1 - SPLITTER_HIT_SIZE - SHEET_MIN_HEIGHT),
+            "the bottom dock gives way so the sheet keeps 240"
+        );
+        assert!(resolved.sheet_size(area).0 >= SHEET_MIN_WIDTH);
+        assert_eq!(resolved.sheet_size(area).1, SHEET_MIN_HEIGHT);
+
+        let narrowest = SHEET_MIN_WIDTH + SPLITTER_HIT_SIZE + TOOLBOX_MIN_WIDTH;
+        let shortest = SHEET_MIN_HEIGHT + SPLITTER_HIT_SIZE + BOTTOM_MIN_HEIGHT;
+        let fits = layout.resolve((narrowest, shortest));
+        assert_eq!(fits.toolbox, Some(TOOLBOX_MIN_WIDTH));
+        assert_eq!(fits.bottom, Some(BOTTOM_MIN_HEIGHT));
+        let collapsed = layout.resolve((narrowest - 1.0, shortest - 1.0));
+        assert_eq!((collapsed.toolbox, collapsed.bottom), (None, None));
+    }
+
+    /// A splitter that cannot move in a small window must not overwrite the chosen size
+    /// with the size the dock gave way to.
+    #[test]
+    fn a_drag_that_cannot_move_keeps_the_chosen_sizes() {
+        let mut layout = DockLayout {
+            toolbox: true,
+            results: true,
+            toolbox_width: TOOLBOX_MAX_WIDTH,
+            ..DockLayout::default()
+        };
+        let small = (
+            SHEET_MIN_WIDTH + SPLITTER_HIT_SIZE + 300.0,
+            SHEET_MIN_HEIGHT + SPLITTER_HIT_SIZE + 150.0,
+        );
+        assert_eq!(layout.resolve(small).toolbox, Some(300.0));
+        assert_eq!(layout.resolve(small).bottom, Some(150.0));
+        // Both splitters are already as far as the sheet's minimum lets them go.
+        for delta in [0.0, 40.0] {
+            assert!(!layout.drag_toolbox(delta, small));
+            assert!(!layout.drag_bottom(-delta, small));
+        }
+        assert_eq!(layout.toolbox_width, TOOLBOX_MAX_WIDTH);
+        assert_eq!(layout.bottom_height, BOTTOM_DEFAULT_HEIGHT);
+        assert_eq!(layout.resolve(AREA).toolbox, Some(TOOLBOX_MAX_WIDTH));
+        assert_eq!(layout.resolve(AREA).bottom, Some(BOTTOM_DEFAULT_HEIGHT));
     }
 
     #[test]

@@ -19,8 +19,8 @@ use crate::{
 };
 use gpui::SharedString;
 use omnia_doc::{
-    Boundary, Command, CommandError, Doc, FollowError, FollowPlan, GRID_NM, Isometry, ItemId,
-    LabelId, Orient, Pt, Rect, SHEET_LIMIT_NM, Wire, WireId, plan_follow,
+    Boundary, Command, CommandError, Doc, FollowError, FollowPlan, FollowScratch, GRID_NM,
+    Isometry, ItemId, LabelId, Orient, Pt, Rect, SHEET_LIMIT_NM, Wire, WireId, plan_follow_in,
     prefs::{FollowPolicy, WiringPrefs},
     route::Blocker,
     snap_to,
@@ -628,11 +628,27 @@ impl DragGesture {
 
     /// Updates `alt` and refreshes the live follow preview if the modifier changed (`WD11`, `WK3`).
     pub fn set_alt(&mut self, doc: Option<&Doc>, alt: bool) -> bool {
+        self.set_alt_in(doc, alt, &mut FollowScratch::new())
+    }
+
+    /// Like [`Self::set_alt`], reusing `scratch` so once `scratch` and the gesture's preview buffers
+    /// (`plan` plus its junction-candidate, preview-junction, and spatial-query scratch buffers,
+    /// e.g. `query_scratch`) hold sufficient capacity for the exercised `(delta, by, alt)` path,
+    /// subsequent accepted, detached, and refused re-plans allocate nothing (`B10`). Moving onto a
+    /// busier junction or taking a new `(delta, by, alt)` path (including an `Alt` or orientation
+    /// change) may grow those buffers once before subsequent steps within that capacity allocate
+    /// nothing.
+    pub fn set_alt_in(
+        &mut self,
+        doc: Option<&Doc>,
+        alt: bool,
+        scratch: &mut FollowScratch,
+    ) -> bool {
         if self.alt == alt {
             return false;
         }
         self.alt = alt;
-        self.update_preview(doc)
+        self.update_preview_in(doc, scratch)
     }
 
     /// Updates the follow plan only when `(delta, by, alt)` changes (`WD11`).
@@ -641,6 +657,17 @@ impl DragGesture {
     /// previous plan, and restores `Accepted` (or `None` when unwired) while keeping `OverCap`
     /// intact. Returns `true` when visible preview state changed.
     pub fn update_preview(&mut self, doc: Option<&Doc>) -> bool {
+        self.update_preview_in(doc, &mut FollowScratch::new())
+    }
+
+    /// Like [`Self::update_preview`], planning with `scratch` so once `scratch` and the gesture's
+    /// preview buffers (`plan` plus its junction-candidate, preview-junction, and spatial-query
+    /// scratch buffers, e.g. `query_scratch`) have sufficient capacity for the exercised
+    /// `(delta, by, alt)` path, subsequent accepted, detached, and refused steps make zero heap
+    /// allocations (`B10`, `WD11`). Moving onto a busier junction or taking a new `(delta, by, alt)`
+    /// path (including an `Alt` or orientation change) may grow those buffers once before subsequent
+    /// steps within that capacity allocate nothing.
+    pub fn update_preview_in(&mut self, doc: Option<&Doc>, scratch: &mut FollowScratch) -> bool {
         if matches!(self.preview, FollowPreview::OverCap { .. }) {
             return false;
         }
@@ -682,12 +709,13 @@ impl DragGesture {
         self.last_plan_key = Some(key);
         self.plan_calls += 1;
         let policy = self.prefs.follow_policy(self.alt);
-        match plan_follow(
+        match plan_follow_in(
             doc,
             &self.items,
             self.isometry(),
             policy,
             &mut self.cache.plan,
+            scratch,
         ) {
             Ok(()) => {
                 self.cache.plan_remove_sorted.clear();
@@ -1594,5 +1622,163 @@ mod tests {
             .apply(mix_drag.command(mix_drag.follow_policy(false)).unwrap())
             .unwrap();
         assert_eq!(preview, canonical_wires_in_doc(&mix_committed));
+    }
+
+    #[test]
+    fn b10_warm_follow_drag_makes_zero_heap_allocations() {
+        use crate::tool::{PointerRadii, ToolMachine, ToolState};
+        use omnia_doc::plan_follow;
+
+        let lib = SymbolLibrary::builtin();
+        let res = lib.by_name("Resistor-IEEE-Standard").unwrap();
+        let def = lib.get(res);
+        let lattice = |x: i32, y: i32| Pt {
+            x: x * PIN_LATTICE_NM,
+            y: y * PIN_LATTICE_NM,
+        };
+        // R1 at the origin has pins at (±4, 0) lattice steps; its right pin's run ends at a free
+        // end at (8, 0). One-pin parts cage every lattice point in [-12, 12]² off R1's row
+        // (y = 0, x <= 8): a horizontal grid step reroutes along the row (accepted), while a
+        // vertical one boxes the moved pin in, so every WD4 candidate is refused (Pin).
+        let mut parts = vec![(
+            Part {
+                symbol: res,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            def.pins.iter().map(|p| p.at).collect::<Vec<_>>(),
+            def.bounds,
+        )];
+        for x in -12..=12 {
+            for y in -12..=12 {
+                if y == 0 && x <= 8 {
+                    continue;
+                }
+                parts.push((
+                    Part {
+                        symbol: res,
+                        at: lattice(x, y),
+                        orient: Orient::IDENTITY,
+                        designator: "X".into(),
+                        value: "".into(),
+                    },
+                    vec![Pt::ZERO],
+                    Rect::from_points(Pt::ZERO, Pt::ZERO).unwrap(),
+                ));
+            }
+        }
+        let doc = Doc::from_items(
+            parts,
+            [Wire {
+                a: lattice(4, 0),
+                b: lattice(8, 0),
+            }],
+            std::iter::empty::<Label>(),
+        )
+        .unwrap();
+        let r1 = ItemId::Part(PartId(0));
+
+        let mut tools = ToolMachine::new();
+        let radii = PointerRadii {
+            hit: PIN_LATTICE_NM * 2 / 5,
+            snap: PIN_LATTICE_NM,
+        };
+        tools.pointer_down_with_radii(&doc, 1, Pt::ZERO, radii, &[r1], false);
+        assert!(matches!(tools.state(), ToolState::Dragging(_)));
+
+        #[derive(Clone, Copy)]
+        enum Step {
+            Move(Pt, bool),
+            Alt(bool),
+            Reorient,
+        }
+        // Accepted, refused, sub-grid jitter, Alt detach over a refused step, and four
+        // quarter turns that bring the drag back to its starting orientation.
+        let steps = [
+            Step::Move(pt(1, 0), false),
+            Step::Move(pt(0, 1), false),
+            Step::Move(pt(-1, 0), false),
+            Step::Move(pt(0, -1), false),
+            Step::Move(
+                Pt {
+                    x: -G + 123,
+                    y: G / 4,
+                },
+                false,
+            ),
+            Step::Move(pt(2, 0), false),
+            Step::Move(pt(1, 1), false),
+            Step::Alt(true),
+            Step::Move(pt(0, 1), true),
+            Step::Alt(false),
+            Step::Reorient,
+            Step::Move(pt(1, 0), false),
+            Step::Reorient,
+            Step::Reorient,
+            Step::Move(pt(0, 1), false),
+            Step::Reorient,
+            Step::Move(Pt::ZERO, false),
+        ];
+        let run = |tools: &mut ToolMachine, step: Step| match step {
+            Step::Move(at, alt) => {
+                tools.pointer_move_with_radii_and_alt(&doc, at, radii, true, alt)
+            }
+            Step::Alt(alt) => tools.set_drag_modifier(Some(&doc), alt),
+            Step::Reorient => tools.reorient_with_doc(&doc, Orient::ALL[1]),
+        };
+        let drag = |tools: &ToolMachine| match tools.state() {
+            ToolState::Dragging(drag) => drag.clone(),
+            other => panic!("expected Dragging, got {other:?}"),
+        };
+
+        // Warm every step, checking each live plan against a cold `plan_follow`.
+        let mut expected = Vec::with_capacity(steps.len());
+        for &step in &steps {
+            let outcome = run(&mut tools, step);
+            let d = drag(&tools);
+            let mut cold = FollowPlan::default();
+            let at_identity = d.delta() == Pt::ZERO && d.by == Orient::IDENTITY;
+            if !at_identity {
+                let res = plan_follow(
+                    &doc,
+                    &d.items,
+                    d.isometry(),
+                    d.follow_policy(d.alt()),
+                    &mut cold,
+                );
+                assert_eq!(res.err(), d.refusal());
+            }
+            assert_eq!(d.plan(), &cold);
+            expected.push((outcome.preview_changed, d.preview(), d.plan_calls()));
+        }
+        let previews: Vec<_> = expected.iter().map(|e| e.1).collect();
+        assert!(previews.contains(&FollowPreview::Accepted));
+        assert!(
+            previews
+                .iter()
+                .any(|p| matches!(p, FollowPreview::Refused(_)))
+        );
+
+        // Measure the same steps again: every key change re-plans, accepted or refused.
+        let calls_before = drag(&tools).plan_calls();
+        let mut observed = [(false, FollowPreview::None); 17];
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for (slot, &step) in observed.iter_mut().zip(&steps) {
+            let outcome = run(&mut tools, step);
+            if let ToolState::Dragging(d) = tools.state() {
+                *slot = (outcome.preview_changed, d.preview());
+            }
+        }
+        let allocs = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+        assert_eq!(
+            allocs, 0,
+            "B10: warm wired drag steps (accepted, refused, Alt, reorient) must make 0 heap allocations"
+        );
+        for (got, want) in observed.iter().zip(&expected) {
+            assert_eq!(*got, (want.0, want.1));
+        }
+        assert!(drag(&tools).plan_calls() > calls_before + 10);
     }
 }

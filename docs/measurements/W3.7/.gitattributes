@@ -1,0 +1,3 @@
+# Preserve the original Orion condition snapshots and terminal transcript.
+orion-2026-12-06*/conditions.txt -text whitespace=-blank-at-eol
+orion-2026-12-06/post-run-winv.txt -text whitespace=cr-at-eol,-blank-at-eof

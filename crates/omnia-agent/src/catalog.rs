@@ -93,6 +93,10 @@ names! {
         RenderSvg => "render_svg",
         JobStatus => "job_status",
         JobCancel => "job_cancel",
+        SimErc => "sim_erc",
+        SimRun => "sim_run",
+        SimResults => "sim_results",
+        SimMeasure => "sim_measure",
     }
 }
 
@@ -191,7 +195,11 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::Route
         | OpName::Snap
         | OpName::Hit
-        | OpName::RenderSvg => true,
+        | OpName::RenderSvg
+        | OpName::SimErc
+        | OpName::SimRun
+        | OpName::SimResults
+        | OpName::SimMeasure => true,
         OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
             false
         }
@@ -353,6 +361,34 @@ pub const fn spec(op: OpName) -> OpSpec {
             &[0],
             [false, false, false, false],
             "Ask a job to stop; it stops at its next step.",
+        ),
+        OpName::SimErc => row(
+            op,
+            "omnia_sim_erc",
+            &[0],
+            READ,
+            "Run document electrical rules checks for simulation preflight (SD8).",
+        ),
+        OpName::SimRun => row(
+            op,
+            "omnia_sim_run",
+            &[0],
+            READ_ONCE,
+            "Start a simulation run as a cancellable job on ngspice or risc (SD14, SQ10).",
+        ),
+        OpName::SimResults => row(
+            op,
+            "omnia_sim_results",
+            &[0],
+            READ,
+            "Read a paged waveform slice or operating-point table of a completed sim run (SD14).",
+        ),
+        OpName::SimMeasure => row(
+            op,
+            "omnia_sim_measure",
+            &[0],
+            READ,
+            "Measure vpp, vrms, freq and related quantities on a completed sim run signal (SD14).",
         ),
     }
 }

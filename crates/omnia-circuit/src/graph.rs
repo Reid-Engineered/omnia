@@ -12,11 +12,12 @@ pub use omnia_symbols::SymbolClass;
 
 use crate::{
     findings::Tier0State,
-    intern::{Interner, LookupMap, StrId},
+    intern::{IndexTable, Interner, StrId},
     keys::{
-        CircuitKey, LabelSortKey, PinSortKey, WireSortKey, format_pin_net_name,
-        format_wire_net_name, is_ground_name_hint,
+        CircuitKey, LabelSortKey, PinSortKey, WireSortKey, cmp_natural, cmp_pin_number,
+        format_pin_net_name, format_wire_net_name, is_ground_name_hint,
     },
+    splice::Splice,
 };
 
 /// CK7: a signal net with strictly more than 32 pins is a hub.
@@ -191,7 +192,7 @@ impl CsrRange {
 pub(crate) const ROW_NONE: u32 = u32::MAX;
 
 /// Free-list of reusable [`CsrRange`] slots for in-place CSR and pin-arena allocation (`CD7`,
-/// `C1.3`).
+/// `C1.3`), kept in `start` order so that a freed span finds its neighbours by binary search.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FreeRanges {
     ranges: Vec<CsrRange>,
@@ -205,7 +206,6 @@ impl FreeRanges {
         }
     }
 
-    #[inline]
     pub(crate) fn push(&mut self, mut range: CsrRange) {
         if range.cap == 0 {
             return;
@@ -213,24 +213,26 @@ impl FreeRanges {
         range.len = 0;
         // Coalesce contiguous freed spans so repeated incremental moves/wire splits cannot
         // monotonically fragment the free list across warm update cycles (`CB9`, `CINV6`).
-        let mut idx = 0usize;
-        while idx < self.ranges.len() {
-            let cur = self.ranges[idx];
-            if cur.start + cur.cap == range.start {
-                let merged = self.ranges.swap_remove(idx);
-                range = CsrRange {
-                    start: merged.start,
-                    len: 0,
-                    cap: merged.cap + range.cap,
-                };
-            } else if range.start + range.cap == cur.start {
-                let merged = self.ranges.swap_remove(idx);
-                range.cap += merged.cap;
-            } else {
-                idx += 1;
+        let at = self.ranges.partition_point(|r| r.start < range.start);
+        let joins_next = self
+            .ranges
+            .get(at)
+            .is_some_and(|next| range.start + range.cap == next.start);
+        if let Some(prev) = at.checked_sub(1).map(|i| &mut self.ranges[i])
+            && prev.start + prev.cap == range.start
+        {
+            prev.cap += range.cap;
+            if joins_next {
+                let next = self.ranges.remove(at);
+                self.ranges[at - 1].cap += next.cap;
             }
+        } else if joins_next {
+            let next = &mut self.ranges[at];
+            next.start = range.start;
+            next.cap += range.cap;
+        } else {
+            self.ranges.insert(at, range);
         }
-        self.ranges.push(range);
     }
 
     /// Pops the tightest-fitting free range with `cap >= needed`, splitting any remaining tail
@@ -259,9 +261,179 @@ impl FreeRanges {
                 cap: chosen.cap - needed,
             };
         } else {
-            self.ranges.swap_remove(idx);
+            self.ranges.remove(idx);
         }
         Some(CsrRange::packed(chosen.start, needed))
+    }
+}
+
+/// Dense `NetId` -> [`NetRow`] map. Document net ids are small reused arena ids, so a direct
+/// column costs four bytes per id (`CD7`, `CB10`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NetIdMap {
+    rows: Vec<u32>,
+}
+
+impl NetIdMap {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn with_len(len: usize) -> Self {
+        Self {
+            rows: vec![ROW_NONE; len],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, id: NetId) -> Option<NetRow> {
+        let raw = *self.rows.get(id.0 as usize)?;
+        (raw != ROW_NONE).then_some(NetRow(raw))
+    }
+
+    pub(crate) fn insert(&mut self, id: NetId, row: NetRow) -> Option<NetRow> {
+        let idx = id.0 as usize;
+        if idx >= self.rows.len() {
+            self.rows.resize(idx + 1, ROW_NONE);
+        }
+        let old = std::mem::replace(&mut self.rows[idx], row.0);
+        (old != ROW_NONE).then_some(NetRow(old))
+    }
+
+    pub(crate) fn remove(&mut self, id: NetId) -> Option<NetRow> {
+        let slot = self.rows.get_mut(id.0 as usize)?;
+        let old = std::mem::replace(slot, ROW_NONE);
+        (old != ROW_NONE).then_some(NetRow(old))
+    }
+}
+
+/// [`CircuitKey`] -> [`NetRow`] index whose keys live in the `net_keys` column (`CB3`, `CB10`).
+///
+/// A row's key must be removed here before its column entry is overwritten.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeyIndex {
+    table: IndexTable,
+}
+
+impl KeyIndex {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            table: IndexTable::with_capacity(capacity),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &CircuitKey, keys: &[CircuitKey]) -> Option<NetRow> {
+        self.table
+            .find(IndexTable::hash_of(key), |r| &keys[r as usize] == key)
+            .map(NetRow)
+    }
+
+    /// Maps `keys[row]` to `row`, replacing any other row currently holding the same key.
+    pub(crate) fn insert(&mut self, row: NetRow, keys: &[CircuitKey]) {
+        let key = &keys[row.index()];
+        self.table.upsert(
+            IndexTable::hash_of(key),
+            |r| &keys[r as usize] == key,
+            row.0,
+        );
+    }
+
+    /// Maps `keys[row]` to `row` when the caller guarantees `keys[row]` is not already indexed.
+    #[inline]
+    fn insert_unique(&mut self, row: NetRow, keys: &[CircuitKey]) {
+        let key = &keys[row.index()];
+        self.table.insert_new(IndexTable::hash_of(key), row.0);
+    }
+
+    /// Removes the mapping for `keys[row]` if it still points at `row`.
+    pub(crate) fn remove(&mut self, row: NetRow, keys: &[CircuitKey]) {
+        self.table
+            .remove(IndexTable::hash_of(&keys[row.index()]), |r| r == row.0);
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NameSlot {
+    single: NetRow,
+    multi: u32,
+}
+
+const EMPTY_NAME_SLOT: NameSlot = NameSlot {
+    single: NetRow(ROW_NONE),
+    multi: ROW_NONE,
+};
+
+/// Name -> nets reverse index, a column over dense [`StrId`]s (`CK13`, `CB10`). Almost every name
+/// has one net, stored inline; a name that ever has two keeps a retained overflow list.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NameIndex {
+    slots: Vec<NameSlot>,
+    overflow: Vec<Vec<NetRow>>,
+}
+
+impl NameIndex {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            slots: Vec::with_capacity(capacity),
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, id: StrId) -> &[NetRow] {
+        match self.slots.get(id.raw() as usize) {
+            Some(slot) if slot.multi != ROW_NONE => &self.overflow[slot.multi as usize],
+            Some(slot) if slot.single.0 != ROW_NONE => std::slice::from_ref(&slot.single),
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn push(&mut self, id: StrId, row: NetRow) {
+        let idx = id.raw() as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize(idx + 1, EMPTY_NAME_SLOT);
+        }
+        let slot = &mut self.slots[idx];
+        if slot.multi != ROW_NONE {
+            self.overflow[slot.multi as usize].push(row);
+        } else if slot.single.0 == ROW_NONE {
+            slot.single = row;
+        } else {
+            slot.multi = u32::try_from(self.overflow.len()).expect("name index overflow");
+            self.overflow.push(vec![slot.single, row]);
+            slot.single = NetRow(ROW_NONE);
+        }
+    }
+
+    /// Appends `row` unless it is already the last entry. Callers visit rows in ascending order.
+    fn push_unique(&mut self, id: StrId, row: NetRow) {
+        if self.get(id).last() != Some(&row) {
+            self.push(id, row);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, id: StrId, row: NetRow) {
+        let Some(slot) = self.slots.get_mut(id.raw() as usize) else {
+            return;
+        };
+        if slot.multi != ROW_NONE {
+            let list = &mut self.overflow[slot.multi as usize];
+            if let Some(pos) = list.iter().position(|&r| r == row) {
+                list.remove(pos);
+            }
+        } else if slot.single == row {
+            slot.single = NetRow(ROW_NONE);
+        }
+    }
+
+    /// The overflow list for `id` when it holds more than one net and so has an order to keep.
+    pub(crate) fn shared_mut(&mut self, id: StrId) -> Option<&mut [NetRow]> {
+        let slot = self.slots.get(id.raw() as usize)?;
+        let list = self.overflow.get_mut(slot.multi as usize)?;
+        (list.len() > 1).then_some(list.as_mut_slice())
     }
 }
 
@@ -270,12 +442,31 @@ impl FreeRanges {
 pub(crate) struct UpdateScratch {
     pub(crate) mark_gen: u32,
     pub(crate) net_mark_gen: Vec<u32>,
-    pub(crate) net_membership_dirty: Vec<u32>,
+    /// Nets whose pins or labels joined, left or changed.
+    pub(crate) net_stale: Vec<u32>,
     pub(crate) net_created: Vec<u32>,
+    /// Re-derived nets whose record or CD18 place changed.
+    pub(crate) net_displaced: Vec<u32>,
+    pub(crate) refresh_nets: Vec<NetRow>,
     pub(crate) pin_incoming_gen: Vec<u32>,
     pub(crate) label_incoming_gen: Vec<u32>,
     pub(crate) touched_nets: Vec<NetRow>,
-    pub(crate) order_insert: Vec<NetRow>,
+    /// Staged edit of the CD18 net order.
+    pub(crate) order: Splice,
+    /// Nets to insert into the order, each with a position hint or `ROW_NONE`.
+    pub(crate) order_insert: Vec<(NetRow, u32)>,
+    /// Order position vacated by the net each pin row anchored, stamped per update.
+    pub(crate) order_pin_hint: Vec<(u32, u32)>,
+    /// Nets whose names or order may have changed within a shared name bucket.
+    pub(crate) renamed: Vec<NetRow>,
+    pub(crate) renamed_names: Vec<StrId>,
+    /// Previous island anchor of each net that wires moved from, by destination net.
+    pub(crate) wire_sources: Vec<(NetId, Option<WireId>)>,
+    /// Added or edited wires by net.
+    pub(crate) wire_candidates: Vec<(NetRow, WireId)>,
+    pub(crate) fresh_wires: Vec<WireId>,
+    pub(crate) survivors: Vec<PinRow>,
+    pub(crate) label_survivors: Vec<LabelId>,
     pub(crate) moved_resolved: Vec<(omnia_doc::NetMember, NetRow, NetId)>,
     pub(crate) renumbered_resolved: Vec<(NetRow, NetId)>,
     pub(crate) incoming_pins: Vec<(NetRow, PinRow)>,
@@ -296,6 +487,12 @@ impl UpdateScratch {
         Self {
             touched_nets: Vec::with_capacity(32),
             order_insert: Vec::with_capacity(16),
+            renamed: Vec::with_capacity(32),
+            wire_sources: Vec::with_capacity(16),
+            wire_candidates: Vec::with_capacity(16),
+            fresh_wires: Vec::with_capacity(16),
+            survivors: Vec::with_capacity(32),
+            label_survivors: Vec::with_capacity(16),
             moved_resolved: Vec::with_capacity(32),
             renumbered_resolved: Vec::with_capacity(16),
             incoming_pins: Vec::with_capacity(32),
@@ -352,8 +549,10 @@ pub struct Circuit {
     pub(crate) label_id_to_net: Vec<u32>,
 
     // ---- Net columns (SoA, CD18 order tracked in `net_rows_ordered`) ----
-    pub(crate) net_id_to_row: LookupMap<NetId, NetRow>,
+    pub(crate) net_id_to_row: NetIdMap,
     pub(crate) net_rows_ordered: Vec<NetRow>,
+    /// Position of each live row inside `net_rows_ordered`.
+    pub(crate) net_order_pos: Vec<u32>,
     pub(crate) net_live: Vec<bool>,
     pub(crate) net_free: Vec<NetRow>,
     pub(crate) net_ids: Vec<NetId>,
@@ -382,9 +581,16 @@ pub struct Circuit {
     pub(crate) csr_ground: Vec<GroundEvidence>,
     pub(crate) csr_ground_free: FreeRanges,
 
-    // ---- Point-query indexes (non-iterable LookupMap: CINV10) ----
-    pub(crate) key_to_net: LookupMap<CircuitKey, NetRow>,
-    pub(crate) name_to_nets: LookupMap<StrId, SmallVec<[NetRow; 1]>>,
+    // ---- Point-query indexes (non-iterable: CINV10) ----
+    pub(crate) key_to_net: KeyIndex,
+    pub(crate) name_to_nets: NameIndex,
+
+    // ---- Nets re-derived by the latest incremental update, for dependent caches (CD5) ----
+    pub(crate) derived_nets: Vec<NetRow>,
+    /// Part rows the latest incremental update freed (some may have been reused since).
+    pub(crate) derived_freed_parts: Vec<PartRow>,
+    /// Revision the `derived_*` lists describe; `None` after a full build.
+    pub(crate) derived_revision: Option<u64>,
 
     // ---- Reusable incremental-update scratch (CB9) ----
     pub(crate) scratch: UpdateScratch,
@@ -393,111 +599,156 @@ pub struct Circuit {
     pub(crate) tier0: Tier0State,
 }
 
-struct TempNet {
-    doc_net_id: NetId,
-    pins: SmallVec<[PinRow; 4]>,
-    labels: SmallVec<[LabelId; 2]>,
-    anchor_wire: Option<(WireId, WireSortKey)>,
+/// Per-net facts gathered while discovering nets during [`Circuit::build`].
+#[derive(Default)]
+struct TempNets {
+    /// `NetId` -> temporary index.
+    of_doc_id: NetIdMap,
+    doc_ids: Vec<NetId>,
+    pin_count: Vec<u32>,
+    label_count: Vec<u32>,
+    anchor_wire: Vec<Option<(WireId, WireSortKey)>>,
 }
 
-impl TempNet {
-    fn new(doc_net_id: NetId) -> Self {
+impl TempNets {
+    fn with_capacity(capacity: usize) -> Self {
         Self {
-            doc_net_id,
-            pins: SmallVec::new(),
-            labels: SmallVec::new(),
-            anchor_wire: None,
+            of_doc_id: NetIdMap::with_capacity(capacity),
+            doc_ids: Vec::with_capacity(capacity),
+            pin_count: Vec::with_capacity(capacity),
+            label_count: Vec::with_capacity(capacity),
+            anchor_wire: Vec::with_capacity(capacity),
         }
+    }
+
+    fn get_or_add(&mut self, id: NetId) -> usize {
+        if let Some(row) = self.of_doc_id.get(id) {
+            return row.index();
+        }
+        let temp = self.doc_ids.len();
+        self.of_doc_id
+            .insert(id, NetRow(u32::try_from(temp).expect("net overflow")));
+        self.doc_ids.push(id);
+        self.pin_count.push(0);
+        self.label_count.push(0);
+        self.anchor_wire.push(None);
+        temp
     }
 }
 
 impl Circuit {
     /// Derives a complete [`Circuit`] graph from `doc` and `symbols` through `Doc`'s public
     /// read-only API (CD1, CD7, CK1–CK4, CD18).
+    ///
+    /// Pins and labels are each put into CD18 order once for the whole sheet and then dealt into
+    /// their nets, which orders every net's members and the nets themselves without further
+    /// comparisons (`CB2`).
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Self {
         let lineage = doc.lineage();
         let revision = doc.revision();
         let estimated_nets = doc.net_count();
+        let part_total = doc.parts().count();
 
         let mut interner = Interner::with_capacity(estimated_nets * 2 + 16, estimated_nets * 16);
 
-        let mut part_id_to_row: Vec<u32> = Vec::new();
-        let mut part_ids: Vec<PartId> = Vec::new();
-        let mut part_designators: Vec<StrId> = Vec::new();
-        let mut part_values: Vec<StrId> = Vec::new();
-        let mut part_symbols: Vec<SymbolId> = Vec::new();
-        let mut part_symbol_classes: Vec<SymbolClass> = Vec::new();
-        let mut part_pin_ranges: Vec<CsrRange> = Vec::new();
-        let mut part_bodies: Vec<Rect> = Vec::new();
-
-        let mut pin_part_rows: Vec<PartRow> = Vec::new();
-        let mut pin_indices: Vec<u32> = Vec::new();
-        let mut pin_numbers: Vec<Option<StrId>> = Vec::new();
-        let mut pin_roles: Vec<PinRole> = Vec::new();
-        let mut pin_positions: Vec<Pt> = Vec::new();
-
-        // Discover nets into a Vec indexed through a non-iterable LookupMap (CINV10).
-        let mut temp_net_map: LookupMap<NetId, usize> = LookupMap::with_capacity(estimated_nets);
-        let mut temp_nets: Vec<TempNet> = Vec::with_capacity(estimated_nets);
-
-        let get_or_add_temp_net =
-            |net_id: NetId, map: &mut LookupMap<NetId, usize>, nets: &mut Vec<TempNet>| -> usize {
-                *map.get_or_insert_with(net_id, || {
-                    let idx = nets.len();
-                    nets.push(TempNet::new(net_id));
-                    idx
-                })
-            };
+        let mut part_id_to_row: Vec<u32> = Vec::with_capacity(part_total);
+        let mut part_ids: Vec<PartId> = Vec::with_capacity(part_total);
+        let mut part_designators: Vec<StrId> = Vec::with_capacity(part_total);
+        let mut part_values: Vec<StrId> = Vec::with_capacity(part_total);
+        let mut part_symbols: Vec<SymbolId> = Vec::with_capacity(part_total);
+        let mut part_symbol_classes: Vec<SymbolClass> = Vec::with_capacity(part_total);
+        let mut part_pin_ranges: Vec<CsrRange> = Vec::with_capacity(part_total);
+        let mut part_bodies: Vec<Rect> = Vec::with_capacity(part_total);
+        // Tiny pointer cache for shared `Arc<str>` part values (e.g. template values on large
+        // sheets) to avoid redundant `Interner::intern` hashing.
+        let mut val_ptr_cache: [(usize, StrId); 16] = [(0, StrId::PLACEHOLDER); 16];
 
         // 1. Collect parts and their pins (Doc::parts yields ascending PartId order).
         for (part_id, part) in doc.parts() {
-            let part_row = PartRow(u32::try_from(part_ids.len()).expect("part row overflow"));
             let id_idx = part_id.0 as usize;
             if id_idx >= part_id_to_row.len() {
                 part_id_to_row.resize(id_idx + 1, ROW_NONE);
             }
-            part_id_to_row[id_idx] = part_row.0;
+            part_id_to_row[id_idx] = u32::try_from(part_ids.len()).expect("part row overflow");
 
             let des_id = interner.intern(&part.designator);
-            let val_id = interner.intern(&part.value);
+            let val_ptr = Arc::as_ptr(&part.value) as *const () as usize;
+            let cache_slot = (val_ptr >> 4) & 15;
+            let val_id = if val_ptr_cache[cache_slot].0 == val_ptr {
+                val_ptr_cache[cache_slot].1
+            } else {
+                let id = interner.intern(&part.value);
+                val_ptr_cache[cache_slot] = (val_ptr, id);
+                id
+            };
             let sym_class = classify_symbol(symbols, part.symbol);
             let body = doc.part_body(part_id).unwrap_or(Rect {
                 min: part.at,
                 max: part.at,
             });
-
-            let sym_def = (part.symbol.index() < symbols.len()).then(|| symbols.get(part.symbol));
-            let world_pins = doc.pins(part_id).unwrap_or(&[]);
-            let pin_start = u32::try_from(pin_part_rows.len()).expect("pin row overflow");
-            let pin_len = u32::try_from(world_pins.len()).expect("part pin count overflow");
+            let pin_len = doc.pins(part_id).map_or(0, <[Pt]>::len);
+            let pin_start = part_pin_ranges.last().map_or(0, |r| r.start + r.len);
 
             part_ids.push(part_id);
             part_designators.push(des_id);
             part_values.push(val_id);
             part_symbols.push(part.symbol);
             part_symbol_classes.push(sym_class);
-            part_pin_ranges.push(CsrRange::packed(pin_start, pin_len));
+            part_pin_ranges.push(CsrRange::packed(
+                pin_start,
+                u32::try_from(pin_len).expect("part pin count overflow"),
+            ));
             part_bodies.push(body);
+        }
 
-            for (idx, &at) in world_pins.iter().enumerate() {
-                let pin_idx = u32::try_from(idx).expect("pin index overflow");
-                let pin_row = PinRow(u32::try_from(pin_part_rows.len()).expect("pin row overflow"));
-                let pin_num_id = sym_def
-                    .and_then(|def| def.pins.get(idx))
-                    .map(|p| interner.intern(p.number));
+        let total_pins = part_pin_ranges
+            .last()
+            .map_or(0, |r| (r.start + r.len) as usize);
+        let mut pin_part_rows: Vec<PartRow> = Vec::with_capacity(total_pins);
+        let mut pin_indices: Vec<u32> = Vec::with_capacity(total_pins);
+        let mut pin_numbers: Vec<Option<StrId>> = Vec::with_capacity(total_pins);
+        let mut pin_positions: Vec<Pt> = Vec::with_capacity(total_pins);
+        // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
+        let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
 
+        // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
+        // numbers once rather than once per placed pin.
+        let mut sym_pin_num_cache: Vec<Option<SmallVec<[StrId; 8]>>> = vec![None; symbols.len()];
+
+        // Temporary net numbering in discovery order.
+        let mut nets = TempNets::with_capacity(estimated_nets);
+        let mut pin_temp: Vec<u32> = Vec::with_capacity(total_pins);
+
+        for (row, &part_id) in part_ids.iter().enumerate() {
+            let part_row = PartRow(u32::try_from(row).expect("part row overflow"));
+            let symbol = part_symbols[row];
+            let cached_pin_nums: Option<&[StrId]> = if symbol.index() < symbols.len() {
+                let slot = &mut sym_pin_num_cache[symbol.index()];
+                if slot.is_none() {
+                    let sym_def = symbols.get(symbol);
+                    let mut ids: SmallVec<[StrId; 8]> = SmallVec::with_capacity(sym_def.pins.len());
+                    for p in sym_def.pins {
+                        ids.push(interner.intern(p.number));
+                    }
+                    *slot = Some(ids);
+                }
+                slot.as_deref()
+            } else {
+                None
+            };
+            for (idx, &at) in doc.pins(part_id).unwrap_or(&[]).iter().enumerate() {
+                let pin_num_id = cached_pin_nums.and_then(|nums| nums.get(idx).copied());
                 pin_part_rows.push(part_row);
-                pin_indices.push(pin_idx);
+                pin_indices.push(u32::try_from(idx).expect("pin index overflow"));
                 pin_numbers.push(pin_num_id);
-                // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
-                pin_roles.push(PinRole::Unspecified);
                 pin_positions.push(at);
 
                 let net_id = doc
                     .net_at(at)
                     .expect("every live pin belongs to a net in connectivity");
-                let temp_idx = get_or_add_temp_net(net_id, &mut temp_net_map, &mut temp_nets);
-                temp_nets[temp_idx].pins.push(pin_row);
+                let temp = nets.get_or_add(net_id);
+                nets.pin_count[temp] += 1;
+                pin_temp.push(u32::try_from(temp).expect("net overflow"));
             }
         }
 
@@ -506,70 +757,150 @@ impl Circuit {
             let net_id = doc
                 .net_of(wire_id)
                 .expect("every live wire belongs to a net in connectivity");
-            let temp_idx = get_or_add_temp_net(net_id, &mut temp_net_map, &mut temp_nets);
+            let temp = nets.get_or_add(net_id);
             let candidate = WireSortKey::from_wire(wire_id, wire);
-            let slot = &mut temp_nets[temp_idx].anchor_wire;
+            let slot = &mut nets.anchor_wire[temp];
             if slot.is_none_or(|(_, best)| candidate < best) {
                 *slot = Some((wire_id, candidate));
             }
         }
 
-        // 3. Collect labels.
+        // 3. Collect labels in CD18 order.
+        let mut sorted_labels: Vec<(LabelId, u32)> = Vec::new();
         for (label_id, label) in doc.labels() {
             let net_id = doc
                 .net_at(label.at)
                 .expect("every live label belongs to a net in connectivity");
-            let temp_idx = get_or_add_temp_net(net_id, &mut temp_net_map, &mut temp_nets);
-            temp_nets[temp_idx].labels.push(label_id);
+            let temp = nets.get_or_add(net_id);
+            nets.label_count[temp] += 1;
+            sorted_labels.push((label_id, u32::try_from(temp).expect("net overflow")));
         }
-
-        let key_cols = PinKeyCols {
-            doc,
-            interner: &interner,
-            part_ids: &part_ids,
-            part_designators: &part_designators,
-            part_values: &part_values,
-            part_symbols: &part_symbols,
-            part_bodies: &part_bodies,
-            part_pin_ranges: &part_pin_ranges,
-            pin_part_rows: &pin_part_rows,
-            pin_indices: &pin_indices,
-            pin_numbers: &pin_numbers,
-            pin_positions: &pin_positions,
-        };
-
-        // 4. Sort each net's pins and labels in CD18 order.
-        for net in &mut temp_nets {
-            net.pins
-                .sort_unstable_by(|&a, &b| key_cols.pin_key(a).cmp_cd18(&key_cols.pin_key(b)));
-            net.labels.sort_unstable_by(|&a, &b| {
-                make_label_sort_key(doc, a).cmp_cd18(&make_label_sort_key(doc, b))
-            });
-        }
-
-        // 5. Sort nets in CD18 net order: pin nets -> label-only nets -> wire-only islands.
-        let mut net_order: Vec<usize> = (0..temp_nets.len()).collect();
-        net_order.sort_unstable_by(|&ia, &ib| {
-            let na = &temp_nets[ia];
-            let nb = &temp_nets[ib];
-            cmp_cd18_net_repr(
-                &na.pins,
-                &na.labels,
-                na.anchor_wire.map(|(_, k)| k),
-                &nb.pins,
-                &nb.labels,
-                nb.anchor_wire.map(|(_, k)| k),
-                &key_cols,
-            )
+        sorted_labels.sort_unstable_by(|&(a, _), &(b, _)| {
+            make_label_sort_key(doc, a).cmp_cd18(&make_label_sort_key(doc, b))
         });
 
-        // 6. Populate final net columns, CSR arrays, pin_nets, keys, display names, kinds & indexes.
-        let net_count = net_order.len();
-        let total_pins = pin_part_rows.len();
+        // 4. Global CD18 pin order: parts by designator, then the pins of each equal-designator
+        //    run (almost always one part).
+        let mut sorted_pins: Vec<PinRow> = Vec::with_capacity(total_pins);
+        {
+            let key_cols = PinKeyCols {
+                doc,
+                interner: &interner,
+                part_ids: &part_ids,
+                part_designators: &part_designators,
+                part_values: &part_values,
+                part_symbols: &part_symbols,
+                part_bodies: &part_bodies,
+                part_pin_ranges: &part_pin_ranges,
+                pin_part_rows: &pin_part_rows,
+                pin_indices: &pin_indices,
+                pin_numbers: &pin_numbers,
+                pin_positions: &pin_positions,
+            };
+            let mut parts_by_designator: Vec<u32> =
+                (0..u32::try_from(part_ids.len()).expect("part row overflow")).collect();
+            // Stable and run-adaptive: designators usually arrive already in natural order.
+            parts_by_designator.sort_by(|&a, &b| {
+                cmp_natural(
+                    interner.resolve(part_designators[a as usize]),
+                    interner.resolve(part_designators[b as usize]),
+                )
+            });
+            let mut run_start = 0usize;
+            while run_start < parts_by_designator.len() {
+                let designator = part_designators[parts_by_designator[run_start] as usize];
+                let mut run_end = run_start + 1;
+                while run_end < parts_by_designator.len()
+                    && part_designators[parts_by_designator[run_end] as usize] == designator
+                {
+                    run_end += 1;
+                }
+                let first = sorted_pins.len();
+                for &part in &parts_by_designator[run_start..run_end] {
+                    let range = part_pin_ranges[part as usize];
+                    sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
+                }
+                if sorted_pins.len() - first > 1 {
+                    sorted_pins[first..].sort_by(|&a, &b| key_cols.cmp_pins(a, b));
+                }
+                run_start = run_end;
+            }
+        }
 
+        // 5. CD18 net order: pin nets by first pin -> label-only nets by first label ->
+        //    wire-only islands by anchor wire.
+        let net_count = nets.doc_ids.len();
+        let mut row_of_temp: Vec<u32> = vec![ROW_NONE; net_count];
+        let mut temp_of_row: Vec<u32> = Vec::with_capacity(net_count);
+        let assign = |temp: u32, row_of_temp: &mut Vec<u32>, temp_of_row: &mut Vec<u32>| {
+            if row_of_temp[temp as usize] == ROW_NONE {
+                row_of_temp[temp as usize] =
+                    u32::try_from(temp_of_row.len()).expect("net row overflow");
+                temp_of_row.push(temp);
+            }
+        };
+        for &pin in &sorted_pins {
+            assign(pin_temp[pin.index()], &mut row_of_temp, &mut temp_of_row);
+        }
+        for &(_, temp) in &sorted_labels {
+            assign(temp, &mut row_of_temp, &mut temp_of_row);
+        }
+        let mut islands: Vec<u32> = (0..u32::try_from(net_count).expect("net row overflow"))
+            .filter(|&t| row_of_temp[t as usize] == ROW_NONE)
+            .collect();
+        islands.sort_unstable_by_key(|&t| {
+            nets.anchor_wire[t as usize]
+                .expect("wire-only net has anchor wire")
+                .1
+        });
+        for temp in islands {
+            assign(temp, &mut row_of_temp, &mut temp_of_row);
+        }
+
+        // 6. Deal pins and labels into CSR slices, preserving their global order.
+        let mut net_pin_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
+        let mut net_label_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
+        let (mut pin_end, mut label_end) = (0u32, 0u32);
+        for &temp in &temp_of_row {
+            let pins = nets.pin_count[temp as usize];
+            let labels = nets.label_count[temp as usize];
+            net_pin_ranges.push(CsrRange::packed(pin_end, pins));
+            net_label_ranges.push(CsrRange::packed(label_end, labels));
+            pin_end += pins;
+            label_end += labels;
+        }
         let mut pin_nets: Vec<NetRow> = vec![NetRow(0); total_pins];
+        let mut csr_pin_rows: Vec<PinRow> = vec![PinRow(0); total_pins];
+        let mut fill: Vec<u32> = net_pin_ranges.iter().map(|r| r.start).collect();
+        for &pin in &sorted_pins {
+            let row = row_of_temp[pin_temp[pin.index()] as usize];
+            pin_nets[pin.index()] = NetRow(row);
+            csr_pin_rows[fill[row as usize] as usize] = pin;
+            fill[row as usize] += 1;
+        }
         let mut label_id_to_net: Vec<u32> = Vec::new();
-        let mut net_id_to_row: LookupMap<NetId, NetRow> = LookupMap::with_capacity(net_count);
+        let mut csr_labels: Vec<LabelId> = vec![LabelId(0); sorted_labels.len()];
+        fill.clear();
+        fill.extend(net_label_ranges.iter().map(|r| r.start));
+        for &(label_id, temp) in &sorted_labels {
+            let row = row_of_temp[temp as usize];
+            let l_idx = label_id.0 as usize;
+            if l_idx >= label_id_to_net.len() {
+                label_id_to_net.resize(l_idx + 1, ROW_NONE);
+            }
+            label_id_to_net[l_idx] = row;
+            csr_labels[fill[row as usize] as usize] = label_id;
+            fill[row as usize] += 1;
+        }
+
+        // 7. Populate net columns, keys, display names, kinds and indexes.
+        let max_net_doc_id = nets
+            .doc_ids
+            .iter()
+            .map(|id| id.0 as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut net_id_to_row = NetIdMap::with_len(max_net_doc_id);
         let mut net_ids: Vec<NetId> = Vec::with_capacity(net_count);
         let mut net_keys: Vec<CircuitKey> = Vec::with_capacity(net_count);
         let mut net_display_names: Vec<StrId> = Vec::with_capacity(net_count);
@@ -578,22 +909,14 @@ impl Circuit {
         let mut net_flags: Vec<NetFlags> = Vec::with_capacity(net_count);
         let mut net_changed_at: Vec<u64> = Vec::with_capacity(net_count);
 
-        let mut net_pin_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
-        let mut csr_pin_rows: Vec<PinRow> = Vec::with_capacity(total_pins);
         let mut csr_pin_refs: Vec<(PartId, u32)> = Vec::with_capacity(total_pins);
-
-        let mut net_label_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
-        let mut csr_labels: Vec<LabelId> = Vec::new();
-
         let mut net_candidate_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
         let mut csr_candidates: Vec<StrId> = Vec::new();
-
         let mut net_ground_ranges: Vec<CsrRange> = Vec::with_capacity(net_count);
         let mut csr_ground: Vec<GroundEvidence> = Vec::new();
 
-        let mut key_to_net: LookupMap<CircuitKey, NetRow> = LookupMap::with_capacity(net_count);
-        let mut name_to_nets: LookupMap<StrId, SmallVec<[NetRow; 1]>> =
-            LookupMap::with_capacity(net_count);
+        let mut key_to_net = KeyIndex::with_capacity(net_count);
+        let mut name_to_nets = NameIndex::with_capacity(estimated_nets * 2 + 16);
 
         let mut scratch_pin_refs: Vec<(PartId, u32)> = Vec::new();
         let mut scratch_candidates: Vec<StrId> = Vec::new();
@@ -602,20 +925,11 @@ impl Circuit {
         let mut seen_ground_parts: SmallVec<[PartId; 4]> = SmallVec::new();
         let mut net_ground_name_hint: Vec<bool> = Vec::with_capacity(net_count);
 
-        for (row_idx, &temp_idx) in net_order.iter().enumerate() {
+        for (row_idx, &temp) in temp_of_row.iter().enumerate() {
             let net_row = NetRow(u32::try_from(row_idx).expect("net row overflow"));
-            let temp = &temp_nets[temp_idx];
-
-            for &pin_row in &temp.pins {
-                pin_nets[pin_row.index()] = net_row;
-            }
-            for &label_id in &temp.labels {
-                let l_idx = label_id.0 as usize;
-                if l_idx >= label_id_to_net.len() {
-                    label_id_to_net.resize(l_idx + 1, ROW_NONE);
-                }
-                label_id_to_net[l_idx] = net_row.0;
-            }
+            let temp = temp as usize;
+            let pins = &csr_pin_rows[net_pin_ranges[row_idx].as_usize_range()];
+            let labels = &csr_labels[net_label_ranges[row_idx].as_usize_range()];
 
             let derived = compute_net_derived(
                 NetComputeInputs {
@@ -628,9 +942,9 @@ impl Circuit {
                     pin_indices: &pin_indices,
                     pin_numbers: &pin_numbers,
                     pin_roles: &pin_roles,
-                    pins: &temp.pins,
-                    labels: &temp.labels,
-                    anchor_wire: temp.anchor_wire.map(|(w, _)| w),
+                    pins,
+                    labels,
+                    anchor_wire: nets.anchor_wire[temp].map(|(w, _)| w),
                 },
                 &mut scratch_pin_refs,
                 &mut scratch_candidates,
@@ -638,23 +952,13 @@ impl Circuit {
                 &mut seen_ground_parts,
                 &mut scratch_name,
             );
-
-            let pin_csr_start = u32::try_from(csr_pin_rows.len()).expect("csr pin overflow");
-            csr_pin_rows.extend_from_slice(&temp.pins);
             csr_pin_refs.extend_from_slice(&scratch_pin_refs);
-            let pin_csr_len = u32::try_from(temp.pins.len()).expect("net pin count overflow");
-            net_pin_ranges.push(CsrRange::packed(pin_csr_start, pin_csr_len));
-
-            let label_csr_start = u32::try_from(csr_labels.len()).expect("csr label overflow");
-            csr_labels.extend_from_slice(&temp.labels);
-            let label_csr_len = u32::try_from(temp.labels.len()).expect("net label count overflow");
-            net_label_ranges.push(CsrRange::packed(label_csr_start, label_csr_len));
 
             let cand_csr_start =
                 u32::try_from(csr_candidates.len()).expect("csr candidate overflow");
             csr_candidates.extend_from_slice(&scratch_candidates);
             for &cand_str_id in &scratch_candidates {
-                push_unique_net_row(name_to_nets.get_or_default(cand_str_id), net_row);
+                name_to_nets.push_unique(cand_str_id, net_row);
             }
             let cand_csr_len =
                 u32::try_from(scratch_candidates.len()).expect("csr candidate overflow");
@@ -665,15 +969,17 @@ impl Circuit {
             let ground_len = u32::try_from(scratch_ground.len()).expect("csr ground overflow");
             net_ground_ranges.push(CsrRange::packed(ground_start, ground_len));
 
-            push_unique_net_row(
-                name_to_nets.get_or_default(derived.display_name_id),
-                net_row,
-            );
-            key_to_net.insert(derived.key.clone(), net_row);
-            net_id_to_row.insert(temp.doc_net_id, net_row);
+            name_to_nets.push_unique(derived.display_name_id, net_row);
+            net_id_to_row.insert(nets.doc_ids[temp], net_row);
 
-            net_ids.push(temp.doc_net_id);
+            net_ids.push(nets.doc_ids[temp]);
+            let is_unique_key = !matches!(derived.key, CircuitKey::Label(_));
             net_keys.push(derived.key);
+            if is_unique_key {
+                key_to_net.insert_unique(net_row, &net_keys);
+            } else {
+                key_to_net.insert(net_row, &net_keys);
+            }
             net_display_names.push(derived.display_name_id);
             net_kinds.push(derived.kind);
             net_kind_evidence.push(derived.evidence);
@@ -685,9 +991,11 @@ impl Circuit {
         let part_rows_ordered = (0..part_ids.len())
             .map(|i| PartRow(u32::try_from(i).expect("part row overflow")))
             .collect();
-        let net_rows_ordered = (0..net_count)
+        let net_rows_ordered: Vec<NetRow> = (0..net_count)
             .map(|i| NetRow(u32::try_from(i).expect("net row overflow")))
             .collect();
+        let net_order_pos: Vec<u32> =
+            (0..u32::try_from(net_count).expect("net row overflow")).collect();
 
         let mut circuit = Self {
             lineage,
@@ -714,6 +1022,7 @@ impl Circuit {
             label_id_to_net,
             net_id_to_row,
             net_rows_ordered,
+            net_order_pos,
             net_live: vec![true; net_count],
             net_free: Vec::new(),
             net_ids,
@@ -738,6 +1047,9 @@ impl Circuit {
             csr_ground_free: FreeRanges::with_capacity(32),
             key_to_net,
             name_to_nets,
+            derived_nets: Vec::new(),
+            derived_freed_parts: Vec::new(),
+            derived_revision: None,
             scratch: UpdateScratch::pre_sized(),
             tier0: Tier0State {
                 net_ground_name_hint,
@@ -919,13 +1231,13 @@ impl Circuit {
     /// O(1) lookup of a net row by its document `NetId` at this revision.
     #[inline]
     pub fn net_row_by_doc_id(&self, id: NetId) -> Option<NetRow> {
-        self.net_id_to_row.get(&id).copied()
+        self.net_id_to_row.get(id)
     }
 
     /// O(1) lookup of a net by its [`CircuitKey`] (CB3).
     #[inline]
     pub fn net_by_key(&self, key: &CircuitKey) -> Option<NetRef> {
-        self.key_to_net.get(key).copied().map(|row| NetRef {
+        self.key_to_net.get(key, &self.net_keys).map(|row| NetRef {
             row,
             revision: self.revision,
         })
@@ -938,7 +1250,7 @@ impl Circuit {
         let Some(id) = self.interner.get(name) else {
             return &[];
         };
-        self.name_to_nets.get(&id).map_or(&[], SmallVec::as_slice)
+        self.name_to_nets.get(id)
     }
 
     #[inline]
@@ -1047,6 +1359,26 @@ pub(crate) struct PinKeyCols<'a> {
 }
 
 impl<'a> PinKeyCols<'a> {
+    /// CD18 pin comparison. The full key reads the document, so it is built only when designator
+    /// and pin number both tie.
+    pub(crate) fn cmp_pins(&self, a: PinRow, b: PinRow) -> Ordering {
+        if a == b {
+            return Ordering::Equal;
+        }
+        let (ia, ib) = (a.index(), b.index());
+        let da = self.part_designators[self.pin_part_rows[ia].index()];
+        let db = self.part_designators[self.pin_part_rows[ib].index()];
+        if da != db {
+            let ord = cmp_natural(self.interner.resolve(da), self.interner.resolve(db));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        let na = self.pin_numbers[ia].map(|s| self.interner.resolve(s));
+        let nb = self.pin_numbers[ib].map(|s| self.interner.resolve(s));
+        cmp_pin_number(na, nb).then_with(|| self.pin_key(a).cmp_cd18(&self.pin_key(b)))
+    }
+
     #[inline]
     pub(crate) fn pin_key(&self, pin_row: PinRow) -> PinSortKey<'a> {
         let p_idx = pin_row.index();
@@ -1160,18 +1492,21 @@ pub(crate) fn compute_net_derived(
 
     for &label_id in inputs.labels {
         let label = inputs.doc.label(label_id).expect("live label exists");
+        // Labels arrive sorted by text, so text-derived facts only change at a new text.
+        let new_text = last_seen_text != Some(label.text.as_ref());
         if label.text.as_ref() == "0" {
             out_ground.push(GroundEvidence::ZeroLabel(label_id));
         }
-        if is_ground_name_hint(&label.text) {
-            has_ground_name_hint = true;
-        }
-        if first_label_text.is_none() {
-            first_label_text = Some(&label.text);
-            last_seen_text = Some(&label.text);
-        } else if last_seen_text != Some(label.text.as_ref()) {
-            let cand_str_id = inputs.interner.intern(&label.text);
-            out_candidates.push(cand_str_id);
+        if new_text {
+            if is_ground_name_hint(&label.text) {
+                has_ground_name_hint = true;
+            }
+            if first_label_text.is_none() {
+                first_label_text = Some(&label.text);
+            } else {
+                let cand_str_id = inputs.interner.intern(&label.text);
+                out_candidates.push(cand_str_id);
+            }
             last_seen_text = Some(&label.text);
         }
     }
@@ -1237,14 +1572,6 @@ pub(crate) fn classify_symbol(symbols: &SymbolLibrary, id: SymbolId) -> SymbolCl
         .map_or(SymbolClass::Component, |def| def.class)
 }
 
-#[inline]
-fn push_unique_net_row(list: &mut SmallVec<[NetRow; 1]>, row: NetRow) {
-    // Callers visit `NetRow`s in strictly ascending order, so checking the last entry suffices.
-    if list.last().copied() != Some(row) {
-        list.push(row);
-    }
-}
-
 pub(crate) fn cmp_cd18_net_repr(
     pins_a: &[PinRow],
     labels_a: &[LabelId],
@@ -1257,9 +1584,7 @@ pub(crate) fn cmp_cd18_net_repr(
     let group_a = net_group_from_slices(pins_a, labels_a);
     let group_b = net_group_from_slices(pins_b, labels_b);
     group_a.cmp(&group_b).then_with(|| match group_a {
-        0 => key_cols
-            .pin_key(pins_a[0])
-            .cmp_cd18(&key_cols.pin_key(pins_b[0])),
+        0 => key_cols.cmp_pins(pins_a[0], pins_b[0]),
         1 => make_label_sort_key(key_cols.doc, labels_a[0])
             .cmp_cd18(&make_label_sort_key(key_cols.doc, labels_b[0])),
         _ => wire_a
@@ -1302,8 +1627,7 @@ impl Circuit {
         if a == b {
             return Ordering::Equal;
         }
-        let key_cols = self.pin_key_cols(doc);
-        key_cols.pin_key(a).cmp_cd18(&key_cols.pin_key(b))
+        self.pin_key_cols(doc).cmp_pins(a, b)
     }
 
     pub(crate) fn cmp_cd18_net_rows(&self, doc: &Doc, a: NetRow, b: NetRow) -> Ordering {

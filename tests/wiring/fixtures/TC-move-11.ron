@@ -1,0 +1,75 @@
+// TC-move-11: Rotate a wired R about its centre -> runs at both pins re-routed to pins' new points.
+(
+    id: "TC-move-11",
+    description: "Rotate a wired R about its centre",
+    initial: (
+        parts: [
+            (
+                designator: "R1",
+                at: Grid(0, 0),
+                pins: [Grid(-2, 0), Grid(2, 0)],
+                bounds: (Grid(-2, -1), Grid(2, 1)),
+            ),
+            (
+                designator: "P1",
+                at: Grid(-6, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(-1, -1), Grid(1, 1)),
+            ),
+            (
+                designator: "P2",
+                at: Grid(6, 0),
+                pins: [Grid(0, 0)],
+                bounds: (Grid(-1, -1), Grid(1, 1)),
+            ),
+        ],
+        wires: [
+            (Grid(-6, 0), Grid(-2, 0)),
+            (Grid(2, 0), Grid(6, 0)),
+        ],
+    ),
+    action: Reorient(
+        items: [Part(0)],
+        pivot: Grid(0, 0),
+        by: Rot90,
+    ),
+    expected: DocChanged(
+        doc: (
+            parts: [
+                (
+                    designator: "R1",
+                    at: Grid(0, 0),
+                    orient: Rot90,
+                    pins: [Grid(-2, 0), Grid(2, 0)],
+                    bounds: (Grid(-2, -1), Grid(2, 1)),
+                ),
+                (
+                    designator: "P1",
+                    at: Grid(-6, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(-1, -1), Grid(1, 1)),
+                ),
+                (
+                    designator: "P2",
+                    at: Grid(6, 0),
+                    pins: [Grid(0, 0)],
+                    bounds: (Grid(-1, -1), Grid(1, 1)),
+                ),
+            ],
+            wires: [
+                (Grid(0, -2), Grid(-6, -2)),
+                (Grid(-6, -2), Grid(-6, 0)),
+                (Grid(0, 2), Grid(6, 2)),
+                (Grid(6, 2), Grid(6, 0)),
+            ],
+        ),
+        fates: Some([
+            (Grid(-2, 0), Rerouted),
+            (Grid(2, 0), Rerouted),
+        ]),
+        net_checks: [
+            (a: Grid(0, -2), b: Grid(-6, 0), same_net: true),
+            (a: Grid(0, 2), b: Grid(6, 0), same_net: true),
+        ],
+    ),
+)

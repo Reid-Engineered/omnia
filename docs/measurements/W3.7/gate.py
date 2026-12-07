@@ -214,7 +214,12 @@ def integer_count(value):
 
 
 def startup(report, sheet, viewport):
-    if report["config"] != {"sheet": sheet, "runs": START_SAMPLES, "window_logical": viewport}:
+    if report["config"] != {
+        "sheet": sheet,
+        "shell": False,
+        "runs": START_SAMPLES,
+        "window_logical": viewport,
+    }:
         raise ValueError("unexpected startup configuration")
     samples = report["samples_ms"]
     if len(samples) != START_SAMPLES or any(metric(value) == 0 for value in samples):

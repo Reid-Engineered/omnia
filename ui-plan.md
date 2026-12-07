@@ -118,11 +118,11 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
-| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Bare Omnia globe mark (20x19.4, stroke 1.35 in foreground ink, **no background tile**, locked 2026-12-07) inside a 22x22 slot at (12, 7) on Windows/Linux (and macOS full screen), or (76, 7) on windowed macOS to clear the native traffic lights at (14, 12). Menu labels Inter 13 starting at x = 110 on windowed macOS (x = 48 on Windows/Linux), 18 px apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
-| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). |
-| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`498x44`, radius 13, dark capsule `#1C1C20`, centered 14 px above the bottom edge of the sheet, locked 2026-12-07): 3 clusters separated by hairlines — Select (V), Wire (W), Junction (J), Net label (L), Ground (G) \| Place part (A), Rotate (R), Mirror (F), Text (T) \| Probe (P), Pan (H), Snap grid — with a high-contrast monochrome active keycap. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
-| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + `rule_strong` border), label Inter 12, shortcut Source Code Pro 10.5. |
-| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. |
+| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); current shell draws the 22x22 logo tile (`radius 6`, `UQ6`), and the locked 2026-12-07 `Screens · 0.1` design target replaces the tile with the bare Omnia globe mark (20x19.4, stroke 1.35 in foreground ink, no background tile) in the follow-up 0.1 visual pass. Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
+| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
+| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`498x44`, radius 13, dark capsule `#1C1C20`, centered 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by hairlines — Select (V), Wire (W), Junction (J), Net label (L), Ground (G) \| Place part (A), Rotate (R), Mirror (F), Text (T) \| Probe (P), Pan (H), Snap grid — with a high-contrast monochrome active keycap. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
+| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
+| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 96 is kept for the ERC indicator (`ERC_RESERVE`), so the hint is drawn in a status bar at least 476 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 96). |
 | UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07): **Asimovian** for brand moments (`omnia` wordmark, Setup tagline, first-run `Welcome to Omnia`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
 | UK8 | Home & Projects | Locked 2026-12-07 (`Screens · 0.1` in `design/omnia.figcraft`): floating two-piece left rail at x = 16 (top `64x452` r=20 holding dark `52x300` capsule with bare Omnia globe Settings button + Home, Projects, New design, Open, Library + vertical `OMNIA · 0.1`; bottom `64x160` r=20 with vertical `PLUGINS` + 4-point star), beside `1328x868` `Window panel` (r=24) containing an aligned sidebar (`296` wide, no duplicate wordmark, `v0.1.0 · local library` footer at y=832) and an open Option B main sheet (`#F4F4F2` Gray / `#161619` Graphite) with compact top toolbar, chirp wave, and 3-column `304x318` framed sheet cards (or `304x306` multi-sheet folder mosaic cards on `Projects`). |
 | UK9 | First boot (Setup) | Locked 2026-12-03 (`Setup · verified 0.1`). Frameless except macOS native traffic lights. Hero panel 588 wide at (12, 12), radius 18, bare `omnia` wordmark (globe stroke 2.6 px, lowered 3 px) and outlined Asimovian tagline `Schematic capture and simulation.`. Setup column at x = 640, 760 wide with 4 sections (Appearance, Schematic symbols, Part libraries, Simulator) using strict monochrome cards, radio rings and toggles; primary `Start designing ↵` button. |
@@ -385,7 +385,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 | `Workspace` | documents, active index, chrome entities, dock layout | tab switch, dock toggle or resize |
 | `Document` | `Entity<Doc>`, `Entity<SheetCanvas>`, path, saved cursor, load/save/autosave state | its own lifecycle; emits `DocumentEvent` |
 | `TitleBar`, `MenuBar` | title text; open menu, highlighted item | title or modified change; its own input |
-| `Toolbar` | picker open state | `CommandState` flips it shows; its own input |
+| `Toolbar` | picker open state, give-way step, overflow popover page and highlight | `CommandState` flips it shows; its own input; its laid-out width; part-picker data while collapsed |
 | `TabStrip` | scroll offset, hover | document list, modified flags, active index, dock toggles |
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
@@ -542,9 +542,35 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Below the mockup's width, the toolbar gives way right to left in this order: the place strip
   collapses into one "Place" popover button, then the "In use" picker into it, then the zoom
   group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
-  chevrons once they overflow. The instruments strip scrolls vertically. The status bar drops,
-  in order, the context hint, the counts, then the simulation time. Docks collapse before the
-  sheet area goes below 320x240.
+  chevrons once they overflow. The instruments strip scrolls vertically. In the bottom row, the
+  two `.cached()` sibling views give way independently so cursor updates never re-render the
+  status bar (UINV2) and `StatusBar` keeps its right-aligned ERC slot beside the fixed `600 px`
+  `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the status bar drops the
+  context hint, and the readouts view drops the counts then the simulation time (owner update,
+  2026-12-04). Docks collapse before the sheet area goes below 320x240.
+- Each step is taken when the one before no longer fits with 8 between the left controls and the
+  analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
+  "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
+  client-decoration inset, the zoom group still fits.
+- The toolbar, tab strip and status bar choose from their own laid-out width, in the frame that
+  lays them out, never from the window's width.
+- The "Place" popover lists the twelve categories, and "In use · N parts" once that has
+  collapsed too; a category or "In use" opens its list in the same popover. The "Zoom" popover
+  lists the zoom actions. They follow UQ14: arrows and Tab move over enabled rows, Enter
+  chooses, Right opens a list, Left and Esc go back one level, and no pointer input moves GPUI
+  focus. A resize that removes a trigger closes its popover and moves focus held by a removed
+  control to the control that replaced it.
+- Overflowing tabs scroll by chevron or wheel; "+" and the panel toggles do not move. A tab that
+  becomes active or takes keyboard focus is scrolled into view.
+- Status bar and readouts give way independently (owner update, 2026-12-04): `StatusBar` takes
+  the width remaining beside the fixed `600 px` `Readouts` view (`UK6` places ERC at `x = 760` at
+  the 1440 px mockup width; `StatusBar` right-aligns ERC at the end of its flex row as the window
+  narrows) and drops the context hint below `HINT_MIN_BAR_WIDTH` (476 px, window < 1076 px) so
+  the message takes its room; `Readouts` (keeping its fixed `600 px` width so cursor motion
+  never re-renders `StatusBar`, UINV2) drops the counts, then also the simulation time, whenever
+  its text does not fit. The cursor, grid and zoom are never dropped.
+- A dock that gives way or collapses keeps the size the user chose; a splitter drag that cannot
+  move changes nothing.
 - Home: card columns 3, 2, 1 as the main panel narrows; the sidebar stays.
 - Minimum window size is 960x600 logical pixels (UK1) at every scale factor, so at 150% the
   window is at least 1440x900 device pixels. The give-way order above is defined down to that
@@ -554,11 +580,15 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 
 - `ActiveTheme` is a global holding `&'static Theme` and the preference (`Graphite`, `Gray`,
   `System`). Every shell view reads colours from it at render through one helper and observes
-  the global, so a switch notifies each shell view once. Each open document's `SheetCanvas` gets
-  `set_theme` (canvas plan section 9), which repaints that sheet once (D7); inactive documents
-  get it when they become active.
+  the global, so a change of theme notifies each shell view once; a change of preference that
+  keeps the theme notifies none. `Workspace` also hands the theme to the status bar, the
+  readouts and the active document's sheet, through the `SheetCanvas`'s gesture owner
+  (`OverlayView::set_theme`, canvas plan section 9), which repaints that sheet once (D7);
+  inactive documents get it when they become active.
 - `System` follows `Window::appearance()` and `observe_window_appearance`: dark appearances map
   to Graphite, light to Gray.
+- View > Theme, Preferences and First boot set one preference. View > Theme and Preferences
+  store it at once (UD14); First boot previews it and stores it on accept (UD15).
 - No colour literal in `omnia-app` (UINV1). The mockup's few colours that are not tokens are added
   to the overlay token file (UQ6).
 
@@ -651,6 +681,9 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   when a message, hint, ERC state or the active tab changes. US3 (2026-11-17, Windows) confirmed 0
   allocations per frame of our code across subscribe, render, layout, prepaint and paint with
   `status_bar_renders = 0` in the sibling layout; the shared-cell paint fallback is not needed.
+- Text longer than the readouts view drops slots in UD12's order. `Readout` keeps the byte
+  offsets of the cursor and of the gap before the counts in its one stack buffer and paints a
+  slice of it, so dropping allocates nothing (UB5).
 - Counts need `Doc::part_count` and `Doc::net_count` (section 14).
 
 ### UD19 Simulation placeholders. DECIDED
@@ -791,19 +824,20 @@ crates/omnia-app/src/
   chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
-  chrome/tab_strip.rs  TabStrip, panel toggles                                       (U1.7)
-  status_bar.rs        StatusBar (T1.5's file, extended), Readouts                   (U1.8)
-  readout.rs           Readout element                                               (U1.8)
+  chrome/tab_strip.rs  TabStrip, panel toggles, scrolling                            (U1.7, U4.3)
+  status_bar.rs        StatusBar (T1.5's file, extended), hint dropping              (U1.8, U4.3)
+  readout.rs           Readout element, Readouts, slot dropping                      (U1.8, U4.3)
   dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs        (U2.4, U3.3)
   toast.rs             ToastLayer                                                    (U2.4)
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
-  panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7)
+  panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, preview.rs                      (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)
   widgets/             button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
-crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows)
+crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows),
+                         small_sizes_golden.rs: 960x600 goldens (Windows, U4.3)
 crates/omnia-bench/src/ui.rs   `bench ui`, `--shell` for idle (U2.8), start/run (U1.10)
 xtask/src/golden.rs, tests/golden/shell/   golden harness and shell PNGs              (U1.9)
 ```
@@ -813,8 +847,20 @@ Signatures are a sketch: names and shapes to build toward, not a frozen interfac
 ```rust
 // ---- theme.rs ----
 pub enum ThemeChoice { Graphite, Gray, System }
+impl ThemeChoice {
+    pub const fn resolve(self) -> &'static omnia_theme::Theme;          // no window: System is Graphite
+    pub const fn resolve_in(self, appearance: gpui::WindowAppearance) -> &'static omnia_theme::Theme;
+}
+pub const fn theme_for_appearance(appearance: gpui::WindowAppearance) -> &'static omnia_theme::Theme;
 pub struct ActiveTheme { pub theme: &'static omnia_theme::Theme, pub choice: ThemeChoice }
 impl gpui::Global for ActiveTheme {}
+impl ActiveTheme {
+    pub const fn new(choice: ThemeChoice) -> Self;
+    pub const fn in_appearance(choice: ThemeChoice, appearance: gpui::WindowAppearance) -> Self;
+    pub fn install(cx: &mut gpui::App);
+}
+pub fn set_choice(choice: ThemeChoice, cx: &mut gpui::App);                       // U3.2
+pub fn follow_appearance(appearance: gpui::WindowAppearance, cx: &mut gpui::App); // U3.2, UG12
 pub fn color(c: omnia_theme::Rgba) -> gpui::Hsla;          // the only token-to-GPUI conversion
 pub fn theme(cx: &gpui::App) -> &'static omnia_theme::Theme;
 
@@ -962,7 +1008,25 @@ impl MenuBar { pub fn focus_handle(&self) -> &FocusHandle; }             // U4.5
 impl Toolbar {
     pub fn action_focus(&self, id: &str) -> Option<&FocusHandle>;        // U4.5
     pub fn analysis_focus(&self) -> &FocusHandle;                        // U4.5
+    pub fn place_focus(&self) -> &FocusHandle;                           // U4.3
+    pub fn zoom_focus(&self) -> &FocusHandle;                            // U4.3
+    pub fn overflow(&self) -> ToolbarOverflow;                           // U4.3
 }
+pub enum ToolbarPicker { Analysis, Place, InUse, Zoom }                  // Place, InUse, Zoom: U4.3
+pub enum ToolbarOverflow { None, PlaceStrip, InUsePicker, ZoomGroup }    // U4.3, UD12 order
+impl ToolbarOverflow {
+    pub const ALL: [Self; 4];
+    pub fn min_width(self) -> f32;
+    pub fn for_width(width: f32) -> Self;
+}
+pub const TOOLBAR_PADDING_X: f32 = 10.0;                                 // U4.3, UK3
+pub const PLACE_BUTTON_WIDTH: f32 = 80.0;
+pub const ZOOM_BUTTON_WIDTH: f32 = 80.0;
+pub const OVERFLOW_POPOVER_WIDTH: f32 = 220.0;
+pub const OVERFLOW_LIST_MAX_HEIGHT: f32 = 440.0;
+pub const PLACE_OVERFLOW_POPOVER: PopoverId;
+pub const IN_USE_OVERFLOW_POPOVER: PopoverId;
+pub const ZOOM_OVERFLOW_POPOVER: PopoverId;
 pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
@@ -973,6 +1037,20 @@ impl TabStrip {
     pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle>;       // U4.5
     pub fn new_tab_focus(&self) -> Option<&FocusHandle>;                 // U4.5
     pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle>;    // U4.5
+    pub fn viewport(&self) -> &TabViewport;                              // U4.3
+    pub fn scroll_offset(&self) -> f32;                                  // U4.3
+}
+pub const TAB_CHEVRON_WIDTH: f32 = 24.0;                                 // U4.3, UK5
+pub const fn chevron_selector(forward: bool) -> &'static str;            // U4.3
+pub struct TabViewport { /* tab extents, content and viewport width */ } // U4.3
+impl TabViewport {
+    pub fn new(widths: impl IntoIterator<Item = f32>, room: f32) -> Self;
+    pub fn overflows(&self) -> bool;
+    pub fn width(&self) -> f32;
+    pub fn max_offset(&self) -> f32;
+    pub fn clamp(&self, offset: f32) -> f32;
+    pub fn reveal(&self, offset: f32, index: usize) -> f32;
+    pub fn step(&self, offset: f32, forward: bool) -> f32;
 }
 impl StatusBar { pub fn focus_handle(&self) -> Option<&FocusHandle>; }   // U4.5
 impl IconButton {
@@ -1031,7 +1109,8 @@ pub struct WiringPrefsFile { pub follow_on_move: bool, pub follow_pin_threshold:
 impl WiringPrefsFile { pub fn to_prefs(&self) -> Result<omnia_doc::prefs::WiringPrefs, omnia_doc::prefs::InvalidFollowThreshold>; }
 pub struct RecentFiles { /* Vec<RecentEntry>, cap UK13 */ }
 pub struct RecentEntry { pub path: PathBuf, pub opened: SystemTime, pub center: (i32, i32),
-                         pub zoom: f64, pub parts: u32 }
+                         pub zoom: f64, pub parts: u32,
+                         pub preview: Option<crate::home::preview::PreviewSummary> } // U4.6
 pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pub y: Option<f32>,
                          pub maximized: bool, pub display: Option<String> }
 
@@ -1039,6 +1118,8 @@ pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pu
 pub struct RecentFilesPath(pub PathBuf);
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
+// Note: crate-private `RecentSaver` serializes background `recent.ron` writes under `io_lock`
+// with monotonic revision tracking and `flush_pending_recent_save(cx)` in `persist_state_on_close`.
 pub enum WorkspaceEvent {
     FileError(FileErrorReport), FileErrorDismissed(u64),
     CloseDirty(Entity<Document>), CloseDirtyCleared,
@@ -1053,6 +1134,7 @@ impl Workspace {
     pub fn with_sheet(self, cx: &mut Context<Self>) -> Self;
     pub fn with_paths(self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self;
     pub fn with_empty_sheet(self, cx: &mut Context<Self>) -> Self;
+    pub fn apply_theme(&mut self, cx: &mut Context<Self>); // U3.2 (UD13): run on ActiveTheme changes
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
     pub fn open_doc(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
@@ -1145,7 +1227,24 @@ impl ModalLayer {
     pub fn is_open(&self) -> bool;
 }
 
-// ---- home/mod.rs, home/sidebar.rs, home/cards.rs ----
+// ---- home/mod.rs, home/sidebar.rs, home/cards.rs, home/preview.rs ----
+pub const MAX_PREVIEW_PRIMITIVES: usize = 2_000;                          // UD15, U4.6
+pub struct PreviewBox { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y: i32 }
+impl PreviewBox { pub const fn from_rect(rect: Rect) -> Self; }
+pub struct PreviewWire { pub vertical: bool, pub line: i32, pub start: i32, pub end: i32 }
+impl PreviewWire { pub fn from_wire(wire: Wire) -> Self; }
+pub struct PreviewSummary { pub bounds: PreviewBox, pub boxes: Arc<[PreviewBox]>, pub wires: Arc<[PreviewWire]> }
+impl PreviewSummary {
+    pub fn from_doc(doc: &Doc) -> Option<Self>;
+    pub fn validate(&self) -> Result<(), PersistError>;
+    pub fn len(&self) -> usize;
+    pub fn is_empty(&self) -> bool;
+    pub fn paint_quads(&self, bounds: Bounds<Pixels>, scale_factor: f32, ink: Hsla,
+                       emit: impl FnMut(PaintQuad));
+}
+pub struct HomePreviewElement { /* summary: PreviewSummary, ink: Hsla */ }
+impl HomePreviewElement { pub fn new(summary: PreviewSummary, ink: Hsla) -> Self; }
+impl gpui::Element for HomePreviewElement { /* device-snapped stage/ink quads (D4, D5, INV6) */ }
 pub enum HomeSection { Home, Recent }
 pub enum HomeViewMode { Grid, List }
 pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }
@@ -1324,17 +1423,21 @@ impl InstrumentStrip {
 }
 
 // ---- status_bar.rs & readout.rs ----
+pub const HINT_MIN_WIDTH: f32 = 160.0;                                   // U4.3, UK6
+pub const ERC_RESERVE: f32 = 96.0;
+pub const HINT_MIN_BAR_WIDTH: f32 = 476.0; // 14 + 192 + 14 + HINT_MIN_WIDTH + ERC_RESERVE
+pub fn shows_hint(width: f32) -> bool;                                   // U4.3, UD12
 impl StatusBar {
-    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // temporary push until U3.2
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // Workspace::apply_theme (UD13)
     pub fn theme(&self) -> &'static Theme;
 }
 impl Readouts {
-    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; temporary push until U3.2
+    pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // clears glyph cache on change; Workspace::apply_theme
     pub fn theme(&self) -> &'static Theme;
 }
 pub struct ReadoutCache { /* one ShapedLine per character in "0123456789.,-%: —·" per size */ }
-pub struct Readout { /* text: ArrayString-like fixed buffer, cache: Rc<ReadoutCache>, color: Hsla */ }
-impl gpui::Element for Readout { /* layout: char count × advance; paint: cached glyph lines */ }
+pub struct Readout { /* text: fixed buffer and droppable-slot offsets, cache: Rc<ReadoutCache>, color: Hsla */ }
+impl gpui::Element for Readout { /* layout: fills its view; paint: cached glyph lines, right-aligned, UD12 slots */ }
 ```
 
 Additions needed outside `omnia-app` (section 14 lists the owning tasks):
@@ -1440,10 +1543,10 @@ kept every default and approved section 14 as written.
 | UQ3 | Standalone files or a project container (ROADMAP open decision)? | Standalone `.omnia` files, one sheet each. Home's "Projects" are folders. | Default kept (UH0, 2026-11-23). |
 | UQ4 | Tab label: file name or a design title stored in the file? | File name without extension. | Default kept (UH0, 2026-11-23). |
 | UQ5 | Autosave recovery copies on by default, every 60 s? | Yes. | Default kept (UH0, 2026-11-23). |
-| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). |
-| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | Default kept (UH0, 2026-11-23). |
+| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). Updated 2026-12-07 (`Screens · 0.1`): locked 0.1 design removes the `brand/tile` background and draws the bare Omnia globe mark in foreground ink (`text/primary`); applied in the follow-up 0.1 visual shell pass (`UK2`). |
+| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | 2026-12-07, owner (`Screens · 0.1` lock): omit unshipped sidebar entries and the account footer altogether. Home/Projects sidebar shows only live 0.1 sections (`Start`: Home, Projects, New design, Open; `Recent`; `Library`: Omnia basics 116; `v0.1.0 · local library` footer), with `Plugins` (`0.1 preview`) behind the bottom-left star capsule (`UK8`, `UD15`). |
 | UQ8 | Keep T1.5's cursor readout, which the mockup's status bar does not show? | Keep it, before grid. | Default kept (UH0, 2026-11-23). |
-| UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | Default kept (UH0, 2026-11-23). |
+| UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | 2026-12-03 & 2026-12-07, owner (`Setup · verified 0.1` lock): keep all four sections live in First boot — Appearance, Schematic symbols (`IEEE · ANSI`, `IEC 60617`), Part libraries (`Omnia basics` installed, plus library import rows), and Simulator (`ngspice` stable / `RIS-C` preview), in strict monochrome (`UK9`, `UD15`). |
 | UQ10 | Guard against two instances editing the same file? | No lock; last save wins. | Default kept (UH0, 2026-11-23). |
 | UQ11 | The mockup shows command-key glyphs; the targets are Windows and Linux. | Show "Ctrl+N" style text. | Default kept (UH0, 2026-11-23). |
 | UQ12 | IEC symbol preference before an IEC symbol set is compiled? | Stored only; the sheet keeps the built-in set. | Default kept (UH0, 2026-11-23). |

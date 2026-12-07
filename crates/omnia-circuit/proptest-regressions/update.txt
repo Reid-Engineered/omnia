@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 60184f501102755a9fdb4697c021d2e37b7583553569026664b8b78c06cd9a40 # shrinks to steps = [PlacePart { x: 0, y: 0, orient: 0, kind: 0, invalid_oob: false }, Delete { pick: 0, count: 1, with_wires: false }, Undo, PlacePart { x: 0, y: 0, orient: 0, kind: 1, invalid_oob: false }, AddWires { x: 0, y: 0, len: 1, horiz: false, bad_diag: false }, Batch { pick: 1, dx: 0, mode: 0 }]

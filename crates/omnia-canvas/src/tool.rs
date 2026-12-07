@@ -276,6 +276,8 @@ pub struct ToolMachine {
     state: ToolState,
     prefs: WiringPrefs,
     scratch: Vec<ItemId>,
+    segment_scratch: omnia_doc::route::SegmentDragScratch,
+    follow_scratch: omnia_doc::FollowScratch,
 }
 
 impl ToolMachine {
@@ -782,7 +784,7 @@ impl ToolMachine {
             if drag.alt() == alt {
                 return ToolOutcome::default();
             }
-            let changed = drag.set_alt(doc, alt);
+            let changed = drag.set_alt_in(doc, alt, &mut self.follow_scratch);
             ToolOutcome {
                 handled: true,
                 preview_changed: changed,
@@ -818,7 +820,7 @@ impl ToolMachine {
                 if after_delta != Pt::ZERO || drag.by != Orient::IDENTITY {
                     drag.set_lifted();
                 }
-                let plan_changed = drag.update_preview(doc);
+                let plan_changed = drag.update_preview_in(doc, &mut self.follow_scratch);
                 ToolOutcome {
                     handled: true,
                     preview_changed: after_delta != before_delta
@@ -831,7 +833,7 @@ impl ToolMachine {
                 if !left_held {
                     return self.cancel();
                 }
-                let changed = seg.update(doc, at);
+                let changed = seg.update_in(doc, at, &mut self.segment_scratch);
                 ToolOutcome {
                     handled: true,
                     preview_changed: changed,
@@ -920,7 +922,7 @@ impl ToolMachine {
             ToolState::Dragging(drag) => {
                 drag.current = at;
                 drag.set_alt_flag(alt);
-                drag.update_preview(doc);
+                drag.update_preview_in(doc, &mut self.follow_scratch);
                 let at_identity = drag.delta() == Pt::ZERO && drag.by == Orient::IDENTITY;
                 let (commit, request) = if at_identity {
                     (
@@ -959,7 +961,7 @@ impl ToolMachine {
                 }
             }
             ToolState::DraggingSegment(seg) => {
-                seg.update(doc, at);
+                seg.update_in(doc, at, &mut self.segment_scratch);
                 let commit = seg.command().map(|command| Commit {
                     command,
                     base: seg.base,
@@ -1108,7 +1110,7 @@ impl ToolMachine {
             ToolState::Dragging(drag) => {
                 drag.by = drag.by.then(by);
                 drag.set_lifted();
-                drag.update_preview(doc);
+                drag.update_preview_in(doc, &mut self.follow_scratch);
                 ToolOutcome::preview()
             }
             ToolState::Placing(place) => {

@@ -14,7 +14,10 @@ use serde::{
     ser::SerializeStruct,
 };
 
-use crate::schema::{ItemRef, LabelRef, PartRef, Point, TextFieldName, WireRef};
+use crate::schema::{
+    EngineName, ErcDiagnosticDto, ItemRef, JobId, JobPhase, LabelRef, NetKey, PartRef, Point,
+    TextFieldName, WireRef,
+};
 
 macro_rules! error_codes {
     ($($variant:ident => $code:literal, $retryable:literal;)*) => {
@@ -85,6 +88,12 @@ error_codes! {
     // Jobs.
     Cancelled => "cancelled", false;
     JobNotFound => "job_not_found", false;
+    // Simulation (S4.1, SD13, SD14).
+    SimErcFailed => "sim_erc_failed", false;
+    SimEngineUnavailable => "sim_engine_unavailable", false;
+    SimNotReady => "sim_not_ready", true;
+    SimSignalNotFound => "sim_signal_not_found", false;
+    SimFailed => "sim_failed", false;
     // Other.
     Internal => "internal", false;
 }
@@ -105,6 +114,8 @@ impl ErrorCode {
             Self::ApprovalRequired => Some("retry with `approval` echoing the effect digest"),
             Self::UnknownOperation => Some("call `capabilities` for the operation list"),
             Self::UnknownSymbol => Some("read `omnia://symbols` for the symbol names"),
+            Self::SimErcFailed => Some("resolve the ERC errors and retry `sim_run`"),
+            Self::SimNotReady => Some("wait for the simulation job to reach `succeeded`"),
             _ => None,
         }
     }
@@ -210,6 +221,19 @@ impl fmt::Display for BlockerDto {
     }
 }
 
+/// Failure category for `sim_failed` (`SD13`, `SD14`; float-free per `AD8`/`AD12`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimFailureKind {
+    SingularMatrix,
+    NoConvergence,
+    TimestepTooSmall,
+    WorkerCrashed,
+    ResultCapReached,
+    InvalidAnalysis,
+    LowerError,
+}
+
 /// An error code with its typed details. Codes without details carry nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -277,6 +301,24 @@ pub enum ErrorKind {
     UnsupportedFileVersion,
     Cancelled,
     JobNotFound,
+    SimErcFailed {
+        diagnostics: Vec<ErcDiagnosticDto>,
+    },
+    SimEngineUnavailable {
+        engine: EngineName,
+    },
+    SimNotReady {
+        sim_run_id: JobId,
+        state: JobPhase,
+    },
+    SimSignalNotFound {
+        sim_run_id: JobId,
+    },
+    SimFailed {
+        kind: SimFailureKind,
+        parts: Vec<PartRef>,
+        nets: Vec<NetKey>,
+    },
     Internal,
 }
 
@@ -316,6 +358,11 @@ impl ErrorKind {
             Self::UnsupportedFileVersion => ErrorCode::UnsupportedFileVersion,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::JobNotFound => ErrorCode::JobNotFound,
+            Self::SimErcFailed { .. } => ErrorCode::SimErcFailed,
+            Self::SimEngineUnavailable { .. } => ErrorCode::SimEngineUnavailable,
+            Self::SimNotReady { .. } => ErrorCode::SimNotReady,
+            Self::SimSignalNotFound { .. } => ErrorCode::SimSignalNotFound,
+            Self::SimFailed { .. } => ErrorCode::SimFailed,
             Self::Internal => ErrorCode::Internal,
         }
     }
@@ -375,6 +422,43 @@ impl ErrorKind {
             Self::UnsupportedFileVersion => "the file version is not supported".into(),
             Self::Cancelled => "the work was cancelled".into(),
             Self::JobNotFound => "no job has this id".into(),
+            Self::SimErcFailed { diagnostics } => format!(
+                "simulation preflight failed with {} ERC diagnostic(s)",
+                diagnostics.len()
+            ),
+            Self::SimEngineUnavailable { engine } => {
+                format!("simulation engine `{}` is unavailable", engine.as_str())
+            }
+            Self::SimNotReady { sim_run_id, state } => {
+                format!(
+                    "simulation run {sim_run_id} is {}, not succeeded",
+                    state.as_str()
+                )
+            }
+            Self::SimSignalNotFound { sim_run_id } => {
+                format!("simulation run {sim_run_id} has no signal with this name")
+            }
+            Self::SimFailed { kind, .. } => match kind {
+                SimFailureKind::SingularMatrix => {
+                    "singular matrix; check for floating nets or missing DC path to ground".into()
+                }
+                SimFailureKind::NoConvergence => {
+                    "simulation failed to converge; check bias and model parameters".into()
+                }
+                SimFailureKind::TimestepTooSmall => {
+                    "simulation timestep too small; check for abrupt transitions".into()
+                }
+                SimFailureKind::WorkerCrashed => {
+                    "simulation worker process exited unexpectedly".into()
+                }
+                SimFailureKind::ResultCapReached => {
+                    "simulation result exceeded storage limits".into()
+                }
+                SimFailureKind::InvalidAnalysis => {
+                    "simulation analysis parameters or source are invalid".into()
+                }
+                SimFailureKind::LowerError => "circuit could not be lowered for simulation".into(),
+            },
             Self::Internal => "internal error".into(),
         }
     }
@@ -558,6 +642,39 @@ struct ApprovalDetails {
     effect_digest: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimErcFailedDetails {
+    diagnostics: Vec<ErcDiagnosticDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimEngineUnavailableDetails {
+    engine: EngineName,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimNotReadyDetails {
+    sim_run_id: JobId,
+    state: JobPhase,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimSignalNotFoundDetails {
+    sim_run_id: JobId,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimFailedDetails {
+    kind: SimFailureKind,
+    parts: Vec<PartRef>,
+    nets: Vec<NetKey>,
+}
+
 /// Serializes the `details` object of a kind, in field order.
 struct Details<'a>(&'a ErrorKind);
 
@@ -595,6 +712,21 @@ impl Serialize for Details<'_> {
                 effect_digest,
             }
             .serialize(s),
+            ErrorKind::SimErcFailed { diagnostics } => {
+                SimErcFailedDetails { diagnostics }.serialize(s)
+            }
+            ErrorKind::SimEngineUnavailable { engine } => {
+                SimEngineUnavailableDetails { engine }.serialize(s)
+            }
+            ErrorKind::SimNotReady { sim_run_id, state } => {
+                SimNotReadyDetails { sim_run_id, state }.serialize(s)
+            }
+            ErrorKind::SimSignalNotFound { sim_run_id } => {
+                SimSignalNotFoundDetails { sim_run_id }.serialize(s)
+            }
+            ErrorKind::SimFailed { kind, parts, nets } => {
+                SimFailedDetails { kind, parts, nets }.serialize(s)
+            }
             ErrorKind::InvalidRequest
             | ErrorKind::UnknownOperation
             | ErrorKind::UnsupportedInMode
@@ -716,6 +848,30 @@ fn decode_kind(code: ErrorCode, value: serde_json::Value) -> Result<ErrorKind, s
         ErrorCode::UnsupportedFileVersion => unit(value, ErrorKind::UnsupportedFileVersion)?,
         ErrorCode::Cancelled => unit(value, ErrorKind::Cancelled)?,
         ErrorCode::JobNotFound => unit(value, ErrorKind::JobNotFound)?,
+        ErrorCode::SimErcFailed => ErrorKind::SimErcFailed {
+            diagnostics: details::<SimErcFailedDetails>(value)?.diagnostics,
+        },
+        ErrorCode::SimEngineUnavailable => ErrorKind::SimEngineUnavailable {
+            engine: details::<SimEngineUnavailableDetails>(value)?.engine,
+        },
+        ErrorCode::SimNotReady => {
+            let d: SimNotReadyDetails = details(value)?;
+            ErrorKind::SimNotReady {
+                sim_run_id: d.sim_run_id,
+                state: d.state,
+            }
+        }
+        ErrorCode::SimSignalNotFound => ErrorKind::SimSignalNotFound {
+            sim_run_id: details::<SimSignalNotFoundDetails>(value)?.sim_run_id,
+        },
+        ErrorCode::SimFailed => {
+            let d: SimFailedDetails = details(value)?;
+            ErrorKind::SimFailed {
+                kind: d.kind,
+                parts: d.parts,
+                nets: d.nets,
+            }
+        }
         ErrorCode::Internal => unit(value, ErrorKind::Internal)?,
     };
     Ok(kind)

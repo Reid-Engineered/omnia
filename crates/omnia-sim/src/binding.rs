@@ -12,6 +12,7 @@ use omnia_circuit::Bindings;
 use omnia_doc::{
     Doc, EmbeddedPartDef, EmbeddedSimBinding, FiniteF64, ParamValue, PartId, PinRole, PrimitiveKind,
 };
+use smallvec::{SmallVec, smallvec};
 
 use crate::ir::{LowerError, NodeId, SwitchParams};
 
@@ -283,7 +284,7 @@ impl ExpandedDevice {
 
 /// Result of lowering one non-rail, non-ground component part into 0 or more expanded devices.
 pub(crate) struct PartExpansion {
-    pub(crate) devices: Vec<(u32, ExpandedDevice)>,
+    pub(crate) devices: SmallVec<[(u32, ExpandedDevice); 3]>,
     pub(crate) used_implicit_supply: bool,
 }
 
@@ -298,7 +299,7 @@ pub(crate) fn expand_component_part(
 ) -> Result<PartExpansion, LowerError> {
     match &def.sim {
         EmbeddedSimBinding::None => Ok(PartExpansion {
-            devices: Vec::new(),
+            devices: SmallVec::new(),
             used_implicit_supply: false,
         }),
         EmbeddedSimBinding::Primitive { kind, .. } => {
@@ -312,7 +313,16 @@ pub(crate) fn expand_component_part(
             ..
         } => {
             let model_name = resolve_model_entry(doc, part, def, entry)?;
-            let mut devices = Vec::with_capacity(3);
+            let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+            devices.push((
+                0,
+                ExpandedDevice::ModelInstance {
+                    spice_prefix: spice_prefix.to_ascii_uppercase(),
+                    nodes: terminal_nodes.to_vec(),
+                    model_name,
+                    spice_deck: Arc::clone(spice),
+                },
+            ));
             let used_implicit_supply = apply_supply_contract(
                 def,
                 part,
@@ -321,18 +331,6 @@ pub(crate) fn expand_component_part(
                 terminal_nodes,
                 &mut devices,
             )?;
-            devices.insert(
-                0,
-                (
-                    0,
-                    ExpandedDevice::ModelInstance {
-                        spice_prefix: spice_prefix.to_ascii_uppercase(),
-                        nodes: terminal_nodes.to_vec(),
-                        model_name,
-                        spice_deck: Arc::clone(spice),
-                    },
-                ),
-            );
             Ok(PartExpansion {
                 devices,
                 used_implicit_supply,
@@ -345,7 +343,15 @@ pub(crate) fn expand_component_part(
             ..
         } => {
             let subckt_name = resolve_model_entry(doc, part, def, entry)?;
-            let mut devices = Vec::with_capacity(3);
+            let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+            devices.push((
+                0,
+                ExpandedDevice::SubcktInstance {
+                    nodes: terminal_nodes.to_vec(),
+                    subckt_name,
+                    spice_deck: Arc::clone(spice),
+                },
+            ));
             let used_implicit_supply = apply_supply_contract(
                 def,
                 part,
@@ -354,17 +360,6 @@ pub(crate) fn expand_component_part(
                 terminal_nodes,
                 &mut devices,
             )?;
-            devices.insert(
-                0,
-                (
-                    0,
-                    ExpandedDevice::SubcktInstance {
-                        nodes: terminal_nodes.to_vec(),
-                        subckt_name,
-                        spice_deck: Arc::clone(spice),
-                    },
-                ),
-            );
             Ok(PartExpansion {
                 devices,
                 used_implicit_supply,
@@ -379,7 +374,7 @@ fn apply_supply_contract(
     bindings: &Bindings<'_>,
     terminals: &[u16],
     terminal_nodes: &[NodeId],
-    out_devices: &mut Vec<(u32, ExpandedDevice)>,
+    out_devices: &mut SmallVec<[(u32, ExpandedDevice); 3]>,
 ) -> Result<bool, LowerError> {
     let Some(status) = classify_supply_status(def, part, bindings)? else {
         return Ok(false);
@@ -460,12 +455,12 @@ fn expand_primitive(
         });
     }
 
-    let devices = match kind {
-        PrimitiveKind::Ground | PrimitiveKind::Rail => Vec::new(),
+    let devices: SmallVec<[(u32, ExpandedDevice); 3]> = match kind {
+        PrimitiveKind::Ground | PrimitiveKind::Rail => SmallVec::new(),
         PrimitiveKind::Resistor => {
             let resistance = required_positive_real(doc, part, "resistance")?;
             let tc1 = optional_override_or_nonzero_real(doc, part, "tc1")?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Resistor {
                     pos: nodes[0],
@@ -479,7 +474,7 @@ fn expand_primitive(
         PrimitiveKind::Capacitor => {
             let capacitance = required_positive_real(doc, part, "capacitance")?;
             let ic = optional_override_or_nonzero_real(doc, part, "ic")?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Capacitor {
                     pos: nodes[0],
@@ -492,7 +487,7 @@ fn expand_primitive(
         PrimitiveKind::Inductor => {
             let inductance = required_positive_real(doc, part, "inductance")?;
             let ic = optional_override_or_nonzero_real(doc, part, "ic")?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Inductor {
                     pos: nodes[0],
@@ -537,7 +532,7 @@ fn expand_primitive(
                 param: "resistance".into(),
                 reason: "potentiometer lower leg is non-finite".into(),
             })?;
-            vec![
+            smallvec![
                 (
                     0,
                     ExpandedDevice::Resistor {
@@ -562,7 +557,7 @@ fn expand_primitive(
         }
         PrimitiveKind::VSource => {
             let spec = resolve_source_spec(doc, part)?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::VSource {
                     pos: nodes[0],
@@ -574,7 +569,7 @@ fn expand_primitive(
         }
         PrimitiveKind::ISource => {
             let spec = resolve_source_spec(doc, part)?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::ISource {
                     pos: nodes[0],
@@ -585,7 +580,7 @@ fn expand_primitive(
         }
         PrimitiveKind::Vcvs => {
             let gain = required_real(doc, part, "gain")?;
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Vcvs {
                     out_pos: nodes[0],
@@ -601,7 +596,7 @@ fn expand_primitive(
                 Some(v) => v,
                 None => required_real(doc, part, "gain")?,
             };
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Vccs {
                     out_pos: nodes[0],
@@ -615,7 +610,7 @@ fn expand_primitive(
         PrimitiveKind::Cccs => {
             let gain = required_real(doc, part, "gain")?;
             let zero = FiniteF64::new(0.0).expect("0.0 is finite");
-            vec![
+            smallvec![
                 (
                     0,
                     ExpandedDevice::VSource {
@@ -644,7 +639,7 @@ fn expand_primitive(
                 },
             };
             let zero = FiniteF64::new(0.0).expect("0.0 is finite");
-            vec![
+            smallvec![
                 (
                     0,
                     ExpandedDevice::VSource {
@@ -687,7 +682,7 @@ fn expand_primitive(
                     reason: "switch off-resistance must be positive".into(),
                 });
             }
-            vec![(
+            smallvec![(
                 0,
                 ExpandedDevice::Switch {
                     sw_pos: nodes[0],
