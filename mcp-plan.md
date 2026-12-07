@@ -909,7 +909,8 @@ read job state with `job_status`. EOF ends the session and cancels pending work;
 
 ### 11.6 App mode (A4)
 
-Designed at A4.1 (2026-12-06; awaits owner sign-off at `HA4` before `A4.2`–`A4.5` start). Extends
+Designed at A4.1 (2026-12-06; **`HA4` approved by owner 2026-12-07**, accepting all five §11.6.6
+defaults; `A4.2`–`A4.5` unblocked). Extends
 `D7`, `D8`, `INV5`, `INV6`, `INV11`, `AD1`–`AD14`, `AINV1`–`AINV13`, `UD3`, `UD5`, `UINV1`,
 `UINV6`, `UINV8`, `UINV12`, `UINV13`, and `plugin-plan.md` `ED11`/`EINV11`.
 
@@ -1290,7 +1291,7 @@ GPUI UI thread must remain responsive to paint ghosts and handle modal input:
 
 #### 11.6.6 `HA4` sign-off checklist
 
-Owner decisions to confirm at `HA4` before `A4.2` begins (each item shows the designed default):
+Owner approved all five items at `HA4` on 2026-12-07 (each item's designed default is now **DECIDED**):
 
 1. **Agent ghost visual grammar (11.6.3):** `stage/snap` solid + ink sprite for additions,
    `stage/select` + dashed `stage/ink-secondary` origin footprint for moves/edits, and
