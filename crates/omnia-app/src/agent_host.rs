@@ -358,7 +358,13 @@ impl DocHost for AppDocHost {
         Ok(match (change, refused) {
             (Some(change), _) => Ok(change),
             (None, Some(e)) => Err(e),
-            (None, None) => unreachable!("Doc::apply returns a change or an error"),
+            // Never panic mid-turn: a typed error leaves the turn's check-in intact.
+            (None, None) => {
+                return Err(AgentError::with_message(
+                    ErrorKind::Internal,
+                    "Doc::apply returned neither a change nor an error",
+                ));
+            }
         })
     }
 
@@ -539,7 +545,7 @@ impl AgentHost {
     }
 
     /// Runs `f` with every bound tab checked out, then checks them back in. `None` when the
-    /// window is gone.
+    /// window is gone. A panic in `f` is re-raised only after every `Doc` is back in its tab.
     fn turn<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -551,14 +557,10 @@ impl AgentHost {
         let result = self
             .window
             .update(cx, |_, window, cx| {
-                service.host_mut().check_out(workspace.as_ref(), cx);
-                let result = f(service, names);
-                service
-                    .host_mut()
-                    .check_in(workspace.as_ref(), names, window, cx);
-                result
+                checked_out(service, names, workspace.as_ref(), window, cx, f)
             })
-            .ok();
+            .ok()
+            .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
         let gone = std::mem::take(&mut self.service.host_mut().gone);
         for h in gone {
             for &session in &self.sessions {
@@ -587,6 +589,23 @@ impl AgentHost {
             document.mark_saved_at(cursor, cx);
         });
     }
+}
+
+/// Checks every bound tab out, runs `f`, and checks them back in even when `f` panics, so a
+/// tab never keeps the placeholder and its `Doc` is never stranded in a slot. The panic, if
+/// any, is returned for the caller to re-raise outside GPUI's window update.
+fn checked_out<R>(
+    service: &mut AgentService<AppDocHost>,
+    names: &mut NewTabNames,
+    workspace: Option<&Entity<Workspace>>,
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut AgentService<AppDocHost>, &mut NewTabNames) -> R,
+) -> std::thread::Result<R> {
+    service.host_mut().check_out(workspace, cx);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(service, names)));
+    service.host_mut().check_in(workspace, names, window, cx);
+    result
 }
 
 /// The answer when the host's window has closed.
@@ -964,6 +983,74 @@ mod tests {
             tabs
         );
         assert!(cx.update(|_, cx| h.workspace.read(cx).documents().contains(&document)));
+    }
+
+    #[gpui::test]
+    fn a_panic_mid_turn_returns_every_doc_to_its_tab(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (agent, d, document) = agent_doc_with_r1(&h, cx);
+        let before = cx.update(|_, cx| document.read(cx).doc().read(cx).fork());
+        let window = cx.update(|window, _| window.window_handle());
+        let workspace = h.workspace.clone();
+        let panicked = agent.host.update(cx, |host, cx| {
+            let AgentHost { service, names, .. } = host;
+            window
+                .update(cx, |_, window, cx| {
+                    checked_out(
+                        service,
+                        names,
+                        Some(&workspace),
+                        window,
+                        cx,
+                        |service, _| {
+                            let h = service.doc_handle(agent.session, d).unwrap();
+                            assert!(service.host().doc(h).is_ok(), "the Doc is checked out");
+                            panic!("a service panic mid-turn");
+                        },
+                    )
+                })
+                .unwrap()
+                .is_err()
+        });
+        assert!(panicked);
+        cx.update(|_, cx| {
+            assert!(
+                *document.read(cx).doc().read(cx) == before,
+                "the Doc is back in its tab, not the placeholder"
+            );
+        });
+        // The next turn sees the same document.
+        let r = call(&agent, apply(d, 1, move_r1()), cx);
+        assert!(r.outcome().is_ok(), "{:?}", r.outcome());
+        assert_eq!(revision(&document, cx), 2);
+    }
+
+    #[gpui::test]
+    fn closing_the_dock_mid_splitter_drag_clears_the_workspace_drag(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (_agent, _d, document) = agent_doc_with_r1(&h, cx);
+        keys(cx, "ctrl-2");
+        let splitter = bounds(cx, "splitter-bottom").center();
+        cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::WorkspaceDrag)
+        );
+        // The splitter disappears with its dock, so its drag-end never fires.
+        keys(cx, "ctrl-2");
+        assert!(cx.debug_bounds("splitter-bottom").is_none());
+        assert_eq!(
+            reason(&h, &document, cx),
+            None,
+            "the gate does not wedge closed"
+        );
     }
 
     #[gpui::test]

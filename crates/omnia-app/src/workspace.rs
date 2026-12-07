@@ -2253,6 +2253,8 @@ impl Workspace {
             return;
         };
         sheet.docks.toggle(panel);
+        // A splitter that leaves with its dock never reports its drag end (11.6.2).
+        sheet.splitter_dragging = false;
         let open = sheet.docks.is_open(panel);
         sheet
             .tab_strip
@@ -2390,6 +2392,7 @@ impl Workspace {
         menu_bar.update(cx, |bar, cx| bar.close(cx));
         toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
         instruments.update(cx, |layer, _| layer.cancel_drag());
+        ws.update(cx, |ws, _| ws.set_splitter_dragging(false));
     }
 
     pub fn focus_handle(&self) -> Option<&FocusHandle> {
@@ -6154,6 +6157,27 @@ mod tests {
             1,
             "UINV14: agent_host.rs may call Doc::apply exactly once (AppDocHost::apply):\n{}",
             allowed.join("\n")
+        );
+        // Pinned to `fn apply` inside `impl DocHost for AppDocHost`, not anywhere in the file.
+        let text = std::fs::read_to_string(src.join("agent_host.rs")).expect("agent_host.rs");
+        let lines: Vec<&str> = text.lines().collect();
+        let find = |from: usize, needle: &str| {
+            (from..lines.len())
+                .find(|&i| lines[i].trim_start().starts_with(needle))
+                .unwrap_or_else(|| panic!("agent_host.rs: `{needle}` not found"))
+        };
+        let imp = find(0, "impl DocHost for AppDocHost");
+        let start = find(imp, "fn apply(") + 1;
+        let end = find(start, "fn undo(") + 1;
+        let line: usize = allowed[0]
+            .strip_prefix(&format!("{agent_host}:"))
+            .and_then(|rest| rest.split_once(':'))
+            .and_then(|(l, _)| l.parse().ok())
+            .expect("hit line");
+        assert!(
+            (start..end).contains(&line),
+            "UINV14: the allowed Doc::apply at line {line} is not in AppDocHost::apply \
+             (lines {start}..{end})"
         );
         assert!(
             hits.is_empty(),
