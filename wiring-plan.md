@@ -593,6 +593,11 @@ pub struct FollowPlan { pub remove: Vec<WireId>, pub add: Vec<Wire>,
 pub enum FollowError { NoRoute { from: Pt, to: Pt, blocker: Blocker } }
 pub fn plan_follow(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
                    plan: &mut FollowPlan) -> Result<(), FollowError>;
+pub struct FollowScratch { /* boundary, runs + run pool, view and route buffers */ } // caller-owned (B10)
+impl FollowScratch { pub fn new() -> Self; }                       // allocates nothing; Clone is cold
+pub fn plan_follow_in(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
+                      plan: &mut FollowPlan,
+                      scratch: &mut FollowScratch) -> Result<(), FollowError>; // no allocation warm
 
 // ---- command.rs (changes to the canvas plan's sketch) ----
 pub enum Command {
@@ -618,7 +623,13 @@ impl Doc {
 
 `plan_follow` takes its output buffers from the caller so the move tool can reuse them
 across a drag. It is not in the paint path, so B10 does not bind it, but it should allocate
-nothing once its buffers are warm.
+nothing once its buffers are warm. `plan_follow_in` (W2.5 pre-gate fix, 2026-12-06) takes a
+caller-owned `FollowScratch` as well and allocates nothing once `plan` and `scratch` have served
+the selection, for accepted, detached and refused plans alike; `plan_follow` calls it with a
+fresh scratch. The scratch keeps the boundary, the affected runs (rewritten in place, with a
+pool so runs whose wire or label lists spilled keep their buffers), the final-geometry view's
+buffers and the `RouteScratch`. Its contents never reach a plan: the result equals
+`plan_follow`'s for any scratch state (`tests/follow_alloc.rs`).
 
 W2.1 implementation notes (2026-11-17): `FollowPlan` is `Default` and its public vectors
 follow `Doc::affected_runs` geometry order (boundary, far end, first leg, then id).
@@ -674,9 +685,12 @@ OffLattice, OutOfBounds}` checks happen at commit inside `Doc::apply` (preservin
 atomicity and surfacing `Move refused: ...` via `CanvasNotice`), and previewing those
 live requires a future dry-run validator in `omnia-doc` outside W2.3's ownership. Note
 for W2.4/W2.5: `OverlayView::on_mouse_move` wraps
-`ToolMachine::pointer_move_with_radii_and_alt` inside `run_omnia`, where `plan_follow`'s
-nonempty path currently allocates its layered view and scratch (as noted in W2.1 above),
-while the warm overlay paint path (`overlay/follow.rs`) allocates zero Omnia bytes.
+`ToolMachine::pointer_move_with_radii_and_alt` inside `run_omnia`. Since the W2.5 pre-gate fix
+(2026-12-06), `ToolMachine` owns a `FollowScratch` and `DragGesture::update_preview_in` /
+`set_alt_in` plan through `plan_follow_in` on pointer moves, `Alt` changes, mid-drag
+reorientation and release, so warm wired-drag steps, accepted or refused, make zero heap
+allocations (`b10_warm_follow_drag_makes_zero_heap_allocations`), as does the warm overlay
+paint path (`overlay/follow.rs`).
 
 Bench additions. Every subcommand exits by itself and takes `--json <file>`.
 
