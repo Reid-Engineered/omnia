@@ -21,7 +21,7 @@ use crate::{
     AcSweep, Analysis, EmitError, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget,
     SolverOptions, StaleBindings,
     binding::{
-        CachedDefDefaults, ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole,
+        DefDefaultsCache, ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole,
         expand_component_part_cached, fold_ascii_name, required_real,
     },
 };
@@ -962,7 +962,7 @@ impl CircuitIr {
         // Validate every rail group (ERC010), union nets sharing a folded rail name (SD10), and
         // group non-ground equivalence classes. Fast path when no rails exist avoids UnionFind,
         // intermediate grouping allocations, and upfront 176-byte `NodeSortKey` materialization:
-        // almost every net orders strictly from its `(tag, primary_str, pin_number)` `u128`
+        // almost every net orders strictly from its `(tag, primary_str, pin_number)` `u64`
         // prefix, computing the full `NodeSortKey` only on prefix ties.
         let mut validated_rails: Vec<ValidatedRailGroup> = Vec::with_capacity(rail_groups.len());
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
@@ -1303,7 +1303,7 @@ impl CircuitIr {
         } else {
             None
         };
-        let mut def_defaults_cache: Vec<Option<CachedDefDefaults>> = Vec::new();
+        let mut def_defaults_cache = DefDefaultsCache::default();
 
         for (part_id, part, def_id, def, is_instrument) in component_parts {
             let node_for_pin = |pin_idx| {
@@ -2347,7 +2347,8 @@ struct DeviceSortKey<'a> {
     sub_index: u32,
 }
 
-/// Packs up to 7 bytes of `s` big-endian into a `u64` (bits 8..64) plus `len > 7` in bit 7.
+/// Packs up to 6 bytes of `s` big-endian into bits `14..62` and `s.len() > 6` into bit `13`,
+/// leaving bits `62..64` for a 2-bit tag and bits `0..13` for secondary tie-breaking.
 /// Strictly monotonic with `str::cmp` whenever those bytes contain no `\0` byte.
 #[inline]
 fn pack_str6_with_more(s: &str) -> (u64, bool) {

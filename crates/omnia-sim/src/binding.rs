@@ -6,7 +6,7 @@
 //! are chosen only from the embedded [`EmbeddedSimBinding`] (and the `PK12` `model` enum
 //! parameter where declared) — never from `Part::value`.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use omnia_circuit::Bindings;
 use omnia_doc::{
@@ -719,6 +719,41 @@ impl CachedDefDefaults {
     }
 }
 
+/// Bounded-memory cache of default parameter expansions keyed by `PartDefId`: O(1) dense lookup
+/// for compact definition IDs `< 1024` and O(log K) `BTreeMap` fallback for sparse high IDs
+/// (`PD8` preserves pruned IDs, so allocation stays proportional to live definitions).
+#[derive(Debug, Default)]
+pub(crate) struct DefDefaultsCache {
+    dense: Vec<Option<CachedDefDefaults>>,
+    sparse: BTreeMap<u32, CachedDefDefaults>,
+}
+
+impl DefDefaultsCache {
+    const DENSE_LIMIT: usize = 1024;
+
+    #[inline]
+    fn get(&self, def_id: omnia_doc::PartDefId) -> Option<&CachedDefDefaults> {
+        let idx = def_id.0 as usize;
+        if idx < Self::DENSE_LIMIT {
+            self.dense.get(idx).and_then(Option::as_ref)
+        } else {
+            self.sparse.get(&def_id.0)
+        }
+    }
+
+    fn insert(&mut self, def_id: omnia_doc::PartDefId, value: CachedDefDefaults) {
+        let idx = def_id.0 as usize;
+        if idx < Self::DENSE_LIMIT {
+            if idx >= self.dense.len() {
+                self.dense.resize(idx + 1, None);
+            }
+            self.dense[idx] = Some(value);
+        } else {
+            self.sparse.insert(def_id.0, value);
+        }
+    }
+}
+
 /// Expands one component part, reusing cached default-parameter expansions per `PartDefId` when
 /// the part has no per-part overrides (`SB2`).
 pub(crate) fn expand_component_part_cached(
@@ -728,24 +763,19 @@ pub(crate) fn expand_component_part_cached(
     def_id: omnia_doc::PartDefId,
     def: &EmbeddedPartDef,
     terminal_nodes: &[NodeId],
-    cache: &mut Vec<Option<CachedDefDefaults>>,
+    cache: &mut DefDefaultsCache,
 ) -> Result<PartExpansion, LowerError> {
     let has_overrides = doc.part_params(part).is_some_and(|p| !p.is_empty());
     if !has_overrides {
-        let idx = def_id.0 as usize;
-        if idx < cache.len()
-            && let Some(cached) = &cache[idx]
+        if let Some(cached) = cache.get(def_id)
             && let Some(expanded) = cached.instantiate(def, part, bindings, terminal_nodes)?
         {
             return Ok(expanded);
         }
         let expansion = expand_component_part(doc, bindings, part, def, terminal_nodes);
-        if idx >= cache.len() {
-            cache.resize(idx + 1, None);
-        }
         match &expansion {
-            Ok(exp) => cache[idx] = Some(CachedDefDefaults::from_expansion(def, exp)),
-            Err(_) => cache[idx] = Some(CachedDefDefaults::Fallthrough),
+            Ok(exp) => cache.insert(def_id, CachedDefDefaults::from_expansion(def, exp)),
+            Err(_) => cache.insert(def_id, CachedDefDefaults::Fallthrough),
         }
         return expansion;
     }
@@ -1380,5 +1410,43 @@ fn optional_override_or_nonzero_real(
         Ok(Some(value))
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnia_doc::PartDefId;
+
+    #[test]
+    fn def_defaults_cache_handles_sparse_high_ids_without_dense_blowup() {
+        let mut cache = DefDefaultsCache::default();
+        let low = PartDefId(7);
+        let high = PartDefId(1_000_000);
+        let r = FiniteF64::new(10_000.0).expect("finite");
+        cache.insert(
+            low,
+            CachedDefDefaults::Resistor {
+                resistance: r,
+                tc1: None,
+            },
+        );
+        cache.insert(
+            high,
+            CachedDefDefaults::Resistor {
+                resistance: r,
+                tc1: None,
+            },
+        );
+        assert!(matches!(
+            cache.get(low),
+            Some(CachedDefDefaults::Resistor { .. })
+        ));
+        assert!(matches!(
+            cache.get(high),
+            Some(CachedDefDefaults::Resistor { .. })
+        ));
+        assert!(cache.dense.len() <= 8);
+        assert_eq!(cache.sparse.len(), 1);
     }
 }

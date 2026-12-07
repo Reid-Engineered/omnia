@@ -660,7 +660,7 @@ impl Circuit {
         // sheets) to avoid redundant `Interner::intern` hashing.
         let mut val_ptr_cache: [(usize, StrId); 16] = [(0, StrId::PLACEHOLDER); 16];
 
-        let est_pins = part_total.saturating_mul(2);
+        let est_pins = part_total.saturating_mul(5) / 2 + if part_total > 0 { 256 } else { 0 };
         let mut pin_part_rows: Vec<PartRow> = Vec::with_capacity(est_pins);
         let mut pin_indices: Vec<u32> = Vec::with_capacity(est_pins);
         let mut pin_numbers: Vec<Option<StrId>> = Vec::with_capacity(est_pins);
