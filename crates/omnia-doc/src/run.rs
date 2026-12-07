@@ -71,6 +71,44 @@ impl Run {
     }
 }
 
+/// Flat run metadata stored inside [`AffectedRunsBuf`] (`B10`).
+#[derive(Debug, Clone)]
+pub(crate) struct FlatRun {
+    pub(crate) a: (Pt, Anchor),
+    pub(crate) b: (Pt, Anchor),
+    pub(crate) wires: std::ops::Range<usize>,
+    pub(crate) labels: std::ops::Range<usize>,
+}
+
+/// Reused flat buffers for [`Doc::affected_runs_flat`] so sorting runs never permutes per-slot
+/// heap allocations (`B10`).
+#[derive(Debug, Default)]
+pub(crate) struct AffectedRunsBuf {
+    pub(crate) runs: Vec<FlatRun>,
+    pub(crate) wires: Vec<WireId>,
+    pub(crate) labels: Vec<LabelId>,
+}
+
+impl AffectedRunsBuf {
+    fn clear(&mut self) {
+        self.runs.clear();
+        self.wires.clear();
+        self.labels.clear();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.runs.len()
+    }
+
+    pub(crate) fn wires(&self, run: &FlatRun) -> &[WireId] {
+        &self.wires[run.wires.clone()]
+    }
+
+    pub(crate) fn labels(&self, run: &FlatRun) -> &[LabelId] {
+        &self.labels[run.labels.clone()]
+    }
+}
+
 /// The boundary of a selection (WD2): every point where a pin of a selected part, or an end of
 /// a selected wire, meets an end of an unselected wire. Built by [`Doc::boundary_points`].
 ///
@@ -105,6 +143,8 @@ impl Boundary {
             .is_ok()
     }
 }
+
+type RunSortKey = ((i32, i32), (i32, i32), ((i32, i32), u32));
 
 fn key(p: Pt) -> (i32, i32) {
     (p.x, p.y)
@@ -263,6 +303,50 @@ impl Doc {
         self.sort_runs(out);
     }
 
+    /// [`Self::affected_runs`] writing into flat reusable buffers so sorting never swaps heap
+    /// allocations across slots (`B10`).
+    pub(crate) fn affected_runs_flat(&self, boundary: &Boundary, out: &mut AffectedRunsBuf) {
+        out.clear();
+        for &start in &boundary.points {
+            for end in self.points.at(start) {
+                let End::Wire(first) = end else { continue };
+                if boundary.is_selected(first) {
+                    continue;
+                }
+                let wire_start = out.wires.len();
+                let label_start = out.labels.len();
+                let (far, last) = self.walk_into(
+                    start,
+                    first,
+                    Some(boundary),
+                    |w| out.wires.push(w),
+                    |ls| out.labels.extend_from_slice(ls),
+                );
+                let far = far.expect("a walk from a boundary point ends at an anchor");
+                // A run between two boundary points is met from both ends; keep the walk that
+                // starts from the lesser point, then along the lesser first step.
+                if boundary.contains(far.0)
+                    && (key(far.0), self.leg_key(far.0, last))
+                        < (key(start), self.leg_key(start, first))
+                {
+                    out.wires.truncate(wire_start);
+                    out.labels.truncate(label_start);
+                    continue;
+                }
+                out.labels[label_start..].sort_unstable_by_key(|l| l.0);
+                out.runs.push(FlatRun {
+                    a: (start, Anchor::Boundary),
+                    b: far,
+                    wires: wire_start..out.wires.len(),
+                    labels: label_start..out.labels.len(),
+                });
+            }
+        }
+        out.runs.sort_unstable_by_key(|run| {
+            self.run_sort_key(run.a.0, run.b.0, out.wires[run.wires.start])
+        });
+    }
+
     /// Where `wire` leads from its end at `from` by `(x, y)`, then its id: the key that orders
     /// runs leaving the same point.
     fn leg_key(&self, from: Pt, wire: WireId) -> ((i32, i32), u32) {
@@ -270,16 +354,14 @@ impl Doc {
         (key(if w.a == from { w.b } else { w.a }), wire.0)
     }
 
+    fn run_sort_key(&self, a: Pt, b: Pt, first_wire: WireId) -> RunSortKey {
+        (key(a), key(b), self.leg_key(a, first_wire))
+    }
+
     /// Sorts runs by `a`, `b`, then the first wire's leg from `a`. Distinct runs in one result
     /// have distinct first wires, so the key is unique and the unstable sort is deterministic.
     fn sort_runs(&self, runs: &mut [Run]) {
-        runs.sort_unstable_by_key(|run| {
-            (
-                key(run.a.0),
-                key(run.b.0),
-                self.leg_key(run.a.0, run.wires[0]),
-            )
-        });
+        runs.sort_unstable_by_key(|run| self.run_sort_key(run.a.0, run.b.0, run.wires[0]));
     }
 
     /// The anchor at `at`, or `None` when it is a corner.
@@ -318,16 +400,34 @@ impl Doc {
         boundary: Option<&Boundary>,
         out: &mut Run,
     ) -> Option<(Pt, Anchor)> {
+        self.walk_into(
+            start,
+            first,
+            boundary,
+            |w| out.wires.push(w),
+            |ls| out.labels.extend_from_slice(ls),
+        )
+        .0
+    }
+
+    fn walk_into(
+        &self,
+        start: Pt,
+        first: WireId,
+        boundary: Option<&Boundary>,
+        mut push_wire: impl FnMut(WireId),
+        mut push_labels: impl FnMut(&[LabelId]),
+    ) -> (Option<(Pt, Anchor)>, WireId) {
         let (mut at, mut current) = (start, first);
         loop {
-            out.wires.push(current);
+            push_wire(current);
             let wire = self
                 .wires
                 .get(current.0)
                 .expect("the point map lists live wires only");
             let next = if wire.a == at { wire.b } else { wire.a };
             if let Some(anchor) = self.anchor_at(next, boundary) {
-                return Some((next, anchor));
+                return (Some((next, anchor)), current);
             }
             let Some((x, y)) = self.points.at(next).two_wires() else {
                 unreachable!("a corner holds exactly two wire ends");
@@ -336,12 +436,11 @@ impl Doc {
             // A selected wire beyond a corner makes that corner a boundary point; this guards a
             // boundary built from a different selection.
             if boundary.is_some_and(|b| b.is_selected(other)) {
-                return Some((next, Anchor::Boundary));
+                return (Some((next, Anchor::Boundary)), current);
             }
-            out.labels
-                .extend_from_slice(self.connectivity.labels_at(next));
+            push_labels(self.connectivity.labels_at(next));
             if other == first {
-                return None;
+                return (None, current);
             }
             at = next;
             current = other;

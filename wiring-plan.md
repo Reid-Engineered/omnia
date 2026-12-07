@@ -595,6 +595,11 @@ pub struct FollowPlan { pub remove: Vec<WireId>, pub add: Vec<Wire>,
 pub enum FollowError { NoRoute { from: Pt, to: Pt, blocker: Blocker } }
 pub fn plan_follow(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
                    plan: &mut FollowPlan) -> Result<(), FollowError>;
+pub struct FollowScratch { /* boundary, AffectedRunsBuf, view, route buffers */ } // caller-owned (B10)
+impl FollowScratch { pub fn new() -> Self; }                       // allocates nothing; Clone is cold
+pub fn plan_follow_in(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
+                      plan: &mut FollowPlan,
+                      scratch: &mut FollowScratch) -> Result<(), FollowError>; // no allocation warm
 
 // ---- command.rs (changes to the canvas plan's sketch) ----
 pub enum Command {
@@ -618,9 +623,19 @@ impl Doc {
 }
 ```
 
-`plan_follow` takes its output buffers from the caller so the move tool can reuse them
-across a drag. It is not in the paint path, so B10 does not bind it, but it should allocate
-nothing once its buffers are warm.
+`plan_follow` takes its output buffers (`FollowPlan`) from the caller and delegates to
+`plan_follow_in` with a fresh `FollowScratch` on every call; empty-boundary calls allocate nothing
+once `plan` is warm, while nonempty-boundary calls construct a per-call scratch and `RouteScratch`.
+`plan_follow_in` (W2.5 pre-gate fix, 2026-12-06) also takes a caller-owned `FollowScratch` so the
+move tool can reuse both output and scratch buffers across a drag (`B10`): `RouteScratch` is
+created on the first nonempty-boundary call, and internal buffers grow lazily to the high-water
+mark of the paths exercised (switching from detach-only to routed follow grows routing and
+validation buffers when routing first runs, and an `Alt` or orientation change needing larger
+buffers may grow once); once `plan` and `scratch` have sufficient capacity for the exercised path,
+subsequent accepted, detached and refused plans allocate nothing. The scratch keeps the boundary,
+the affected runs (`AffectedRunsBuf`: flat run descriptors backed by shared wire and label
+buffers), the final-geometry view's buffers and the `RouteScratch`. Its contents never reach a
+plan: the result equals `plan_follow`'s for any scratch state (`tests/follow_alloc.rs`).
 
 W2.1 implementation notes (2026-11-17): `FollowPlan` is `Default` and its public vectors
 follow `Doc::affected_runs` geometry order (boundary, far end, first leg, then id).
@@ -641,11 +656,12 @@ visit stamps, and gives the ids a full copy would. Endpoint reservations report 
 original incident wire as their blocker. A detach fallback restarts planning with that
 run fixed at its original geometry, so earlier runs
 also see it. Rigid corner labels move; rerouted and detached labels stay put until W3.6.
-The current nonempty path allocates its view and scratch on each call (sized by the
-selection and the plan, plus membership bitsets of one bit per part and wire id up to the
-highest selected or replaced id); the warm-allocation goal above is not yet met
-beyond the required empty-boundary path. W2.4 must measure
-this implementation before any WB1/WB2/WB7 verdict; no budget claim follows from W2.1.
+The `plan_follow` wrapper's nonempty path allocates its view and scratch on each call
+(sized by the selection and the plan, plus membership bitsets of one bit per part and wire id up to
+the highest selected or replaced id; at W2.1 time the warm-allocation goal was not yet met beyond
+the empty-boundary path, later addressed for drags by `plan_follow_in` in the 2026-12-06 W2.5
+pre-gate fix above). W2.4 measured this implementation before any WB1/WB2/WB7 verdict; no budget
+claim follows from W2.1.
 
 W2.3 implementation notes (2026-11-26): `omnia-canvas` implements live follow preview,
 mid-drag `R`/`X`/`Y` and `Alt` (`WK3`, `ModifiersChangedEvent`) re-planning, refusal
@@ -676,9 +692,18 @@ OffLattice, OutOfBounds}` checks happen at commit inside `Doc::apply` (preservin
 atomicity and surfacing `Move refused: ...` via `CanvasNotice`), and previewing those
 live requires a future dry-run validator in `omnia-doc` outside W2.3's ownership. Note
 for W2.4/W2.5: `OverlayView::on_mouse_move` wraps
-`ToolMachine::pointer_move_with_radii_and_alt` inside `run_omnia`, where `plan_follow`'s
-nonempty path currently allocates its layered view and scratch (as noted in W2.1 above),
-while the warm overlay paint path (`overlay/follow.rs`) allocates zero Omnia bytes.
+`ToolMachine::pointer_move_with_radii_and_alt` inside `run_omnia`. Since the W2.5 pre-gate fix
+(2026-12-06), `ToolMachine` owns a `FollowScratch` and `DragGesture::update_preview_in` /
+`set_alt_in` plan through `plan_follow_in` on pointer moves, `Alt` changes, mid-drag
+reorientation, and the final preview check inside `pointer_up_inner`, so wired-drag preview
+steps — accepted, detached, or refused — make zero heap allocations once `FollowScratch` and the
+gesture's preview buffers (`FollowPlan` plus its junction-candidate, preview-junction, and
+spatial-query scratch buffers, e.g. `query_scratch`) have sufficient capacity for the exercised
+path (including after an `Alt`/orientation change or moving onto a busier junction;
+`b10_warm_follow_drag_makes_zero_heap_allocations`), as does the warm overlay paint path
+(`overlay/follow.rs`). On mouse-up release itself, copying `items` to build the commit
+command or calling `format_follow_refusal` on a refused release still allocates once outside
+the per-frame drag loop.
 
 Bench additions. Every subcommand exits by itself and takes `--json <file>`.
 
