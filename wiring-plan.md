@@ -690,9 +690,12 @@ for W2.4/W2.5: `OverlayView::on_mouse_move` wraps
 `ToolMachine::pointer_move_with_radii_and_alt` inside `run_omnia`. Since the W2.5 pre-gate fix
 (2026-12-06), `ToolMachine` owns a `FollowScratch` and `DragGesture::update_preview_in` /
 `set_alt_in` plan through `plan_follow_in` on pointer moves, `Alt` changes, mid-drag
-reorientation and release, so warm wired-drag steps, accepted or refused, make zero heap
-allocations (`b10_warm_follow_drag_makes_zero_heap_allocations`), as does the warm overlay
-paint path (`overlay/follow.rs`).
+reorientation, and the final preview check inside `pointer_up_inner`, so warm wired-drag
+preview steps — accepted or refused — make zero heap allocations
+(`b10_warm_follow_drag_makes_zero_heap_allocations`), as does the warm overlay paint path
+(`overlay/follow.rs`). On mouse-up release itself, copying `items` to build the commit
+command or calling `format_follow_refusal` on a refused release still allocates once outside
+the per-frame drag loop.
 
 Bench additions. Every subcommand exits by itself and takes `--json <file>`.
 

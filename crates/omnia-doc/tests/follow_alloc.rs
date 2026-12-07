@@ -263,3 +263,80 @@ fn b10_warm_plan_follow_in_zero_allocations_across_fates_and_refusals() {
     });
     assert!(cold > 0);
 }
+
+#[test]
+fn b10_first_repeat_zero_alloc_when_sort_swaps_short_and_spilled_run() {
+    // Regression: a 1-segment run is inserted first (walks first at the boundary pin) and a
+    // 5-segment labelled run is inserted second, whose far end (-5, 0) sorts before (5, 0).
+    // Even on the very first identical repeat (call #2), `AffectedRunsBuf` must allocate 0.
+    let doc = Doc::from_items(
+        [
+            part_at(g(0, 0), &[g(0, 0)]),
+            part_at(g(5, 0), &[g(5, 0)]),
+            part_at(g(-5, 0), &[g(-5, 0)]),
+        ],
+        [
+            // Short 1-segment run inserted first -> visited first from (0, 0).
+            Wire {
+                a: g(0, 0),
+                b: g(5, 0),
+            },
+            // Spilled 5-segment run inserted second -> far end (-5, 0) sorts first.
+            Wire {
+                a: g(0, 0),
+                b: g(0, 1),
+            },
+            Wire {
+                a: g(0, 1),
+                b: g(-2, 1),
+            },
+            Wire {
+                a: g(-2, 1),
+                b: g(-2, 2),
+            },
+            Wire {
+                a: g(-2, 2),
+                b: g(-5, 2),
+            },
+            Wire {
+                a: g(-5, 2),
+                b: g(-5, 0),
+            },
+        ],
+        [
+            Label {
+                at: g(0, 1),
+                text: "L1".into(),
+            },
+            Label {
+                at: g(-2, 1),
+                text: "L2".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let sel = [ItemId::Part(doc.parts().next().unwrap().0)];
+    let policy = FollowPolicy::new(true, 10, false).unwrap();
+    let t = Isometry::Translate(g(0, -1));
+
+    let mut want = FollowPlan::default();
+    let want_res = plan_follow(&doc, &sel, t, policy, &mut want);
+    assert!(want_res.is_ok());
+
+    let mut plan = FollowPlan::default();
+    let mut scratch = FollowScratch::new();
+    // Call #1 warms both `plan` and `scratch` (even though sorting swaps run 0 and run 1).
+    let res1 = plan_follow_in(&doc, &sel, t, policy, &mut plan, &mut scratch);
+    assert!(res1 == want_res && plan == want);
+
+    // Call #2 (the very first repeat) and Call #3 must allocate nothing.
+    for call in 2..=3 {
+        let (res, allocs) =
+            count_allocs(|| plan_follow_in(&doc, &sel, t, policy, &mut plan, &mut scratch));
+        assert!(res == want_res && plan == want, "call #{call} plan differs");
+        assert_eq!(
+            allocs, 0,
+            "call #{call} allocated {allocs} times after output sort reordered runs"
+        );
+    }
+}
