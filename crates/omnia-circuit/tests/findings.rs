@@ -2205,3 +2205,64 @@ fn cinv2_outline_cache_and_views_slot_reuse_plus_cinv3_tier0_both_formats() {
         }
     }
 }
+
+#[test]
+fn lazy_tier0_findings_match_eager_across_updates_and_ground_missing_handle_change() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R2",
+        "10k",
+    );
+    let r3 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 6),
+        Orient::IDENTITY,
+        "R3",
+        "10k",
+    );
+
+    // `lazy` never calls `tier0_findings()` before updating; `eager` materializes immediately.
+    let mut lazy = Circuit::build(&doc, &symbols);
+    let mut eager = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy.finding_tier_counts(), eager.finding_tier_counts());
+    let _ = eager.tier0_findings();
+
+    // Step 1: rename R3 -> R1 without changing finding count, changing only `ground.missing`'s
+    // anchor handle (`part:<r2>` -> `part:<r3>`) while `lazy` is still unmaterialized.
+    let ch1 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r3),
+            field: TextField::Designator,
+            text: Arc::from("R1"),
+        })
+        .unwrap();
+    lazy.update(&doc, &symbols, &ch1);
+    eager.update(&doc, &symbols, &ch1);
+    assert_eq!(lazy.finding_tier_counts(), eager.finding_tier_counts());
+    let fresh1 = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy.tier0_findings(), fresh1.tier0_findings());
+    assert_eq!(eager.tier0_findings(), fresh1.tier0_findings());
+
+    // Step 2: fresh unmaterialized circuit undergoes a finding-mutating edit (duplicate designator)
+    // before its first `tier0_findings()` read.
+    let mut lazy2 = Circuit::build(&doc, &symbols);
+    let ch2 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r2),
+            field: TextField::Designator,
+            text: Arc::from("r1"),
+        })
+        .unwrap();
+    lazy2.update(&doc, &symbols, &ch2);
+    let fresh2 = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy2.finding_tier_counts(), fresh2.finding_tier_counts());
+    assert_eq!(lazy2.tier0_findings(), fresh2.tier0_findings());
+}

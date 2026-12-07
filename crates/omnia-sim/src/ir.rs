@@ -4,7 +4,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     fmt,
     sync::Arc,
 };
@@ -509,21 +509,31 @@ impl NetIdLookup {
 /// entities (`NetId`, `PartId`) (`SD7`, `XD4`, `SINV12`).
 #[derive(Debug, Clone)]
 pub struct SourceMap {
-    node_nets: Vec<SmallVec<[NetId; 1]>>,
+    node_net_offsets: Vec<u32>,
+    node_nets: Vec<NetId>,
     net_node_entries: Vec<(NetId, NodeId)>,
     net_node_lut: Vec<u32>,
-    part_device_entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)>,
+    part_device_ids: Vec<PartId>,
+    part_device_offsets: Vec<u32>,
+    part_devices: Vec<DeviceIdx>,
     part_device_lut: Vec<u32>,
     device_part: Vec<PartId>,
-    device_parts: Vec<SmallVec<[PartId; 1]>>,
+    /// Populated only when at least one device has multiple owning parts (e.g. a shared supply
+    /// rail); empty otherwise so [`Self::parts_of_device`] slices [`Self::device_part`] directly.
+    device_part_offsets: Vec<u32>,
+    device_parts: Vec<PartId>,
 }
 
 impl PartialEq for SourceMap {
     fn eq(&self, other: &Self) -> bool {
-        self.node_nets == other.node_nets
+        self.node_net_offsets == other.node_net_offsets
+            && self.node_nets == other.node_nets
             && self.net_node_entries == other.net_node_entries
-            && self.part_device_entries == other.part_device_entries
+            && self.part_device_ids == other.part_device_ids
+            && self.part_device_offsets == other.part_device_offsets
+            && self.part_devices == other.part_devices
             && self.device_part == other.device_part
+            && self.device_part_offsets == other.device_part_offsets
             && self.device_parts == other.device_parts
     }
 }
@@ -534,7 +544,7 @@ impl SourceMap {
     /// Total solver node count including [`NodeId::GROUND`] (`0`).
     #[inline]
     pub fn node_count(&self) -> usize {
-        self.node_nets.len()
+        self.node_net_offsets.len().saturating_sub(1)
     }
 
     /// Total lowered device count.
@@ -547,9 +557,14 @@ impl SourceMap {
     /// an ungrounded/empty sheet, and always non-empty for every non-ground node, `SINV12`).
     #[inline]
     pub fn nets_of_node(&self, node: NodeId) -> &[NetId] {
-        self.node_nets
-            .get(node.index())
-            .map_or(&[], SmallVec::as_slice)
+        let idx = node.index();
+        let Some(&start) = self.node_net_offsets.get(idx) else {
+            return &[];
+        };
+        let Some(&end) = self.node_net_offsets.get(idx + 1) else {
+            return &[];
+        };
+        &self.node_nets[start as usize..end as usize]
     }
 
     /// The solver [`NodeId`] that schematic `net` lowered to.
@@ -576,27 +591,32 @@ impl SourceMap {
     /// shared for multi-part supply rails).
     #[inline]
     pub fn devices_of_part(&self, part: PartId) -> &[DeviceIdx] {
-        if !self.part_device_lut.is_empty() {
+        let entry_idx = if !self.part_device_lut.is_empty() {
             let Some(&idx) = self.part_device_lut.get(part.0 as usize) else {
                 return &[];
             };
             if idx == LUT_NONE {
                 return &[];
             }
-            self.part_device_entries[idx as usize].1.as_slice()
+            idx as usize
         } else {
-            self.part_device_entries
-                .binary_search_by_key(&part, |&(p, _)| p)
-                .ok()
-                .map_or(&[], |i| self.part_device_entries[i].1.as_slice())
-        }
+            match self.part_device_ids.binary_search(&part) {
+                Ok(i) => i,
+                Err(_) => return &[],
+            }
+        };
+        let start = self.part_device_offsets[entry_idx] as usize;
+        let end = self.part_device_offsets[entry_idx + 1] as usize;
+        &self.part_devices[start..end]
     }
 
     /// Iterates every mapped `(PartId, &[DeviceIdx])` in ascending `PartId` order.
     pub fn part_mappings(&self) -> impl ExactSizeIterator<Item = (PartId, &[DeviceIdx])> + '_ {
-        self.part_device_entries
-            .iter()
-            .map(|(part, devs)| (*part, devs.as_slice()))
+        self.part_device_ids.iter().enumerate().map(|(i, &part)| {
+            let start = self.part_device_offsets[i] as usize;
+            let end = self.part_device_offsets[i + 1] as usize;
+            (part, &self.part_devices[start..end])
+        })
     }
 
     /// Canonical schematic [`PartId`] that owns `device` (`SINV12`).
@@ -609,9 +629,18 @@ impl SourceMap {
     /// multiple rail parts for a shared synthesized rail voltage source).
     #[inline]
     pub fn parts_of_device(&self, device: DeviceIdx) -> &[PartId] {
-        self.device_parts
-            .get(device.index())
-            .map_or(&[], SmallVec::as_slice)
+        let idx = device.index();
+        if self.device_part_offsets.is_empty() {
+            self.device_part.get(idx).map_or(&[], std::slice::from_ref)
+        } else {
+            let Some(&start) = self.device_part_offsets.get(idx) else {
+                return &[];
+            };
+            let Some(&end) = self.device_part_offsets.get(idx + 1) else {
+                return &[];
+            };
+            &self.device_parts[start as usize..end as usize]
+        }
     }
 }
 
@@ -841,12 +870,16 @@ impl CircuitIr {
 
         let symbols = SymbolLibrary::builtin();
 
-        // Collect all live nets in CD18 order from bindings.
-        let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
-        let net_count = bound_nets.len();
+        let net_count = bindings.net_count();
+        // Materialized lazily only if supply rails are present (requiring UnionFind over net indices).
+        let mut bound_nets_buf: Option<Vec<BoundNet<'_>>> = None;
         let mut net_id_to_idx: Option<NetIdLookup> = None;
 
         // Partition live parts into rails vs components, validating symbol classes and bindings.
+        let part_hint = doc.parts().size_hint().0;
+        let dense_part_cap = part_hint.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
+        let mut part_info_dense: Vec<Option<(&omnia_doc::Part, &omnia_doc::EmbeddedPartDef)>> =
+            Vec::with_capacity(part_hint);
         let mut rail_groups: BTreeMap<String, RailGroup> = BTreeMap::new();
         let mut component_parts: Vec<(
             PartId,
@@ -854,7 +887,7 @@ impl CircuitIr {
             omnia_doc::PartDefId,
             &omnia_doc::EmbeddedPartDef,
             bool,
-        )> = Vec::with_capacity(doc.parts().size_hint().0);
+        )> = Vec::with_capacity(part_hint);
         let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
 
         for (part_id, part) in doc.parts() {
@@ -876,6 +909,14 @@ impl CircuitIr {
                     part: part_id,
                     reason: "part definition id not found in document table".into(),
                 })?;
+
+            let pid = part_id.0 as usize;
+            if pid <= dense_part_cap {
+                if pid >= part_info_dense.len() {
+                    part_info_dense.resize(pid + 1, None);
+                }
+                part_info_dense[pid] = Some((part, def));
+            }
 
             // SD10 instruments contribute input loads independently of the SPICE binding.
             if sym.class == SymbolClass::Instrument {
@@ -931,7 +972,9 @@ impl CircuitIr {
                             pin: pin_idx,
                         },
                     )?;
-                    let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(&bound_nets));
+                    let bound_nets =
+                        bound_nets_buf.get_or_insert_with(|| bindings.nets().collect());
+                    let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(bound_nets));
                     let net_idx = lut.get(bnet.net).ok_or(LowerError::MissingPinBinding {
                         part: part_id,
                         pin: pin_idx,
@@ -945,6 +988,7 @@ impl CircuitIr {
                         .members
                         .push(RailMember {
                             part_id,
+                            net_id: bnet.net,
                             net_idx,
                             dc,
                             display_name: Arc::clone(&part.value),
@@ -960,36 +1004,36 @@ impl CircuitIr {
         }
 
         // Validate every rail group (ERC010), union nets sharing a folded rail name (SD10), and
-        // group non-ground equivalence classes. Fast path when no rails exist avoids UnionFind,
-        // intermediate grouping allocations, and upfront 176-byte `NodeSortKey` materialization:
-        // almost every net orders strictly from its `(tag, primary_str, pin_number)` `u64`
-        // prefix, computing the full `NodeSortKey` only on prefix ties.
+        // group non-ground equivalence classes. Fast path when no rails exist avoids collecting
+        // `Vec<BoundNet>`, UnionFind, intermediate grouping allocations, and upfront 176-byte
+        // `NodeSortKey` materialization: almost every net orders strictly from its
+        // `(tag, primary_str, pin_number)` `u64` prefix, computing the full `NodeSortKey` only on
+        // prefix ties.
         let mut validated_rails: Vec<ValidatedRailGroup> = Vec::with_capacity(rail_groups.len());
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
         let total_nodes: usize;
-        let mut node_nets: Vec<SmallVec<[NetId; 1]>>;
+        let mut node_net_offsets: Vec<u32>;
+        let mut node_nets: Vec<NetId>;
         let mut net_idx_to_node: Vec<NodeId> = Vec::new();
-
-        let max_net_id = bound_nets
-            .iter()
-            .map(|bnet| bnet.net.0 as usize)
-            .max()
-            .unwrap_or(0);
-        let dense_nets = net_count > 0
-            && max_net_id <= net_count.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
 
         let (net_node_entries, net_node_lut) = if rail_groups.is_empty() {
             let mut any_node_nul = false;
+            let mut max_net_id: usize = 0;
             let mut node_order: Vec<(u64, u32)> = Vec::with_capacity(net_count);
-            for (idx, bnet) in bound_nets.iter().enumerate() {
+            for bnet in bindings.nets() {
+                let raw = bnet.net.0 as usize;
+                if raw > max_net_id {
+                    max_net_id = raw;
+                }
                 if bnet.is_ground_reference() {
                     ground_nets.push(bnet.net);
                 } else {
-                    let (prefix, has_nul) = compute_single_net_prefix(doc, bnet, &mut wire_buf);
+                    let (prefix, has_nul) =
+                        compute_single_net_prefix(doc, &part_info_dense, &bnet, &mut wire_buf);
                     if has_nul {
                         any_node_nul = true;
                     }
-                    node_order.push((prefix, idx as u32));
+                    node_order.push((prefix, bnet.net.0));
                 }
             }
 
@@ -1004,14 +1048,11 @@ impl CircuitIr {
 
             if any_node_nul {
                 let mut full_keys: Vec<NodeSortKey<'_>> = Vec::with_capacity(node_order.len());
-                for &(_, net_idx_u32) in &node_order {
-                    full_keys.push(compute_node_sort_key(
-                        doc,
-                        &bound_nets,
-                        &[net_idx_u32 as usize],
-                        None,
-                        &mut wire_buf,
-                    ));
+                for &(_, net_raw) in &node_order {
+                    let bnet = bindings
+                        .net_by_doc_id(NetId(net_raw))
+                        .expect("live net exists in bindings");
+                    full_keys.push(compute_single_node_sort_key(doc, &bnet, &mut wire_buf));
                 }
                 let mut perm: Vec<usize> = (0..node_order.len()).collect();
                 perm.sort_unstable_by(|&a, &b| full_keys[a].cmp(&full_keys[b]));
@@ -1029,20 +1070,14 @@ impl CircuitIr {
                     }
                     if tie_end - tie_start > 1 {
                         node_order[tie_start..tie_end].sort_unstable_by(|a, b| {
-                            let ka = compute_node_sort_key(
-                                doc,
-                                &bound_nets,
-                                &[a.1 as usize],
-                                None,
-                                &mut wa,
-                            );
-                            let kb = compute_node_sort_key(
-                                doc,
-                                &bound_nets,
-                                &[b.1 as usize],
-                                None,
-                                &mut wb,
-                            );
+                            let ba = bindings
+                                .net_by_doc_id(NetId(a.1))
+                                .expect("live net exists in bindings");
+                            let bb = bindings
+                                .net_by_doc_id(NetId(b.1))
+                                .expect("live net exists in bindings");
+                            let ka = compute_single_node_sort_key(doc, &ba, &mut wa);
+                            let kb = compute_single_node_sort_key(doc, &bb, &mut wb);
                             ka.cmp(&kb)
                         });
                     }
@@ -1050,21 +1085,24 @@ impl CircuitIr {
                 }
             }
 
-            node_nets = Vec::with_capacity(total_nodes);
+            let dense_nets = net_count > 0
+                && max_net_id <= net_count.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
+            node_net_offsets = Vec::with_capacity(total_nodes + 1);
+            node_nets = Vec::with_capacity(net_count);
+            node_net_offsets.push(0);
+            node_nets.extend_from_slice(&ground_nets);
+            node_net_offsets.push(node_nets.len() as u32);
+
             if dense_nets {
                 let mut dense_nodes: Vec<u32> = vec![LUT_NONE; max_net_id + 1];
                 for &net_id in &ground_nets {
                     dense_nodes[net_id.0 as usize] = NodeId::GROUND.raw();
                 }
-                node_nets.push(ground_nets);
-                for (offset, &(_, net_idx_u32)) in node_order.iter().enumerate() {
+                for (offset, &(_, net_raw)) in node_order.iter().enumerate() {
                     let node_id = NodeId::new((offset + 1) as u32);
-                    let net_idx = net_idx_u32 as usize;
-                    let net_id = bound_nets[net_idx].net;
-                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::new();
-                    nets.push(net_id);
-                    dense_nodes[net_id.0 as usize] = node_id.raw();
-                    node_nets.push(nets);
+                    dense_nodes[net_raw as usize] = node_id.raw();
+                    node_nets.push(NetId(net_raw));
+                    node_net_offsets.push(node_nets.len() as u32);
                 }
                 let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
                 for (raw_id, slot) in dense_nodes.iter_mut().enumerate() {
@@ -1076,26 +1114,32 @@ impl CircuitIr {
                 }
                 (entries, dense_nodes)
             } else {
-                net_idx_to_node.resize(net_count, NodeId::GROUND);
                 let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
                 for &net_id in &ground_nets {
                     entries.push((net_id, NodeId::GROUND));
                 }
-                node_nets.push(ground_nets);
-                for (offset, &(_, net_idx_u32)) in node_order.iter().enumerate() {
+                for (offset, &(_, net_raw)) in node_order.iter().enumerate() {
                     let node_id = NodeId::new((offset + 1) as u32);
-                    let net_idx = net_idx_u32 as usize;
-                    let net_id = bound_nets[net_idx].net;
-                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::new();
-                    nets.push(net_id);
-                    net_idx_to_node[net_idx] = node_id;
+                    let net_id = NetId(net_raw);
                     entries.push((net_id, node_id));
-                    node_nets.push(nets);
+                    node_nets.push(net_id);
+                    node_net_offsets.push(node_nets.len() as u32);
                 }
                 entries.sort_unstable_by_key(|&(net_id, _)| net_id);
                 (entries, Vec::new())
             }
         } else {
+            let bound_nets = bound_nets_buf
+                .as_deref()
+                .expect("rail loop populated bound_nets");
+            let max_net_id = bound_nets
+                .iter()
+                .map(|bnet| bnet.net.0 as usize)
+                .max()
+                .unwrap_or(0);
+            let dense_nets = net_count > 0
+                && max_net_id <= net_count.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
+
             net_idx_to_node.resize(net_count, NodeId::GROUND);
             let mut uf = NetUnionFind::new(net_count);
             let mut first_ground_idx: Option<usize> = None;
@@ -1196,7 +1240,7 @@ impl CircuitIr {
                     .map(|groups| groups[0].folded_name.as_str());
                 node_keys.push(compute_node_sort_key(
                     doc,
-                    &bound_nets,
+                    bound_nets,
                     net_indices,
                     rail_name,
                     &mut wire_buf,
@@ -1241,24 +1285,27 @@ impl CircuitIr {
                 });
             }
 
-            node_nets = Vec::with_capacity(total_nodes);
+            node_net_offsets = Vec::with_capacity(total_nodes + 1);
+            node_nets = Vec::with_capacity(net_count);
+            node_net_offsets.push(0);
+            node_nets.extend_from_slice(&ground_nets);
+            node_net_offsets.push(node_nets.len() as u32);
+
             if dense_nets {
                 let mut dense_nodes: Vec<u32> = vec![LUT_NONE; max_net_id + 1];
                 for &net_id in &ground_nets {
                     dense_nodes[net_id.0 as usize] = NodeId::GROUND.raw();
                 }
-                node_nets.push(ground_nets);
                 for (offset, &(_, slot)) in node_order.iter().enumerate() {
                     let node_id = NodeId::new((offset + 1) as u32);
                     let net_indices = &multi_net_groups[slot as usize];
-                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::with_capacity(net_indices.len());
                     for &net_idx in net_indices {
                         let net_id = bound_nets[net_idx].net;
-                        nets.push(net_id);
+                        node_nets.push(net_id);
                         net_idx_to_node[net_idx] = node_id;
                         dense_nodes[net_id.0 as usize] = node_id.raw();
                     }
-                    node_nets.push(nets);
+                    node_net_offsets.push(node_nets.len() as u32);
                 }
                 let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
                 for (raw_id, slot) in dense_nodes.iter_mut().enumerate() {
@@ -1274,18 +1321,16 @@ impl CircuitIr {
                 for &net_id in &ground_nets {
                     entries.push((net_id, NodeId::GROUND));
                 }
-                node_nets.push(ground_nets);
                 for (offset, &(_, slot)) in node_order.iter().enumerate() {
                     let node_id = NodeId::new((offset + 1) as u32);
                     let net_indices = &multi_net_groups[slot as usize];
-                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::with_capacity(net_indices.len());
                     for &net_idx in net_indices {
                         let net_id = bound_nets[net_idx].net;
-                        nets.push(net_id);
+                        node_nets.push(net_id);
                         net_idx_to_node[net_idx] = node_id;
                         entries.push((net_id, node_id));
                     }
-                    node_nets.push(nets);
+                    node_net_offsets.push(node_nets.len() as u32);
                 }
                 entries.sort_unstable_by_key(|&(net_id, _)| net_id);
                 (entries, Vec::new())
@@ -1296,13 +1341,8 @@ impl CircuitIr {
         let mut pending: Vec<Option<PendingDevice<'_>>> =
             Vec::with_capacity(component_parts.len() + validated_rails.len());
         let mut any_implicit_supply = false;
+        let mut has_cccs_or_ccvs = false;
         let mut terminal_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
-
-        let net_id_to_idx_sparse = if net_node_lut.is_empty() {
-            Some(net_id_to_idx.unwrap_or_else(|| NetIdLookup::build(&bound_nets)))
-        } else {
-            None
-        };
         let mut def_defaults_cache = DefDefaultsCache::default();
 
         for (part_id, part, def_id, def, is_instrument) in component_parts {
@@ -1319,10 +1359,10 @@ impl CircuitIr {
                 {
                     return Ok(net_node_entries[entry_idx as usize].1);
                 }
-                net_id_to_idx_sparse
-                    .as_ref()
-                    .and_then(|lut| lut.get(net))
-                    .map(|idx| net_idx_to_node[idx])
+                net_node_entries
+                    .binary_search_by_key(&net, |&(n, _)| n)
+                    .ok()
+                    .map(|i| net_node_entries[i].1)
                     .ok_or(LowerError::MissingPinBinding {
                         part: part_id,
                         pin: pin_idx,
@@ -1376,9 +1416,13 @@ impl CircuitIr {
                 any_implicit_supply = true;
             }
             for (sub_index, expanded) in expansion.devices {
+                if matches!(
+                    expanded,
+                    ExpandedDevice::Cccs { .. } | ExpandedDevice::Ccvs { .. }
+                ) {
+                    has_cccs_or_ccvs = true;
+                }
                 let spice_prefix = expanded.spice_prefix();
-                let mut owners = SmallVec::new();
-                owners.push(part_id);
                 pending.push(Some(PendingDevice {
                     sort_key: DeviceSortKey {
                         spice_prefix,
@@ -1393,8 +1437,7 @@ impl CircuitIr {
                         sub_index,
                     },
                     primary_part: part_id,
-                    owners,
-                    is_rail: false,
+                    rail_index: None,
                     used_implicit_supply: expansion.used_implicit_supply,
                     expanded,
                 }));
@@ -1402,13 +1445,12 @@ impl CircuitIr {
         }
 
         // Synthesize one ideal DC voltage source per rail group (SD10).
-        for rail in &validated_rails {
+        for (rail_idx, rail) in validated_rails.iter().enumerate() {
             let rep = &rail.members[0];
             let rep_part = doc
                 .part(rep.part_id)
                 .expect("rail representative part is live");
             let rail_node = net_idx_to_node[rep.net_idx];
-            let owners: SmallVec<[PartId; 1]> = rail.members.iter().map(|m| m.part_id).collect();
 
             pending.push(Some(PendingDevice {
                 sort_key: DeviceSortKey {
@@ -1424,8 +1466,7 @@ impl CircuitIr {
                     sub_index: 0,
                 },
                 primary_part: rep.part_id,
-                owners,
-                is_rail: true,
+                rail_index: Some(rail_idx as u32),
                 used_implicit_supply: false,
                 expanded: ExpandedDevice::VSource {
                     pos: rail_node,
@@ -1501,38 +1542,46 @@ impl CircuitIr {
             }
         }
 
-        // Pass 1: assign unique, deterministic, insertion-order-independent SPICE element names
-        // and record sense-source names for CCCS/CCVS. `used_names` is a non-iterable open-addressed
-        // table storing indices into `assigned_names`, avoiding SipHash and duplicate copies (SINV2).
+        // Assign unique, deterministic, insertion-order-independent SPICE element names (`SINV2`),
+        // finalize `Device`s, deduplicate embedded decks and switch models, and build `SourceMap`.
+        // When no CCCS/CCVS device is present, name assignment and finalization run in a single
+        // fused pass without an intermediate `assigned_names: Vec<String>`.
         let mut used_names = AsciiLowerNameSet::with_capacity(pending.len());
-        let mut assigned_names: Vec<String> = Vec::with_capacity(pending.len());
         let mut sense_source_by_part: BTreeMap<u32, String> = BTreeMap::new();
-
-        for &(_, ord) in &device_order {
-            let item = pending[ord as usize]
-                .as_ref()
-                .expect("pending slot populated");
-            let base = base_spice_name(item);
-            let final_name = make_unique_spice_name(base, &assigned_names, &mut used_names);
-            if matches!(
-                item.expanded,
-                ExpandedDevice::VSource {
-                    synthetic_role: Some(SyntheticSourceRole::CurrentSense),
-                    ..
+        let mut assigned_names: Vec<String> = if has_cccs_or_ccvs {
+            let mut names: Vec<String> = Vec::with_capacity(pending.len());
+            for &(_, ord) in &device_order {
+                let item = pending[ord as usize]
+                    .as_ref()
+                    .expect("pending slot populated");
+                let base = base_spice_name(item);
+                let final_name =
+                    make_unique_spice_name_with(base, names.len() as u32, &mut used_names, |i| {
+                        names[i].as_str()
+                    });
+                if matches!(
+                    item.expanded,
+                    ExpandedDevice::VSource {
+                        synthetic_role: Some(SyntheticSourceRole::CurrentSense),
+                        ..
+                    }
+                ) {
+                    sense_source_by_part.insert(item.primary_part.0, final_name.clone());
                 }
-            ) {
-                sense_source_by_part.insert(item.primary_part.0, final_name.clone());
+                names.push(final_name);
             }
-            assigned_names.push(final_name);
-        }
+            names
+        } else {
+            Vec::new()
+        };
 
-        // Pass 2: finalize `Device`s, deduplicate embedded decks and switch models in canonical
-        // device order, and build `SourceMap`. `deck_index_by_ptr` is a lookup-only fast path
-        // (never iterated) avoiding full SPICE deck comparisons when parts share an `Arc<str>`.
         let need_primary_source_map = matches!(analysis, Analysis::Dc { .. }) || !probes.is_empty();
+        let has_multi_owner_device = validated_rails.iter().any(|r| r.members.len() > 1);
         let mut devices: Vec<Device> = Vec::with_capacity(pending.len());
         let mut decks: Vec<EmbeddedDeck> = Vec::new();
-        let mut deck_index_by_ptr: HashMap<usize, usize> = HashMap::new();
+        // Lookup-only 16-slot direct-mapped cache by `Arc<str>` pointer (never iterated),
+        // avoiding SipHash and full SPICE deck comparisons when parts share an `Arc<str>`.
+        let mut deck_ptr_cache: [(usize, usize); 16] = [(0, 0); 16];
         let mut deck_index_by_text: BTreeMap<Arc<str>, usize> = BTreeMap::new();
         let mut deck_parts: Vec<Vec<PartId>> = Vec::new();
         let mut switch_models: Vec<SwitchModel> = Vec::new();
@@ -1542,19 +1591,39 @@ impl CircuitIr {
         let mut part_dev_pairs: Vec<(PartId, DeviceIdx)> = Vec::with_capacity(pending.len());
         let mut max_owner_part_id: usize = 0;
         let mut device_part: Vec<PartId> = Vec::with_capacity(pending.len());
-        let mut device_parts: Vec<SmallVec<[PartId; 1]>> = Vec::with_capacity(pending.len());
+        let mut device_part_offsets: Vec<u32> = if has_multi_owner_device {
+            let mut v = Vec::with_capacity(pending.len() + 1);
+            v.push(0);
+            v
+        } else {
+            Vec::new()
+        };
+        let mut device_parts: Vec<PartId> = if has_multi_owner_device {
+            Vec::with_capacity(pending.len())
+        } else {
+            Vec::new()
+        };
         let mut primary_source_device_by_part: BTreeMap<u32, (DeviceIdx, bool)> = BTreeMap::new();
         let mut implicit_supply_parts: Vec<PartId> = Vec::new();
         let mut implicit_seen_dense: Vec<bool> = Vec::new();
         let mut implicit_seen_sparse: BTreeSet<u32> = BTreeSet::new();
+        let mut assigned_iter = assigned_names.drain(..);
 
-        for (idx, (&(_, ord), spice_name)) in device_order.iter().zip(assigned_names).enumerate() {
+        for (idx, &(_, ord)) in device_order.iter().enumerate() {
             let item = pending[ord as usize]
                 .take()
                 .expect("each permutation index is visited once");
+            let spice_name = if let Some(preassigned) = assigned_iter.next() {
+                preassigned
+            } else {
+                let base = base_spice_name(&item);
+                make_unique_spice_name_with(base, idx as u32, &mut used_names, |i| {
+                    devices[i].spice_name.as_str()
+                })
+            };
             let dev_idx = DeviceIdx::new(idx as u32);
             let spice_prefix = item.sort_key.spice_prefix;
-            let origin = if item.is_rail {
+            let origin = if item.rail_index.is_some() {
                 DeviceOrigin::Rail
             } else {
                 match item.expanded {
@@ -1616,8 +1685,14 @@ impl CircuitIr {
                     synthetic_role,
                 } => {
                     if need_primary_source_map && synthetic_role.is_none() {
-                        for &owner in &item.owners {
-                            primary_source_device_by_part.insert(owner.0, (dev_idx, true));
+                        if let Some(rail_idx) = item.rail_index {
+                            for member in &validated_rails[rail_idx as usize].members {
+                                primary_source_device_by_part
+                                    .insert(member.part_id.0, (dev_idx, true));
+                            }
+                        } else {
+                            primary_source_device_by_part
+                                .insert(item.primary_part.0, (dev_idx, true));
                         }
                     }
                     DeviceKind::VSource { pos, neg, spec }
@@ -1723,8 +1798,9 @@ impl CircuitIr {
                     spice_deck,
                 } => {
                     let ptr = Arc::as_ptr(&spice_deck) as *const () as usize;
-                    let deck_index = if let Some(&idx) = deck_index_by_ptr.get(&ptr) {
-                        idx
+                    let slot = (ptr >> 4) & 15;
+                    let deck_index = if deck_ptr_cache[slot].0 == ptr {
+                        deck_ptr_cache[slot].1
                     } else {
                         let idx = if let Some(&idx) = deck_index_by_text.get(&spice_deck) {
                             idx
@@ -1735,7 +1811,7 @@ impl CircuitIr {
                             deck_parts.push(Vec::new());
                             idx
                         };
-                        deck_index_by_ptr.insert(ptr, idx);
+                        deck_ptr_cache[slot] = (ptr, idx);
                         idx
                     };
                     deck_parts[deck_index].push(item.primary_part);
@@ -1752,8 +1828,9 @@ impl CircuitIr {
                     spice_deck,
                 } => {
                     let ptr = Arc::as_ptr(&spice_deck) as *const () as usize;
-                    let deck_index = if let Some(&idx) = deck_index_by_ptr.get(&ptr) {
-                        idx
+                    let slot = (ptr >> 4) & 15;
+                    let deck_index = if deck_ptr_cache[slot].0 == ptr {
+                        deck_ptr_cache[slot].1
                     } else {
                         let idx = if let Some(&idx) = deck_index_by_text.get(&spice_deck) {
                             idx
@@ -1764,7 +1841,7 @@ impl CircuitIr {
                             deck_parts.push(Vec::new());
                             idx
                         };
-                        deck_index_by_ptr.insert(ptr, idx);
+                        deck_ptr_cache[slot] = (ptr, idx);
                         idx
                     };
                     deck_parts[deck_index].push(item.primary_part);
@@ -1776,7 +1853,7 @@ impl CircuitIr {
                 }
             };
 
-            for &owner in &item.owners {
+            let mut record_owner = |owner: PartId| {
                 part_dev_pairs.push((owner, dev_idx));
                 let raw = owner.0 as usize;
                 if raw > max_owner_part_id {
@@ -1806,9 +1883,21 @@ impl CircuitIr {
                         implicit_supply_parts.push(owner);
                     }
                 }
+                if has_multi_owner_device {
+                    device_parts.push(owner);
+                }
+            };
+            if let Some(rail_idx) = item.rail_index {
+                for member in &validated_rails[rail_idx as usize].members {
+                    record_owner(member.part_id);
+                }
+            } else {
+                record_owner(item.primary_part);
+            }
+            if has_multi_owner_device {
+                device_part_offsets.push(device_parts.len() as u32);
             }
             device_part.push(item.primary_part);
-            device_parts.push(item.owners);
 
             devices.push(Device {
                 spice_name,
@@ -1822,59 +1911,74 @@ impl CircuitIr {
         // between an embedded deck and a synthesized switch model (case-insensitive per SPICE).
         check_spice_deck_symbol_clashes(&decks, &deck_parts, &switch_models, &switch_model_parts)?;
 
-        // Group `(PartId, DeviceIdx)` into ascending `PartId` order (preserving canonical `DeviceIdx`
-        // order per part). When `PartId`s are dense (the common case), scatter into a direct table
-        // and emit `part_device_entries` already sorted in O(N) with no sort.
+        // Group `(PartId, DeviceIdx)` into ascending `PartId` CSR slices (preserving canonical
+        // `DeviceIdx` order per part). When `PartId`s are dense (the common case), count and
+        // scatter in O(N) with zero sorting and zero per-part heap allocations.
         let dense_parts = !part_dev_pairs.is_empty()
             && max_owner_part_id
                 <= part_dev_pairs
                     .len()
                     .saturating_mul(4)
                     .saturating_add(DENSE_LUT_SLACK);
-        let (part_device_entries, part_device_lut) = if dense_parts {
-            let mut lut = vec![LUT_NONE; max_owner_part_id + 1];
-            let mut entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)> =
-                Vec::with_capacity(part_dev_pairs.len());
-            // First mark every present PartId so we can emit entries in ascending PartId order.
+        let (part_device_ids, part_device_offsets, part_devices, part_device_lut) = if dense_parts {
+            let mut counts = vec![0u32; max_owner_part_id + 1];
             for &(part_id, _) in &part_dev_pairs {
-                lut[part_id.0 as usize] = 0;
+                counts[part_id.0 as usize] += 1;
             }
-            for (raw_id, slot) in lut.iter_mut().enumerate() {
-                if *slot == 0 {
-                    *slot = entries.len() as u32;
-                    entries.push((PartId(raw_id as u32), SmallVec::new()));
+            let mut lut = vec![LUT_NONE; max_owner_part_id + 1];
+            let mut ids: Vec<PartId> = Vec::with_capacity(part_dev_pairs.len());
+            let mut offsets: Vec<u32> = Vec::with_capacity(part_dev_pairs.len() + 1);
+            let mut cursor = 0u32;
+            offsets.push(0);
+            for (raw_id, count_slot) in counts.iter_mut().enumerate() {
+                let count = *count_slot;
+                if count > 0 {
+                    lut[raw_id] = ids.len() as u32;
+                    ids.push(PartId(raw_id as u32));
+                    *count_slot = cursor;
+                    cursor += count;
+                    offsets.push(cursor);
                 }
             }
+            let mut devs = vec![DeviceIdx::new(0); part_dev_pairs.len()];
             for (part_id, dev_idx) in part_dev_pairs {
-                let entry_idx = lut[part_id.0 as usize] as usize;
-                entries[entry_idx].1.push(dev_idx);
+                let pos = &mut counts[part_id.0 as usize];
+                devs[*pos as usize] = dev_idx;
+                *pos += 1;
             }
-            (entries, lut)
+            (ids, offsets, devs, lut)
         } else {
             part_dev_pairs.sort_unstable();
-            let mut entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)> =
-                Vec::with_capacity(part_dev_pairs.len());
+            let mut ids: Vec<PartId> = Vec::with_capacity(part_dev_pairs.len());
+            let mut offsets: Vec<u32> = Vec::with_capacity(part_dev_pairs.len() + 1);
+            let mut devs: Vec<DeviceIdx> = Vec::with_capacity(part_dev_pairs.len());
+            offsets.push(0);
             for (part_id, dev_idx) in part_dev_pairs {
-                if let Some(last) = entries.last_mut()
-                    && last.0 == part_id
-                {
-                    last.1.push(dev_idx);
-                } else {
-                    let mut devs: SmallVec<[DeviceIdx; 1]> = SmallVec::new();
-                    devs.push(dev_idx);
-                    entries.push((part_id, devs));
+                if ids.last() != Some(&part_id) {
+                    if !ids.is_empty() {
+                        offsets.push(devs.len() as u32);
+                    }
+                    ids.push(part_id);
                 }
+                devs.push(dev_idx);
             }
-            (entries, Vec::new())
+            if !ids.is_empty() {
+                offsets.push(devs.len() as u32);
+            }
+            (ids, offsets, devs, Vec::new())
         };
 
         let source_map = SourceMap {
+            node_net_offsets,
             node_nets,
             net_node_entries,
             net_node_lut,
-            part_device_entries,
+            part_device_ids,
+            part_device_offsets,
+            part_devices,
             part_device_lut,
             device_part,
+            device_part_offsets,
             device_parts,
         };
 
@@ -1891,8 +1995,7 @@ impl CircuitIr {
         let resolved_probes = if probes.is_empty() {
             Vec::new()
         } else {
-            let probe_index =
-                ProbeLookupIndex::build(doc, &bound_nets, &validated_rails, &source_map);
+            let probe_index = ProbeLookupIndex::build(doc, bindings, &validated_rails, &source_map);
             resolve_probes(
                 probes,
                 &probe_index,
@@ -2113,6 +2216,7 @@ fn part_content_sort_key(part_id: PartId, part: &omnia_doc::Part) -> PartContent
 
 struct RailMember {
     part_id: PartId,
+    net_id: NetId,
     net_idx: usize,
     dc: FiniteF64,
     display_name: Arc<str>,
@@ -2371,6 +2475,14 @@ fn pack_str6_with_more(s: &str) -> (u64, bool) {
     (acc, has_nul)
 }
 
+fn compute_single_node_sort_key<'a>(
+    doc: &'a Doc,
+    bnet: &BoundNet<'_>,
+    wire_buf: &mut Vec<omnia_doc::WireId>,
+) -> NodeSortKey<'a> {
+    compute_node_sort_key(doc, std::slice::from_ref(bnet), &[0], None, wire_buf)
+}
+
 /// Computes an order-preserving `u64` prefix for a single non-ground net when no supply rails
 /// exist (`rail_groups.is_empty()`), fitting in a 16-byte `(u64, u32)` sort tuple and avoiding
 /// `NodeSortKey` construction unless two prefixes tie:
@@ -2382,6 +2494,7 @@ fn pack_str6_with_more(s: &str) -> (u64, bool) {
 #[inline]
 fn compute_single_net_prefix(
     doc: &Doc,
+    part_info_dense: &[Option<(&omnia_doc::Part, &omnia_doc::EmbeddedPartDef)>],
     bnet: &BoundNet<'_>,
     wire_buf: &mut Vec<omnia_doc::WireId>,
 ) -> (u64, bool) {
@@ -2401,39 +2514,52 @@ fn compute_single_net_prefix(
     }
 
     if !bnet.pins.is_empty() {
-        let mut min_des: Option<&str> = None;
-        let mut min_pin_num: Option<PinNumRef<'_>> = None;
-        for &(part_id, pin_idx) in bnet.pins {
-            if let Some(part) = doc.part(part_id) {
-                let des = part.designator.as_ref();
-                match min_des.map(|cur| des.cmp(cur)) {
-                    Some(Ordering::Greater) => continue,
-                    Some(Ordering::Equal) => {
-                        let pin_num = doc
-                            .part_def_id(part_id)
-                            .and_then(|def_id| doc.part_def(def_id))
-                            .and_then(|def| def.pins.get(pin_idx as usize))
-                            .map_or(PinNumRef::Idx(pin_idx), |p| {
-                                PinNumRef::Str(p.number.as_ref())
-                            });
-                        if min_pin_num.is_none_or(|cur| pin_num < cur) {
-                            min_pin_num = Some(pin_num);
+        let lookup_part = |part_id: PartId| -> Option<(&str, Option<&omnia_doc::EmbeddedPartDef>)> {
+            if let Some(&Some((part, def))) = part_info_dense.get(part_id.0 as usize) {
+                return Some((part.designator.as_ref(), Some(def)));
+            }
+            let part = doc.part(part_id)?;
+            let def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
+            Some((part.designator.as_ref(), def))
+        };
+        fn pin_num_of<'a>(
+            def: Option<&'a omnia_doc::EmbeddedPartDef>,
+            pin_idx: u32,
+        ) -> PinNumRef<'a> {
+            def.and_then(|d| d.pins.get(pin_idx as usize))
+                .map_or(PinNumRef::Idx(pin_idx), |p| {
+                    PinNumRef::Str(p.number.as_ref())
+                })
+        }
+
+        let (min_des, min_pin_num) = if bnet.pins.len() == 1 {
+            let (part_id, pin_idx) = bnet.pins[0];
+            match lookup_part(part_id) {
+                Some((des, def)) => (Some(des), Some(pin_num_of(def, pin_idx))),
+                None => (None, None),
+            }
+        } else {
+            let mut min_des: Option<&str> = None;
+            let mut min_pin_num: Option<PinNumRef<'_>> = None;
+            for &(part_id, pin_idx) in bnet.pins {
+                if let Some((des, def)) = lookup_part(part_id) {
+                    match min_des.map(|cur| des.cmp(cur)) {
+                        Some(Ordering::Greater) => continue,
+                        Some(Ordering::Equal) => {
+                            let pin_num = pin_num_of(def, pin_idx);
+                            if min_pin_num.is_none_or(|cur| pin_num < cur) {
+                                min_pin_num = Some(pin_num);
+                            }
                         }
-                    }
-                    None | Some(Ordering::Less) => {
-                        min_des = Some(des);
-                        let pin_num = doc
-                            .part_def_id(part_id)
-                            .and_then(|def_id| doc.part_def(def_id))
-                            .and_then(|def| def.pins.get(pin_idx as usize))
-                            .map_or(PinNumRef::Idx(pin_idx), |p| {
-                                PinNumRef::Str(p.number.as_ref())
-                            });
-                        min_pin_num = Some(pin_num);
+                        None | Some(Ordering::Less) => {
+                            min_des = Some(des);
+                            min_pin_num = Some(pin_num_of(def, pin_idx));
+                        }
                     }
                 }
             }
-        }
+            (min_des, min_pin_num)
+        };
         if let (Some(des), Some(pin_num)) = (min_des, min_pin_num) {
             let (des_packed, mut has_nul) = pack_str6_with_more(des);
             let mut acc = (1u64 << 62) | des_packed;
@@ -2503,8 +2629,7 @@ fn pack_tag_str7(tag: u8, s: &str) -> (u64, bool) {
 struct PendingDevice<'a> {
     sort_key: DeviceSortKey<'a>,
     primary_part: PartId,
-    owners: SmallVec<[PartId; 1]>,
-    is_rail: bool,
+    rail_index: Option<u32>,
     used_implicit_supply: bool,
     expanded: ExpandedDevice,
 }
@@ -2525,9 +2650,10 @@ fn sanitize_spice_ident_into(raw: &str, out: &mut String) {
     }
 }
 
+#[inline]
 fn base_spice_name(item: &PendingDevice<'_>) -> String {
     let prefix = item.sort_key.spice_prefix;
-    if item.is_rail {
+    if item.rail_index.is_some() {
         let raw = item.sort_key.rail_folded_name.unwrap_or("rail");
         let mut out = String::with_capacity(8 + raw.len());
         out.push_str("V__rail_");
@@ -2601,11 +2727,17 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
             out
         }
         _ => {
-            let starts_with_prefix = raw_desig.len() >= 2
-                && raw_desig
-                    .as_bytes()
-                    .first()
-                    .is_some_and(|&b| sanitize_spice_byte(b).eq_ignore_ascii_case(&(prefix as u8)));
+            let bytes = raw_desig.as_bytes();
+            if bytes.len() >= 2
+                && bytes[0].eq_ignore_ascii_case(&(prefix as u8))
+                && bytes
+                    .iter()
+                    .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return raw_desig.to_owned();
+            }
+            let starts_with_prefix = bytes.len() >= 2
+                && sanitize_spice_byte(bytes[0]).eq_ignore_ascii_case(&(prefix as u8));
             let mut out = String::with_capacity(1 + raw_desig.len().max(4));
             if !starts_with_prefix {
                 out.push(prefix);
@@ -2620,8 +2752,8 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
     }
 }
 
-/// Non-iterable open-addressed set of ASCII case-folded SPICE names referencing `assigned_names`
-/// by index, avoiding SipHash and duplicate key allocations (`SINV2`).
+/// Non-iterable open-addressed set of ASCII case-folded SPICE names referencing already-assigned
+/// names by index, avoiding SipHash and duplicate key allocations (`SINV2`).
 struct AsciiLowerNameSet {
     slots: Vec<(u32, u32)>,
     len: usize,
@@ -2640,12 +2772,11 @@ impl AsciiLowerNameSet {
 
     #[inline]
     fn hash_ascii_lower(s: &str) -> u32 {
-        let mut h: u64 = 0;
+        let mut h: u32 = 0;
         for &b in s.as_bytes() {
-            h = (h.rotate_left(5) ^ u64::from(b.to_ascii_lowercase()))
-                .wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(5) ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x9e37_79b9);
         }
-        ((h >> 32) ^ h) as u32
+        h ^ (h >> 16)
     }
 
     fn grow(&mut self) {
@@ -2664,9 +2795,15 @@ impl AsciiLowerNameSet {
         self.slots = next;
     }
 
-    /// Inserts `new_idx` for `candidate` iff no existing name in `names` matches case-insensitively.
+    /// Inserts `new_idx` for `candidate` iff no existing name returned by `name_at` matches
+    /// case-insensitively.
     #[inline]
-    fn try_insert(&mut self, candidate: &str, new_idx: u32, names: &[String]) -> bool {
+    fn try_insert_with<'a>(
+        &mut self,
+        candidate: &str,
+        new_idx: u32,
+        name_at: impl Fn(usize) -> &'a str,
+    ) -> bool {
         if (self.len + 1).saturating_mul(3) > self.slots.len().saturating_mul(2) {
             self.grow();
         }
@@ -2680,7 +2817,7 @@ impl AsciiLowerNameSet {
                 self.len += 1;
                 return true;
             }
-            if slot_hash == hash && names[slot_idx as usize].eq_ignore_ascii_case(candidate) {
+            if slot_hash == hash && name_at(slot_idx as usize).eq_ignore_ascii_case(candidate) {
                 return false;
             }
             pos = (pos + 1) & mask;
@@ -2688,19 +2825,20 @@ impl AsciiLowerNameSet {
     }
 }
 
-fn make_unique_spice_name(
+#[inline]
+fn make_unique_spice_name_with<'a>(
     base: String,
-    assigned_names: &[String],
+    new_idx: u32,
     used_lower: &mut AsciiLowerNameSet,
+    name_at: impl Fn(usize) -> &'a str,
 ) -> String {
-    let new_idx = assigned_names.len() as u32;
-    if used_lower.try_insert(&base, new_idx, assigned_names) {
+    if used_lower.try_insert_with(&base, new_idx, &name_at) {
         return base;
     }
     let mut suffix = 2u32;
     loop {
         let candidate = format!("{base}_{suffix}");
-        if used_lower.try_insert(&candidate, new_idx, assigned_names) {
+        if used_lower.try_insert_with(&candidate, new_idx, &name_at) {
             return candidate;
         }
         suffix = suffix.saturating_add(1);
@@ -3087,12 +3225,12 @@ struct ProbeLookupIndex {
 impl ProbeLookupIndex {
     fn build(
         doc: &Doc,
-        bound_nets: &[BoundNet<'_>],
+        bindings: &Bindings<'_>,
         rails: &[ValidatedRailGroup],
         source_map: &SourceMap,
     ) -> Self {
         let mut exact_labels: BTreeMap<String, BTreeSet<NodeId>> = BTreeMap::new();
-        for bnet in bound_nets {
+        for bnet in bindings.nets() {
             if let Some(node) = source_map.node_of_net(bnet.net) {
                 for &label_id in bnet.labels {
                     if let Some(label) = doc.label(label_id) {
@@ -3108,7 +3246,7 @@ impl ProbeLookupIndex {
         let mut exact_rails: BTreeMap<String, BTreeSet<NodeId>> = BTreeMap::new();
         let mut folded_rails: BTreeMap<String, BTreeSet<NodeId>> = BTreeMap::new();
         for rail in rails {
-            let net_id = bound_nets[rail.members[0].net_idx].net;
+            let net_id = rail.members[0].net_id;
             if let Some(node) = source_map.node_of_net(net_id) {
                 folded_rails
                     .entry(rail.folded_name.clone())
@@ -3292,10 +3430,15 @@ mod tests {
         let mut names: Vec<String> = Vec::new();
         for i in 0..40 {
             let base = format!("R{}", i % 10);
-            let unique = make_unique_spice_name(base, &names, &mut set);
+            let unique = make_unique_spice_name_with(base, names.len() as u32, &mut set, |idx| {
+                names[idx].as_str()
+            });
             names.push(unique);
         }
-        let dup = make_unique_spice_name("r0".to_owned(), &names, &mut set);
+        let dup =
+            make_unique_spice_name_with("r0".to_owned(), names.len() as u32, &mut set, |idx| {
+                names[idx].as_str()
+            });
         assert_eq!(dup, "r0_5");
         let lower_set: BTreeSet<String> = names.iter().map(|s| s.to_ascii_lowercase()).collect();
         assert_eq!(lower_set.len(), names.len());
@@ -3317,8 +3460,7 @@ mod tests {
                 sub_index: 0,
             },
             primary_part: PartId(1),
-            owners: SmallVec::new(),
-            is_rail: false,
+            rail_index: None,
             used_implicit_supply: false,
             expanded: ExpandedDevice::ModelInstance {
                 spice_prefix: 'M',
