@@ -11,6 +11,7 @@ pub mod drag_part;
 pub mod drag_segment;
 pub mod drag_wire;
 pub mod driver;
+pub mod follow;
 pub mod generate;
 pub mod harness;
 pub mod hover;

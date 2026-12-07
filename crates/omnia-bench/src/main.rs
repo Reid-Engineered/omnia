@@ -22,13 +22,15 @@ const USAGE: &str = "\
 usage: bench <command> [options]
 
   run     [--sheet S] [--script pan|zoom|hover|drag-part|drag-segment|drag-wire] [--frames 600] [--warmup 60]
-          [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--headless] [--json FILE]
+          [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--wired] [--headless] [--json FILE]
   spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--runs 10] [--size 960x640] [--json FILE]
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
           [--docs N] [--modified] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
   ui      --script open|save|autosave|tabs [--sheet 1k|10k|embedded-10k|empty|...]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
+  follow  [--sheet 10k|1k|100|dense|text|embedded-10k|modelled-1k|modelled-10k]
+          (--parts N | --refusals) [--moves 1000] [--seed 42] [--json FILE]
   sim     --circuit wien --engine ngspice|risc [--iterations 20] [--warmup 2]
           [--worker PATH] [--lib PATH] [--csv FILE] [--json FILE]
   sim     --script cancel [--engine ngspice|risc|both] [--iterations 10] [--warmup 1]
@@ -140,6 +142,7 @@ fn main() -> ExitCode {
         "ui" => cmd_ui(args),
         "compare" => cmd_compare(args),
         "hit" => cmd_hit(args),
+        "follow" => cmd_follow(args),
         "sim" => cmd_sim(args),
         "start-child" => cmd_start_child(args),
         "help" | "--help" | "-h" => {
@@ -185,7 +188,7 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "instrument-hz",
             "json",
         ],
-        &["headless", "instrument"],
+        &["headless", "instrument", "wired"],
     ))?;
     usage(args.no_positionals())?;
     let size = usage(parse_size(args.get("size").unwrap_or("1280x800")))?;
@@ -201,6 +204,7 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     } else {
         None
     };
+    let wired = args.flag("wired");
     let config = RunConfig {
         sheet: usage(Sheet::parse(args.get("sheet").unwrap_or("placeholder")))?,
         script: usage(Script::parse(args.get("script").unwrap_or("pan")))?,
@@ -212,6 +216,9 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     };
     if config.instrument.is_some() && config.script != Script::Pan {
         return Err(Failure::Usage("--instrument requires --script pan".into()));
+    }
+    if wired && config.script != Script::DragPart {
+        return Err(Failure::Usage("--wired requires --script drag-part".into()));
     }
     if config.script == Script::Zoom && !config.sheet.supports_zoom() {
         return Err(Failure::Usage(
@@ -231,7 +238,11 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     if args.flag("headless") {
         #[cfg(feature = "headless")]
         {
-            let report = omnia_bench::scripts::run_headless(config).map_err(Failure::Run)?;
+            let report = if wired {
+                omnia_bench::scripts::run_headless_drag_part_wired(config).map_err(Failure::Run)?
+            } else {
+                omnia_bench::scripts::run_headless(config).map_err(Failure::Run)?
+            };
             return finish(&report, args.get("json"));
         }
         #[cfg(not(feature = "headless"))]
@@ -239,7 +250,11 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--headless requires a build with --features headless".into(),
         ));
     }
-    let report = harness::run(config).map_err(Failure::Run)?;
+    let report = if wired {
+        omnia_bench::drag_part::run_drag_part_wired(config).map_err(Failure::Run)?
+    } else {
+        harness::run(config).map_err(Failure::Run)?
+    };
     finish(&report, args.get("json"))
 }
 
@@ -365,6 +380,40 @@ fn cmd_hit(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         usage(omnia_bench::hit::run_snap(sheet, samples, seed))?
     } else {
         usage(omnia_bench::hit::run(sheet, samples, seed))?
+    };
+    finish(&report, args.get("json"))
+}
+
+fn cmd_follow(args: impl Iterator<Item = String>) -> Result<(), Failure> {
+    let args = usage(Args::parse_with_flags(
+        args,
+        &["sheet", "parts", "moves", "seed", "json"],
+        &["refusals"],
+    ))?;
+    usage(args.no_positionals())?;
+    let sheet = args.get("sheet").unwrap_or("10k");
+    let moves = positive("moves", usage(args.number("moves", 1_000))?)?;
+    let seed = usage(args.number("seed", 42u64))?;
+    let refusals = args.flag("refusals");
+    let report = match (refusals, args.get("parts")) {
+        (true, Some(_)) => {
+            return Err(Failure::Usage(
+                "--parts and --refusals cannot be combined".into(),
+            ));
+        }
+        (true, None) => usage(omnia_bench::follow::run_refusals(sheet, moves, seed))?,
+        (false, Some(_)) => {
+            let parts = usage(args.number("parts", 1usize))?;
+            if parts == 0 {
+                return Err(Failure::Usage("--parts must be at least 1".into()));
+            }
+            usage(omnia_bench::follow::run_parts(sheet, parts, moves, seed))?
+        }
+        (false, None) => {
+            return Err(Failure::Usage(
+                "follow requires either --parts N or --refusals".into(),
+            ));
+        }
     };
     finish(&report, args.get("json"))
 }
