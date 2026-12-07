@@ -451,6 +451,31 @@ impl Circuit {
                 let _ = self.tier0_findings();
                 return;
             }
+            // Any touched net with active net-level findings, multiple candidate names, or a
+            // label inside `change.dirty` will be refreshed by `recompute_touched_nets` /
+            // `tier0_reconcile` even for a value-only edit.
+            for p_idx in self.part_pin_ranges[pr].as_usize_range() {
+                let nr = self.pin_nets[p_idx].index();
+                if self.tier0.net_single_pin_row[nr] != ROW_NONE
+                    || self.tier0.net_no_pins_active[nr]
+                    || self.tier0.net_names_multiple_active[nr]
+                    || self.tier0.net_ground_name_only_active[nr]
+                    || self.net_candidate_ranges[nr].len > 0
+                {
+                    let _ = self.tier0_findings();
+                    return;
+                }
+                if let Some(region) = change.dirty {
+                    let labels = &self.csr_labels[self.net_label_ranges[nr].as_usize_range()];
+                    if labels
+                        .iter()
+                        .any(|&lid| doc.label(lid).is_some_and(|l| region.contains(l.at)))
+                    {
+                        let _ = self.tier0_findings();
+                        return;
+                    }
+                }
+            }
         }
     }
 
