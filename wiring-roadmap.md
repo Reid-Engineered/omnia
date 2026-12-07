@@ -393,9 +393,9 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   or under 2%; WB1, WB2 and WB4 still pass, or the router is restricted to commit time and
   that is recorded in the plan.
 
-### W4.5 Final wiring report · todo → HW4
+### W4.5 Final wiring report · needs-human → HW4
 - Lane: bench · Depends: W4.2, W4.3 (and W4.4 if built)
-- Owns: `docs/wiring-report.md`
+- Owns: `docs/wiring-report.md`, `docs/measurements/W4.5/` (`owner-run.sh`, `gate.py`, `test_gate.py`)
 - Do: measure WB1 to WB7 on the reference machine, run every `WINV` test and the `TC`
   fixtures. Write one table: id, measured or pass, miss. Add the HW2 differences.
 - Done when: the report exists. A miss is reported as a miss, with the measurement.
@@ -1147,3 +1147,5 @@ Hard Rule 1 neutral-reference scan. Remaining Rust workspace checks left to CI.
 W2.5 certified the Orion table (WB1–WB4, WB7, T2.7 and 10× WINV on `ff24e25`)
 and W3.7 recorded passing WB6, T2.7 and 10× WINV on `716e5fb`.
 See [W3.7 measurement record](docs/measurements/W3.7.md).
+
+2026-12-07 W4.5 needs-human — wrote the final wiring report in `docs/wiring-report.md` consolidating certified Orion results from `W2.5` (`ff24e25`: `WB1` `0.025 ms`, `WB2` `0.735 ms`, `WB3` `1.846 ms`, `WB4` `1k`/`10k` `1.938`/`1.942 ms` at 100% and `1.454`/`1.444 ms` at 125%, `WB7` `25.50%` resolved at `W4.3` to keep `WQ7 = Refuse` / `W4.4` not needed) and `W3.7` (`716e5fb`: `WB6` `2.145`/`1.564 ms`, `B10 = 0`, `0` missed refreshes across all 220 motion runs, 10× `WINV` `PROPTEST_CASES=2560`), `HW2` differences from `W4.2` (`12/13` Same, `TC-move-11` visual/routing difference with connectivity intact, `U1` half-grid snap note, `28/41` waived), and fresh `origin/main` (`a2c4269`) verification (`52/52` `omnia-wiring-tests` `TC` fixtures, `256/256` `omnia-doc --lib`, `38/38` non-ignored `omnia-doc --tests`, `237/237` `omnia-canvas --lib`). Added the one-command Orion `WB5` campaign runner and validator in `docs/measurements/W4.5/{owner-run.sh,gate.py,test_gate.py}` (`7/7` unit tests passed, `bash -n` passed). Non-reference macOS diagnostic (`Apple M1 Max`, `32 GB RAM`, `macOS 27.2.1`, battery `39%` discharging, `rustc 1.98.1`, commit `a2c4269`; certifies nothing) measured `hit --sheet 10k --snap` p99 `0.0003 ms` (max `0.0030 ms`) and `dense` p99 `0.0003 ms` (max `0.0022 ms`). Left `needs-human → HW4` because `WB5` has not yet been measured on Orion (`AGENTS.md` Hard Rule 3) and `HW4` awaits owner review of the completed report. Local checks (macOS, pinned `rustc 1.98.1` via `~/.cargo/bin`): `cargo +1.98.1 fmt --all --check`, `cargo test --locked -p omnia-wiring-tests -- --nocapture` (`52/52`), `cargo test --locked -p omnia-doc --tests` (`256` lib + `38` integration, `1` ignored), `cargo test --locked -p omnia-canvas --lib` (`237/237`), `python3 -B docs/measurements/W4.5/test_gate.py -v` (`7/7`), `bash -n docs/measurements/W4.5/owner-run.sh`, `python3 -m unittest discover -s .github/wiki` (`35/35`), `cargo deny check bans licenses sources` (`advisories` flags two pre-existing upstream `serde_json` advisories on `origin/main`, untouched here), `git diff --check`, and Hard Rule 1 scan passed; full workspace Clippy and Windows test matrix left to CI. Next: run `bash docs/measurements/W4.5/owner-run.sh` on Orion, archive `WB5`, and close `W4.5`/`HW4`.
