@@ -14,7 +14,7 @@ pub struct Hit {
 #[inline]
 pub(crate) fn part_bounds_at(at: Pt, orient: Orient, local: Rect) -> Result<Rect, GeomError> {
     let limit = i64::from(SHEET_LIMIT_NM);
-    if local.min.is_in_bounds() && local.max.is_in_bounds() {
+    if local.is_in_bounds() {
         let min_x = i64::from(local.min.x);
         let min_y = i64::from(local.min.y);
         let max_x = i64::from(local.max.x);
@@ -425,6 +425,14 @@ mod tests {
                 assert_eq!(part_bounds_at(at, orient, local).unwrap(), expected);
             }
         }
+        let inverted = Rect {
+            min: Pt { x: 10, y: 0 },
+            max: Pt { x: 0, y: 10 },
+        };
+        assert_eq!(
+            part_bounds_at(Pt::ZERO, Orient::IDENTITY, inverted).unwrap(),
+            Rect::new(Pt { x: 0, y: 0 }, Pt { x: 10, y: 10 }).unwrap()
+        );
         let invalid = Rect {
             min: Pt { x: i32::MIN, y: 0 },
             max: Pt { x: 10, y: 10 },

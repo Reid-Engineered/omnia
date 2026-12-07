@@ -876,10 +876,9 @@ impl CircuitIr {
         let mut net_id_to_idx: Option<NetIdLookup> = None;
 
         // Partition live parts into rails vs components, validating symbol classes and bindings.
-        let part_hint = doc.parts().size_hint().0;
-        let dense_part_cap = part_hint.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
+        let mut live_part_count = 0usize;
         let mut part_info_dense: Vec<Option<(&omnia_doc::Part, &omnia_doc::EmbeddedPartDef)>> =
-            Vec::with_capacity(part_hint);
+            Vec::new();
         let mut rail_groups: BTreeMap<String, RailGroup> = BTreeMap::new();
         let mut component_parts: Vec<(
             PartId,
@@ -887,10 +886,11 @@ impl CircuitIr {
             omnia_doc::PartDefId,
             &omnia_doc::EmbeddedPartDef,
             bool,
-        )> = Vec::with_capacity(part_hint);
+        )> = Vec::new();
         let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
 
         for (part_id, part) in doc.parts() {
+            live_part_count += 1;
             let sym = symbols
                 .try_get(part.symbol)
                 .ok_or(LowerError::UnknownSymbol {
@@ -911,6 +911,9 @@ impl CircuitIr {
                 })?;
 
             let pid = part_id.0 as usize;
+            let dense_part_cap = live_part_count
+                .saturating_mul(4)
+                .saturating_add(DENSE_LUT_SLACK);
             if pid <= dense_part_cap {
                 if pid >= part_info_dense.len() {
                     part_info_dense.resize(pid + 1, None);
