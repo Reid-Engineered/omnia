@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "kind": "follow",
+  "config": {
+    "sheet": "1k",
+    "mode": "refusals",
+    "seed": 42,
+    "parts": 1,
+    "moves": 1000,
+    "grid_nm": 2540000
+  },
+  "environment": {
+    "os": "macos",
+    "arch": "aarch64",
+    "window": null
+  },
+  "parts": 1000,
+  "wires": 2000,
+  "wired_parts": 1000,
+  "wired_part_share": 1.0,
+  "moves": 1000,
+  "accepted": 1000,
+  "refused": 0,
+  "blocker_kinds": {
+    "pin": 0,
+    "wire_end": 0,
+    "wire_body": 0,
+    "label": 0,
+    "overlap": 0,
+    "sheet": 0
+  },
+  "runs_per_plan": {
+    "min": 2,
+    "max": 4,
+    "total": 2055,
+    "mean": 2.055,
+    "p50": 2.0,
+    "p95": 2.0,
+    "p99": 3.0
+  },
+  "metrics": {
+    "plan_follow_ms": {
+      "mean": 0.0031,
+      "p50": 0.0021,
+      "p95": 0.0071,
+      "p99": 0.011,
+      "max": 0.0232
+    },
+    "refusal_rate": 0.0
+  },
+  "reference_machine": false,
+  "note": "WB7 requires the Orion reference machine; this report does not certify the gate",
+  "refusal_rate": 0.0,
+  "refusal_percent": 0.0
+}

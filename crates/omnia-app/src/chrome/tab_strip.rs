@@ -682,11 +682,9 @@ impl TabStrip {
                     "chevron-left"
                 })
                 .size(px(TAB_CHEVRON_ICON_SIZE))
-                .color(if enabled {
-                    active_theme.text_secondary
-                } else {
-                    active_theme.text_muted
-                }),
+                // UQ1/UD20: `text/muted` on `bg/backdrop` fails 3.0:1 in Gray; step up to
+                // `text/secondary` (4.25:1).
+                .color(active_theme.text_secondary),
             );
         if !enabled {
             return no_pointer_focus(base).aria_description("unavailable");
@@ -789,11 +787,9 @@ impl TabStrip {
                         FontWeight::NORMAL
                     })
                     .text_size(px(TAB_TEXT_SIZE))
-                    .text_color(theme::color(if active {
-                        active_theme.text_primary
-                    } else {
-                        active_theme.text_secondary
-                    }))
+                    // UQ1/UD20: Gray `text/secondary` on `bg/backdrop` (4.25:1) and `bg/inset`
+                    // (4.43:1) fails 4.5:1, so inactive tabs use `text/primary`.
+                    .text_color(theme::color(active_theme.text_primary))
                     .child(tab.title.clone()),
             )
             .when(hovered, |row| {
@@ -985,11 +981,10 @@ impl TabStrip {
                 div()
                     .font_family("Inter")
                     .text_size(px(TOGGLE_TEXT_SIZE))
-                    .text_color(theme::color(if open {
-                        active_theme.text_primary
-                    } else {
-                        active_theme.text_secondary
-                    }))
+                    // UQ1/UD20: closed toggles sit on `bg/backdrop` (hover `bg/inset`), where
+                    // Gray `text/secondary` fails 4.5:1; use `text/primary` for labels and
+                    // shortcuts.
+                    .text_color(theme::color(active_theme.text_primary))
                     .child(spec.label),
             )
             .when_some(shortcut, |this, keys| {
@@ -997,7 +992,7 @@ impl TabStrip {
                     div()
                         .font_family("Source Code Pro")
                         .text_size(px(TOGGLE_SHORTCUT_SIZE))
-                        .text_color(theme::color(active_theme.text_muted))
+                        .text_color(theme::color(active_theme.text_primary))
                         .child(keys),
                 )
             });

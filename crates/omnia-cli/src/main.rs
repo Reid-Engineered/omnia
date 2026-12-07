@@ -11,6 +11,7 @@
 //! - `omnia serve [--root DIR]...` is a JSON-lines session on standard input and output
 //!   (`jsonl.rs`).
 //! - `omnia mcp [--root DIR]...` is an MCP server over standard input and output (`mcp.rs`).
+//! - `omnia plugin <subcommand> ...` manages `.oplugin` bundles/plugins (`plugin.rs`).
 //!
 //! Exit codes (section 14): 0 success; 1 a tool error (the response on stdout is an error), or
 //! an I/O failure reading the input or writing the output; 2 a usage error. `serve` and `mcp`
@@ -20,6 +21,7 @@
 mod call;
 mod jsonl;
 mod mcp;
+mod plugin;
 
 use std::{
     ffi::{OsStr, OsString},
@@ -52,6 +54,7 @@ commands:
                                   that starts with -
   serve [--root DIR]...           JSON-lines session on standard input and output
   mcp [--root DIR]...             MCP server on standard input and output
+  plugin <subcommand> [options]   verify, pack, install, list, enable, disable, or remove plugins
   help                            print this text
 
 exit codes: 0 success, 1 tool error, 2 usage error
@@ -84,6 +87,7 @@ enum Command {
     Mcp {
         roots: Vec<PathBuf>,
     },
+    Plugin(plugin::PluginCommand),
 }
 
 /// Runs the command line `args` (without the program name) on the given streams and returns
@@ -96,7 +100,17 @@ fn run(
 ) -> u8 {
     let command = match parse(args) {
         Ok(command) => command,
-        Err(message) => return usage_error(stderr, &message),
+        Err(message) => {
+            if args
+                .first()
+                .and_then(|a| a.to_str())
+                .is_some_and(|s| s == "plugin")
+            {
+                let _ = write!(stderr, "omnia: {message}\n\n{}", plugin::PLUGIN_USAGE);
+                return EXIT_USAGE;
+            }
+            return usage_error(stderr, &message);
+        }
     };
     let outcome = match command {
         Command::Help => stdout.write_all(USAGE.as_bytes()).map(|()| EXIT_OK),
@@ -126,6 +140,7 @@ fn run(
             Ok(mut service) => mcp::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
             Err(message) => return usage_error(stderr, &message),
         },
+        Command::Plugin(cmd) => Ok(plugin::run(cmd, stdout, stderr)),
     };
     let outcome = outcome.and_then(|code| stdout.flush().map(|()| code));
     match outcome {
@@ -195,6 +210,7 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
                 )
             }
         }
+        "plugin" => plugin::parse(rest).map(Command::Plugin),
         _ => Err(format!(
             "unknown command `{}`",
             args[0].to_string_lossy().into_owned()
