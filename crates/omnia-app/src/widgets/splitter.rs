@@ -5,8 +5,9 @@ use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, Orientation, Pixels, Point, RenderOnce, Role,
-    SharedString, Style, Window, div, fill, point, prelude::*, px, relative, size,
+    SharedString, Style, Window, div, fill, prelude::*, px, relative,
 };
+use omnia_canvas::snap_px::{device_rect, round_device, stroke_device_px, to_device};
 use std::{cell::Cell, rc::Rc};
 
 /// Interactive hit-target width/height of a splitter (UK11).
@@ -162,23 +163,33 @@ struct SplitterTrack {
 }
 
 impl SplitterTrack {
-    fn line_bounds(axis: SplitterAxis, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        let thickness = px(SPLITTER_LINE_SIZE);
+    fn line_bounds(
+        axis: SplitterAxis,
+        bounds: Bounds<Pixels>,
+        scale_factor: f32,
+    ) -> Bounds<Pixels> {
+        let thickness_dev = stroke_device_px(f64::from(SPLITTER_LINE_SIZE), scale_factor);
         match axis {
-            SplitterAxis::Vertical => Bounds {
-                origin: point(
-                    bounds.origin.x + (bounds.size.width - thickness) * 0.5,
-                    bounds.origin.y,
-                ),
-                size: size(thickness, bounds.size.height),
-            },
-            SplitterAxis::Horizontal => Bounds {
-                origin: point(
-                    bounds.origin.x,
-                    bounds.origin.y + (bounds.size.height - thickness) * 0.5,
-                ),
-                size: size(bounds.size.width, thickness),
-            },
+            SplitterAxis::Vertical => {
+                let center_x = f64::from(bounds.origin.x) + f64::from(bounds.size.width) * 0.5;
+                let left = round_device(
+                    to_device(center_x, scale_factor) - f64::from(thickness_dev) * 0.5,
+                );
+                let top = round_device(to_device(f64::from(bounds.origin.y), scale_factor));
+                let bottom = round_device(to_device(f64::from(bounds.bottom()), scale_factor));
+                let height_dev = (bottom - top).max(0.0) as u32;
+                device_rect(left, top, thickness_dev, height_dev, scale_factor)
+            }
+            SplitterAxis::Horizontal => {
+                let center_y = f64::from(bounds.origin.y) + f64::from(bounds.size.height) * 0.5;
+                let top = round_device(
+                    to_device(center_y, scale_factor) - f64::from(thickness_dev) * 0.5,
+                );
+                let left = round_device(to_device(f64::from(bounds.origin.x), scale_factor));
+                let right = round_device(to_device(f64::from(bounds.right()), scale_factor));
+                let width_dev = (right - left).max(0.0) as u32;
+                device_rect(left, top, width_dev, thickness_dev, scale_factor)
+            }
         }
     }
 }
@@ -250,7 +261,7 @@ impl Element for SplitterTrack {
             };
 
             window.paint_quad(fill(
-                Self::line_bounds(axis, bounds),
+                Self::line_bounds(axis, bounds, window.scale_factor()),
                 theme::color(line_color),
             ));
 
@@ -368,7 +379,7 @@ mod tests {
     use crate::theme::ActiveTheme;
     use gpui::{
         AppContext, Context, Entity, Modifiers, MouseDownEvent, MouseUpEvent, Render,
-        StyleRefinement, TestAppContext, VisualTestContext,
+        StyleRefinement, TestAppContext, VisualTestContext, point, size,
     };
 
     struct SiblingView {
@@ -475,15 +486,26 @@ mod tests {
 
     #[test]
     fn line_bounds_centers_1px_rule_inside_6px_hit_area() {
-        let v_bounds = Bounds::new(point(px(200.0), px(0.0)), size(px(6.0), px(400.0)));
-        let v_line = SplitterTrack::line_bounds(SplitterAxis::Vertical, v_bounds);
-        assert_eq!(v_line.origin, point(px(202.5), px(0.0)));
-        assert_eq!(v_line.size, size(px(1.0), px(400.0)));
+        for sf in [1.0_f32, 1.25, 1.5] {
+            let expected_dev = stroke_device_px(f64::from(SPLITTER_LINE_SIZE), sf) as f32;
+            for offset in [0.0_f32, 0.25, 0.5, 1.0, 1.5, 2.0, 68.0, 69.0] {
+                let v_bounds =
+                    Bounds::new(point(px(200.0 + offset), px(0.0)), size(px(6.0), px(400.0)));
+                let v_line = SplitterTrack::line_bounds(SplitterAxis::Vertical, v_bounds, sf);
+                assert!((f32::from(v_line.origin.x) * sf).fract().abs() < 1e-4);
+                assert!((f32::from(v_line.size.width) * sf - expected_dev).abs() < 1e-4);
+                assert!((f32::from(v_line.size.height) * sf - 400.0 * sf).abs() < 1e-4);
+                assert!(v_line.left() >= v_bounds.left() && v_line.right() <= v_bounds.right());
 
-        let h_bounds = Bounds::new(point(px(0.0), px(300.0)), size(px(500.0), px(6.0)));
-        let h_line = SplitterTrack::line_bounds(SplitterAxis::Horizontal, h_bounds);
-        assert_eq!(h_line.origin, point(px(0.0), px(302.5)));
-        assert_eq!(h_line.size, size(px(500.0), px(1.0)));
+                let h_bounds =
+                    Bounds::new(point(px(0.0), px(300.0 + offset)), size(px(500.0), px(6.0)));
+                let h_line = SplitterTrack::line_bounds(SplitterAxis::Horizontal, h_bounds, sf);
+                assert!((f32::from(h_line.origin.y) * sf).fract().abs() < 1e-4);
+                assert!((f32::from(h_line.size.height) * sf - expected_dev).abs() < 1e-4);
+                assert!((f32::from(h_line.size.width) * sf - 500.0 * sf).abs() < 1e-4);
+                assert!(h_line.top() >= h_bounds.top() && h_line.bottom() <= h_bounds.bottom());
+            }
+        }
     }
 
     #[gpui::test]
