@@ -425,7 +425,7 @@ def _make_mock_archive(root: Path, dev: bool = False) -> Path:
         "\n".join(f"2026-12-04T00:00:00Z {tag}" for tag in sched) + "\n",
         encoding="utf-8",
     )
-    snap = (
+    snap_5col = (
         "2026-12-04T00:00:00Z\n"
         "POWER_SUPPLY_NAME=AC\n"
         "POWER_SUPPLY_TYPE=Mains\n"
@@ -436,11 +436,23 @@ def _make_mock_archive(root: Path, dev: bool = False) -> Path:
         "    1     0 systemd          0.0 /sbin/init\n"
         "  123   122 ps               100 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu\n"
     )
+    snap_4col = (
+        "2026-12-04T00:00:00Z\n"
+        "POWER_SUPPLY_NAME=AC\n"
+        "POWER_SUPPLY_TYPE=Mains\n"
+        "POWER_SUPPLY_ONLINE=1\n"
+        "performance\n"
+        "0.10 0.10 0.10 1/100 123\n"
+        "  PID  PPID COMMAND         %CPU\n"
+        "    1     0 systemd          0.0\n"
+        "  123   122 ps               100\n"
+    )
+    after_snap = snap_4col if dev else snap_5col
     for tag in sched:
         _, case_name = tag.split("-", 1)
         _, obs, _ = CASE_META[case_name]
-        (raw / f"{tag}.before.txt").write_text(snap, encoding="utf-8")
-        (raw / f"{tag}.after.txt").write_text(snap, encoding="utf-8")
+        (raw / f"{tag}.before.txt").write_text(snap_5col, encoding="utf-8")
+        (raw / f"{tag}.after.txt").write_text(after_snap, encoding="utf-8")
         rows = ["sample,ns"] + [f"{i},{100_000 + i}" for i in range(obs)]
         (raw / f"{tag}.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         if case_name.startswith(("sb3_", "sb4_")):
