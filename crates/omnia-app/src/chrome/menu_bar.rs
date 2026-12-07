@@ -637,8 +637,17 @@ fn current_os() -> OperatingSystem {
 /// Shortcut text for `spec`: its last binding in the current context (UD2, UQ11).
 fn shortcut_text(spec: &ActionSpec, window: &Window) -> Option<String> {
     let action = (spec.build)();
-    window
-        .bindings_for_action(action.as_ref())
+    let stack = window.context_stack();
+    let bindings = if stack.is_empty() {
+        window.bindings_for_action(action.as_ref())
+    } else {
+        let mut combined = gpui::KeyContext::default();
+        for ctx in &stack {
+            combined.extend(ctx);
+        }
+        window.bindings_for_action_in_context(action.as_ref(), combined)
+    };
+    bindings
         .last()
         .map(|binding| keymap::format_keybinding(binding, current_os()))
 }
