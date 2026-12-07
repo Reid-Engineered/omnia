@@ -379,6 +379,10 @@ impl Circuit {
         self.tier0.part_unparsed_active.resize(part_slots, false);
         self.tier0.part_folded_des.resize(part_slots, None);
         self.tier0.part_is_non_ground.resize(part_slots, false);
+        if part_slots > 0 {
+            self.tier0.dup_map = LookupMap::with_capacity(part_slots);
+            self.tier0.dup_groups.reserve(part_slots);
+        }
 
         let net_slots = self.net_ids.len();
         self.tier0.net_single_pin_row.resize(net_slots, ROW_NONE);
@@ -568,10 +572,16 @@ impl Circuit {
                     .windows(2)
                     .all(|w| self.cmp_slot_keys(doc, symbols, w[0], w[1]) != Ordering::Greater)
             );
+            if let Some(max_entity) = bucket.iter().map(|k| k.entity as usize).max() {
+                let col = &mut self.tier0.positions[rule as usize];
+                if max_entity >= col.len() {
+                    col.resize(max_entity + 1, 0);
+                }
+            }
             for key in bucket {
                 let item = self.tier0_new_item(key);
                 let at = u32::try_from(self.tier0.keys.len()).expect("finding overflow");
-                self.tier0.set_position(key, at);
+                self.tier0.positions[key.rule as usize][key.entity as usize] = at;
                 self.tier0.keys.push(key);
                 self.tier0.findings.push(item);
             }
@@ -1424,20 +1434,53 @@ impl Circuit {
 }
 
 /// Appends `value` in decimal.
+const DIGIT_PAIRS: [&str; 100] = [
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+    "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+    "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47",
+    "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63",
+    "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79",
+    "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95",
+    "96", "97", "98", "99",
+];
+
+#[inline]
 fn push_decimal(out: &mut String, value: u32) {
-    let mut digits = [0u8; 10];
-    let mut start = digits.len();
-    let mut rest = value;
-    loop {
-        start -= 1;
-        digits[start] = b'0' + (rest % 10) as u8;
-        rest /= 10;
-        if rest == 0 {
-            break;
-        }
+    if value < 10 {
+        out.push_str(&DIGIT_PAIRS[value as usize][1..]);
+        return;
     }
-    for &digit in &digits[start..] {
-        out.push(char::from(digit));
+    if value < 100 {
+        out.push_str(DIGIT_PAIRS[value as usize]);
+        return;
+    }
+    if value < 10_000 {
+        let hi = (value / 100) as usize;
+        let lo = (value % 100) as usize;
+        if hi < 10 {
+            out.push_str(&DIGIT_PAIRS[hi][1..]);
+        } else {
+            out.push_str(DIGIT_PAIRS[hi]);
+        }
+        out.push_str(DIGIT_PAIRS[lo]);
+        return;
+    }
+    let mut chunks = [0u8; 5];
+    let mut count = 0usize;
+    let mut rest = value;
+    while rest >= 100 {
+        chunks[count] = (rest % 100) as u8;
+        rest /= 100;
+        count += 1;
+    }
+    if rest < 10 {
+        out.push_str(&DIGIT_PAIRS[rest as usize][1..]);
+    } else {
+        out.push_str(DIGIT_PAIRS[rest as usize]);
+    }
+    while count > 0 {
+        count -= 1;
+        out.push_str(DIGIT_PAIRS[chunks[count] as usize]);
     }
 }
 
@@ -1484,6 +1527,12 @@ impl Circuit {
         if sym_class != SymbolClass::Component {
             return false;
         }
+        let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id)) else {
+            return false;
+        };
+        if !def.is_unmodelled() {
+            return false;
+        }
         let Some(part) = doc.part(part_id) else {
             return false;
         };
@@ -1493,12 +1542,6 @@ impl Circuit {
         let Some((tag, units)) = legacy_numeric_units_tagged(sym.name) else {
             return false;
         };
-        let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id)) else {
-            return false;
-        };
-        if !def.is_unmodelled() {
-            return false;
-        }
         let cache_key = (val_id, tag);
         if let Some(&cached) = self.tier0.value_unparsed_cache.get(&cache_key) {
             return cached;
@@ -1750,5 +1793,41 @@ fn cmp_resolved_handle_str(
             _ => a.as_bytes().cmp(b.as_bytes()),
         },
         _ => a.as_bytes().cmp(b.as_bytes()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_decimal;
+
+    #[test]
+    fn push_decimal_matches_to_string_across_boundaries() {
+        let cases = [
+            0u32,
+            1,
+            9,
+            10,
+            11,
+            99,
+            100,
+            101,
+            999,
+            1_000,
+            1_009,
+            9_999,
+            10_000,
+            10_001,
+            99_999,
+            100_000,
+            1_000_000,
+            123_456_789,
+            u32::MAX,
+        ];
+        let mut buf = String::new();
+        for n in cases {
+            buf.clear();
+            push_decimal(&mut buf, n);
+            assert_eq!(buf, n.to_string(), "mismatch for {n}");
+        }
     }
 }

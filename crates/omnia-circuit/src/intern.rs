@@ -36,7 +36,6 @@ impl<K, V> LookupMap<K, V> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         if capacity == 0 {
             return Self::new();
@@ -57,7 +56,8 @@ impl<K: Eq + Hash, V> LookupMap<K, V> {
     fn hash_key<Q: Hash + ?Sized>(key: &Q) -> usize {
         let mut hasher = FxHasher::default();
         key.hash(&mut hasher);
-        hasher.finish() as usize
+        let h = hasher.finish();
+        (h ^ (h >> 32)) as usize
     }
 
     #[inline]
@@ -291,11 +291,15 @@ impl IndexTable {
     }
 
     /// 32-bit hash of `key` as stored in the table.
+    ///
+    /// Folds the upper 32 bits of `FxHasher` into the lower 32 bits so sequential keys do not
+    /// cluster under power-of-two masking.
     #[inline]
     pub(crate) fn hash_of<Q: Hash + ?Sized>(key: &Q) -> u32 {
         let mut hasher = FxHasher::default();
         key.hash(&mut hasher);
-        hasher.finish() as u32
+        let h = hasher.finish();
+        ((h >> 32) ^ h) as u32
     }
 
     #[inline]
@@ -314,6 +318,26 @@ impl IndexTable {
         }
     }
 
+    #[inline]
+    fn probe_or_vacant(
+        &self,
+        hash: u32,
+        mut is_match: impl FnMut(u32) -> bool,
+    ) -> Result<usize, usize> {
+        let mask = self.slots.len() - 1;
+        let mut idx = hash as usize & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.id == VACANT {
+                return Err(idx);
+            }
+            if slot.hash == hash && is_match(slot.id) {
+                return Ok(idx);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
     /// Returns the id stored under `hash` for which `is_match` holds.
     #[inline]
     pub(crate) fn find(&self, hash: u32, is_match: impl FnMut(u32) -> bool) -> Option<u32> {
@@ -322,11 +346,32 @@ impl IndexTable {
 
     /// Stores `id` under `hash`, replacing the first stored id for which `is_match` holds.
     pub(crate) fn upsert(&mut self, hash: u32, is_match: impl FnMut(u32) -> bool, id: u32) {
-        if let Some(idx) = self.probe(hash, is_match) {
-            self.slots[idx].id = id;
-        } else {
+        if self.slots.is_empty() {
             self.insert_new(hash, id);
+            return;
         }
+        match self.probe_or_vacant(hash, is_match) {
+            Ok(idx) => self.slots[idx].id = id,
+            Err(vacant_idx) => self.insert_at_vacant(vacant_idx, hash, id),
+        }
+    }
+
+    #[inline]
+    fn insert_at_vacant(&mut self, vacant_idx: usize, hash: u32, id: u32) {
+        debug_assert_ne!(id, VACANT);
+        if (self.len + 1).saturating_mul(5) > self.slots.len().saturating_mul(4) {
+            let new_len = (self.slots.len() * 2).max(8);
+            let old = std::mem::replace(&mut self.slots, vacant_slots(new_len));
+            for slot in old {
+                if slot.id != VACANT {
+                    self.place(slot);
+                }
+            }
+            self.place(IndexSlot { hash, id });
+        } else {
+            self.slots[vacant_idx] = IndexSlot { hash, id };
+        }
+        self.len += 1;
     }
 
     /// Stores `id` under `hash`; the caller guarantees no entry for the same key exists.
@@ -475,15 +520,32 @@ impl Interner {
     /// Allocates nothing when `s` is already interned.
     pub fn intern(&mut self, s: &str) -> StrId {
         let hash = hash_str(s);
-        if let Some(existing) = self.find_hashed(hash, s) {
-            return existing;
+        if self.index.slots.is_empty() {
+            let idx = u32::try_from(self.len()).expect("interner string count overflow");
+            self.bytes.push_str(s);
+            let end = u32::try_from(self.bytes.len()).expect("interner byte buffer overflow");
+            self.offsets.push(end);
+            self.index.insert_new(hash, idx);
+            return StrId(idx);
         }
-        let idx = u32::try_from(self.len()).expect("interner string count overflow");
-        self.bytes.push_str(s);
-        let end = u32::try_from(self.bytes.len()).expect("interner byte buffer overflow");
-        self.offsets.push(end);
-        self.index.insert_new(hash, idx);
-        StrId(idx)
+        let bytes = &self.bytes;
+        let offsets = &self.offsets;
+        match self.index.probe_or_vacant(hash, |id| {
+            let i = id as usize;
+            let start = offsets[i] as usize;
+            let end = offsets[i + 1] as usize;
+            &bytes[start..end] == s
+        }) {
+            Ok(slot_idx) => StrId(self.index.slots[slot_idx].id),
+            Err(vacant_idx) => {
+                let idx = u32::try_from(self.len()).expect("interner string count overflow");
+                self.bytes.push_str(s);
+                let end = u32::try_from(self.bytes.len()).expect("interner byte buffer overflow");
+                self.offsets.push(end);
+                self.index.insert_at_vacant(vacant_idx, hash, idx);
+                StrId(idx)
+            }
+        }
     }
 
     /// Resolves an interned [`StrId`] back to its string slice in O(1).
@@ -500,7 +562,8 @@ impl Interner {
 fn hash_str(s: &str) -> u32 {
     let mut hasher = FxHasher::default();
     hasher.write(s.as_bytes());
-    hasher.finish() as u32
+    let h = hasher.finish();
+    ((h >> 32) ^ h) as u32
 }
 
 #[cfg(test)]

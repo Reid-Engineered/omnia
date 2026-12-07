@@ -275,6 +275,18 @@ pub(crate) struct NetIdMap {
 }
 
 impl NetIdMap {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn with_len(len: usize) -> Self {
+        Self {
+            rows: vec![ROW_NONE; len],
+        }
+    }
+
     #[inline]
     pub(crate) fn get(&self, id: NetId) -> Option<NetRow> {
         let raw = *self.rows.get(id.0 as usize)?;
@@ -327,6 +339,13 @@ impl KeyIndex {
             |r| &keys[r as usize] == key,
             row.0,
         );
+    }
+
+    /// Maps `keys[row]` to `row` when the caller guarantees `keys[row]` is not already indexed.
+    #[inline]
+    fn insert_unique(&mut self, row: NetRow, keys: &[CircuitKey]) {
+        let key = &keys[row.index()];
+        self.table.insert_new(IndexTable::hash_of(key), row.0);
     }
 
     /// Removes the mapping for `keys[row]` if it still points at `row`.
@@ -594,7 +613,7 @@ struct TempNets {
 impl TempNets {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            of_doc_id: NetIdMap::default(),
+            of_doc_id: NetIdMap::with_capacity(capacity),
             doc_ids: Vec::with_capacity(capacity),
             pin_count: Vec::with_capacity(capacity),
             label_count: Vec::with_capacity(capacity),
@@ -632,7 +651,7 @@ impl Circuit {
 
         let mut interner = Interner::with_capacity(estimated_nets * 2 + 16, estimated_nets * 16);
 
-        let mut part_id_to_row: Vec<u32> = Vec::new();
+        let mut part_id_to_row: Vec<u32> = Vec::with_capacity(part_total);
         let mut part_ids: Vec<PartId> = Vec::with_capacity(part_total);
         let mut part_designators: Vec<StrId> = Vec::with_capacity(part_total);
         let mut part_values: Vec<StrId> = Vec::with_capacity(part_total);
@@ -640,6 +659,9 @@ impl Circuit {
         let mut part_symbol_classes: Vec<SymbolClass> = Vec::with_capacity(part_total);
         let mut part_pin_ranges: Vec<CsrRange> = Vec::with_capacity(part_total);
         let mut part_bodies: Vec<Rect> = Vec::with_capacity(part_total);
+        // Tiny pointer cache for shared `Arc<str>` part values (e.g. template values on large
+        // sheets) to avoid redundant `Interner::intern` hashing.
+        let mut val_ptr_cache: [(usize, StrId); 16] = [(0, StrId::PLACEHOLDER); 16];
 
         // 1. Collect parts and their pins (Doc::parts yields ascending PartId order).
         for (part_id, part) in doc.parts() {
@@ -650,7 +672,15 @@ impl Circuit {
             part_id_to_row[id_idx] = u32::try_from(part_ids.len()).expect("part row overflow");
 
             let des_id = interner.intern(&part.designator);
-            let val_id = interner.intern(&part.value);
+            let val_ptr = Arc::as_ptr(&part.value) as *const () as usize;
+            let cache_slot = (val_ptr >> 4) & 15;
+            let val_id = if val_ptr_cache[cache_slot].0 == val_ptr {
+                val_ptr_cache[cache_slot].1
+            } else {
+                let id = interner.intern(&part.value);
+                val_ptr_cache[cache_slot] = (val_ptr, id);
+                id
+            };
             let sym_class = classify_symbol(symbols, part.symbol);
             let body = doc.part_body(part_id).unwrap_or(Rect {
                 min: part.at,
@@ -681,6 +711,10 @@ impl Circuit {
         // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
         let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
 
+        // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
+        // numbers once rather than once per placed pin.
+        let mut sym_pin_num_cache: Vec<Option<SmallVec<[StrId; 8]>>> = vec![None; symbols.len()];
+
         // Temporary net numbering in discovery order.
         let mut nets = TempNets::with_capacity(estimated_nets);
         let mut pin_temp: Vec<u32> = Vec::with_capacity(total_pins);
@@ -688,11 +722,22 @@ impl Circuit {
         for (row, &part_id) in part_ids.iter().enumerate() {
             let part_row = PartRow(u32::try_from(row).expect("part row overflow"));
             let symbol = part_symbols[row];
-            let sym_def = (symbol.index() < symbols.len()).then(|| symbols.get(symbol));
+            let cached_pin_nums: Option<&[StrId]> = if symbol.index() < symbols.len() {
+                let slot = &mut sym_pin_num_cache[symbol.index()];
+                if slot.is_none() {
+                    let sym_def = symbols.get(symbol);
+                    let mut ids: SmallVec<[StrId; 8]> = SmallVec::with_capacity(sym_def.pins.len());
+                    for p in sym_def.pins {
+                        ids.push(interner.intern(p.number));
+                    }
+                    *slot = Some(ids);
+                }
+                slot.as_deref()
+            } else {
+                None
+            };
             for (idx, &at) in doc.pins(part_id).unwrap_or(&[]).iter().enumerate() {
-                let pin_num_id = sym_def
-                    .and_then(|def| def.pins.get(idx))
-                    .map(|p| interner.intern(p.number));
+                let pin_num_id = cached_pin_nums.and_then(|nums| nums.get(idx).copied());
                 pin_part_rows.push(part_row);
                 pin_indices.push(u32::try_from(idx).expect("pin index overflow"));
                 pin_numbers.push(pin_num_id);
@@ -849,7 +894,13 @@ impl Circuit {
         }
 
         // 7. Populate net columns, keys, display names, kinds and indexes.
-        let mut net_id_to_row = NetIdMap::default();
+        let max_net_doc_id = nets
+            .doc_ids
+            .iter()
+            .map(|id| id.0 as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut net_id_to_row = NetIdMap::with_len(max_net_doc_id);
         let mut net_ids: Vec<NetId> = Vec::with_capacity(net_count);
         let mut net_keys: Vec<CircuitKey> = Vec::with_capacity(net_count);
         let mut net_display_names: Vec<StrId> = Vec::with_capacity(net_count);
@@ -922,8 +973,13 @@ impl Circuit {
             net_id_to_row.insert(nets.doc_ids[temp], net_row);
 
             net_ids.push(nets.doc_ids[temp]);
+            let is_unique_key = !matches!(derived.key, CircuitKey::Label(_));
             net_keys.push(derived.key);
-            key_to_net.insert(net_row, &net_keys);
+            if is_unique_key {
+                key_to_net.insert_unique(net_row, &net_keys);
+            } else {
+                key_to_net.insert(net_row, &net_keys);
+            }
             net_display_names.push(derived.display_name_id);
             net_kinds.push(derived.kind);
             net_kind_evidence.push(derived.evidence);

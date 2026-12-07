@@ -40,8 +40,8 @@ SHA256_RE = re.compile(r"^([0-9a-f]{64})(?:\s+(.+))?$")
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 UTC_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 LOADAVG_RE = re.compile(r"^\d+\.\d+\s+\d+\.\d+\s+\d+\.\d+\s+\d+/\d+\s+\d+$")
-PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+\.\d+)\s+(\S.*)$")
-PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+\.\d+)\s*$")
+PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+(?:\.\d+)?)\s+(\S.*)$")
+PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+(?:\.\d+)?)\s*$")
 BAD_GOVERNORS = {"powersave", "ondemand", "conservative", "schedutil", "userspace"}
 
 # Frozen case list: (name, budget_id, expected_samples, budget_limit_ms_or_None)
@@ -434,6 +434,7 @@ def _make_mock_archive(root: Path, dev: bool = False) -> Path:
         "0.10 0.10 0.10 1/100 123\n"
         "  PID  PPID COMMAND         %CPU ARGS\n"
         "    1     0 systemd          0.0 /sbin/init\n"
+        "  123   122 ps               100 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu\n"
     )
     for tag in sched:
         _, case_name = tag.split("-", 1)
