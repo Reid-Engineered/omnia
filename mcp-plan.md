@@ -993,6 +993,28 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
   `notifications/resources/updated` for subscribed `omnia://doc/{doc_id}*` URIs and to invalidate
   any pending approval or ghost bound to an older revision.
 
+**As built at A4.2 (2026-12-07).**
+
+- **Check-out turns.** `DocHost` returns `&Doc` without a GPUI context, so each `AgentHost`
+  turn moves every bound tab's `Doc` out of its `Entity<Doc>` (`std::mem::take`; history,
+  revision and lineage travel with it), runs the service on the owned values, and moves them
+  back before the turn returns. Nothing else runs on the UI thread in between. The tab's gesture
+  state is captured at check-out, and a tab the `Workspace` no longer lists is `document_not_found`.
+  After a committing turn the host notifies the `Entity<Doc>` and hands each `Change` to
+  `OverlayView::on_doc_change`.
+- **UINV14 exception.** `AppDocHost::apply` is the one `Doc::apply` call in `omnia-app` outside
+  tests (owner decision 2026-12-07; `ui-plan.md` UINV14). The scanner allows exactly one call there.
+- **Tabs.** `new` and `open` make a tab through `Workspace::open_doc`, which activates it;
+  `new` tabs are named "Agent document N". `close` closes the tab; `close_session` unbinds without
+  closing tabs. A successful `save` updates the tab's path and saved cursor.
+- **Not yet built (needs an owner):** (1) binding the tabs that are already open when a session
+  attaches. `AgentService` registers documents only through its crate-private `adopt`, so this
+  needs a public bind API in `omnia-agent`; the attach itself is A4.4. (2) Off-thread fork compute
+  (`D8`). `validate`, `preview` and the `apply` forecast still run inside the UI-thread turn,
+  because the service has no API split between compute and commit. (3) The gesture check on `close`.
+  The service gates `apply`, `apply_job`, `undo` and `redo`, but not `close`. (4) Resource
+  notifications (`list_changed`, `updated`), which belong to the transport (A4.4).
+
 #### 11.6.2 Gesture gate (`A4.2`, `AINV13`, `INV5`, `E3.4`, `EINV11`)
 
 **Definition of an active user gesture.** A gesture is active for target `Entity<Document>` in

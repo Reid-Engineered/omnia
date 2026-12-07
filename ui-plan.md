@@ -747,7 +747,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
 | UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, sheet, instrument frames, strip, tabs, toggles, status bar, and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
-| UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). [U2.5] |
+| UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 
 ## 8. Scenarios
 

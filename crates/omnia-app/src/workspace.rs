@@ -217,6 +217,8 @@ struct Sheet {
     docks: DockLayout,
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
+    /// A dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`, A4.2).
+    splitter_dragging: bool,
     /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
     active_counts: (usize, usize),
     focus_handle: FocusHandle,
@@ -394,6 +396,7 @@ impl Workspace {
             tab_strip_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
+            splitter_dragging: false,
         });
         self
     }
@@ -2300,6 +2303,20 @@ impl Workspace {
         }
     }
 
+    /// Whether a dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`). The
+    /// flag changes no view, so setting it notifies nothing.
+    pub fn splitter_dragging(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.splitter_dragging)
+    }
+
+    fn set_splitter_dragging(&mut self, dragging: bool) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.splitter_dragging = dragging;
+        }
+    }
+
     pub fn canvas(&self) -> Option<&Entity<SheetCanvas>> {
         self.sheet.as_ref().and_then(|sheet| sheet.canvas.as_ref())
     }
@@ -3391,11 +3408,13 @@ fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
         Panel::Toolbox => Splitter::vertical(id),
         Panel::Spreadsheet | Panel::Results => Splitter::horizontal(id),
     };
-    splitter.aria_label(label).on_drag(cx.listener(
-        move |this, event: &SplitterDragEvent, _, cx| {
+    splitter
+        .aria_label(label)
+        .on_drag_start(cx.listener(|this, _, _, _| this.set_splitter_dragging(true)))
+        .on_drag(cx.listener(move |this, event: &SplitterDragEvent, _, cx| {
             this.drag_splitter(panel, f32::from(event.delta), cx);
-        },
-    ))
+        }))
+        .on_drag_end(cx.listener(|this, _, _, _| this.set_splitter_dragging(false)))
 }
 
 fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {
@@ -6124,6 +6143,18 @@ mod tests {
         assert!(src.is_dir(), "{} is missing", src.display());
         let mut hits = Vec::new();
         scan_non_test_doc_apply(&src, &mut hits);
+        // UINV14's one exception (owner decision 2026-12-07, A4.2): the agent host's
+        // `DocHost::apply`, which omnia-agent gates (AINV1, AINV13, AD4). Exactly one call.
+        let agent_host = src.join("agent_host.rs").display().to_string();
+        let (allowed, hits): (Vec<_>, Vec<_>) = hits
+            .into_iter()
+            .partition(|hit| hit.starts_with(&format!("{agent_host}:")));
+        assert_eq!(
+            allowed.len(),
+            1,
+            "UINV14: agent_host.rs may call Doc::apply exactly once (AppDocHost::apply):\n{}",
+            allowed.join("\n")
+        );
         assert!(
             hits.is_empty(),
             "UINV14: non-test code in omnia-app must not call Doc::apply:\n{}",
