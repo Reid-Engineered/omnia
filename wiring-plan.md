@@ -595,7 +595,7 @@ pub struct FollowPlan { pub remove: Vec<WireId>, pub add: Vec<Wire>,
 pub enum FollowError { NoRoute { from: Pt, to: Pt, blocker: Blocker } }
 pub fn plan_follow(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
                    plan: &mut FollowPlan) -> Result<(), FollowError>;
-pub struct FollowScratch { /* boundary, runs + run pool, view and route buffers */ } // caller-owned (B10)
+pub struct FollowScratch { /* boundary, AffectedRunsBuf, view, route buffers */ } // caller-owned (B10)
 impl FollowScratch { pub fn new() -> Self; }                       // allocates nothing; Clone is cold
 pub fn plan_follow_in(doc: &Doc, items: &[ItemId], t: Isometry, policy: FollowPolicy,
                       plan: &mut FollowPlan,
@@ -628,9 +628,9 @@ across a drag. It is not in the paint path, so B10 does not bind it, but it shou
 nothing once its buffers are warm. `plan_follow_in` (W2.5 pre-gate fix, 2026-12-06) takes a
 caller-owned `FollowScratch` as well and allocates nothing once `plan` and `scratch` have served
 the selection, for accepted, detached and refused plans alike; `plan_follow` calls it with a
-fresh scratch. The scratch keeps the boundary, the affected runs (rewritten in place, with a
-pool so runs whose wire or label lists spilled keep their buffers), the final-geometry view's
-buffers and the `RouteScratch`. Its contents never reach a plan: the result equals
+fresh scratch. The scratch keeps the boundary, the affected runs (`AffectedRunsBuf`: flat run
+descriptors backed by shared wire and label buffers), the final-geometry view's buffers and the
+`RouteScratch`. Its contents never reach a plan: the result equals
 `plan_follow`'s for any scratch state (`tests/follow_alloc.rs`).
 
 W2.1 implementation notes (2026-11-17): `FollowPlan` is `Default` and its public vectors

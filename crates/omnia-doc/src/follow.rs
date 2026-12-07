@@ -284,7 +284,8 @@ fn split_wires_at_points(
         }
         out.push(Wire { a: prev, b: w.b });
     }
-    std::mem::swap(wires, out);
+    wires.clear();
+    wires.extend_from_slice(out);
 }
 
 fn allows_on(v: &View<'_>, run: &FlatRun, policy: FollowPolicy) -> bool {
