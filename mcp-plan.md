@@ -1037,7 +1037,7 @@ animation (`SheetCanvas::is_animating()`).
 
 - Checked immediately before every mutating operation (`apply`, `apply_job` at both enqueue and
   final pre-commit in `JobRegistry::finalize_execution`, `undo`, `redo`, and `close` on the
-  target document) and before every `E3.4` plugin `PluginPatch` commit. Read-only operations
+  target document; as built at A4.2 the service does not yet gate `close`, see 11.6.1) and before every `E3.4` plugin `PluginPatch` commit. Read-only operations
   (`inspect`, `query`, `nets`, `validate`, `preview`, `route`, `snap`, `hit`, `render_svg`,
   `sim_*`, `capabilities`, `request_status`, `job_status`, `job_cancel`) are never blocked by the
   gesture gate (`AINV3`).
