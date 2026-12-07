@@ -27,7 +27,7 @@ use crate::{
     instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
-    persist::{PersistError, RecentEntry, RecentFiles, WindowState},
+    persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
@@ -46,7 +46,7 @@ use omnia_canvas::{
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
-use omnia_doc::{Doc, Pt, SymbolId};
+use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -224,6 +224,7 @@ struct Sheet {
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
+    _prefs_subscription: Subscription,
     /// Test-only focus hook for the stub Toolbox dock until the Toolbox panel gains real controls.
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
@@ -293,6 +294,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = theme::theme(cx);
+        let wiring_prefs = validated_wiring_prefs(cx);
+        for doc in &documents {
+            let doc_canvas = doc.read(cx).canvas().clone();
+            sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
+        }
+        sync_canvas_wiring_prefs(&readout_canvas, wiring_prefs, cx);
         let library = SymbolLibrary::builtin();
         let tabs: Vec<(u64, TabInfo)> = documents
             .iter()
@@ -347,6 +354,7 @@ impl Workspace {
             this.sync_clipboard_state(cx);
         });
         let theme_subscription = cx.observe_global::<ActiveTheme>(|this, cx| this.apply_theme(cx));
+        let prefs_subscription = cx.observe_global::<Prefs>(|this, cx| this.apply_wiring_prefs(cx));
         self.sheet = Some(Sheet {
             documents,
             active,
@@ -380,6 +388,7 @@ impl Workspace {
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
+            _prefs_subscription: prefs_subscription,
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
@@ -413,6 +422,23 @@ impl Workspace {
             .update(cx, |readouts, cx| readouts.set_theme(theme, cx));
         if let Some(canvas) = &sheet.canvas {
             theme::theme_sheet(canvas, cx);
+        }
+    }
+
+    /// Propagates validated [`WiringPrefs`] from [`Prefs`] to every open canvas (`UD14`, `WD12`),
+    /// without notifying `Workspace` or repainting `SheetView` (`UINV2`, `UB3`).
+    fn apply_wiring_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let prefs = validated_wiring_prefs(cx);
+        let canvases: Vec<Entity<SheetCanvas>> = sheet
+            .documents
+            .iter()
+            .map(|doc| doc.read(cx).canvas().clone())
+            .collect();
+        for canvas in canvases {
+            sync_canvas_wiring_prefs(&canvas, prefs, cx);
         }
     }
 
@@ -538,6 +564,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.bind_window_subscriptions(window, cx);
+        let wiring_prefs = validated_wiring_prefs(cx);
+        let doc_canvas = document.read(cx).canvas().clone();
+        sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -864,6 +893,9 @@ impl Workspace {
                         cx,
                     );
                 });
+                let wiring_prefs = validated_wiring_prefs(cx);
+                let loaded_canvas = doc_handle.read(cx).canvas().clone();
+                sync_canvas_wiring_prefs(&loaded_canvas, wiring_prefs, cx);
                 let is_active = self
                     .sheet
                     .as_ref()
@@ -2996,6 +3028,9 @@ impl Workspace {
                         cx,
                     );
                 });
+                let wiring_prefs = validated_wiring_prefs(cx);
+                let recovered_canvas = doc_handle.read(cx).canvas().clone();
+                sync_canvas_wiring_prefs(&recovered_canvas, wiring_prefs, cx);
 
                 let Some(current_idx) = self
                     .sheet
@@ -3097,6 +3132,22 @@ impl Workspace {
 fn theme_choice(cx: &App) -> theme::ThemeChoice {
     cx.try_global::<ActiveTheme>()
         .map_or_else(Default::default, |active| active.choice)
+}
+
+/// Returns validated [`WiringPrefs`] from global [`Prefs`], falling back to `WK10` defaults
+/// when absent or invalid (`UD14`, `WD12`, `WK10`).
+fn validated_wiring_prefs(cx: &App) -> WiringPrefs {
+    cx.try_global::<Prefs>()
+        .and_then(|prefs| prefs.validate().ok())
+        .unwrap_or_default()
+}
+
+/// Pushes `prefs` onto `canvas` only when its current [`WiringPrefs`] differ, avoiding
+/// unnecessary overlay or view updates (`UINV2`, `UB3`, `WD12`).
+fn sync_canvas_wiring_prefs(canvas: &Entity<SheetCanvas>, prefs: WiringPrefs, cx: &mut App) {
+    if canvas.read(cx).wiring_prefs() != prefs {
+        canvas.update(cx, |canvas, cx| canvas.set_wiring_prefs(prefs, cx));
+    }
 }
 
 fn find_recent_entry<'a>(recent: &'a RecentFiles, path: &Path) -> Option<&'a RecentEntry> {
@@ -8657,5 +8708,499 @@ mod tests {
         assert!(t2_res.unwrap());
         assert_eq!(saved.load(Ordering::Acquire), 2);
         assert_eq!(RecentFiles::load(&concurrent_path).unwrap(), recent_v2);
+    }
+
+    /// U5.4 / UTC-wiring-prefs / WD12 / UD14 / WK10 / UINV2 / UB3:
+    /// Setting follow threshold to 3 in Preferences persists to `prefs.ron`, propagates to all
+    /// open (active and hidden), newly created, background-opened, and restarted canvases with
+    /// zero spurious `SheetView` repaints or `Workspace` renders, drives live move-drag follow
+    /// decisions at threshold 3 (`< 3` follows, `>= 3` detaches), and invalid threshold `0` in
+    /// `prefs.ron` is rejected on restart with a warning toast and `WK10` fallback on the canvas.
+    #[gpui::test]
+    fn u5_4_utc_wiring_prefs_end_to_end(cx: &mut TestAppContext) {
+        use crate::{
+            dialogs::PreferencesDialog,
+            persist::{SymbolStyle, WiringPrefsFile},
+            toast::ToastKind,
+        };
+        use gpui::Focusable as _;
+        use omnia_doc::{Command, ItemId, Wire};
+
+        let dir = TestTempDir::new("utc_wiring_prefs_e2e");
+        let prefs_path = dir.file("prefs.ron");
+        let recent_path = dir.file("recent.ron");
+        let window_path = dir.file("window.ron");
+        let recovery_dir = dir.file("recovery");
+        let opened_path = dir.file("opened.omnia");
+        write_omnia_with_parts(&opened_path, 1);
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(WindowStatePath(window_path.clone()));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+            cx.set_global(RecentFiles::default());
+            cx.set_global(Prefs::default());
+        });
+
+        // Open a second tab so we have both a hidden tab (Tab 0) and an active tab (Tab 1).
+        keys(cx, "ctrl-n");
+        let (canvas0, overlay0, canvas1, overlay1) = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            assert_eq!(ws.active_index(), Some(1));
+            let c0 = ws.documents()[0].read(cx).canvas().clone();
+            let o0 = c0.read(cx).overlay().expect("tab 0 overlay");
+            let c1 = ws.documents()[1].read(cx).canvas().clone();
+            let o1 = c1.read(cx).overlay().expect("tab 1 overlay");
+            assert_eq!(c0.read(cx).wiring_prefs(), WiringPrefs::default());
+            assert_eq!(c1.read(cx).wiring_prefs(), WiringPrefs::default());
+            (c0, o0, c1, o1)
+        });
+
+        // Settle mouse modality so UINV2/UB3 paint checks isolate shell/pref changes cleanly.
+        let _ = to_mouse(&h, cx);
+        let (ws_renders0, sheet0_paints0, sheet1_paints0) = cx.update(|_, cx| {
+            (
+                h.workspace.read(cx).renders,
+                overlay0.read(cx).sheet_paint_count(cx),
+                overlay1.read(cx).sheet_paint_count(cx),
+            )
+        });
+
+        // 1. UINV2/UB3: unrelated Prefs changes and matching WiringPrefs cause 0 SheetView repaints
+        //    and 0 Workspace renders.
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.autosave = false;
+            next.symbols = SymbolStyle::Iec;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).renders, ws_renders0);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_paints0);
+            assert_eq!(overlay1.read(cx).sheet_paint_count(cx), sheet1_paints0);
+            assert_eq!(canvas0.read(cx).wiring_prefs(), WiringPrefs::default());
+            assert_eq!(canvas1.read(cx).wiring_prefs(), WiringPrefs::default());
+        });
+
+        // Setting matching WiringPrefs again is also a 0-repaint no-op.
+        cx.update(|_, cx| {
+            let next = cx.global::<Prefs>().clone();
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(h.workspace.read(cx).renders, ws_renders0);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_paints0);
+            assert_eq!(overlay1.read(cx).sheet_paint_count(cx), sheet1_paints0);
+        });
+
+        // 2. Open Preferences (Ctrl+,) and set follow pin threshold to 3 (UTC-wiring-prefs).
+        keys(cx, "ctrl-,");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+        cx.update(|window, cx| {
+            let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
+            window.focus(&field_focus, cx);
+        });
+        cx.run_until_parked();
+
+        // Record paint baseline once dialog is open and threshold field is focused.
+        let (canvas0_renders_dialog, canvas1_renders_dialog, sheet0_dialog, sheet1_dialog) = cx
+            .update(|_, cx| {
+                (
+                    canvas0.read(cx).render_count(),
+                    canvas1.read(cx).render_count(),
+                    overlay0.read(cx).sheet_paint_count(cx),
+                    overlay1.read(cx).sheet_paint_count(cx),
+                )
+            });
+
+        keys(cx, "ctrl-a");
+        keys(cx, "3");
+        cx.run_until_parked();
+
+        // Both open canvases (hidden Tab 0 and active Tab 1) and their overlays report 3,
+        // `prefs.ron` persists 3, and SheetView / SheetCanvas did 0 repaints (UINV2/UB3).
+        cx.update(|_, cx| {
+            assert_eq!(canvas0.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(overlay0.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(canvas1.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(overlay1.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(
+                canvas0.read(cx).render_count(),
+                canvas0_renders_dialog,
+                "UINV2: changing wiring prefs must not re-render hidden SheetCanvas"
+            );
+            assert_eq!(
+                canvas1.read(cx).render_count(),
+                canvas1_renders_dialog,
+                "UINV2: changing wiring prefs must not re-render active SheetCanvas"
+            );
+            assert_eq!(
+                overlay0.read(cx).sheet_paint_count(cx),
+                sheet0_dialog,
+                "UINV2/UB3: changing wiring prefs must not repaint hidden SheetView"
+            );
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_dialog,
+                "UINV2/UB3: changing wiring prefs must not repaint active SheetView"
+            );
+        });
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .expect("prefs.ron written")
+                .wiring
+                .follow_pin_threshold,
+            3
+        );
+
+        // Toggle an unrelated preference (autosave) while Preferences is open:
+        // first click switches keyboard->mouse modality (at most 1 UQ15 paint); second click
+        // stays in mouse modality and causes 0 sheet paints (UINV2/UB3).
+        let modality_switches = u64::from(keyboard_modality(cx));
+        click_on(cx, "dialog-prefs-autosave");
+        cx.run_until_parked();
+        let (canvas1_after_first_click, sheet1_after_first_click) = cx.update(|_, cx| {
+            let c1 = canvas1.read(cx).render_count();
+            let s1 = overlay1.read(cx).sheet_paint_count(cx);
+            assert!(
+                c1 - canvas1_renders_dialog <= modality_switches,
+                "UQ15: pointer click after keyboard had {} canvas renders for {modality_switches} switch",
+                c1 - canvas1_renders_dialog
+            );
+            assert!(
+                s1 - sheet1_dialog <= modality_switches,
+                "UQ15: pointer click after keyboard had {} sheet paints for {modality_switches} switch",
+                s1 - sheet1_dialog
+            );
+            assert_eq!(canvas0.read(cx).render_count(), canvas0_renders_dialog);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            (c1, s1)
+        });
+        click_on(cx, "dialog-prefs-autosave");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(canvas0.read(cx).render_count(), canvas0_renders_dialog);
+            assert_eq!(canvas1.read(cx).render_count(), canvas1_after_first_click);
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_after_first_click
+            );
+        });
+
+        // Toggle select_mode (Enclosed -> Intersecting) while Preferences is open: propagates to
+        // both open overlays immediately with 0 sheet paints (UINV2/UB3).
+        click_on(cx, "dialog-prefs-select-enclosed");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay0.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Enclosed
+            );
+            assert_eq!(
+                overlay1.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Enclosed
+            );
+            assert_eq!(overlay0.read(cx).sheet_paint_count(cx), sheet0_dialog);
+            assert_eq!(
+                overlay1.read(cx).sheet_paint_count(cx),
+                sheet1_after_first_click
+            );
+        });
+        click_on(cx, "dialog-prefs-select-intersecting");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay0.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Intersecting
+            );
+            assert_eq!(
+                overlay1.read(cx).select_mode(),
+                omnia_doc::prefs::SelectMode::Intersecting
+            );
+        });
+
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+
+        // 3. Newly created tab (Ctrl+N) and background-opened file tab both inherit threshold 3.
+        keys(cx, "ctrl-n");
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                assert_eq!(ws.documents().len(), 3);
+                assert_eq!(
+                    ws.documents()[2]
+                        .read(cx)
+                        .canvas()
+                        .read(cx)
+                        .wiring_prefs()
+                        .follow_pin_threshold(),
+                    3
+                );
+                ws.open_paths(vec![opened_path.clone()], window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            assert_eq!(ws.documents().len(), 4);
+            assert_eq!(ws.documents()[3].read(cx).state(), DocState::Ready);
+            for (idx, doc) in ws.documents().iter().enumerate() {
+                let c = doc.read(cx).canvas().read(cx);
+                assert_eq!(
+                    c.wiring_prefs().follow_pin_threshold(),
+                    3,
+                    "tab {idx} canvas must report threshold 3"
+                );
+                assert_eq!(
+                    c.overlay()
+                        .unwrap()
+                        .read(cx)
+                        .wiring_prefs()
+                        .follow_pin_threshold(),
+                    3,
+                    "tab {idx} overlay must report threshold 3"
+                );
+            }
+        });
+
+        // 4. Simulated restart loads `prefs.ron` (threshold 3) onto initial & newly created
+        //    canvases, and threshold 3 actually drives live move-drag follow decisions (WD12/WK10).
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path.clone()));
+            cx.set_global(WindowStatePath(window_path.clone()));
+            cx.set_global(RecoveryDir(recovery_dir.clone()));
+            cx.set_global(RecentFiles::default());
+        });
+        let restart_win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let mut restart_v = VisualTestContext::from_window(restart_win.into(), &restart_cx);
+        restart_v.simulate_resize(size(px(1440.0), px(900.0)));
+        restart_v.update(|window, _| window.activate_window());
+        restart_v.run_until_parked();
+
+        let (restart_ws, restart_canvas, restart_doc) = restart_cx.update(|cx| {
+            let ws = restart_win
+                .read(cx)
+                .expect("restart shell")
+                .workspace_entity()
+                .clone();
+            let canvas = ws.read(cx).canvas().unwrap().clone();
+            let doc = ws.read(cx).active_document().unwrap().clone();
+            assert_eq!(canvas.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            assert_eq!(
+                canvas
+                    .read(cx)
+                    .overlay()
+                    .unwrap()
+                    .read(cx)
+                    .wiring_prefs()
+                    .follow_pin_threshold(),
+                3
+            );
+            (ws, canvas, doc)
+        });
+
+        // Helper: place a 5-pin OpAmp U1 (if not already present), wire `pin_count` pins
+        // outward, drag U1 down 1 grid step, and report whether all `pin_count` wires followed.
+        let g = omnia_doc::GRID_NM;
+        let drag_opamp_with_connected_pins = |target_doc: &Entity<Document>,
+                                              target_canvas: &Entity<SheetCanvas>,
+                                              pin_count: usize,
+                                              v: &mut VisualTestContext|
+         -> bool {
+            let (raw_doc, start_px, end_px, u1_id, outer_pts) = v.update(|_, cx| {
+                let raw = target_doc.read(cx).doc().clone();
+                let lib = SymbolLibrary::builtin();
+                let opamp = lib.by_name("IC-COM-OpAmp").expect("OpAmp symbol");
+                let offsets = [
+                    Pt { x: -4 * g, y: 0 },
+                    Pt { x: -4 * g, y: 0 },
+                    Pt { x: 4 * g, y: 0 },
+                ];
+                let existing_u1 = raw.read(cx).parts().next().map(|(id, _)| id);
+                let (u1_id, outer_pts, changes) = if let Some(u1_id) = existing_u1 {
+                    let pins = raw.read(cx).pins(u1_id).unwrap().to_vec();
+                    let outers = (0..pin_count).map(|idx| pins[idx] + offsets[idx]).collect();
+                    (u1_id, outers, Vec::new())
+                } else {
+                    raw.update(cx, |doc, cx| {
+                        let place_change = doc
+                            .apply(lib.place_command(
+                                opamp,
+                                Pt::ZERO,
+                                omnia_doc::Orient::default(),
+                                "U1".into(),
+                                "OPAMP".into(),
+                            ))
+                            .unwrap();
+                        let u1_id = match place_change.added[0] {
+                            ItemId::Part(id) => id,
+                            other => panic!("expected Part, got {other:?}"),
+                        };
+                        let pins = doc.pins(u1_id).unwrap().to_vec();
+                        let mut wires = Vec::new();
+                        let mut outers = Vec::new();
+                        for idx in 0..pin_count {
+                            let outer = pins[idx] + offsets[idx];
+                            wires.push(Wire {
+                                a: pins[idx],
+                                b: outer,
+                            });
+                            outers.push(outer);
+                        }
+                        let wire_change = doc.apply(Command::AddWires(wires)).unwrap();
+                        cx.notify();
+                        (u1_id, outers, vec![place_change, wire_change])
+                    })
+                };
+                let overlay = target_canvas.read(cx).overlay().unwrap();
+                if !changes.is_empty() {
+                    overlay.update(cx, |o, cx| {
+                        for change in &changes {
+                            o.on_doc_change(change, cx);
+                        }
+                    });
+                }
+                let body = raw.read(cx).part_body(u1_id).unwrap();
+                let center = Pt {
+                    x: (body.min.x + body.max.x) / 2,
+                    y: (body.min.y + body.max.y) / 2,
+                };
+                let cam = target_canvas.read(cx).camera();
+                (
+                    raw,
+                    cam.world_to_pixels(center),
+                    cam.world_to_pixels(center + Pt { x: 0, y: g }),
+                    u1_id,
+                    outer_pts,
+                )
+            });
+            v.run_until_parked();
+
+            v.simulate_mouse_down(start_px, MouseButton::Left, Modifiers::none());
+            v.simulate_mouse_move(end_px, MouseButton::Left, Modifiers::none());
+            v.simulate_mouse_up(end_px, MouseButton::Left, Modifiers::none());
+            v.run_until_parked();
+
+            v.update(|_, cx| {
+                let d = raw_doc.read(cx);
+                let moved_pins = d.pins(u1_id).unwrap();
+                outer_pts.iter().enumerate().all(|(idx, outer)| {
+                    d.net_at(moved_pins[idx]).is_some()
+                        && d.net_at(moved_pins[idx]) == d.net_at(*outer)
+                })
+            })
+        };
+
+        // At threshold 3: 2 connected pins (< 3) MUST follow.
+        assert!(
+            drag_opamp_with_connected_pins(&restart_doc, &restart_canvas, 2, &mut restart_v),
+            "threshold 3: moving part with 2 connected pins (< 3) must follow"
+        );
+
+        // Open a fresh tab (still inherits threshold 3 on restart) and test 3 connected pins
+        // (>= 3): at threshold 3 it MUST detach, whereas at default threshold 10 it would follow.
+        keys(&mut restart_v, "ctrl-n");
+        let (tab2_canvas, tab2_doc) = restart_v.update(|_, cx| {
+            let ws = restart_ws.read(cx);
+            assert_eq!(ws.documents().len(), 2);
+            let c = ws.canvas().unwrap().clone();
+            let d = ws.active_document().unwrap().clone();
+            assert_eq!(c.read(cx).wiring_prefs().follow_pin_threshold(), 3);
+            (c, d)
+        });
+        assert!(
+            !drag_opamp_with_connected_pins(&tab2_doc, &tab2_canvas, 3, &mut restart_v),
+            "threshold 3: moving part with 3 connected pins (>= 3) must detach (WK10/WD3)"
+        );
+
+        // Undo the detached move, change threshold back to 10 via Prefs, and confirm the same
+        // 3-pin drag now follows on the live canvas!
+        keys(&mut restart_v, "ctrl-z");
+        restart_v.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.wiring = WiringPrefsFile::from(WiringPrefs::default());
+            cx.set_global(next);
+        });
+        restart_v.run_until_parked();
+        restart_v.update(|_, cx| {
+            assert_eq!(
+                tab2_canvas.read(cx).wiring_prefs().follow_pin_threshold(),
+                10
+            );
+        });
+        assert!(
+            drag_opamp_with_connected_pins(&tab2_doc, &tab2_canvas, 3, &mut restart_v),
+            "default threshold 10: moving the same 3-pin part must follow"
+        );
+
+        // 5. Corrupt `prefs.ron` with `follow_pin_threshold: 0`: rejected on restart with a
+        //    warning toast, default threshold (10) applied to the canvas, and file untouched.
+        let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
+        let zero_ron = saved
+            .to_ron_string()
+            .unwrap()
+            .replace("follow_pin_threshold: 3", "follow_pin_threshold: 0");
+        assert!(zero_ron.contains("follow_pin_threshold: 0"));
+        std::fs::write(&prefs_path, &zero_ron).unwrap();
+
+        let bad_cx = TestAppContext::single();
+        bad_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(RecentFilesPath(recent_path));
+            cx.set_global(WindowStatePath(window_path));
+            cx.set_global(RecoveryDir(recovery_dir));
+            cx.set_global(RecentFiles::default());
+        });
+        let bad_win = bad_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart with invalid prefs");
+        let bad_v = VisualTestContext::from_window(bad_win.into(), &bad_cx);
+        bad_v.run_until_parked();
+        bad_cx.update(|cx| {
+            let default_threshold = WiringPrefs::default().follow_pin_threshold();
+            assert_eq!(
+                cx.global::<Prefs>().wiring.follow_pin_threshold,
+                default_threshold
+            );
+            let ws = bad_win
+                .read(cx)
+                .expect("bad prefs shell")
+                .workspace_entity()
+                .read(cx);
+            assert_eq!(
+                ws.canvas()
+                    .unwrap()
+                    .read(cx)
+                    .wiring_prefs()
+                    .follow_pin_threshold(),
+                default_threshold,
+                "invalid threshold 0 must fall back to WK10 default on canvas"
+            );
+            let toasts = ws.toast_layer().unwrap().read(cx).toasts();
+            assert_eq!(toasts.len(), 1);
+            assert_eq!(toasts[0].kind, ToastKind::Warning);
+            assert!(toasts[0].title.contains("Preferences file unreadable"));
+        });
+        assert_eq!(std::fs::read_to_string(&prefs_path).unwrap(), zero_ron);
     }
 }
