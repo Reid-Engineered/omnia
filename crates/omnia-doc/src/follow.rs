@@ -1124,13 +1124,14 @@ impl RouteSheet for View<'_> {
 /// Caller-owned buffers for [`plan_follow_in`] (`B10`, `WD11`).
 ///
 /// Holds the boundary, the flat affected-run buffers (`AffectedRunsBuf`), the final-geometry
-/// view's buffers, the router's scratch, and the reservation and label-split buffers. Buffers grow
-/// lazily to the high-water mark of the paths they exercise (for example, switching from
-/// detach-only to routed follow initializes `RouteScratch` once, and an `Alt` or orientation change
-/// needing larger buffers may grow once); once `plan` and `scratch` have sufficient capacity for
-/// the exercised path, subsequent accepted, detached, and refused plans allocate nothing. Its
-/// contents never affect a plan: every buffer is rewritten before it is read. Creating one
-/// allocates nothing.
+/// view's buffers, the router's scratch (`RouteScratch`, constructed on the first nonempty-boundary
+/// call), and the reservation and label-split buffers. Internal buffers grow lazily to the
+/// high-water mark of the paths they exercise (for example, switching from detach-only to routed
+/// follow grows routing and validation buffers when routing first runs, and an `Alt` or
+/// orientation change needing larger buffers may grow once); once `plan` and `scratch` have
+/// sufficient capacity for the exercised path, subsequent accepted, detached, and refused plans
+/// allocate nothing. Its contents never affect a plan: every buffer is rewritten before it is
+/// read. Creating one allocates nothing.
 #[derive(Debug, Default)]
 pub struct FollowScratch {
     boundary: Boundary,
@@ -1184,10 +1185,12 @@ pub fn plan_follow(
 }
 
 /// [`plan_follow`] with caller-owned `scratch` (`B10`, `WD11`). The result is identical to
-/// [`plan_follow`]'s for any scratch state; buffers grow lazily as paths are exercised (switching
-/// from detach-only to routed follow or changing `Alt` / orientation may grow buffers once), and
-/// once `plan` and `scratch` have sufficient capacity for the exercised path, subsequent accepted,
-/// detached, and refused plans allocate nothing.
+/// [`plan_follow`]'s for any scratch state; `RouteScratch` is created on the first
+/// nonempty-boundary call, and internal buffers grow lazily as paths are exercised (switching from
+/// detach-only to routed follow grows routing and validation buffers when routing first runs, and
+/// changing `Alt` or orientation may grow buffers once). Once `plan` and `scratch` have sufficient
+/// capacity for the exercised path, subsequent accepted, detached, and refused plans allocate
+/// nothing.
 pub fn plan_follow_in(
     doc: &Doc,
     items: &[ItemId],
