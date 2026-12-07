@@ -365,7 +365,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: every `TC` row has a fixture and passes; the test prints a table of id and
   result.
 
-### W4.2 Manual scenario validation · needs-human → HW2
+### W4.2 Manual scenario validation · done → HW2
 - Lane: bench · Depends: W4.1 · Read: rule 14
 - Owns: `docs/measurements/W4.2.md`
 - Do: write the checklist of the "MT" scenarios as steps a person can follow in the
@@ -1111,3 +1111,5 @@ during the 13m02s cold build. On the measured commit, `PROPTEST_CASES=2560` pass
 256/256 `omnia-doc --lib` tests and 3/3 `omnia-canvas --lib wd8_rubber_band` tests.
 See `docs/measurements/W3.7.md` for the tables and evidence. The W2.5 Orion table
 remains pending.
+
+2026-12-06 W4.2 done — owner signed off `HW2` after running all 13 Batch 1 Move scenarios on macOS with an Apple M1 Max and debug `omnia-app` build `7d5e434`. Twelve matched the specified result. `TC-move-11` kept electrical connectivity and showed a pin-stub approach overlap and symbol collision on rotation. Logged that difference and the `U1` half-grid snap jump in `docs/measurements/W4.2.md`. The owner waived manual execution of the remaining 28 scenarios at sign-off based on the passing automated `W4.1` `TC` suite. No code changed under rule 14, and the session certifies no timed budget. Local checks covered `cargo fmt --all --check`, all 35 wiki unit tests, `git diff --check`, all 41 scenario rows and checklist states, absence of pending placeholders in the results, and the Hard Rule 1 neutral-reference scan.
