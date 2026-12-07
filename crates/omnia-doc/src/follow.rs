@@ -2,7 +2,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::{
-    Anchor, Boundary, Doc, ItemId, LabelId, Orient, PartId, Pt, Rect, Run, Wire, WireId,
+    Anchor, Boundary, Doc, ItemId, LabelId, Orient, PartId, Pt, Rect, Wire, WireId,
     index::{CELLS_PER_AXIS, cell_of},
     points::End,
     prefs::FollowPolicy,
@@ -10,6 +10,7 @@ use crate::{
         Axis, Blocker, LocalObstacles, RouteScratch, RouteSheet, SegmentHit, check_new_wires_on,
         route_on,
     },
+    run::{AffectedRunsBuf, FlatRun},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,7 +287,7 @@ fn split_wires_at_points(
     std::mem::swap(wires, out);
 }
 
-fn allows_on(v: &View<'_>, run: &Run, policy: FollowPolicy) -> bool {
+fn allows_on(v: &View<'_>, run: &FlatRun, policy: FollowPolicy) -> bool {
     [run.a, run.b]
         .into_iter()
         .filter(|(_, a)| *a == Anchor::Boundary)
@@ -619,10 +620,15 @@ impl<'a> View<'a> {
 
     /// Starts a planning pass: hides the wires of the runs that are not detached, moves the
     /// remaining selected wires, and drops earlier reservations and planned wires.
-    fn reset(&mut self, t: Isometry, runs: &[Run], detached: &[bool]) -> Result<(), Blocker> {
+    fn reset(
+        &mut self,
+        t: Isometry,
+        runs: &AffectedRunsBuf,
+        detached: &[bool],
+    ) -> Result<(), Blocker> {
         self.hidden.clear();
-        for (run, _) in runs.iter().zip(detached).filter(|(_, d)| !**d) {
-            self.hidden.extend_from_slice(&run.wires);
+        for (run, _) in runs.runs.iter().zip(detached).filter(|(_, d)| !**d) {
+            self.hidden.extend_from_slice(runs.wires(run));
         }
         self.hidden.sort_unstable_by_key(|id| id.0);
         self.hidden.dedup();
@@ -645,8 +651,8 @@ impl<'a> View<'a> {
             }
         }
         self.hidden_labels.clear();
-        for (run, _) in runs.iter().zip(detached).filter(|(_, d)| !**d) {
-            self.hidden_labels.extend_from_slice(&run.labels);
+        for (run, _) in runs.runs.iter().zip(detached).filter(|(_, d)| !**d) {
+            self.hidden_labels.extend_from_slice(runs.labels(run));
         }
         self.hidden_labels.sort_unstable_by_key(|id| id.0);
         self.hidden_labels.dedup();
@@ -1116,16 +1122,15 @@ impl RouteSheet for View<'_> {
 
 /// Caller-owned buffers for [`plan_follow_in`] (`B10`, `WD11`).
 ///
-/// Holds the boundary, the affected runs (with a pool that keeps their spilled wire and label
-/// buffers), the final-geometry view's buffers, the router's scratch, and the reservation and
-/// label-split buffers. A warm scratch makes repeated plans of a selection allocate nothing,
-/// whether they are accepted or refused. Its contents never affect a plan: every buffer is
-/// rewritten before it is read. Creating one allocates nothing.
+/// Holds the boundary, the flat affected-run buffers (`AffectedRunsBuf`), the final-geometry
+/// view's buffers, the router's scratch, and the reservation and label-split buffers. A warm
+/// scratch makes repeated plans of a selection allocate nothing, whether they are accepted or
+/// refused. Its contents never affect a plan: every buffer is rewritten before it is read.
+/// Creating one allocates nothing.
 #[derive(Debug, Default)]
 pub struct FollowScratch {
     boundary: Boundary,
-    runs: Vec<Run>,
-    run_pool: Vec<Run>,
+    runs: AffectedRunsBuf,
     detached: Vec<bool>,
     route: Option<RouteScratch>,
     view: ViewBufs,
@@ -1214,7 +1219,6 @@ fn build(
     let FollowScratch {
         boundary,
         runs,
-        run_pool,
         detached,
         route,
         view: _,
@@ -1231,14 +1235,14 @@ fn build(
         check_pts_scratch,
     } = scratch;
     doc.boundary_points(items, boundary);
-    doc.affected_runs_in(boundary, runs, Some(run_pool));
+    doc.affected_runs_flat(boundary, runs);
     let runs = &*runs;
     detached.clear();
     detached.resize(runs.len(), false);
     let scratch = route.get_or_insert_with(RouteScratch::new);
     let sheet_error = |blocker| FollowError::NoRoute {
-        from: runs[0].a.0,
-        to: runs[0].b.0,
+        from: runs.runs[0].a.0,
+        to: runs.runs[0].b.0,
         blocker,
     };
     v.init(items, t).map_err(sheet_error)?;
@@ -1252,11 +1256,12 @@ fn build(
         // Zero-area marker parts affect validity only, not body/crossing scores.
         end_markers.clear();
         reservations.clear();
-        for (i, r) in runs.iter().enumerate() {
+        for (i, r) in runs.runs.iter().enumerate() {
             if detached[i] {
                 continue;
             }
-            for (end, source) in [(r.a, r.wires[0]), (r.b, *r.wires.last().unwrap())] {
+            let r_wires = runs.wires(r);
+            for (end, source) in [(r.a, r_wires[0]), (r.b, *r_wires.last().unwrap())] {
                 let at = if end.1 == Anchor::Boundary {
                     t.apply(end.0).map_err(|_| FollowError::NoRoute {
                         from: r.a.0,
@@ -1279,11 +1284,13 @@ fn build(
             end_markers.push(source);
         }
         v.finish_reservations();
-        for (i, r) in runs.iter().enumerate() {
+        for (i, r) in runs.runs.iter().enumerate() {
             if detached[i] {
                 plan.fates.push((r.a.0, RunFate::Detached));
                 continue;
             }
+            let r_wires = runs.wires(r);
+            let r_labels = runs.labels(r);
             let a = t.apply(r.a.0).map_err(|_| FollowError::NoRoute {
                 from: r.a.0,
                 to: r.b.0,
@@ -1300,7 +1307,7 @@ fn build(
             };
             wires.clear();
             let rigid = r.b.1 == Anchor::Boundary
-                && r.wires
+                && r_wires
                     .iter()
                     .try_for_each(|id| {
                         wires.push(
@@ -1319,14 +1326,14 @@ fn build(
                     detached[i] = true;
                     continue 'restart;
                 }
-                let old = doc.wire(r.wires[0]).unwrap();
+                let old = doc.wire(r_wires[0]).unwrap();
                 let first_leg = if old.a.y == old.b.y {
                     Axis::Horizontal
                 } else {
                     Axis::Vertical
                 };
                 riding_old_pts.clear();
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         riding_old_pts.push(doc.label(id).unwrap().at);
                     }
@@ -1368,7 +1375,7 @@ fn build(
                 RunFate::Rerouted
             };
             if rigid {
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         let p = t.apply(doc.label(id).unwrap().at).map_err(|_| {
                             FollowError::NoRoute {
@@ -1386,7 +1393,7 @@ fn build(
                 // (ties nearer the unmoved end `b`), and the new run is split there.
                 run_split_pts.clear();
                 let has_unmoved_end = r.b.1 != Anchor::Boundary;
-                for &id in &r.labels {
+                for &id in r_labels {
                     if !items.contains(&ItemId::Label(id)) {
                         let old_at = doc.label(id).unwrap().at;
                         let p = nearest_lattice_point_on_run(old_at, wires, a, b, has_unmoved_end);
@@ -1406,9 +1413,9 @@ fn build(
             }
             // Insertion makes subsequent runs validate against every already planned segment.
             for &w in wires.iter() {
-                v.insert(w, r.wires[0]);
+                v.insert(w, r_wires[0]);
             }
-            plan.remove.extend_from_slice(&r.wires);
+            plan.remove.extend_from_slice(r_wires);
             plan.add.extend_from_slice(wires);
             plan.fates.push((r.a.0, fate));
         }
@@ -2749,7 +2756,7 @@ mod view_tests {
     //! query, the same pins, wires and bodies, and the same reservation and
     //! planned-wire ids.
     use super::*;
-    use crate::{GRID_NM, Label, Part, SymbolId};
+    use crate::{GRID_NM, Label, Part, Run, SymbolId};
     use proptest::prelude::*;
 
     fn g(x: i32, y: i32) -> Pt {
@@ -2942,12 +2949,15 @@ mod view_tests {
             d.boundary_points(&items, &mut boundary);
             let mut runs = Vec::new();
             d.affected_runs(&boundary, &mut runs);
+            let mut flat_runs = AffectedRunsBuf::default();
+            d.affected_runs_flat(&boundary, &mut flat_runs);
+            prop_assert_eq!(flat_runs.len(), runs.len());
             let detached: Vec<bool> = (0..runs.len())
                 .map(|i| detach.get(i).copied().unwrap_or(false))
                 .collect();
 
             let view = View::new(&d, &items, t)
-                .and_then(|mut v| v.reset(t, &runs, &detached).map(|()| v));
+                .and_then(|mut v| v.reset(t, &flat_runs, &detached).map(|()| v));
             let copy = materialize(&d, &items, t, &runs, &detached, &[], &[]);
             prop_assert_eq!(view.is_ok(), copy.is_ok());
             let (Ok(mut view), Ok(copy)) = (view, copy) else {
