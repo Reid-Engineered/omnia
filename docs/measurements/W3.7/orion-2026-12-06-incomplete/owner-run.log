@@ -1,0 +1,507 @@
+owner-run: live output /tmp/omnia-w37-live.uHBDzc; copied to /home/marcus/omnia-w37-owner-20261207T010043Z after the gate
+owner-run: sudo is needed once, now, for the governor and tailscaled
+Place your finger on the fingerprint reader
+Verification timed out
+owner-run: building origin/main 5e3f3a26bb263af92f89d160f5e5a816bb513254
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling libc v0.2.191
+   Compiling libm v0.2.16
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling bitflags v2.13.2
+   Compiling once_cell v1.21.4
+   Compiling num-traits v0.2.19
+   Compiling version_check v0.9.5
+   Compiling smallvec v1.16.5
+   Compiling bytemuck_derive v1.12.1
+   Compiling serde_derive v1.0.229
+   Compiling log v0.4.35
+   Compiling serde v1.0.229
+   Compiling bytemuck v1.25.2
+   Compiling pin-project-lite v0.2.17
+   Compiling crossbeam-utils v0.8.23
+   Compiling winnow v1.0.5
+   Compiling futures-core v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling foldhash v0.2.0
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling equivalent v1.0.3
+   Compiling memchr v2.8.3
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling parking v2.2.1
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling pkg-config v0.3.34
+   Compiling hashbrown v0.17.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling num-complex v0.4.6
+   Compiling cc v1.11.2
+   Compiling indexmap v2.14.2
+   Compiling synstructure v0.14.0
+   Compiling slab v0.4.12
+   Compiling libloading v0.8.9
+   Compiling stable_deref_trait v1.2.1
+   Compiling zerocopy v0.8.63
+   Compiling toml_edit v0.25.19+spec-1.1.0
+   Compiling zerofrom-derive v0.1.8
+   Compiling event-listener v5.4.2
+   Compiling concurrent-queue v2.5.0
+   Compiling zerocopy-derive v0.8.63
+   Compiling enumflags2_derive v0.7.12
+   Compiling getrandom v0.4.3
+   Compiling simd-adler32 v0.3.10
+   Compiling zerofrom v0.1.8
+   Compiling proc-macro-crate v3.5.0
+   Compiling event-listener-strategy v0.5.4
+   Compiling yoke-derive v0.8.4
+   Compiling zvariant_utils v4.2.0
+   Compiling fastrand v2.5.0
+   Compiling yoke v0.8.4
+   Compiling zvariant_derive v5.15.1
+   Compiling thiserror v2.0.21
+   Compiling adler2 v2.0.1
+   Compiling async-task v4.7.1
+   Compiling futures-lite v2.6.1
+   Compiling dlib v0.5.3
+   Compiling zerovec-derive v0.11.7
+   Compiling thiserror-impl v2.0.21
+   Compiling generic-array v0.14.7
+   Compiling arrayvec v0.7.8
+   Compiling async-channel v2.5.0
+   Compiling zerovec v0.11.9
+   Compiling wayland-sys v0.31.11
+   Compiling tracing-attributes v0.1.31
+   Compiling displaydoc v0.2.7
+   Compiling tracing-core v0.1.36
+   Compiling sha1_smol v1.0.1
+   Compiling typenum v1.20.1
+   Compiling tracing v0.1.44
+   Compiling uuid v1.29.2
+   Compiling miniz_oxide v0.9.1
+   Compiling polling v3.11.0
+   Compiling nano-gemm-codegen v0.2.1
+   Compiling scopeguard v1.2.0
+   Compiling crc32fast v1.5.5
+   Compiling cfg_aliases v0.2.2
+   Compiling writeable v0.6.4
+   Compiling lock_api v0.4.14
+   Compiling enumflags2 v0.7.12
+   Compiling zcheapstr v1.2.0
+   Compiling async-io v2.6.0
+   Compiling endi v1.1.1
+   Compiling paste v1.0.15
+   Compiling itoa v1.0.19
+   Compiling zvariant v5.15.1
+   Compiling tinystr v0.8.5
+   Compiling parking_lot_core v0.9.12
+   Compiling futures-sink v0.3.34
+   Compiling anyhow v1.0.104
+   Compiling litemap v0.8.3
+   Compiling zlib-rs v0.6.8
+   Compiling atomic-waker v1.1.2
+   Compiling zmij v1.0.23
+   Compiling zbus_names v4.3.5
+   Compiling piper v0.2.5
+   Compiling flate2 v1.1.11
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling half v2.7.1
+   Compiling pulp v0.22.3
+   Compiling raw-cpuid v11.6.0
+   Compiling serde_bytes v0.11.19
+   Compiling core_maths v0.1.1
+   Compiling errno v0.3.15
+   Compiling semver v1.0.28
+   Compiling static_assertions v1.1.0
+   Compiling utf_types v1.0.0
+   Compiling rustc-hash v2.1.3
+   Compiling serde_json v1.0.154
+   Compiling utf8_iter v1.1.0
+   Compiling rustc_version v0.4.1
+   Compiling signal-hook-registry v1.4.8
+   Compiling icu_provider v2.4.0
+   Compiling blocking v1.7.0
+   Compiling futures-channel v0.3.34
+   Compiling crypto-common v0.1.7
+   Compiling async-lock v3.5.0
+   Compiling futures-macro v0.3.34
+   Compiling num_cpus v1.17.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling getrandom v0.3.4
+   Compiling futures-task v0.3.34
+   Compiling reborrow v0.5.5
+   Compiling pulp-wasm-simd-flag v0.1.1
+   Compiling target-features v0.1.6
+   Compiling futures-util v0.3.34
+   Compiling parking_lot v0.12.5
+   Compiling async-signal v0.2.14
+   Compiling icu_collections v2.4.0
+   Compiling wayland-backend v0.3.17
+   Compiling ordered-stream v0.2.0
+   Compiling serde_repr v0.1.21
+   Compiling async-trait v0.1.92
+   Compiling slotmap v1.1.1
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling dyn-stack-macros v0.1.3
+   Compiling syn v1.0.109
+   Compiling crossbeam-deque v0.8.8
+   Compiling hex v0.4.3
+   Compiling allocator-api2 v0.2.21
+   Compiling siphasher v1.0.4
+   Compiling dyn-stack v0.13.2
+   Compiling hashbrown v0.16.1
+   Compiling async-process v2.5.0
+   Compiling quick-xml v0.41.0
+   Compiling async-executor v1.14.1
+   Compiling miniz_oxide v0.8.9
+   Compiling scoped-tls v1.0.1
+   Compiling wayland-client v0.31.15
+   Compiling rustc-hash v1.1.0
+   Compiling typeid v1.0.3
+   Compiling rayon-core v1.13.0
+   Compiling downcast-rs v1.2.1
+   Compiling raw-window-handle v0.6.2
+   Compiling naga-types v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling rand_core v0.9.5
+   Compiling wayland-scanner v0.31.11
+   Compiling ttf-parser v0.25.1
+   Compiling zbus_macros v5.19.0
+   Compiling naga v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling block-buffer v0.10.4
+   Compiling ppv-lite86 v0.2.21
+   Compiling async-broadcast v0.7.2
+   Compiling fdeflate v0.3.7
+   Compiling profiling-procmacros v1.0.18
+   Compiling zeroize_derive v1.5.0
+   Compiling async-recursion v1.2.0
+   Compiling memmap2 v0.9.12
+   Compiling subtle v2.6.1
+   Compiling float-cmp v0.9.0
+   Compiling seq-macro v0.3.6
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling unicode-width v0.2.3
+   Compiling roxmltree v0.20.0
+   Compiling pastey v0.2.3
+   Compiling byteorder v1.5.0
+   Compiling ash v0.38.0+1.3.281
+   Compiling bit-vec v0.10.2
+   Compiling macro_rules_attribute v0.2.3
+   Compiling fontconfig-parser v0.5.8
+   Compiling gemm-common v0.19.0
+   Compiling bit-set v0.11.1
+   Compiling codespan-reporting v0.13.1
+   Compiling strict-num v0.1.1
+   Compiling digest v0.10.7
+   Compiling zbus v5.19.0
+   Compiling zeroize v1.9.1
+   Compiling profiling v1.0.18
+   Compiling rand_chacha v0.9.0
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling zbus_xml v5.2.1
+   Compiling polycool v0.4.0
+   Compiling serde_spanned v1.1.3
+   Compiling enumn v0.1.14
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling khronos-egl v6.0.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling tinyvec v1.13.3
+   Compiling either v1.19.0
+   Compiling quick-error v2.0.1
+   Compiling arrayref v0.3.9
+   Compiling ref-cast v1.0.27
+   Compiling unicode-script v0.5.9
+   Compiling icu_locale_fallback_data v2.4.0
+   Compiling zune-core v0.5.3
+   Compiling nano-gemm-core v0.2.1
+   Compiling percent-encoding v2.3.2
+   Compiling weezl v0.1.12
+   Compiling zune-jpeg v0.5.15
+   Compiling form_urlencoded v1.2.3
+   Compiling tiny-skia-path v0.11.4
+   Compiling fontdb v0.23.0
+   Compiling zbus-lockstep v0.5.2
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling accesskit v0.24.1
+   Compiling kurbo v0.13.1
+   Compiling ron v0.12.3
+   Compiling idna_adapter v1.2.2
+   Compiling multiversion-macros v0.8.1
+   Compiling rand v0.9.5
+   Compiling wgpu-types v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling futures-executor v0.3.34
+   Compiling wgpu-hal v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling num-integer v0.1.47
+   Compiling euclid v0.22.14
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling bytes v1.12.1
+   Compiling ztracing v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling unicode-ccc v0.4.0
+   Compiling unicode-bidi-mirroring v0.4.0
+   Compiling bitflags v1.3.2
+   Compiling heck v0.5.0
+   Compiling byteorder-lite v0.1.0
+   Compiling unicode-properties v0.1.3
+   Compiling gimli v0.34.0
+   Compiling unicode-bidi v0.3.18
+   Compiling unicode-segmentation v1.13.3
+   Compiling icu_segmenter_data v2.4.0
+   Compiling heapless v0.9.3
+   Compiling presser v0.3.1
+   Compiling color_quant v1.1.0
+   Compiling convert_case v0.10.0
+   Compiling gpu-allocator v0.28.0
+   Compiling gif v0.14.2
+   Compiling addr2line v0.27.1
+   Compiling image-webp v0.2.4
+   Compiling rustybuzz v0.20.1
+   Compiling phf_shared v0.13.1
+   Compiling png v0.17.16
+   Compiling schemars_derive v1.2.3
+   Compiling http v1.5.0
+   Compiling futures v0.3.34
+   Compiling wgpu-naga-bridge v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling multiversion v0.8.1
+   Compiling idna v1.1.0
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling svgtypes v0.16.2
+   Compiling embed-resource v3.0.12
+   Compiling zbus-lockstep-macros v0.5.2
+   Compiling rayon v1.12.0
+   Compiling hash32 v0.3.1
+   Compiling interpol v0.2.1
+   Compiling wgpu-sync v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling pathfinder_simd v0.5.6
+   Compiling spin v0.9.9
+   Compiling nano-gemm-f64 v0.2.1
+   Compiling nano-gemm-c64 v0.2.1
+   Compiling nano-gemm-f32 v0.2.1
+   Compiling nano-gemm-c32 v0.2.1
+   Compiling block-padding v0.3.3
+   Compiling zune-inflate v0.2.54
+   Compiling freetype-sys v0.20.1
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling roxmltree v0.21.2
+   Compiling object v0.40.0
+   Compiling aho-corasick v1.1.5
+   Compiling ordered-float v5.5.1
+   Compiling font-types v0.12.7
+   Compiling font-types v0.11.3
+   Compiling simplecss v0.2.2
+   Compiling smol_str v0.3.7
+   Compiling pico-args v0.5.0
+   Compiling data-url v0.3.2
+   Compiling base64 v0.22.1
+   Compiling ryu v1.0.23
+   Compiling lebe v0.5.3
+   Compiling imagesize v0.14.0
+   Compiling rustversion v1.0.23
+   Compiling unicode-vo v0.1.0
+   Compiling ztracing_macro v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling fax v0.2.7
+   Compiling dyn-clone v1.0.20
+   Compiling pxfm v0.1.30
+   Compiling bit_field v0.10.4
+   Compiling iana-time-zone v0.1.65
+   Compiling rustc-demangle v0.1.28
+   Compiling xmlwriter v0.1.0
+   Compiling renderdoc-sys v1.1.0
+   Compiling defer v0.2.1
+   Compiling regex-syntax v0.8.11
+   Compiling glow v0.18.0
+   Compiling regex-automata v0.4.18
+   Compiling moxcms v0.8.1
+   Compiling private-gemm-x86 v0.1.22
+   Compiling backtrace v0.3.77
+   Compiling usvg v0.46.0
+   Compiling chrono v0.4.45
+   Compiling exr v1.74.3
+   Compiling schemars v1.2.3
+   Compiling tiff v0.11.3
+   Compiling phf_generator v0.13.1
+   Compiling serde_urlencoded v0.7.1
+   Compiling read-fonts v0.37.0
+   Compiling read-fonts v0.41.0
+   Compiling inout v0.1.4
+   Compiling flume v0.12.0
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling atspi-common v0.13.0
+   Compiling icu_locale_fallback v2.4.0
+   Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling url v2.5.9
+   Compiling http-body v1.1.0
+   Compiling tiny-skia v0.11.4
+   Compiling derive_more-impl v2.1.1
+   Compiling strum_macros v0.28.0
+   Compiling lyon_geom v1.0.20
+   Compiling wayland-protocols v0.32.13
+   Compiling png v0.18.1
+   Compiling gpui_util v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling wgpu-core v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling crossbeam-channel v0.5.17
+   Compiling qoi v0.4.1
+   Compiling rgb v0.8.53
+   Compiling derive_refineable v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling equator-macro v0.2.1
+   Compiling pin-project-internal v1.1.13
+   Compiling matrixmultiply v0.3.11
+   Compiling cpufeatures v0.2.17
+   Compiling option-ext v0.2.0
+   Compiling web-time v1.1.0
+   Compiling svg_fmt v0.4.5
+   Compiling litrs v1.0.1
+   Compiling pin-project v1.1.13
+   Compiling etagere v0.2.15
+   Compiling scheduler v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling dirs-sys v0.5.0
+   Compiling document-features v0.2.12
+   Compiling refineable v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling equator v0.2.2
+   Compiling thread-tree v0.3.3
+   Compiling resvg v0.46.0
+   Compiling image v0.25.10
+   Compiling collections v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling lyon_path v1.0.19
+   Compiling strum v0.28.0
+   Compiling derive_more v2.1.1
+   Compiling icu_segmenter v2.4.0
+   Compiling skrifa v0.44.0
+   Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling sum_tree v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling cipher v0.4.4
+   Compiling phf_macros v0.13.1
+   Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling regex v1.13.1
+   Compiling wgpu-core-deps-linux-android-bsd v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling gpui_macros v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling num-bigint v0.4.8
+   Compiling num-iter v0.1.46
+   Compiling itertools v0.14.0
+   Compiling gemm-c32 v0.19.0
+   Compiling gemm-c64 v0.19.0
+   Compiling gemm-f32 v0.19.0
+   Compiling gemm-f64 v0.19.0
+   Compiling hmac v0.12.1
+   Compiling hdrhistogram v7.6.0
+   Compiling taffy v0.15.0
+   Compiling qd v0.8.0
+   Compiling spin v0.10.1
+   Compiling wgpu v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling lambert_w v1.2.34
+   Compiling zbus_utils v6.1.0
+   Compiling socket2 v0.6.5
+   Compiling pollster v0.4.0
+   Compiling yazi v0.2.2
+   Compiling zed-font-kit v0.14.1-zed (https://github.com/zed-industries/font-kit?rev=94b0f28166665e8fd2f53ff6d268a14955c82269#94b0f281)
+   Compiling waker-fn v1.2.0
+   Compiling num-bigint-dig v0.9.1
+   Compiling inventory v0.3.25
+   Compiling thiserror v1.0.69
+   Compiling rawpointer v0.2.1
+   Compiling zeno v0.3.3
+   Compiling same-file v1.0.6
+   Compiling seahash v4.1.0
+   Compiling equator-macro v0.6.0
+   Compiling generativity v1.2.1
+   Compiling equator v0.6.0
+   Compiling faer-traits v0.24.0
+   Compiling walkdir v2.5.0
+   Compiling swash v0.2.10
+   Compiling zbus_macros v6.3.0
+   Compiling zruntime v0.2.3
+   Compiling puruspe v0.4.4
+   Compiling phf v0.13.1
+   Compiling gemm v0.19.0
+   Compiling num-rational v0.4.2
+   Compiling nano-gemm v0.2.2
+   Compiling constant_time_eq v0.6.1
+   Compiling pathfinder_geometry v0.5.1
+   Compiling dirs v6.0.0
+   Compiling sha2 v0.10.9
+   Compiling harfrust v0.5.2
+   Compiling skrifa v0.40.0
+   Compiling atspi-proxies v0.13.0
+   Compiling accesskit_consumer v0.38.0
+   Compiling peroxide-ad v0.3.0
+   Compiling async-fs v2.2.0
+   Compiling thiserror-impl v1.0.69
+   Compiling is-docker v0.2.0
+   Compiling rangemap v1.8.0
+   Compiling self_cell v1.3.0
+   Compiling lazy_static v1.5.1
+   Compiling float-ord v0.3.2
+   Compiling sys-locale v0.3.2
+   Compiling order-stat v0.1.3
+   Compiling linebender_resource_handle v0.1.1
+   Compiling unicode-linebreak v0.1.5
+   Compiling peroxide-num v0.1.4
+   Compiling peroxide v0.43.1
+   Compiling cosmic-text v0.19.0
+   Compiling zbus v6.3.0
+   Compiling is-wsl v0.4.0
+   Compiling accesskit_atspi_common v0.19.1
+   Compiling atspi v0.29.0
+   Compiling faer v0.24.4
+   Compiling num v0.4.3
+   Compiling pbkdf2 v0.12.2
+   Compiling hkdf v0.12.4
+   Compiling aes v0.8.4
+   Compiling cbc v0.1.2
+   Compiling ashpd v0.13.13
+   Compiling md-5 v0.10.6
+   Compiling async-net v2.0.0
+   Compiling calloop v0.14.5
+   Compiling xcursor v0.3.11
+   Compiling xkeysym v0.2.1
+   Compiling xkbcommon v0.8.0
+   Compiling wayland-cursor v0.31.14
+   Compiling calloop-wayland-source v0.4.1
+   Compiling smol v2.0.2
+   Compiling oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
+   Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling notify-rust v4.19.0
+   Compiling accesskit_unix v0.22.1
+   Compiling open v5.4.5
+   Compiling risc-c-core v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling filedescriptor v0.8.3
+   Compiling wayland-protocols-wlr v0.3.12
+   Compiling wayland-protocols-plasma v0.3.12
+   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling typed-path v0.13.0
+   Compiling zip v9.6.0
+   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling risc-c-netlist v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling omnia-theme v0.1.0 (/home/marcus/omnia/crates/omnia-theme)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling risc-c v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-bench` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 13m 02s
+owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
+s100 1/10 start-empty
+incomplete: expected active eDP-1 panel: dpms mode for screen eDP-1: off
+
+owner-run: gate exit 2 (incomplete)
