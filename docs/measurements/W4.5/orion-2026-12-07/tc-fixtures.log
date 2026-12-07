@@ -1,0 +1,202 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling smallvec v1.16.5
+   Compiling num-traits v0.2.19
+   Compiling bitflags v2.13.2
+   Compiling futures-core v0.3.34
+   Compiling bytemuck v1.25.2
+   Compiling serde_core v1.0.229
+   Compiling hashbrown v0.17.1
+   Compiling futures-channel v0.3.34
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling indexmap v2.14.2
+   Compiling futures-io v0.3.34
+   Compiling winnow v1.0.5
+   Compiling serde_json v1.0.157
+   Compiling slab v0.4.12
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling getrandom v0.4.3
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling tiny-skia-path v0.11.4
+   Compiling synstructure v0.14.0
+   Compiling serde_derive_internals v0.30.0
+   Compiling kurbo v0.13.1
+   Compiling parking_lot_core v0.9.12
+   Compiling zerocopy-derive v0.8.63
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling zerofrom v0.1.8
+   Compiling displaydoc v0.2.7
+   Compiling yoke v0.8.4
+   Compiling serde_derive v1.0.229
+   Compiling zerocopy v0.8.63
+   Compiling zerotrie v0.2.5
+   Compiling zerovec v0.11.9
+   Compiling futures-macro v0.3.34
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling icu_locale_core v2.4.0
+   Compiling serde v1.0.229
+   Compiling futures-util v0.3.34
+   Compiling ref-cast-impl v1.0.27
+   Compiling icu_provider v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling half v2.7.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling tracing-attributes v0.1.31
+   Compiling multiversion-macros v0.8.1
+   Compiling futures-executor v0.3.34
+   Compiling idna_adapter v1.2.2
+   Compiling euclid v0.22.14
+   Compiling byteorder v1.5.0
+   Compiling event-listener v5.4.2
+   Compiling rustybuzz v0.20.1
+   Compiling hash32 v0.3.1
+   Compiling tracing v0.1.44
+   Compiling svgtypes v0.16.2
+   Compiling multiversion v0.8.1
+   Compiling futures v0.3.34
+   Compiling idna v1.1.0
+   Compiling rand_chacha v0.9.0
+   Compiling ref-cast v1.0.27
+   Compiling parking_lot v0.12.5
+   Compiling schemars_derive v1.2.3
+   Compiling embed-resource v3.0.12
+   Compiling exr v1.74.3
+   Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling tiff v0.11.3
+   Compiling schemars v1.2.3
+   Compiling usvg v0.46.0
+   Compiling moxcms v0.8.1
+   Compiling ztracing v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling chrono v0.4.45
+   Compiling serde_urlencoded v0.7.1
+   Compiling flume v0.12.0
+   Compiling ron v0.12.3
+   Compiling icu_locale_fallback v2.4.0
+   Compiling uuid v1.29.2
+   Compiling rand v0.9.5
+   Compiling url v2.5.9
+   Compiling lyon_geom v1.0.20
+   Compiling derive_more-impl v2.1.1
+   Compiling tiny-skia v0.11.4
+   Compiling heapless v0.9.3
+   Compiling event-listener-strategy v0.5.4
+   Compiling strum_macros v0.28.0
+   Compiling thiserror-impl v2.0.21
+   Compiling pin-project-internal v1.1.13
+   Compiling derive_refineable v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling enumn v0.1.14
+   Compiling profiling-procmacros v1.0.18
+   Compiling png v0.18.1
+   Compiling rgb v0.8.53
+   Compiling qoi v0.4.1
+   Compiling concurrent-queue v2.5.0
+   Compiling etagere v0.2.15
+   Compiling async-channel v2.5.0
+   Compiling scheduler v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling resvg v0.46.0
+   Compiling image v0.25.10
+   Compiling refineable v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling profiling v1.0.18
+   Compiling collections v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling pin-project v1.1.13
+   Compiling accesskit v0.24.1
+   Compiling strum v0.28.0
+   Compiling thiserror v2.0.21
+   Compiling derive_more v2.1.1
+   Compiling sum_tree v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling icu_segmenter v2.4.0
+   Compiling lyon_path v1.0.19
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling gpui_macros v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling taffy v0.15.0
+   Compiling raw-window-handle v0.6.2
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-wiring-tests v0.1.0 (/home/marcus/omnia/tests/wiring)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 57s
+     Running unittests src/lib.rs (target/debug/deps/omnia_wiring_tests-91807c38241b3b46)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scenarios.rs (target/debug/deps/scenarios-093a0b96cde8ab91)
+
+running 1 test
++--------------+--------+----------------------------------------------------------+
+| id           | result | detail                                                   |
++--------------+--------+----------------------------------------------------------+
+| TC-move-01   | PASS   | 3 parts, 4 wires, 0 labels                               |
+| TC-move-02   | PASS   | 10 parts, 9 wires, 0 labels                              |
+| TC-move-03   | PASS   | 11 parts, 10 wires, 0 labels                             |
+| TC-move-04   | PASS   | 11 parts, 10 wires, 0 labels                             |
+| TC-move-05   | PASS   | 3 parts, 4 wires, 0 labels                               |
+| TC-move-06   | PASS   | 2 parts, 3 wires, 0 labels                               |
+| TC-move-07   | PASS   | 2 parts, 3 wires, 0 labels                               |
+| TC-move-08   | PASS   | 3 parts, 1 wires, 0 labels                               |
+| TC-move-09   | PASS   | 2 parts, 3 wires, 0 labels                               |
+| TC-move-10   | PASS   | 20 parts, 20 wires, 0 labels                             |
+| TC-move-11   | PASS   | 3 parts, 4 wires, 0 labels                               |
+| TC-move-12   | PASS   | 3 parts, 3 wires, 0 labels                               |
+| TC-move-13   | PASS   | refused (Pin { part: PartId(3), pin: 0 }), doc unchanged |
+| TC-move-14   | PASS   | 1 parts, 2 wires, 0 labels                               |
+| TC-move-15   | PASS   | 3 parts, 4 wires, 0 labels                               |
+| TC-move-16   | PASS   | 2 parts, 0 wires, 0 labels                               |
+| TC-move-17   | PASS   | 2 parts, 3 wires, 0 labels                               |
+| TC-count-01  | PASS   | connected_pins = 9                                       |
+| TC-count-02  | PASS   | connected_pins = 1                                       |
+| TC-snap-01   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-02   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-03   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-04   | PASS   | 2 snap probe(s) matched                                  |
+| TC-snap-05   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-06   | PASS   | 2 snap probe(s) matched                                  |
+| TC-snap-07   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-08   | PASS   | 1 snap probe(s) matched                                  |
+| TC-snap-09   | PASS   | 2 zoom(s) x 8 probe(s) invariant                         |
+| TC-corner-01 | PASS   | 0 parts, 2 wires, 0 labels                               |
+| TC-corner-02 | PASS   | 0 parts, 2 wires, 0 labels                               |
+| TC-corner-03 | PASS   | 0 parts, 2 wires, 0 labels                               |
+| TC-corner-04 | PASS   | 0 parts, 2 wires, 0 labels                               |
+| TC-seg-01    | PASS   | 2 parts, 3 wires, 0 labels                               |
+| TC-seg-02    | PASS   | 1 parts, 2 wires, 0 labels                               |
+| TC-seg-03    | PASS   | refused (Pin { part: PartId(1), pin: 0 }), doc unchanged |
+| TC-seg-04    | PASS   | 2 parts, 2 wires, 0 labels                               |
+| TC-band-01   | PASS   | selected [Part(PartId(0))]                               |
+| TC-band-02   | PASS   | selected [Part(PartId(0))]                               |
+| TC-band-03   | PASS   | selected [Part(PartId(0))]                               |
+| TC-band-04   | PASS   | selected [Part(PartId(0))]                               |
+| TC-band-05   | PASS   | selected []                                              |
+| TC-band-06   | PASS   | selected []                                              |
+| TC-band-07   | PASS   | selected []                                              |
+| TC-band-08   | PASS   | selected []                                              |
+| TC-band-09   | PASS   | selected [Part(PartId(1)), Label(LabelId(0))]            |
+| TC-label-01  | PASS   | 2 parts, 3 wires, 1 labels                               |
+| TC-label-02  | PASS   | 2 parts, 2 wires, 1 labels                               |
+| TC-label-03  | PASS   | 11 parts, 30 wires, 1 labels                             |
+| TC-label-04  | PASS   | 2 parts, 3 wires, 1 labels                               |
+| TC-del-01    | PASS   | 1 parts, 1 wires, 1 labels                               |
+| TC-del-02    | PASS   | 1 parts, 5 wires, 1 labels                               |
+| TC-del-03    | PASS   | 0 parts, 1 wires, 0 labels                               |
++--------------+--------+----------------------------------------------------------+
+Total: 52/52 passed
+test w4_1_wiring_scenario_fixtures ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+   Doc-tests omnia_wiring_tests
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

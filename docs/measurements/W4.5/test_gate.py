@@ -102,8 +102,8 @@ def write_campaign(root, p99_10k=0.0012, p99_dense=0.0018):
         for identity in order:
             tag, rep, case = identity
             cond = make_conditions(1.0)
-            journal.write(json.dumps({"run": identity, "phase": "before", "conditions": cond, "returncode": None}) + "\n")
-            journal.write(json.dumps({"run": identity, "phase": "after", "conditions": cond, "returncode": 0}) + "\n")
+            gate.reference.write_record(journal, identity, "before", cond, None)
+            gate.reference.write_record(journal, identity, "after", cond, 0)
             val = p99_10k if case == "hit-10k-snap" else p99_dense
             if callable(val):
                 val = val(rep)
@@ -184,7 +184,7 @@ class TestW45Gate(unittest.TestCase):
             write_campaign(campaign)
             lines = (campaign / "runs.jsonl").read_text(encoding="utf-8").splitlines()
             rec = json.loads(lines[1])
-            rec["returncode"] = 1
+            rec["exit"] = 1
             lines[1] = json.dumps(rec)
             (campaign / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
             with self.assertRaises(ValueError):

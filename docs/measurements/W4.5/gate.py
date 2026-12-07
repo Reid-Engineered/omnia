@@ -303,10 +303,10 @@ def verify_journal(campaign, expected_order, scale):
         after = records[idx * 2 + 1]
         if before.get("phase") != "before" or after.get("phase") != "after":
             raise ValueError("malformed before/after phase sequence in runs.jsonl")
-        if before.get("run") != identity or after.get("run") != identity:
+        if before.get("case") != identity or after.get("case") != identity:
             raise ValueError(f"run identity mismatch at index {idx}")
-        if before.get("returncode") is not None or after.get("returncode") != 0:
-            raise ValueError(f"non-zero returncode recorded at index {idx}")
+        if before.get("exit") is not None or after.get("exit") != 0:
+            raise ValueError(f"non-zero exit code recorded at index {idx}")
         validate_w45_conditions(before["conditions"], scale)
         validate_w45_conditions(after["conditions"], scale)
 
