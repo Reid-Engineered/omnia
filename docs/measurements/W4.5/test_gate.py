@@ -189,6 +189,53 @@ class TestW45Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.summarize(campaign)
 
+    def test_rejects_forged_unreachable_classes_and_probe_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = Path(tmp) / "forged-unreachable"
+            write_campaign(campaign)
+            p = campaign / "cpu" / "hit-dense-snap-1.json"
+            rep = json.loads(p.read_text(encoding="utf-8"))
+            rep["unreachable_classes"] = ["pin", "wire_end", "junction", "wire_body"]
+            rep["probes"] = 1
+            rep["classes"] = {"pin": 0, "wire_end": 0, "junction": 0, "wire_body": 0, "grid": 20000}
+            rep["probe_classes"] = {"pin": 0, "wire_end": 0, "junction": 0, "wire_body": 0, "grid": 1}
+            p.write_text(json.dumps(rep), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(campaign)
+
+    def test_rejects_missing_provenance_hash_or_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = Path(tmp) / "missing-hash"
+            write_campaign(campaign)
+            for name in ("binary-before.json", "binary-after.json"):
+                fp = json.loads((campaign / name).read_text(encoding="utf-8"))
+                del fp["bench"]["sha256"]
+                (campaign / name).write_text(json.dumps(fp), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(campaign)
+
+    def test_rejects_missing_profile_fields_and_forbidden_processes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c1 = Path(tmp) / "missing-profile"
+            write_campaign(c1)
+            lines = (c1 / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+            rec = json.loads(lines[0])
+            del rec["conditions"]["power_profile"]
+            lines[0] = json.dumps(rec)
+            (c1 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(c1)
+
+            c2 = Path(tmp) / "busy-cargo"
+            write_campaign(c2)
+            lines = (c2 / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+            rec = json.loads(lines[0])
+            rec["conditions"]["processes"] = ["omnia-bench", "/home/user/.cargo/bin/cargo"]
+            lines[0] = json.dumps(rec)
+            (c2 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(c2)
+
 
 if __name__ == "__main__":
     unittest.main()

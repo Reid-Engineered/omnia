@@ -27,6 +27,53 @@ SHEETS = {
     "hit-dense-snap": "dense",
 }
 CLASSES = ("pin", "wire_end", "junction", "wire_body", "grid")
+EXPECTED_SNAP = {
+    "10k": {
+        "unreachable": {"junction", "wire_body"},
+        "probes": 135130,
+        "classes": {
+            "pin": 9845,
+            "wire_end": 7253,
+            "junction": 0,
+            "wire_body": 0,
+            "grid": 2902,
+        },
+        "probe_classes": {
+            "pin": 66352,
+            "wire_end": 48978,
+            "junction": 0,
+            "wire_body": 0,
+            "grid": 19800,
+        },
+    },
+    "dense": {
+        "unreachable": {"wire_body"},
+        "probes": 63553,
+        "classes": {
+            "pin": 5721,
+            "wire_end": 11130,
+            "junction": 424,
+            "wire_body": 0,
+            "grid": 2725,
+        },
+        "probe_classes": {
+            "pin": 18213,
+            "wire_end": 35264,
+            "junction": 1417,
+            "wire_body": 0,
+            "grid": 8659,
+        },
+    },
+}
+FORBIDDEN_PROCESSES = {
+    "t3code",
+    "t3-code",
+    "claude",
+    "claude-code",
+    "codex",
+    "cargo",
+    "rustc",
+}
 SAMPLES = 20000
 RADIUS_NM = 1270000
 GRID_NM = 2540000
@@ -72,7 +119,7 @@ def collect(bench, output):
 
     initial = reference.capture()
     scale = initial["panel"]["scale"]
-    reference.validate_conditions(initial, scale)
+    validate_w45_conditions(initial, scale)
 
     output.mkdir(parents=True)
     (output / "status.txt").write_text("incomplete\n", encoding="utf-8")
@@ -108,7 +155,7 @@ def collect(bench, output):
                 print(f"{tag} {repetition}/{REPETITIONS} {case}", flush=True)
                 before = reference.capture()
                 reference.write_record(journal, identity, "before", before, None)
-                reference.validate_conditions(before, scale)
+                validate_w45_conditions(before, scale)
                 with stem.with_suffix(".log").open("xb") as log:
                     result = subprocess.run(
                         argv,
@@ -120,7 +167,7 @@ def collect(bench, output):
                 after = reference.capture()
                 reference.write_record(journal, identity, "after", after, result.returncode)
                 result.check_returncode()
-                reference.validate_conditions(after, scale)
+                validate_w45_conditions(after, scale)
     finally:
         record_binary("after")
 
@@ -145,22 +192,27 @@ def read_hit_snap(report, case):
     if (report.get("parts"), report.get("wires")) != reference.SCENE_COUNTS[sheet]:
         raise ValueError("unexpected stress sheet item counts")
 
+    expected = EXPECTED_SNAP[sheet]
     unreachable = set(report.get("unreachable_classes", []))
-    if not unreachable.issubset(CLASSES):
-        raise ValueError(f"unknown unreachable_classes: {unreachable}")
+    if unreachable != expected["unreachable"]:
+        raise ValueError(
+            f"unexpected unreachable_classes on {sheet}: {sorted(unreachable)} "
+            f"(expected {sorted(expected['unreachable'])})"
+        )
     classes = report.get("classes") or {}
     probe_classes = report.get("probe_classes") or {}
     if set(classes) != set(CLASSES) or set(probe_classes) != set(CLASSES):
         raise ValueError("missing snap class counts")
-    timed_total = sum(reference.integer_count(classes[c]) for c in CLASSES)
-    probe_total = sum(reference.integer_count(probe_classes[c]) for c in CLASSES)
+    timed_counts = {c: reference.integer_count(classes[c]) for c in CLASSES}
+    probe_counts = {c: reference.integer_count(probe_classes[c]) for c in CLASSES}
     probes = reference.integer_count(report.get("probes"))
-    if timed_total != SAMPLES or probe_total != probes or probes == 0:
-        raise ValueError("inconsistent timed or total snap probe counts")
-    for name in CLASSES:
-        if name not in unreachable:
-            if reference.integer_count(classes[name]) == 0 or reference.integer_count(probe_classes[name]) == 0:
-                raise ValueError(f"reachable snap class {name} had zero count on {sheet}")
+    if (
+        sum(timed_counts.values()) != SAMPLES
+        or probes != expected["probes"]
+        or timed_counts != expected["classes"]
+        or probe_counts != expected["probe_classes"]
+    ):
+        raise ValueError(f"snap probe/class counts drifted from frozen {sheet} workload")
 
     snap_ms = (report.get("metrics") or {}).get("snap_ms") or {}
     p50 = reference.metric(snap_ms["p50"])
@@ -169,6 +221,26 @@ def read_hit_snap(report, case):
     if not (0 < p50 <= p99 <= maximum):
         raise ValueError(f"invalid snap_ms timing metrics: {snap_ms}")
     return p99, maximum
+
+
+def is_hex(value, length):
+    return isinstance(value, str) and len(value) == length and all(c in "0123456789abcdef" for c in value.lower())
+
+
+def validate_w45_conditions(conditions, scale):
+    reference.validate_conditions(conditions, scale)
+    if "power_profile" not in conditions or "platform_profile" not in conditions:
+        raise ValueError("condition snapshot missing power_profile or platform_profile")
+    procs = conditions.get("processes") or []
+    for entry in procs:
+        if not isinstance(entry, str):
+            continue
+        tokens = set()
+        for tok in entry.lower().split():
+            for part in tok.split("/"):
+                tokens.add(part)
+        if tokens & FORBIDDEN_PROCESSES:
+            raise ValueError(f"forbidden build/agent process active during timing: {entry}")
 
 
 def verify_journal(campaign, expected_order, scale):
@@ -188,8 +260,8 @@ def verify_journal(campaign, expected_order, scale):
             raise ValueError(f"run identity mismatch at index {idx}")
         if before.get("returncode") is not None or after.get("returncode") != 0:
             raise ValueError(f"non-zero returncode recorded at index {idx}")
-        reference.validate_conditions(before["conditions"], scale)
-        reference.validate_conditions(after["conditions"], scale)
+        validate_w45_conditions(before["conditions"], scale)
+        validate_w45_conditions(after["conditions"], scale)
 
 
 def summarize(campaign):
@@ -209,8 +281,14 @@ def summarize(campaign):
     after_bin = reference.load(campaign / "binary-after.json")
     if before_bin != after_bin or set(before_bin) != {"bench"}:
         raise ValueError("binary fingerprint changed or missing")
-    if before_bin["bench"].get("tracked_status") != "":
-        raise ValueError("campaign ran on a dirty tracked checkout")
+    bench_fp = before_bin["bench"]
+    if (
+        not isinstance(bench_fp, dict)
+        or not is_hex(bench_fp.get("sha256"), 64)
+        or not is_hex(bench_fp.get("commit"), 40)
+        or bench_fp.get("tracked_status") != ""
+    ):
+        raise ValueError(f"invalid or dirty binary provenance: {bench_fp}")
 
     expected_order = schedule()
     recorded_order = reference.load(campaign / "order.json")
