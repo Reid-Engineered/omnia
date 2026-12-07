@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Collect or replay the W4.5 WB5 snap-rules Orion campaign (canvas plan §2.1)."""
+
+import argparse
+from collections import defaultdict
+from contextlib import redirect_stdout
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import platform
+from statistics import median
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+spec = importlib.util.spec_from_file_location("w37_gate", HERE.parent / "W3.7/gate.py")
+reference = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reference)
+
+CASES = ("hit-10k-snap", "hit-dense-snap")
+SHEETS = {
+    "hit-10k-snap": "10k",
+    "hit-dense-snap": "dense",
+}
+CLASSES = ("pin", "wire_end", "junction", "wire_body", "grid")
+SAMPLES = 20000
+RADIUS_NM = 1270000
+GRID_NM = 2540000
+WB5_LIMIT_MS = 0.2
+REPETITIONS = reference.REPETITIONS
+
+
+def schedule():
+    """Ten interleaved, rotating repetitions of hit-10k-snap and hit-dense-snap."""
+    order = []
+    for index in range(REPETITIONS):
+        offset = index % len(CASES)
+        for case in CASES[offset:] + CASES[:offset]:
+            order.append(["cpu", index + 1, case])
+    return order
+
+
+def invocation(case, stem, bench):
+    sheet = SHEETS[case]
+    return [
+        str(bench),
+        "hit",
+        "--sheet",
+        sheet,
+        "--snap",
+        "--json",
+        str(stem.with_suffix(".json")),
+    ]
+
+
+def collect(bench, output):
+    if platform.system() != "Linux" or os.environ.get("XDG_SESSION_TYPE") != "wayland":
+        raise ValueError("run on Orion in its local Wayland session")
+    cpu = next(
+        line.split(":", 1)[1].strip()
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines()
+        if line.startswith("model name")
+    )
+    if reference.CPU not in cpu or not bench.is_file() or not os.access(bench, os.X_OK):
+        raise ValueError("expected Orion's CPU and a prebuilt release omnia-bench executable")
+    if reference.command("git", "-C", ROOT, "status", "--porcelain"):
+        raise ValueError("run from a clean source checkout")
+
+    initial = reference.capture()
+    scale = initial["panel"]["scale"]
+    reference.validate_conditions(initial, scale)
+
+    output.mkdir(parents=True)
+    (output / "status.txt").write_text("incomplete\n", encoding="utf-8")
+    (output / "cpu").mkdir()
+
+    def record_binary(phase):
+        reference.dump(
+            output / f"binary-{phase}.json",
+            {"bench": reference.fingerprint(bench)},
+        )
+
+    reference.dump(
+        output / "hardware.json",
+        {
+            "cpu": cpu,
+            "os": reference.command("uname", "-a"),
+            "session": "wayland",
+            "panel": reference.PANEL,
+            "scale": scale,
+            "rustc": reference.command("rustc", "-vV"),
+        },
+    )
+    order = schedule()
+    reference.dump(output / "order.json", order)
+    record_binary("before")
+
+    try:
+        with (output / "runs.jsonl").open("x", encoding="utf-8") as journal:
+            for identity in order:
+                tag, repetition, case = identity
+                stem = output / tag / f"{case}-{repetition}"
+                argv = invocation(case, stem, bench)
+                print(f"{tag} {repetition}/{REPETITIONS} {case}", flush=True)
+                before = reference.capture()
+                reference.write_record(journal, identity, "before", before, None)
+                reference.validate_conditions(before, scale)
+                with stem.with_suffix(".log").open("xb") as log:
+                    result = subprocess.run(
+                        argv,
+                        cwd=ROOT,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        timeout=180,
+                    )
+                after = reference.capture()
+                reference.write_record(journal, identity, "after", after, result.returncode)
+                result.check_returncode()
+                reference.validate_conditions(after, scale)
+    finally:
+        record_binary("after")
+
+
+def read_hit_snap(report, case):
+    sheet = SHEETS[case]
+    if report.get("schema") != 1 or report.get("kind") != "hit":
+        raise ValueError("unexpected hit report schema or kind")
+    expected_config = {
+        "sheet": sheet,
+        "seed": 42,
+        "samples": SAMPLES,
+        "snap": True,
+        "radius_nm": RADIUS_NM,
+        "grid_nm": GRID_NM,
+    }
+    if report.get("config") != expected_config:
+        raise ValueError(f"unexpected hit-snap config: {report.get('config')}")
+    env = report.get("environment") or {}
+    if env.get("os") != "linux":
+        raise ValueError(f"expected Linux reference environment, got {env}")
+    if (report.get("parts"), report.get("wires")) != reference.SCENE_COUNTS[sheet]:
+        raise ValueError("unexpected stress sheet item counts")
+
+    unreachable = set(report.get("unreachable_classes", []))
+    if not unreachable.issubset(CLASSES):
+        raise ValueError(f"unknown unreachable_classes: {unreachable}")
+    classes = report.get("classes") or {}
+    probe_classes = report.get("probe_classes") or {}
+    if set(classes) != set(CLASSES) or set(probe_classes) != set(CLASSES):
+        raise ValueError("missing snap class counts")
+    timed_total = sum(reference.integer_count(classes[c]) for c in CLASSES)
+    probe_total = sum(reference.integer_count(probe_classes[c]) for c in CLASSES)
+    probes = reference.integer_count(report.get("probes"))
+    if timed_total != SAMPLES or probe_total != probes or probes == 0:
+        raise ValueError("inconsistent timed or total snap probe counts")
+    for name in CLASSES:
+        if name not in unreachable:
+            if reference.integer_count(classes[name]) == 0 or reference.integer_count(probe_classes[name]) == 0:
+                raise ValueError(f"reachable snap class {name} had zero count on {sheet}")
+
+    snap_ms = (report.get("metrics") or {}).get("snap_ms") or {}
+    p50 = reference.metric(snap_ms["p50"])
+    p99 = reference.metric(snap_ms["p99"])
+    maximum = reference.metric(snap_ms["max"])
+    if not (0 < p50 <= p99 <= maximum):
+        raise ValueError(f"invalid snap_ms timing metrics: {snap_ms}")
+    return p99, maximum
+
+
+def verify_journal(campaign, expected_order, scale):
+    records = [
+        json.loads(line)
+        for line in (campaign / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if len(records) != len(expected_order) * 2:
+        raise ValueError(f"expected {len(expected_order) * 2} journal records, got {len(records)}")
+    for idx, identity in enumerate(expected_order):
+        before = records[idx * 2]
+        after = records[idx * 2 + 1]
+        if before.get("phase") != "before" or after.get("phase") != "after":
+            raise ValueError("malformed before/after phase sequence in runs.jsonl")
+        if before.get("run") != identity or after.get("run") != identity:
+            raise ValueError(f"run identity mismatch at index {idx}")
+        if before.get("returncode") is not None or after.get("returncode") != 0:
+            raise ValueError(f"non-zero returncode recorded at index {idx}")
+        reference.validate_conditions(before["conditions"], scale)
+        reference.validate_conditions(after["conditions"], scale)
+
+
+def summarize(campaign):
+    hardware = reference.load(campaign / "hardware.json")
+    if (
+        reference.CPU not in hardware.get("cpu", "")
+        or "Linux" not in hardware.get("os", "")
+        or hardware.get("session") != "wayland"
+        or hardware.get("panel") != reference.PANEL
+    ):
+        raise ValueError(f"unexpected hardware metadata: {hardware}")
+    scale = hardware.get("scale")
+    if scale is None:
+        raise ValueError("hardware.json missing panel scale")
+
+    before_bin = reference.load(campaign / "binary-before.json")
+    after_bin = reference.load(campaign / "binary-after.json")
+    if before_bin != after_bin or set(before_bin) != {"bench"}:
+        raise ValueError("binary fingerprint changed or missing")
+    if before_bin["bench"].get("tracked_status") != "":
+        raise ValueError("campaign ran on a dirty tracked checkout")
+
+    expected_order = schedule()
+    recorded_order = reference.load(campaign / "order.json")
+    if recorded_order != expected_order:
+        raise ValueError("order.json does not match frozen W4.5 WB5 schedule")
+    verify_journal(campaign, expected_order, scale)
+
+    p99s = defaultdict(list)
+    maxes = defaultdict(list)
+    for tag, repetition, case in expected_order:
+        path = campaign / tag / f"{case}-{repetition}.json"
+        p99, maximum = read_hit_snap(reference.load(path), case)
+        p99s[case].append(p99)
+        maxes[case].append(maximum)
+
+    wb5_med = median(p99s["hit-10k-snap"])
+    wb5_min, wb5_max = min(p99s["hit-10k-snap"]), max(p99s["hit-10k-snap"])
+    wb5_worst = max(maxes["hit-10k-snap"])
+    wb5_pass = wb5_med < WB5_LIMIT_MS
+
+    dense_med = median(p99s["hit-dense-snap"])
+    dense_min, dense_max = min(p99s["hit-dense-snap"]), max(p99s["hit-dense-snap"])
+    dense_worst = max(maxes["hit-dense-snap"])
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        print(f"W4.5 WB5 Orion summary ({before_bin['bench']['commit'][:7]})")
+        print(
+            f"WB5  hit-10k-snap   p99 median {wb5_med:.4f} [{wb5_min:.4f}, {wb5_max:.4f}] ms "
+            f"(worst {wb5_worst:.4f} ms; limit < {WB5_LIMIT_MS:.1f} ms) -> "
+            f"{'PASS' if wb5_pass else 'MISS'}"
+        )
+        print(
+            f"INFO hit-dense-snap p99 median {dense_med:.4f} [{dense_min:.4f}, {dense_max:.4f}] ms "
+            f"(worst {dense_worst:.4f} ms; diagnostic coverage incl. junction)"
+        )
+        print(f"Verdict: {'pass' if wb5_pass else 'fail'}")
+
+    summary_text = buf.getvalue()
+    (campaign / "summary.txt").write_text(summary_text, encoding="utf-8")
+    (campaign / "status.txt").write_text("pass\n" if wb5_pass else "fail\n", encoding="utf-8")
+    sys.stdout.write(summary_text)
+    return 0 if wb5_pass else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    run_p = sub.add_parser("run", help="collect and summarize on Orion")
+    run_p.add_argument("output", type=Path)
+    run_p.add_argument("--bench", type=Path, default=ROOT / "target/release/omnia-bench")
+
+    sum_p = sub.add_parser("summarize", help="validate and summarize a collected campaign")
+    sum_p.add_argument("campaign", type=Path)
+
+    args = parser.parse_args(argv)
+    if args.cmd == "run":
+        collect(args.bench, args.output)
+        return summarize(args.output)
+    return summarize(args.campaign)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
