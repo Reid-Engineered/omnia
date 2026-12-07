@@ -1,0 +1,4 @@
+W4.5 WB5 Orion summary (8eb5865)
+WB5  hit-10k-snap   p99 median 0.0008 [0.0008, 0.0009] ms (worst 0.0491 ms; limit < 0.2 ms) -> PASS
+INFO hit-dense-snap p99 median 0.0007 [0.0007, 0.0007] ms (worst 0.0096 ms; diagnostic coverage incl. junction)
+Verdict: pass

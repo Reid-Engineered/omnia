@@ -4,6 +4,7 @@
 import argparse
 from collections import defaultdict
 from contextlib import redirect_stdout
+from datetime import datetime
 import importlib.util
 import io
 import json
@@ -290,6 +291,30 @@ def validate_w45_conditions(conditions, scale):
             raise ValueError(f"forbidden build/agent process active during timing: {entry}")
 
 
+def parse_utc_timestamp(conditions):
+    raw = conditions.get("time_utc") if isinstance(conditions, dict) else None
+    if type(raw) is not str or not raw:
+        raise ValueError(f"condition snapshot missing string time_utc: {raw!r}")
+    try:
+        ts = datetime.fromisoformat(raw)
+    except ValueError as err:
+        raise ValueError(f"invalid condition timestamp: {raw!r}") from err
+    if ts.tzinfo is None:
+        raise ValueError(f"condition timestamp missing timezone: {raw!r}")
+    return ts
+
+
+def exact_case_match(actual, expected):
+    return (
+        isinstance(actual, list)
+        and len(actual) == 3
+        and type(actual[0]) is str
+        and type(actual[1]) is int
+        and type(actual[2]) is str
+        and actual == expected
+    )
+
+
 def verify_journal(campaign, expected_order, scale):
     records = [
         json.loads(line)
@@ -298,17 +323,33 @@ def verify_journal(campaign, expected_order, scale):
     ]
     if len(records) != len(expected_order) * 2:
         raise ValueError(f"expected {len(expected_order) * 2} journal records, got {len(records)}")
+    prev_ts = None
     for idx, identity in enumerate(expected_order):
         before = records[idx * 2]
         after = records[idx * 2 + 1]
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise ValueError(f"journal record at index {idx} is not an object")
         if before.get("phase") != "before" or after.get("phase") != "after":
             raise ValueError("malformed before/after phase sequence in runs.jsonl")
-        if before.get("run") != identity or after.get("run") != identity:
+        if not exact_case_match(before.get("case"), identity) or not exact_case_match(
+            after.get("case"), identity
+        ):
             raise ValueError(f"run identity mismatch at index {idx}")
-        if before.get("returncode") is not None or after.get("returncode") != 0:
-            raise ValueError(f"non-zero returncode recorded at index {idx}")
-        validate_w45_conditions(before["conditions"], scale)
-        validate_w45_conditions(after["conditions"], scale)
+        if "exit" not in before or before["exit"] is not None:
+            raise ValueError(f"unexpected before exit field at index {idx}: {before.get('exit')!r}")
+        if "exit" not in after or type(after["exit"]) is not int or after["exit"] != 0:
+            raise ValueError(f"non-zero or malformed exit code recorded at index {idx}: {after.get('exit')!r}")
+        before_cond = before.get("conditions")
+        after_cond = after.get("conditions")
+        validate_w45_conditions(before_cond, scale)
+        validate_w45_conditions(after_cond, scale)
+        before_ts = parse_utc_timestamp(before_cond)
+        after_ts = parse_utc_timestamp(after_cond)
+        if before_ts > after_ts:
+            raise ValueError(f"condition timestamps reversed within run {idx}")
+        if prev_ts is not None and before_ts < prev_ts:
+            raise ValueError(f"condition timestamps moved backwards at run {idx}")
+        prev_ts = after_ts
 
 
 def summarize(campaign):

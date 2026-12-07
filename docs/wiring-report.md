@@ -1,11 +1,12 @@
 # Omnia Wiring: Final Budget, Invariant, and Scenario Report (`W4.5` → `HW4`)
 
-**Status: `needs-human` (pending Orion reference run for `WB5` and owner review at `HW4`).**
+**Status: `done` (all budgets `WB1`–`WB6` certified on Orion; `WB7`/`HW3` resolved; `HW4` approved by owner 2026-12-07).**
 
-- **Budgets (`WB1`–`WB7`):** 5 of 6 speed budgets (`WB1`, `WB2`, `WB3`, `WB4`, `WB6`) **PASS** on the Orion reference machine (`W2.5` at `ff24e25` and `W3.7` at `716e5fb`, both 2026-12-06), along with `T2.7` regressions (`B2`–`B5`, `B9`, `B10 = 0` warm Omnia allocs/frame, `0` missed refreshes across all 220 motion runs). `WB7` (dense refusal rate) first measured `25.50%` (`255/1,000`) in `W2.4`'s deterministic non-reference diagnostic, opening `HW3` at `W4.3` where the owner resolved on 2026-12-06 to keep `WQ7 = Refuse` and set `W4.4` (maze router) to `blocked (not needed)`; Orion (`W2.5`, `ff24e25`) then confirmed the identical **`25.50%`** rate and blocker breakdown across all 10 reference runs. **`WB5`** (`bench hit --sheet 10k --snap`, `< 0.2 ms`) is **PENDING ORION** (non-reference diagnostics measured `0.0003 ms` on Windows in `W1.3` and `0.0003 ms` on macOS at `a2c4269`; one-command Orion runner prepared in [`docs/measurements/W4.5/owner-run.sh`](measurements/W4.5/owner-run.sh)).
-- **Invariants (`WINV1`–`WINV11`):** **PASS** (`W2.5` ran 10× `PROPTEST_CASES=2560` `omnia-doc --lib` `256/256` on Orion covering `WINV1`, `WINV2`, `WINV4`, `WINV6`, `WINV8`; `W3.7` ran 10× `PROPTEST_CASES=2560` `omnia-doc --lib` `256/256` covering `WINV1`–`WINV4` and `WINV6`–`WINV10` plus `omnia-canvas --lib wd8_rubber_band` `3/3` for `WD8`; `WINV5` and `WINV11` passed deterministic GPUI simulated-input tests in `omnia-canvas` and Orion `W2.5`/`W3.7` drag telemetry; full `omnia-doc` and `omnia-canvas` suites also passed on `origin/main` `a2c4269`).
-- **Scenario fixtures (`TC-*`):** **52/52 PASS** (`cargo test --locked -p omnia-wiring-tests -- --nocapture` at `a2c4269`).
+- **Budgets (`WB1`–`WB7`):** All 6 speed budgets (`WB1`, `WB2`, `WB3`, `WB4`, `WB5`, `WB6`) **PASS** on the Orion reference machine (`W2.5` at `ff24e25` and `W3.7` at `716e5fb`, both 2026-12-06; `W4.5` `WB5` at `8eb5865`, 2026-12-07), along with `T2.7` regressions (`B2`–`B5`, `B9`, `B10 = 0` warm Omnia allocs/frame, `0` missed refreshes across all 220 motion runs). **`WB5`** (`bench hit --sheet 10k --snap`, `< 0.2 ms`) measured **`0.0008 [0.0008, 0.0009] ms`** on Orion (`8eb5865`, worst `0.0491 ms`; `dense` diagnostic `0.0007 [0.0007, 0.0007] ms`, worst `0.0096 ms`). `WB7` (dense refusal rate) first measured `25.50%` (`255/1,000`) in `W2.4`'s deterministic non-reference diagnostic, opening `HW3` at `W4.3` where the owner resolved on 2026-12-06 to keep `WQ7 = Refuse` and set `W4.4` (maze router) to `blocked (not needed)`; Orion (`W2.5`, `ff24e25`) then confirmed the identical **`25.50%`** rate and blocker breakdown across all 10 reference runs.
+- **Invariants (`WINV1`–`WINV11`):** **PASS** (`W2.5` ran 10× `PROPTEST_CASES=2560` `omnia-doc --lib` `256/256` on Orion covering `WINV1`, `WINV2`, `WINV4`, `WINV6`, `WINV8`; `W3.7` ran 10× `PROPTEST_CASES=2560` `omnia-doc --lib` `256/256` covering `WINV1`–`WINV4` and `WINV6`–`WINV10` plus `omnia-canvas --lib wd8_rubber_band` `3/3` for `WD8`; `WINV5` and `WINV11` passed deterministic GPUI simulated-input tests in `omnia-canvas` and Orion `W2.5`/`W3.7` drag telemetry; `W4.5` re-ran `omnia-doc --lib` `256/256` and `omnia-canvas --lib` `237/237` on Orion at `8eb5865`).
+- **Scenario fixtures (`TC-*`):** **52/52 PASS** on Orion (`8eb5865`, `cargo test --locked -p omnia-wiring-tests -- --nocapture`, `0.14 s`) and on macOS (`a2c4269`).
 - **Manual validation (`HW2` / `W4.2`):** Signed off by owner on 2026-12-06 (`12/13` Batch 1 Move scenarios **Same**, `1/13` **Different** on visual/routing quality in `TC-move-11` with electrical connectivity intact, `28/41` remaining `MT` scenarios waived at sign-off based on automated `W4.1` coverage).
+- **Owner checkpoint (`HW4`):** Reviewed and approved by owner on **2026-12-07**.
 - **Separate open wiring human check:** `W2.3` remains `needs-human` solely for the interactive KDE Wayland `Alt`-drag compositor check on Orion (`2026-12-05` dated owner waiver allowed `W2.4`, `W2.5`, and `U5.4` to proceed).
 
 Per `AGENTS.md` Hard Rule 3 and `canvas-plan.md` §2.1, only the Orion reference machine (`Q4`, Linux Wayland, wgpu/Vulkan) certifies performance budgets. Windows and macOS figures below are labelled as non-reference diagnostics and certify nothing.
@@ -20,7 +21,7 @@ Per `AGENTS.md` Hard Rule 3 and `canvas-plan.md` §2.1, only the Orion reference
 | **WB2** | 100-part follow plan (≤ 256 runs) on `10k`: p99 `< 4 ms` | Orion (`W2.5`, `ff24e25`): `0.735 [0.712, 0.766] ms` | **PASS** |
 | **WB3** | `Move` 100 parts with follow on `10k` (`Doc::apply`): p99 `< 2 ms` | Orion (`W2.5`, `ff24e25`): `1.846 [1.825, 1.961] ms` | **PASS** |
 | **WB4** | Wired `drag-part` on `1k` and `10k`: `B6` d2p p99 `≤ 16.664 ms`, `B3`/`B4`/`B5`/`B9`/`B10` | Orion (`W2.5`, `ff24e25`): `1k` d2p `1.938` / `1.454 ms` (`100%`/`125%`), frame `1.003` / `0.762 ms`; `10k` d2p `1.942` / `1.444 ms`, frame `1.024` / `0.761 ms`; `B10 = 0`, `0` missed refreshes | **PASS** |
-| **WB5** | `snap` on `10k` (`bench hit --sheet 10k --snap`): p99 `< 0.2 ms` | **Orion not yet run** (runner ready in [`W4.5/owner-run.sh`](measurements/W4.5/owner-run.sh)). Non-reference diagnostics only: `0.0003 ms` Windows (`W1.3`), `0.0003 ms` macOS (`a2c4269`) | **PENDING ORION** |
+| **WB5** | `snap` on `10k` (`bench hit --sheet 10k --snap`): p99 `< 0.2 ms` | Orion (`W4.5`, `8eb5865`): `10k` `0.0008 [0.0008, 0.0009] ms` (worst `0.0491 ms`); `dense` diagnostic `0.0007 [0.0007, 0.0007] ms` (worst `0.0096 ms`) | **PASS** |
 | **WB6** | Segment drag on `dense` (`drag-segment`): `B6` d2p p99 `≤ 16.664 ms`, `B3`/`B5`/`B10` | Orion (`W3.7`, `716e5fb`): d2p `2.145` / `1.564 ms` (`100%`/`125%`), frame `1.131` / `0.826 ms`, worst `1.800` / `1.205 ms`; `B10 = 0`, `0` missed refreshes | **PASS** |
 | **WB7** | Random single-part one-grid-step moves on `dense` refused `< 2%` (`HW3` trigger, non-gating) | Orion (`W2.5`, `ff24e25`): `25.50% [25.50%, 25.50%]` (`255/1,000` per run: 194 `wire_end`, 36 `overlap`, 13 `wire_body`, 12 `pin`, 0 `label`, 0 `sheet`) | **TRIGGERED `HW3` → RESOLVED** (`W4.3`: keep `WQ7 = Refuse`; `W4.4` not needed) |
 | **WINV1** | Follow keeps connections (direct pin contact excepted, `WQ6`); new connections only at landed pins/ends | Orion 10× `PROPTEST_CASES=2560` (`W2.5`, `W3.7`) + `a2c4269` `omnia-doc` (`256/256`) | **PASS** |
@@ -34,8 +35,9 @@ Per `AGENTS.md` Hard Rule 3 and `canvas-plan.md` §2.1, only the Orion reference
 | **WINV9** | After follow, every label on an affected run stays on a wire end or pin of the same net with unchanged text | Orion 10× `PROPTEST_CASES=2560` (`W2.5`, `W3.7`) + `a2c4269` `omnia-doc` (`256/256`) | **PASS** |
 | **WINV10** | No wire added by planner, segment drag, or router has a foreign end/pin/label in its interior or shares a stretch with a foreign wire | Orion 10× `PROPTEST_CASES=2560` (`W2.5`, `W3.7`) + `a2c4269` `omnia-doc` (`256/256`) | **PASS** |
 | **WINV11** | Planning and preview change neither doc revision (`INV5`) nor `SheetView` paint count beyond drag start/end (`INV11`) | Orion `W2.5`/`W3.7` drag telemetry (`revision_changes = 0`, `press = 0`, `lift = 1`, `steady-state = 0`) + `a2c4269` `omnia-canvas` (`237/237`) | **PASS** |
-| **TC (W4.1)** | All 52 `TC-*` scenario fixtures (`wiring-plan.md` §8) | `cargo test --locked -p omnia-wiring-tests -- --nocapture` at `a2c4269`: `52/52` passed | **PASS** |
+| **TC (W4.1)** | All 52 `TC-*` scenario fixtures (`wiring-plan.md` §8) | Orion (`8eb5865`, `0.14 s`) and macOS (`a2c4269`, `0.08 s`): `52/52` passed | **PASS** |
 | **HW2 (W4.2)** | Manual owner validation of `MT` scenarios | Signed off 2026-12-06 (`7d5e434`, macOS): `12/13` Batch 1 **Same**, `1/13` **Different** (`TC-move-11` visual/routing only; connectivity same), `28/41` waived | **SIGNED OFF** (1 visual difference logged) |
+| **HW4 (W4.5)** | Final wiring report sign-off | Approved by owner 2026-12-07 after Orion `WB5` certification (`8eb5865`) | **APPROVED** |
 
 ---
 
@@ -43,7 +45,7 @@ Per `AGENTS.md` Hard Rule 3 and `canvas-plan.md` §2.1, only the Orion reference
 
 ### Reference hardware and protocol
 
-Both certified wiring gate campaigns (`W2.5` and `W3.7`) ran on the Orion reference laptop under `canvas-plan.md` §2.1 (10 interleaved, rotating repetitions per case; median and `[min, max]` of run p99s):
+All three certified wiring gate campaigns (`W2.5`, `W3.7`, and `W4.5`) ran on the Orion reference laptop under `canvas-plan.md` §2.1 (10 interleaved, rotating repetitions per case; median and `[min, max]` of run p99s):
 
 - **CPU / Memory:** `Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz` (4 logical CPUs, 8 GB RAM)
 - **GPU / Driver:** `Intel(R) HD Graphics 620 (KBL GT2)` hardware Vulkan, Intel open-source Mesa driver (`Mesa 26.2.3-arch1.1`)
@@ -51,7 +53,7 @@ Both certified wiring gate campaigns (`W2.5` and `W3.7`) ran on the Orion refere
 - **Display:** Native `eDP-1` fullscreen `1920×1080 @ 60 Hz` (`1920×1080` logical at `100%`, `1536×864` logical at `125%`)
 - **Power / Governor:** AC mains online and `performance` governor on all four CPUs before and after every invocation; Baloo idle; panel awake (`dpms mode for screen eDP-1: on`) and desktop inhibited; binary SHA-256 matched before and after; pinned `rustc 1.98.1 (48a229cea 2026-09-01)`
 
-### 2.1 Certified Orion budgets (`W2.5` at `ff24e25` and `W3.7` at `716e5fb`)
+### 2.1 Certified Orion budgets (`W2.5` at `ff24e25`, `W3.7` at `716e5fb`, `W4.5` at `8eb5865`)
 
 | Budget | Source campaign | Case / metric | 100% | 125% | Limit | Result |
 | --- | --- | --- | --- | --- | --- | :---: |
@@ -60,20 +62,29 @@ Both certified wiring gate campaigns (`W2.5` and `W3.7`) ran on the Orion refere
 | **WB3** | [`W2.5.md`](measurements/W2.5.md) | `follow_move_100_parts_10k_apply` p99 | `1.846 [1.825, 1.961] ms` | — (CPU-only) | `< 2 ms` | **PASS** |
 | **WB4** | [`W2.5.md`](measurements/W2.5.md) | `1k-drag-part --wired` d2p p99 / frame p99 / worst | `1.938 [1.910, 1.987]` / `1.003` / `2.980 ms` | `1.454 [1.407, 1.525]` / `0.762` / `2.019 ms` | `≤ 16.664` / `< 16.7` / `≤ 33.3 ms` | **PASS** |
 | **WB4** | [`W2.5.md`](measurements/W2.5.md) | `10k-drag-part --wired` d2p p99 / frame p99 / worst / mem | `1.942 [1.855, 2.066]` / `1.024` / `1.633 ms` / `157.508 MB` | `1.444 [1.418, 1.463]` / `0.761` / `1.073 ms` / `156.152 MB` | `≤ 16.664` / `< 33.3` / `≤ 50 ms` / `< 300 MB` | **PASS** |
+| **WB5** | [`W4.5/orion-2026-12-07`](measurements/W4.5/orion-2026-12-07/summary.txt) | `hit --sheet 10k --snap` p99 / worst | `0.0008 [0.0008, 0.0009]` / `0.0491 ms` | — (CPU-only) | `< 0.2 ms` | **PASS** |
 | **WB6** | [`W3.7.md`](measurements/W3.7.md) | `dense-drag-segment` d2p p99 / frame p99 / worst | `2.145 [2.080, 2.249]` / `1.131` / `1.800 ms` | `1.564 [1.536, 1.641]` / `0.826` / `1.205 ms` | `≤ 16.664` / `< 16.7` / `≤ 33.3 ms` | **PASS** |
 | **WB7** | [`W2.5.md`](measurements/W2.5.md) | `follow --sheet dense --refusals` (1,000 moves, seed 42) | `25.50% [25.50%, 25.50%]` (`255/1,000`) | — (CPU-only) | `2%` `HW3` trigger | **Resolved at `W4.3`** |
 
-Across both Orion campaigns (`W2.5`: 120 motion runs; `W3.7`: 100 motion runs):
+Across both motion campaigns (`W2.5`: 120 motion runs; `W3.7`: 100 motion runs):
 - **`B10` (warm Omnia heap allocations/frame):** **`0`** across all wired part drags, segment drags, and `T2.7` pan/zoom runs (resolving the `T7.5` `B10` drag-part miss via PR #263).
 - **Missed-refresh attribution:** **`0` counted misses** across all 220 motion runs (`1.5R` for `1k`/segment drag, `2.5R` for `10k`).
 - **`T2.7` regression summary (`W2.5` / `W3.7`):** `B2` paired startup delta `40.650–53.326 ms` (`< 300 ms`), `B3` `1k-pan`/`1k-zoom` `1.187–2.847 ms` (`< 16.7 ms`), `B4` `10k-pan`/`10k-zoom` `1.680–5.425 ms` (`< 33.3 ms`), `B5` worst frame `≤ 7.963 ms` (`≤ 50 ms`), and `B9` private memory peaked at `180.406 MB` (`< 300 MB`).
-- **Evidence archives:** [`docs/measurements/W2.5.md`](measurements/W2.5.md) (`ff24e25`, PR #267) and [`docs/measurements/W3.7.md`](measurements/W3.7.md) (`716e5fb`, PR #265 & #268). No wiring runtime code changed between `ff24e25` and `origin/main` (`a2c4269`); PRs #265–#268 were docs/measurement archival only.
+- **Evidence archives:** [`docs/measurements/W2.5.md`](measurements/W2.5.md) (`ff24e25`, PR #267), [`docs/measurements/W3.7.md`](measurements/W3.7.md) (`716e5fb`, PR #265 & #268), and [`docs/measurements/W4.5/orion-2026-12-07/`](measurements/W4.5/orion-2026-12-07/summary.txt) (`8eb5865`). No wiring runtime code changed between `ff24e25` and `8eb5865`.
 
-### 2.2 `WB5` (`snap` on `10k`) — Pending Orion, with non-reference diagnostics
+### 2.2 `WB5` (`snap` on `10k`) — Certified Orion Campaign (`8eb5865`) and Diagnostics
 
-`WB5` (`bench hit --sheet 10k --snap`, limit `p99 < 0.2 ms`) has not yet been executed on Orion under canvas plan §2.1, so it is recorded as **PENDING ORION** and cannot be certified here (`AGENTS.md` Hard Rule 3).
+Executed on Orion on **2026-12-07** (`8eb586548a8c98639d96a4d529e2352bd9ba57ac`, clean checkout, `owner-run.sh --remote`, `omnia-bench` SHA-256 `8beb884babd8652a1e27077f635926886193fa2672abf0ce15af8f7f7a8d703f` matched before and after, AC mains online, `performance` governor across all 4 CPUs with `powersave` restored on exit, Baloo idle, DPMS on, `busy_processes: []`):
 
-Non-reference single-pass diagnostics (certify nothing; not §2.1 ten-repetition campaigns):
+| Case | Sheet | Timed classes (`pin`/`end`/`jct`/`body`/`grid`) | Orion Med `p50` (ms) | Orion Med `p99` (ms) | `p99` Range (10 passes) | Worst `max` (ms) | Limit | Result |
+| --- | --- | --- | ---: | ---: | --- | ---: | :---: | :---: |
+| `hit-10k-snap` (`WB5`) | `10k` | `9,845 / 7,253 / 0 / 0 / 2,902` | `0.0003` | **`0.0008`** | `[0.0008, 0.0009]` | `0.0491` | `< 0.2 ms` | **PASS** |
+| `hit-dense-snap` (diagnostic) | `dense` | `5,721 / 11,130 / 424 / 0 / 2,725` | `0.0003` | **`0.0007`** | `[0.0007, 0.0007]` | `0.0096` | info | **PASS** |
+
+- **Post-timing Orion checks (`8eb5865`):** `omnia-wiring-tests` **52/52 passed** (`0.14 s`), `omnia-doc --lib` **256/256 passed** (`91.87 s`), `omnia-canvas --lib` **237/237 passed** (`27.37 s`).
+- **Validator note:** During the live run, `gate.py`'s `verify_journal` raised `ValueError` because it looked for `"run"`/`"returncode"` instead of the `"case"`/`"exit"` keys written by `docs/measurements/W3.7/gate.py::write_record` (imported as `reference`; preserved unmodified in `owner-run.log` and `conditions.txt`). After aligning those two key names and tightening type/timestamp validation in `gate.py` and `test_gate.py`, `python3 -B docs/measurements/W4.5/gate.py summarize docs/measurements/W4.5/orion-2026-12-07/gate` verified all 20 reports, all 40 chronological before/after condition snapshots, binary provenance, and frozen workload counts with **`Verdict: pass`** (archived in [`summary.txt`](measurements/W4.5/orion-2026-12-07/summary.txt)).
+
+Earlier non-reference single-pass diagnostics (certify nothing; kept for cross-platform reference):
 
 | Machine (non-reference) | Commit | Sheet | Timed classes (`pin`/`end`/`jct`/`body`/`grid`) | `p50` (ms) | `p99` (ms) | `max` (ms) | Source |
 | --- | --- | --- | --- | ---: | ---: | ---: | --- |
@@ -149,24 +160,24 @@ Full session record: [`docs/measurements/W4.2.md`](measurements/W4.2.md) (signed
 
 ---
 
-## 6. Open Wiring Follow-Ups and Orion `WB5` Run Instructions
+## 6. Reproducing `WB5` and Remaining Wiring Human Check
 
-### 6.1 Certifying `WB5` on Orion (to close `W4.5` → `HW4`)
+### 6.1 Reproducing or replaying the Orion `WB5` campaign (`W4.5`)
 
-From a clean Orion checkout in the local Wayland session (lid open, panel unlocked, AC connected, coding agents and user apps closed):
+To reproduce the certified `WB5` campaign from a clean Orion checkout in the local Wayland session (lid open, panel unlocked, AC connected, coding agents and user apps closed):
 
 ```sh
 bash docs/measurements/W4.5/owner-run.sh --check
 bash docs/measurements/W4.5/owner-run.sh
 ```
 
-`owner-run.sh` defaults to `OWNER_RUN_REF=origin/main` (for a pre-merge run on this branch, pass `OWNER_RUN_REF=origin/task/W4.5-final-wiring-report`). It builds `omnia-bench --release`, runs 10 interleaved rotating repetitions of `hit --sheet 10k --snap` (`WB5`) and `hit --sheet dense --snap` via [`docs/measurements/W4.5/gate.py`](measurements/W4.5/gate.py) under canvas plan §2.1 conditions, and runs `omnia-wiring-tests`, `omnia-doc --lib`, and `omnia-canvas --lib` on the measured commit afterwards.
+`owner-run.sh` defaults to `OWNER_RUN_REF=origin/main`. It builds `omnia-bench --release`, runs 10 interleaved rotating repetitions of `hit --sheet 10k --snap` (`WB5`) and `hit --sheet dense --snap` via [`docs/measurements/W4.5/gate.py`](measurements/W4.5/gate.py) under canvas plan §2.1 conditions, and runs `omnia-wiring-tests`, `omnia-doc --lib`, and `omnia-canvas --lib` on the measured commit afterwards.
 
-Replay / unit-test verification:
+Replay and unit-test verification against the archived `8eb5865` evidence:
 
 ```sh
 python3 -B docs/measurements/W4.5/test_gate.py -v
-python3 -B docs/measurements/W4.5/gate.py summarize <campaign-dir>
+python3 -B docs/measurements/W4.5/gate.py summarize docs/measurements/W4.5/orion-2026-12-07/gate
 ```
 
 ### 6.2 Remaining non-gate wiring human check (`W2.3`)
