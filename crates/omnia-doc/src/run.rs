@@ -234,16 +234,34 @@ impl Doc {
     /// selected items, never on their order. The runs are sorted as in [`Doc::runs_at`]: by
     /// boundary point, then far end, then first step, then the first wire's id (WD3's order).
     pub fn affected_runs(&self, boundary: &Boundary, out: &mut Vec<Run>) {
-        out.clear();
+        self.affected_runs_in(boundary, out, None);
+    }
+
+    /// [`Self::affected_runs`], rewriting `out`'s existing runs in place so their spilled
+    /// wire and label buffers are reused (`B10`). With `pool`, runs `out` no longer needs are
+    /// parked there and taken back before new ones are made, so a warm `out` and `pool`
+    /// allocate nothing; without it they are dropped. The result is the same either way.
+    pub(crate) fn affected_runs_in(
+        &self,
+        boundary: &Boundary,
+        out: &mut Vec<Run>,
+        mut pool: Option<&mut Vec<Run>>,
+    ) {
+        let mut len = 0;
         for &start in &boundary.points {
             for end in self.points.at(start) {
                 let End::Wire(first) = end else { continue };
                 if boundary.is_selected(first) {
                     continue;
                 }
-                let mut run = Run::default();
+                if len == out.len() {
+                    let spare = pool.as_mut().and_then(|pool| pool.pop());
+                    out.push(spare.unwrap_or_default());
+                }
+                let run = &mut out[len];
+                run.clear();
                 let far = self
-                    .walk(start, first, Some(boundary), &mut run)
+                    .walk(start, first, Some(boundary), run)
                     .expect("a walk from a boundary point ends at an anchor");
                 let last = *run.wires.last().expect("a walk takes at least one wire");
                 // A run between two boundary points is met from both ends; keep the walk that
@@ -257,8 +275,12 @@ impl Doc {
                 run.a = (start, Anchor::Boundary);
                 run.b = far;
                 run.labels.sort_unstable_by_key(|l| l.0);
-                out.push(run);
+                len += 1;
             }
+        }
+        match pool {
+            Some(pool) => pool.extend(out.drain(len..)),
+            None => out.truncate(len),
         }
         self.sort_runs(out);
     }

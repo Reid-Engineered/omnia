@@ -41,7 +41,9 @@ pub use snap::{Snap, snap};
 pub mod run;
 pub use run::{Anchor, Boundary, Run};
 pub mod follow;
-pub use follow::{FollowError, FollowPlan, Isometry, RunFate, plan_follow};
+pub use follow::{
+    FollowError, FollowPlan, FollowScratch, Isometry, RunFate, plan_follow, plan_follow_in,
+};
 pub mod part_def;
 pub use part_def::{
     DefError, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, InstanceError,
