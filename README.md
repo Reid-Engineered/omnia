@@ -47,4 +47,10 @@ node build-brand-svg.mjs      # rewrites ../brand/*.svg
 
 ## Licences
 
-Third-party assets keep their own licences (MIT, and SIL OFL 1.1 for Asimovian); see `THIRD_PARTY.md`.
+The code in this repository is licensed under the [Apache License, Version 2.0](LICENSE); see
+[NOTICE](NOTICE) for attribution. The "Omnia" name, the wordmark, the mark, the app icons and other
+brand assets are trademarks of Reid-Engineered and are **not** covered by that licence — see
+[BRAND.md](BRAND.md).
+
+Third-party assets keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md): schematic symbols,
+icons, fonts, the adapted GPUI input example and the bundled SPICE models.
