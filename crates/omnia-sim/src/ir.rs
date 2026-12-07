@@ -981,7 +981,7 @@ impl CircuitIr {
                 if bnet.is_ground_reference() {
                     ground_nets.push(bnet.net);
                 } else {
-                    let (prefix, has_nul) = compute_single_net_prefix(doc, bnet);
+                    let (prefix, has_nul) = compute_single_net_prefix(doc, bnet, &mut wire_buf);
                     if has_nul {
                         any_node_nul = true;
                     }
@@ -999,15 +999,19 @@ impl CircuitIr {
             }
 
             if any_node_nul {
-                node_order.sort_unstable_by(|a, b| {
-                    let mut wa = Vec::new();
-                    let mut wb = Vec::new();
-                    let ka =
-                        compute_node_sort_key(doc, &bound_nets, &[a.1 as usize], None, &mut wa);
-                    let kb =
-                        compute_node_sort_key(doc, &bound_nets, &[b.1 as usize], None, &mut wb);
-                    ka.cmp(&kb)
-                });
+                let mut full_keys: Vec<NodeSortKey<'_>> = Vec::with_capacity(node_order.len());
+                for &(_, net_idx_u32) in &node_order {
+                    full_keys.push(compute_node_sort_key(
+                        doc,
+                        &bound_nets,
+                        &[net_idx_u32 as usize],
+                        None,
+                        &mut wire_buf,
+                    ));
+                }
+                let mut perm: Vec<usize> = (0..node_order.len()).collect();
+                perm.sort_unstable_by(|&a, &b| full_keys[a].cmp(&full_keys[b]));
+                node_order = perm.into_iter().map(|i| node_order[i]).collect();
             } else {
                 node_order.sort_unstable_by(|a, b| {
                     a.0.cmp(&b.0).then_with(|| {
@@ -2318,9 +2322,14 @@ fn pack_str7_with_more(s: &str) -> (u64, bool) {
 /// - `tag = 0` (labelled): `(0, min_label[0..7], min_label.len() > 7, 0)`
 /// - `tag = 1` (unlabelled with pins): `(1, min_desig[0..7], min_desig.len() > 7, pin_num)` where
 ///   `pin_num` is packed into the low 63 bits only when `min_desig.len() <= 7` (exact match).
-/// - `tag = 2` (unlabelled pinless): `(2, 0)`
+/// - `tag = 2` (unlabelled pinless): `(2, min_wire_geom_prefix)` using the shared `wire_buf`
+///   once per wire island so distinct bare wire islands order without tie-comparator scans.
 #[inline]
-fn compute_single_net_prefix(doc: &Doc, bnet: &BoundNet<'_>) -> (u128, bool) {
+fn compute_single_net_prefix(
+    doc: &Doc,
+    bnet: &BoundNet<'_>,
+    wire_buf: &mut Vec<omnia_doc::WireId>,
+) -> (u128, bool) {
     if !bnet.labels.is_empty() {
         let mut min_label: Option<&str> = None;
         for &label_id in bnet.labels {
@@ -2375,7 +2384,29 @@ fn compute_single_net_prefix(doc: &Doc, bnet: &BoundNet<'_>) -> (u128, bool) {
         }
     }
 
-    (2u128 << 120, false)
+    let mut min_wire_geom: Option<((i32, i32), (i32, i32))> = None;
+    doc.net_wires(bnet.net, wire_buf);
+    for &wire_id in wire_buf.iter() {
+        if let Some(wire) = doc.wire(wire_id) {
+            let a = (wire.a.y, wire.a.x);
+            let b = (wire.b.y, wire.b.x);
+            let cand = if a <= b { (a, b) } else { (b, a) };
+            if min_wire_geom.is_none_or(|cur| cand < cur) {
+                min_wire_geom = Some(cand);
+            }
+        }
+    }
+    let prefix = if let Some(((ay, ax), (by, bx))) = min_wire_geom {
+        let ay_u = u128::from((ay as u32) ^ 0x8000_0000);
+        let ax_u = u128::from((ax as u32) ^ 0x8000_0000);
+        let by_u = u128::from((by as u32) ^ 0x8000_0000);
+        let bx_hi = u128::from(((bx as u32) ^ 0x8000_0000) >> 8);
+        (3u128 << 120) | (ay_u << 88) | (ax_u << 56) | (by_u << 24) | bx_hi
+    } else {
+        // `min_wire_geom == None` sorts strictly before `Some(_)` in `NodeSortKey`.
+        2u128 << 120
+    };
+    (prefix, false)
 }
 
 /// Packs `tag` into the top byte and up to 7 bytes of `s` big-endian into the lower 56 bits.
@@ -2407,14 +2438,19 @@ struct PendingDevice<'a> {
     expanded: ExpandedDevice,
 }
 
+#[inline]
+fn sanitize_spice_byte(b: u8) -> u8 {
+    match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => b,
+        b'+' => b'p',
+        b'-' => b'm',
+        _ => b'_',
+    }
+}
+
 fn sanitize_spice_ident_into(raw: &str, out: &mut String) {
     for b in raw.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => out.push(b as char),
-            b'+' => out.push('p'),
-            b'-' => out.push('m'),
-            _ => out.push('_'),
-        }
+        out.push(sanitize_spice_byte(b) as char);
     }
 }
 
@@ -2479,7 +2515,7 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
                 && raw_desig
                     .as_bytes()
                     .first()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(&(prefix as u8)));
+                    .is_some_and(|&b| sanitize_spice_byte(b).eq_ignore_ascii_case(&(prefix as u8)));
             let mut out = String::with_capacity(3 + raw_desig.len().max(4) + suffix.len());
             if !first_matches {
                 out.push(prefix);
@@ -2498,7 +2534,7 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
                 && raw_desig
                     .as_bytes()
                     .first()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(&(prefix as u8)));
+                    .is_some_and(|&b| sanitize_spice_byte(b).eq_ignore_ascii_case(&(prefix as u8)));
             let mut out = String::with_capacity(1 + raw_desig.len().max(4));
             if !starts_with_prefix {
                 out.push(prefix);
@@ -3118,5 +3154,34 @@ mod tests {
         }
         assert!(pack_str7_with_more("R1\x002").1);
         assert!(pack_tag_str7(b'R', "R1\x002").1);
+    }
+
+    #[test]
+    fn base_spice_name_checks_sanitized_prefix_for_dash_mosfet() {
+        let item = PendingDevice {
+            sort_key: DeviceSortKey {
+                spice_prefix: 'M',
+                designator: "-1",
+                world_y: 0,
+                world_x: 0,
+                rail_folded_name: None,
+                symbol_raw: 0,
+                value: "",
+                orient_raw: 0,
+                part_id_raw: 1,
+                sub_index: 0,
+            },
+            primary_part: PartId(1),
+            owners: SmallVec::new(),
+            is_rail: false,
+            used_implicit_supply: false,
+            expanded: ExpandedDevice::ModelInstance {
+                spice_prefix: 'M',
+                nodes: Vec::new(),
+                model_name: Arc::from("NMOS"),
+                spice_deck: Arc::from(""),
+            },
+        };
+        assert_eq!(base_spice_name(&item), "m1");
     }
 }

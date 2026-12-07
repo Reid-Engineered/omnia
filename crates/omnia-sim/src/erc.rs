@@ -864,6 +864,7 @@ fn finalize_sorted_diags(
                 .then_with(|| da.requested_net.cmp(&db.requested_net))
                 .then_with(|| da.message.cmp(&db.message))
                 .then_with(|| ma.item_id.cmp(&mb.item_id))
+                .then_with(|| a.1.cmp(&b.1))
         })
     });
     order
@@ -4086,9 +4087,32 @@ mod tests {
                 "d",
                 (0, 0),
             ),
+            mk(
+                ErcSeverity::Error,
+                ErcCode::Erc004,
+                Some((0, 0)),
+                None,
+                "tie",
+                (0, 9),
+            ),
+            mk(
+                ErcSeverity::Error,
+                ErcCode::Erc004,
+                Some((0, 0)),
+                None,
+                "tie",
+                (0, 9),
+            ),
         ];
+        // Distinguish the two tied ERC004 entries by their `nets` payload (e.g. CCVS output vs
+        // sense short) and confirm `finalize_sorted_diags` preserves emission order.
+        let mut entries = entries;
+        entries[6].1.as_mut().unwrap().nets.push(NetId(10));
+        entries[7].1.as_mut().unwrap().nets.push(NetId(20));
         let sorted = finalize_sorted_diags(entries);
         let msgs: Vec<&str> = sorted.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(msgs, vec!["a", "b", "c", "d", "d", "e"]);
+        assert_eq!(msgs, vec!["tie", "tie", "a", "b", "c", "d", "d", "e"]);
+        assert_eq!(sorted[0].nets, vec![NetId(10)]);
+        assert_eq!(sorted[1].nets, vec![NetId(20)]);
     }
 }
