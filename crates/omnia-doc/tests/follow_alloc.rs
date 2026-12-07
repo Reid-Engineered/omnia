@@ -340,3 +340,48 @@ fn b10_first_repeat_zero_alloc_when_sort_swaps_short_and_spilled_run() {
         );
     }
 }
+
+#[test]
+fn b10_first_repeat_zero_alloc_on_label_heavy_split() {
+    // Regression (B10): when `split_wires_at_points` expands a short rerouted wire list at many
+    // riding label positions (e.g. 19 labels -> 21 segments), `out` and `wires` must both keep
+    // their grown capacities across calls so the very first identical repeat allocates zero.
+    let mut run_pts: Vec<Pt> = (0..=20).map(|x| g(x, 0)).collect();
+    run_pts.push(g(20, 2));
+    let doc = Doc::from_items(
+        [part_at(g(0, 0), &[g(0, 0)]), part_at(g(20, 2), &[g(20, 2)])],
+        chain(&run_pts),
+        (1..=19).map(|x| Label {
+            at: g(x, 0),
+            text: "L".into(),
+        }),
+    )
+    .unwrap();
+    let sel = [ItemId::Part(doc.parts().next().unwrap().0)];
+    let policy = FollowPolicy::new(true, 10, false).unwrap();
+    let t = Isometry::Translate(g(0, 1));
+
+    let mut want = FollowPlan::default();
+    let want_res = plan_follow(&doc, &sel, t, policy, &mut want);
+    assert!(want_res.is_ok());
+    assert!(
+        want.add.len() >= 20,
+        "expected >= 20 split segments, got {}",
+        want.add.len()
+    );
+
+    let mut plan = FollowPlan::default();
+    let mut scratch = FollowScratch::new();
+    let res1 = plan_follow_in(&doc, &sel, t, policy, &mut plan, &mut scratch);
+    assert!(res1 == want_res && plan == want);
+
+    for call in 2..=3 {
+        let (res, allocs) =
+            count_allocs(|| plan_follow_in(&doc, &sel, t, policy, &mut plan, &mut scratch));
+        assert!(res == want_res && plan == want, "call #{call} plan differs");
+        assert_eq!(
+            allocs, 0,
+            "call #{call} allocated {allocs} times after label-heavy split"
+        );
+    }
+}
