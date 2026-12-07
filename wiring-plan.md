@@ -626,14 +626,15 @@ impl Doc {
 `plan_follow` takes its output buffers from the caller so the move tool can reuse them
 across a drag. It is not in the paint path, so B10 does not bind it, but it should allocate
 nothing once its buffers are warm. `plan_follow_in` (W2.5 pre-gate fix, 2026-12-06) takes a
-caller-owned `FollowScratch` whose buffers grow lazily to the high-water mark of the paths
-exercised (e.g., switching from detach-only to routed follow initializes `RouteScratch` once, and
-an `Alt` or orientation change needing larger buffers may grow once); once `plan` and `scratch`
-have sufficient capacity for the exercised path, subsequent accepted, detached and refused plans
-allocate nothing. `plan_follow` calls it with a fresh scratch. The scratch keeps the boundary, the
-affected runs (`AffectedRunsBuf`: flat run descriptors backed by shared wire and label buffers),
-the final-geometry view's buffers and the `RouteScratch`. Its contents never reach a plan: the
-result equals `plan_follow`'s for any scratch state (`tests/follow_alloc.rs`).
+caller-owned `FollowScratch`: `RouteScratch` is created on the first nonempty-boundary call, and
+internal buffers grow lazily to the high-water mark of the paths exercised (switching from
+detach-only to routed follow grows routing and validation buffers when routing first runs, and an
+`Alt` or orientation change needing larger buffers may grow once); once `plan` and `scratch` have
+sufficient capacity for the exercised path, subsequent accepted, detached and refused plans allocate
+nothing. `plan_follow` calls it with a fresh scratch. The scratch keeps the boundary, the affected
+runs (`AffectedRunsBuf`: flat run descriptors backed by shared wire and label buffers), the
+final-geometry view's buffers and the `RouteScratch`. Its contents never reach a plan: the result
+equals `plan_follow`'s for any scratch state (`tests/follow_alloc.rs`).
 
 W2.1 implementation notes (2026-11-17): `FollowPlan` is `Default` and its public vectors
 follow `Doc::affected_runs` geometry order (boundary, far end, first leg, then id).
@@ -693,10 +694,11 @@ for W2.4/W2.5: `OverlayView::on_mouse_move` wraps
 (2026-12-06), `ToolMachine` owns a `FollowScratch` and `DragGesture::update_preview_in` /
 `set_alt_in` plan through `plan_follow_in` on pointer moves, `Alt` changes, mid-drag
 reorientation, and the final preview check inside `pointer_up_inner`, so wired-drag preview
-steps — accepted, detached, or refused — make zero heap allocations once `plan` and `scratch`
-have sufficient capacity for the exercised path (including after an `Alt` or orientation change
-that needs larger or newly initialized buffers; `b10_warm_follow_drag_makes_zero_heap_allocations`),
-as does the warm overlay paint path
+steps — accepted, detached, or refused — make zero heap allocations once `FollowScratch` and the
+gesture's preview buffers (`FollowPlan` plus its junction-candidate, preview-junction, and
+spatial-query scratch buffers, e.g. `query_scratch`) have sufficient capacity for the exercised
+path (including after an `Alt`/orientation change or moving onto a busier junction;
+`b10_warm_follow_drag_makes_zero_heap_allocations`), as does the warm overlay paint path
 (`overlay/follow.rs`). On mouse-up release itself, copying `items` to build the commit
 command or calling `format_follow_refusal` on a refused release still allocates once outside
 the per-frame drag loop.

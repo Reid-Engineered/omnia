@@ -631,9 +631,13 @@ impl DragGesture {
         self.set_alt_in(doc, alt, &mut FollowScratch::new())
     }
 
-    /// Like [`Self::set_alt`], reusing `scratch` so once `plan` and `scratch` hold sufficient
-    /// capacity for the exercised `(delta, by, alt)` path (including after an `Alt` or orientation
-    /// change), accepted, detached, and refused re-plans allocate nothing (`B10`).
+    /// Like [`Self::set_alt`], reusing `scratch` so once `scratch` and the gesture's preview buffers
+    /// (`plan` plus its junction-candidate, preview-junction, and spatial-query scratch buffers,
+    /// e.g. `query_scratch`) hold sufficient capacity for the exercised `(delta, by, alt)` path,
+    /// subsequent accepted, detached, and refused re-plans allocate nothing (`B10`). Moving onto a
+    /// busier junction or taking a new `(delta, by, alt)` path (including an `Alt` or orientation
+    /// change) may grow those buffers once before subsequent steps within that capacity allocate
+    /// nothing.
     pub fn set_alt_in(
         &mut self,
         doc: Option<&Doc>,
@@ -656,10 +660,13 @@ impl DragGesture {
         self.update_preview_in(doc, &mut FollowScratch::new())
     }
 
-    /// Like [`Self::update_preview`], planning with `scratch` so once `plan` and `scratch` have
-    /// sufficient capacity for the exercised `(delta, by, alt)` path (including after an `Alt` or
-    /// orientation change), accepted, detached, and refused steps make zero heap allocations (`B10`,
-    /// `WD11`).
+    /// Like [`Self::update_preview`], planning with `scratch` so once `scratch` and the gesture's
+    /// preview buffers (`plan` plus its junction-candidate, preview-junction, and spatial-query
+    /// scratch buffers, e.g. `query_scratch`) have sufficient capacity for the exercised
+    /// `(delta, by, alt)` path, subsequent accepted, detached, and refused steps make zero heap
+    /// allocations (`B10`, `WD11`). Moving onto a busier junction or taking a new `(delta, by, alt)`
+    /// path (including an `Alt` or orientation change) may grow those buffers once before subsequent
+    /// steps within that capacity allocate nothing.
     pub fn update_preview_in(&mut self, doc: Option<&Doc>, scratch: &mut FollowScratch) -> bool {
         if matches!(self.preview, FollowPreview::OverCap { .. }) {
             return false;
