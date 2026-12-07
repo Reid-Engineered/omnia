@@ -631,7 +631,9 @@ impl DragGesture {
         self.set_alt_in(doc, alt, &mut FollowScratch::new())
     }
 
-    /// Like [`Self::set_alt`], reusing `scratch` so a warm re-plan allocates nothing (`B10`).
+    /// Like [`Self::set_alt`], reusing `scratch` so once `plan` and `scratch` hold sufficient
+    /// capacity for the exercised `(delta, by, alt)` path (including after an `Alt` or orientation
+    /// change), accepted, detached, and refused re-plans allocate nothing (`B10`).
     pub fn set_alt_in(
         &mut self,
         doc: Option<&Doc>,
@@ -654,8 +656,10 @@ impl DragGesture {
         self.update_preview_in(doc, &mut FollowScratch::new())
     }
 
-    /// Like [`Self::update_preview`], planning with `scratch` so warm `(delta, by, alt)` steps,
-    /// accepted or refused, make zero heap allocations (`B10`, `WD11`).
+    /// Like [`Self::update_preview`], planning with `scratch` so once `plan` and `scratch` have
+    /// sufficient capacity for the exercised `(delta, by, alt)` path (including after an `Alt` or
+    /// orientation change), accepted, detached, and refused steps make zero heap allocations (`B10`,
+    /// `WD11`).
     pub fn update_preview_in(&mut self, doc: Option<&Doc>, scratch: &mut FollowScratch) -> bool {
         if matches!(self.preview, FollowPreview::OverCap { .. }) {
             return false;
