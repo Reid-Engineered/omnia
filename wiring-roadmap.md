@@ -250,7 +250,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: all three write their JSON unattended on `1k`, `10k` and `dense`; the refusal
   report lists blocker kinds; raw numbers are in `docs/measurements/W2.4.md`.
 
-### W2.5 Gate: milestone W2 · needs-human
+### W2.5 Gate: milestone W2 · done
 - Lane: bench · Depends: W2.4, T6.4
 - Do: run and record:
 
@@ -1113,3 +1113,32 @@ See `docs/measurements/W3.7.md` for the tables and evidence. The W2.5 Orion tabl
 remains pending.
 
 2026-12-06 W4.2 done — owner signed off `HW2` after running all 13 Batch 1 Move scenarios on macOS with an Apple M1 Max and debug `omnia-app` build `7d5e434`. Twelve matched the specified result. `TC-move-11` kept electrical connectivity and showed a pin-stub approach overlap and symbol collision on rotation. Logged that difference and the `U1` half-grid snap jump in `docs/measurements/W4.2.md`. The owner waived manual execution of the remaining 28 scenarios at sign-off based on the passing automated `W4.1` `TC` suite. No code changed under rule 14, and the session certifies no timed budget. Local checks covered `cargo fmt --all --check`, all 35 wiki unit tests, `git diff --check`, all 41 scenario rows and checklist states, absence of pending placeholders in the results, and the Hard Rule 1 neutral-reference scan.
+
+2026-12-06 W2.5 done — The 200-invocation Orion gate passed at release commit
+`ff24e25b7b3adc328a84b0cef2fb19cc6fa20963` with `rustc 1.98.1` on the Intel Core
+i5-7300U at 2.60 GHz (four logical CPUs), Intel HD Graphics 620 (KBL GT2) hardware
+Vulkan with the Intel open-source Mesa driver, and Linux `7.2.7-arch1-1` Wayland.
+Native `eDP-1` ran fullscreen at 1920×1080 and 60 Hz (1920×1080 logical at 100%,
+1536×864 at 125%), with AC and all four governors at `performance` before and
+after each invocation. WB1, WB2 and WB3 median run p99s in ms were
+0.025 [0.023, 0.026], 0.735 [0.712, 0.766], and 1.846 [1.825, 1.961].
+WB4 1k dirty-to-present p99s were 1.938 [1.910, 1.987] and 1.454 [1.407, 1.525]
+at 100% and 125%. WB4 10k values were 1.942 [1.855, 2.066] and
+1.444 [1.418, 1.463], all within 16.664445 ms. The 1k and 10k drag frame p99
+medians were 1.003 / 1.024 ms at 100% and 0.762 / 0.761 ms at 125%. INV5 and
+INV11 recorded zero revision changes and zero motion or press sheet paints.
+D7 recorded one lift paint per drag. WB7 recorded 25.50% refusals (255/1,000,
+with 194 wire-end, 36 overlap, 13 wire-body, 12 pin, zero label and zero sheet
+blockers). HW3 already resolved to keep WQ7 = Refuse.
+T2.7 passed B2–B5, B9 and B10 at both scales. B2 paired medians were 50.768 and
+53.326 ms. B3 pan/zoom frame p99 medians were 1.725/2.815 and 1.187/2.255 ms.
+B4 pan/zoom medians were 2.233/5.419 and 1.680/5.335 ms. B5 worst frames across
+drag, pan and zoom were 4.119/3.021 ms for 1k and 5.915/7.127 ms for 10k.
+B9 private memory peaked at 180.406 MB at 100% and 177.484 MB at 125%.
+Across all 120 motion runs, B10 recorded zero maximum Omnia allocations per
+frame and attribution counted zero missed refreshes. Same-commit 10× WINV
+(WINV1, WINV2, WINV4, WINV6, WINV8) passed 256/256 with zero failures and zero
+ignored in 1338.31 s. See `docs/measurements/W2.5.md` for the full tables and
+archive. Verified with the pinned `cargo fmt --all --check`, gate self-check,
+byte-exact archive replay (exit 0), 35 wiki tests, `git diff --check`, and the
+Hard Rule 1 neutral-reference scan. Remaining Rust workspace checks left to CI.
