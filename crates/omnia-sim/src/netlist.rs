@@ -45,6 +45,23 @@ impl fmt::Display for EmitError {
 
 impl std::error::Error for EmitError {}
 
+/// Appends a finite [`FiniteF64`] directly to `out` in plain decimal or exponent form with no
+/// SPICE SI scale suffix and zero intermediate heap allocation (`SK1`, `SINV6`).
+#[inline]
+pub(crate) fn write_finite_number(out: &mut String, value: FiniteF64) {
+    let v = value.get();
+    if v == 0.0 {
+        out.push('0');
+        return;
+    }
+    let abs = v.abs();
+    if !(1e-3..1e6).contains(&abs) {
+        let _ = write!(out, "{v:e}");
+    } else {
+        let _ = write!(out, "{v}");
+    }
+}
+
 /// Formats a finite [`FiniteF64`] in plain decimal or exponent form with no SPICE SI scale suffix
 /// (`SK1`, `SINV6`).
 ///
@@ -56,16 +73,9 @@ impl std::error::Error for EmitError {}
 /// - Parsing the returned string with `str::parse::<f64>()` recovers the exact IEEE-754 bit
 ///   pattern of `value.get()`.
 pub fn format_finite_number(value: FiniteF64) -> String {
-    let v = value.get();
-    if v == 0.0 {
-        return "0".to_owned();
-    }
-    let abs = v.abs();
-    if !(1e-3..1e6).contains(&abs) {
-        format!("{v:e}")
-    } else {
-        format!("{v}")
-    }
+    let mut out = String::with_capacity(24);
+    write_finite_number(&mut out, value);
+    out
 }
 
 /// Formats a finite `f64` in plain decimal or exponent form (`SINV6`), returning `None` if
@@ -170,11 +180,30 @@ pub fn emit_netlist_with(
     Ok(out)
 }
 
+#[inline]
+fn push_u32(out: &mut String, mut n: u32) {
+    let mut buf = [0u8; 10];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    // SAFETY: `buf[i..]` contains only ASCII digits `'0'..='9'`.
+    let s = std::str::from_utf8(&buf[i..]).expect("ASCII digits");
+    out.push_str(s);
+}
+
+#[inline]
 fn write_node(out: &mut String, node: NodeId) {
     if node.is_ground() {
         out.push('0');
     } else {
-        let _ = write!(out, "n{}", node.raw());
+        out.push('n');
+        push_u32(out, node.raw());
     }
 }
 
@@ -192,10 +221,10 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             write_node(out, *neg);
             out.push(' ');
-            out.push_str(&format_finite_number(*resistance));
+            write_finite_number(out, *resistance);
             if let Some(tc1) = tc1 {
                 out.push_str(" tc1=");
-                out.push_str(&format_finite_number(*tc1));
+                write_finite_number(out, *tc1);
             }
         }
         DeviceKind::Capacitor {
@@ -209,10 +238,10 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             write_node(out, *neg);
             out.push(' ');
-            out.push_str(&format_finite_number(*capacitance));
+            write_finite_number(out, *capacitance);
             if let Some(ic) = ic {
                 out.push_str(" IC=");
-                out.push_str(&format_finite_number(*ic));
+                write_finite_number(out, *ic);
             }
         }
         DeviceKind::Inductor {
@@ -226,10 +255,10 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             write_node(out, *neg);
             out.push(' ');
-            out.push_str(&format_finite_number(*inductance));
+            write_finite_number(out, *inductance);
             if let Some(ic) = ic {
                 out.push_str(" IC=");
-                out.push_str(&format_finite_number(*ic));
+                write_finite_number(out, *ic);
             }
         }
         DeviceKind::VSource { pos, neg, spec } | DeviceKind::ISource { pos, neg, spec } => {
@@ -255,7 +284,7 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             write_node(out, *in_neg);
             out.push(' ');
-            out.push_str(&format_finite_number(*gain));
+            write_finite_number(out, *gain);
         }
         DeviceKind::Vccs {
             out_pos,
@@ -273,7 +302,7 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             write_node(out, *in_neg);
             out.push(' ');
-            out.push_str(&format_finite_number(*gm));
+            write_finite_number(out, *gm);
         }
         DeviceKind::Cccs {
             out_pos,
@@ -288,7 +317,7 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             out.push_str(sense_source);
             out.push(' ');
-            out.push_str(&format_finite_number(*gain));
+            write_finite_number(out, *gain);
         }
         DeviceKind::Ccvs {
             out_pos,
@@ -303,7 +332,7 @@ fn write_device(out: &mut String, dev: &Device) {
             out.push(' ');
             out.push_str(sense_source);
             out.push(' ');
-            out.push_str(&format_finite_number(*rm));
+            write_finite_number(out, *rm);
         }
         DeviceKind::Switch {
             sw_pos,
@@ -349,13 +378,13 @@ fn write_device(out: &mut String, dev: &Device) {
 fn write_source_spec(out: &mut String, spec: &SourceSpec) {
     if let Some(dc) = spec.dc {
         out.push_str(" DC ");
-        out.push_str(&format_finite_number(dc));
+        write_finite_number(out, dc);
     }
     if let Some(ac) = spec.ac {
         out.push_str(" AC ");
-        out.push_str(&format_finite_number(ac.mag));
+        write_finite_number(out, ac.mag);
         out.push(' ');
-        out.push_str(&format_finite_number(ac.phase_deg));
+        write_finite_number(out, ac.phase_deg);
     }
     match spec.waveform {
         SourceWaveform::Dc(_) => {}
@@ -366,13 +395,13 @@ fn write_source_spec(out: &mut String, spec: &SourceSpec) {
             delay,
         } => {
             out.push_str(" SIN(");
-            out.push_str(&format_finite_number(offset));
+            write_finite_number(out, offset);
             out.push(' ');
-            out.push_str(&format_finite_number(ampl));
+            write_finite_number(out, ampl);
             out.push(' ');
-            out.push_str(&format_finite_number(freq));
+            write_finite_number(out, freq);
             out.push(' ');
-            out.push_str(&format_finite_number(delay));
+            write_finite_number(out, delay);
             out.push(')');
         }
         SourceWaveform::Pulse {
@@ -385,19 +414,19 @@ fn write_source_spec(out: &mut String, spec: &SourceSpec) {
             period,
         } => {
             out.push_str(" PULSE(");
-            out.push_str(&format_finite_number(v1));
+            write_finite_number(out, v1);
             out.push(' ');
-            out.push_str(&format_finite_number(v2));
+            write_finite_number(out, v2);
             out.push(' ');
-            out.push_str(&format_finite_number(delay));
+            write_finite_number(out, delay);
             out.push(' ');
-            out.push_str(&format_finite_number(rise));
+            write_finite_number(out, rise);
             out.push(' ');
-            out.push_str(&format_finite_number(fall));
+            write_finite_number(out, fall);
             out.push(' ');
-            out.push_str(&format_finite_number(width));
+            write_finite_number(out, width);
             out.push(' ');
-            out.push_str(&format_finite_number(period));
+            write_finite_number(out, period);
             out.push(')');
         }
     }
