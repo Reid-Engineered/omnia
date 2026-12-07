@@ -1,7 +1,8 @@
 //! Warm-path zero-allocation proofs (`CINV6`, `CB9`) and `CK8` oversized journal checks.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use omnia_circuit::{
@@ -40,35 +41,55 @@ impl AllocCounts {
 
 struct CountingAlloc;
 
-static COUNT_ACTIVE: AtomicBool = AtomicBool::new(false);
-static ALLOC_CALLS: AtomicUsize = AtomicUsize::new(0);
-static REALLOC_CALLS: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static COUNT_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_CALLS: Cell<usize> = const { Cell::new(0) };
+    static REALLOC_CALLS: Cell<usize> = const { Cell::new(0) };
+    static ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+}
 static TEST_SERIALIZE: Mutex<()> = Mutex::new(());
 
+#[inline]
+fn record_alloc(bytes: usize) {
+    if COUNT_ACTIVE.try_with(Cell::get).unwrap_or(false) {
+        let _ = ALLOC_CALLS.try_with(|c| c.set(c.get().wrapping_add(1)));
+        let _ = ALLOC_BYTES.try_with(|c| c.set(c.get().wrapping_add(bytes)));
+    }
+}
+
+#[inline]
+fn record_realloc(new_size: usize) {
+    if COUNT_ACTIVE.try_with(Cell::get).unwrap_or(false) {
+        let _ = REALLOC_CALLS.try_with(|c| c.set(c.get().wrapping_add(1)));
+        let _ = ALLOC_BYTES.try_with(|c| c.set(c.get().wrapping_add(new_size)));
+    }
+}
+
+// SAFETY: every method forwards to `System` unchanged and touches only const-initialized
+// thread-local integers that never allocate.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        let ptr = unsafe { System.alloc(layout) };
+        if !ptr.is_null() {
+            record_alloc(layout.size());
         }
-        unsafe { System.alloc(layout) }
+        ptr
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        let ptr = unsafe { System.alloc_zeroed(layout) };
+        if !ptr.is_null() {
+            record_alloc(layout.size());
         }
-        unsafe { System.alloc_zeroed(layout) }
+        ptr
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            REALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
+        let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+        if !new_ptr.is_null() {
+            record_realloc(new_size);
         }
-        unsafe { System.realloc(ptr, layout, new_size) }
+        new_ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -86,16 +107,24 @@ fn lock_allocator() -> MutexGuard<'static, ()> {
 }
 
 fn measure<R>(_guard: &MutexGuard<'static, ()>, f: impl FnOnce() -> R) -> (R, AllocCounts) {
-    ALLOC_CALLS.store(0, Ordering::SeqCst);
-    REALLOC_CALLS.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    COUNT_ACTIVE.store(true, Ordering::SeqCst);
+    struct ActiveGuard;
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            let _ = COUNT_ACTIVE.try_with(|c| c.set(false));
+        }
+    }
+
+    ALLOC_CALLS.with(|c| c.set(0));
+    REALLOC_CALLS.with(|c| c.set(0));
+    ALLOC_BYTES.with(|c| c.set(0));
+    COUNT_ACTIVE.with(|c| c.set(true));
+    let active_guard = ActiveGuard;
     let out = f();
-    COUNT_ACTIVE.store(false, Ordering::SeqCst);
+    drop(active_guard);
     let counts = AllocCounts {
-        alloc: ALLOC_CALLS.load(Ordering::SeqCst),
-        realloc: REALLOC_CALLS.load(Ordering::SeqCst),
-        bytes: ALLOC_BYTES.load(Ordering::SeqCst),
+        alloc: ALLOC_CALLS.with(Cell::get),
+        realloc: REALLOC_CALLS.with(Cell::get),
+        bytes: ALLOC_BYTES.with(Cell::get),
     };
     (out, counts)
 }
@@ -1406,4 +1435,65 @@ fn ck8_oversized_journal_entry_alloc_eviction_and_next_ordinary_edit_zero_alloc(
         &mut out,
     );
     assert!(matches!(res, Err(ViewError::UnknownRevision { .. })));
+}
+
+#[test]
+fn counting_alloc_isolates_measuring_thread_and_detects_local_allocs() {
+    let guard = lock_allocator();
+
+    // (a) A real heap allocation on the measuring thread inside `measure(...)` is recorded.
+    let (_, local_counts) = measure(&guard, || {
+        let mut v = Vec::<u8>::with_capacity(64);
+        v.resize(256, 0xAB);
+        std::hint::black_box(v);
+    });
+    assert!(
+        local_counts.alloc >= 1 && local_counts.bytes > 0,
+        "measuring-thread allocation must be recorded, got {local_counts:?}"
+    );
+
+    // (b) Concurrent heap allocations on a background thread during `measure(...)` (simulating
+    // libtest's 60s slow-test warning thread) must not pollute the measuring thread's counts.
+    let bg_started = Arc::new(AtomicBool::new(false));
+    let measure_entered = Arc::new(AtomicBool::new(false));
+    let bg_done = Arc::new(AtomicBool::new(false));
+
+    let bg_started_t = Arc::clone(&bg_started);
+    let measure_entered_t = Arc::clone(&measure_entered);
+    let bg_done_t = Arc::clone(&bg_done);
+
+    let handle = std::thread::spawn(move || {
+        bg_started_t.store(true, Ordering::Release);
+        while !measure_entered_t.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        let mut v = vec![0u8; 128];
+        v.resize(4096, 1);
+        let msg = format!("test ... has been running for over 60 seconds: {}", v.len());
+        std::hint::black_box((v, msg));
+        bg_done_t.store(true, Ordering::Release);
+    });
+
+    while !bg_started.load(Ordering::Acquire) {
+        std::thread::yield_now();
+    }
+
+    let (_, isolated_counts) = measure(&guard, || {
+        measure_entered.store(true, Ordering::Release);
+        while !bg_done.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+    });
+
+    handle.join().unwrap();
+
+    assert_eq!(
+        isolated_counts,
+        AllocCounts {
+            alloc: 0,
+            realloc: 0,
+            bytes: 0,
+        },
+        "background-thread allocations must not pollute measuring-thread counts"
+    );
 }
