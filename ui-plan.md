@@ -118,14 +118,14 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
-| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo tile 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11); radius 6. Menu labels Inter 13 starting 4 px after the logo tile (x = 48 on Windows/Linux), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
+| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); current shell draws the 22x22 logo tile (`radius 6`, `UQ6`), and the locked 2026-12-07 `Screens · 0.1` design target replaces the tile with the bare Omnia globe mark (20x19.4, stroke 1.35 in foreground ink, no background tile) in the follow-up 0.1 visual pass. Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
 | UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
-| UK4 | Sheet area and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
-| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned, 32 high, `rule` stroke, label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
+| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`498x44`, radius 13, dark capsule `#1C1C20`, centered 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by hairlines — Select (V), Wire (W), Junction (J), Net label (L), Ground (G) \| Place part (A), Rotate (R), Mirror (F), Text (T) \| Probe (P), Pan (H), Snap grid — with a high-contrast monochrome active keycap. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
+| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
 | UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 96 is kept for the ERC indicator (`ERC_RESERVE`), so the hint is drawn in a status bar at least 476 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 96). |
-| UK7 | Type | UI text Inter 400/500/600 at 11 to 14 px; screen titles Inter SemiBold 22 (Home) and 30 (First boot). Values, shortcuts, readouts and counts Source Code Pro 10 to 11.5. No other faces. |
-| UK8 | Home | Sidebar 288 wide at (12, 44), radius 14, `bg/panel`; main panel from x = 312 to 12 from the right, radius 14. Cards 3 per row, 236 high, 16 apart, `bg/card`, radius 12, thumbnail 152 high on `stage/paper`. Template tiles 6 per row, 110 high, `bg/inset`. |
-| UK9 | First boot | Frameless except the window controls. Hero panel 588 wide at (12, 12), radius 18. Setup column at x = 640, 760 wide. Footer buttons "Open a sample" and "Start designing" (primary). |
+| UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07): **Asimovian** for brand moments (`omnia` wordmark, Setup tagline, first-run `Welcome to Omnia`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
+| UK8 | Home & Projects | Locked 2026-12-07 (`Screens · 0.1` in `design/omnia.figcraft`): floating two-piece left rail at x = 16 (top `64x452` r=20 holding dark `52x300` capsule with bare Omnia globe Settings button + Home, Projects, New design, Open, Library + vertical `OMNIA · 0.1`; bottom `64x160` r=20 with vertical `PLUGINS` + 4-point star), beside `1328x868` `Window panel` (r=24) containing an aligned sidebar (`296` wide, no duplicate wordmark, `v0.1.0 · local library` footer at y=832) and an open Option B main sheet (`#F4F4F2` Gray / `#161619` Graphite) with compact top toolbar, chirp wave, and 3-column `304x318` framed sheet cards (or `304x306` multi-sheet folder mosaic cards on `Projects`). |
+| UK9 | First boot (Setup) | Locked 2026-12-03 (`Setup · verified 0.1`). Frameless except macOS native traffic lights. Hero panel 588 wide at (12, 12), radius 18, bare `omnia` wordmark (globe stroke 2.6 px, lowered 3 px) and outlined Asimovian tagline `Schematic capture and simulation.`. Setup column at x = 640, 760 wide with 4 sections (Appearance, Schematic symbols, Part libraries, Simulator) using strict monochrome cards, radio rings and toggles; primary `Start designing ↵` button. |
 | UK10 | Floating instrument frame | `bg/card`, 1 px `rule`, radius 12, drop shadow offset (0, 14) blur 36 in `shadow`. Header 38 high: designator Source Code Pro 11, title Inter SemiBold 13, close button. Default size per instrument; the oscilloscope is 576x468. |
 | UK11 | Docks (chosen) | Toolbox: left of the sheet, default 260 wide, 200 to 480. Bottom dock (Spreadsheet, Results): default 240 high, 120 to 60% of the body. Sheet area never below 320x240: a dock that would push it below collapses. Splitter hit area 6 px, drawn as 1 px `rule`. |
 | UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
@@ -594,10 +594,15 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 
 ### UD14 Preferences: a small dialog and one file. DECIDED
 
-- Preferences (Ctrl+,): Appearance (Graphite, Gray, Match system); Schematic symbols (IEEE,
-  IEC; stored for new sheets, UQ12); Wiring (the four WK10 preferences: follow attached wires on
-  move, follow pin threshold, rubber-band mode, delete wires with part); Files (autosave recovery
-  copies). Changes apply at once and are written to `prefs.ron`.
+- Preferences (`⌘,` / `Ctrl+,`, locked 2026-12-07 on `Screens · 0.1`): centered `740x612` modal with
+  Chakra Petch heading, compact category sidebar (`General`, `Wiring`, `Libraries`, `Simulator`,
+  `Recovery`), and strict monochrome controls matching `Setup · verified 0.1` (monochrome selected
+  card borders + radio rings, monochrome toggle switches; no coloured accent bars or coloured switch
+  tracks). Contains Appearance (`Graphite`, `Gray`, `Match system` following macOS); Schematic
+  symbols (`IEEE · ANSI`, `IEC 60617`; stored for new sheets, UQ12); Wiring (the four WK10
+  preferences: follow attached wires on move, follow pin threshold, rubber-band mode, delete wires
+  with part); and Files (`Autosave recovery copies`). Changes apply at once and are written to
+  `prefs.ron`.
 - WD12's wiring preferences are added here, with persistence. `omnia-doc`'s `WiringPrefs` is
   unchanged: the shell keeps a plain mirror struct for the file and builds `WiringPrefs` through
   its checked constructor, so an invalid threshold in the file is rejected and reported, never
@@ -606,27 +611,40 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   redo does.
 - Not added: keymap editing, per-document preferences, font size.
 
-### UD15 Home and First boot. DECIDED
+### UD15 Home, Projects, Plugins and First boot. DECIDED
 
-- The window opens on First boot when there is no `prefs.ron`; on the workspace when files were
-  passed on the command line; otherwise on Home. File > Home (Ctrl+Shift+H) shows Home with the
-  documents still open; opening or creating a document returns to the workspace. Home is also
-  shown when the last tab closes.
-- Home sidebar: the wordmark, Search (filters recent files by name), New design (Ctrl+N), Home
-  and Recent (working), Templates, Part libraries, Simulation results (shown disabled with a
-  "Not available yet" tooltip, UQ7), Projects (the parent folders of recent files, with counts;
-  clicking one filters), and the Instruments blurb. The account footer is omitted.
-- Home main panel: "Recent designs" with the Grid/List switch and cards (UK8) for the newest six
-  recent files, recovery cards first. A card shows the file name, folder and relative time, and a
-  thumbnail: until U4.6 a plain `stage/paper` tile with the part count; from U4.6 a preview drawn
-  as LOD boxes and wire quads from a capped summary stored next to the recent entry at save time.
-  "Start from a template" lists the bundled samples (none until a fixture is published, then
-  the T3.3 Wien oscillator); the row is hidden when there are none.
-- First boot: Appearance (working, previews in each theme) and Schematic symbols (stored) as in
-  the mockup. The mockup's third and fourth sections name third-party products and features that
-  do not exist yet; they are drawn as reserved rows listing only what this build has: the
-  built-in symbol set, and "Simulator: not available in this build" (UQ9). Enter accepts the
-  shown defaults and writes `prefs.ron`. "Open a sample" is disabled until a sample ships.
+- Locked 2026-12-07 (`design/omnia.figcraft` page `Screens · 0.1`): strict monochrome UI chrome
+  across every screen (`Setup`, `First run & onboarding`, `Home`, `Projects`, `Workspace`, and
+  `Overlays & panels`). Colour is reserved strictly for tiny `5 px` status dots (`ERC clean`,
+  `stable`, `Active`, live sim), oscilloscope traces/probes (`V(out)` mint `#5FD4A4` / `#1E7F59`,
+  `V(N+)` slate-blue `#7AA2F7`), EDA pin/selection cues (`#4B74D6`), and the single-colour Home
+  chirp waveform.
+- The window opens on First boot (`Setup · verified 0.1`) when there is no `prefs.ron`; on the
+  workspace when files were passed on the command line; otherwise on Home. File > Home
+  (`Ctrl+Shift+H` / `⇧⌘H`) shows Home with the documents still open; opening or creating a document
+  returns to the workspace. Home is also shown when the last tab closes.
+- Home & Projects navigation (`UK8`): floating two-piece left rail (bare Omnia globe Settings button,
+  Home, Projects, New design, Open, Library; separate bottom Plugins star capsule) beside an aligned
+  sidebar (Start, Recent, Library, `v0.1.0 · local library` footer; no duplicate wordmark, no
+  account footer). Clicking the bottom-left star opens the anchored `Plugins` (`0.1 preview`)
+  popover listing built-in bundles (`Omnia basics`, `ngspice analog models`) and a `.opart`/`.olib`/
+  bundle dropzone. The floating rail does **not** transfer into Workspace; opening a sheet enters
+  the classic toolbar/instruments Workspace shell (`UK2`–`UK6`).
+- Home main panel (Option B open sheet):
+  - First-run (`Home · blank` + `Home · first use tips` overlay pointing to Settings and Plugins):
+    `Welcome to Omnia` in outlined Asimovian + windowed chirp wave, `+ New design ⌘N`, `Open file…
+    ⌘O`, `Recent | Examples`, three starter circuits (`RC low-pass`, `Diode clipper`, `Inverting
+    amplifier`), and a dashed empty band.
+  - Returning / first design (`Home · first design`, `Home · returning`): compact top bar (no slogan
+    line) with `+ New design ⌘N`, `Open file… ⌘O`, chirp wave, `Recent | Examples`, search, and
+    `Grid | List` over `304x318` framed drafting-paper cards (with a dashed `+ New blank sheet`
+    companion card when only one design exists).
+  - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
+    `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
+    project` card.
+- First boot (`Setup · verified 0.1`, locked 2026-12-03): Appearance, Schematic symbols, Part
+  libraries, and Simulator (`ngspice` stable / `RIS-C` preview), Enter accepts defaults and writes
+  `prefs.ron`.
 
 ### UD16 Text input: one small text field. DECIDED (HYPOTHESIS for allocation and IME until U3.1)
 
@@ -641,7 +659,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   with `svg()` tinted by a token. Icons not yet vendored are added from the same release, 3.19.0:
   `chevron-right`, `chevron-left`, `check`, `alert-triangle`, `info-circle`, `settings`,
   `keyboard`, `file`, `trash`, `restore`, `layout-sidebar`, `layout-bottombar`, `table`.
-- Inter and Source Code Pro are loaded once at start (T0.2); no other font.
+- Fonts (all SIL OFL 1.1, loaded once at start; updated 2026-12-07): Inter and Source Code Pro
+  (`T0.2`), **Chakra Petch** (Medium & SemiBold, vendored in `vendor/fonts/chakra-petch/`) for
+  utilitarian view/panel/drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`,
+  `Toolbox`, `Spreadsheet`, `Transient`), and **Asimovian** (`vendor/asimovian/`) for brand moments
+  (`omnia` wordmark, Setup tagline, first-run welcome).
 
 ### UD18 Status bar beyond T1.5. DECIDED
 
@@ -1521,10 +1543,10 @@ kept every default and approved section 14 as written.
 | UQ3 | Standalone files or a project container (ROADMAP open decision)? | Standalone `.omnia` files, one sheet each. Home's "Projects" are folders. | Default kept (UH0, 2026-11-23). |
 | UQ4 | Tab label: file name or a design title stored in the file? | File name without extension. | Default kept (UH0, 2026-11-23). |
 | UQ5 | Autosave recovery copies on by default, every 60 s? | Yes. | Default kept (UH0, 2026-11-23). |
-| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). |
-| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | Default kept (UH0, 2026-11-23). |
+| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). Updated 2026-12-07 (`Screens · 0.1`): locked 0.1 design removes the `brand/tile` background and draws the bare Omnia globe mark in foreground ink (`text/primary`); applied in the follow-up 0.1 visual shell pass (`UK2`). |
+| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | 2026-12-07, owner (`Screens · 0.1` lock): omit unshipped sidebar entries and the account footer altogether. Home/Projects sidebar shows only live 0.1 sections (`Start`: Home, Projects, New design, Open; `Recent`; `Library`: Omnia basics 116; `v0.1.0 · local library` footer), with `Plugins` (`0.1 preview`) behind the bottom-left star capsule (`UK8`, `UD15`). |
 | UQ8 | Keep T1.5's cursor readout, which the mockup's status bar does not show? | Keep it, before grid. | Default kept (UH0, 2026-11-23). |
-| UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | Default kept (UH0, 2026-11-23). |
+| UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | 2026-12-03 & 2026-12-07, owner (`Setup · verified 0.1` lock): keep all four sections live in First boot — Appearance, Schematic symbols (`IEEE · ANSI`, `IEC 60617`), Part libraries (`Omnia basics` installed, plus library import rows), and Simulator (`ngspice` stable / `RIS-C` preview), in strict monochrome (`UK9`, `UD15`). |
 | UQ10 | Guard against two instances editing the same file? | No lock; last save wins. | Default kept (UH0, 2026-11-23). |
 | UQ11 | The mockup shows command-key glyphs; the targets are Windows and Linux. | Show "Ctrl+N" style text. | Default kept (UH0, 2026-11-23). |
 | UQ12 | IEC symbol preference before an IEC symbol set is compiled? | Stored only; the sheet keeps the built-in set. | Default kept (UH0, 2026-11-23). |

@@ -50,6 +50,16 @@ the mockup uses (400 Regular, 500 Medium, 600 Semibold) are vendored in
 SIL Open Font License 1.1, Copyright © 2023 Adobe (Reserved Font Name 'Source'). Full text:
 `vendor/fonts/source-code-pro/LICENSE.md`.
 
+## Chakra Petch
+
+Utilitarian view, panel and drawer heading font (`Projects`, `Preferences`, `Plugins`, `Place part`,
+`Toolbox`, `Spreadsheet`, `Transient`), from [Cadson Demak / Chakra Petch](https://github.com/cadsondemak/Chakra-Petch)
+via Google Fonts (`ofl/chakrapetch/`). Only the static weights the 0.1 screens use (500 Medium,
+600 SemiBold) are vendored in `vendor/fonts/chakra-petch/`.
+
+SIL Open Font License 1.1, Copyright 2018 The Chakra Petch Project Authors. Full text:
+`vendor/fonts/chakra-petch/OFL.txt`.
+
 ## GPUI input example
 
 The text field (UD16) adapts the input handler and element wiring from
