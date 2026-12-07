@@ -55,6 +55,16 @@ pub(crate) fn write_finite_number(out: &mut String, value: FiniteF64) {
         return;
     }
     let abs = v.abs();
+    if (1.0..1e6).contains(&abs) {
+        let truncated = abs as u32;
+        if f64::from(truncated) == abs {
+            if v < 0.0 {
+                out.push('-');
+            }
+            push_u32(out, truncated);
+            return;
+        }
+    }
     if !(1e-3..1e6).contains(&abs) {
         let _ = write!(out, "{v:e}");
     } else {
@@ -124,7 +134,7 @@ pub fn emit_netlist_with(
     let vntol = FiniteF64::new(options.vntol).expect("validated vntol is finite");
     let temp_c = FiniteF64::new(options.temp_c).expect("validated temp_c is finite");
 
-    let mut out = String::with_capacity(512 + ir.devices().len() * 48);
+    let mut out = String::with_capacity(512 + ir.devices().len() * 64);
 
     // Line 1: SPICE title line.
     out.push_str("* Omnia SPICE netlist\n");
@@ -180,21 +190,54 @@ pub fn emit_netlist_with(
     Ok(out)
 }
 
+const DIGIT_PAIRS: [&str; 100] = [
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+    "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+    "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47",
+    "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63",
+    "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79",
+    "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95",
+    "96", "97", "98", "99",
+];
+
 #[inline]
-fn push_u32(out: &mut String, mut n: u32) {
-    let mut buf = [0u8; 10];
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
+fn push_u32(out: &mut String, value: u32) {
+    if value < 10 {
+        out.push_str(&DIGIT_PAIRS[value as usize][1..]);
+        return;
     }
-    // SAFETY: `buf[i..]` contains only ASCII digits `'0'..='9'`.
-    let s = std::str::from_utf8(&buf[i..]).expect("ASCII digits");
-    out.push_str(s);
+    if value < 100 {
+        out.push_str(DIGIT_PAIRS[value as usize]);
+        return;
+    }
+    if value < 10_000 {
+        let hi = (value / 100) as usize;
+        let lo = (value % 100) as usize;
+        if hi < 10 {
+            out.push_str(&DIGIT_PAIRS[hi][1..]);
+        } else {
+            out.push_str(DIGIT_PAIRS[hi]);
+        }
+        out.push_str(DIGIT_PAIRS[lo]);
+        return;
+    }
+    let mut chunks = [0u8; 5];
+    let mut count = 0usize;
+    let mut rest = value;
+    while rest >= 100 {
+        chunks[count] = (rest % 100) as u8;
+        rest /= 100;
+        count += 1;
+    }
+    if rest < 10 {
+        out.push_str(&DIGIT_PAIRS[rest as usize][1..]);
+    } else {
+        out.push_str(DIGIT_PAIRS[rest as usize]);
+    }
+    while count > 0 {
+        count -= 1;
+        out.push_str(DIGIT_PAIRS[chunks[count] as usize]);
+    }
 }
 
 #[inline]
@@ -492,6 +535,79 @@ fn write_analysis(out: &mut String, analysis: &LoweredAnalysis) {
             if *uic {
                 out.push_str(" uic");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_finite_number_integer_fast_path_matches_display() {
+        let values = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            9.0,
+            10.0,
+            99.0,
+            100.0,
+            999.0,
+            1_000.0,
+            4_700.0,
+            10_000.0,
+            99_999.0,
+            999_999.0,
+            -999_999.0,
+            1_000_000.0,
+            -1_000_000.0,
+            4.7,
+            -4.7,
+            1e-3,
+            9.99e-4,
+            1e-9,
+            1e7,
+        ];
+        for v in values {
+            let f = FiniteF64::new(v).expect("finite");
+            let actual = format_finite_number(f);
+            let expected = if v == 0.0 {
+                "0".to_owned()
+            } else if !(1e-3..1e6).contains(&v.abs()) {
+                format!("{v:e}")
+            } else {
+                format!("{v}")
+            };
+            assert_eq!(actual, expected, "mismatch for {v}");
+            let parsed: f64 = actual.parse().expect("roundtrip parses");
+            assert_eq!(parsed.to_bits(), (if v == 0.0 { 0.0 } else { v }).to_bits());
+        }
+    }
+
+    #[test]
+    fn push_u32_matches_to_string_across_boundaries() {
+        let cases = [
+            0u32,
+            1,
+            9,
+            10,
+            99,
+            100,
+            999,
+            1_000,
+            9_999,
+            10_000,
+            99_999,
+            1_000_000,
+            u32::MAX,
+        ];
+        let mut buf = String::new();
+        for n in cases {
+            buf.clear();
+            push_u32(&mut buf, n);
+            assert_eq!(buf, n.to_string());
         }
     }
 }

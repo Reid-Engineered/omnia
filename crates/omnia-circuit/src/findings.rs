@@ -13,7 +13,7 @@ use smallvec::SmallVec;
 use crate::{
     graph::{Circuit, EvidenceTier, NetRow, PartRow, ROW_NONE, SymbolClass, make_label_sort_key},
     intern::{LookupMap, StrId},
-    keys::{CircuitKey, cmp_natural},
+    keys::{CircuitKey, cmp_natural, pack_natural_key},
     splice::{Splice, rotate_column},
     view::findings::{FindingItem, FindingSeverity, FindingTierCounts},
 };
@@ -408,31 +408,57 @@ impl Circuit {
         };
 
         // 1. Parts: non-ground count, designator.blank, value.unparsed, designator.duplicate groups.
+        let mut min_ng_key: Option<(u64, bool)> = None;
         for i in 0..self.part_rows_ordered.len() {
             let part_row = self.part_rows_ordered[i];
             let pr = part_row.index();
             let part_id = self.part_ids[pr];
             let sym_class = self.part_symbol_classes[pr];
+            let des_id = self.part_designators[pr];
+            let des = self.interner.resolve(des_id);
 
             if sym_class != SymbolClass::Ground {
                 self.tier0.part_is_non_ground[pr] = true;
                 self.tier0.non_ground_part_count += 1;
-                if self.tier0.min_non_ground_part.is_none_or(|cur| {
-                    cmp_part_canonical(self, doc, symbols, part_row, cur) == Ordering::Less
-                }) {
+                let (nat_key, has_nul) = pack_natural_key(des);
+                let replace = match (self.tier0.min_non_ground_part, min_ng_key) {
+                    (None, _) => true,
+                    (Some(cur), Some((cur_key, cur_nul))) => {
+                        if !has_nul && !cur_nul {
+                            if nat_key < cur_key {
+                                true
+                            } else if nat_key > cur_key {
+                                false
+                            } else {
+                                cmp_part_canonical(self, doc, symbols, part_row, cur)
+                                    == Ordering::Less
+                            }
+                        } else {
+                            cmp_part_canonical(self, doc, symbols, part_row, cur) == Ordering::Less
+                        }
+                    }
+                    (Some(cur), None) => {
+                        cmp_part_canonical(self, doc, symbols, part_row, cur) == Ordering::Less
+                    }
+                };
+                if replace {
                     self.tier0.min_non_ground_part = Some(part_row);
+                    min_ng_key = Some((nat_key, has_nul));
                 }
             }
 
-            let des = self.interner.resolve(self.part_designators[pr]);
             if is_blank_designator(des) {
                 if !matches!(sym_class, SymbolClass::Ground | SymbolClass::PowerRail) {
                     self.tier0.part_blank_active[pr] = true;
                     stage(Tier0Rule::DesignatorBlank, part_row.0);
                 }
             } else {
-                fold_ascii_into(des, &mut self.tier0.fold_buf);
-                let folded_id = self.interner.intern(&self.tier0.fold_buf);
+                let folded_id = if des.bytes().any(|b| b.is_ascii_uppercase()) {
+                    fold_ascii_into(des, &mut self.tier0.fold_buf);
+                    self.interner.intern(&self.tier0.fold_buf)
+                } else {
+                    des_id
+                };
                 self.tier0.part_folded_des[pr] = Some(folded_id);
                 let slot = get_or_create_dup_slot(
                     &mut self.tier0.dup_map,
@@ -579,12 +605,94 @@ impl Circuit {
                 }
             }
             for key in bucket {
-                let item = self.tier0_new_item(key);
+                let item = self.tier0_new_item_cold(key);
                 let at = u32::try_from(self.tier0.keys.len()).expect("finding overflow");
                 self.tier0.positions[key.rule as usize][key.entity as usize] = at;
                 self.tier0.keys.push(key);
                 self.tier0.findings.push(item);
             }
+        }
+    }
+
+    /// Materialises a cold-build finding directly into fresh buffers sized for future pooling,
+    /// avoiding redundant `handle_buf` copying and empty-pool checks (`CB2`, `CB9`).
+    fn tier0_new_item_cold(&self, key: FindingSlotKey) -> FindingItem {
+        let rule = key.rule;
+        let entity = key.entity as usize;
+        let mut id = String::with_capacity(POOLED_ID_CAPACITY);
+        id.push_str(rule.id());
+        let make_handle = |prefix: &str, raw_id: u32, pin: Option<u32>| -> String {
+            let mut h = String::with_capacity(POOLED_HANDLE_CAPACITY);
+            h.push_str(prefix);
+            push_decimal(&mut h, raw_id);
+            if let Some(pin) = pin {
+                h.push('#');
+                push_decimal(&mut h, pin);
+            }
+            h
+        };
+        let handles = match rule {
+            Tier0Rule::NetSinglePin | Tier0Rule::GroundNameOnly | Tier0Rule::NetNoPins => {
+                let mut h = String::with_capacity(POOLED_HANDLE_CAPACITY);
+                match &self.net_keys[entity] {
+                    CircuitKey::Pin { part, pin } => {
+                        h.push_str("net:pin:");
+                        push_decimal(&mut h, part.0);
+                        h.push('.');
+                        push_decimal(&mut h, *pin);
+                    }
+                    other => {
+                        let _ = write!(h, "{other}");
+                    }
+                }
+                vec![h]
+            }
+            Tier0Rule::PinUnconnected => {
+                let part = self.part_ids[self.pin_part_rows[entity].index()].0;
+                vec![make_handle("part:", part, Some(self.pin_indices[entity]))]
+            }
+            Tier0Rule::DesignatorDuplicate => {
+                let members = &self.tier0.dup_groups[entity].members;
+                let mut out = Vec::with_capacity(members.len());
+                for &row in members {
+                    out.push(make_handle("part:", self.part_ids[row.index()].0, None));
+                }
+                out
+            }
+            Tier0Rule::DesignatorBlank | Tier0Rule::ValueUnparsed => {
+                vec![make_handle("part:", self.part_ids[entity].0, None)]
+            }
+            Tier0Rule::GroundMissing => {
+                let row = self
+                    .tier0
+                    .min_non_ground_part
+                    .expect("ground.missing names the first non-ground part");
+                vec![make_handle("part:", self.part_ids[row.index()].0, None)]
+            }
+            Tier0Rule::LabelDangling => vec![make_handle("label:", key.entity, None)],
+            Tier0Rule::NamesCase => {
+                let members = &self.tier0.case_groups[entity].members;
+                let mut out = Vec::with_capacity(members.len());
+                for &label in members {
+                    out.push(make_handle("label:", label.0, None));
+                }
+                out
+            }
+            Tier0Rule::NamesMultiple => {
+                let labels = &self.csr_labels[self.net_label_ranges[entity].as_usize_range()];
+                let mut out = Vec::with_capacity(labels.len());
+                for &label in labels {
+                    out.push(make_handle("label:", label.0, None));
+                }
+                out
+            }
+        };
+        FindingItem {
+            id,
+            tier: 0,
+            severity: rule.severity(),
+            evidence: rule.evidence(),
+            handles,
         }
     }
 
@@ -1445,7 +1553,7 @@ const DIGIT_PAIRS: [&str; 100] = [
 ];
 
 #[inline]
-fn push_decimal(out: &mut String, value: u32) {
+pub(crate) fn push_decimal(out: &mut String, value: u32) {
     if value < 10 {
         out.push_str(&DIGIT_PAIRS[value as usize][1..]);
         return;
