@@ -656,11 +656,12 @@ visit stamps, and gives the ids a full copy would. Endpoint reservations report 
 original incident wire as their blocker. A detach fallback restarts planning with that
 run fixed at its original geometry, so earlier runs
 also see it. Rigid corner labels move; rerouted and detached labels stay put until W3.6.
-The current nonempty path allocates its view and scratch on each call (sized by the
-selection and the plan, plus membership bitsets of one bit per part and wire id up to the
-highest selected or replaced id); the warm-allocation goal above is not yet met
-beyond the required empty-boundary path. W2.4 must measure
-this implementation before any WB1/WB2/WB7 verdict; no budget claim follows from W2.1.
+The `plan_follow` wrapper's nonempty path allocates its view and scratch on each call
+(sized by the selection and the plan, plus membership bitsets of one bit per part and wire id up to
+the highest selected or replaced id; at W2.1 time the warm-allocation goal was not yet met beyond
+the empty-boundary path, later addressed for drags by `plan_follow_in` in the 2026-12-06 W2.5
+pre-gate fix above). W2.4 measured this implementation before any WB1/WB2/WB7 verdict; no budget
+claim follows from W2.1.
 
 W2.3 implementation notes (2026-11-26): `omnia-canvas` implements live follow preview,
 mid-drag `R`/`X`/`Y` and `Alt` (`WK3`, `ModifiersChangedEvent`) re-planning, refusal
