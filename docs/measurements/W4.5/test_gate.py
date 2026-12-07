@@ -27,6 +27,7 @@ def make_conditions(scale=1.0):
         "power_profile": None,
         "platform_profile": {},
         "processes": ["omnia-bench"],
+        "busy_processes": [],
         "time_utc": "2026-12-07T00:00:00+00:00",
         "dpms": "DPMS mode for screen eDP-1: On",
     }
@@ -235,6 +236,26 @@ class TestW45Gate(unittest.TestCase):
             (c2 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 gate.summarize(c2)
+
+            c3 = Path(tmp) / "non-string-procs"
+            write_campaign(c3)
+            lines = (c3 / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+            rec = json.loads(lines[0])
+            rec["conditions"]["processes"] = [42]
+            lines[0] = json.dumps(rec)
+            (c3 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(c3)
+
+            c4 = Path(tmp) / "busy-node-agent"
+            write_campaign(c4)
+            lines = (c4 / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+            rec = json.loads(lines[0])
+            rec["conditions"]["busy_processes"] = ["1234 node /opt/app/t3code.asar"]
+            lines[0] = json.dumps(rec)
+            (c4 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(c4)
 
 
 if __name__ == "__main__":

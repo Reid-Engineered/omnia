@@ -74,6 +74,7 @@ FORBIDDEN_PROCESSES = {
     "cargo",
     "rustc",
 }
+STRIP_EXTS = (".js", ".cjs", ".mjs", ".asar", ".exe")
 SAMPLES = 20000
 RADIUS_NM = 1270000
 GRID_NM = 2540000
@@ -104,6 +105,45 @@ def invocation(case, stem, bench):
     ]
 
 
+def scan_busy_processes():
+    """Match owner-run.sh busy_processes() by inspecting /proc comm, exe, and cmdline."""
+    if not os.path.isdir("/proc"):
+        return []
+    me = os.getpid()
+    found = []
+    for pid in sorted((p for p in os.listdir("/proc") if p.isdigit()), key=int):
+        if int(pid) == me:
+            continue
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+            argv = [a.decode(errors="replace") for a in raw.split(b"\0") if a]
+        except OSError:
+            continue
+        try:
+            exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        except OSError:
+            exe = ""
+        seen = {comm.lower(), exe.lower()}
+        for arg in argv:
+            if any(c.isspace() for c in arg):
+                continue
+            for part in arg.lower().split("/"):
+                seen.add(part)
+                for ext in STRIP_EXTS:
+                    if part.endswith(ext):
+                        seen.add(part[: -len(ext)])
+        if seen & FORBIDDEN_PROCESSES:
+            found.append(f"{pid} {comm} {' '.join(argv)[:160]}".strip())
+    return found
+
+
+def capture_w45():
+    conditions = reference.capture()
+    conditions["busy_processes"] = scan_busy_processes()
+    return conditions
+
+
 def collect(bench, output):
     if platform.system() != "Linux" or os.environ.get("XDG_SESSION_TYPE") != "wayland":
         raise ValueError("run on Orion in its local Wayland session")
@@ -117,7 +157,7 @@ def collect(bench, output):
     if reference.command("git", "-C", ROOT, "status", "--porcelain"):
         raise ValueError("run from a clean source checkout")
 
-    initial = reference.capture()
+    initial = capture_w45()
     scale = initial["panel"]["scale"]
     validate_w45_conditions(initial, scale)
 
@@ -153,7 +193,7 @@ def collect(bench, output):
                 stem = output / tag / f"{case}-{repetition}"
                 argv = invocation(case, stem, bench)
                 print(f"{tag} {repetition}/{REPETITIONS} {case}", flush=True)
-                before = reference.capture()
+                before = capture_w45()
                 reference.write_record(journal, identity, "before", before, None)
                 validate_w45_conditions(before, scale)
                 with stem.with_suffix(".log").open("xb") as log:
@@ -164,7 +204,7 @@ def collect(bench, output):
                         stderr=subprocess.STDOUT,
                         timeout=180,
                     )
-                after = reference.capture()
+                after = capture_w45()
                 reference.write_record(journal, identity, "after", after, result.returncode)
                 result.check_returncode()
                 validate_w45_conditions(after, scale)
@@ -231,14 +271,21 @@ def validate_w45_conditions(conditions, scale):
     reference.validate_conditions(conditions, scale)
     if "power_profile" not in conditions or "platform_profile" not in conditions:
         raise ValueError("condition snapshot missing power_profile or platform_profile")
-    procs = conditions.get("processes") or []
+    if "busy_processes" not in conditions or not isinstance(conditions["busy_processes"], list):
+        raise ValueError("condition snapshot missing busy_processes list")
+    if conditions["busy_processes"]:
+        raise ValueError(f"forbidden build/agent process active during timing: {conditions['busy_processes']}")
+    procs = conditions.get("processes")
+    if not isinstance(procs, list) or not procs or not all(isinstance(entry, str) and entry.strip() for entry in procs):
+        raise ValueError("condition snapshot must contain non-empty string process entries")
     for entry in procs:
-        if not isinstance(entry, str):
-            continue
         tokens = set()
         for tok in entry.lower().split():
             for part in tok.split("/"):
                 tokens.add(part)
+                for ext in STRIP_EXTS:
+                    if part.endswith(ext):
+                        tokens.add(part[: -len(ext)])
         if tokens & FORBIDDEN_PROCESSES:
             raise ValueError(f"forbidden build/agent process active during timing: {entry}")
 
