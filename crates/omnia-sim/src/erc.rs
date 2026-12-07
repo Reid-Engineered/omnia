@@ -181,7 +181,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     check_bindings_fresh(doc, bindings)?;
 
     let symbols = SymbolLibrary::builtin();
-    let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
+    let mut bound_nets_cache: Option<Vec<BoundNet<'_>>> = None;
 
     let mut entries: Vec<(DiagSortMeta, Option<ErcDiagnostic>)> = Vec::new();
     let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
@@ -192,7 +192,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     let mut has_declared_ground = false;
     let mut total_ground_pins: usize = 0;
 
-    for bnet in &bound_nets {
+    for bnet in bindings.nets() {
         if bnet.is_ground_reference() {
             has_declared_ground = true;
             total_ground_pins += bnet.pins.len();
@@ -324,8 +324,10 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
             match kind {
                 PrimitiveKind::Rail if terminals.len() == 1 && !part.value.trim().is_empty() => {
                     if let Some(bnet) = bindings.net_of_pin(part_id, u32::from(terminals[0])) {
+                        let bound_nets =
+                            bound_nets_cache.get_or_insert_with(|| bindings.nets().collect());
                         let lut =
-                            net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(&bound_nets));
+                            net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(bound_nets));
                         if let Some(net_idx) = lut.get(bnet.net) {
                             let dc = match doc.resolved_param(part_id, "dc") {
                                 Some(ParamValue::Real { value, .. }) => Some(*value),
@@ -365,7 +367,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
             net_raw: u32,
         }
         let mut gnd_like_nets: Vec<GndLikeHit> = Vec::new();
-        for bnet in &bound_nets {
+        for bnet in bindings.nets() {
             for &label_id in bnet.labels {
                 if let Some(label) = doc.label(label_id)
                     && is_ground_like_label(&label.text)
@@ -451,14 +453,24 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
             )
         });
     } else {
-        des_order.sort_unstable_by(|a, b| {
-            a.0.cmp(&b.0).then_with(|| {
-                cmp_ascii_folded(
-                    non_blank_designators[a.1 as usize].1,
-                    non_blank_designators[b.1 as usize].1,
-                )
-            })
-        });
+        des_order.sort_unstable_by_key(|&(k, _)| k);
+        let mut tie_start = 0usize;
+        while tie_start < des_order.len() {
+            let k = des_order[tie_start].0;
+            let mut tie_end = tie_start + 1;
+            while tie_end < des_order.len() && des_order[tie_end].0 == k {
+                tie_end += 1;
+            }
+            if tie_end - tie_start > 1 {
+                des_order[tie_start..tie_end].sort_unstable_by(|a, b| {
+                    cmp_ascii_folded(
+                        non_blank_designators[a.1 as usize].1,
+                        non_blank_designators[b.1 as usize].1,
+                    )
+                });
+            }
+            tie_start = tie_end;
+        }
     }
     let mut run_start = 0usize;
     while run_start < des_order.len() {
@@ -557,13 +569,14 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
 
     // ---- ERC004: Zero-resistance loop of ideal voltage sources or supply rails ----
     if !vsource_parts.is_empty() || !rail_groups.is_empty() {
-        let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(&bound_nets));
+        let bound_nets = bound_nets_cache.get_or_insert_with(|| bindings.nets().collect());
+        let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(bound_nets));
         check_erc004_voltage_source_loops(
             Erc004Input {
                 doc,
                 symbols: &symbols,
                 bindings,
-                bound_nets: &bound_nets,
+                bound_nets,
                 net_id_to_idx: lut,
                 rail_groups: &rail_groups,
                 vsource_parts: &vsource_parts,
@@ -574,7 +587,7 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
 
     // ---- ERC005 (on-sheet instrument ports): only scan nets if an instrument is placed ----
     if has_instrument_part {
-        for bnet in &bound_nets {
+        for bnet in bindings.nets() {
             if bnet.is_ground_reference()
                 || bnet.pins.iter().any(|&(part_id, _)| {
                     doc.part(part_id)
@@ -633,7 +646,15 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     }
 
     // ---- ERC006: Floating pin or single-pin net (`no_connect` exempt) ----
-    check_erc006_floating_pins(doc, &symbols, &bound_nets, total_ground_pins, &mut entries);
+    if entries.is_empty() {
+        return Ok(collect_sorted_erc006_only(
+            doc,
+            &symbols,
+            bindings,
+            total_ground_pins,
+        ));
+    }
+    check_erc006_floating_pins(doc, &symbols, bindings, total_ground_pins, &mut entries);
 
     // Final deterministic sort by (severity, code, geometry, content tie-breaks, item id).
     Ok(finalize_sorted_diags(entries))
@@ -810,67 +831,82 @@ struct DiagSortMeta {
     item_id: (u8, u32),
 }
 
+fn cmp_diag_tie(
+    entries: &[(DiagSortMeta, Option<ErcDiagnostic>)],
+    idx_a: u32,
+    idx_b: u32,
+) -> Ordering {
+    let (ma, sa) = &entries[idx_a as usize];
+    let (mb, sb) = &entries[idx_b as usize];
+    let da = sa.as_ref().expect("slot populated");
+    let db = sb.as_ref().expect("slot populated");
+    da.pin
+        .cmp(&db.pin)
+        .then_with(|| da.probe.cmp(&db.probe))
+        .then_with(|| da.requested_net.cmp(&db.requested_net))
+        .then_with(|| da.message.cmp(&db.message))
+        .then_with(|| ma.item_id.cmp(&mb.item_id))
+        .then_with(|| idx_a.cmp(&idx_b))
+}
+
 fn finalize_sorted_diags(
     mut entries: Vec<(DiagSortMeta, Option<ErcDiagnostic>)>,
 ) -> Vec<ErcDiagnostic> {
     if entries.len() <= 1 {
         return entries.into_iter().filter_map(|(_, d)| d).collect();
     }
-    // Pack `(severity, code, geometry, pin)` into a single order-preserving `u128` so almost
-    // every comparison in `sort_unstable_by` resolves in two integer instructions with no
-    // branching or string access:
-    //   bits 102..104: severity (0..=2)
-    //   bits  98..102: code     (0..=8)
-    //   bit   97:      has_geom (0..=1)
-    //   bits  65..97:  geom_y ^ 0x8000_0000 (signed-to-unsigned order-preserving)
-    //   bits  33..65:  geom_x ^ 0x8000_0000
-    //   bit   32:      has_pin  (0..=1)
-    //   bits   0..32:  pin
-    let mut order: Vec<(u128, u32)> = entries
-        .iter()
-        .enumerate()
-        .map(|(idx, (meta, slot))| {
-            let diag = slot.as_ref().expect("slot populated");
-            let (has_geom, gy, gx) = match meta.geometry {
-                Some((y, x)) => (
-                    1u128,
-                    u128::from((y as u32) ^ 0x8000_0000),
-                    u128::from((x as u32) ^ 0x8000_0000),
-                ),
-                None => (0u128, 0u128, 0u128),
-            };
-            let (has_pin, pin) = match diag.pin {
-                Some(p) => (1u128, u128::from(p)),
-                None => (0u128, 0u128),
-            };
-            let prefix = (u128::from(diag.severity as u8) << 102)
-                | (u128::from(diag.code as u8) << 98)
-                | (has_geom << 97)
-                | (gy << 65)
-                | (gx << 33)
-                | (has_pin << 32)
-                | pin;
-            (prefix, idx as u32)
-        })
-        .collect();
-    order.sort_unstable_by(|a, b| {
-        a.0.cmp(&b.0).then_with(|| {
-            let (ma, sa) = &entries[a.1 as usize];
-            let (mb, sb) = &entries[b.1 as usize];
-            let da = sa.as_ref().expect("slot populated");
-            let db = sb.as_ref().expect("slot populated");
-            da.probe
-                .cmp(&db.probe)
-                .then_with(|| da.requested_net.cmp(&db.requested_net))
-                .then_with(|| da.message.cmp(&db.message))
-                .then_with(|| ma.item_id.cmp(&mb.item_id))
-                .then_with(|| a.1.cmp(&b.1))
-        })
-    });
-    order
-        .into_iter()
-        .map(|(_, idx)| entries[idx as usize].1.take().expect("unique index"))
-        .collect()
+    // Partition into 3 × 9 = 27 `(severity, code)` buckets in canonical enum order so each bucket
+    // sorts compact 16-byte `(packed_yx_u64, idx)` pairs with pure integer comparisons and runs
+    // the full tie-breaker only on identical `(y, x)` runs.
+    const BUCKETS: usize = 27;
+    let mut no_geom: [Vec<u32>; BUCKETS] = std::array::from_fn(|_| Vec::new());
+    let mut with_geom: [Vec<(u64, u32)>; BUCKETS] = std::array::from_fn(|_| Vec::new());
+
+    for (idx, (meta, slot)) in entries.iter().enumerate() {
+        let diag = slot.as_ref().expect("slot populated");
+        let bucket = (diag.severity as usize) * 9 + (diag.code as usize);
+        match meta.geometry {
+            Some((y, x)) => {
+                let yx = (u64::from((y as u32) ^ 0x8000_0000) << 32)
+                    | u64::from((x as u32) ^ 0x8000_0000);
+                with_geom[bucket].push((yx, idx as u32));
+            }
+            None => no_geom[bucket].push(idx as u32),
+        }
+    }
+
+    let mut out = Vec::with_capacity(entries.len());
+    for bucket in 0..BUCKETS {
+        let ng = &mut no_geom[bucket];
+        if ng.len() > 1 {
+            ng.sort_unstable_by(|&a, &b| cmp_diag_tie(&entries, a, b));
+        }
+        for &idx in ng.iter() {
+            out.push(entries[idx as usize].1.take().expect("unique index"));
+        }
+
+        let wg = &mut with_geom[bucket];
+        if wg.len() > 1 {
+            wg.sort_unstable_by_key(|&(yx, _)| yx);
+            let mut tie_start = 0usize;
+            while tie_start < wg.len() {
+                let yx = wg[tie_start].0;
+                let mut tie_end = tie_start + 1;
+                while tie_end < wg.len() && wg[tie_end].0 == yx {
+                    tie_end += 1;
+                }
+                if tie_end - tie_start > 1 {
+                    wg[tie_start..tie_end]
+                        .sort_unstable_by(|&(_, a), &(_, b)| cmp_diag_tie(&entries, a, b));
+                }
+                tie_start = tie_end;
+            }
+        }
+        for &(_, idx) in wg.iter() {
+            out.push(entries[idx as usize].1.take().expect("unique index"));
+        }
+    }
+    out
 }
 
 /// Packs up to 8 ASCII-lowercased bytes of `s` big-endian into a `u64`. Strictly monotonic with
@@ -2155,22 +2191,160 @@ fn find_tree_path(
 // ERC006: Floating pin or single-pin net (`no_connect` exempt)
 // ============================================================================
 
+fn build_erc006_diag(
+    part_id: PartId,
+    part: &Part,
+    def: Option<&EmbeddedPartDef>,
+    sym: Option<&omnia_symbols::SymbolDef>,
+    pin_idx: u32,
+    net_id: NetId,
+) -> ErcDiagnostic {
+    let mut message = String::with_capacity(64);
+    message.push_str("Floating pin #");
+    if let Some(p) = def.and_then(|d| d.pins.get(pin_idx as usize)) {
+        message.push_str(&p.number);
+        if !p.name.is_empty() && p.name != p.number {
+            message.push_str(" (");
+            message.push_str(&p.name);
+            message.push(')');
+        }
+    } else if let Some(p) = sym.and_then(|s| s.pins.get(pin_idx as usize)) {
+        message.push_str(p.number);
+    } else {
+        use std::fmt::Write as _;
+        let _ = write!(message, "{}", pin_idx + 1);
+    }
+    message.push_str(" on part ");
+    push_part_display_name(&mut message, part, sym.map(|s| s.name));
+
+    ErcDiagnostic {
+        severity: ErcSeverity::Warning,
+        code: ErcCode::Erc006,
+        parts: vec![part_id],
+        pin: Some(pin_idx),
+        nets: vec![net_id],
+        probe: None,
+        requested_net: None,
+        message,
+        hint: Some("Connect this pin to a net or mark it no-connect.".to_owned()),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Erc006Meta<'a> {
+    part_id: PartId,
+    part: &'a Part,
+    def: Option<&'a EmbeddedPartDef>,
+    sym: Option<&'a omnia_symbols::SymbolDef>,
+    pin_idx: u32,
+    net_id: NetId,
+}
+
+/// Fast path when no earlier ERC rule emitted a diagnostic: collects compact 16-byte `(yx_u64,
+/// seq)` sort keys alongside borrowed part/definition metadata (avoiding a second lookup pass),
+/// sorts in canonical `(y, x)` order, and materialises `ErcDiagnostic` directly into the output
+/// vector with zero intermediate moves (`SB1`).
+fn collect_sorted_erc006_only(
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    bindings: &Bindings<'_>,
+    total_ground_pins: usize,
+) -> Vec<ErcDiagnostic> {
+    let est = bindings.net_count() / 2;
+    let mut order: Vec<(u64, u32)> = Vec::with_capacity(est);
+    let mut meta: Vec<Erc006Meta<'_>> = Vec::with_capacity(est);
+
+    for bnet in bindings.nets() {
+        if bnet.pins.len() != 1 {
+            continue;
+        }
+        if bnet.is_ground_reference() && total_ground_pins > 1 {
+            continue;
+        }
+        let (part_id, pin_idx) = bnet.pins[0];
+        let Some(part) = doc.part(part_id) else {
+            continue;
+        };
+        let def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
+        let sym = symbols.try_get(part.symbol);
+        if sym.is_some_and(|symbol| symbol.class == SymbolClass::Instrument) {
+            continue;
+        }
+        if def
+            .and_then(|d| d.pins.get(pin_idx as usize))
+            .is_some_and(|p| p.role == PinRole::NoConnect)
+        {
+            continue;
+        }
+        let pin_pt = doc
+            .pins(part_id)
+            .and_then(|pts| pts.get(pin_idx as usize).copied())
+            .unwrap_or(part.at);
+        let yx = (u64::from((pin_pt.y as u32) ^ 0x8000_0000) << 32)
+            | u64::from((pin_pt.x as u32) ^ 0x8000_0000);
+        let seq = meta.len() as u32;
+        meta.push(Erc006Meta {
+            part_id,
+            part,
+            def,
+            sym,
+            pin_idx,
+            net_id: bnet.net,
+        });
+        order.push((yx, seq));
+    }
+
+    if order.len() > 1 {
+        order.sort_unstable_by_key(|&(yx, _)| yx);
+    }
+
+    let mut out = Vec::with_capacity(order.len());
+    let mut i = 0usize;
+    while i < order.len() {
+        let yx = order[i].0;
+        let mut j = i + 1;
+        while j < order.len() && order[j].0 == yx {
+            j += 1;
+        }
+        if j - i == 1 {
+            let m = meta[order[i].1 as usize];
+            out.push(build_erc006_diag(
+                m.part_id, m.part, m.def, m.sym, m.pin_idx, m.net_id,
+            ));
+        } else {
+            let mut tied: Vec<(u32, u32, ErcDiagnostic)> = Vec::with_capacity(j - i);
+            for &(_, orig_seq) in &order[i..j] {
+                let m = meta[orig_seq as usize];
+                tied.push((
+                    m.part_id.0,
+                    orig_seq,
+                    build_erc006_diag(m.part_id, m.part, m.def, m.sym, m.pin_idx, m.net_id),
+                ));
+            }
+            tied.sort_unstable_by(|a, b| {
+                a.2.pin
+                    .cmp(&b.2.pin)
+                    .then_with(|| a.2.probe.cmp(&b.2.probe))
+                    .then_with(|| a.2.requested_net.cmp(&b.2.requested_net))
+                    .then_with(|| a.2.message.cmp(&b.2.message))
+                    .then_with(|| a.0.cmp(&b.0))
+                    .then_with(|| a.1.cmp(&b.1))
+            });
+            out.extend(tied.into_iter().map(|(_, _, d)| d));
+        }
+        i = j;
+    }
+    out
+}
+
 fn check_erc006_floating_pins(
     doc: &Doc,
     symbols: &SymbolLibrary,
-    bound_nets: &[BoundNet<'_>],
+    bindings: &Bindings<'_>,
     total_ground_pins: usize,
     entries: &mut Vec<(DiagSortMeta, Option<ErcDiagnostic>)>,
 ) {
-    let floating_hint = bound_nets
-        .iter()
-        .filter(|bnet| {
-            bnet.pins.len() == 1 && !(bnet.is_ground_reference() && total_ground_pins > 1)
-        })
-        .count();
-    entries.reserve(floating_hint);
-
-    for bnet in bound_nets {
+    for bnet in bindings.nets() {
         if bnet.pins.len() != 1 {
             continue;
         }
@@ -2205,39 +2379,11 @@ fn check_erc006_floating_pins(
             .and_then(|pts| pts.get(pin_idx as usize).copied())
             .unwrap_or(part.at);
 
-        let mut message = String::with_capacity(64);
-        message.push_str("Floating pin #");
-        if let Some(p) = def.and_then(|d| d.pins.get(pin_idx as usize)) {
-            message.push_str(&p.number);
-            if !p.name.is_empty() && p.name != p.number {
-                message.push_str(" (");
-                message.push_str(&p.name);
-                message.push(')');
-            }
-        } else if let Some(p) = sym.and_then(|s| s.pins.get(pin_idx as usize)) {
-            message.push_str(p.number);
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(message, "{}", pin_idx + 1);
-        }
-        message.push_str(" on part ");
-        push_part_display_name(&mut message, part, sym.map(|s| s.name));
-
         push_diag(
             entries,
             Some((pin_pt.y, pin_pt.x)),
             (0, part_id.0),
-            ErcDiagnostic {
-                severity: ErcSeverity::Warning,
-                code: ErcCode::Erc006,
-                parts: vec![part_id],
-                pin: Some(pin_idx),
-                nets: vec![bnet.net],
-                probe: None,
-                requested_net: None,
-                message,
-                hint: Some("Connect this pin to a net or mark it no-connect.".to_owned()),
-            },
+            build_erc006_diag(part_id, part, def, sym, pin_idx, bnet.net),
         );
     }
 }

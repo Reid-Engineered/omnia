@@ -15,7 +15,7 @@ use crate::{
     intern::{IndexTable, Interner, StrId},
     keys::{
         CircuitKey, LabelSortKey, PinSortKey, WireSortKey, cmp_natural, cmp_pin_number,
-        format_pin_net_name, format_wire_net_name, is_ground_name_hint,
+        format_pin_net_name, format_wire_net_name, is_ground_name_hint, pack_natural_key,
     },
     splice::Splice,
 };
@@ -275,12 +275,6 @@ pub(crate) struct NetIdMap {
 }
 
 impl NetIdMap {
-    fn with_capacity(capacity: usize) -> Self {
-        Self {
-            rows: Vec::with_capacity(capacity),
-        }
-    }
-
     fn with_len(len: usize) -> Self {
         Self {
             rows: vec![ROW_NONE; len],
@@ -375,9 +369,9 @@ pub(crate) struct NameIndex {
 }
 
 impl NameIndex {
-    fn with_capacity(capacity: usize) -> Self {
+    fn with_len(len: usize) -> Self {
         Self {
-            slots: Vec::with_capacity(capacity),
+            slots: vec![EMPTY_NAME_SLOT; len],
             overflow: Vec::new(),
         }
     }
@@ -613,7 +607,7 @@ struct TempNets {
 impl TempNets {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            of_doc_id: NetIdMap::with_capacity(capacity),
+            of_doc_id: NetIdMap::with_len(capacity.saturating_add(16)),
             doc_ids: Vec::with_capacity(capacity),
             pin_count: Vec::with_capacity(capacity),
             label_count: Vec::with_capacity(capacity),
@@ -649,7 +643,10 @@ impl Circuit {
         let estimated_nets = doc.net_count();
         let part_total = doc.parts().count();
 
-        let mut interner = Interner::with_capacity(estimated_nets * 2 + 16, estimated_nets * 16);
+        let est_strings = estimated_nets
+            .saturating_add(part_total.saturating_mul(2))
+            .saturating_add(32);
+        let mut interner = Interner::with_capacity(est_strings, est_strings.saturating_mul(10));
 
         let mut part_id_to_row: Vec<u32> = Vec::with_capacity(part_total);
         let mut part_ids: Vec<PartId> = Vec::with_capacity(part_total);
@@ -663,13 +660,29 @@ impl Circuit {
         // sheets) to avoid redundant `Interner::intern` hashing.
         let mut val_ptr_cache: [(usize, StrId); 16] = [(0, StrId::PLACEHOLDER); 16];
 
-        // 1. Collect parts and their pins (Doc::parts yields ascending PartId order).
+        let est_pins = part_total.saturating_mul(5) / 2 + if part_total > 0 { 256 } else { 0 };
+        let mut pin_part_rows: Vec<PartRow> = Vec::with_capacity(est_pins);
+        let mut pin_indices: Vec<u32> = Vec::with_capacity(est_pins);
+        let mut pin_numbers: Vec<Option<StrId>> = Vec::with_capacity(est_pins);
+        let mut pin_positions: Vec<Pt> = Vec::with_capacity(est_pins);
+
+        // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
+        // numbers once rather than once per placed pin.
+        let mut sym_pin_num_cache: Vec<Option<SmallVec<[StrId; 8]>>> = vec![None; symbols.len()];
+
+        // Temporary net numbering in discovery order.
+        let mut nets = TempNets::with_capacity(estimated_nets);
+        let mut pin_temp: Vec<u32> = Vec::with_capacity(est_pins);
+
+        // 1. Collect parts and their pins in one pass (Doc::parts yields ascending PartId order).
         for (part_id, part) in doc.parts() {
+            let row = part_ids.len();
+            let part_row = PartRow(u32::try_from(row).expect("part row overflow"));
             let id_idx = part_id.0 as usize;
             if id_idx >= part_id_to_row.len() {
                 part_id_to_row.resize(id_idx + 1, ROW_NONE);
             }
-            part_id_to_row[id_idx] = u32::try_from(part_ids.len()).expect("part row overflow");
+            part_id_to_row[id_idx] = part_row.0;
 
             let des_id = interner.intern(&part.designator);
             let val_ptr = Arc::as_ptr(&part.value) as *const () as usize;
@@ -681,47 +694,26 @@ impl Circuit {
                 val_ptr_cache[cache_slot] = (val_ptr, id);
                 id
             };
-            let sym_class = classify_symbol(symbols, part.symbol);
+            let symbol = part.symbol;
+            let sym_class = classify_symbol(symbols, symbol);
             let body = doc.part_body(part_id).unwrap_or(Rect {
                 min: part.at,
                 max: part.at,
             });
-            let pin_len = doc.pins(part_id).map_or(0, <[Pt]>::len);
-            let pin_start = part_pin_ranges.last().map_or(0, |r| r.start + r.len);
+            let pins = doc.pins(part_id).unwrap_or(&[]);
+            let pin_start = u32::try_from(pin_part_rows.len()).expect("pin count overflow");
 
             part_ids.push(part_id);
             part_designators.push(des_id);
             part_values.push(val_id);
-            part_symbols.push(part.symbol);
+            part_symbols.push(symbol);
             part_symbol_classes.push(sym_class);
             part_pin_ranges.push(CsrRange::packed(
                 pin_start,
-                u32::try_from(pin_len).expect("part pin count overflow"),
+                u32::try_from(pins.len()).expect("part pin count overflow"),
             ));
             part_bodies.push(body);
-        }
 
-        let total_pins = part_pin_ranges
-            .last()
-            .map_or(0, |r| (r.start + r.len) as usize);
-        let mut pin_part_rows: Vec<PartRow> = Vec::with_capacity(total_pins);
-        let mut pin_indices: Vec<u32> = Vec::with_capacity(total_pins);
-        let mut pin_numbers: Vec<Option<StrId>> = Vec::with_capacity(total_pins);
-        let mut pin_positions: Vec<Pt> = Vec::with_capacity(total_pins);
-        // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
-        let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
-
-        // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
-        // numbers once rather than once per placed pin.
-        let mut sym_pin_num_cache: Vec<Option<SmallVec<[StrId; 8]>>> = vec![None; symbols.len()];
-
-        // Temporary net numbering in discovery order.
-        let mut nets = TempNets::with_capacity(estimated_nets);
-        let mut pin_temp: Vec<u32> = Vec::with_capacity(total_pins);
-
-        for (row, &part_id) in part_ids.iter().enumerate() {
-            let part_row = PartRow(u32::try_from(row).expect("part row overflow"));
-            let symbol = part_symbols[row];
             let cached_pin_nums: Option<&[StrId]> = if symbol.index() < symbols.len() {
                 let slot = &mut sym_pin_num_cache[symbol.index()];
                 if slot.is_none() {
@@ -736,7 +728,7 @@ impl Circuit {
             } else {
                 None
             };
-            for (idx, &at) in doc.pins(part_id).unwrap_or(&[]).iter().enumerate() {
+            for (idx, &at) in pins.iter().enumerate() {
                 let pin_num_id = cached_pin_nums.and_then(|nums| nums.get(idx).copied());
                 pin_part_rows.push(part_row);
                 pin_indices.push(u32::try_from(idx).expect("pin index overflow"));
@@ -751,6 +743,10 @@ impl Circuit {
                 pin_temp.push(u32::try_from(temp).expect("net overflow"));
             }
         }
+
+        let total_pins = pin_part_rows.len();
+        // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
+        let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
 
         // 2. Collect wires: only the CK1 anchor wire is needed per net.
         for (wire_id, &wire) in doc.wires() {
@@ -797,26 +793,62 @@ impl Circuit {
                 pin_numbers: &pin_numbers,
                 pin_positions: &pin_positions,
             };
-            let mut parts_by_designator: Vec<u32> =
-                (0..u32::try_from(part_ids.len()).expect("part row overflow")).collect();
-            // Stable and run-adaptive: designators usually arrive already in natural order.
-            parts_by_designator.sort_by(|&a, &b| {
-                cmp_natural(
-                    interner.resolve(part_designators[a as usize]),
-                    interner.resolve(part_designators[b as usize]),
-                )
-            });
+            let mut any_des_nul = false;
+            let mut keyed_parts: Vec<(u64, u32)> = Vec::with_capacity(part_ids.len());
+            let mut already_key_sorted = true;
+            let mut prev_key = 0u64;
+            for (idx, &des_id) in part_designators.iter().enumerate() {
+                let (key, has_nul) = pack_natural_key(interner.resolve(des_id));
+                if has_nul {
+                    any_des_nul = true;
+                }
+                if idx > 0 && key < prev_key {
+                    already_key_sorted = false;
+                }
+                prev_key = key;
+                keyed_parts.push((key, u32::try_from(idx).expect("part row overflow")));
+            }
+            if any_des_nul {
+                keyed_parts.sort_by(|&(_, a), &(_, b)| {
+                    cmp_natural(
+                        interner.resolve(part_designators[a as usize]),
+                        interner.resolve(part_designators[b as usize]),
+                    )
+                });
+            } else {
+                if !already_key_sorted {
+                    keyed_parts.sort_unstable_by_key(|&(k, _)| k);
+                }
+                let mut tie_start = 0usize;
+                while tie_start < keyed_parts.len() {
+                    let k = keyed_parts[tie_start].0;
+                    let mut tie_end = tie_start + 1;
+                    while tie_end < keyed_parts.len() && keyed_parts[tie_end].0 == k {
+                        tie_end += 1;
+                    }
+                    if tie_end - tie_start > 1 {
+                        keyed_parts[tie_start..tie_end].sort_unstable_by(|&(_, a), &(_, b)| {
+                            cmp_natural(
+                                interner.resolve(part_designators[a as usize]),
+                                interner.resolve(part_designators[b as usize]),
+                            )
+                            .then_with(|| a.cmp(&b))
+                        });
+                    }
+                    tie_start = tie_end;
+                }
+            }
             let mut run_start = 0usize;
-            while run_start < parts_by_designator.len() {
-                let designator = part_designators[parts_by_designator[run_start] as usize];
+            while run_start < keyed_parts.len() {
+                let designator = part_designators[keyed_parts[run_start].1 as usize];
                 let mut run_end = run_start + 1;
-                while run_end < parts_by_designator.len()
-                    && part_designators[parts_by_designator[run_end] as usize] == designator
+                while run_end < keyed_parts.len()
+                    && part_designators[keyed_parts[run_end].1 as usize] == designator
                 {
                     run_end += 1;
                 }
                 let first = sorted_pins.len();
-                for &part in &parts_by_designator[run_start..run_end] {
+                for &(_, part) in &keyed_parts[run_start..run_end] {
                     let range = part_pin_ranges[part as usize];
                     sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
                 }
@@ -916,9 +948,7 @@ impl Circuit {
         let mut csr_ground: Vec<GroundEvidence> = Vec::new();
 
         let mut key_to_net = KeyIndex::with_capacity(net_count);
-        let mut name_to_nets = NameIndex::with_capacity(estimated_nets * 2 + 16);
 
-        let mut scratch_pin_refs: Vec<(PartId, u32)> = Vec::new();
         let mut scratch_candidates: Vec<StrId> = Vec::new();
         let mut scratch_ground: Vec<GroundEvidence> = Vec::new();
         let mut scratch_name = String::with_capacity(64);
@@ -931,7 +961,7 @@ impl Circuit {
             let pins = &csr_pin_rows[net_pin_ranges[row_idx].as_usize_range()];
             let labels = &csr_labels[net_label_ranges[row_idx].as_usize_range()];
 
-            let derived = compute_net_derived(
+            let derived = append_net_derived(
                 NetComputeInputs {
                     doc,
                     interner: &mut interner,
@@ -941,25 +971,23 @@ impl Circuit {
                     pin_part_rows: &pin_part_rows,
                     pin_indices: &pin_indices,
                     pin_numbers: &pin_numbers,
-                    pin_roles: &pin_roles,
+                    // During `Circuit::build` every pin role is `Unspecified`; passing an empty
+                    // slice avoids touching the 25 KB `pin_roles` column on every pin.
+                    pin_roles: &[],
                     pins,
                     labels,
                     anchor_wire: nets.anchor_wire[temp].map(|(w, _)| w),
                 },
-                &mut scratch_pin_refs,
+                &mut csr_pin_refs,
                 &mut scratch_candidates,
                 &mut scratch_ground,
                 &mut seen_ground_parts,
                 &mut scratch_name,
             );
-            csr_pin_refs.extend_from_slice(&scratch_pin_refs);
 
             let cand_csr_start =
                 u32::try_from(csr_candidates.len()).expect("csr candidate overflow");
             csr_candidates.extend_from_slice(&scratch_candidates);
-            for &cand_str_id in &scratch_candidates {
-                name_to_nets.push_unique(cand_str_id, net_row);
-            }
             let cand_csr_len =
                 u32::try_from(scratch_candidates.len()).expect("csr candidate overflow");
             net_candidate_ranges.push(CsrRange::packed(cand_csr_start, cand_csr_len));
@@ -969,7 +997,6 @@ impl Circuit {
             let ground_len = u32::try_from(scratch_ground.len()).expect("csr ground overflow");
             net_ground_ranges.push(CsrRange::packed(ground_start, ground_len));
 
-            name_to_nets.push_unique(derived.display_name_id, net_row);
             net_id_to_row.insert(nets.doc_ids[temp], net_row);
 
             net_ids.push(nets.doc_ids[temp]);
@@ -986,6 +1013,19 @@ impl Circuit {
             net_flags.push(derived.flags);
             net_changed_at.push(revision);
             net_ground_name_hint.push(derived.has_ground_name_hint);
+        }
+
+        // Populate `name_to_nets` in one pre-sized pass with zero slot resizes.
+        let mut name_to_nets = NameIndex::with_len(interner.len());
+        for row_idx in 0..net_count {
+            let net_row = NetRow(u32::try_from(row_idx).expect("net row overflow"));
+            let cand_range = net_candidate_ranges[row_idx];
+            if cand_range.len > 0 {
+                for &cand_str_id in &csr_candidates[cand_range.as_usize_range()] {
+                    name_to_nets.push_unique(cand_str_id, net_row);
+                }
+            }
+            name_to_nets.push_unique(net_display_names[row_idx], net_row);
         }
 
         let part_rows_ordered = (0..part_ids.len())
@@ -1453,6 +1493,26 @@ pub(crate) fn compute_net_derived(
     scratch_name: &mut String,
 ) -> NetDerived {
     out_pin_refs.clear();
+    append_net_derived(
+        inputs,
+        out_pin_refs,
+        out_candidates,
+        out_ground,
+        seen_ground_parts,
+        scratch_name,
+    )
+}
+
+/// Same as [`compute_net_derived`], appending `(PartId, pin_idx)` directly onto `out_pin_refs`
+/// so [`Circuit::build`] can stream straight into `csr_pin_refs` without a scratch copy.
+fn append_net_derived(
+    inputs: NetComputeInputs<'_>,
+    out_pin_refs: &mut Vec<(PartId, u32)>,
+    out_candidates: &mut Vec<StrId>,
+    out_ground: &mut Vec<GroundEvidence>,
+    seen_ground_parts: &mut SmallVec<[PartId; 4]>,
+    scratch_name: &mut String,
+) -> NetDerived {
     out_candidates.clear();
     out_ground.clear();
     seen_ground_parts.clear();
@@ -1479,10 +1539,12 @@ pub(crate) fn compute_net_derived(
             }
             SymbolClass::Component | SymbolClass::Instrument | SymbolClass::Probe => {}
         }
-        match inputs.pin_roles[p_idx] {
-            PinRole::Ground => has_ground_role_pin = true,
-            PinRole::Power => has_power_role_or_rail = true,
-            _ => {}
+        if let Some(&role) = inputs.pin_roles.get(p_idx) {
+            match role {
+                PinRole::Ground => has_ground_role_pin = true,
+                PinRole::Power => has_power_role_or_rail = true,
+                _ => {}
+            }
         }
     }
 

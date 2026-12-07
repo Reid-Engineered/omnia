@@ -147,6 +147,45 @@ fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
     &digits[first_nonzero..]
 }
 
+/// Packs a strictly order-preserving `u64` prefix key for [`cmp_natural`] whenever the examined
+/// prefix contains no NUL byte (`\0`).
+///
+/// High 32 bits encode up to 4 non-digit leading bytes (stopping at the first ASCII digit, marked
+/// as `b'0'`, or end-of-string `0`). Low 32 bits hold the numeric value of that leading digit run
+/// clamped to `u32::MAX` (or `0` when no digit starts in the first 4 bytes).
+#[inline]
+pub(crate) fn pack_natural_key(s: &str) -> (u64, bool) {
+    let bytes = s.as_bytes();
+    let mut hi: u32 = 0;
+    let mut lo: u32 = 0;
+    let mut has_nul = false;
+    let limit = bytes.len().min(4);
+    let mut i = 0usize;
+    while i < limit {
+        let b = bytes[i];
+        if b == 0 {
+            has_nul = true;
+            break;
+        }
+        if b.is_ascii_digit() {
+            hi |= u32::from(b'0') << (24 - i * 8);
+            let mut val: u64 = 0;
+            let mut j = i;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                if val < u64::from(u32::MAX) {
+                    val = val * 10 + u64::from(bytes[j] - b'0');
+                }
+                j += 1;
+            }
+            lo = val.min(u64::from(u32::MAX)) as u32;
+            break;
+        }
+        hi |= u32::from(b) << (24 - i * 8);
+        i += 1;
+    }
+    ((u64::from(hi) << 32) | u64::from(lo), has_nul)
+}
+
 /// Full comparison tuple for a pin under CD18.
 ///
 /// Order: designator (natural), pin number (natural), pin world position `(x, y)`, part symbol
@@ -595,6 +634,7 @@ impl WireSortKey {
 /// Formats an unlabelled pin-net display name per CK2, CK9 and CK13:
 /// `N(<designator>.<pin number>)`, or `N(<designator>#<pin index>)` if library metadata for the
 /// pin is absent.
+#[inline]
 pub(crate) fn format_pin_net_name(
     designator: &str,
     pin_number: Option<&str>,
@@ -610,42 +650,50 @@ pub(crate) fn format_pin_net_name(
             push_ck9_field(out, number);
         }
         None => {
-            use std::fmt::Write as _;
-            let _ = write!(out, "#{pin_index}");
+            out.push('#');
+            crate::findings::push_decimal(out, pin_index);
         }
     }
     out.push(')');
 }
 
 /// Formats a bare wire-island display name per CK2: `N(wire:<wire id>)`.
+#[inline]
 pub(crate) fn format_wire_net_name(wire: WireId, out: &mut String) {
-    use std::fmt::Write as _;
     out.clear();
-    let _ = write!(out, "N(wire:{})", wire.0);
+    out.push_str("N(wire:");
+    crate::findings::push_decimal(out, wire.0);
+    out.push(')');
 }
 
 /// Returns `true` if `s` is one of the fixed `lines/1` record tags (section 9.2).
 #[inline]
 fn is_line_record_tag(s: &str) -> bool {
-    matches!(
-        s,
-        "#" | "=" | "P" | "N" | "A" | "M" | "E" | "F" | "S" | "+" | "."
-    )
+    let bytes = s.as_bytes();
+    bytes.len() == 1
+        && matches!(
+            bytes[0],
+            b'#' | b'=' | b'P' | b'N' | b'A' | b'M' | b'E' | b'F' | b'S' | b'+' | b'.'
+        )
 }
 
 /// Returns `true` if `s` can be written bare as a CK9 compound-field string component
 /// (`[A-Za-z0-9_+-]{1,64}` and not a section 9.2 record tag).
 #[inline]
 pub(crate) fn is_ck9_bare_component(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    len != 0
+        && len <= 64
         && !is_line_record_tag(s)
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
 }
 
 /// Appends `s` in CK9 string form for a compound-field component (bare if plain identifier,
 /// otherwise quoted with CK9 escapes).
+#[inline]
 pub(crate) fn push_ck9_field(out: &mut String, s: &str) {
     if is_ck9_bare_component(s) {
         out.push_str(s);
@@ -810,6 +858,22 @@ mod tests {
                 prop_assert_ne!(ac, Ordering::Greater);
                 if ab == Ordering::Less || bc == Ordering::Less {
                     prop_assert_eq!(ac, Ordering::Less);
+                }
+            }
+        }
+
+        #[test]
+        fn pack_natural_key_is_strictly_monotonic(
+            a in "[A-Za-z0-9_!.+\\-\x00]{0,12}",
+            b in "[A-Za-z0-9_!.+\\-\x00]{0,12}",
+        ) {
+            let (ka, na) = pack_natural_key(&a);
+            let (kb, nb) = pack_natural_key(&b);
+            if !na && !nb {
+                match ka.cmp(&kb) {
+                    Ordering::Less => prop_assert_eq!(cmp_natural(&a, &b), Ordering::Less),
+                    Ordering::Greater => prop_assert_eq!(cmp_natural(&a, &b), Ordering::Greater),
+                    Ordering::Equal => {}
                 }
             }
         }
