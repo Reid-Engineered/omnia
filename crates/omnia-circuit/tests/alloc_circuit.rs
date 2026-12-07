@@ -1497,3 +1497,96 @@ fn counting_alloc_isolates_measuring_thread_and_detects_local_allocs() {
         "background-thread allocations must not pollute measuring-thread counts"
     );
 }
+
+#[test]
+fn cinv6_first_edit_removing_finding_before_read_warms_pool_for_zero_alloc_updates() {
+    let guard = lock_allocator();
+    let mut fix = build_fixture();
+    let mut circuit = Circuit::build(&fix.doc, &fix.symbols);
+
+    // Warm-up: fix R3's invalid value (removing `value.unparsed` BEFORE any `tier0_findings()`
+    // read) and restore it. Both single-handle and multi-handle (`designator.duplicate`) removals
+    // must warm the pool and findings buffer identically to an eager build (`CB9`, `CINV6`).
+    for (part, field, clear_text, restore_text) in [
+        (fix.r3, TextField::Value, "22k", "not_a_value"),
+        (fix.dup_b, TextField::Designator, "R10", "R9"),
+    ] {
+        let ch_clear = fix
+            .doc
+            .apply(Command::SetText {
+                item: ItemId::Part(part),
+                field,
+                text: Arc::from(clear_text),
+            })
+            .unwrap();
+        circuit.update(&fix.doc, &fix.symbols, &ch_clear);
+        let ch_restore = fix
+            .doc
+            .apply(Command::SetText {
+                item: ItemId::Part(part),
+                field,
+                text: Arc::from(restore_text),
+            })
+            .unwrap();
+        circuit.update(&fix.doc, &fix.symbols, &ch_restore);
+    }
+
+    // Measured pass: repeating the exact same removals and restorations allocates nothing.
+    for (part, field, clear_text, restore_text, label) in [
+        (
+            fix.r3,
+            TextField::Value,
+            "22k",
+            "not_a_value",
+            "value.unparsed",
+        ),
+        (
+            fix.dup_b,
+            TextField::Designator,
+            "R10",
+            "R9",
+            "designator.duplicate",
+        ),
+    ] {
+        let ch_clear = fix
+            .doc
+            .apply(Command::SetText {
+                item: ItemId::Part(part),
+                field,
+                text: Arc::from(clear_text),
+            })
+            .unwrap();
+        let (_, c_clear) = measure(&guard, || {
+            circuit.update(&fix.doc, &fix.symbols, &ch_clear);
+        });
+        assert_eq!(
+            c_clear,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: removing {label} after removal-first warm-up must not allocate"
+        );
+        let ch_restore = fix
+            .doc
+            .apply(Command::SetText {
+                item: ItemId::Part(part),
+                field,
+                text: Arc::from(restore_text),
+            })
+            .unwrap();
+        let (_, c_restore) = measure(&guard, || {
+            circuit.update(&fix.doc, &fix.symbols, &ch_restore);
+        });
+        assert_eq!(
+            c_restore,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: restoring {label} after removal-first warm-up must not allocate"
+        );
+    }
+}

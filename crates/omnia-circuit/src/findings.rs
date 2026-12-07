@@ -255,6 +255,33 @@ impl FindingPool {
             pool.push(item);
         }
     }
+
+    /// Pre-warms pooled buffers for findings removed before `Tier0State::findings` was first
+    /// materialized, matching the exact pool state eager materialization would have produced
+    /// (`CB9`, `CINV6`).
+    fn warm_removed(&mut self, single_removed: usize, multi_removed: usize) {
+        for _ in 0..single_removed.min(MAX_POOLED_FINDINGS.saturating_sub(self.single.len())) {
+            self.recycle(FindingItem {
+                id: String::with_capacity(POOLED_ID_CAPACITY),
+                tier: 0,
+                severity: FindingSeverity::Info,
+                evidence: EvidenceTier::Declared,
+                handles: vec![String::with_capacity(POOLED_HANDLE_CAPACITY)],
+            });
+        }
+        for _ in 0..multi_removed.min(MAX_POOLED_FINDINGS.saturating_sub(self.multi.len())) {
+            self.recycle(FindingItem {
+                id: String::with_capacity(POOLED_ID_CAPACITY),
+                tier: 0,
+                severity: FindingSeverity::Info,
+                evidence: EvidenceTier::Declared,
+                handles: vec![
+                    String::with_capacity(POOLED_HANDLE_CAPACITY),
+                    String::with_capacity(POOLED_HANDLE_CAPACITY),
+                ],
+            });
+        }
+    }
 }
 
 /// A finding with no buffers; building one allocates nothing.
@@ -379,7 +406,11 @@ impl Circuit {
     /// Materialises every active finding in [`Tier0State::keys`] into [`FindingItem`] buffers
     /// sized for future pooling (`CB2`, `CB9`).
     fn materialize_tier0_findings(&self) -> Vec<FindingItem> {
-        let mut out = Vec::with_capacity(self.tier0.keys.len());
+        self.materialize_tier0_findings_with_capacity(self.tier0.keys.len())
+    }
+
+    fn materialize_tier0_findings_with_capacity(&self, min_capacity: usize) -> Vec<FindingItem> {
+        let mut out = Vec::with_capacity(min_capacity.max(self.tier0.keys.len()));
         for &key in &self.tier0.keys {
             out.push(self.tier0_new_item_cold(key));
         }
@@ -1482,6 +1513,8 @@ impl Circuit {
         }
         let materialized = self.tier0.findings.get().is_some();
         self.tier0.splice.seal_removals();
+        let mut single_removed = 0usize;
+        let mut multi_removed = 0usize;
         if materialized {
             let tier0 = &mut self.tier0;
             let findings = tier0
@@ -1491,6 +1524,20 @@ impl Circuit {
             for &at in tier0.splice.removals() {
                 let item = std::mem::replace(&mut findings[at as usize], empty_finding());
                 tier0.pool.recycle(item);
+            }
+        } else {
+            for &at in self.tier0.splice.removals() {
+                let rule = self.tier0.keys[at as usize].rule;
+                if matches!(
+                    rule,
+                    Tier0Rule::DesignatorDuplicate
+                        | Tier0Rule::NamesCase
+                        | Tier0Rule::NamesMultiple
+                ) {
+                    multi_removed += 1;
+                } else {
+                    single_removed += 1;
+                }
             }
         }
 
@@ -1577,11 +1624,16 @@ impl Circuit {
         tier0.pending_items = items;
         tier0.splice = splice;
         if !materialized {
-            // Warm `pending_items` and materialize `findings` from the updated, canonical `keys`
-            // so the first finding-mutating edit warms pooled buffers for subsequent zero-alloc
-            // edits (`CB9`, `CINV6`).
+            // Warm `pending_items`, pooled removed-finding buffers, and `findings` capacity to
+            // `len.max(new_len)` so the first finding-mutating edit (whether inserting or removing)
+            // warms every buffer needed for subsequent zero-alloc edits (`CB9`, `CINV6`).
             self.tier0.pending_items.reserve(pending_count);
-            let _ = self.tier0_findings();
+            self.tier0.pool.warm_removed(single_removed, multi_removed);
+            let peak_len = len.max(new_len);
+            let _ = self
+                .tier0
+                .findings
+                .get_or_init(|| self.materialize_tier0_findings_with_capacity(peak_len));
         }
     }
 }
