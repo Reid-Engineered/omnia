@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "hit",
+  "config": {
+    "sheet": "10k",
+    "seed": 42,
+    "samples": 20000,
+    "snap": true,
+    "radius_nm": 1270000,
+    "grid_nm": 2540000
+  },
+  "environment": {
+    "os": "linux",
+    "arch": "x86_64",
+    "window": null
+  },
+  "classes": {
+    "pin": 9845,
+    "wire_end": 7253,
+    "junction": 0,
+    "wire_body": 0,
+    "grid": 2902
+  },
+  "probes": 135130,
+  "probe_classes": {
+    "pin": 66352,
+    "wire_end": 48978,
+    "junction": 0,
+    "wire_body": 0,
+    "grid": 19800
+  },
+  "unreachable_classes": [
+    "junction",
+    "wire_body"
+  ],
+  "parts": 10000,
+  "wires": 20000,
+  "metrics": {
+    "snap_ms": {
+      "mean": 0.0004,
+      "p50": 0.0003,
+      "p95": 0.0006,
+      "p99": 0.0008,
+      "max": 0.0286
+    }
+  },
+  "reference_machine": false,
+  "note": "WB5 requires the Q4 reference machine; this report does not certify the gate"
+}
+bench: wrote /tmp/omnia-w45-live.9W6zbs/gate/cpu/hit-10k-snap-5.json
