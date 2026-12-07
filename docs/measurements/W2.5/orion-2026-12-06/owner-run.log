@@ -1,0 +1,265 @@
+owner-run: live output /tmp/omnia-w25-live.sPPB39; copied to /home/marcus/omnia-w25-owner-20261207T032114Z after the gate
+owner-run: sudo is needed once, now, for the governor and tailscaled
+Place your finger on the fingerprint reader
+Verification timed out
+owner-run: building origin/main ff24e25b7b3adc328a84b0cef2fb19cc6fa20963
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
+   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-bench` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 2m 24s
+   Compiling serde_json v1.0.154
+   Compiling alloca v0.4.0
+   Compiling anstyle v1.0.14
+   Compiling ciborium-io v0.2.2
+   Compiling clap_lex v1.1.1
+   Compiling clap_builder v4.6.7
+   Compiling ciborium-ll v0.2.2
+   Compiling itertools v0.13.0
+   Compiling cast v0.3.0
+   Compiling ciborium v0.2.2
+   Compiling schemars v1.2.3
+   Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling clap v4.6.7
+   Compiling criterion-plot v0.8.2
+   Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling tinytemplate v1.2.1
+   Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling page_size v0.6.0
+   Compiling anes v0.1.6
+   Compiling oorandom v11.1.5
+   Compiling criterion v0.8.2
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+   Compiling omnia-plugin v0.1.0 (/home/marcus/omnia/crates/omnia-plugin)
+    Finished `bench` profile [optimized] target(s) in 4m 59s
+owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
+s100 1/10 start-empty
+s100 1/10 start-1k
+s100 1/10 1k-drag-part
+s100 1/10 10k-drag-part
+s100 1/10 1k-pan
+s100 1/10 1k-zoom
+s100 1/10 10k-pan
+s100 1/10 10k-zoom
+s100 1/10 WB1
+s100 1/10 WB2
+s100 1/10 WB3
+s100 1/10 WB7
+s100 2/10 1k-drag-part
+s100 2/10 10k-drag-part
+s100 2/10 1k-pan
+s100 2/10 1k-zoom
+s100 2/10 10k-pan
+s100 2/10 10k-zoom
+s100 2/10 WB1
+s100 2/10 WB2
+s100 2/10 WB3
+s100 2/10 WB7
+s100 2/10 start-1k
+s100 2/10 start-empty
+s100 3/10 10k-drag-part
+s100 3/10 1k-pan
+s100 3/10 1k-zoom
+s100 3/10 10k-pan
+s100 3/10 10k-zoom
+s100 3/10 WB1
+s100 3/10 WB2
+s100 3/10 WB3
+s100 3/10 WB7
+s100 3/10 start-empty
+s100 3/10 start-1k
+s100 3/10 1k-drag-part
+s100 4/10 1k-pan
+s100 4/10 1k-zoom
+s100 4/10 10k-pan
+s100 4/10 10k-zoom
+s100 4/10 WB1
+s100 4/10 WB2
+s100 4/10 WB3
+s100 4/10 WB7
+s100 4/10 start-1k
+s100 4/10 start-empty
+s100 4/10 1k-drag-part
+s100 4/10 10k-drag-part
+s100 5/10 1k-zoom
+s100 5/10 10k-pan
+s100 5/10 10k-zoom
+s100 5/10 WB1
+s100 5/10 WB2
+s100 5/10 WB3
+s100 5/10 WB7
+s100 5/10 start-empty
+s100 5/10 start-1k
+s100 5/10 1k-drag-part
+s100 5/10 10k-drag-part
+s100 5/10 1k-pan
+s100 6/10 10k-pan
+s100 6/10 10k-zoom
+s100 6/10 WB1
+s100 6/10 WB2
+s100 6/10 WB3
+s100 6/10 WB7
+s100 6/10 start-1k
+s100 6/10 start-empty
+s100 6/10 1k-drag-part
+s100 6/10 10k-drag-part
+s100 6/10 1k-pan
+s100 6/10 1k-zoom
+s100 7/10 10k-zoom
+s100 7/10 WB1
+s100 7/10 WB2
+s100 7/10 WB3
+s100 7/10 WB7
+s100 7/10 start-empty
+s100 7/10 start-1k
+s100 7/10 1k-drag-part
+s100 7/10 10k-drag-part
+s100 7/10 1k-pan
+s100 7/10 1k-zoom
+s100 7/10 10k-pan
+s100 8/10 WB1
+s100 8/10 WB2
+s100 8/10 WB3
+s100 8/10 WB7
+s100 8/10 start-1k
+s100 8/10 start-empty
+s100 8/10 1k-drag-part
+s100 8/10 10k-drag-part
+s100 8/10 1k-pan
+s100 8/10 1k-zoom
+s100 8/10 10k-pan
+s100 8/10 10k-zoom
+s100 9/10 WB2
+s100 9/10 WB3
+s100 9/10 WB7
+s100 9/10 start-empty
+s100 9/10 start-1k
+s100 9/10 1k-drag-part
+s100 9/10 10k-drag-part
+s100 9/10 1k-pan
+s100 9/10 1k-zoom
+s100 9/10 10k-pan
+s100 9/10 10k-zoom
+s100 9/10 WB1
+s100 10/10 WB3
+s100 10/10 WB7
+s100 10/10 start-1k
+s100 10/10 start-empty
+s100 10/10 1k-drag-part
+s100 10/10 10k-drag-part
+s100 10/10 1k-pan
+s100 10/10 1k-zoom
+s100 10/10 10k-pan
+s100 10/10 10k-zoom
+s100 10/10 WB1
+s100 10/10 WB2
+s125 1/10 start-empty
+s125 1/10 start-1k
+s125 1/10 1k-drag-part
+s125 1/10 10k-drag-part
+s125 1/10 1k-pan
+s125 1/10 1k-zoom
+s125 1/10 10k-pan
+s125 1/10 10k-zoom
+s125 2/10 1k-drag-part
+s125 2/10 10k-drag-part
+s125 2/10 1k-pan
+s125 2/10 1k-zoom
+s125 2/10 10k-pan
+s125 2/10 10k-zoom
+s125 2/10 start-1k
+s125 2/10 start-empty
+s125 3/10 10k-drag-part
+s125 3/10 1k-pan
+s125 3/10 1k-zoom
+s125 3/10 10k-pan
+s125 3/10 10k-zoom
+s125 3/10 start-empty
+s125 3/10 start-1k
+s125 3/10 1k-drag-part
+s125 4/10 1k-pan
+s125 4/10 1k-zoom
+s125 4/10 10k-pan
+s125 4/10 10k-zoom
+s125 4/10 start-1k
+s125 4/10 start-empty
+s125 4/10 1k-drag-part
+s125 4/10 10k-drag-part
+s125 5/10 1k-zoom
+s125 5/10 10k-pan
+s125 5/10 10k-zoom
+s125 5/10 start-empty
+s125 5/10 start-1k
+s125 5/10 1k-drag-part
+s125 5/10 10k-drag-part
+s125 5/10 1k-pan
+s125 6/10 10k-pan
+s125 6/10 10k-zoom
+s125 6/10 start-1k
+s125 6/10 start-empty
+s125 6/10 1k-drag-part
+s125 6/10 10k-drag-part
+s125 6/10 1k-pan
+s125 6/10 1k-zoom
+s125 7/10 10k-zoom
+s125 7/10 start-empty
+s125 7/10 start-1k
+s125 7/10 1k-drag-part
+s125 7/10 10k-drag-part
+s125 7/10 1k-pan
+s125 7/10 1k-zoom
+s125 7/10 10k-pan
+s125 8/10 start-1k
+s125 8/10 start-empty
+s125 8/10 1k-drag-part
+s125 8/10 10k-drag-part
+s125 8/10 1k-pan
+s125 8/10 1k-zoom
+s125 8/10 10k-pan
+s125 8/10 10k-zoom
+s125 9/10 1k-drag-part
+s125 9/10 10k-drag-part
+s125 9/10 1k-pan
+s125 9/10 1k-zoom
+s125 9/10 10k-pan
+s125 9/10 10k-zoom
+s125 9/10 start-empty
+s125 9/10 start-1k
+s125 10/10 10k-drag-part
+s125 10/10 1k-pan
+s125 10/10 1k-zoom
+s125 10/10 10k-pan
+s125 10/10 10k-zoom
+s125 10/10 start-1k
+s125 10/10 start-empty
+s125 10/10 1k-drag-part
+pass: /tmp/omnia-w25-live.sPPB39/gate/summary.txt
+owner-run: running 10x WINV on ff24e25b7b3adc328a84b0cef2fb19cc6fa20963 after timing
+
+owner-run: 10x WINV exit 0 (see winv.log)
+owner-run: gate exit 0 (pass)
