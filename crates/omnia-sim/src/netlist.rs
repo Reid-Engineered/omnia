@@ -203,7 +203,7 @@ const DIGIT_PAIRS: [&str; 100] = [
 #[inline]
 fn push_u32(out: &mut String, value: u32) {
     if value < 10 {
-        out.push_str(&DIGIT_PAIRS[value as usize][1..]);
+        out.push((b'0' + value as u8) as char);
         return;
     }
     if value < 100 {
@@ -214,7 +214,7 @@ fn push_u32(out: &mut String, value: u32) {
         let hi = (value / 100) as usize;
         let lo = (value % 100) as usize;
         if hi < 10 {
-            out.push_str(&DIGIT_PAIRS[hi][1..]);
+            out.push((b'0' + hi as u8) as char);
         } else {
             out.push_str(DIGIT_PAIRS[hi]);
         }
@@ -230,7 +230,7 @@ fn push_u32(out: &mut String, value: u32) {
         count += 1;
     }
     if rest < 10 {
-        out.push_str(&DIGIT_PAIRS[rest as usize][1..]);
+        out.push((b'0' + rest as u8) as char);
     } else {
         out.push_str(DIGIT_PAIRS[rest as usize]);
     }

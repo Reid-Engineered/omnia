@@ -667,8 +667,10 @@ impl Circuit {
         let mut pin_positions: Vec<Pt> = Vec::with_capacity(est_pins);
 
         // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
-        // numbers once rather than once per placed pin.
-        let mut sym_pin_num_cache: Vec<Option<SmallVec<[StrId; 8]>>> = vec![None; symbols.len()];
+        // numbers once rather than once per placed pin, and track whether each symbol's pins are
+        // already in strictly ascending `cmp_pin_number` order.
+        let mut sym_pin_num_cache: Vec<Option<(SmallVec<[StrId; 8]>, bool)>> =
+            vec![None; symbols.len()];
 
         // Temporary net numbering in discovery order.
         let mut nets = TempNets::with_capacity(estimated_nets);
@@ -722,9 +724,12 @@ impl Circuit {
                     for p in sym_def.pins {
                         ids.push(interner.intern(p.number));
                     }
-                    *slot = Some(ids);
+                    let strictly_sorted = sym_def.pins.windows(2).all(|w| {
+                        cmp_pin_number(Some(w[0].number), Some(w[1].number)) == Ordering::Less
+                    });
+                    *slot = Some((ids, strictly_sorted));
                 }
-                slot.as_deref()
+                slot.as_ref().map(|(ids, _)| ids.as_slice())
             } else {
                 None
             };
@@ -852,7 +857,16 @@ impl Circuit {
                     let range = part_pin_ranges[part as usize];
                     sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
                 }
-                if sorted_pins.len() - first > 1 {
+                let already_sorted = run_end - run_start == 1 && {
+                    let part = keyed_parts[run_start].1 as usize;
+                    let range = part_pin_ranges[part];
+                    let sym_idx = part_symbols[part].index();
+                    sym_pin_num_cache
+                        .get(sym_idx)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|(ids, sorted)| *sorted && (range.len as usize) <= ids.len())
+                };
+                if !already_sorted && sorted_pins.len() - first > 1 {
                     sorted_pins[first..].sort_by(|&a, &b| key_cols.cmp_pins(a, b));
                 }
                 run_start = run_end;
@@ -877,16 +891,18 @@ impl Circuit {
         for &(_, temp) in &sorted_labels {
             assign(temp, &mut row_of_temp, &mut temp_of_row);
         }
-        let mut islands: Vec<u32> = (0..u32::try_from(net_count).expect("net row overflow"))
-            .filter(|&t| row_of_temp[t as usize] == ROW_NONE)
-            .collect();
-        islands.sort_unstable_by_key(|&t| {
-            nets.anchor_wire[t as usize]
-                .expect("wire-only net has anchor wire")
-                .1
-        });
-        for temp in islands {
-            assign(temp, &mut row_of_temp, &mut temp_of_row);
+        if temp_of_row.len() < net_count {
+            let mut islands: Vec<u32> = (0..u32::try_from(net_count).expect("net row overflow"))
+                .filter(|&t| row_of_temp[t as usize] == ROW_NONE)
+                .collect();
+            islands.sort_unstable_by_key(|&t| {
+                nets.anchor_wire[t as usize]
+                    .expect("wire-only net has anchor wire")
+                    .1
+            });
+            for temp in islands {
+                assign(temp, &mut row_of_temp, &mut temp_of_row);
+            }
         }
 
         // 6. Deal pins and labels into CSR slices, preserving their global order.
