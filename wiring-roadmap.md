@@ -345,7 +345,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: the WINV9 property test passes; TC-label-01 to TC-label-04 pass; INV10 holds
   through each.
 
-### W3.7 Gate: milestone W3 · needs-human
+### W3.7 Gate: milestone W3 · done
 - Lane: bench · Depends: W3.1, W3.3, W3.4, W3.5, W3.6
 - Owns: `docs/measurements/W3.7.md`, `docs/measurements/W3.7/`, and the `#[cfg(test)]`
   `proptest_config` scaling updates in `crates/omnia-doc/src/{follow.rs,route.rs,run.rs}`
@@ -1142,3 +1142,8 @@ ignored in 1338.31 s. See `docs/measurements/W2.5.md` for the full tables and
 archive. Verified with the pinned `cargo fmt --all --check`, gate self-check,
 byte-exact archive replay (exit 0), 35 wiki tests, `git diff --check`, and the
 Hard Rule 1 neutral-reference scan. Remaining Rust workspace checks left to CI.
+
+2026-12-07 W3.7 done — all Milestone W3 gate requirements pass on Orion.
+W2.5 certified the Orion table (WB1–WB4, WB7, T2.7 and 10× WINV on `ff24e25`)
+and W3.7 recorded passing WB6, T2.7 and 10× WINV on `716e5fb`.
+See [W3.7 measurement record](docs/measurements/W3.7.md).
