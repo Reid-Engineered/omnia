@@ -1501,63 +1501,50 @@ fn counting_alloc_isolates_measuring_thread_and_detects_local_allocs() {
 #[test]
 fn cinv6_first_edit_removing_finding_before_read_warms_pool_for_zero_alloc_updates() {
     let guard = lock_allocator();
-    let mut fix = build_fixture();
-    let mut circuit = Circuit::build(&fix.doc, &fix.symbols);
+    let symbols = SymbolLibrary::builtin();
 
-    // Warm-up: fix R3's invalid value (removing `value.unparsed` BEFORE any `tier0_findings()`
-    // read) and restore it. Both single-handle and multi-handle (`designator.duplicate`) removals
-    // must warm the pool and findings buffer identically to an eager build (`CB9`, `CINV6`).
-    for (part, field, clear_text, restore_text) in [
-        (fix.r3, TextField::Value, "22k", "not_a_value"),
-        (fix.dup_b, TextField::Designator, "R10", "R9"),
-    ] {
+    // Case 1: single-handle finding (`value.unparsed`) removed as the very first edit before any
+    // `tier0_findings()` read, then restored.
+    {
+        let mut fix = build_fixture();
+        let mut circuit = Circuit::build(&fix.doc, &fix.symbols);
+
         let ch_clear = fix
             .doc
             .apply(Command::SetText {
-                item: ItemId::Part(part),
-                field,
-                text: Arc::from(clear_text),
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("22k"),
             })
             .unwrap();
-        circuit.update(&fix.doc, &fix.symbols, &ch_clear);
+        // Negative control (`CINV6`): cold first finding-mutating edit allocates.
+        let (_, warm_counts) = measure(&guard, || {
+            circuit.update(&fix.doc, &fix.symbols, &ch_clear);
+        });
+        assert!(
+            warm_counts.total_calls() > 0 && warm_counts.bytes > 0,
+            "negative control: cold first removal edit must allocate"
+        );
         let ch_restore = fix
             .doc
             .apply(Command::SetText {
-                item: ItemId::Part(part),
-                field,
-                text: Arc::from(restore_text),
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("not_a_value"),
             })
             .unwrap();
         circuit.update(&fix.doc, &fix.symbols, &ch_restore);
-    }
 
-    // Measured pass: repeating the exact same removals and restorations allocates nothing.
-    for (part, field, clear_text, restore_text, label) in [
-        (
-            fix.r3,
-            TextField::Value,
-            "22k",
-            "not_a_value",
-            "value.unparsed",
-        ),
-        (
-            fix.dup_b,
-            TextField::Designator,
-            "R10",
-            "R9",
-            "designator.duplicate",
-        ),
-    ] {
-        let ch_clear = fix
+        let ch_clear2 = fix
             .doc
             .apply(Command::SetText {
-                item: ItemId::Part(part),
-                field,
-                text: Arc::from(clear_text),
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("22k"),
             })
             .unwrap();
         let (_, c_clear) = measure(&guard, || {
-            circuit.update(&fix.doc, &fix.symbols, &ch_clear);
+            circuit.update(&fix.doc, &fix.symbols, &ch_clear2);
         });
         assert_eq!(
             c_clear,
@@ -1566,18 +1553,18 @@ fn cinv6_first_edit_removing_finding_before_read_warms_pool_for_zero_alloc_updat
                 realloc: 0,
                 bytes: 0,
             },
-            "CINV6/CB9: removing {label} after removal-first warm-up must not allocate"
+            "CINV6/CB9: removing value.unparsed after removal-first warm-up must not allocate"
         );
-        let ch_restore = fix
+        let ch_restore2 = fix
             .doc
             .apply(Command::SetText {
-                item: ItemId::Part(part),
-                field,
-                text: Arc::from(restore_text),
+                item: ItemId::Part(fix.r3),
+                field: TextField::Value,
+                text: Arc::from("not_a_value"),
             })
             .unwrap();
         let (_, c_restore) = measure(&guard, || {
-            circuit.update(&fix.doc, &fix.symbols, &ch_restore);
+            circuit.update(&fix.doc, &fix.symbols, &ch_restore2);
         });
         assert_eq!(
             c_restore,
@@ -1586,7 +1573,160 @@ fn cinv6_first_edit_removing_finding_before_read_warms_pool_for_zero_alloc_updat
                 realloc: 0,
                 bytes: 0,
             },
-            "CINV6/CB9: restoring {label} after removal-first warm-up must not allocate"
+            "CINV6/CB9: restoring value.unparsed after removal-first warm-up must not allocate"
+        );
+    }
+
+    // Case 2: fresh circuit with a 5-member `designator.duplicate` group cleared via batch rename
+    // as the very first edit before any `tier0_findings()` read, then restored via undo.
+    {
+        let mut doc = Doc::new();
+        let r_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut dup_parts = Vec::new();
+        for i in 0..5 {
+            let ch = doc
+                .apply(symbols.place_command(
+                    r_sym,
+                    pt(i * 10, 0),
+                    Orient::IDENTITY,
+                    Arc::from("R9"),
+                    Arc::from("10k"),
+                ))
+                .unwrap();
+            let ItemId::Part(pid) = ch.added[0] else {
+                panic!("expected part");
+            };
+            dup_parts.push(pid);
+        }
+        let mut circuit = Circuit::build(&doc, &symbols);
+
+        let clear_batch = || {
+            Command::Batch(
+                dup_parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &pid)| Command::SetText {
+                        item: ItemId::Part(pid),
+                        field: TextField::Designator,
+                        text: Arc::from(format!("R{}", 100 + i)),
+                    })
+                    .collect(),
+            )
+        };
+        let ch_clear = doc.apply(clear_batch()).unwrap();
+        let (_, warm_counts) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_clear);
+        });
+        assert!(
+            warm_counts.total_calls() > 0 && warm_counts.bytes > 0,
+            "negative control: cold first 5-member duplicate removal must allocate"
+        );
+        let ch_restore = doc.undo().unwrap();
+        circuit.update(&doc, &symbols, &ch_restore);
+
+        let ch_clear2 = doc.apply(clear_batch()).unwrap();
+        let (_, c_clear) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_clear2);
+        });
+        assert_eq!(
+            c_clear,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: clearing 5-member designator.duplicate after warm-up must not allocate"
+        );
+        let ch_restore2 = doc.undo().unwrap();
+        let (_, c_restore) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_restore2);
+        });
+        assert_eq!(
+            c_restore,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: restoring 5-member designator.duplicate after warm-up must not allocate"
+        );
+    }
+
+    // Case 3: fresh circuit with a long (>32 byte) labelled-net `net.single_pin` handle removed
+    // as the very first edit (wiring a second resistor pin onto the net) before any read.
+    {
+        let mut doc = Doc::new();
+        let r_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let ch_a = doc
+            .apply(symbols.place_command(
+                r_sym,
+                pt(0, 0),
+                Orient::IDENTITY,
+                Arc::from("R1"),
+                Arc::from("10k"),
+            ))
+            .unwrap();
+        let ItemId::Part(ra) = ch_a.added[0] else {
+            panic!("expected part");
+        };
+        let ch_b = doc
+            .apply(symbols.place_command(
+                r_sym,
+                pt(0, 10),
+                Orient::IDENTITY,
+                Arc::from("R2"),
+                Arc::from("10k"),
+            ))
+            .unwrap();
+        let ItemId::Part(rb) = ch_b.added[0] else {
+            panic!("expected part");
+        };
+        let pin_a = doc.pins(ra).unwrap()[0];
+        let pin_b = doc.pins(rb).unwrap()[0];
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: pin_a,
+            text: Arc::from("LONG_LABEL_NAME_EXCEEDING_THIRTY_TWO_BYTES_FOR_POOL_TEST"),
+        }))
+        .unwrap();
+        let mut circuit = Circuit::build(&doc, &symbols);
+
+        let wire_cmd = || Command::AddWires(vec![Wire { a: pin_a, b: pin_b }]);
+        let ch_connect = doc.apply(wire_cmd()).unwrap();
+        let (_, warm_counts) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_connect);
+        });
+        assert!(
+            warm_counts.total_calls() > 0 && warm_counts.bytes > 0,
+            "negative control: cold first long-handle net.single_pin removal must allocate"
+        );
+        let ch_disconnect = doc.undo().unwrap();
+        circuit.update(&doc, &symbols, &ch_disconnect);
+
+        let ch_connect2 = doc.apply(wire_cmd()).unwrap();
+        let (_, c_connect) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_connect2);
+        });
+        assert_eq!(
+            c_connect,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: removing long-handle net.single_pin after warm-up must not allocate"
+        );
+        let ch_disconnect2 = doc.undo().unwrap();
+        let (_, c_disconnect) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &ch_disconnect2);
+        });
+        assert_eq!(
+            c_disconnect,
+            AllocCounts {
+                alloc: 0,
+                realloc: 0,
+                bytes: 0,
+            },
+            "CINV6/CB9: restoring long-handle net.single_pin after warm-up must not allocate"
         );
     }
 }

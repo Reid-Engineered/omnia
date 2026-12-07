@@ -70,6 +70,7 @@ impl Circuit {
             return UpdateOutcome::Rebuilt;
         }
 
+        self.tier0_ensure_materialized_for_change(doc, symbols, change);
         self.begin_update_marks();
         self.tier0_begin_update();
         self.tier0_pre_apply(change);
