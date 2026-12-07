@@ -464,6 +464,8 @@ review. Parts sit on the grid; "R" is a two-pin resistor.
 
 ## 9. The optional router
 
+**Status (HW3, 2026-12-06):** The owner accepted W2.4's refusal rate and kept `W4.4` unbuilt (`blocked (not needed)`).
+
 Not built unless checkpoint HW3 opens it. WD4's candidates cover a part moved a short way in
 ordinary surroundings; they fail in crowded ones. W2.4 measures how often (WB7).
 
@@ -731,7 +733,7 @@ answer column below is binding. WQ5 stays open for review after W2.3, as recomme
 | WQ4 | Does deleting a part delete its wires by default? | **Answered 2026-11-16: No** (T5.3 as written). | Owner's preference; WD10 supports either choice (M16) |
 | WQ5 | Should follow keep the old run's shape when only its last segment needs to change length? | **Answered 2026-11-16: No for now** (default kept: re-route the whole run, M1). Revisit after W2.3. | Decide after using W2.3; it is a candidate 0 in WD4 if wanted |
 | WQ6 | When a moved pin touched another pin directly, should follow insert a wire to keep them connected? | **Answered 2026-11-16: No** (default kept). | No |
-| WQ7 | When a run must follow and has no valid route: refuse the move, or detach that run? | **Answered 2026-11-16: Refuse.** Revisit with WB7's number (W4.3). | Refuse, and revisit with WB7's number |
+| WQ7 | When a run must follow and has no valid route: refuse the move, or detach that run? | **Answered 2026-11-16: Refuse.** Revisit with WB7's number (W4.3). **Confirmed 2026-12-06 (HW3):** owner accepted W2.4's `dense` 25.50% refusal rate, kept `Refuse`, and left `W4.4` unbuilt (`blocked (not needed)`). | Refuse, and revisit with WB7's number |
 | WQ8 | Should this documentation change include implementation or other supporting artifacts? | **Answered 2026-11-16: No** (default kept). | No |
 
 ## 13. Changes to the canvas plan and roadmap
