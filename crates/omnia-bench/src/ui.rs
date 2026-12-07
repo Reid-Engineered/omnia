@@ -4,18 +4,26 @@
 //! window with isolated temporary persistence/recovery paths, drives file lifecycle and tab-switch
 //! workflows on the live GPUI event loop, and reports JSON matching `bench compare`'s schema.
 
+use crate::alloc::AllocCounts;
 use crate::compare::SCHEMA;
+use crate::driver::Script;
 use crate::generate::{StressSheet, generate};
-use crate::harness::{environment, fullscreen_requested, memory_metrics, watchdog};
+use crate::harness::{READY_LINE, environment, fullscreen_requested, memory_metrics, watchdog};
 use crate::scene::{STRESS_SEED, Sheet};
 use crate::stats::{self, Summary, round};
 use crate::sys;
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta,
-    ScrollEvent, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use hdrhistogram::Histogram;
+use omnia_app::actions::TopMenu;
+use omnia_app::actions::{ToggleResults, ToggleSpreadsheet, ToggleToolbox};
+use omnia_app::chrome::menu_bar::MenuBarMode;
+use omnia_app::chrome::tab_strip::TAB_ROW_HEIGHT;
+use omnia_app::chrome::title_bar::TITLE_BAR_HEIGHT;
+use omnia_app::chrome::toolbar::TOOLBAR_HEIGHT;
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
 use omnia_app::panels::Panel;
@@ -24,13 +32,17 @@ use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
     delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
 };
+use omnia_app::status_bar::STATUS_BAR_HEIGHT;
 use omnia_app::theme::ActiveTheme;
+use omnia_app::widgets::splitter::SPLITTER_HIT_SIZE;
+use omnia_app::workspace::{EDGE_INSET, TAB_ROW_GAP};
 use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
 use omnia_canvas::tool::{Tool, ToolState};
 use omnia_doc::{Command, Doc, ItemId, Label, Pt};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,17 +52,31 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Default window size for `bench ui` and `bench idle --shell` (UK1).
 pub const SHELL_WINDOW: (f32, f32) = (1440.0, 900.0);
 
-/// Scripts supported by `bench ui` (`U2.8`; `U1.10` extends this list later).
+/// Scripts supported by `bench ui` (`U2.8` file work and tabs; `U1.10` chrome: menus, panels,
+/// chrome-hover, resize).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiScript {
     Open,
     Save,
     Autosave,
     Tabs,
+    Menus,
+    Panels,
+    ChromeHover,
+    Resize,
 }
 
 impl UiScript {
-    pub const NAMES: [&str; 4] = ["open", "save", "autosave", "tabs"];
+    pub const NAMES: [&str; 8] = [
+        "open",
+        "save",
+        "autosave",
+        "tabs",
+        "menus",
+        "panels",
+        "chrome-hover",
+        "resize",
+    ];
 
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
@@ -58,6 +84,10 @@ impl UiScript {
             "save" => Ok(Self::Save),
             "autosave" => Ok(Self::Autosave),
             "tabs" => Ok(Self::Tabs),
+            "menus" => Ok(Self::Menus),
+            "panels" => Ok(Self::Panels),
+            "chrome-hover" => Ok(Self::ChromeHover),
+            "resize" => Ok(Self::Resize),
             _ => Err(format!(
                 "unknown ui script `{name}` (available: {})",
                 Self::NAMES.join(", ")
@@ -71,13 +101,25 @@ impl UiScript {
             Self::Save => "save",
             Self::Autosave => "autosave",
             Self::Tabs => "tabs",
+            Self::Menus => "menus",
+            Self::Panels => "panels",
+            Self::ChromeHover => "chrome-hover",
+            Self::Resize => "resize",
         }
+    }
+
+    /// True for the `U1.10` chrome scripts driven by [`ChromeDriver`].
+    pub fn is_chrome(self) -> bool {
+        matches!(
+            self,
+            Self::Menus | Self::Panels | Self::ChromeHover | Self::Resize
+        )
     }
 
     pub fn default_docs(self) -> usize {
         match self {
             Self::Tabs => 2,
-            Self::Open | Self::Save | Self::Autosave => 1,
+            _ => 1,
         }
     }
 
@@ -86,6 +128,11 @@ impl UiScript {
             Self::Open => 5,
             Self::Save | Self::Autosave => 20,
             Self::Tabs => 60,
+            // Ten passes over the nine menus, each opened then closed.
+            Self::Menus => 180,
+            // Ten passes over the three docks, each opened then closed.
+            Self::Panels => 60,
+            Self::ChromeHover | Self::Resize => 600,
         }
     }
 
@@ -94,6 +141,9 @@ impl UiScript {
             Self::Open => 1,
             Self::Save | Self::Autosave => 2,
             Self::Tabs => 10,
+            Self::Menus => 18,
+            Self::Panels => 6,
+            Self::ChromeHover | Self::Resize => 60,
         }
     }
 }
@@ -907,7 +957,7 @@ async fn measure_idle_shell(
 
 // ---- bench ui (UB2 tabs, UB6 tabs, UB9 memory, UB10 open/save/autosave) --------------------
 
-/// Runs `bench ui --sheet S --script open|save|autosave|tabs`.
+/// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize`.
 pub fn run_ui(config: UiConfig) -> Result<Value, String> {
     let config = config.validate()?;
     let timeout_secs = match config.script {
@@ -916,6 +966,9 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
             120 + u64::from(config.iterations + config.warmup) * 10
         }
         UiScript::Tabs => 120 + u64::from(config.iterations + config.warmup) * 2,
+        UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
+            60 + u64::from(config.iterations + config.warmup) / 10
+        }
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
     match config.script {
@@ -923,6 +976,9 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         UiScript::Save => run_save(config),
         UiScript::Autosave => run_autosave(config),
         UiScript::Tabs => run_tabs(config),
+        UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
+            run_chrome(config)
+        }
     }
 }
 
@@ -2366,6 +2422,929 @@ fn run_tabs(config: UiConfig) -> Result<Value, String> {
     result
 }
 
+// ---- Chrome scripts: menus, panels, chrome-hover, resize (U1.10: UB2, UB3) ---------------
+
+/// The nine top menus in `TopMenu::ALL` order, by their Alt+letter binding (UD2).
+const MENU_KEYS: [&str; 9] = [
+    "alt-f", "alt-e", "alt-v", "alt-p", "alt-s", "alt-t", "alt-r", "alt-w", "alt-h",
+];
+
+/// Horizontal step of the chrome-hover sweep, in logical pixels.
+const HOVER_STEP_PX: f32 = 16.0;
+
+/// Logical pixels the resize script moves the Toolbox splitter per frame.
+const RESIZE_STEP_PX: f32 = 4.0;
+
+/// The resize script's triangle wave: the splitter travels this far right of its start and back.
+/// The Toolbox opens at 260 px (UK11), so it stays inside 200..=480 and moves on every frame.
+const RESIZE_AMPLITUDE_PX: f32 = 160.0;
+
+/// The x offset of the Toolbox splitter at `step` of the resize script: a triangle wave from 0 to
+/// `+RESIZE_AMPLITUDE_PX` and back to 0, `RESIZE_STEP_PX` per step.
+fn resize_offset(step: u32) -> f32 {
+    let half = (RESIZE_AMPLITUDE_PX / RESIZE_STEP_PX) as u32;
+    let t = step % (2 * half);
+    let units = if t <= half { t } else { 2 * half - t };
+    units as f32 * RESIZE_STEP_PX
+}
+
+/// The chrome-hover sweep (UB3): left to right along the title and menu row, the toolbar, the tab
+/// row and the status bar, `HOVER_STEP_PX` apart, never over the sheet. `sheet` is the sheet
+/// area's bounds and `window` the window's logical size.
+fn chrome_hover_points(sheet: Bounds<Pixels>, window: (f32, f32)) -> Vec<gpui::Point<Pixels>> {
+    let rows = [
+        TITLE_BAR_HEIGHT * 0.5,
+        TITLE_BAR_HEIGHT + TOOLBAR_HEIGHT * 0.5,
+        f32::from(sheet.bottom()) + TAB_ROW_GAP + TAB_ROW_HEIGHT * 0.5,
+        window.1 - STATUS_BAR_HEIGHT * 0.5,
+    ];
+    let left = EDGE_INSET + 4.0;
+    let right = window.0 - EDGE_INSET - 4.0;
+    let mut points = Vec::new();
+    for y in rows {
+        if y >= f32::from(sheet.top()) && y <= f32::from(sheet.bottom()) {
+            continue;
+        }
+        let mut x = left;
+        while x <= right {
+            points.push(point(px(x), px(y)));
+            x += HOVER_STEP_PX;
+        }
+    }
+    points
+}
+
+enum ChromePhase {
+    Startup(u32),
+    Prepare,
+    Prepared,
+    Measuring {
+        step: u32,
+        baseline: Option<Box<FrameDurationSnapshot>>,
+    },
+    Done,
+}
+
+/// Counters for one measured span of a chrome script.
+#[derive(Default)]
+struct ChromeCounts {
+    sheet_paints_start: u64,
+    last_sheet_paints: u64,
+    max_sheet_paints_per_frame: u64,
+    modality_switches: u64,
+    menu_mismatches: u64,
+    dock_mismatches: u64,
+    draws_start: u64,
+}
+
+struct ChromeDriver {
+    config: UiConfig,
+    shell: Entity<Shell>,
+    ws: Entity<Workspace>,
+    docs: Vec<Entity<Document>>,
+    recovery_dir: PathBuf,
+    phase: ChromePhase,
+    hover_points: Vec<gpui::Point<Pixels>>,
+    splitter_start: Option<gpui::Point<Pixels>>,
+    toolbox_width_start: f32,
+    toolbox_width_min: f32,
+    toolbox_width_max: f32,
+    counts: ChromeCounts,
+    dispatch_ms: Vec<f64>,
+    renders_start: ShellRenderSnapshot,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl ChromeDriver {
+    fn total_sheet_paints(&self, cx: &App) -> u64 {
+        self.docs
+            .iter()
+            .filter_map(|d| d.read(cx).canvas().read(cx).overlay())
+            .map(|o| o.read(cx).sheet_paint_count(cx))
+            .sum()
+    }
+
+    fn sheet_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let doc = self.docs.first()?;
+        let viewport = doc.read(cx).canvas().read(cx).viewport();
+        (f32::from(viewport.size.width) > 0.0 && f32::from(viewport.size.height) > 0.0)
+            .then_some(viewport)
+    }
+
+    fn toolbox_width(&self, cx: &App) -> f32 {
+        self.ws
+            .read(cx)
+            .docks()
+            .map_or(0.0, |docks| docks.toolbox_width)
+    }
+
+    fn menu_mode(&self, cx: &App) -> Option<MenuBarMode> {
+        let ws = self.ws.read(cx);
+        ws.menu_bar().map(|bar| bar.read(cx).mode())
+    }
+
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, ChromePhase::Done) {
+            ChromePhase::Startup(remaining) => {
+                self.phase = if remaining > 0 {
+                    ChromePhase::Startup(remaining - 1)
+                } else {
+                    ChromePhase::Prepare
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            ChromePhase::Prepare => {
+                let Some(sheet) = self.sheet_bounds(cx) else {
+                    return self.fail("the sheet area was not laid out".into(), window);
+                };
+                let centre = point(
+                    sheet.origin.x + sheet.size.width * 0.5,
+                    sheet.origin.y + sheet.size.height * 0.5,
+                );
+                match self.config.script {
+                    // Keyboard modality for the whole run: an unbound key, as the focus tests do.
+                    UiScript::Menus => {
+                        window.dispatch_keystroke(parse_keystroke("f19"), cx);
+                    }
+                    UiScript::Panels => {
+                        window.dispatch_event(mouse_move(centre, None), cx);
+                    }
+                    UiScript::ChromeHover => {
+                        let viewport = window.viewport_size();
+                        self.hover_points = chrome_hover_points(
+                            sheet,
+                            (f32::from(viewport.width), f32::from(viewport.height)),
+                        );
+                        if self.hover_points.is_empty() {
+                            return self.fail("no chrome hover points".into(), window);
+                        }
+                        window.dispatch_event(mouse_move(centre, None), cx);
+                    }
+                    UiScript::Resize => {
+                        window.dispatch_event(mouse_move(centre, None), cx);
+                        if !self.ws.read(cx).docks().is_some_and(|d| d.toolbox) {
+                            window.dispatch_action(Box::new(ToggleToolbox), cx);
+                        }
+                    }
+                    _ => return self.fail("not a chrome script".into(), window),
+                }
+                self.ws.update(cx, |_, cx| cx.notify());
+                self.phase = ChromePhase::Prepared;
+                true
+            }
+            ChromePhase::Prepared => {
+                if self.config.script == UiScript::Resize {
+                    if !self.ws.read(cx).docks().is_some_and(|d| d.toolbox) {
+                        return self.fail("the Toolbox did not open".into(), window);
+                    }
+                    let Some(sheet) = self.sheet_bounds(cx) else {
+                        return self.fail("the sheet area was not laid out".into(), window);
+                    };
+                    // The splitter's 6 px hit area sits immediately left of the sheet area (UK11).
+                    let at = point(
+                        sheet.origin.x - px(SPLITTER_HIT_SIZE * 0.5),
+                        sheet.origin.y + sheet.size.height * 0.5,
+                    );
+                    self.splitter_start = Some(at);
+                    self.toolbox_width_start = self.toolbox_width(cx);
+                    self.toolbox_width_min = self.toolbox_width_start;
+                    self.toolbox_width_max = self.toolbox_width_start;
+                    window.dispatch_event(mouse_move(at, None), cx);
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: at,
+                            modifiers: Modifiers::none(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                }
+                self.ws.update(cx, |_, cx| cx.notify());
+                self.phase = ChromePhase::Measuring {
+                    step: 0,
+                    baseline: None,
+                };
+                true
+            }
+            ChromePhase::Measuring { step, mut baseline } => {
+                let warmup = self.config.warmup;
+                let last = warmup + self.config.iterations;
+                let paints = self.total_sheet_paints(cx);
+                // Actions dispatch through GPUI's effect queue, so the previous step's
+                // result is checked here, one frame later, before this step's input.
+                if step > warmup {
+                    self.check(step - 1, cx);
+                }
+
+                if step == warmup {
+                    let snapshot = window.frame_duration_snapshot();
+                    self.counts.draws_start = snapshot.draw_duration_histogram.len();
+                    baseline = Some(Box::new(snapshot));
+                    self.counts.sheet_paints_start = paints;
+                    self.counts.last_sheet_paints = paints;
+                    self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
+                    self.started = Instant::now();
+                } else if step > warmup {
+                    // One driver step per frame, so this is the sheet paints of one frame.
+                    let frame_paints = paints.saturating_sub(self.counts.last_sheet_paints);
+                    self.counts.max_sheet_paints_per_frame =
+                        self.counts.max_sheet_paints_per_frame.max(frame_paints);
+                    self.counts.last_sheet_paints = paints;
+                }
+
+                if step == last {
+                    if let Some(at) = self.splitter_start {
+                        window.dispatch_event(
+                            PlatformInput::MouseUp(MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: point(at.x + px(resize_offset(step)), at.y),
+                                modifiers: Modifiers::none(),
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
+                    }
+                    let Some(base) = baseline.as_deref() else {
+                        return self.fail("chrome baseline snapshot missing".into(), window);
+                    };
+                    let report = self.build_report(window, cx, base);
+                    *self.outcome.borrow_mut() = Some(report);
+                    window.on_next_frame(|_, cx| cx.quit());
+                    return false;
+                }
+
+                let keyboard_before = window.last_input_was_keyboard();
+                let t0 = Instant::now();
+                self.drive(step, window, cx);
+                let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                if step >= warmup {
+                    self.dispatch_ms.push(dt_ms);
+                    if window.last_input_was_keyboard() != keyboard_before {
+                        self.counts.modality_switches += 1;
+                    }
+                }
+                self.phase = ChromePhase::Measuring {
+                    step: step + 1,
+                    baseline,
+                };
+                true
+            }
+            ChromePhase::Done => false,
+        }
+    }
+
+    /// Dispatches one step of the script's input.
+    fn drive(&mut self, step: u32, window: &mut Window, cx: &mut App) {
+        match self.config.script {
+            UiScript::Menus => {
+                let key = if step.is_multiple_of(2) {
+                    MENU_KEYS[(step / 2) as usize % MENU_KEYS.len()]
+                } else {
+                    "escape"
+                };
+                window.dispatch_keystroke(parse_keystroke(key), cx);
+            }
+            UiScript::Panels => {
+                let action: Box<dyn gpui::Action> = match (step / 2) % 3 {
+                    0 => Box::new(ToggleToolbox),
+                    1 => Box::new(ToggleSpreadsheet),
+                    _ => Box::new(ToggleResults),
+                };
+                window.dispatch_action(action, cx);
+            }
+            UiScript::ChromeHover => {
+                let at = self.hover_points[step as usize % self.hover_points.len()];
+                window.dispatch_event(mouse_move(at, None), cx);
+            }
+            UiScript::Resize => {
+                if let Some(at) = self.splitter_start {
+                    let to = point(at.x + px(resize_offset(step + 1)), at.y);
+                    window.dispatch_event(mouse_move(to, Some(MouseButton::Left)), cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Checks that the step did what the script expects, counting mismatches for the report.
+    fn check(&mut self, step: u32, cx: &App) {
+        match self.config.script {
+            UiScript::Menus => {
+                let menu = (step / 2) as usize % MENU_KEYS.len();
+                let expected_open = step.is_multiple_of(2);
+                let ok = match self.menu_mode(cx) {
+                    Some(MenuBarMode::Open(open)) => {
+                        expected_open && TopMenu::ALL.iter().position(|m| *m == open) == Some(menu)
+                    }
+                    Some(MenuBarMode::Closed) => !expected_open,
+                    _ => false,
+                };
+                if !ok {
+                    self.counts.menu_mismatches += 1;
+                }
+            }
+            UiScript::Panels => {
+                let Some(docks) = self.ws.read(cx).docks() else {
+                    self.counts.dock_mismatches += 1;
+                    return;
+                };
+                let panel = match (step / 2) % 3 {
+                    0 => Panel::Toolbox,
+                    1 => Panel::Spreadsheet,
+                    _ => Panel::Results,
+                };
+                if docks.is_open(panel) != step.is_multiple_of(2) {
+                    self.counts.dock_mismatches += 1;
+                }
+            }
+            UiScript::Resize => {
+                let width = self.toolbox_width(cx);
+                self.toolbox_width_min = self.toolbox_width_min.min(width);
+                self.toolbox_width_max = self.toolbox_width_max.max(width);
+            }
+            _ => {}
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(
+        &mut self,
+        window: &Window,
+        cx: &App,
+        baseline: &FrameDurationSnapshot,
+    ) -> Result<Value, String> {
+        let end = window.frame_duration_snapshot();
+        let mut acc = FrameAccumulator::new();
+        acc.record_span(baseline, &end)?;
+        let draws = end
+            .draw_duration_histogram
+            .len()
+            .saturating_sub(self.counts.draws_start);
+
+        let sheet_paints = self
+            .total_sheet_paints(cx)
+            .saturating_sub(self.counts.sheet_paints_start);
+        // UQ15: a switch between mouse and keyboard input may paint the sheet once.
+        let modality_paints = sheet_paints.min(self.counts.modality_switches);
+        let shell_sheet_paints = sheet_paints - modality_paints;
+        let renders = ShellRenderSnapshot::capture(&self.shell, cx).delta(&self.renders_start);
+
+        let mut metrics = Map::new();
+        let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
+        insert_summary(
+            &mut metrics,
+            "dispatch_ms",
+            Summary::from_samples(&mut self.dispatch_ms),
+        );
+        metrics.insert("sheet_paints".into(), json!(sheet_paints));
+        metrics.insert("shell_sheet_paints".into(), json!(shell_sheet_paints));
+        metrics.insert("modality_paints".into(), json!(modality_paints));
+        metrics.insert(
+            "max_sheet_paints_per_frame".into(),
+            json!(self.counts.max_sheet_paints_per_frame),
+        );
+        memory_metrics(&mut metrics);
+
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during a chrome script".into());
+        }
+        if self.counts.menu_mismatches > 0 {
+            warnings.push(format!(
+                "{} menu steps did not leave the expected menu open or closed",
+                self.counts.menu_mismatches
+            ));
+        }
+        if self.counts.dock_mismatches > 0 {
+            warnings.push(format!(
+                "{} panel steps did not leave the expected dock open or closed",
+                self.counts.dock_mismatches
+            ));
+        }
+        let mut details = Map::new();
+        details.insert(
+            "modality_switches".into(),
+            json!(self.counts.modality_switches),
+        );
+        details.insert(
+            "refresh_interval_ms".into(),
+            json!(
+                window
+                    .refresh_interval(cx)
+                    .map(|r| round(r.as_secs_f64() * 1000.0))
+            ),
+        );
+        details.insert("view_renders".into(), renders.to_json());
+        match self.config.script {
+            UiScript::ChromeHover => {
+                details.insert("hover_points".into(), json!(self.hover_points.len()));
+            }
+            UiScript::Resize => {
+                let travel = self.toolbox_width_max - self.toolbox_width_min;
+                details.insert(
+                    "toolbox_width".into(),
+                    json!({
+                        "start": round(f64::from(self.toolbox_width_start)),
+                        "min": round(f64::from(self.toolbox_width_min)),
+                        "max": round(f64::from(self.toolbox_width_max)),
+                    }),
+                );
+                if travel < RESIZE_STEP_PX {
+                    warnings.push(format!(
+                        "the Toolbox splitter did not move (width travel {travel} px)"
+                    ));
+                }
+            }
+            _ => {}
+        }
+        // Menus and panels change the chrome on every step; hover and resize draw only when a
+        // hovered control or the clamped width changes.
+        let every_step = matches!(self.config.script, UiScript::Menus | UiScript::Panels);
+        if every_step && draws < u64::from(self.config.iterations) {
+            warnings.push(format!(
+                "GPUI drew {draws} frames during {} steps",
+                self.config.iterations
+            ));
+        }
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": draws,
+                "on_time": acc.on_time,
+                "late": acc.late,
+                "unmeasured": acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": details,
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn parse_keystroke(text: &'static str) -> Keystroke {
+    Keystroke::parse(text).expect("bench keystrokes parse")
+}
+
+fn mouse_move(position: gpui::Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button,
+        modifiers: Modifiers::none(),
+    })
+}
+
+/// Mounts `Shell` + `Workspace` with `config.docs` documents of `config.sheet`, autosave off and
+/// isolated state, and hands the window to `driver` on the next frame.
+fn mount_shell<D: 'static>(
+    what: &'static str,
+    sheet: Sheet,
+    docs: usize,
+    window_size: (f32, f32),
+    build: impl FnOnce(
+        MountedShell,
+        Outcome,
+    ) -> (Rc<RefCell<D>>, fn(&mut D, &mut Window, &mut App) -> bool)
+    + 'static,
+) -> Result<Value, String> {
+    let state = Rc::new(TempStateDir::new(what)?);
+    let mut built_docs = Vec::with_capacity(docs);
+    for i in 0..docs {
+        built_docs.push(build_doc(sheet, i as u64)?);
+    }
+    let state_for_app = state.clone();
+    let recovery_dir = state.recovery_dir();
+    let result = run_shell_app(what, state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(window_size, cx, true);
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(window_size.0), px(window_size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+            let mut docs = Vec::with_capacity(built_docs.len());
+            for (i, doc) in built_docs.into_iter().enumerate() {
+                let doc_entity = cx.new(|_| doc);
+                let name = format!("Sheet {}", i + 1);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(doc_entity, None, name.into(), window, cx)
+                    })
+                    .expect("workspace mounts the bench document");
+                docs.push(handle);
+            }
+            ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+            let mounted = MountedShell {
+                shell: shell.clone(),
+                ws,
+                docs,
+                recovery_dir,
+            };
+            let (driver, step) = build(mounted, outcome);
+            schedule_driver(window, driver, step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result
+}
+
+struct MountedShell {
+    shell: Entity<Shell>,
+    ws: Entity<Workspace>,
+    docs: Vec<Entity<Document>>,
+    recovery_dir: PathBuf,
+}
+
+fn run_chrome(config: UiConfig) -> Result<Value, String> {
+    mount_shell(
+        "ui-chrome",
+        config.sheet,
+        config.docs,
+        config.size,
+        move |mounted, outcome| {
+            let driver = Rc::new(RefCell::new(ChromeDriver {
+                config,
+                shell: mounted.shell,
+                ws: mounted.ws,
+                docs: mounted.docs,
+                recovery_dir: mounted.recovery_dir,
+                phase: ChromePhase::Startup(3),
+                hover_points: Vec::new(),
+                splitter_start: None,
+                toolbox_width_start: 0.0,
+                toolbox_width_min: 0.0,
+                toolbox_width_max: 0.0,
+                counts: ChromeCounts::default(),
+                dispatch_ms: Vec::with_capacity(config.iterations as usize),
+                renders_start: ShellRenderSnapshot::default(),
+                started: Instant::now(),
+                outcome,
+            }));
+            (
+                driver,
+                ChromeDriver::step as fn(&mut ChromeDriver, &mut Window, &mut App) -> bool,
+            )
+        },
+    )
+}
+
+// ---- bench run --shell (UB5) ---------------------------------------------------------------
+
+/// Configuration for `bench run --shell` (UB5): the full shell around a real `SheetCanvas`.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellRunConfig {
+    pub sheet: Sheet,
+    pub script: Script,
+    pub frames: u32,
+    pub warmup: u32,
+    pub size: (f32, f32),
+}
+
+impl ShellRunConfig {
+    pub fn validate(self) -> Result<Self, String> {
+        if !matches!(self.sheet, Sheet::Empty | Sheet::Stress(_)) {
+            return Err(format!(
+                "bench run --shell --sheet `{}` is unsupported (use empty or a generated stress sheet)",
+                self.sheet.name()
+            ));
+        }
+        if !matches!(self.script, Script::Pan | Script::Zoom) {
+            return Err("bench run --shell supports --script pan|zoom".into());
+        }
+        if self.frames == 0 || self.warmup == 0 {
+            return Err("--frames and --warmup must be at least 1".into());
+        }
+        Ok(self)
+    }
+}
+
+/// Frames the zoom script spends zooming in, then the same out, by one wheel line per frame.
+const SHELL_ZOOM_HALF_PERIOD: u32 = 30;
+
+/// Logical pixels the pan script moves the sheet per frame.
+const SHELL_PAN_STEP_PX: f32 = 2.0;
+
+/// Frames per leg of the pan script's back-and-forth pan.
+const SHELL_PAN_LEG: u32 = 60;
+
+struct ShellRunDriver {
+    config: ShellRunConfig,
+    shell: Entity<Shell>,
+    docs: Vec<Entity<Document>>,
+    step: u32,
+    startup: u32,
+    anchor: Option<gpui::Point<Pixels>>,
+    baseline: Option<Box<FrameDurationSnapshot>>,
+    draws_start: u64,
+    sheet_paints_start: u64,
+    renders_start: ShellRenderSnapshot,
+    previous_counts: AllocCounts,
+    allocs: Vec<AllocCounts>,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl ShellRunDriver {
+    fn total_sheet_paints(&self, cx: &App) -> u64 {
+        self.docs
+            .iter()
+            .filter_map(|d| d.read(cx).canvas().read(cx).overlay())
+            .map(|o| o.read(cx).sheet_paint_count(cx))
+            .sum()
+    }
+
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.startup > 0 {
+            self.startup -= 1;
+            if let Some(ws) = self.shell.read(cx).workspace().cloned() {
+                ws.update(cx, |_, cx| cx.notify());
+            }
+            return true;
+        }
+        let Some(doc) = self.docs.first().cloned() else {
+            return self.fail("no bench document".into(), window);
+        };
+        if self.anchor.is_none() {
+            let viewport = doc.read(cx).canvas().read(cx).viewport();
+            if f32::from(viewport.size.width) <= 0.0 {
+                return self.fail("the sheet area was not laid out".into(), window);
+            }
+            // B10 / Q5: attribute overlay paint and hover work to Omnia, GPUI's to GPUI.
+            if let Some(overlay) = doc.read(cx).canvas().read(cx).overlay() {
+                overlay.update(cx, |o, _| {
+                    o.set_paint_scope(Some(Rc::new(crate::hover::BenchOverlayScope)))
+                });
+            }
+            let centre = point(
+                viewport.origin.x + viewport.size.width * 0.5,
+                viewport.origin.y + viewport.size.height * 0.5,
+            );
+            self.anchor = Some(centre);
+            window.dispatch_event(mouse_move(centre, None), cx);
+            return true;
+        }
+
+        let warmup = self.config.warmup;
+        let last = warmup + self.config.frames;
+        let step = self.step;
+        if step == warmup {
+            let snapshot = window.frame_duration_snapshot();
+            self.draws_start = snapshot.draw_duration_histogram.len();
+            self.baseline = Some(Box::new(snapshot));
+            self.sheet_paints_start = self.total_sheet_paints(cx);
+            self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
+            self.previous_counts = AllocCounts::now();
+            self.started = Instant::now();
+        } else if step > warmup && step <= last {
+            let counts = AllocCounts::now();
+            self.allocs.push(counts.since(self.previous_counts));
+            self.previous_counts = counts;
+        }
+        if step == last {
+            let report = self.report(window, cx);
+            *self.outcome.borrow_mut() = Some(report);
+            window.on_next_frame(|_, cx| cx.quit());
+            return false;
+        }
+
+        let anchor = self.anchor.unwrap_or_default();
+        match self.config.script {
+            Script::Pan => {
+                // A touchpad pan under a still pointer, back and forth along a diagonal: the
+                // world point under the pointer, and so the cursor readout, moves every frame
+                // (a middle-button drag keeps it fixed).
+                let sign = if (step / SHELL_PAN_LEG).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let d = px(sign * SHELL_PAN_STEP_PX);
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: anchor,
+                        delta: ScrollDelta::Pixels(point(d, d * 0.5)),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+            Script::Zoom => {
+                let inward = (step / SHELL_ZOOM_HALF_PERIOD).is_multiple_of(2);
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: anchor,
+                        delta: ScrollDelta::Lines(point(0.0, if inward { 1.0 } else { -1.0 })),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+            _ => {}
+        }
+        self.step += 1;
+        true
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn report(&mut self, window: &Window, cx: &App) -> Result<Value, String> {
+        let base = self.baseline.as_deref().ok_or("no baseline snapshot")?;
+        let end = window.frame_duration_snapshot();
+        let mut acc = FrameAccumulator::new();
+        acc.record_span(base, &end)?;
+        let draws = end
+            .draw_duration_histogram
+            .len()
+            .saturating_sub(self.draws_start);
+        let renders = ShellRenderSnapshot::capture(&self.shell, cx).delta(&self.renders_start);
+        let sheet_paints = self
+            .total_sheet_paints(cx)
+            .saturating_sub(self.sheet_paints_start);
+
+        let mut metrics = Map::new();
+        let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
+        let mut ours: Vec<f64> = self.allocs.iter().map(|a| a.ours_allocs as f64).collect();
+        let mut total: Vec<f64> = self.allocs.iter().map(|a| a.total_allocs as f64).collect();
+        let mut ours_bytes: Vec<f64> = self.allocs.iter().map(|a| a.ours_bytes as f64).collect();
+        let mut total_bytes: Vec<f64> = self.allocs.iter().map(|a| a.total_bytes as f64).collect();
+        let summary = |samples: &mut Vec<f64>| {
+            Summary::from_samples(samples).map_or(Value::Null, |s| s.to_json())
+        };
+        metrics.insert(
+            "allocs_per_frame".into(),
+            json!({ "ours": summary(&mut ours), "total": summary(&mut total) }),
+        );
+        metrics.insert(
+            "alloc_bytes_per_frame".into(),
+            json!({ "ours": summary(&mut ours_bytes), "total": summary(&mut total_bytes) }),
+        );
+        metrics.insert("sheet_paints".into(), json!(sheet_paints));
+        memory_metrics(&mut metrics);
+
+        // UB5 asks that the readouts change every frame while the allocations are counted.
+        if renders.readouts < u64::from(self.config.frames) / 2 {
+            warnings.push(format!(
+                "the status readouts re-rendered {} times in {} frames",
+                renders.readouts, self.config.frames
+            ));
+        }
+        if draws < u64::from(self.config.frames) / 2 {
+            warnings.push(format!(
+                "GPUI drew {draws} frames during {} steps",
+                self.config.frames
+            ));
+        }
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "run",
+            "config": {
+                "sheet": self.config.sheet.name(),
+                "script": self.config.script.name(),
+                "shell": true,
+                "frames": self.config.frames,
+                "warmup": self.config.warmup,
+                "window_logical": [self.config.size.0, self.config.size.1],
+                // Q5 scope of `ours` here: the overlay's paint and hover work through
+                // `OverlayPaintScope`, as drag-part does. `SheetCanvas` and `Readouts` paints
+                // run outside any scope and count in `total` only (see U1.10.md).
+                "ours_scope": "overlay",
+            },
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": draws,
+                "on_time": acc.on_time,
+                "late": acc.late,
+                "unmeasured": acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": { "view_renders": renders.to_json() },
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+/// Runs `bench run --shell --sheet S --script pan|zoom` (UB5).
+pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
+    let config = config.validate()?;
+    watchdog(
+        "run --shell",
+        Duration::from_secs(60) + Duration::from_millis(100) * (config.frames + config.warmup),
+    );
+    mount_shell(
+        "run-shell",
+        config.sheet,
+        1,
+        config.size,
+        move |mounted, outcome| {
+            let driver = Rc::new(RefCell::new(ShellRunDriver {
+                config,
+                shell: mounted.shell,
+                docs: mounted.docs,
+                step: 0,
+                startup: 3,
+                anchor: None,
+                baseline: None,
+                draws_start: 0,
+                sheet_paints_start: 0,
+                renders_start: ShellRenderSnapshot::default(),
+                previous_counts: AllocCounts::now(),
+                allocs: Vec::with_capacity(config.frames as usize),
+                started: Instant::now(),
+                outcome,
+            }));
+            (
+                driver,
+                ShellRunDriver::step as fn(&mut ShellRunDriver, &mut Window, &mut App) -> bool,
+            )
+        },
+    )
+}
+
+// ---- bench start --shell (UB1) -------------------------------------------------------------
+
+/// The child of `bench start --shell`: mounts the full shell on an empty sheet with isolated
+/// state, prints [`READY_LINE`] once its first frame has been drawn and presented, and quits.
+///
+/// The ready line is printed from a task spawned by the first next-frame callback; GPUI runs
+/// that callback before the frame's draw and present, and the task after them, as
+/// `StartView`'s spawned task does for `bench start`.
+pub fn start_child_shell(window_size: (f32, f32)) -> Result<(), String> {
+    watchdog("start child --shell", Duration::from_secs(30));
+    let state = Rc::new(TempStateDir::new("start-shell")?);
+    let state_for_app = state.clone();
+    let result = run_shell_app("start --shell", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(window_size, cx, false);
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(window_size.0), px(window_size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws, window, cx));
+            report_ready_after_first_frame(window, outcome);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    match result {
+        Err(error) => Err(error),
+        Ok(_) => Ok(()),
+    }
+}
+
+fn report_ready_after_first_frame(window: &Window, outcome: Outcome) {
+    window.on_next_frame(move |window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let drawn = cx
+                .update_window(handle, |_, window, _| {
+                    window
+                        .frame_duration_snapshot()
+                        .draw_duration_histogram
+                        .len()
+                })
+                .unwrap_or(0);
+            if drawn == 0 {
+                // No frame yet: wait for the next one.
+                let _ = cx.update_window(handle, |_, window, _| {
+                    report_ready_after_first_frame(window, outcome)
+                });
+                return;
+            }
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "{READY_LINE}");
+            let _ = stdout.flush();
+            *outcome.borrow_mut() = Some(Ok(Value::Null));
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2436,6 +3415,101 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn u1_10_chrome_scripts_parse_with_their_defaults() {
+        for (name, docs, iterations) in [
+            ("menus", 1, 180),
+            ("panels", 1, 60),
+            ("chrome-hover", 1, 600),
+            ("resize", 1, 600),
+        ] {
+            let script = UiScript::parse(name).expect("chrome script");
+            assert!(script.is_chrome());
+            assert_eq!(script.default_docs(), docs);
+            assert_eq!(script.default_iterations(), iterations);
+        }
+        assert!(!UiScript::Tabs.is_chrome());
+        // Menus open and close each of the nine menus; panels open and close each dock.
+        assert_eq!(
+            UiScript::Menus.default_iterations() % (2 * MENU_KEYS.len() as u32),
+            0
+        );
+        assert_eq!(UiScript::Panels.default_iterations() % 6, 0);
+    }
+
+    #[test]
+    fn u1_10_resize_wave_moves_every_step_within_the_toolbox_limits() {
+        // UB3 resize: the splitter moves on every frame and the width stays in 200..=480 (UK11).
+        let start = omnia_app::panels::TOOLBOX_DEFAULT_WIDTH;
+        let mut previous = resize_offset(0);
+        assert_eq!(previous, 0.0);
+        for step in 1..400 {
+            let offset = resize_offset(step);
+            assert_eq!((offset - previous).abs(), RESIZE_STEP_PX, "step {step}");
+            let width = start + offset;
+            assert!(
+                (omnia_app::panels::TOOLBOX_MIN_WIDTH..=omnia_app::panels::TOOLBOX_MAX_WIDTH)
+                    .contains(&width),
+                "step {step}: width {width}"
+            );
+            previous = offset;
+        }
+    }
+
+    #[test]
+    fn u1_10_chrome_hover_points_never_land_on_the_sheet() {
+        // UB3 chrome-hover: every point is on chrome, inside the window, at 1440x900.
+        let sheet = Bounds::new(point(px(8.0), px(92.0)), size(px(1424.0), px(718.0)));
+        let points = chrome_hover_points(sheet, SHELL_WINDOW);
+        assert!(points.len() > 300);
+        for p in &points {
+            assert!(!sheet.contains(p), "{p:?} is on the sheet");
+            let (x, y) = (f32::from(p.x), f32::from(p.y));
+            assert!(x > 0.0 && x < SHELL_WINDOW.0 && y > 0.0 && y < SHELL_WINDOW.1);
+        }
+        let rows: std::collections::BTreeSet<u32> =
+            points.iter().map(|p| f32::from(p.y) as u32).collect();
+        assert_eq!(rows.len(), 4, "title, toolbar, tab row and status bar");
+    }
+
+    #[test]
+    fn u1_10_shell_run_config_validation() {
+        let ok = ShellRunConfig {
+            sheet: Sheet::Empty,
+            script: Script::Pan,
+            frames: 600,
+            warmup: 60,
+            size: SHELL_WINDOW,
+        };
+        assert!(ok.validate().is_ok());
+        assert!(
+            ShellRunConfig {
+                script: Script::Zoom,
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                ..ok
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            ShellRunConfig {
+                script: Script::Hover,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            ShellRunConfig {
+                sheet: Sheet::T01,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(ShellRunConfig { frames: 0, ..ok }.validate().is_err());
     }
 
     #[test]
