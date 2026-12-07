@@ -11,11 +11,40 @@ pub struct Hit {
     pub at: Pt,
 }
 
+#[inline]
 pub(crate) fn part_bounds_at(at: Pt, orient: Orient, local: Rect) -> Result<Rect, GeomError> {
+    let limit = i64::from(SHEET_LIMIT_NM);
+    if local.min.is_in_bounds() && local.max.is_in_bounds() {
+        let min_x = i64::from(local.min.x);
+        let min_y = i64::from(local.min.y);
+        let max_x = i64::from(local.max.x);
+        let max_y = i64::from(local.max.y);
+        let (ox0, oy0, ox1, oy1) = match orient.to_raw() & 7 {
+            0 => (min_x, min_y, max_x, max_y),
+            1 => (-max_y, min_x, -min_y, max_x),
+            2 => (-max_x, -max_y, -min_x, -min_y),
+            3 => (min_y, -max_x, max_y, -min_x),
+            4 => (-max_x, min_y, -min_x, max_y),
+            5 => (-max_y, -max_x, -min_y, -min_x),
+            6 => (min_x, -max_y, max_x, -min_y),
+            _ => (min_y, min_x, max_y, max_x),
+        };
+        let ax = i64::from(at.x);
+        let ay = i64::from(at.y);
+        return Rect::new(
+            Pt {
+                x: (ox0 + ax).clamp(-limit, limit) as i32,
+                y: (oy0 + ay).clamp(-limit, limit) as i32,
+            },
+            Pt {
+                x: (ox1 + ax).clamp(-limit, limit) as i32,
+                y: (oy1 + ay).clamp(-limit, limit) as i32,
+            },
+        );
+    }
     let oriented = local.checked_reorient_around(orient, Pt::ZERO)?;
     // Doc validates anchors and pins, not art extents. Translate in wide arithmetic
     // before clamping so edge-straddling art cannot invalidate the entire index.
-    let limit = i64::from(SHEET_LIMIT_NM);
     let translate = |p: Pt| Pt {
         x: (i64::from(p.x) + i64::from(at.x)).clamp(-limit, limit) as i32,
         y: (i64::from(p.y) + i64::from(at.y)).clamp(-limit, limit) as i32,
@@ -23,6 +52,7 @@ pub(crate) fn part_bounds_at(at: Pt, orient: Orient, local: Rect) -> Result<Rect
     Rect::new(translate(oriented.min), translate(oriented.max))
 }
 
+#[inline]
 pub(crate) fn part_bounds(part: &Part, local: Rect) -> Result<Rect, GeomError> {
     part_bounds_at(part.at, part.orient, local)
 }
@@ -354,5 +384,51 @@ mod tests {
             })
         );
         assert_eq!(hit_test(&doc, Pt::ZERO, 0, &mut scratch), None);
+    }
+
+    #[test]
+    fn part_bounds_at_fast_path_matches_checked_reorient_across_all_orients() {
+        let local = Rect::new(Pt { x: -101, y: -203 }, Pt { x: 307, y: 409 }).unwrap();
+        let limit = i64::from(SHEET_LIMIT_NM);
+        for at in [
+            Pt::ZERO,
+            Pt {
+                x: 123_456,
+                y: -654_321,
+            },
+            Pt {
+                x: SHEET_LIMIT_NM,
+                y: -SHEET_LIMIT_NM,
+            },
+            Pt {
+                x: -SHEET_LIMIT_NM,
+                y: SHEET_LIMIT_NM,
+            },
+        ] {
+            for orient in Orient::ALL {
+                let oriented = local.checked_reorient_around(orient, Pt::ZERO).unwrap();
+                let expected = Rect::new(
+                    Pt {
+                        x: (i64::from(oriented.min.x) + i64::from(at.x)).clamp(-limit, limit)
+                            as i32,
+                        y: (i64::from(oriented.min.y) + i64::from(at.y)).clamp(-limit, limit)
+                            as i32,
+                    },
+                    Pt {
+                        x: (i64::from(oriented.max.x) + i64::from(at.x)).clamp(-limit, limit)
+                            as i32,
+                        y: (i64::from(oriented.max.y) + i64::from(at.y)).clamp(-limit, limit)
+                            as i32,
+                    },
+                )
+                .unwrap();
+                assert_eq!(part_bounds_at(at, orient, local).unwrap(), expected);
+            }
+        }
+        let invalid = Rect {
+            min: Pt { x: i32::MIN, y: 0 },
+            max: Pt { x: 10, y: 10 },
+        };
+        assert!(part_bounds_at(Pt::ZERO, Orient::ROT_90, invalid).is_err());
     }
 }

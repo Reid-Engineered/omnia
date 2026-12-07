@@ -4,7 +4,7 @@
 //! [`Circuit::update`], ordered deterministically by `(severity, rule_id, canonical handles)`
 //! using CD18 / outline content-and-geometry tie-breaking rather than arena slot indices.
 
-use std::{cmp::Ordering, fmt::Write as _, ops::Deref};
+use std::{cmp::Ordering, fmt::Write as _, ops::Deref, sync::OnceLock};
 
 use omnia_doc::{Doc, ItemId, LabelId, PartId, Rect, parse_value};
 use omnia_symbols::SymbolLibrary;
@@ -271,7 +271,10 @@ fn empty_finding() -> FindingItem {
 /// Per-circuit Tier 0 findings store and incremental tracking state (`CD11`, `C1.6`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tier0State {
-    pub(crate) findings: Vec<FindingItem>,
+    /// Materialised [`FindingItem`] list, populated on first [`Circuit::tier0_findings`] read and
+    /// maintained in place with pooled buffers across subsequent [`Circuit::update`] calls (`CB2`,
+    /// `CB9`). Authoritative membership and canonical order always live in [`Self::keys`].
+    pub(crate) findings: OnceLock<Vec<FindingItem>>,
     pub(crate) keys: Vec<FindingSlotKey>,
     pub(crate) pool: FindingPool,
     /// Index in `keys` of each live `(rule, entity)` finding.
@@ -333,29 +336,30 @@ pub(crate) struct Tier0State {
     pub(crate) value_unparsed_cache: LookupMap<(StrId, u8), bool>,
 }
 
-impl Tier0State {
-    fn set_position(&mut self, key: FindingSlotKey, at: u32) {
-        let column = &mut self.positions[key.rule as usize];
-        let entity = key.entity as usize;
-        if entity >= column.len() {
-            column.resize(entity + 1, 0);
-        }
-        column[entity] = at;
+fn set_position(positions: &mut [Vec<u32>; RULE_COUNT], key: FindingSlotKey, at: u32) {
+    let column = &mut positions[key.rule as usize];
+    let entity = key.entity as usize;
+    if entity >= column.len() {
+        column.resize(entity + 1, 0);
     }
+    column[entity] = at;
 }
 
 impl Circuit {
     /// Returns all currently active Tier 0 findings in canonical order (`CD11`, `CINV8`, §9.1).
     #[inline]
     pub fn tier0_findings(&self) -> &[FindingItem] {
-        &self.tier0.findings
+        self.tier0
+            .findings
+            .get_or_init(|| self.materialize_tier0_findings())
+            .as_slice()
     }
 
     /// Returns finding counts broken down by tier (`summary` / `findings` header).
     #[inline]
     pub fn finding_tier_counts(&self) -> FindingTierCounts {
         FindingTierCounts {
-            tier0: self.tier0.findings.len(),
+            tier0: self.tier0.keys.len(),
             tier1: 0,
             tier2: 0,
             tier3: 0,
@@ -366,10 +370,20 @@ impl Circuit {
     #[inline]
     pub fn findings(&mut self, tier: Tier) -> Findings<'_> {
         let items = match tier {
-            Tier::Tier0 | Tier::All => self.tier0.findings.as_slice(),
+            Tier::Tier0 | Tier::All => self.tier0_findings(),
             Tier::Tier1 | Tier::Tier2 | Tier::Tier3 => &[],
         };
         Findings::new(self.revision, items)
+    }
+
+    /// Materialises every active finding in [`Tier0State::keys`] into [`FindingItem`] buffers
+    /// sized for future pooling (`CB2`, `CB9`).
+    fn materialize_tier0_findings(&self) -> Vec<FindingItem> {
+        let mut out = Vec::with_capacity(self.tier0.keys.len());
+        for &key in &self.tier0.keys {
+            out.push(self.tier0_new_item_cold(key));
+        }
+        out
     }
 
     /// Populates `self.tier0` from scratch during [`Circuit::build`].
@@ -576,7 +590,6 @@ impl Circuit {
 
         let total = staged.iter().map(Vec::len).sum();
         self.tier0.keys.reserve_exact(total);
-        self.tier0.findings.reserve_exact(total);
         for mut bucket in staged {
             let Some(rule) = bucket.first().map(|key| key.rule) else {
                 continue;
@@ -605,11 +618,9 @@ impl Circuit {
                 }
             }
             for key in bucket {
-                let item = self.tier0_new_item_cold(key);
                 let at = u32::try_from(self.tier0.keys.len()).expect("finding overflow");
                 self.tier0.positions[key.rule as usize][key.entity as usize] = at;
                 self.tier0.keys.push(key);
-                self.tier0.findings.push(item);
             }
         }
     }
@@ -1400,13 +1411,15 @@ impl Circuit {
                 if self.tier0.ground_missing_active {
                     let idx = self.tier0.positions[Tier0Rule::GroundMissing as usize][0] as usize;
                     debug_assert_eq!(self.tier0.keys[idx].rule, Tier0Rule::GroundMissing);
-                    if self.tier0.findings[idx].handles.first() != Some(&self.tier0.handle_buf) {
-                        if let Some(existing) = self.tier0.findings[idx].handles.first_mut() {
+                    if let Some(findings) = self.tier0.findings.get_mut()
+                        && findings[idx].handles.first() != Some(&self.tier0.handle_buf)
+                    {
+                        if let Some(existing) = findings[idx].handles.first_mut() {
                             existing.clear();
                             existing.push_str(&self.tier0.handle_buf);
                         } else {
                             let h = self.tier0.pool.take_handle(&self.tier0.handle_buf);
-                            self.tier0.findings[idx].handles.push(h);
+                            findings[idx].handles.push(h);
                         }
                     }
                 } else {
@@ -1467,11 +1480,18 @@ impl Circuit {
         if !self.tier0.splice.has_removals() && self.tier0.pending.is_empty() {
             return;
         }
+        let materialized = self.tier0.findings.get().is_some();
         self.tier0.splice.seal_removals();
-        for i in 0..self.tier0.splice.removals().len() {
-            let at = self.tier0.splice.removals()[i] as usize;
-            let item = std::mem::replace(&mut self.tier0.findings[at], empty_finding());
-            self.tier0.pool.recycle(item);
+        if materialized {
+            let tier0 = &mut self.tier0;
+            let findings = tier0
+                .findings
+                .get_mut()
+                .expect("materialized findings present");
+            for &at in tier0.splice.removals() {
+                let item = std::mem::replace(&mut findings[at as usize], empty_finding());
+                tier0.pool.recycle(item);
+            }
         }
 
         let mut pending = std::mem::take(&mut self.tier0.pending);
@@ -1494,9 +1514,11 @@ impl Circuit {
         }
         let mut items = std::mem::take(&mut self.tier0.pending_items);
         items.clear();
-        for &(key, _) in &pending {
-            let item = self.tier0_new_item(key);
-            items.push(item);
+        if materialized {
+            for &(key, _) in &pending {
+                let item = self.tier0_new_item(key);
+                items.push(item);
+            }
         }
 
         let new_len = splice.new_len(len);
@@ -1508,25 +1530,40 @@ impl Circuit {
                     entity: REMOVED_ENTITY,
                 },
             );
-            self.tier0.findings.resize_with(new_len, empty_finding);
+            if let Some(findings) = self.tier0.findings.get_mut() {
+                findings.resize_with(new_len, empty_finding);
+            }
         }
         let tier0 = &mut self.tier0;
-        splice.apply(len, |range, left, k| {
-            rotate_column(&mut tier0.keys, range.clone(), left, k);
-            rotate_column(&mut tier0.findings, range, left, k);
-        });
-        for ((&slot, &(key, _)), item) in splice
-            .inserted_slots()
-            .iter()
-            .zip(&pending)
-            .zip(items.drain(..))
-        {
-            tier0.keys[slot as usize] = key;
-            tier0.findings[slot as usize] = item;
-            tier0.set_position(key, slot);
+        let keys = &mut tier0.keys;
+        let positions = &mut tier0.positions;
+        if let Some(findings) = tier0.findings.get_mut() {
+            splice.apply(len, |range, left, k| {
+                rotate_column(keys, range.clone(), left, k);
+                rotate_column(findings, range, left, k);
+            });
+            for ((&slot, &(key, _)), item) in splice
+                .inserted_slots()
+                .iter()
+                .zip(&pending)
+                .zip(items.drain(..))
+            {
+                keys[slot as usize] = key;
+                findings[slot as usize] = item;
+                set_position(positions, key, slot);
+            }
+            keys.truncate(new_len);
+            findings.truncate(new_len);
+        } else {
+            splice.apply(len, |range, left, k| {
+                rotate_column(keys, range, left, k);
+            });
+            for (&slot, &(key, _)) in splice.inserted_slots().iter().zip(&pending) {
+                keys[slot as usize] = key;
+                set_position(positions, key, slot);
+            }
+            keys.truncate(new_len);
         }
-        tier0.keys.truncate(new_len);
-        tier0.findings.truncate(new_len);
         for range in splice.moved_ranges() {
             for at in range {
                 let key = tier0.keys[at];
@@ -1534,10 +1571,18 @@ impl Circuit {
                     u32::try_from(at).expect("finding overflow");
             }
         }
+        let pending_count = pending.len();
         pending.clear();
         tier0.pending = pending;
         tier0.pending_items = items;
         tier0.splice = splice;
+        if !materialized {
+            // Warm `pending_items` and materialize `findings` from the updated, canonical `keys`
+            // so the first finding-mutating edit warms pooled buffers for subsequent zero-alloc
+            // edits (`CB9`, `CINV6`).
+            self.tier0.pending_items.reserve(pending_count);
+            let _ = self.tier0_findings();
+        }
     }
 }
 
