@@ -4,7 +4,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     sync::Arc,
 };
@@ -21,8 +21,8 @@ use crate::{
     AcSweep, Analysis, EmitError, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget,
     SolverOptions, StaleBindings,
     binding::{
-        ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole, expand_component_part,
-        fold_ascii_name, required_real,
+        CachedDefDefaults, ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole,
+        expand_component_part_cached, fold_ascii_name, required_real,
     },
 };
 
@@ -844,11 +844,17 @@ impl CircuitIr {
         // Collect all live nets in CD18 order from bindings.
         let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
         let net_count = bound_nets.len();
-        let net_id_to_idx = NetIdLookup::build(&bound_nets);
+        let mut net_id_to_idx: Option<NetIdLookup> = None;
 
         // Partition live parts into rails vs components, validating symbol classes and bindings.
         let mut rail_groups: BTreeMap<String, RailGroup> = BTreeMap::new();
-        let mut component_parts: Vec<PartId> = Vec::with_capacity(doc.parts().size_hint().0);
+        let mut component_parts: Vec<(
+            PartId,
+            &omnia_doc::Part,
+            omnia_doc::PartDefId,
+            &omnia_doc::EmbeddedPartDef,
+            bool,
+        )> = Vec::with_capacity(doc.parts().size_hint().0);
         let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
 
         for (part_id, part) in doc.parts() {
@@ -873,7 +879,7 @@ impl CircuitIr {
 
             // SD10 instruments contribute input loads independently of the SPICE binding.
             if sym.class == SymbolClass::Instrument {
-                component_parts.push(part_id);
+                component_parts.push((part_id, part, def_id, def, true));
                 continue;
             }
             if sym.class == SymbolClass::Probe {
@@ -925,13 +931,11 @@ impl CircuitIr {
                             pin: pin_idx,
                         },
                     )?;
-                    let net_idx =
-                        net_id_to_idx
-                            .get(bnet.net)
-                            .ok_or(LowerError::MissingPinBinding {
-                                part: part_id,
-                                pin: pin_idx,
-                            })?;
+                    let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(&bound_nets));
+                    let net_idx = lut.get(bnet.net).ok_or(LowerError::MissingPinBinding {
+                        part: part_id,
+                        pin: pin_idx,
+                    })?;
                     rail_groups
                         .entry(folded.clone())
                         .or_insert_with(|| RailGroup {
@@ -950,7 +954,7 @@ impl CircuitIr {
                 EmbeddedSimBinding::Primitive { .. }
                 | EmbeddedSimBinding::Model { .. }
                 | EmbeddedSimBinding::Subckt { .. } => {
-                    component_parts.push(part_id);
+                    component_parts.push((part_id, part, def_id, def, false));
                 }
             }
         }
@@ -964,7 +968,7 @@ impl CircuitIr {
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
         let total_nodes: usize;
         let mut node_nets: Vec<SmallVec<[NetId; 1]>>;
-        let mut net_idx_to_node: Vec<NodeId> = vec![NodeId::GROUND; net_count];
+        let mut net_idx_to_node: Vec<NodeId> = Vec::new();
 
         let max_net_id = bound_nets
             .iter()
@@ -976,7 +980,7 @@ impl CircuitIr {
 
         let (net_node_entries, net_node_lut) = if rail_groups.is_empty() {
             let mut any_node_nul = false;
-            let mut node_order: Vec<(u128, u32)> = Vec::with_capacity(net_count);
+            let mut node_order: Vec<(u64, u32)> = Vec::with_capacity(net_count);
             for (idx, bnet) in bound_nets.iter().enumerate() {
                 if bnet.is_ground_reference() {
                     ground_nets.push(bnet.net);
@@ -1013,17 +1017,37 @@ impl CircuitIr {
                 perm.sort_unstable_by(|&a, &b| full_keys[a].cmp(&full_keys[b]));
                 node_order = perm.into_iter().map(|i| node_order[i]).collect();
             } else {
-                node_order.sort_unstable_by(|a, b| {
-                    a.0.cmp(&b.0).then_with(|| {
-                        let mut wa = Vec::new();
-                        let mut wb = Vec::new();
-                        let ka =
-                            compute_node_sort_key(doc, &bound_nets, &[a.1 as usize], None, &mut wa);
-                        let kb =
-                            compute_node_sort_key(doc, &bound_nets, &[b.1 as usize], None, &mut wb);
-                        ka.cmp(&kb)
-                    })
-                });
+                node_order.sort_unstable_by_key(|&(k, _)| k);
+                let mut tie_start = 0usize;
+                let mut wa: Vec<omnia_doc::WireId> = Vec::new();
+                let mut wb: Vec<omnia_doc::WireId> = Vec::new();
+                while tie_start < node_order.len() {
+                    let k = node_order[tie_start].0;
+                    let mut tie_end = tie_start + 1;
+                    while tie_end < node_order.len() && node_order[tie_end].0 == k {
+                        tie_end += 1;
+                    }
+                    if tie_end - tie_start > 1 {
+                        node_order[tie_start..tie_end].sort_unstable_by(|a, b| {
+                            let ka = compute_node_sort_key(
+                                doc,
+                                &bound_nets,
+                                &[a.1 as usize],
+                                None,
+                                &mut wa,
+                            );
+                            let kb = compute_node_sort_key(
+                                doc,
+                                &bound_nets,
+                                &[b.1 as usize],
+                                None,
+                                &mut wb,
+                            );
+                            ka.cmp(&kb)
+                        });
+                    }
+                    tie_start = tie_end;
+                }
             }
 
             node_nets = Vec::with_capacity(total_nodes);
@@ -1039,7 +1063,6 @@ impl CircuitIr {
                     let net_id = bound_nets[net_idx].net;
                     let mut nets: SmallVec<[NetId; 1]> = SmallVec::new();
                     nets.push(net_id);
-                    net_idx_to_node[net_idx] = node_id;
                     dense_nodes[net_id.0 as usize] = node_id.raw();
                     node_nets.push(nets);
                 }
@@ -1053,6 +1076,7 @@ impl CircuitIr {
                 }
                 (entries, dense_nodes)
             } else {
+                net_idx_to_node.resize(net_count, NodeId::GROUND);
                 let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
                 for &net_id in &ground_nets {
                     entries.push((net_id, NodeId::GROUND));
@@ -1072,6 +1096,7 @@ impl CircuitIr {
                 (entries, Vec::new())
             }
         } else {
+            net_idx_to_node.resize(net_count, NodeId::GROUND);
             let mut uf = NetUnionFind::new(net_count);
             let mut first_ground_idx: Option<usize> = None;
             for (idx, bnet) in bound_nets.iter().enumerate() {
@@ -1273,19 +1298,30 @@ impl CircuitIr {
         let mut any_implicit_supply = false;
         let mut terminal_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
 
-        for part_id in component_parts {
-            let part = doc
-                .part(part_id)
-                .expect("part_id collected from live doc.parts()");
-            let def_id = doc
-                .part_def_id(part_id)
-                .expect("part_def_id verified above");
-            let def = doc.part_def(def_id).expect("part_def verified above");
+        let net_id_to_idx_sparse = if net_node_lut.is_empty() {
+            Some(net_id_to_idx.unwrap_or_else(|| NetIdLookup::build(&bound_nets)))
+        } else {
+            None
+        };
+        let mut def_defaults_cache: Vec<Option<CachedDefDefaults>> = Vec::new();
 
+        for (part_id, part, def_id, def, is_instrument) in component_parts {
             let node_for_pin = |pin_idx| {
-                bindings
+                let net = bindings
                     .net_of_pin(part_id, pin_idx)
-                    .and_then(|net| net_id_to_idx.get(net.net))
+                    .ok_or(LowerError::MissingPinBinding {
+                        part: part_id,
+                        pin: pin_idx,
+                    })?
+                    .net;
+                if let Some(&entry_idx) = net_node_lut.get(net.0 as usize)
+                    && entry_idx != LUT_NONE
+                {
+                    return Ok(net_node_entries[entry_idx as usize].1);
+                }
+                net_id_to_idx_sparse
+                    .as_ref()
+                    .and_then(|lut| lut.get(net))
                     .map(|idx| net_idx_to_node[idx])
                     .ok_or(LowerError::MissingPinBinding {
                         part: part_id,
@@ -1293,7 +1329,7 @@ impl CircuitIr {
                     })
             };
 
-            let expansion = if symbols.get(part.symbol).class == SymbolClass::Instrument {
+            let expansion = if is_instrument {
                 let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
                 if !matches!(
                     doc.resolved_param(part_id, "ideal_open"),
@@ -1326,7 +1362,15 @@ impl CircuitIr {
                 for &pin in def.sim.terminals() {
                     terminal_nodes.push(node_for_pin(u32::from(pin))?);
                 }
-                expand_component_part(doc, bindings, part_id, def, &terminal_nodes)?
+                expand_component_part_cached(
+                    doc,
+                    bindings,
+                    part_id,
+                    def_id,
+                    def,
+                    &terminal_nodes,
+                    &mut def_defaults_cache,
+                )?
             };
             if expansion.used_implicit_supply {
                 any_implicit_supply = true;
@@ -1432,26 +1476,35 @@ impl CircuitIr {
                 ka.cmp(kb)
             });
         } else {
-            device_order.sort_unstable_by(|a, b| {
-                a.0.cmp(&b.0).then_with(|| {
-                    let ka = &pending[a.1 as usize]
-                        .as_ref()
-                        .expect("pending slot populated")
-                        .sort_key;
-                    let kb = &pending[b.1 as usize]
-                        .as_ref()
-                        .expect("pending slot populated")
-                        .sort_key;
-                    ka.cmp(kb)
-                })
-            });
+            device_order.sort_unstable_by_key(|&(k, _)| k);
+            let mut tie_start = 0usize;
+            while tie_start < device_order.len() {
+                let k = device_order[tie_start].0;
+                let mut tie_end = tie_start + 1;
+                while tie_end < device_order.len() && device_order[tie_end].0 == k {
+                    tie_end += 1;
+                }
+                if tie_end - tie_start > 1 {
+                    device_order[tie_start..tie_end].sort_unstable_by(|a, b| {
+                        let ka = &pending[a.1 as usize]
+                            .as_ref()
+                            .expect("pending slot populated")
+                            .sort_key;
+                        let kb = &pending[b.1 as usize]
+                            .as_ref()
+                            .expect("pending slot populated")
+                            .sort_key;
+                        ka.cmp(kb)
+                    });
+                }
+                tie_start = tie_end;
+            }
         }
 
         // Pass 1: assign unique, deterministic, insertion-order-independent SPICE element names
-        // and record sense-source names for CCCS/CCVS. `used_names` is queried only by membership
-        // (never iterated, SINV2 / `clippy::iter_over_hash_type`) and stores inline ASCII bytes
-        // for names up to 24 bytes so common names incur no second heap allocation.
-        let mut used_names: HashSet<SmallVec<[u8; 24]>> = HashSet::with_capacity(pending.len());
+        // and record sense-source names for CCCS/CCVS. `used_names` is a non-iterable open-addressed
+        // table storing indices into `assigned_names`, avoiding SipHash and duplicate copies (SINV2).
+        let mut used_names = AsciiLowerNameSet::with_capacity(pending.len());
         let mut assigned_names: Vec<String> = Vec::with_capacity(pending.len());
         let mut sense_source_by_part: BTreeMap<u32, String> = BTreeMap::new();
 
@@ -1460,7 +1513,7 @@ impl CircuitIr {
                 .as_ref()
                 .expect("pending slot populated");
             let base = base_spice_name(item);
-            let final_name = make_unique_spice_name(base, &mut used_names);
+            let final_name = make_unique_spice_name(base, &assigned_names, &mut used_names);
             if matches!(
                 item.expanded,
                 ExpandedDevice::VSource {
@@ -2297,9 +2350,9 @@ struct DeviceSortKey<'a> {
 /// Packs up to 7 bytes of `s` big-endian into a `u64` (bits 8..64) plus `len > 7` in bit 7.
 /// Strictly monotonic with `str::cmp` whenever those bytes contain no `\0` byte.
 #[inline]
-fn pack_str7_with_more(s: &str) -> (u64, bool) {
+fn pack_str6_with_more(s: &str) -> (u64, bool) {
     let bytes = s.as_bytes();
-    let len = bytes.len().min(7);
+    let len = bytes.len().min(6);
     let mut acc = 0u64;
     let mut has_nul = false;
     let mut i = 0;
@@ -2308,28 +2361,29 @@ fn pack_str7_with_more(s: &str) -> (u64, bool) {
         if b == 0 {
             has_nul = true;
         }
-        acc |= u64::from(b) << (56 - i * 8);
+        acc |= u64::from(b) << (54 - i * 8);
         i += 1;
     }
-    if bytes.len() > 7 {
-        acc |= 1u64 << 7;
+    if bytes.len() > 6 {
+        acc |= 1u64 << 13;
     }
     (acc, has_nul)
 }
 
-/// Computes an order-preserving `u128` prefix for a single non-ground net when no supply rails
-/// exist (`rail_groups.is_empty()`), avoiding `NodeSortKey` construction unless two prefixes tie:
-/// - `tag = 0` (labelled): `(0, min_label[0..7], min_label.len() > 7, 0)`
-/// - `tag = 1` (unlabelled with pins): `(1, min_desig[0..7], min_desig.len() > 7, pin_num)` where
-///   `pin_num` is packed into the low 63 bits only when `min_desig.len() <= 7` (exact match).
-/// - `tag = 2` (unlabelled pinless): `(2, min_wire_geom_prefix)` using the shared `wire_buf`
-///   once per wire island so distinct bare wire islands order without tie-comparator scans.
+/// Computes an order-preserving `u64` prefix for a single non-ground net when no supply rails
+/// exist (`rail_groups.is_empty()`), fitting in a 16-byte `(u64, u32)` sort tuple and avoiding
+/// `NodeSortKey` construction unless two prefixes tie:
+/// - `tag = 0` (labelled): `(0, min_label[0..6], min_label.len() > 6, 0)`
+/// - `tag = 1` (unlabelled with pins): `(1, min_desig[0..6], min_desig.len() > 6, pin_num[0], pin_num.len() > 1)`
+///   where `pin_num` is packed into bits `4..13` only when `min_desig.len() <= 6`.
+/// - `tag = 2` (unlabelled pinless with no wires): `2 << 62`
+/// - `tag = 3` (unlabelled pinless with wires): `(3, ay_u32, ax_u32 >> 2)` using `wire_buf`.
 #[inline]
 fn compute_single_net_prefix(
     doc: &Doc,
     bnet: &BoundNet<'_>,
     wire_buf: &mut Vec<omnia_doc::WireId>,
-) -> (u128, bool) {
+) -> (u64, bool) {
     if !bnet.labels.is_empty() {
         let mut min_label: Option<&str> = None;
         for &label_id in bnet.labels {
@@ -2341,44 +2395,62 @@ fn compute_single_net_prefix(
             }
         }
         if let Some(text) = min_label {
-            let (packed, has_nul) = pack_str7_with_more(text);
-            // tag = 0 in bits 120..128, packed (57 bits in bits 7..64) shifted to bits 63..120.
-            return (u128::from(packed) << 56, has_nul);
+            return pack_str6_with_more(text);
         }
     }
 
     if !bnet.pins.is_empty() {
-        let mut min_pair: Option<(&str, PinNumRef<'_>)> = None;
+        let mut min_des: Option<&str> = None;
+        let mut min_pin_num: Option<PinNumRef<'_>> = None;
         for &(part_id, pin_idx) in bnet.pins {
-            if let Some(part) = doc.part(part_id)
-                && doc.pins(part_id).is_some()
-            {
-                let pin_num = doc
-                    .part_def_id(part_id)
-                    .and_then(|def_id| doc.part_def(def_id))
-                    .and_then(|def| def.pins.get(pin_idx as usize))
-                    .map_or(PinNumRef::Idx(pin_idx), |p| {
-                        PinNumRef::Str(p.number.as_ref())
-                    });
-                let cand = (part.designator.as_ref(), pin_num);
-                if min_pair.is_none_or(|cur| cand < cur) {
-                    min_pair = Some(cand);
+            if let Some(part) = doc.part(part_id) {
+                let des = part.designator.as_ref();
+                match min_des.map(|cur| des.cmp(cur)) {
+                    Some(Ordering::Greater) => continue,
+                    Some(Ordering::Equal) => {
+                        let pin_num = doc
+                            .part_def_id(part_id)
+                            .and_then(|def_id| doc.part_def(def_id))
+                            .and_then(|def| def.pins.get(pin_idx as usize))
+                            .map_or(PinNumRef::Idx(pin_idx), |p| {
+                                PinNumRef::Str(p.number.as_ref())
+                            });
+                        if min_pin_num.is_none_or(|cur| pin_num < cur) {
+                            min_pin_num = Some(pin_num);
+                        }
+                    }
+                    None | Some(Ordering::Less) => {
+                        min_des = Some(des);
+                        let pin_num = doc
+                            .part_def_id(part_id)
+                            .and_then(|def_id| doc.part_def(def_id))
+                            .and_then(|def| def.pins.get(pin_idx as usize))
+                            .map_or(PinNumRef::Idx(pin_idx), |p| {
+                                PinNumRef::Str(p.number.as_ref())
+                            });
+                        min_pin_num = Some(pin_num);
+                    }
                 }
             }
         }
-        if let Some((des, pin_num)) = min_pair {
-            let (des_packed, mut has_nul) = pack_str7_with_more(des);
-            let mut acc = (1u128 << 120) | (u128::from(des_packed) << 56);
-            if des.len() <= 7 {
+        if let (Some(des), Some(pin_num)) = (min_des, min_pin_num) {
+            let (des_packed, mut has_nul) = pack_str6_with_more(des);
+            let mut acc = (1u64 << 62) | des_packed;
+            if des.len() <= 6 {
                 let mut num_buf = [0u8; 10];
-                let num_str = match pin_num {
-                    PinNumRef::Str(s) => s,
-                    PinNumRef::Idx(idx) => PinNumRef::fmt_u32(idx, &mut num_buf),
+                let num_bytes = match pin_num {
+                    PinNumRef::Str(s) => s.as_bytes(),
+                    PinNumRef::Idx(idx) => PinNumRef::fmt_u32(idx, &mut num_buf).as_bytes(),
                 };
-                let (num_packed, num_nul) = pack_str7_with_more(num_str);
-                has_nul |= num_nul;
-                // Place 57-bit `(num[0..7], len > 7)` into bits 6..63.
-                acc |= u128::from(num_packed >> 7) << 6;
+                if let Some(&b0) = num_bytes.first() {
+                    if b0 == 0 {
+                        has_nul = true;
+                    }
+                    acc |= u64::from(b0) << 5;
+                    if num_bytes.len() > 1 {
+                        acc |= 1u64 << 4;
+                    }
+                }
             }
             return (acc, has_nul);
         }
@@ -2396,15 +2468,13 @@ fn compute_single_net_prefix(
             }
         }
     }
-    let prefix = if let Some(((ay, ax), (by, bx))) = min_wire_geom {
-        let ay_u = u128::from((ay as u32) ^ 0x8000_0000);
-        let ax_u = u128::from((ax as u32) ^ 0x8000_0000);
-        let by_u = u128::from((by as u32) ^ 0x8000_0000);
-        let bx_hi = u128::from(((bx as u32) ^ 0x8000_0000) >> 8);
-        (3u128 << 120) | (ay_u << 88) | (ax_u << 56) | (by_u << 24) | bx_hi
+    let prefix = if let Some(((ay, ax), _)) = min_wire_geom {
+        let ay_u = u64::from((ay as u32) ^ 0x8000_0000);
+        let ax_u = u64::from((ax as u32) ^ 0x8000_0000);
+        (3u64 << 62) | (ay_u << 30) | (ax_u >> 2)
     } else {
         // `min_wire_geom == None` sorts strictly before `Some(_)` in `NodeSortKey`.
-        2u128 << 120
+        2u64 << 62
     };
     (prefix, false)
 }
@@ -2549,28 +2619,87 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
     }
 }
 
-#[inline]
-fn ascii_lower_key(s: &str) -> SmallVec<[u8; 24]> {
-    let bytes = s.as_bytes();
-    if bytes.len() <= 24 {
-        let mut buf = [0u8; 24];
-        for (dst, &src) in buf.iter_mut().zip(bytes) {
-            *dst = src.to_ascii_lowercase();
+/// Non-iterable open-addressed set of ASCII case-folded SPICE names referencing `assigned_names`
+/// by index, avoiding SipHash and duplicate key allocations (`SINV2`).
+struct AsciiLowerNameSet {
+    slots: Vec<(u32, u32)>,
+    len: usize,
+}
+
+impl AsciiLowerNameSet {
+    const VACANT: u32 = u32::MAX;
+
+    fn with_capacity(capacity: usize) -> Self {
+        let cap = capacity.saturating_mul(2).max(16).next_power_of_two();
+        Self {
+            slots: vec![(0, Self::VACANT); cap],
+            len: 0,
         }
-        SmallVec::from_slice(&buf[..bytes.len()])
-    } else {
-        bytes.iter().map(u8::to_ascii_lowercase).collect()
+    }
+
+    #[inline]
+    fn hash_ascii_lower(s: &str) -> u32 {
+        let mut h: u64 = 0;
+        for &b in s.as_bytes() {
+            h = (h.rotate_left(5) ^ u64::from(b.to_ascii_lowercase()))
+                .wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        ((h >> 32) ^ h) as u32
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let mask = new_cap - 1;
+        let mut next = vec![(0, Self::VACANT); new_cap];
+        for &(hash, idx) in &self.slots {
+            if idx != Self::VACANT {
+                let mut pos = hash as usize & mask;
+                while next[pos].1 != Self::VACANT {
+                    pos = (pos + 1) & mask;
+                }
+                next[pos] = (hash, idx);
+            }
+        }
+        self.slots = next;
+    }
+
+    /// Inserts `new_idx` for `candidate` iff no existing name in `names` matches case-insensitively.
+    #[inline]
+    fn try_insert(&mut self, candidate: &str, new_idx: u32, names: &[String]) -> bool {
+        if (self.len + 1).saturating_mul(3) > self.slots.len().saturating_mul(2) {
+            self.grow();
+        }
+        let hash = Self::hash_ascii_lower(candidate);
+        let mask = self.slots.len() - 1;
+        let mut pos = hash as usize & mask;
+        loop {
+            let (slot_hash, slot_idx) = self.slots[pos];
+            if slot_idx == Self::VACANT {
+                self.slots[pos] = (hash, new_idx);
+                self.len += 1;
+                return true;
+            }
+            if slot_hash == hash && names[slot_idx as usize].eq_ignore_ascii_case(candidate) {
+                return false;
+            }
+            pos = (pos + 1) & mask;
+        }
     }
 }
 
-fn make_unique_spice_name(base: String, used_lower: &mut HashSet<SmallVec<[u8; 24]>>) -> String {
-    if used_lower.insert(ascii_lower_key(&base)) {
+fn make_unique_spice_name(
+    base: String,
+    assigned_names: &[String],
+    used_lower: &mut AsciiLowerNameSet,
+) -> String {
+    let new_idx = assigned_names.len() as u32;
+    if used_lower.try_insert(&base, new_idx, assigned_names) {
         return base;
     }
     let mut suffix = 2u32;
     loop {
         let candidate = format!("{base}_{suffix}");
-        if used_lower.insert(ascii_lower_key(&candidate)) {
+        if used_lower.try_insert(&candidate, new_idx, assigned_names) {
             return candidate;
         }
         suffix = suffix.saturating_add(1);
@@ -3137,23 +3266,38 @@ mod tests {
             "U10000",
         ];
         for &a in &samples {
-            let (pa, na) = pack_str7_with_more(a);
+            let (pa, na) = pack_str6_with_more(a);
             let (ta, tna) = pack_tag_str7(b'R', a);
             assert!(!na && !tna);
             for &b in &samples {
-                let (pb, nb) = pack_str7_with_more(b);
+                let (pb, nb) = pack_str6_with_more(b);
                 let (tb, tnb) = pack_tag_str7(b'R', b);
                 assert!(!nb && !tnb);
                 if pa != pb {
-                    assert_eq!(pa.cmp(&pb), a.cmp(b), "pack_str7_with_more {a:?} vs {b:?}");
+                    assert_eq!(pa.cmp(&pb), a.cmp(b), "pack_str6_with_more {a:?} vs {b:?}");
                 }
                 if ta != tb {
                     assert_eq!(ta.cmp(&tb), a.cmp(b), "pack_tag_str7 {a:?} vs {b:?}");
                 }
             }
         }
-        assert!(pack_str7_with_more("R1\x002").1);
+        assert!(pack_str6_with_more("R1\x002").1);
         assert!(pack_tag_str7(b'R', "R1\x002").1);
+    }
+
+    #[test]
+    fn ascii_lower_name_set_deduplicates_case_insensitively_across_growth() {
+        let mut set = AsciiLowerNameSet::with_capacity(2);
+        let mut names: Vec<String> = Vec::new();
+        for i in 0..40 {
+            let base = format!("R{}", i % 10);
+            let unique = make_unique_spice_name(base, &names, &mut set);
+            names.push(unique);
+        }
+        let dup = make_unique_spice_name("r0".to_owned(), &names, &mut set);
+        assert_eq!(dup, "r0_5");
+        let lower_set: BTreeSet<String> = names.iter().map(|s| s.to_ascii_lowercase()).collect();
+        assert_eq!(lower_set.len(), names.len());
     }
 
     #[test]

@@ -288,6 +288,470 @@ pub(crate) struct PartExpansion {
     pub(crate) used_implicit_supply: bool,
 }
 
+/// Cached default parameter expansion for one [`omnia_doc::PartDefId`] when a part has no
+/// per-part parameter overrides (`doc.part_params(part)` is `None` or empty), avoiding repeated
+/// `Doc::resolved_param` lookups across thousands of parts sharing a built-in definition (`SB2`).
+#[derive(Debug, Clone)]
+pub(crate) enum CachedDefDefaults {
+    None,
+    Resistor {
+        resistance: FiniteF64,
+        tc1: Option<FiniteF64>,
+    },
+    Capacitor {
+        capacitance: FiniteF64,
+        ic: Option<FiniteF64>,
+    },
+    Inductor {
+        inductance: FiniteF64,
+        ic: Option<FiniteF64>,
+    },
+    Potentiometer {
+        r_upper: FiniteF64,
+        r_lower: FiniteF64,
+    },
+    VSource {
+        spec: SourceSpec,
+    },
+    ISource {
+        spec: SourceSpec,
+    },
+    Vcvs {
+        gain: FiniteF64,
+    },
+    Vccs {
+        gm: FiniteF64,
+    },
+    Cccs {
+        gain: FiniteF64,
+    },
+    Ccvs {
+        rm: FiniteF64,
+    },
+    Switch {
+        params: SwitchParams,
+    },
+    Model {
+        spice_prefix: char,
+        model_name: Arc<str>,
+        spice_deck: Arc<str>,
+        has_supply: bool,
+    },
+    Subckt {
+        subckt_name: Arc<str>,
+        spice_deck: Arc<str>,
+        has_supply: bool,
+    },
+    /// Defaults failed validation; fall back to per-part expansion to emit the exact `PartId`.
+    Fallthrough,
+}
+
+impl CachedDefDefaults {
+    fn from_expansion(def: &EmbeddedPartDef, expansion: &PartExpansion) -> Self {
+        match &def.sim {
+            EmbeddedSimBinding::None => Self::None,
+            EmbeddedSimBinding::Primitive { kind, .. } => {
+                match (kind, expansion.devices.as_slice()) {
+                    (PrimitiveKind::Ground | PrimitiveKind::Rail, []) => Self::None,
+                    (
+                        PrimitiveKind::Resistor,
+                        [
+                            (
+                                0,
+                                ExpandedDevice::Resistor {
+                                    resistance, tc1, ..
+                                },
+                            ),
+                        ],
+                    ) => Self::Resistor {
+                        resistance: *resistance,
+                        tc1: *tc1,
+                    },
+                    (
+                        PrimitiveKind::Capacitor,
+                        [
+                            (
+                                0,
+                                ExpandedDevice::Capacitor {
+                                    capacitance, ic, ..
+                                },
+                            ),
+                        ],
+                    ) => Self::Capacitor {
+                        capacitance: *capacitance,
+                        ic: *ic,
+                    },
+                    (
+                        PrimitiveKind::Inductor,
+                        [(0, ExpandedDevice::Inductor { inductance, ic, .. })],
+                    ) => Self::Inductor {
+                        inductance: *inductance,
+                        ic: *ic,
+                    },
+                    (
+                        PrimitiveKind::Potentiometer,
+                        [
+                            (
+                                0,
+                                ExpandedDevice::Resistor {
+                                    resistance: r_upper,
+                                    ..
+                                },
+                            ),
+                            (
+                                1,
+                                ExpandedDevice::Resistor {
+                                    resistance: r_lower,
+                                    ..
+                                },
+                            ),
+                        ],
+                    ) => Self::Potentiometer {
+                        r_upper: *r_upper,
+                        r_lower: *r_lower,
+                    },
+                    (PrimitiveKind::VSource, [(0, ExpandedDevice::VSource { spec, .. })]) => {
+                        Self::VSource { spec: *spec }
+                    }
+                    (PrimitiveKind::ISource, [(0, ExpandedDevice::ISource { spec, .. })]) => {
+                        Self::ISource { spec: *spec }
+                    }
+                    (PrimitiveKind::Vcvs, [(0, ExpandedDevice::Vcvs { gain, .. })]) => {
+                        Self::Vcvs { gain: *gain }
+                    }
+                    (PrimitiveKind::Vccs, [(0, ExpandedDevice::Vccs { gm, .. })]) => {
+                        Self::Vccs { gm: *gm }
+                    }
+                    (PrimitiveKind::Cccs, [_, (1, ExpandedDevice::Cccs { gain, .. })]) => {
+                        Self::Cccs { gain: *gain }
+                    }
+                    (PrimitiveKind::Ccvs, [_, (1, ExpandedDevice::Ccvs { rm, .. })]) => {
+                        Self::Ccvs { rm: *rm }
+                    }
+                    (PrimitiveKind::Switch, [(0, ExpandedDevice::Switch { params, .. })]) => {
+                        Self::Switch { params: *params }
+                    }
+                    _ => Self::Fallthrough,
+                }
+            }
+            EmbeddedSimBinding::Model { supply, .. } => match expansion.devices.first() {
+                Some((
+                    0,
+                    ExpandedDevice::ModelInstance {
+                        spice_prefix,
+                        model_name,
+                        spice_deck,
+                        ..
+                    },
+                )) => Self::Model {
+                    spice_prefix: *spice_prefix,
+                    model_name: Arc::clone(model_name),
+                    spice_deck: Arc::clone(spice_deck),
+                    has_supply: supply.is_some(),
+                },
+                _ => Self::Fallthrough,
+            },
+            EmbeddedSimBinding::Subckt { supply, .. } => match expansion.devices.first() {
+                Some((
+                    0,
+                    ExpandedDevice::SubcktInstance {
+                        subckt_name,
+                        spice_deck,
+                        ..
+                    },
+                )) => Self::Subckt {
+                    subckt_name: Arc::clone(subckt_name),
+                    spice_deck: Arc::clone(spice_deck),
+                    has_supply: supply.is_some(),
+                },
+                _ => Self::Fallthrough,
+            },
+        }
+    }
+
+    fn instantiate(
+        &self,
+        def: &EmbeddedPartDef,
+        part: PartId,
+        bindings: &Bindings<'_>,
+        nodes: &[NodeId],
+    ) -> Result<Option<PartExpansion>, LowerError> {
+        let zero = FiniteF64::new(0.0).expect("0.0 is finite");
+        match self {
+            Self::Fallthrough => Ok(None),
+            Self::None => Ok(Some(PartExpansion {
+                devices: SmallVec::new(),
+                used_implicit_supply: false,
+            })),
+            Self::Resistor { resistance, tc1 } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Resistor {
+                        pos: nodes[0],
+                        neg: nodes[1],
+                        resistance: *resistance,
+                        tc1: *tc1,
+                        name_suffix: None,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Capacitor { capacitance, ic } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Capacitor {
+                        pos: nodes[0],
+                        neg: nodes[1],
+                        capacitance: *capacitance,
+                        ic: *ic,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Inductor { inductance, ic } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Inductor {
+                        pos: nodes[0],
+                        neg: nodes[1],
+                        inductance: *inductance,
+                        ic: *ic,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Potentiometer { r_upper, r_lower } => Ok(Some(PartExpansion {
+                devices: smallvec![
+                    (
+                        0,
+                        ExpandedDevice::Resistor {
+                            pos: nodes[0],
+                            neg: nodes[2],
+                            resistance: *r_upper,
+                            tc1: None,
+                            name_suffix: Some("a"),
+                        },
+                    ),
+                    (
+                        1,
+                        ExpandedDevice::Resistor {
+                            pos: nodes[2],
+                            neg: nodes[1],
+                            resistance: *r_lower,
+                            tc1: None,
+                            name_suffix: Some("b"),
+                        },
+                    ),
+                ],
+                used_implicit_supply: false,
+            })),
+            Self::VSource { spec } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::VSource {
+                        pos: nodes[0],
+                        neg: nodes[1],
+                        spec: *spec,
+                        synthetic_role: None,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::ISource { spec } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::ISource {
+                        pos: nodes[0],
+                        neg: nodes[1],
+                        spec: *spec,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Vcvs { gain } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Vcvs {
+                        out_pos: nodes[0],
+                        out_neg: nodes[1],
+                        in_pos: nodes[2],
+                        in_neg: nodes[3],
+                        gain: *gain,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Vccs { gm } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Vccs {
+                        out_pos: nodes[0],
+                        out_neg: nodes[1],
+                        in_pos: nodes[2],
+                        in_neg: nodes[3],
+                        gm: *gm,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Cccs { gain } => Ok(Some(PartExpansion {
+                devices: smallvec![
+                    (
+                        0,
+                        ExpandedDevice::VSource {
+                            pos: nodes[2],
+                            neg: nodes[3],
+                            spec: SourceSpec::pure_dc(zero),
+                            synthetic_role: Some(SyntheticSourceRole::CurrentSense),
+                        },
+                    ),
+                    (
+                        1,
+                        ExpandedDevice::Cccs {
+                            out_pos: nodes[0],
+                            out_neg: nodes[1],
+                            gain: *gain,
+                        },
+                    ),
+                ],
+                used_implicit_supply: false,
+            })),
+            Self::Ccvs { rm } => Ok(Some(PartExpansion {
+                devices: smallvec![
+                    (
+                        0,
+                        ExpandedDevice::VSource {
+                            pos: nodes[2],
+                            neg: nodes[3],
+                            spec: SourceSpec::pure_dc(zero),
+                            synthetic_role: Some(SyntheticSourceRole::CurrentSense),
+                        },
+                    ),
+                    (
+                        1,
+                        ExpandedDevice::Ccvs {
+                            out_pos: nodes[0],
+                            out_neg: nodes[1],
+                            rm: *rm,
+                        },
+                    ),
+                ],
+                used_implicit_supply: false,
+            })),
+            Self::Switch { params } => Ok(Some(PartExpansion {
+                devices: smallvec![(
+                    0,
+                    ExpandedDevice::Switch {
+                        sw_pos: nodes[0],
+                        sw_neg: nodes[1],
+                        ctrl_pos: nodes[2],
+                        ctrl_neg: nodes[3],
+                        params: *params,
+                    },
+                )],
+                used_implicit_supply: false,
+            })),
+            Self::Model {
+                spice_prefix,
+                model_name,
+                spice_deck,
+                has_supply,
+            } => {
+                let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+                devices.push((
+                    0,
+                    ExpandedDevice::ModelInstance {
+                        spice_prefix: *spice_prefix,
+                        nodes: nodes.to_vec(),
+                        model_name: Arc::clone(model_name),
+                        spice_deck: Arc::clone(spice_deck),
+                    },
+                ));
+                let used_implicit_supply = if *has_supply {
+                    apply_supply_contract(
+                        def,
+                        part,
+                        bindings,
+                        def.sim.terminals(),
+                        nodes,
+                        &mut devices,
+                    )?
+                } else {
+                    false
+                };
+                Ok(Some(PartExpansion {
+                    devices,
+                    used_implicit_supply,
+                }))
+            }
+            Self::Subckt {
+                subckt_name,
+                spice_deck,
+                has_supply,
+            } => {
+                let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+                devices.push((
+                    0,
+                    ExpandedDevice::SubcktInstance {
+                        nodes: nodes.to_vec(),
+                        subckt_name: Arc::clone(subckt_name),
+                        spice_deck: Arc::clone(spice_deck),
+                    },
+                ));
+                let used_implicit_supply = if *has_supply {
+                    apply_supply_contract(
+                        def,
+                        part,
+                        bindings,
+                        def.sim.terminals(),
+                        nodes,
+                        &mut devices,
+                    )?
+                } else {
+                    false
+                };
+                Ok(Some(PartExpansion {
+                    devices,
+                    used_implicit_supply,
+                }))
+            }
+        }
+    }
+}
+
+/// Expands one component part, reusing cached default-parameter expansions per `PartDefId` when
+/// the part has no per-part overrides (`SB2`).
+pub(crate) fn expand_component_part_cached(
+    doc: &Doc,
+    bindings: &Bindings<'_>,
+    part: PartId,
+    def_id: omnia_doc::PartDefId,
+    def: &EmbeddedPartDef,
+    terminal_nodes: &[NodeId],
+    cache: &mut Vec<Option<CachedDefDefaults>>,
+) -> Result<PartExpansion, LowerError> {
+    let has_overrides = doc.part_params(part).is_some_and(|p| !p.is_empty());
+    if !has_overrides {
+        let idx = def_id.0 as usize;
+        if idx < cache.len()
+            && let Some(cached) = &cache[idx]
+            && let Some(expanded) = cached.instantiate(def, part, bindings, terminal_nodes)?
+        {
+            return Ok(expanded);
+        }
+        let expansion = expand_component_part(doc, bindings, part, def, terminal_nodes);
+        if idx >= cache.len() {
+            cache.resize(idx + 1, None);
+        }
+        match &expansion {
+            Ok(exp) => cache[idx] = Some(CachedDefDefaults::from_expansion(def, exp)),
+            Err(_) => cache[idx] = Some(CachedDefDefaults::Fallthrough),
+        }
+        return expansion;
+    }
+    expand_component_part(doc, bindings, part, def, terminal_nodes)
+}
+
 /// Expands one component part strictly from its embedded definition, terminal order (`PD5`),
 /// resolved typed parameters (`PK12`), and solver node mapping (`XD3`).
 pub(crate) fn expand_component_part(
