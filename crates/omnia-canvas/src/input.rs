@@ -122,6 +122,11 @@ impl Navigator {
         self.drag.is_some()
     }
 
+    /// Whether a touch pan or pinch gesture is under way (mcp-plan.md 11.6.2).
+    pub fn is_touch_gesturing(&self) -> bool {
+        self.gesture_start.is_some()
+    }
+
     /// Space down or up. Releasing Space does not end a drag already under way.
     pub fn set_space(&mut self, held: bool) {
         self.space_held = held;
@@ -652,6 +657,21 @@ impl SheetCanvas {
         self.overlay
             .clone()
             .filter(|overlay| self.shows_doc_of(overlay, cx))
+    }
+
+    /// Whether a pan drag (middle button or Space+left) or a touch pan or pinch is under way
+    /// (mcp-plan.md 11.6.2 `CanvasNavigation`). A camera ease-out animation (K13) is not one.
+    pub fn is_navigating(&self) -> bool {
+        self.nav.is_dragging() || self.nav.is_touch_gesturing()
+    }
+
+    /// Whether a person's gesture is in progress on this canvas or its gesture owner (INV5,
+    /// AINV13, EINV11; mcp-plan.md 11.6.2).
+    pub fn has_active_gesture(&self, cx: &App) -> bool {
+        self.is_navigating()
+            || self
+                .gesture_owner(cx)
+                .is_some_and(|overlay| overlay.read(cx).has_active_gesture())
     }
 
     /// The attached gesture owner, if any.

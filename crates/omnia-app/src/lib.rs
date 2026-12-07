@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod agent_host;
 pub mod assets;
 pub mod chrome;
 pub mod dialogs;

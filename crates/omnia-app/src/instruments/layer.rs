@@ -151,6 +151,11 @@ impl InstrumentLayer {
         }
     }
 
+    /// Whether a floating frame's header is being dragged (mcp-plan.md 11.6.2 `WorkspaceDrag`).
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// Cancels any active header drag without closing open frames (e.g. when a modal opens).
     pub fn cancel_drag(&mut self) {
         self.drag = None;
