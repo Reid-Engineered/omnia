@@ -1,0 +1,7 @@
+SIM_BENCH_BIN=4fe987a7d1bbe9a96811796a792bf469b93bafb0564b1ef817b5d40ffa7c8edf  /home/marcus/omnia/target/release/deps/sim-dbc72b0b87944503
+BENCH_BIN=5afe90b5c7a33a84839d295ed57ceeaac4a030d6c6ca02d8c03342bea839d85d  /home/marcus/omnia/target/release/omnia-bench
+WORKER_BIN=be988073525e5698e14fabd060ac7ff0efc4f1153c1727d486127f5bd5beb9d4  /home/marcus/omnia/target/release/omnia-ngspice-worker
+NGSPICE_LIB=0913bb546c41146370f6a6bb0a45895965903554555bacbe389c18b5f122e10f  /tmp/omnia-ngspice-build/install-linux/lib/libngspice.so
+HEAD=9199f0cba75fac08bc3e7596e31559d6b09e33fd
+GIT_STATUS_AFTER<<EOF
+EOF
