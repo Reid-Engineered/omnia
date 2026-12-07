@@ -180,6 +180,6 @@ python3 -B docs/measurements/W4.5/test_gate.py -v
 python3 -B docs/measurements/W4.5/gate.py summarize docs/measurements/W4.5/orion-2026-12-07/gate
 ```
 
-### 6.2 Remaining non-gate wiring human check (`W2.3`)
+### 6.2 `W2.3` Orion `Alt`-drag session check (waived 2026-12-07)
 
-[`docs/measurements/W2.3.md`](measurements/W2.3.md) still tracks the interactive KDE Wayland `Alt`-drag check on Orion (confirming the compositor does not intercept `Alt + left-drag` before `omnia-app` receives `ModifiersChangedEvent` and `MouseUpEvent`). This was waived on 2026-12-05 for downstream `W2.4`/`W2.5`/`U5.4` progress and remains open until verified on Orion.
+[`docs/measurements/W2.3.md`](measurements/W2.3.md) retains the interactive KDE Wayland `Alt`-drag procedure for Orion (confirming the compositor does not intercept `Alt + left-drag` before `omnia-app` receives `ModifiersChangedEvent` and `MouseUpEvent`). On **2026-12-07**, the owner waived this interactive Orion check to keep development momentum (to be revisited later if needed), closing `W2.3` as `done` alongside the passing automated `WINV5`/`WINV11`/`TC-move-04`/`TC-move-05`/`TC-move-13`/`B10 = 0` suite, `72/72` overlay goldens, and `W4.2` macOS interactive checks.
