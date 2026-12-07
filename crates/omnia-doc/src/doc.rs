@@ -282,6 +282,7 @@ impl Doc {
                 ItemId::Wire(_) | ItemId::Label(_) => bounds.intersects(area),
             });
     }
+    #[inline]
     pub fn part_body(&self, id: PartId) -> Option<Rect> {
         let stored = self.parts.get(id.0)?;
         crate::hit::part_bounds(&stored.part, stored.local_bounds).ok()
