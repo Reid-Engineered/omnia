@@ -39,7 +39,12 @@ def make_start(sheet, viewport, ms):
     return {
         "schema": 1,
         "kind": "start",
-        "config": {"sheet": sheet, "runs": gate.START_SAMPLES, "window_logical": viewport},
+        "config": {
+            "sheet": sheet,
+            "shell": False,
+            "runs": gate.START_SAMPLES,
+            "window_logical": viewport,
+        },
         "environment": {"os": "linux"},
         "samples_ms": [ms] * gate.START_SAMPLES,
     }
@@ -247,6 +252,14 @@ def write_campaign(root: Path, overrides=None):
 
 
 class GateTest(unittest.TestCase):
+    def test_b2_startup_accepts_ub1_shell_false(self):
+        viewport = [1920, 1080]
+        report = make_start("empty", viewport, 200.0)
+        self.assertEqual(gate.startup(report, "empty", viewport), 200.0)
+        report["config"]["shell"] = True
+        with self.assertRaisesRegex(ValueError, "unexpected startup configuration"):
+            gate.startup(report, "empty", viewport)
+
     def test_args_for_splits_hyphenated_scripts(self):
         self.assertEqual(
             gate.args_for("start-empty", "1920x1080"),
