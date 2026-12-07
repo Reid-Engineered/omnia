@@ -281,11 +281,11 @@ impl IndexTable {
         }
     }
 
-    /// Smallest power-of-two slot count holding `entries` at no more than 80% load.
+    /// Smallest power-of-two slot count holding `entries` at no more than ~66.7% load.
     fn slots_for(entries: usize) -> usize {
         entries
-            .saturating_mul(5)
-            .div_ceil(4)
+            .saturating_mul(3)
+            .div_ceil(2)
             .max(8)
             .next_power_of_two()
     }
@@ -359,7 +359,7 @@ impl IndexTable {
     #[inline]
     fn insert_at_vacant(&mut self, vacant_idx: usize, hash: u32, id: u32) {
         debug_assert_ne!(id, VACANT);
-        if (self.len + 1).saturating_mul(5) > self.slots.len().saturating_mul(4) {
+        if (self.len + 1).saturating_mul(3) > self.slots.len().saturating_mul(2) {
             let new_len = (self.slots.len() * 2).max(8);
             let old = std::mem::replace(&mut self.slots, vacant_slots(new_len));
             for slot in old {
@@ -377,7 +377,7 @@ impl IndexTable {
     /// Stores `id` under `hash`; the caller guarantees no entry for the same key exists.
     pub(crate) fn insert_new(&mut self, hash: u32, id: u32) {
         debug_assert_ne!(id, VACANT);
-        if (self.len + 1).saturating_mul(5) > self.slots.len().saturating_mul(4) {
+        if (self.len + 1).saturating_mul(3) > self.slots.len().saturating_mul(2) {
             let new_len = (self.slots.len() * 2).max(8);
             let old = std::mem::replace(&mut self.slots, vacant_slots(new_len));
             for slot in old {
