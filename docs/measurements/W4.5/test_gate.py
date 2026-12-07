@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate
 
 
-def make_conditions(scale=1.0):
+def make_conditions(scale=1.0, seconds=0):
     return {
         "mains_online": {"AC": "1"},
         "panel": {
@@ -28,7 +28,7 @@ def make_conditions(scale=1.0):
         "platform_profile": {},
         "processes": ["omnia-bench"],
         "busy_processes": [],
-        "time_utc": "2026-12-07T00:00:00+00:00",
+        "time_utc": f"2026-12-07T00:00:{seconds:02d}+00:00",
         "dpms": "DPMS mode for screen eDP-1: On",
     }
 
@@ -99,11 +99,12 @@ def write_campaign(root, p99_10k=0.0012, p99_dense=0.0018):
     (root / "binary-after.json").write_text(json.dumps(fp), encoding="utf-8")
 
     with (root / "runs.jsonl").open("w", encoding="utf-8") as journal:
-        for identity in order:
+        for idx, identity in enumerate(order):
             tag, rep, case = identity
-            cond = make_conditions(1.0)
-            journal.write(json.dumps({"run": identity, "phase": "before", "conditions": cond, "returncode": None}) + "\n")
-            journal.write(json.dumps({"run": identity, "phase": "after", "conditions": cond, "returncode": 0}) + "\n")
+            before_cond = make_conditions(1.0, seconds=idx * 2)
+            after_cond = make_conditions(1.0, seconds=idx * 2 + 1)
+            gate.reference.write_record(journal, identity, "before", before_cond, None)
+            gate.reference.write_record(journal, identity, "after", after_cond, 0)
             val = p99_10k if case == "hit-10k-snap" else p99_dense
             if callable(val):
                 val = val(rep)
@@ -184,7 +185,7 @@ class TestW45Gate(unittest.TestCase):
             write_campaign(campaign)
             lines = (campaign / "runs.jsonl").read_text(encoding="utf-8").splitlines()
             rec = json.loads(lines[1])
-            rec["returncode"] = 1
+            rec["exit"] = 1
             lines[1] = json.dumps(rec)
             (campaign / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
             with self.assertRaises(ValueError):
@@ -256,6 +257,43 @@ class TestW45Gate(unittest.TestCase):
             (c4 / "runs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 gate.summarize(c4)
+
+    def test_rejects_malformed_journal_types_and_swapped_timestamps(self):
+        mutations = [
+            ("missing-before-exit", lambda recs: recs[0].pop("exit")),
+            ("bool-after-exit", lambda recs: recs[1].__setitem__("exit", False)),
+            ("float-after-exit", lambda recs: recs[1].__setitem__("exit", 0.0)),
+            ("bool-rep-in-case", lambda recs: recs[0]["case"].__setitem__(1, True)),
+            (
+                "reversed-within-run",
+                lambda recs: (
+                    recs[0]["conditions"].__setitem__("time_utc", "2026-12-07T00:00:05+00:00"),
+                    recs[1]["conditions"].__setitem__("time_utc", "2026-12-07T00:00:01+00:00"),
+                ),
+            ),
+            (
+                "swapped-across-runs",
+                lambda recs: (
+                    recs[0].__setitem__("conditions", recs[2]["conditions"]),
+                    recs[2].__setitem__("conditions", make_conditions(1.0, seconds=0)),
+                ),
+            ),
+        ]
+        for label, mutate in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                campaign = Path(tmp) / label
+                write_campaign(campaign)
+                recs = [
+                    json.loads(line)
+                    for line in (campaign / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+                ]
+                mutate(recs)
+                (campaign / "runs.jsonl").write_text(
+                    "\n".join(json.dumps(r) for r in recs) + "\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    gate.summarize(campaign)
 
 
 if __name__ == "__main__":

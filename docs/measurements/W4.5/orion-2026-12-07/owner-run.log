@@ -1,0 +1,42 @@
+owner-run: live output /tmp/omnia-w45-live.9W6zbs; copied to /home/marcus/omnia-w45-owner-20261207T210544Z after timing and verification
+owner-run: sudo is needed once, now, for the governor and tailscaled
+owner-run: building origin/main 8eb586548a8c98639d96a4d529e2352bd9ba57ac
+    Finished `release` profile [optimized] target(s) in 0.51s
+owner-run: resolved omnia-bench at /home/marcus/omnia/target/release/omnia-bench
+owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
+cpu 1/10 hit-10k-snap
+cpu 1/10 hit-dense-snap
+cpu 2/10 hit-dense-snap
+cpu 2/10 hit-10k-snap
+cpu 3/10 hit-10k-snap
+cpu 3/10 hit-dense-snap
+cpu 4/10 hit-dense-snap
+cpu 4/10 hit-10k-snap
+cpu 5/10 hit-10k-snap
+cpu 5/10 hit-dense-snap
+cpu 6/10 hit-dense-snap
+cpu 6/10 hit-10k-snap
+cpu 7/10 hit-10k-snap
+cpu 7/10 hit-dense-snap
+cpu 8/10 hit-dense-snap
+cpu 8/10 hit-10k-snap
+cpu 9/10 hit-10k-snap
+cpu 9/10 hit-dense-snap
+cpu 10/10 hit-dense-snap
+cpu 10/10 hit-10k-snap
+Traceback (most recent call last):
+  File "/home/marcus/omnia/docs/measurements/W4.5/gate.py", line 403, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/home/marcus/omnia/docs/measurements/W4.5/gate.py", line 398, in main
+    return summarize(args.output)
+  File "/home/marcus/omnia/docs/measurements/W4.5/gate.py", line 344, in summarize
+    verify_journal(campaign, expected_order, scale)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/marcus/omnia/docs/measurements/W4.5/gate.py", line 307, in verify_journal
+    raise ValueError(f"run identity mismatch at index {idx}")
+ValueError: run identity mismatch at index 0
+owner-run: running TC fixtures and WINV on 8eb586548a8c98639d96a4d529e2352bd9ba57ac after timing
+
+owner-run: TC exit 0, doc WINV exit 0, canvas WINV exit 0
+owner-run: gate exit 1 (incomplete)
