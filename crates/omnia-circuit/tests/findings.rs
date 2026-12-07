@@ -2205,3 +2205,221 @@ fn cinv2_outline_cache_and_views_slot_reuse_plus_cinv3_tier0_both_formats() {
         }
     }
 }
+
+#[test]
+fn lazy_tier0_findings_match_eager_across_updates_and_ground_missing_handle_change() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let r2 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R2",
+        "10k",
+    );
+    let r3 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 6),
+        Orient::IDENTITY,
+        "R3",
+        "10k",
+    );
+
+    // `lazy` never calls `tier0_findings()` before updating; `eager` materializes immediately.
+    let mut lazy = Circuit::build(&doc, &symbols);
+    let mut eager = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy.finding_tier_counts(), eager.finding_tier_counts());
+    let _ = eager.tier0_findings();
+
+    // Step 1: rename R3 -> R1 without changing finding count, changing only `ground.missing`'s
+    // anchor handle (`part:<r2>` -> `part:<r3>`) while `lazy` is still unmaterialized.
+    let ch1 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r3),
+            field: TextField::Designator,
+            text: Arc::from("R1"),
+        })
+        .unwrap();
+    lazy.update(&doc, &symbols, &ch1);
+    eager.update(&doc, &symbols, &ch1);
+    assert_eq!(lazy.finding_tier_counts(), eager.finding_tier_counts());
+    let fresh1 = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy.tier0_findings(), fresh1.tier0_findings());
+    assert_eq!(eager.tier0_findings(), fresh1.tier0_findings());
+
+    // Step 2: fresh unmaterialized circuit undergoes a finding-mutating edit (duplicate designator)
+    // before its first `tier0_findings()` read.
+    let mut lazy2 = Circuit::build(&doc, &symbols);
+    let ch2 = doc
+        .apply(Command::SetText {
+            item: ItemId::Part(r2),
+            field: TextField::Designator,
+            text: Arc::from("r1"),
+        })
+        .unwrap();
+    lazy2.update(&doc, &symbols, &ch2);
+    let fresh2 = Circuit::build(&doc, &symbols);
+    assert_eq!(lazy2.finding_tier_counts(), fresh2.finding_tier_counts());
+    assert_eq!(lazy2.tier0_findings(), fresh2.tier0_findings());
+
+    // Step 3a: value-only edit on a uniquely designated resistor in a grounded circuit touching a
+    // net with two distinct labels (`names.multiple` only) before any `tier0_findings()` read.
+    // Giving R2 value "22k" ensures both "10k" and "22k" are already cached valid during build,
+    // exercising the touched-net `names.multiple` guard independently.
+    let mut doc3a = Doc::new();
+    let r1a = place_symbol(
+        &mut doc3a,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let r2a = place_symbol(
+        &mut doc3a,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 6),
+        Orient::IDENTITY,
+        "R2",
+        "22k",
+    );
+    let gnda = place_symbol(
+        &mut doc3a,
+        &symbols,
+        "Ground-COM-General",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "GND1",
+        "",
+    );
+    let r1a_p0 = doc3a.pins(r1a).unwrap()[0];
+    let r1a_p1 = doc3a.pins(r1a).unwrap()[1];
+    let r2a_p0 = doc3a.pins(r2a).unwrap()[0];
+    let r2a_p1 = doc3a.pins(r2a).unwrap()[1];
+    let gnda_p = doc3a.pins(gnda).unwrap()[0];
+    doc3a
+        .apply(Command::AddWires(vec![
+            Wire {
+                a: r1a_p0,
+                b: r2a_p0,
+            },
+            Wire {
+                a: r1a_p1,
+                b: r2a_p1,
+            },
+            Wire {
+                a: r1a_p1,
+                b: gnda_p,
+            },
+        ]))
+        .unwrap();
+    doc3a
+        .apply(Command::AddLabel(Label {
+            at: r1a_p0,
+            text: Arc::from("SIG"),
+        }))
+        .unwrap();
+    doc3a
+        .apply(Command::AddLabel(Label {
+            at: r2a_p0,
+            text: Arc::from("ALT"),
+        }))
+        .unwrap();
+
+    let mut lazy3a = Circuit::build(&doc3a, &symbols);
+    let ch3a = doc3a
+        .apply(Command::SetText {
+            item: ItemId::Part(r1a),
+            field: TextField::Value,
+            text: Arc::from("22k"),
+        })
+        .unwrap();
+    lazy3a.update(&doc3a, &symbols, &ch3a);
+    let fresh3a = Circuit::build(&doc3a, &symbols);
+    assert_eq!(lazy3a.finding_tier_counts(), fresh3a.finding_tier_counts());
+    assert_eq!(lazy3a.tier0_findings(), fresh3a.tier0_findings());
+
+    // Step 3b: separate grounded circuit with ONLY same-name labels (no `names.multiple`): an
+    // attached "SIG" label on R1.0-R2.0 plus a dangling "SIG" label inside R1's dirty region.
+    // Both "10k" and "22k" are pre-cached valid via R2, exercising the dirty-label guard alone.
+    let mut doc3b = Doc::new();
+    let r1b = place_symbol(
+        &mut doc3b,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "R1",
+        "10k",
+    );
+    let r2b = place_symbol(
+        &mut doc3b,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(0, 6),
+        Orient::IDENTITY,
+        "R2",
+        "22k",
+    );
+    let gndb = place_symbol(
+        &mut doc3b,
+        &symbols,
+        "Ground-COM-General",
+        pt(10, 0),
+        Orient::IDENTITY,
+        "GND1",
+        "",
+    );
+    let r1b_p0 = doc3b.pins(r1b).unwrap()[0];
+    let r1b_p1 = doc3b.pins(r1b).unwrap()[1];
+    let r2b_p0 = doc3b.pins(r2b).unwrap()[0];
+    let r2b_p1 = doc3b.pins(r2b).unwrap()[1];
+    let gndb_p = doc3b.pins(gndb).unwrap()[0];
+    doc3b
+        .apply(Command::AddWires(vec![
+            Wire {
+                a: r1b_p0,
+                b: r2b_p0,
+            },
+            Wire {
+                a: r1b_p1,
+                b: r2b_p1,
+            },
+            Wire {
+                a: r1b_p1,
+                b: gndb_p,
+            },
+        ]))
+        .unwrap();
+    doc3b
+        .apply(Command::AddLabel(Label {
+            at: r1b_p0,
+            text: Arc::from("SIG"),
+        }))
+        .unwrap();
+    doc3b
+        .apply(Command::AddLabel(Label {
+            at: pt(0, 0),
+            text: Arc::from("SIG"),
+        }))
+        .unwrap();
+
+    let mut lazy3b = Circuit::build(&doc3b, &symbols);
+    let ch3b = doc3b
+        .apply(Command::SetText {
+            item: ItemId::Part(r1b),
+            field: TextField::Value,
+            text: Arc::from("22k"),
+        })
+        .unwrap();
+    lazy3b.update(&doc3b, &symbols, &ch3b);
+    let fresh3b = Circuit::build(&doc3b, &symbols);
+    assert_eq!(lazy3b.finding_tier_counts(), fresh3b.finding_tier_counts());
+    assert_eq!(lazy3b.tier0_findings(), fresh3b.tier0_findings());
+}
