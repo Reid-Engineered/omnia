@@ -1,0 +1,214 @@
+Orion: Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz, Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux, wayland, eDP-1
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+Source ff24e25b7b3adc328a84b0cef2fb19cc6fa20963; SHA-256 bench fd0f5c7aeb4fc8900142061c94da30cdfc7cf5a919e4dae3ac260519c0324c65, WB3 4685d8f11b04da7c7c8ffed327d1dd562094f20bd0197eca7649ff9627f501af
+Vulkan device and driver: [('Intel(R) HD Graphics 620 (KBL GT2)', 'Intel open-source Mesa driver')]
+PASS WB1 p99 0.025 [0.023, 0.026] ms (< 0.5)
+PASS WB2 p99 0.735 [0.712, 0.766] ms (< 4)
+PASS WB3 p99 1.846 [1.825, 1.961] ms (< 2)
+WB7 recorded 25.50%; blockers {"label": 0, "overlap": 36, "pin": 12, "sheet": 0, "wire_body": 13, "wire_end": 194}; HW3 resolved, WQ7 = Refuse, W4.4 blocked (not needed)
+
+s100: scale 1.0, [1920, 1080], native 1920x1080 at 60 Hz, AC, performance
+Power and platform profiles: [(None, ())]
+PASS B2 startup delta 50.768 [40.501, 56.143] ms (< 300)
+PASS WB4 1k-drag-part dirty-to-present p99 1.938 [1.910, 1.987] ms (<= 16.664445)
+PASS INV5 1k-drag-part max revision changes 0 (= 0)
+PASS INV11 1k-drag-part max motion/press paints 0/0 (= 0/0)
+PASS D7 1k-drag-part lift paints [1, 1] (all = 1)
+PASS B3 1k-drag-part frame p99 1.003 [0.981, 1.026] ms (< 16.7)
+PASS B3 1k-drag-part attribution 10/10 passed
+PASS B5 1k-drag-part worst frame 2.980 ms (<= 33.3)
+PASS B10 1k-drag-part max Omnia allocations/frame 0 (= 0)
+PASS WB4 10k-drag-part dirty-to-present p99 1.942 [1.855, 2.066] ms (<= 16.664445)
+PASS INV5 10k-drag-part max revision changes 0 (= 0)
+PASS INV11 10k-drag-part max motion/press paints 0/0 (= 0/0)
+PASS D7 10k-drag-part lift paints [1, 1] (all = 1)
+PASS B4 10k-drag-part frame p99 1.024 [0.995, 1.067] ms (< 33.3)
+PASS B4 10k-drag-part attribution 10/10 passed
+PASS B5 10k-drag-part worst frame 1.633 ms (<= 50)
+PASS B10 10k-drag-part max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-drag-part private memory 157.508 [157.160, 157.805] MB (all < 300)
+PASS B3 1k-pan frame p99 1.725 [1.661, 1.782] ms (< 16.7)
+PASS B3 1k-pan attribution 10/10 passed
+PASS B5 1k-pan worst frame 3.117 ms (<= 33.3)
+PASS B10 1k-pan max Omnia allocations/frame 0 (= 0)
+PASS B3 1k-zoom frame p99 2.815 [2.777, 2.861] ms (< 16.7)
+PASS B3 1k-zoom attribution 10/10 passed
+PASS B5 1k-zoom worst frame 4.119 ms (<= 33.3)
+PASS B10 1k-zoom max Omnia allocations/frame 0 (= 0)
+PASS B4 10k-pan frame p99 2.233 [2.202, 2.296] ms (< 33.3)
+PASS B4 10k-pan attribution 10/10 passed
+PASS B5 10k-pan worst frame 4.139 ms (<= 50)
+PASS B10 10k-pan max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-pan private memory 156.607 [156.441, 156.887] MB (all < 300)
+PASS B4 10k-zoom frame p99 5.419 [5.386, 5.468] ms (< 33.3)
+PASS B4 10k-zoom attribution 10/10 passed
+PASS B5 10k-zoom worst frame 5.915 ms (<= 50)
+PASS B10 10k-zoom max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-zoom private memory 179.814 [177.160, 180.406] MB (all < 300)
+
+s125: scale 1.25, [1536, 864], native 1920x1080 at 60 Hz, AC, performance
+Power and platform profiles: [(None, ())]
+PASS B2 startup delta 53.326 [46.030, 63.754] ms (< 300)
+PASS WB4 1k-drag-part dirty-to-present p99 1.454 [1.407, 1.525] ms (<= 16.664445)
+PASS INV5 1k-drag-part max revision changes 0 (= 0)
+PASS INV11 1k-drag-part max motion/press paints 0/0 (= 0/0)
+PASS D7 1k-drag-part lift paints [1, 1] (all = 1)
+PASS B3 1k-drag-part frame p99 0.762 [0.746, 0.783] ms (< 16.7)
+PASS B3 1k-drag-part attribution 10/10 passed
+PASS B5 1k-drag-part worst frame 2.019 ms (<= 33.3)
+PASS B10 1k-drag-part max Omnia allocations/frame 0 (= 0)
+PASS WB4 10k-drag-part dirty-to-present p99 1.444 [1.418, 1.463] ms (<= 16.664445)
+PASS INV5 10k-drag-part max revision changes 0 (= 0)
+PASS INV11 10k-drag-part max motion/press paints 0/0 (= 0/0)
+PASS D7 10k-drag-part lift paints [1, 1] (all = 1)
+PASS B4 10k-drag-part frame p99 0.761 [0.758, 0.780] ms (< 33.3)
+PASS B4 10k-drag-part attribution 10/10 passed
+PASS B5 10k-drag-part worst frame 1.073 ms (<= 50)
+PASS B10 10k-drag-part max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-drag-part private memory 156.152 [155.621, 156.445] MB (all < 300)
+PASS B3 1k-pan frame p99 1.187 [1.180, 1.264] ms (< 16.7)
+PASS B3 1k-pan attribution 10/10 passed
+PASS B5 1k-pan worst frame 1.514 ms (<= 33.3)
+PASS B10 1k-pan max Omnia allocations/frame 0 (= 0)
+PASS B3 1k-zoom frame p99 2.255 [2.210, 2.361] ms (< 16.7)
+PASS B3 1k-zoom attribution 10/10 passed
+PASS B5 1k-zoom worst frame 3.021 ms (<= 33.3)
+PASS B10 1k-zoom max Omnia allocations/frame 0 (= 0)
+PASS B4 10k-pan frame p99 1.680 [1.663, 1.749] ms (< 33.3)
+PASS B4 10k-pan attribution 10/10 passed
+PASS B5 10k-pan worst frame 3.703 ms (<= 50)
+PASS B10 10k-pan max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-pan private memory 155.356 [155.109, 155.512] MB (all < 300)
+PASS B4 10k-zoom frame p99 5.335 [5.272, 5.534] ms (< 33.3)
+PASS B4 10k-zoom attribution 10/10 passed
+PASS B5 10k-zoom worst frame 7.127 ms (<= 50)
+PASS B10 10k-zoom max Omnia allocations/frame 0 (= 0)
+PASS B9 10k-zoom private memory 176.902 [176.504, 177.484] MB (all < 300)
+
+Missed-refresh attribution
+s100/1k-drag-part-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-drag-part-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-drag-part-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-pan-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/1k-zoom-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-drag-part-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-pan-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-zoom-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/1k-drag-part-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
