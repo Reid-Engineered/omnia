@@ -443,13 +443,17 @@ impl Circuit {
                 && let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id))
                 && def.is_unmodelled()
                 && let Some(sym) = symbols.try_get(part.symbol)
-                && let Some((_, units)) = legacy_numeric_units_tagged(sym.name)
-                && !units
-                    .iter()
-                    .any(|&unit| parse_value(&part.value, unit).is_ok())
+                && let Some((tag, _)) = legacy_numeric_units_tagged(sym.name)
             {
-                let _ = self.tier0_findings();
-                return;
+                let cached_valid = self
+                    .interner
+                    .get(&part.value)
+                    .and_then(|val_id| self.tier0.value_unparsed_cache.get(&(val_id, tag)))
+                    == Some(&false);
+                if !cached_valid {
+                    let _ = self.tier0_findings();
+                    return;
+                }
             }
             // Any touched net with active net-level findings, multiple candidate names, or a
             // label inside `change.dirty` will be refreshed by `recompute_touched_nets` /
