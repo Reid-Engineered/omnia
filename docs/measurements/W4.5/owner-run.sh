@@ -19,9 +19,6 @@ main() {
             *) echo "usage: owner-run.sh [--check] [--remote]" >&2; return 2 ;;
         esac
     done
-    if ((remote && !check)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
-        trap 'rm -f -- "$OWNER_RUN_PASSFILE"' EXIT
-    fi
 
     local blockers=() supply mains=0 busy tool
     if ((remote == 0)) && [[ -n ${SSH_CONNECTION:-}${SSH_TTY:-} ]]; then
@@ -65,6 +62,9 @@ main() {
     if ((check)); then
         echo "owner-run: ready (preflight only; nothing changed)"
         return 0
+    fi
+    if ((remote)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
+        trap 'rm -f -- "$OWNER_RUN_PASSFILE"' EXIT
     fi
 
     local out final
@@ -155,7 +155,34 @@ except ProcessLookupError:
     fi
 
     echo "owner-run: building $ref $commit"
-    (cd "$root" && cargo build --locked --release -p omnia-bench)
+    local bench_bin
+    bench_bin=$(
+        cd "$root" && cargo build --locked --release -p omnia-bench --message-format=json \
+        | python3 -c '
+import json, sys
+exe = None
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if (
+        msg.get("reason") == "compiler-artifact"
+        and msg.get("target", {}).get("name") == "omnia-bench"
+        and "bin" in msg.get("target", {}).get("kind", [])
+        and msg.get("executable")
+    ):
+        exe = msg["executable"]
+if not exe:
+    sys.exit("failed to resolve omnia-bench executable from cargo build output")
+print(exe)
+'
+    )
+    if [[ ! -x $bench_bin ]]; then
+        echo "owner-run: resolved omnia-bench is not executable: $bench_bin" >&2
+        return 2
+    fi
+    echo "owner-run: resolved omnia-bench at $bench_bin"
 
     echo "owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle"
     sleep 60
@@ -206,9 +233,9 @@ except ProcessLookupError:
             echo "Brightness/dimming:"
             kscreen-doctor -o 2>&1 | grep -iE "brightness|dim" || true
         } > "$1/inhibit.txt"
-        LC_ALL=C python3 -B -u "$2/docs/measurements/W4.5/gate.py" run "$1/gate" --bench "$2/target/release/omnia-bench"
+        LC_ALL=C python3 -B -u "$2/docs/measurements/W4.5/gate.py" run "$1/gate" --bench "$3"
         echo $? > "$1/gate-exit.txt"
-    ' owner-run "$out" "$root" || true
+    ' owner-run "$out" "$root" "$bench_bin" || true
     cpu_times > "$out/cpu-after.json"
     local status
     status=$(cat "$out/gate-exit.txt" 2>/dev/null || echo 2)

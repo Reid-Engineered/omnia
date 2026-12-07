@@ -2,8 +2,8 @@
 
 **Status: `needs-human` (pending Orion reference run for `WB5` and owner review at `HW4`).**
 
-- **Budgets (`WB1`–`WB7`):** 5 of 6 speed budgets (`WB1`, `WB2`, `WB3`, `WB4`, `WB6`) **PASS** on the Orion reference machine (`W2.5` at `ff24e25` and `W3.7` at `716e5fb`, both 2026-12-06), along with `T2.7` regressions (`B2`–`B5`, `B9`, `B10 = 0` warm Omnia allocs/frame, `0` missed refreshes across all 220 motion runs). `WB7` (dense refusal rate) was recorded on Orion at **`25.50%`** (`255/1,000` per run), triggering `HW3`, which the owner resolved on 2026-12-06 (`W4.3`) by keeping `WQ7 = Refuse` and setting `W4.4` (maze router) to `blocked (not needed)`. **`WB5`** (`bench hit --sheet 10k --snap`, `< 0.2 ms`) is **PENDING ORION** (non-reference diagnostics measured `0.0003 ms` on Windows in `W1.3` and `0.0003 ms` on macOS at `a2c4269`; one-command Orion runner prepared in [`docs/measurements/W4.5/owner-run.sh`](measurements/W4.5/owner-run.sh)).
-- **Invariants (`WINV1`–`WINV11`):** **PASS** (10× `PROPTEST_CASES=2560` runs certified on Orion in `W2.5` and `W3.7`, plus full `omnia-doc` and `omnia-canvas` suites passing on `origin/main` `a2c4269`).
+- **Budgets (`WB1`–`WB7`):** 5 of 6 speed budgets (`WB1`, `WB2`, `WB3`, `WB4`, `WB6`) **PASS** on the Orion reference machine (`W2.5` at `ff24e25` and `W3.7` at `716e5fb`, both 2026-12-06), along with `T2.7` regressions (`B2`–`B5`, `B9`, `B10 = 0` warm Omnia allocs/frame, `0` missed refreshes across all 220 motion runs). `WB7` (dense refusal rate) first measured `25.50%` (`255/1,000`) in `W2.4`'s deterministic non-reference diagnostic, opening `HW3` at `W4.3` where the owner resolved on 2026-12-06 to keep `WQ7 = Refuse` and set `W4.4` (maze router) to `blocked (not needed)`; Orion (`W2.5`, `ff24e25`) then confirmed the identical **`25.50%`** rate and blocker breakdown across all 10 reference runs. **`WB5`** (`bench hit --sheet 10k --snap`, `< 0.2 ms`) is **PENDING ORION** (non-reference diagnostics measured `0.0003 ms` on Windows in `W1.3` and `0.0003 ms` on macOS at `a2c4269`; one-command Orion runner prepared in [`docs/measurements/W4.5/owner-run.sh`](measurements/W4.5/owner-run.sh)).
+- **Invariants (`WINV1`–`WINV11`):** **PASS** (`WINV1`–`WINV4` and `WINV6`–`WINV10`, plus `WD8` rubber-band, passed 10× `PROPTEST_CASES=2560` on Orion in `W2.5` and `W3.7`; `WINV5` and `WINV11` passed deterministic GPUI simulated-input tests in `omnia-canvas` and Orion `W2.5`/`W3.7` drag telemetry; full `omnia-doc` and `omnia-canvas` suites also passed on `origin/main` `a2c4269`).
 - **Scenario fixtures (`TC-*`):** **52/52 PASS** (`cargo test --locked -p omnia-wiring-tests -- --nocapture` at `a2c4269`).
 - **Manual validation (`HW2` / `W4.2`):** Signed off by owner on 2026-12-06 (`12/13` Batch 1 Move scenarios **Same**, `1/13` **Different** on visual/routing quality in `TC-move-11` with electrical connectivity intact, `28/41` remaining `MT` scenarios waived at sign-off based on automated `W4.1` coverage).
 - **Separate open wiring human check:** `W2.3` remains `needs-human` solely for the interactive KDE Wayland `Alt`-drag compositor check on Orion (`2026-12-05` dated owner waiver allowed `W2.4`, `W2.5`, and `U5.4` to proceed).
@@ -86,14 +86,14 @@ As documented in [`W1.3.md`](measurements/W1.3.md), `junction` and `wire_body` a
 
 ### 2.3 `WB7` and `HW3` router decision (`W4.3` / `W4.4`)
 
-- On Orion (`W2.5`, `ff24e25`, 10 identical runs, seed `42`, `1,000` moves per run), `bench follow --sheet dense --refusals` measured **`25.50%`** (`255/1,000` refusals): `194` `wire_end`, `36` `overlap`, `13` `wire_body`, `12` `pin`, `0` `label`, `0` `sheet`.
-- Because `25.50% > 2%`, `HW3` opened at `W4.3`. On 2026-12-06 the owner reviewed the blocker breakdown (predominantly `dense`'s packed 12-ray pin stubs where target endpoints collide with existing wire ends rather than routing congestion) and decided to **keep `WQ7 = Refuse`** and mark **`W4.4` (maze router) `blocked (not needed)`** (PR #261).
+- `W2.4`'s deterministic `bench follow --sheet dense --refusals --seed 42 --moves 1000` non-reference diagnostic first measured `25.50%` (`255/1,000` refusals: `194` `wire_end`, `36` `overlap`, `13` `wire_body`, `12` `pin`, `0` `label`, `0` `sheet`), exceeding the `2%` `HW3` trigger. At `W4.3` (2026-12-06, PR #261), the owner reviewed the blocker breakdown (predominantly `dense`'s packed 12-ray pin stubs where target endpoints collide with existing wire ends rather than routing congestion) and decided to **keep `WQ7 = Refuse`** and mark **`W4.4` (maze router) `blocked (not needed)`**.
+- Orion (`W2.5`, `ff24e25`, 10 reference runs) subsequently confirmed the identical **`25.50%`** (`255/1,000`) refusal rate and exact blocker breakdown on every run.
 
 ---
 
 ## 3. Invariant Verification (`WINV1`–`WINV11`)
 
-Every invariant in `wiring-plan.md` §7 passed both 10× property verification on Orion (`PROPTEST_CASES=2560`, same commit as the `W2.5` and `W3.7` timing campaigns) and fresh verification on `origin/main` (`a2c4269`, pinned `rustc 1.98.1`):
+Every invariant in `wiring-plan.md` §7 passed: `WINV1`–`WINV4` and `WINV6`–`WINV10` (plus `WD8` rubber-band) passed 10× property verification on Orion (`PROPTEST_CASES=2560`, same commit as the `W2.5` and `W3.7` timing campaigns), `WINV5` and `WINV11` passed deterministic GPUI simulated-input tests in `omnia-canvas` and Orion `W2.5`/`W3.7` drag telemetry, and the full `omnia-doc` and `omnia-canvas` suites passed on `origin/main` (`a2c4269`, pinned `rustc 1.98.1`):
 
 - **Orion 10× property runs (`PROPTEST_CASES=2560`):**
   - `W2.5` (`ff24e25`): `cargo test --locked -p omnia-doc --lib` — **256/256 passed** (`0` failed, `0` ignored) in `1338.31 s`.
