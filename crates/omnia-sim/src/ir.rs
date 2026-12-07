@@ -3,7 +3,8 @@
 //! `CK1`, `SK10`, `SK12`, `SINV2`, `SINV12`, `XD4`).
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     sync::Arc,
 };
@@ -447,16 +448,87 @@ pub struct ResolvedProbe {
     pub target: ResolvedProbeTarget,
 }
 
+/// Sentinel for absent dense LUT slots.
+const LUT_NONE: u32 = u32::MAX;
+
+/// Dense-LUT threshold: use a direct-indexed `Vec<u32>` when `max_id <= 4 * count + 1024`.
+const DENSE_LUT_SLACK: usize = 1024;
+
+/// Compact `NetId -> usize` lookup backed by a dense LUT (or sorted vec fallback for sparse ids).
+pub(crate) struct NetIdLookup {
+    dense: Vec<u32>,
+    sparse: Vec<(NetId, u32)>,
+}
+
+impl NetIdLookup {
+    pub(crate) fn build(bound_nets: &[BoundNet<'_>]) -> Self {
+        let count = bound_nets.len();
+        let max_id = bound_nets
+            .iter()
+            .map(|b| b.net.0 as usize)
+            .max()
+            .unwrap_or(0);
+        if count == 0 || max_id <= count.saturating_mul(4).saturating_add(DENSE_LUT_SLACK) {
+            let mut dense = vec![LUT_NONE; if count == 0 { 0 } else { max_id + 1 }];
+            for (idx, bnet) in bound_nets.iter().enumerate() {
+                dense[bnet.net.0 as usize] = idx as u32;
+            }
+            Self {
+                dense,
+                sparse: Vec::new(),
+            }
+        } else {
+            let mut sparse: Vec<(NetId, u32)> = bound_nets
+                .iter()
+                .enumerate()
+                .map(|(idx, bnet)| (bnet.net, idx as u32))
+                .collect();
+            sparse.sort_unstable_by_key(|&(net, _)| net);
+            Self {
+                dense: Vec::new(),
+                sparse,
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, net: NetId) -> Option<usize> {
+        if !self.dense.is_empty() {
+            let v = *self.dense.get(net.0 as usize)?;
+            (v != LUT_NONE).then_some(v as usize)
+        } else {
+            self.sparse
+                .binary_search_by_key(&net, |&(n, _)| n)
+                .ok()
+                .map(|i| self.sparse[i].1 as usize)
+        }
+    }
+}
+
 /// Complete many-to-many mapping between solver entities (`NodeId`, `DeviceIdx`) and schematic
 /// entities (`NetId`, `PartId`) (`SD7`, `XD4`, `SINV12`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SourceMap {
     node_nets: Vec<SmallVec<[NetId; 1]>>,
-    net_node: BTreeMap<NetId, NodeId>,
-    part_devices: BTreeMap<u32, Vec<DeviceIdx>>,
+    net_node_entries: Vec<(NetId, NodeId)>,
+    net_node_lut: Vec<u32>,
+    part_device_entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)>,
+    part_device_lut: Vec<u32>,
     device_part: Vec<PartId>,
     device_parts: Vec<SmallVec<[PartId; 1]>>,
 }
+
+impl PartialEq for SourceMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.node_nets == other.node_nets
+            && self.net_node_entries == other.net_node_entries
+            && self.part_device_entries == other.part_device_entries
+            && self.device_part == other.device_part
+            && self.device_parts == other.device_parts
+    }
+}
+
+impl Eq for SourceMap {}
 
 impl SourceMap {
     /// Total solver node count including [`NodeId::GROUND`] (`0`).
@@ -483,12 +555,20 @@ impl SourceMap {
     /// The solver [`NodeId`] that schematic `net` lowered to.
     #[inline]
     pub fn node_of_net(&self, net: NetId) -> Option<NodeId> {
-        self.net_node.get(&net).copied()
+        if !self.net_node_lut.is_empty() {
+            let idx = *self.net_node_lut.get(net.0 as usize)?;
+            (idx != LUT_NONE).then(|| self.net_node_entries[idx as usize].1)
+        } else {
+            self.net_node_entries
+                .binary_search_by_key(&net, |&(n, _)| n)
+                .ok()
+                .map(|i| self.net_node_entries[i].1)
+        }
     }
 
     /// Iterates every `(NetId, NodeId)` mapping in ascending `NetId` order.
     pub fn net_mappings(&self) -> impl ExactSizeIterator<Item = (NetId, NodeId)> + '_ {
-        self.net_node.iter().map(|(&net, &node)| (net, node))
+        self.net_node_entries.iter().copied()
     }
 
     /// All lowered [`DeviceIdx`]s owned by schematic `part` (empty for unmodelled, ground, or
@@ -496,14 +576,27 @@ impl SourceMap {
     /// shared for multi-part supply rails).
     #[inline]
     pub fn devices_of_part(&self, part: PartId) -> &[DeviceIdx] {
-        self.part_devices.get(&part.0).map_or(&[], Vec::as_slice)
+        if !self.part_device_lut.is_empty() {
+            let Some(&idx) = self.part_device_lut.get(part.0 as usize) else {
+                return &[];
+            };
+            if idx == LUT_NONE {
+                return &[];
+            }
+            self.part_device_entries[idx as usize].1.as_slice()
+        } else {
+            self.part_device_entries
+                .binary_search_by_key(&part, |&(p, _)| p)
+                .ok()
+                .map_or(&[], |i| self.part_device_entries[i].1.as_slice())
+        }
     }
 
     /// Iterates every mapped `(PartId, &[DeviceIdx])` in ascending `PartId` order.
     pub fn part_mappings(&self) -> impl ExactSizeIterator<Item = (PartId, &[DeviceIdx])> + '_ {
-        self.part_devices
+        self.part_device_entries
             .iter()
-            .map(|(&raw, devs)| (PartId(raw), devs.as_slice()))
+            .map(|(part, devs)| (*part, devs.as_slice()))
     }
 
     /// Canonical schematic [`PartId`] that owns `device` (`SINV12`).
@@ -751,27 +844,11 @@ impl CircuitIr {
         // Collect all live nets in CD18 order from bindings.
         let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
         let net_count = bound_nets.len();
-        let mut net_id_to_idx: BTreeMap<NetId, usize> = BTreeMap::new();
-        for (idx, bnet) in bound_nets.iter().enumerate() {
-            net_id_to_idx.insert(bnet.net, idx);
-        }
-
-        let mut uf = NetUnionFind::new(net_count);
-        let mut first_ground_idx: Option<usize> = None;
-        for (idx, bnet) in bound_nets.iter().enumerate() {
-            if bnet.is_ground_reference() {
-                uf.mark_ground(idx);
-                if let Some(g0) = first_ground_idx {
-                    uf.union(g0, idx);
-                } else {
-                    first_ground_idx = Some(idx);
-                }
-            }
-        }
+        let net_id_to_idx = NetIdLookup::build(&bound_nets);
 
         // Partition live parts into rails vs components, validating symbol classes and bindings.
         let mut rail_groups: BTreeMap<String, RailGroup> = BTreeMap::new();
-        let mut component_parts: Vec<PartId> = Vec::new();
+        let mut component_parts: Vec<PartId> = Vec::with_capacity(doc.parts().size_hint().0);
         let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
 
         for (part_id, part) in doc.parts() {
@@ -849,8 +926,8 @@ impl CircuitIr {
                         },
                     )?;
                     let net_idx =
-                        *net_id_to_idx
-                            .get(&bnet.net)
+                        net_id_to_idx
+                            .get(bnet.net)
                             .ok_or(LowerError::MissingPinBinding {
                                 part: part_id,
                                 pin: pin_idx,
@@ -878,131 +955,323 @@ impl CircuitIr {
             }
         }
 
-        // Validate every rail group (ERC010) and union nets sharing a folded rail name (SD10).
+        // Validate every rail group (ERC010), union nets sharing a folded rail name (SD10), and
+        // group non-ground equivalence classes. Fast path when no rails exist avoids UnionFind,
+        // intermediate grouping allocations, and upfront 176-byte `NodeSortKey` materialization:
+        // almost every net orders strictly from its `(tag, primary_str, pin_number)` `u128`
+        // prefix, computing the full `NodeSortKey` only on prefix ties.
         let mut validated_rails: Vec<ValidatedRailGroup> = Vec::with_capacity(rail_groups.len());
-        for (_, mut group) in rail_groups {
-            group.members.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
-            let first_dc = group.members[0].dc;
-            if group.members.iter().any(|m| m.dc != first_dc) {
-                let parts = group.members.iter().map(|m| m.part_id).collect();
-                let voltages = group.members.iter().map(|m| m.dc).collect();
-                return Err(LowerError::ConflictingRailVoltage {
-                    rail_name: group.members[0].display_name.to_string(),
-                    parts,
-                    voltages,
-                });
-            }
-            let first_net = group.members[0].net_idx;
-            for member in &group.members[1..] {
-                uf.union(first_net, member.net_idx);
-            }
-            validated_rails.push(ValidatedRailGroup {
-                folded_name: group.folded_name,
-                dc: first_dc,
-                members: group.members,
-            });
-        }
-
-        // Refuse rails shorted to reference ground or distinct rail names shorted onto one solver
-        // node (SD10 / ERC004), rather than emitting shorted or parallel ideal voltage sources.
-        let mut rails_by_root: BTreeMap<usize, Vec<&ValidatedRailGroup>> = BTreeMap::new();
-        for rail in &validated_rails {
-            let root = uf.find(rail.members[0].net_idx);
-            if uf.is_ground(root) {
-                return Err(LowerError::RailShortedToGround {
-                    rail_name: rail.members[0].display_name.to_string(),
-                    parts: rail.members.iter().map(|m| m.part_id).collect(),
-                });
-            }
-            rails_by_root.entry(root).or_default().push(rail);
-        }
-
-        let mut shorted_conflicts: Vec<Vec<&ValidatedRailGroup>> = rails_by_root
-            .values()
-            .filter(|groups| groups.len() > 1)
-            .cloned()
-            .collect();
-        if !shorted_conflicts.is_empty() {
-            // Order deterministically by the lowest folded rail name in each conflicting group.
-            shorted_conflicts.sort_by(|a, b| a[0].folded_name.cmp(&b[0].folded_name));
-            let groups = &shorted_conflicts[0];
-            return Err(LowerError::ShortedRails {
-                rail_names: groups
-                    .iter()
-                    .map(|g| g.members[0].display_name.to_string())
-                    .collect(),
-                parts: groups
-                    .iter()
-                    .flat_map(|g| g.members.iter().map(|m| m.part_id))
-                    .collect(),
-            });
-        }
-
-        // Group nets by equivalence-class root, separating ground (NodeId::GROUND) from non-ground.
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
-        let mut non_ground_groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (idx, bnet) in bound_nets.iter().enumerate() {
-            let root = uf.find(idx);
-            if uf.is_ground(root) {
-                ground_nets.push(bnet.net);
+        let total_nodes: usize;
+        let mut node_nets: Vec<SmallVec<[NetId; 1]>>;
+        let mut net_idx_to_node: Vec<NodeId> = vec![NodeId::GROUND; net_count];
+
+        let max_net_id = bound_nets
+            .iter()
+            .map(|bnet| bnet.net.0 as usize)
+            .max()
+            .unwrap_or(0);
+        let dense_nets = net_count > 0
+            && max_net_id <= net_count.saturating_mul(4).saturating_add(DENSE_LUT_SLACK);
+
+        let (net_node_entries, net_node_lut) = if rail_groups.is_empty() {
+            let mut any_node_nul = false;
+            let mut node_order: Vec<(u128, u32)> = Vec::with_capacity(net_count);
+            for (idx, bnet) in bound_nets.iter().enumerate() {
+                if bnet.is_ground_reference() {
+                    ground_nets.push(bnet.net);
+                } else {
+                    let (prefix, has_nul) = compute_single_net_prefix(doc, bnet, &mut wire_buf);
+                    if has_nul {
+                        any_node_nul = true;
+                    }
+                    node_order.push((prefix, idx as u32));
+                }
+            }
+
+            total_nodes = 1 + node_order.len();
+            if total_nodes > MAX_NODES {
+                return Err(LowerError::LimitExceeded {
+                    kind: "nodes",
+                    count: total_nodes,
+                    max: MAX_NODES,
+                });
+            }
+
+            if any_node_nul {
+                let mut full_keys: Vec<NodeSortKey<'_>> = Vec::with_capacity(node_order.len());
+                for &(_, net_idx_u32) in &node_order {
+                    full_keys.push(compute_node_sort_key(
+                        doc,
+                        &bound_nets,
+                        &[net_idx_u32 as usize],
+                        None,
+                        &mut wire_buf,
+                    ));
+                }
+                let mut perm: Vec<usize> = (0..node_order.len()).collect();
+                perm.sort_unstable_by(|&a, &b| full_keys[a].cmp(&full_keys[b]));
+                node_order = perm.into_iter().map(|i| node_order[i]).collect();
             } else {
-                non_ground_groups.entry(root).or_default().push(idx);
+                node_order.sort_unstable_by(|a, b| {
+                    a.0.cmp(&b.0).then_with(|| {
+                        let mut wa = Vec::new();
+                        let mut wb = Vec::new();
+                        let ka =
+                            compute_node_sort_key(doc, &bound_nets, &[a.1 as usize], None, &mut wa);
+                        let kb =
+                            compute_node_sort_key(doc, &bound_nets, &[b.1 as usize], None, &mut wb);
+                        ka.cmp(&kb)
+                    })
+                });
             }
-        }
 
-        // Each non-ground root has at most one rail group after the conflict check above.
-        let mut root_rail_names: BTreeMap<usize, String> = BTreeMap::new();
-        for (root, groups) in &rails_by_root {
-            root_rail_names.insert(*root, groups[0].folded_name.clone());
-        }
-
-        // Check SK12 node limit (total nodes including ground node 0).
-        let total_nodes = 1 + non_ground_groups.len();
-        if total_nodes > MAX_NODES {
-            return Err(LowerError::LimitExceeded {
-                kind: "nodes",
-                count: total_nodes,
-                max: MAX_NODES,
-            });
-        }
-
-        // Sort non-ground equivalence classes deterministically (SD7, SINV2).
-        let mut sorted_non_ground: Vec<(NodeSortKey, Vec<usize>)> =
-            Vec::with_capacity(non_ground_groups.len());
-        for (root, net_indices) in non_ground_groups {
-            let sort_key = compute_node_sort_key(
-                doc,
-                &bound_nets,
-                &net_indices,
-                root_rail_names.get(&root).map(String::as_str),
-                &mut wire_buf,
-            );
-            sorted_non_ground.push((sort_key, net_indices));
-        }
-        sorted_non_ground.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
-
-        // Assign solver NodeIds and populate net <-> node SourceMap tables.
-        let mut node_nets: Vec<SmallVec<[NetId; 1]>> = Vec::with_capacity(total_nodes);
-        let mut net_node: BTreeMap<NetId, NodeId> = BTreeMap::new();
-        for &net_id in &ground_nets {
-            net_node.insert(net_id, NodeId::GROUND);
-        }
-        node_nets.push(ground_nets);
-
-        for (offset, (_, net_indices)) in sorted_non_ground.into_iter().enumerate() {
-            let node_id = NodeId::new((offset + 1) as u32);
-            let mut nets: SmallVec<[NetId; 1]> = SmallVec::with_capacity(net_indices.len());
-            for net_idx in net_indices {
-                let net_id = bound_nets[net_idx].net;
-                nets.push(net_id);
-                net_node.insert(net_id, node_id);
+            node_nets = Vec::with_capacity(total_nodes);
+            if dense_nets {
+                let mut dense_nodes: Vec<u32> = vec![LUT_NONE; max_net_id + 1];
+                for &net_id in &ground_nets {
+                    dense_nodes[net_id.0 as usize] = NodeId::GROUND.raw();
+                }
+                node_nets.push(ground_nets);
+                for (offset, &(_, net_idx_u32)) in node_order.iter().enumerate() {
+                    let node_id = NodeId::new((offset + 1) as u32);
+                    let net_idx = net_idx_u32 as usize;
+                    let net_id = bound_nets[net_idx].net;
+                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::new();
+                    nets.push(net_id);
+                    net_idx_to_node[net_idx] = node_id;
+                    dense_nodes[net_id.0 as usize] = node_id.raw();
+                    node_nets.push(nets);
+                }
+                let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
+                for (raw_id, slot) in dense_nodes.iter_mut().enumerate() {
+                    let raw_node = *slot;
+                    if raw_node != LUT_NONE {
+                        *slot = entries.len() as u32;
+                        entries.push((NetId(raw_id as u32), NodeId::new(raw_node)));
+                    }
+                }
+                (entries, dense_nodes)
+            } else {
+                let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
+                for &net_id in &ground_nets {
+                    entries.push((net_id, NodeId::GROUND));
+                }
+                node_nets.push(ground_nets);
+                for (offset, &(_, net_idx_u32)) in node_order.iter().enumerate() {
+                    let node_id = NodeId::new((offset + 1) as u32);
+                    let net_idx = net_idx_u32 as usize;
+                    let net_id = bound_nets[net_idx].net;
+                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::new();
+                    nets.push(net_id);
+                    net_idx_to_node[net_idx] = node_id;
+                    entries.push((net_id, node_id));
+                    node_nets.push(nets);
+                }
+                entries.sort_unstable_by_key(|&(net_id, _)| net_id);
+                (entries, Vec::new())
             }
-            node_nets.push(nets);
-        }
+        } else {
+            let mut uf = NetUnionFind::new(net_count);
+            let mut first_ground_idx: Option<usize> = None;
+            for (idx, bnet) in bound_nets.iter().enumerate() {
+                if bnet.is_ground_reference() {
+                    uf.mark_ground(idx);
+                    if let Some(g0) = first_ground_idx {
+                        uf.union(g0, idx);
+                    } else {
+                        first_ground_idx = Some(idx);
+                    }
+                }
+            }
+
+            for (_, mut group) in rail_groups {
+                group.members.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+                let first_dc = group.members[0].dc;
+                if group.members.iter().any(|m| m.dc != first_dc) {
+                    let parts = group.members.iter().map(|m| m.part_id).collect();
+                    let voltages = group.members.iter().map(|m| m.dc).collect();
+                    return Err(LowerError::ConflictingRailVoltage {
+                        rail_name: group.members[0].display_name.to_string(),
+                        parts,
+                        voltages,
+                    });
+                }
+                let first_net = group.members[0].net_idx;
+                for member in &group.members[1..] {
+                    uf.union(first_net, member.net_idx);
+                }
+                validated_rails.push(ValidatedRailGroup {
+                    folded_name: group.folded_name,
+                    dc: first_dc,
+                    members: group.members,
+                });
+            }
+
+            // Refuse rails shorted to reference ground or distinct rail names shorted onto one
+            // solver node (SD10 / ERC004), rather than emitting shorted or parallel voltage sources.
+            let mut rails_by_root: BTreeMap<usize, Vec<&ValidatedRailGroup>> = BTreeMap::new();
+            for rail in &validated_rails {
+                let root = uf.find(rail.members[0].net_idx);
+                if uf.is_ground(root) {
+                    return Err(LowerError::RailShortedToGround {
+                        rail_name: rail.members[0].display_name.to_string(),
+                        parts: rail.members.iter().map(|m| m.part_id).collect(),
+                    });
+                }
+                rails_by_root.entry(root).or_default().push(rail);
+            }
+
+            let mut shorted_conflicts: Vec<Vec<&ValidatedRailGroup>> = rails_by_root
+                .values()
+                .filter(|groups| groups.len() > 1)
+                .cloned()
+                .collect();
+            if !shorted_conflicts.is_empty() {
+                shorted_conflicts.sort_by(|a, b| a[0].folded_name.cmp(&b[0].folded_name));
+                let groups = &shorted_conflicts[0];
+                return Err(LowerError::ShortedRails {
+                    rail_names: groups
+                        .iter()
+                        .map(|g| g.members[0].display_name.to_string())
+                        .collect(),
+                    parts: groups
+                        .iter()
+                        .flat_map(|g| g.members.iter().map(|m| m.part_id))
+                        .collect(),
+                });
+            }
+
+            // Group nets by equivalence-class root in flat vectors indexed by root.
+            let mut root_slot: Vec<u32> = vec![LUT_NONE; net_count];
+            let mut group_roots: Vec<usize> = Vec::with_capacity(net_count);
+            let mut multi_net_groups: Vec<SmallVec<[usize; 1]>> = Vec::with_capacity(net_count);
+            for (idx, bnet) in bound_nets.iter().enumerate() {
+                let root = uf.find(idx);
+                if uf.is_ground(root) {
+                    ground_nets.push(bnet.net);
+                } else {
+                    let slot = root_slot[root];
+                    if slot == LUT_NONE {
+                        root_slot[root] = multi_net_groups.len() as u32;
+                        group_roots.push(root);
+                        let mut members: SmallVec<[usize; 1]> = SmallVec::new();
+                        members.push(idx);
+                        multi_net_groups.push(members);
+                    } else {
+                        multi_net_groups[slot as usize].push(idx);
+                    }
+                }
+            }
+
+            let mut node_keys: Vec<NodeSortKey<'_>> = Vec::with_capacity(multi_net_groups.len());
+            for (root, net_indices) in group_roots.into_iter().zip(multi_net_groups.iter()) {
+                let rail_name = rails_by_root
+                    .get(&root)
+                    .map(|groups| groups[0].folded_name.as_str());
+                node_keys.push(compute_node_sort_key(
+                    doc,
+                    &bound_nets,
+                    net_indices,
+                    rail_name,
+                    &mut wire_buf,
+                ));
+            }
+
+            total_nodes = 1 + node_keys.len();
+            if total_nodes > MAX_NODES {
+                return Err(LowerError::LimitExceeded {
+                    kind: "nodes",
+                    count: total_nodes,
+                    max: MAX_NODES,
+                });
+            }
+
+            let mut any_node_nul = false;
+            let mut node_order: Vec<(u64, u32)> = node_keys
+                .iter()
+                .enumerate()
+                .map(|(idx, key)| {
+                    let (tag, s) = if !key.unlabelled {
+                        (0u8, key.explicit_label)
+                    } else if let Some(pin) = key.min_pin {
+                        (1u8, pin.designator)
+                    } else {
+                        (2u8, "")
+                    };
+                    let (packed, has_nul) = pack_tag_str7(tag, s);
+                    if has_nul {
+                        any_node_nul = true;
+                    }
+                    (packed, idx as u32)
+                })
+                .collect();
+            if any_node_nul {
+                node_order
+                    .sort_unstable_by(|a, b| node_keys[a.1 as usize].cmp(&node_keys[b.1 as usize]));
+            } else {
+                node_order.sort_unstable_by(|a, b| {
+                    a.0.cmp(&b.0)
+                        .then_with(|| node_keys[a.1 as usize].cmp(&node_keys[b.1 as usize]))
+                });
+            }
+
+            node_nets = Vec::with_capacity(total_nodes);
+            if dense_nets {
+                let mut dense_nodes: Vec<u32> = vec![LUT_NONE; max_net_id + 1];
+                for &net_id in &ground_nets {
+                    dense_nodes[net_id.0 as usize] = NodeId::GROUND.raw();
+                }
+                node_nets.push(ground_nets);
+                for (offset, &(_, slot)) in node_order.iter().enumerate() {
+                    let node_id = NodeId::new((offset + 1) as u32);
+                    let net_indices = &multi_net_groups[slot as usize];
+                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::with_capacity(net_indices.len());
+                    for &net_idx in net_indices {
+                        let net_id = bound_nets[net_idx].net;
+                        nets.push(net_id);
+                        net_idx_to_node[net_idx] = node_id;
+                        dense_nodes[net_id.0 as usize] = node_id.raw();
+                    }
+                    node_nets.push(nets);
+                }
+                let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
+                for (raw_id, slot) in dense_nodes.iter_mut().enumerate() {
+                    let raw_node = *slot;
+                    if raw_node != LUT_NONE {
+                        *slot = entries.len() as u32;
+                        entries.push((NetId(raw_id as u32), NodeId::new(raw_node)));
+                    }
+                }
+                (entries, dense_nodes)
+            } else {
+                let mut entries: Vec<(NetId, NodeId)> = Vec::with_capacity(net_count);
+                for &net_id in &ground_nets {
+                    entries.push((net_id, NodeId::GROUND));
+                }
+                node_nets.push(ground_nets);
+                for (offset, &(_, slot)) in node_order.iter().enumerate() {
+                    let node_id = NodeId::new((offset + 1) as u32);
+                    let net_indices = &multi_net_groups[slot as usize];
+                    let mut nets: SmallVec<[NetId; 1]> = SmallVec::with_capacity(net_indices.len());
+                    for &net_idx in net_indices {
+                        let net_id = bound_nets[net_idx].net;
+                        nets.push(net_id);
+                        net_idx_to_node[net_idx] = node_id;
+                        entries.push((net_id, node_id));
+                    }
+                    node_nets.push(nets);
+                }
+                entries.sort_unstable_by_key(|&(net_id, _)| net_id);
+                (entries, Vec::new())
+            }
+        };
 
         // Build pending devices from all component parts and rail groups.
-        let mut pending: Vec<PendingDevice> = Vec::new();
-        let mut implicit_supply_set: BTreeSet<u32> = BTreeSet::new();
+        let mut pending: Vec<Option<PendingDevice<'_>>> =
+            Vec::with_capacity(component_parts.len() + validated_rails.len());
+        let mut any_implicit_supply = false;
+        let mut terminal_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
 
         for part_id in component_parts {
             let part = doc
@@ -1016,7 +1285,8 @@ impl CircuitIr {
             let node_for_pin = |pin_idx| {
                 bindings
                     .net_of_pin(part_id, pin_idx)
-                    .and_then(|net| net_node.get(&net.net).copied())
+                    .and_then(|net| net_id_to_idx.get(net.net))
+                    .map(|idx| net_idx_to_node[idx])
                     .ok_or(LowerError::MissingPinBinding {
                         part: part_id,
                         pin: pin_idx,
@@ -1024,7 +1294,7 @@ impl CircuitIr {
             };
 
             let expansion = if symbols.get(part.symbol).class == SymbolClass::Instrument {
-                let mut devices = Vec::new();
+                let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
                 if !matches!(
                     doc.resolved_param(part_id, "ideal_open"),
                     Some(ParamValue::Bool(true))
@@ -1052,41 +1322,38 @@ impl CircuitIr {
                 }
             } else {
                 // Resolve terminal nodes strictly in embedded terminals order (PD5).
-                let terminal_nodes = def
-                    .sim
-                    .terminals()
-                    .iter()
-                    .map(|&pin| node_for_pin(u32::from(pin)))
-                    .collect::<Result<Vec<_>, _>>()?;
+                terminal_nodes.clear();
+                for &pin in def.sim.terminals() {
+                    terminal_nodes.push(node_for_pin(u32::from(pin))?);
+                }
                 expand_component_part(doc, bindings, part_id, def, &terminal_nodes)?
             };
             if expansion.used_implicit_supply {
-                implicit_supply_set.insert(part_id.0);
+                any_implicit_supply = true;
             }
             for (sub_index, expanded) in expansion.devices {
                 let spice_prefix = expanded.spice_prefix();
                 let mut owners = SmallVec::new();
                 owners.push(part_id);
-                pending.push(PendingDevice {
+                pending.push(Some(PendingDevice {
                     sort_key: DeviceSortKey {
                         spice_prefix,
-                        designator: Arc::clone(&part.designator),
+                        designator: part.designator.as_ref(),
                         world_y: part.at.y,
                         world_x: part.at.x,
                         rail_folded_name: None,
                         symbol_raw: part.symbol.raw(),
-                        value: Arc::clone(&part.value),
+                        value: part.value.as_ref(),
                         orient_raw: part.orient.to_raw(),
                         part_id_raw: part_id.0,
                         sub_index,
                     },
                     primary_part: part_id,
                     owners,
-                    designator: Arc::clone(&part.designator),
-                    rail_folded_name: None,
                     is_rail: false,
+                    used_implicit_supply: expansion.used_implicit_supply,
                     expanded,
-                });
+                }));
             }
         }
 
@@ -1096,35 +1363,33 @@ impl CircuitIr {
             let rep_part = doc
                 .part(rep.part_id)
                 .expect("rail representative part is live");
-            let rail_net_id = bound_nets[rep.net_idx].net;
-            let rail_node = net_node[&rail_net_id];
+            let rail_node = net_idx_to_node[rep.net_idx];
             let owners: SmallVec<[PartId; 1]> = rail.members.iter().map(|m| m.part_id).collect();
 
-            pending.push(PendingDevice {
+            pending.push(Some(PendingDevice {
                 sort_key: DeviceSortKey {
                     spice_prefix: 'V',
-                    designator: Arc::clone(&rep_part.designator),
+                    designator: rep_part.designator.as_ref(),
                     world_y: rep_part.at.y,
                     world_x: rep_part.at.x,
-                    rail_folded_name: Some(rail.folded_name.clone()),
+                    rail_folded_name: Some(rail.folded_name.as_str()),
                     symbol_raw: rep_part.symbol.raw(),
-                    value: Arc::clone(&rep_part.value),
+                    value: rep_part.value.as_ref(),
                     orient_raw: rep_part.orient.to_raw(),
                     part_id_raw: rep.part_id.0,
                     sub_index: 0,
                 },
                 primary_part: rep.part_id,
                 owners,
-                designator: Arc::clone(&rep_part.designator),
-                rail_folded_name: Some(rail.folded_name.clone()),
                 is_rail: true,
+                used_implicit_supply: false,
                 expanded: ExpandedDevice::VSource {
                     pos: rail_node,
                     neg: NodeId::GROUND,
                     spec: SourceSpec::pure_dc(rail.dc),
                     synthetic_role: None,
                 },
-            });
+            }));
         }
 
         if pending.len() > MAX_DEVICES {
@@ -1135,18 +1400,67 @@ impl CircuitIr {
             });
         }
 
-        // Sort devices deterministically (SD7, SINV2).
-        pending.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+        // Sort devices deterministically via a compact 16-byte prefix permutation (SD7, SINV2).
+        let mut any_dev_nul = false;
+        let mut device_order: Vec<(u64, u32)> = pending
+            .iter()
+            .enumerate()
+            .map(|(idx, slot)| {
+                let key = &slot.as_ref().expect("pending slot populated").sort_key;
+                if key.spice_prefix.is_ascii() {
+                    let (packed, has_nul) = pack_tag_str7(key.spice_prefix as u8, key.designator);
+                    if has_nul {
+                        any_dev_nul = true;
+                    }
+                    (packed, idx as u32)
+                } else {
+                    any_dev_nul = true;
+                    (0, idx as u32)
+                }
+            })
+            .collect();
+        if any_dev_nul {
+            device_order.sort_unstable_by(|a, b| {
+                let ka = &pending[a.1 as usize]
+                    .as_ref()
+                    .expect("pending slot populated")
+                    .sort_key;
+                let kb = &pending[b.1 as usize]
+                    .as_ref()
+                    .expect("pending slot populated")
+                    .sort_key;
+                ka.cmp(kb)
+            });
+        } else {
+            device_order.sort_unstable_by(|a, b| {
+                a.0.cmp(&b.0).then_with(|| {
+                    let ka = &pending[a.1 as usize]
+                        .as_ref()
+                        .expect("pending slot populated")
+                        .sort_key;
+                    let kb = &pending[b.1 as usize]
+                        .as_ref()
+                        .expect("pending slot populated")
+                        .sort_key;
+                    ka.cmp(kb)
+                })
+            });
+        }
 
         // Pass 1: assign unique, deterministic, insertion-order-independent SPICE element names
-        // and record sense-source names for CCCS/CCVS.
-        let mut used_names: BTreeSet<String> = BTreeSet::new();
+        // and record sense-source names for CCCS/CCVS. `used_names` is queried only by membership
+        // (never iterated, SINV2 / `clippy::iter_over_hash_type`) and stores inline ASCII bytes
+        // for names up to 24 bytes so common names incur no second heap allocation.
+        let mut used_names: HashSet<SmallVec<[u8; 24]>> = HashSet::with_capacity(pending.len());
         let mut assigned_names: Vec<String> = Vec::with_capacity(pending.len());
         let mut sense_source_by_part: BTreeMap<u32, String> = BTreeMap::new();
 
-        for item in &pending {
+        for &(_, ord) in &device_order {
+            let item = pending[ord as usize]
+                .as_ref()
+                .expect("pending slot populated");
             let base = base_spice_name(item);
-            let final_name = make_unique_spice_name(&base, &mut used_names);
+            let final_name = make_unique_spice_name(base, &mut used_names);
             if matches!(
                 item.expanded,
                 ExpandedDevice::VSource {
@@ -1160,23 +1474,31 @@ impl CircuitIr {
         }
 
         // Pass 2: finalize `Device`s, deduplicate embedded decks and switch models in canonical
-        // device order, and build `SourceMap`.
+        // device order, and build `SourceMap`. `deck_index_by_ptr` is a lookup-only fast path
+        // (never iterated) avoiding full SPICE deck comparisons when parts share an `Arc<str>`.
+        let need_primary_source_map = matches!(analysis, Analysis::Dc { .. }) || !probes.is_empty();
         let mut devices: Vec<Device> = Vec::with_capacity(pending.len());
         let mut decks: Vec<EmbeddedDeck> = Vec::new();
+        let mut deck_index_by_ptr: HashMap<usize, usize> = HashMap::new();
         let mut deck_index_by_text: BTreeMap<Arc<str>, usize> = BTreeMap::new();
         let mut deck_parts: Vec<Vec<PartId>> = Vec::new();
         let mut switch_models: Vec<SwitchModel> = Vec::new();
         let mut switch_model_by_params: BTreeMap<SwitchParams, String> = BTreeMap::new();
         let mut switch_model_parts: BTreeMap<String, Vec<PartId>> = BTreeMap::new();
 
-        let mut part_devices: BTreeMap<u32, Vec<DeviceIdx>> = BTreeMap::new();
+        let mut part_dev_pairs: Vec<(PartId, DeviceIdx)> = Vec::with_capacity(pending.len());
+        let mut max_owner_part_id: usize = 0;
         let mut device_part: Vec<PartId> = Vec::with_capacity(pending.len());
         let mut device_parts: Vec<SmallVec<[PartId; 1]>> = Vec::with_capacity(pending.len());
         let mut primary_source_device_by_part: BTreeMap<u32, (DeviceIdx, bool)> = BTreeMap::new();
         let mut implicit_supply_parts: Vec<PartId> = Vec::new();
-        let mut implicit_seen: BTreeSet<u32> = BTreeSet::new();
+        let mut implicit_seen_dense: Vec<bool> = Vec::new();
+        let mut implicit_seen_sparse: BTreeSet<u32> = BTreeSet::new();
 
-        for (idx, (item, spice_name)) in pending.into_iter().zip(assigned_names).enumerate() {
+        for (idx, (&(_, ord), spice_name)) in device_order.iter().zip(assigned_names).enumerate() {
+            let item = pending[ord as usize]
+                .take()
+                .expect("each permutation index is visited once");
             let dev_idx = DeviceIdx::new(idx as u32);
             let spice_prefix = item.sort_key.spice_prefix;
             let origin = if item.is_rail {
@@ -1240,7 +1562,7 @@ impl CircuitIr {
                     spec,
                     synthetic_role,
                 } => {
-                    if synthetic_role.is_none() {
+                    if need_primary_source_map && synthetic_role.is_none() {
                         for &owner in &item.owners {
                             primary_source_device_by_part.insert(owner.0, (dev_idx, true));
                         }
@@ -1248,7 +1570,9 @@ impl CircuitIr {
                     DeviceKind::VSource { pos, neg, spec }
                 }
                 ExpandedDevice::ISource { pos, neg, spec } => {
-                    primary_source_device_by_part.insert(item.primary_part.0, (dev_idx, false));
+                    if need_primary_source_map {
+                        primary_source_device_by_part.insert(item.primary_part.0, (dev_idx, false));
+                    }
                     DeviceKind::ISource { pos, neg, spec }
                 }
                 ExpandedDevice::Vcvs {
@@ -1327,12 +1651,10 @@ impl CircuitIr {
                             name
                         })
                         .clone();
-                    push_unique_part(
-                        switch_model_parts
-                            .entry(model_name.to_ascii_lowercase())
-                            .or_default(),
-                        item.primary_part,
-                    );
+                    switch_model_parts
+                        .entry(model_name.to_ascii_lowercase())
+                        .or_default()
+                        .push(item.primary_part);
                     DeviceKind::Switch {
                         sw_pos,
                         sw_neg,
@@ -1347,15 +1669,23 @@ impl CircuitIr {
                     model_name,
                     spice_deck,
                 } => {
-                    let deck_index = *deck_index_by_text
-                        .entry(Arc::clone(&spice_deck))
-                        .or_insert_with(|| {
+                    let ptr = Arc::as_ptr(&spice_deck) as *const () as usize;
+                    let deck_index = if let Some(&idx) = deck_index_by_ptr.get(&ptr) {
+                        idx
+                    } else {
+                        let idx = if let Some(&idx) = deck_index_by_text.get(&spice_deck) {
+                            idx
+                        } else {
                             let idx = decks.len();
+                            deck_index_by_text.insert(Arc::clone(&spice_deck), idx);
                             decks.push(EmbeddedDeck { spice: spice_deck });
                             deck_parts.push(Vec::new());
                             idx
-                        });
-                    push_unique_part(&mut deck_parts[deck_index], item.primary_part);
+                        };
+                        deck_index_by_ptr.insert(ptr, idx);
+                        idx
+                    };
+                    deck_parts[deck_index].push(item.primary_part);
                     DeviceKind::ModelInstance {
                         spice_prefix,
                         nodes,
@@ -1368,15 +1698,23 @@ impl CircuitIr {
                     subckt_name,
                     spice_deck,
                 } => {
-                    let deck_index = *deck_index_by_text
-                        .entry(Arc::clone(&spice_deck))
-                        .or_insert_with(|| {
+                    let ptr = Arc::as_ptr(&spice_deck) as *const () as usize;
+                    let deck_index = if let Some(&idx) = deck_index_by_ptr.get(&ptr) {
+                        idx
+                    } else {
+                        let idx = if let Some(&idx) = deck_index_by_text.get(&spice_deck) {
+                            idx
+                        } else {
                             let idx = decks.len();
+                            deck_index_by_text.insert(Arc::clone(&spice_deck), idx);
                             decks.push(EmbeddedDeck { spice: spice_deck });
                             deck_parts.push(Vec::new());
                             idx
-                        });
-                    push_unique_part(&mut deck_parts[deck_index], item.primary_part);
+                        };
+                        deck_index_by_ptr.insert(ptr, idx);
+                        idx
+                    };
+                    deck_parts[deck_index].push(item.primary_part);
                     DeviceKind::SubcktInstance {
                         nodes,
                         subckt_name,
@@ -1386,9 +1724,34 @@ impl CircuitIr {
             };
 
             for &owner in &item.owners {
-                part_devices.entry(owner.0).or_default().push(dev_idx);
-                if implicit_supply_set.contains(&owner.0) && implicit_seen.insert(owner.0) {
-                    implicit_supply_parts.push(owner);
+                part_dev_pairs.push((owner, dev_idx));
+                let raw = owner.0 as usize;
+                if raw > max_owner_part_id {
+                    max_owner_part_id = raw;
+                }
+                if any_implicit_supply && item.used_implicit_supply {
+                    let is_new = if raw
+                        <= pending
+                            .len()
+                            .saturating_mul(4)
+                            .saturating_add(DENSE_LUT_SLACK)
+                    {
+                        if raw >= implicit_seen_dense.len() {
+                            implicit_seen_dense.resize(raw + 1, false);
+                        }
+                        let slot = &mut implicit_seen_dense[raw];
+                        if *slot {
+                            false
+                        } else {
+                            *slot = true;
+                            true
+                        }
+                    } else {
+                        implicit_seen_sparse.insert(owner.0)
+                    };
+                    if is_new {
+                        implicit_supply_parts.push(owner);
+                    }
                 }
             }
             device_part.push(item.primary_part);
@@ -1406,10 +1769,58 @@ impl CircuitIr {
         // between an embedded deck and a synthesized switch model (case-insensitive per SPICE).
         check_spice_deck_symbol_clashes(&decks, &deck_parts, &switch_models, &switch_model_parts)?;
 
+        // Group `(PartId, DeviceIdx)` into ascending `PartId` order (preserving canonical `DeviceIdx`
+        // order per part). When `PartId`s are dense (the common case), scatter into a direct table
+        // and emit `part_device_entries` already sorted in O(N) with no sort.
+        let dense_parts = !part_dev_pairs.is_empty()
+            && max_owner_part_id
+                <= part_dev_pairs
+                    .len()
+                    .saturating_mul(4)
+                    .saturating_add(DENSE_LUT_SLACK);
+        let (part_device_entries, part_device_lut) = if dense_parts {
+            let mut lut = vec![LUT_NONE; max_owner_part_id + 1];
+            let mut entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)> =
+                Vec::with_capacity(part_dev_pairs.len());
+            // First mark every present PartId so we can emit entries in ascending PartId order.
+            for &(part_id, _) in &part_dev_pairs {
+                lut[part_id.0 as usize] = 0;
+            }
+            for (raw_id, slot) in lut.iter_mut().enumerate() {
+                if *slot == 0 {
+                    *slot = entries.len() as u32;
+                    entries.push((PartId(raw_id as u32), SmallVec::new()));
+                }
+            }
+            for (part_id, dev_idx) in part_dev_pairs {
+                let entry_idx = lut[part_id.0 as usize] as usize;
+                entries[entry_idx].1.push(dev_idx);
+            }
+            (entries, lut)
+        } else {
+            part_dev_pairs.sort_unstable();
+            let mut entries: Vec<(PartId, SmallVec<[DeviceIdx; 1]>)> =
+                Vec::with_capacity(part_dev_pairs.len());
+            for (part_id, dev_idx) in part_dev_pairs {
+                if let Some(last) = entries.last_mut()
+                    && last.0 == part_id
+                {
+                    last.1.push(dev_idx);
+                } else {
+                    let mut devs: SmallVec<[DeviceIdx; 1]> = SmallVec::new();
+                    devs.push(dev_idx);
+                    entries.push((part_id, devs));
+                }
+            }
+            (entries, Vec::new())
+        };
+
         let source_map = SourceMap {
             node_nets,
-            net_node,
-            part_devices,
+            net_node_entries,
+            net_node_lut,
+            part_device_entries,
+            part_device_lut,
             device_part,
             device_parts,
         };
@@ -1423,16 +1834,21 @@ impl CircuitIr {
             &primary_source_device_by_part,
         )?;
 
-        // Build name lookup tables for probe resolution (labels and rails).
-        let probe_index = ProbeLookupIndex::build(doc, &bound_nets, &validated_rails, &source_map);
-        let resolved_probes = resolve_probes(
-            probes,
-            &probe_index,
-            &source_map,
-            &devices,
-            &primary_source_device_by_part,
-            &sense_source_by_part,
-        )?;
+        // Build name lookup tables only when probes are actually requested.
+        let resolved_probes = if probes.is_empty() {
+            Vec::new()
+        } else {
+            let probe_index =
+                ProbeLookupIndex::build(doc, &bound_nets, &validated_rails, &source_map);
+            resolve_probes(
+                probes,
+                &probe_index,
+                &source_map,
+                &devices,
+                &primary_source_device_by_part,
+                &sense_source_by_part,
+            )?
+        };
 
         let ir = Self {
             lineage: doc.lineage(),
@@ -1682,51 +2098,110 @@ fn part_has_connected_pin(
     false
 }
 
+/// Borrowed pin-number token matching `String::cmp` byte order without heap allocation.
+#[derive(Debug, Clone, Copy, Eq)]
+enum PinNumRef<'a> {
+    Str(&'a str),
+    Idx(u32),
+}
+
+impl PinNumRef<'_> {
+    #[inline]
+    fn fmt_u32(mut n: u32, buf: &mut [u8; 10]) -> &str {
+        let mut i = buf.len();
+        loop {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        std::str::from_utf8(&buf[i..]).expect("ASCII digits")
+    }
+}
+
+impl PartialEq for PinNumRef<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl PartialOrd for PinNumRef<'_> {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PinNumRef<'_> {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (*self, *other) {
+            (Self::Str(a), Self::Str(b)) => a.cmp(b),
+            (Self::Str(a), Self::Idx(b)) => {
+                let mut buf = [0u8; 10];
+                a.cmp(Self::fmt_u32(b, &mut buf))
+            }
+            (Self::Idx(a), Self::Str(b)) => {
+                let mut buf = [0u8; 10];
+                Self::fmt_u32(a, &mut buf).cmp(b)
+            }
+            (Self::Idx(a), Self::Idx(b)) => {
+                let mut ba = [0u8; 10];
+                let mut bb = [0u8; 10];
+                Self::fmt_u32(a, &mut ba).cmp(Self::fmt_u32(b, &mut bb))
+            }
+        }
+    }
+}
+
 /// Canonical non-ground solver node ordering (`SD7`, `SINV2`):
 /// `(explicit_label_name, min_pin_key, ...)` with labelled nodes before unlabelled, and
-/// content/geometry before item ids.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct NodeSortKey {
+/// content/geometry before item ids. Borrows `&'a str` directly from `doc` with zero allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct NodeSortKey<'a> {
     /// `false` when an explicit label exists (labelled nodes sort first), `true` otherwise.
     unlabelled: bool,
-    explicit_label: String,
+    explicit_label: &'a str,
     /// `false` when at least one pin is present.
     pinless: bool,
-    min_pin: Option<PinSortKey>,
+    min_pin: Option<PinSortKey<'a>>,
     /// Lowest folded rail name on this node (breaks ties if rail has blank designator).
     rail_absent: bool,
-    rail_folded_name: String,
+    rail_folded_name: &'a str,
     /// Lowest label geometry for label-only nets.
-    min_label_geom: Option<(String, i32, i32)>,
+    min_label_geom: Option<(&'a str, i32, i32)>,
     /// Lowest normalized wire geometry for wire-only islands.
     min_wire_geom: Option<((i32, i32), (i32, i32))>,
     fallback_net_id: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct PinSortKey {
-    designator: Arc<str>,
-    pin_number: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PinSortKey<'a> {
+    designator: &'a str,
+    pin_number: PinNumRef<'a>,
     world_y: i32,
     world_x: i32,
     symbol_raw: u16,
-    value: Arc<str>,
+    value: &'a str,
     orient_raw: u8,
     part_at_y: i32,
     part_at_x: i32,
     part_id_raw: u32,
 }
 
-fn compute_node_sort_key(
-    doc: &Doc,
+fn compute_node_sort_key<'a>(
+    doc: &'a Doc,
     bound_nets: &[BoundNet<'_>],
     net_indices: &[usize],
-    rail_folded_name: Option<&str>,
+    rail_folded_name: Option<&'a str>,
     wire_buf: &mut Vec<omnia_doc::WireId>,
-) -> NodeSortKey {
-    let mut min_label: Option<&str> = None;
-    let mut min_label_geom: Option<(String, i32, i32)> = None;
-    let mut min_pin: Option<PinSortKey> = None;
+) -> NodeSortKey<'a> {
+    let mut min_label: Option<&'a str> = None;
+    let mut min_label_geom: Option<(&'a str, i32, i32)> = None;
+    let mut min_pin: Option<PinSortKey<'a>> = None;
     let mut min_wire_geom: Option<((i32, i32), (i32, i32))> = None;
     let mut min_net_id = u32::MAX;
 
@@ -1740,8 +2215,8 @@ fn compute_node_sort_key(
                 if min_label.is_none_or(|cur| text < cur) {
                     min_label = Some(text);
                 }
-                let cand = (text.to_owned(), label.at.y, label.at.x);
-                if min_label_geom.as_ref().is_none_or(|cur| cand < *cur) {
+                let cand = (text, label.at.y, label.at.x);
+                if min_label_geom.is_none_or(|cur| cand < cur) {
                     min_label_geom = Some(cand);
                 }
             }
@@ -1754,21 +2229,22 @@ fn compute_node_sort_key(
                     .part_def_id(part_id)
                     .and_then(|def_id| doc.part_def(def_id))
                     .and_then(|def| def.pins.get(pin_idx as usize))
-                    .map(|p| p.number.to_string())
-                    .unwrap_or_else(|| pin_idx.to_string());
+                    .map_or(PinNumRef::Idx(pin_idx), |p| {
+                        PinNumRef::Str(p.number.as_ref())
+                    });
                 let cand = PinSortKey {
-                    designator: Arc::clone(&part.designator),
+                    designator: part.designator.as_ref(),
                     pin_number,
                     world_y: pin_pt.y,
                     world_x: pin_pt.x,
                     symbol_raw: part.symbol.raw(),
-                    value: Arc::clone(&part.value),
+                    value: part.value.as_ref(),
                     orient_raw: part.orient.to_raw(),
                     part_at_y: part.at.y,
                     part_at_x: part.at.x,
                     part_id_raw: part_id.0,
                 };
-                if min_pin.as_ref().is_none_or(|cur| cand < *cur) {
+                if min_pin.is_none_or(|cur| cand < cur) {
                     min_pin = Some(cand);
                 }
             }
@@ -1791,11 +2267,11 @@ fn compute_node_sort_key(
 
     NodeSortKey {
         unlabelled: min_label.is_none(),
-        explicit_label: min_label.unwrap_or("").to_owned(),
+        explicit_label: min_label.unwrap_or(""),
         pinless: min_pin.is_none(),
         min_pin,
         rail_absent: rail_folded_name.is_none(),
-        rail_folded_name: rail_folded_name.unwrap_or("").to_owned(),
+        rail_folded_name: rail_folded_name.unwrap_or(""),
         min_label_geom,
         min_wire_geom,
         fallback_net_id: min_net_id,
@@ -1804,119 +2280,323 @@ fn compute_node_sort_key(
 
 /// Canonical device ordering (`SD7`, `SINV2`):
 /// `(spice_prefix, part.designator, world_y, world_x, content tie-breaks, part_id, sub_index)`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct DeviceSortKey {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct DeviceSortKey<'a> {
     spice_prefix: char,
-    designator: Arc<str>,
+    designator: &'a str,
     world_y: i32,
     world_x: i32,
-    rail_folded_name: Option<String>,
+    rail_folded_name: Option<&'a str>,
     symbol_raw: u16,
-    value: Arc<str>,
+    value: &'a str,
     orient_raw: u8,
     part_id_raw: u32,
     sub_index: u32,
 }
 
-struct PendingDevice {
-    sort_key: DeviceSortKey,
+/// Packs up to 7 bytes of `s` big-endian into a `u64` (bits 8..64) plus `len > 7` in bit 7.
+/// Strictly monotonic with `str::cmp` whenever those bytes contain no `\0` byte.
+#[inline]
+fn pack_str7_with_more(s: &str) -> (u64, bool) {
+    let bytes = s.as_bytes();
+    let len = bytes.len().min(7);
+    let mut acc = 0u64;
+    let mut has_nul = false;
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b == 0 {
+            has_nul = true;
+        }
+        acc |= u64::from(b) << (56 - i * 8);
+        i += 1;
+    }
+    if bytes.len() > 7 {
+        acc |= 1u64 << 7;
+    }
+    (acc, has_nul)
+}
+
+/// Computes an order-preserving `u128` prefix for a single non-ground net when no supply rails
+/// exist (`rail_groups.is_empty()`), avoiding `NodeSortKey` construction unless two prefixes tie:
+/// - `tag = 0` (labelled): `(0, min_label[0..7], min_label.len() > 7, 0)`
+/// - `tag = 1` (unlabelled with pins): `(1, min_desig[0..7], min_desig.len() > 7, pin_num)` where
+///   `pin_num` is packed into the low 63 bits only when `min_desig.len() <= 7` (exact match).
+/// - `tag = 2` (unlabelled pinless): `(2, min_wire_geom_prefix)` using the shared `wire_buf`
+///   once per wire island so distinct bare wire islands order without tie-comparator scans.
+#[inline]
+fn compute_single_net_prefix(
+    doc: &Doc,
+    bnet: &BoundNet<'_>,
+    wire_buf: &mut Vec<omnia_doc::WireId>,
+) -> (u128, bool) {
+    if !bnet.labels.is_empty() {
+        let mut min_label: Option<&str> = None;
+        for &label_id in bnet.labels {
+            if let Some(label) = doc.label(label_id) {
+                let text = label.text.as_ref();
+                if min_label.is_none_or(|cur| text < cur) {
+                    min_label = Some(text);
+                }
+            }
+        }
+        if let Some(text) = min_label {
+            let (packed, has_nul) = pack_str7_with_more(text);
+            // tag = 0 in bits 120..128, packed (57 bits in bits 7..64) shifted to bits 63..120.
+            return (u128::from(packed) << 56, has_nul);
+        }
+    }
+
+    if !bnet.pins.is_empty() {
+        let mut min_pair: Option<(&str, PinNumRef<'_>)> = None;
+        for &(part_id, pin_idx) in bnet.pins {
+            if let Some(part) = doc.part(part_id)
+                && doc.pins(part_id).is_some()
+            {
+                let pin_num = doc
+                    .part_def_id(part_id)
+                    .and_then(|def_id| doc.part_def(def_id))
+                    .and_then(|def| def.pins.get(pin_idx as usize))
+                    .map_or(PinNumRef::Idx(pin_idx), |p| {
+                        PinNumRef::Str(p.number.as_ref())
+                    });
+                let cand = (part.designator.as_ref(), pin_num);
+                if min_pair.is_none_or(|cur| cand < cur) {
+                    min_pair = Some(cand);
+                }
+            }
+        }
+        if let Some((des, pin_num)) = min_pair {
+            let (des_packed, mut has_nul) = pack_str7_with_more(des);
+            let mut acc = (1u128 << 120) | (u128::from(des_packed) << 56);
+            if des.len() <= 7 {
+                let mut num_buf = [0u8; 10];
+                let num_str = match pin_num {
+                    PinNumRef::Str(s) => s,
+                    PinNumRef::Idx(idx) => PinNumRef::fmt_u32(idx, &mut num_buf),
+                };
+                let (num_packed, num_nul) = pack_str7_with_more(num_str);
+                has_nul |= num_nul;
+                // Place 57-bit `(num[0..7], len > 7)` into bits 6..63.
+                acc |= u128::from(num_packed >> 7) << 6;
+            }
+            return (acc, has_nul);
+        }
+    }
+
+    let mut min_wire_geom: Option<((i32, i32), (i32, i32))> = None;
+    doc.net_wires(bnet.net, wire_buf);
+    for &wire_id in wire_buf.iter() {
+        if let Some(wire) = doc.wire(wire_id) {
+            let a = (wire.a.y, wire.a.x);
+            let b = (wire.b.y, wire.b.x);
+            let cand = if a <= b { (a, b) } else { (b, a) };
+            if min_wire_geom.is_none_or(|cur| cand < cur) {
+                min_wire_geom = Some(cand);
+            }
+        }
+    }
+    let prefix = if let Some(((ay, ax), (by, bx))) = min_wire_geom {
+        let ay_u = u128::from((ay as u32) ^ 0x8000_0000);
+        let ax_u = u128::from((ax as u32) ^ 0x8000_0000);
+        let by_u = u128::from((by as u32) ^ 0x8000_0000);
+        let bx_hi = u128::from(((bx as u32) ^ 0x8000_0000) >> 8);
+        (3u128 << 120) | (ay_u << 88) | (ax_u << 56) | (by_u << 24) | bx_hi
+    } else {
+        // `min_wire_geom == None` sorts strictly before `Some(_)` in `NodeSortKey`.
+        2u128 << 120
+    };
+    (prefix, false)
+}
+
+/// Packs `tag` into the top byte and up to 7 bytes of `s` big-endian into the lower 56 bits.
+/// Strictly monotonic with `(tag, s)` whenever those bytes contain no `\0` byte.
+#[inline]
+fn pack_tag_str7(tag: u8, s: &str) -> (u64, bool) {
+    let bytes = s.as_bytes();
+    let mut acc = u64::from(tag) << 56;
+    let len = bytes.len().min(7);
+    let mut has_nul = false;
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b == 0 {
+            has_nul = true;
+        }
+        acc |= u64::from(b) << (48 - i * 8);
+        i += 1;
+    }
+    (acc, has_nul)
+}
+
+struct PendingDevice<'a> {
+    sort_key: DeviceSortKey<'a>,
     primary_part: PartId,
     owners: SmallVec<[PartId; 1]>,
-    designator: Arc<str>,
-    rail_folded_name: Option<String>,
     is_rail: bool,
+    used_implicit_supply: bool,
     expanded: ExpandedDevice,
 }
 
-fn sanitize_spice_ident(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => out.push(b as char),
-            b'+' => out.push('p'),
-            b'-' => out.push('m'),
-            _ => out.push('_'),
-        }
+#[inline]
+fn sanitize_spice_byte(b: u8) -> u8 {
+    match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => b,
+        b'+' => b'p',
+        b'-' => b'm',
+        _ => b'_',
     }
-    out
 }
 
-fn base_spice_name(item: &PendingDevice) -> String {
+fn sanitize_spice_ident_into(raw: &str, out: &mut String) {
+    for b in raw.bytes() {
+        out.push(sanitize_spice_byte(b) as char);
+    }
+}
+
+fn base_spice_name(item: &PendingDevice<'_>) -> String {
     let prefix = item.sort_key.spice_prefix;
     if item.is_rail {
-        let rail_tag = sanitize_spice_ident(item.rail_folded_name.as_deref().unwrap_or("rail"));
-        return format!("V__rail_{rail_tag}");
+        let raw = item.sort_key.rail_folded_name.unwrap_or("rail");
+        let mut out = String::with_capacity(8 + raw.len());
+        out.push_str("V__rail_");
+        sanitize_spice_ident_into(raw, &mut out);
+        return out;
     }
 
-    let clean_desig = sanitize_spice_ident(&item.designator);
-    let desig_body = if clean_desig.is_empty() {
-        "anon".to_owned()
-    } else {
-        clean_desig
-    };
+    let raw_desig = item.sort_key.designator;
+    let is_empty = raw_desig.is_empty();
 
     match &item.expanded {
         ExpandedDevice::VSource {
             synthetic_role: Some(SyntheticSourceRole::CurrentSense),
             ..
-        } => format!("V__sense_{desig_body}"),
+        } => {
+            let mut out = String::with_capacity(9 + raw_desig.len().max(4));
+            out.push_str("V__sense_");
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            out
+        }
         ExpandedDevice::VSource {
             synthetic_role: Some(SyntheticSourceRole::ImplicitSupplyPos),
             ..
-        } => format!("V__sup_pos_{desig_body}"),
+        } => {
+            let mut out = String::with_capacity(11 + raw_desig.len().max(4));
+            out.push_str("V__sup_pos_");
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            out
+        }
         ExpandedDevice::VSource {
             synthetic_role: Some(SyntheticSourceRole::ImplicitSupplyNeg),
             ..
-        } => format!("V__sup_neg_{desig_body}"),
+        } => {
+            let mut out = String::with_capacity(11 + raw_desig.len().max(4));
+            out.push_str("V__sup_neg_");
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            out
+        }
         ExpandedDevice::Resistor {
             name_suffix: Some(suffix),
             ..
         } => {
-            if desig_body
-                .as_bytes()
-                .first()
-                .is_some_and(|b| b.eq_ignore_ascii_case(&(prefix as u8)))
-            {
-                format!("{desig_body}__{suffix}")
-            } else {
-                format!("{prefix}{desig_body}__{suffix}")
-            }
-        }
-        _ => {
-            if desig_body.len() >= 2
-                && desig_body
+            let first_matches = !is_empty
+                && raw_desig
                     .as_bytes()
                     .first()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(&(prefix as u8)))
-            {
-                desig_body
-            } else {
-                format!("{prefix}{desig_body}")
+                    .is_some_and(|&b| sanitize_spice_byte(b).eq_ignore_ascii_case(&(prefix as u8)));
+            let mut out = String::with_capacity(3 + raw_desig.len().max(4) + suffix.len());
+            if !first_matches {
+                out.push(prefix);
             }
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            out.push_str("__");
+            out.push_str(suffix);
+            out
+        }
+        _ => {
+            let starts_with_prefix = raw_desig.len() >= 2
+                && raw_desig
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|&b| sanitize_spice_byte(b).eq_ignore_ascii_case(&(prefix as u8)));
+            let mut out = String::with_capacity(1 + raw_desig.len().max(4));
+            if !starts_with_prefix {
+                out.push(prefix);
+            }
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            out
         }
     }
 }
 
-fn make_unique_spice_name(base: &str, used_lower: &mut BTreeSet<String>) -> String {
-    let lower = base.to_ascii_lowercase();
-    if used_lower.insert(lower) {
-        return base.to_owned();
+#[inline]
+fn ascii_lower_key(s: &str) -> SmallVec<[u8; 24]> {
+    let bytes = s.as_bytes();
+    if bytes.len() <= 24 {
+        let mut buf = [0u8; 24];
+        for (dst, &src) in buf.iter_mut().zip(bytes) {
+            *dst = src.to_ascii_lowercase();
+        }
+        SmallVec::from_slice(&buf[..bytes.len()])
+    } else {
+        bytes.iter().map(u8::to_ascii_lowercase).collect()
+    }
+}
+
+fn make_unique_spice_name(base: String, used_lower: &mut HashSet<SmallVec<[u8; 24]>>) -> String {
+    if used_lower.insert(ascii_lower_key(&base)) {
+        return base;
     }
     let mut suffix = 2u32;
     loop {
         let candidate = format!("{base}_{suffix}");
-        let cand_lower = candidate.to_ascii_lowercase();
-        if used_lower.insert(cand_lower) {
+        if used_lower.insert(ascii_lower_key(&candidate)) {
             return candidate;
         }
         suffix = suffix.saturating_add(1);
     }
 }
 
-fn push_unique_part(parts: &mut Vec<PartId>, part: PartId) {
-    if !parts.contains(&part) {
-        parts.push(part);
+fn dedup_parts_preserving_order(parts: &[PartId]) -> Vec<PartId> {
+    let mut seen: BTreeSet<PartId> = BTreeSet::new();
+    let mut out: Vec<PartId> = Vec::with_capacity(parts.len());
+    for &p in parts {
+        if seen.insert(p) {
+            out.push(p);
+        }
     }
+    out
+}
+
+fn merge_unique_parts(a: &[PartId], b: &[PartId]) -> Vec<PartId> {
+    let mut seen: BTreeSet<PartId> = BTreeSet::new();
+    let mut out: Vec<PartId> = Vec::with_capacity(a.len() + b.len());
+    for &p in a.iter().chain(b.iter()) {
+        if seen.insert(p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// Strips inline SPICE comments (`;`, whitespace-delimited `$`, or `//` after whitespace) while
@@ -2010,7 +2690,7 @@ fn extract_and_screen_deck_symbols(
             // Non-empty logical line beginning with `(`, `,`, or `=`: fail closed.
             return Err(LowerError::DisallowedDeckCard {
                 card: line.to_owned(),
-                parts: parts.to_vec(),
+                parts: dedup_parts_preserving_order(parts),
             });
         }
         let head_lower = head.to_ascii_lowercase();
@@ -2021,7 +2701,7 @@ fn extract_and_screen_deck_symbols(
             if name.is_empty() {
                 return Err(LowerError::DisallowedDeckCard {
                     card: line.to_owned(),
-                    parts: parts.to_vec(),
+                    parts: dedup_parts_preserving_order(parts),
                 });
             }
             if depth == 0 {
@@ -2032,7 +2712,7 @@ fn extract_and_screen_deck_symbols(
             if depth == 0 {
                 return Err(LowerError::DisallowedDeckCard {
                     card: head.to_owned(),
-                    parts: parts.to_vec(),
+                    parts: dedup_parts_preserving_order(parts),
                 });
             }
             depth -= 1;
@@ -2041,7 +2721,7 @@ fn extract_and_screen_deck_symbols(
             if name.is_empty() {
                 return Err(LowerError::DisallowedDeckCard {
                     card: line.to_owned(),
-                    parts: parts.to_vec(),
+                    parts: dedup_parts_preserving_order(parts),
                 });
             }
             if depth == 0 {
@@ -2053,7 +2733,7 @@ fn extract_and_screen_deck_symbols(
             // Inside `.subckt ... .ends`, only allow-listed dot directives are permitted.
             return Err(LowerError::DisallowedDeckCard {
                 card: head.to_owned(),
-                parts: parts.to_vec(),
+                parts: dedup_parts_preserving_order(parts),
             });
         }
     }
@@ -2061,7 +2741,7 @@ fn extract_and_screen_deck_symbols(
     if depth != 0 {
         return Err(LowerError::DisallowedDeckCard {
             card: ".subckt".to_owned(),
-            parts: parts.to_vec(),
+            parts: dedup_parts_preserving_order(parts),
         });
     }
 
@@ -2085,10 +2765,8 @@ fn check_spice_deck_symbol_clashes(
             let folded = name.to_ascii_lowercase();
             if let Some(&(first_deck_idx, _)) = defined.get(&(kind, folded.clone())) {
                 if first_deck_idx != deck_idx {
-                    let mut parts = deck_parts[first_deck_idx].clone();
-                    for &p in &deck_parts[deck_idx] {
-                        push_unique_part(&mut parts, p);
-                    }
+                    let parts =
+                        merge_unique_parts(&deck_parts[first_deck_idx], &deck_parts[deck_idx]);
                     return Err(LowerError::ConflictingSpiceDefinition { kind, name, parts });
                 }
             } else {
@@ -2100,12 +2778,10 @@ fn check_spice_deck_symbol_clashes(
     for sw in switch_models {
         let folded = sw.name.to_ascii_lowercase();
         if let Some(&(deck_idx, _)) = defined.get(&(DeckSymbolKind::Model, folded.clone())) {
-            let mut parts = deck_parts[deck_idx].clone();
-            if let Some(sw_parts) = switch_model_parts.get(&folded) {
-                for &p in sw_parts {
-                    push_unique_part(&mut parts, p);
-                }
-            }
+            let sw_parts = switch_model_parts
+                .get(&folded)
+                .map_or(&[][..], Vec::as_slice);
+            let parts = merge_unique_parts(&deck_parts[deck_idx], sw_parts);
             return Err(LowerError::ConflictingSpiceDefinition {
                 kind: DeckSymbolKind::Model,
                 name: sw.name.clone(),
@@ -2439,4 +3115,73 @@ fn resolve_probes(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sinv2_pack_str7_prefix_helpers_are_monotonic_and_flag_nul() {
+        let samples = [
+            "",
+            "1",
+            "10",
+            "2",
+            "R1",
+            "R10",
+            "R123456",
+            "R1234567",
+            "R12345678",
+            "U1",
+            "U10000",
+        ];
+        for &a in &samples {
+            let (pa, na) = pack_str7_with_more(a);
+            let (ta, tna) = pack_tag_str7(b'R', a);
+            assert!(!na && !tna);
+            for &b in &samples {
+                let (pb, nb) = pack_str7_with_more(b);
+                let (tb, tnb) = pack_tag_str7(b'R', b);
+                assert!(!nb && !tnb);
+                if pa != pb {
+                    assert_eq!(pa.cmp(&pb), a.cmp(b), "pack_str7_with_more {a:?} vs {b:?}");
+                }
+                if ta != tb {
+                    assert_eq!(ta.cmp(&tb), a.cmp(b), "pack_tag_str7 {a:?} vs {b:?}");
+                }
+            }
+        }
+        assert!(pack_str7_with_more("R1\x002").1);
+        assert!(pack_tag_str7(b'R', "R1\x002").1);
+    }
+
+    #[test]
+    fn base_spice_name_checks_sanitized_prefix_for_dash_mosfet() {
+        let item = PendingDevice {
+            sort_key: DeviceSortKey {
+                spice_prefix: 'M',
+                designator: "-1",
+                world_y: 0,
+                world_x: 0,
+                rail_folded_name: None,
+                symbol_raw: 0,
+                value: "",
+                orient_raw: 0,
+                part_id_raw: 1,
+                sub_index: 0,
+            },
+            primary_part: PartId(1),
+            owners: SmallVec::new(),
+            is_rail: false,
+            used_implicit_supply: false,
+            expanded: ExpandedDevice::ModelInstance {
+                spice_prefix: 'M',
+                nodes: Vec::new(),
+                model_name: Arc::from("NMOS"),
+                spice_deck: Arc::from(""),
+            },
+        };
+        assert_eq!(base_spice_name(&item), "m1");
+    }
 }

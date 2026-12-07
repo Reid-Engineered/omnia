@@ -40,8 +40,8 @@ SHA256_RE = re.compile(r"^([0-9a-f]{64})(?:\s+(.+))?$")
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 UTC_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 LOADAVG_RE = re.compile(r"^\d+\.\d+\s+\d+\.\d+\s+\d+\.\d+\s+\d+/\d+\s+\d+$")
-PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+\.\d+)\s+(\S.*)$")
-PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+\.\d+)\s*$")
+PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+(?:\.\d+)?)\s+(\S.*)$")
+PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+(?:\.\d+)?)\s*$")
 BAD_GOVERNORS = {"powersave", "ondemand", "conservative", "schedutil", "userspace"}
 
 # Frozen case list: (name, budget_id, expected_samples, budget_limit_ms_or_None)
@@ -425,7 +425,7 @@ def _make_mock_archive(root: Path, dev: bool = False) -> Path:
         "\n".join(f"2026-12-04T00:00:00Z {tag}" for tag in sched) + "\n",
         encoding="utf-8",
     )
-    snap = (
+    snap_5col = (
         "2026-12-04T00:00:00Z\n"
         "POWER_SUPPLY_NAME=AC\n"
         "POWER_SUPPLY_TYPE=Mains\n"
@@ -434,12 +434,25 @@ def _make_mock_archive(root: Path, dev: bool = False) -> Path:
         "0.10 0.10 0.10 1/100 123\n"
         "  PID  PPID COMMAND         %CPU ARGS\n"
         "    1     0 systemd          0.0 /sbin/init\n"
+        "  123   122 ps               100 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu\n"
     )
+    snap_4col = (
+        "2026-12-04T00:00:00Z\n"
+        "POWER_SUPPLY_NAME=AC\n"
+        "POWER_SUPPLY_TYPE=Mains\n"
+        "POWER_SUPPLY_ONLINE=1\n"
+        "performance\n"
+        "0.10 0.10 0.10 1/100 123\n"
+        "  PID  PPID COMMAND         %CPU\n"
+        "    1     0 systemd          0.0\n"
+        "  123   122 ps               100\n"
+    )
+    after_snap = snap_4col if dev else snap_5col
     for tag in sched:
         _, case_name = tag.split("-", 1)
         _, obs, _ = CASE_META[case_name]
-        (raw / f"{tag}.before.txt").write_text(snap, encoding="utf-8")
-        (raw / f"{tag}.after.txt").write_text(snap, encoding="utf-8")
+        (raw / f"{tag}.before.txt").write_text(snap_5col, encoding="utf-8")
+        (raw / f"{tag}.after.txt").write_text(after_snap, encoding="utf-8")
         rows = ["sample,ns"] + [f"{i},{100_000 + i}" for i in range(obs)]
         (raw / f"{tag}.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         if case_name.startswith(("sb3_", "sb4_")):
