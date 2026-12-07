@@ -909,12 +909,409 @@ read job state with `job_status`. EOF ends the session and cancels pending work;
 
 ### 11.6 App mode (A4)
 
-- A mutating request while a gesture is in progress is refused with `user_gesture_in_progress`
-  (retryable), so INV5 holds (AINV13).
-- Agent work runs between frames on the UI thread. A fork for a preview or job is taken there
-  and the work moves to the background executor; a stale result is dropped (D8).
-- A pending agent preview is drawn as ghosts in `OverlayView` while the approval dialog is
-  open (D7, INV11).
+Designed at A4.1 (2026-12-06; awaits owner sign-off at `HA4` before `A4.2`–`A4.5` start). Extends
+`D7`, `D8`, `INV5`, `INV6`, `INV11`, `AD1`–`AD14`, `AINV1`–`AINV13`, `UD3`, `UD5`, `UINV1`,
+`UINV6`, `UINV8`, `UINV12`, `UINV13`, and `plugin-plan.md` `ED11`/`EINV11`.
+
+Core rules:
+
+- A mutating request while a gesture is in progress is refused immediately with
+  `user_gesture_in_progress` (retryable), leaving `Doc` and `revision` unchanged (`INV5`, `AINV13`).
+- Agent work runs between frames on the UI thread. A `Doc::fork` for a preview, validation or job
+  is taken there and compute runs on GPUI's background executor; any stale result is dropped (`D8`).
+- A pending agent edit preview is drawn as ghosts in `OverlayView` while the in-app approval
+  dialog is open, with zero `SheetView` repaints (`D7`, `INV11`).
+
+#### 11.6.1 App host and UI-thread execution model (`A4.2`, `D8`)
+
+**Ownership and tab mapping.** `AgentHost` (`crates/omnia-app/src/agent_host.rs`) is a GPUI
+`Entity<AgentHost>` owned on the UI thread by the active `Shell` / `Workspace` window. It wraps
+`AgentService<AppDocHost>` (`AD1`, `AD13`), a background-task table, and the per-window approval
+queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic `DocHandle` to a
+`WeakEntity<Document>` (one `Workspace` tab owns one `Entity<Document>`, holding its `Entity<Doc>`,
+`Entity<SheetCanvas>`, attached `OverlayView`, `HistoryMark`, and `DocState`):
+
+- **Session attach and tab visibility.** When an agent session attaches over the local channel
+  (11.6.5), every open `DocState::Ready` tab in `Workspace` is bound into that session in tab
+  order (`d1`, `d2`, …, monotonic and never reused within the session, 11.1). Both the active tab
+  and non-active open tabs are addressable by `doc_id` because every tab retains its live
+  `Entity<Doc>`, `SheetCanvas` and `OverlayView` across tab switches (`UINV8`). User-opened tabs
+  bind into active sessions and emit `notifications/resources/list_changed`; user-closed tabs
+  remove their `DocHandle`, cancel pending jobs for that handle by system (`JobRegistry::cancel_document`,
+  11.5), dismiss any pending approval/ghosts for that tab, and emit `list_changed`.
+- **Tab lifecycle operations.** `omnia_new` and `omnia_open` create a new `Entity<Document>` tab
+  in `Workspace` (enforcing `AK6` on session-opened tabs and `AINV12` roots on `open`). `omnia_close`
+  closes the tab (requiring `discard_unsaved: true` and Tier-3 in-app approval when dirty). A
+  request targeting a tab in `DocState::Loading` or `DocState::Saving` is refused without mutating
+  it (`io_error`, retryable); a closed or dropped tab returns `document_not_found`.
+- **Non-destructive detach.** Unlike headless `HeadlessHost`, closing an agent session detaches
+  the session's `doc_id` bindings without closing the user's open tabs in `Workspace`.
+
+**UI-thread scheduling and background compute (`D8`, `AB3`).**
+
+- All `Entity<Doc>` borrows, `Doc::fork()` snapshots, gesture checks, and single-`Command` commits
+  (`Doc::apply`, `undo`, `redo`) execute on the UI thread inside foreground turns scheduled via
+  GPUI's foreground executor (`cx.spawn`) — never inside `Element::prepaint` or `Element::paint`.
+- Each foreground wakeup processes at most one bounded request/commit/poll step and yields back to
+  GPUI's event loop so pointer/keyboard input and frame draws (`B3`, `B5`, `B6`) interleave
+  cleanly between agent turns.
+- **Off-thread fork compute.** `validate`, `preview`, `render_svg`, `apply` pre-commit
+  forecast/diff/ghost building, `apply_job` `BatchJob` steps, and `sim_run` capture a `Doc::fork()`
+  together with `DocTarget { handle, base_revision, base_lineage }` and session `WiringPrefs` on
+  the UI thread, then run compute on `cx.background_executor()`.
+- **Copy-on-write discipline (`AD3`, `INV7`).** Every preview/job fork is dropped before the live
+  `Doc::apply` runs on the UI thread so single-owner mutations (`strong_count == 1`) stay
+  allocation-free on warm paths.
+- **Stale-result drop (`D8`, `AD4`, `CD18`).** When a background task returns to the UI thread,
+  `AgentHost` re-verifies that (1) the target `Entity<Document>` still exists and is
+  `DocState::Ready`, (2) `doc.revision() == base_revision` and `doc.lineage() == base_lineage`,
+  and (3) the call/session was not cancelled or disconnected. Any mismatch drops the background
+  result without touching `Doc` or `OverlayView` and answers `stale_revision {expected, actual}`
+  (or `document_not_found` / `cancelled`).
+
+**Syncing mutations with `Workspace` and `omnia-canvas` (`D7`, `AD2`, `AD5`, `UINV6`).**
+
+- `AppDocHost::{apply, undo, redo}` mutates `Entity<Doc>` solely through `Doc::apply`, `Doc::undo`
+  and `Doc::redo` (`AINV1`) inside `doc_entity.update(cx, ...)` and calls `cx.notify()` on the
+  `Entity<Doc>` only when a mutation succeeds.
+- Because `Document` already observes `Entity<Doc>` (`Document::sync`), notifying `Entity<Doc>`
+  updates `HistoryMark::Cursor` dirty state (`UINV6`), `can_undo`/`can_redo`, `(parts, nets)`
+  counts, `TabStrip`, `CommandState`, `StatusBar`, `TitleBar`, and `AutosaveState` recovery
+  triggers automatically; every agent commit is one ordinary undo step in the shared document
+  history (`AD5`, 11.1).
+- Immediately after a successful commit returns `Change`, `AppDocHost` calls
+  `overlay.update(cx, |overlay, cx| overlay.on_doc_change(&change, cx))` on that tab's attached
+  `OverlayView` (`canvas.read(cx).overlay()`). That applies `D7`'s dirty-rectangle filter so
+  `CachedSheet` (`SheetView`) repaints only when `change.dirty` intersects `camera.visible()`,
+  prunes removed items from hover/selection, closes any stale inline `LabelEditor`, refreshes
+  snap markers and net highlight, and clears stale agent ghosts.
+- On `omnia_save` success, `AppDocHost` updates `Document::set_path` (if changed) and
+  `Document::mark_saved_at(cursor, cx)` so the tab's modified dot and title stay synchronized with
+  the session's `saved_revision`.
+- `AgentHost` observes `DocumentEvent::{Changed, Saved}` on bound tabs to emit
+  `notifications/resources/updated` for subscribed `omnia://doc/{doc_id}*` URIs and to invalidate
+  any pending approval or ghost bound to an older revision.
+
+#### 11.6.2 Gesture gate (`A4.2`, `AINV13`, `INV5`, `E3.4`, `EINV11`)
+
+**Definition of an active user gesture.** A gesture is active for target `Entity<Document>` in
+`Workspace` when **any** of the following holds on the UI thread:
+
+| Category (`GestureBlockReason`) | Exact condition in `omnia-canvas` / `omnia-app` |
+| --- | --- |
+| `CanvasTool` | On target's `OverlayView`: `ToolState::Dragging(_)`, `ToolState::DraggingSegment(_)`, `ToolState::Wiring(w)` with `w.start.is_some()` (anchored uncommitted wire chain), `ToolState::Placing(p)` with `p.pressed`, `ToolState::Pasting(p)` with `p.pressed`, `ToolState::ZoomingArea(z)` with `z.is_dragging()`, or an active pointer `CaptureRecord` |
+| `RubberBand` | On target's `OverlayView`: `is_rubber_banding()` (`rubber_band().is_some()`) |
+| `InlineLabelEditor` | On target's `OverlayView`: `is_editing_label()` (`label_editor.is_some()`, uncommitted inline net-label edit) |
+| `CanvasNavigation` | On target's `SheetCanvas`: `navigator().is_dragging()` (middle-drag or Space+left-drag pan) or an active touch pan/pinch gesture (`gesture_start.is_some()`) |
+| `WorkspaceDrag` | On the owning `Workspace`: an active dock `Splitter` drag (`on_drag_start`..`on_drag_end`) or an active floating `InstrumentLayer` header drag (`drag.is_some()`) |
+
+Explicitly **not** an active gesture: `ToolState::Idle`, `ToolState::Hovering(_)`, `ToolState::Wiring`
+with `start.is_none()`, `Tool::Place`/`Tool::Label`/`Tool::ZoomArea` without an active press/drag
+or open inline editor, an existing static selection, or a non-editing `K13` camera ease-out
+animation (`SheetCanvas::is_animating()`).
+
+**Refusal contract (`AINV13`, `AINV4`, `AINV9`, `EINV11`).**
+
+- Checked immediately before every mutating operation (`apply`, `apply_job` at both enqueue and
+  final pre-commit in `JobRegistry::finalize_execution`, `undo`, `redo`, and `close` on the
+  target document) and before every `E3.4` plugin `PluginPatch` commit. Read-only operations
+  (`inspect`, `query`, `nets`, `validate`, `preview`, `route`, `snap`, `hit`, `render_svg`,
+  `sim_*`, `capabilities`, `request_status`, `job_status`, `job_cancel`) are never blocked by the
+  gesture gate (`AINV3`).
+- Refusal is **immediate** — never queued across the gesture (`plugin-plan.md` `ED11`, `EINV11`) —
+  returning `user_gesture_in_progress` (`retryable: true`, `details: {}`, hint
+  `"retry after the current gesture ends"`).
+- **Zero side effects:** `Doc` and `Doc::revision()` do not change (`AINV4`, `AINV13`),
+  `OverlayView` and `SheetView` are untouched, no idempotency entry is stored (11.2: retryable
+  failures are never cached), and no approval grant is consumed (`AINV9`).
+
+**Reusable shared API (`A4.2` and `E3.4`).**
+
+`omnia-canvas` exposes `OverlayView::has_active_gesture(&self) -> bool` and
+`SheetCanvas::has_active_gesture(&self, cx: &App) -> bool` covering the four canvas categories;
+`Workspace` tracks `splitter_dragging: bool` alongside `InstrumentLayer::is_dragging()`.
+`crates/omnia-app/src/agent_host.rs` exports one stateless UI-thread gate shared by both
+`AppDocHost::gesture_active` (`A4.2`) and `PluginController` (`E3.4`, `crates/omnia-app/src/plugins/mod.rs`):
+
+```rust
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GestureBlockReason {
+    CanvasTool,
+    RubberBand,
+    InlineLabelEditor,
+    CanvasNavigation,
+    WorkspaceDrag,
+}
+
+pub struct GestureGate;
+impl GestureGate {
+    pub fn active_reason(
+        workspace: &Workspace,
+        target: &Entity<Document>,
+        cx: &App,
+    ) -> Option<GestureBlockReason>;
+    pub fn is_active(workspace: &Workspace, target: &Entity<Document>, cx: &App) -> bool;
+    pub fn check(workspace: &Workspace, target: &Entity<Document>, cx: &App) -> Result<(), AgentError>;
+}
+```
+
+#### 11.6.3 Agent ghosts in `OverlayView` (`A4.3`, `D7`, `INV6`, `INV11`)
+
+**Module and dependency boundary.** `crates/omnia-canvas/src/overlay/agent.rs` (`A4.3`) renders
+pending agent edit previews inside `OverlayView`. Per section 5, `omnia-canvas` depends on
+neither `omnia-agent` nor any protocol type; it defines a plain geometry/diff snapshot built from
+`omnia-doc` types (`Part`, `Wire`, `Label`, `Pt`, `Rect`, `DocLineage`):
+
+```rust
+pub struct AgentGhostPart {
+    pub symbol: SymbolId,
+    pub at: Pt,
+    pub orient: Orient,
+    pub body: Rect,
+}
+
+pub struct AgentGhostMovedPart {
+    pub before_body: Rect,
+    pub after: AgentGhostPart,
+    pub text_only: bool, // SetText with unchanged geometry
+}
+
+pub struct AgentPreviewGhost {
+    pub base_revision: u64,
+    pub base_lineage: DocLineage,
+    pub added_parts: Vec<AgentGhostPart>,
+    pub moved_parts: Vec<AgentGhostMovedPart>,
+    pub removed_parts: Vec<Rect>,
+    pub added_wires: Vec<Wire>,
+    pub modified_wires: Vec<(Wire, Wire)>,    // (before, after)
+    pub removed_wires: Vec<Wire>,
+    pub added_labels: Vec<Label>,
+    pub modified_labels: Vec<(Label, Label)>, // (before, after)
+    pub removed_labels: Vec<Label>,
+    pub added_junctions: Vec<Pt>,             // K6 dots present in after-fork only
+    pub removed_junctions: Vec<Pt>,           // K6 dots present in before-doc only
+    pub dirty: Option<Rect>,
+}
+```
+
+`AgentHost` builds `AgentPreviewGhost` on the background preview fork (before dropping the fork)
+from `Change`'s `added`, `removed`, `edited_parts`, `modified_wires`, `modified_labels` and the
+`Doc::junctions()` set difference. All geometry is pre-resolved so painting `agent.rs` performs
+zero warm heap allocations (`B10`) and uses only device-pixel-snapped quads, `CachedSheet`
+symbol/dot alpha-mask sprites (`Window::paint_svg`), and `CachedSheet::text_cache()` — never
+`paint_path` or `canvas()` (`D4`, `INV7`).
+
+**Visual representation (`INV6`, `UINV1`, zero colour literals).** Every colour comes strictly
+from existing `omnia-theme` tokens (`GRAPHITE` and `GRAY`), with distinct border/shape cues so
+colour is never the sole differentiator:
+
+| Diff kind | `omnia-theme` tokens | Layer 1 (halos/tints) | Layer 2 (foreground) |
+| --- | --- | --- | --- |
+| Added parts, wires, labels, `K6` junctions | `stage/snap`, `stage/ink` | `stage/snap` fill halo (`0.18` parts/labels, `0.26` wires at `wire_halo_dev`) | Solid outline (`stage/snap` `0.90`, `SELECT_OUTLINE_PX`), symbol sprite or `K9` LOD box (`stage/ink` `0.65`), snapped wire quad (`stage/snap` `0.90`, `wire_width_dev`), label outline + anchor dot + text above `K9` LOD, `K6` junction dot (`stage/snap` `0.90`) |
+| Moved / modified parts, wires, labels | `stage/select`, `stage/select-halo`, `stage/ink`, `stage/ink-secondary` | `stage/select-halo` destination fill/wire halo (`0.24`) | Dashed origin footprint (`stage/ink-secondary` `0.55`) around `before`; solid destination outline (`stage/select` `0.90`) + symbol sprite (`stage/ink` `0.65`) / wire quad (`stage/select` `0.85`) / label anchor + text (`text_only` highlights the existing frame in `stage/select` + `stage/select-halo`) |
+| Removed parts, wires, labels, `K6` junctions | `mark/conflict` | `mark/conflict` tint/wire halo (`0.18` parts/labels, `0.22` wires) | Dashed outline (`mark/conflict` `0.90`) + horizontal centre strike-bar quad (`mark/conflict` `0.85`, 2 logical px snapped) on parts/labels; dashed snapped wire quads (`mark/conflict` `0.90`); hollow `K6` ring (`mark/conflict` `0.90`) for removed junctions |
+
+**Cache isolation (`INV11`, `D7`, `G6`).**
+
+- `OverlayView` stores `agent_ghost: Option<AgentPreviewGhost>` and exposes
+  `pub fn set_agent_ghost(&mut self, ghost: Option<AgentPreviewGhost>, cx: &mut Context<Self>)`.
+- Agent ghosts **never** mutate `CachedSheet::hidden` (`sync_hidden_items` is untouched) and
+  `set_agent_ghost` notifies **only** `OverlayView` (`cx.notify()`), never `self.sheet`.
+- Showing, updating, swapping, or clearing agent ghosts produces **0** `SheetView` paints
+  (`overlay.sheet_paint_count(cx)` delta == `0`, `INV11`).
+- Painted inside `OverlayLayer::paint` as two `window.paint_layer` passes (Layer 1 halos/tints,
+  Layer 2 foreground) immediately after selection/net-highlight and before tool snap markers.
+
+**Lifecycle and staleness.**
+
+- Mounted on the target tab's `OverlayView` when a Tier-1 edit approval becomes the active dialog
+  in `ModalLayer`.
+- Cleared immediately when: (1) the user clicks Approve or Reject (on Approve, the subsequent
+  `on_doc_change` repaints only the dirty viewport area of `SheetView`); (2) `OverlayView::on_doc_change`
+  observes `doc.revision() != ghost.base_revision || doc.lineage() != ghost.base_lineage`;
+  (3) `OverlayView::set_document` switches documents; or (4) the client cancels
+  (`notifications/cancelled` / `omnia_job_cancel`), disconnects, or the target tab closes.
+
+#### 11.6.4 Approval dialog and tier policy in app mode (`A4.3`, §12.2, `AD7`, `AQ7`, `AQ10`, `AINV9`)
+
+**Tier policy in app mode (`AD7`, `AQ4`, `AQ7`).** Headless mode keeps `Policy::headless` (`AQ4`:
+Tiers 0–2 allowed, Tier 3 `RequireEcho`). App mode runs `Policy::app(roots)` with interactive
+in-app approval enforced by `AgentHost` so the agent can never approve itself (`AD7`):
+
+| Tier | Operations | App-mode rule | Session auto-approve (`AQ7`) |
+| --- | --- | --- | --- |
+| 0 | Reads, `validate`, `preview`, `new`, `open` inside roots, clean `close`, `request_status`, `job_*`, `route`/`snap`/`hit`, `render_svg`, `sim_*` | Auto-allow (no dialog, no ghosts) | n/a |
+| 1 | `apply`, `apply_job` (pre-commit gate), `undo`, `redo` | Interactive approval dialog + `AgentPreviewGhost` on target tab, bound to `(doc_id, base_revision, base_lineage, preview_id/step)` via `effect_digest` (`AQ10`) | Opt-in `"Approve undoable edits for this session"` (off by default at every session start; memory-only, never persisted to `prefs.ron`; revocable anytime; resets on disconnect) |
+| 2 | `save` writing a new file inside roots (`WriteFile`) | Interactive approval dialog per request (no ghosts) | Never bypassed by Tier-1 session toggle |
+| 3 | `save` overwriting an existing file (`OverwriteFile`); dirty `close` with `discard_unsaved: true` (`DiscardUnsaved`) | Interactive approval dialog per request in the app window (`AD7`). Wire `ApprovalEcho` does **not** bypass the app dialog; dirty `close` still requires `discard_unsaved: true` before any dialog opens | Never bypassed by Tier-1 session toggle |
+
+**Two-phase non-blocking flow.** Because `AgentService` is synchronous (`AD1`, `AINV8`) while the
+GPUI UI thread must remain responsive to paint ghosts and handle modal input:
+
+1. **Prepare & validate first:** `apply` (and `undo`/`redo`) runs its fork preview and diff
+   off-thread before any dialog opens; `apply_job` returns `JobStarted` immediately (`A3.3`), runs
+   `BatchJob` steps on `cx.background_executor()`, and enters the approval gate once validation
+   succeeds (progress message `"awaiting approval"` while pending). Any invalid command,
+   `stale_revision`, `preview_mismatch`, `nothing_to_undo`/`nothing_to_redo`, `path_outside_root`,
+   or `user_gesture_in_progress` fails immediately without opening a dialog.
+2. **Present & await:** `AgentHost` issues a deterministic `(approval_id, effect_digest)` (`AQ10`)
+   and opens `AgentApprovalDialog` (`crates/omnia-app/src/approval.rs`) in `Shell`'s `ModalLayer`
+   (`ModalKind::AgentApproval`, `MODAL_PRIORITY = 100`), mounting `AgentPreviewGhost` for Tier-1
+   edits. If the target is a non-active tab, `Workspace` switches to that tab before showing the
+   dialog so the person directly inspects the ghosts.
+3. **Pre-commit re-check & single commit:** On `Approve`, `AgentHost` closes the dialog, clears
+   ghosts, and synchronously re-verifies on the UI thread: (a) target tab still exists and is
+   `DocState::Ready`; (b) `doc.revision() == base_revision` and `doc.lineage() == base_lineage`;
+   (c) `!GestureGate::is_active(...)` (`AINV13`); and (d) for `save`, re-validates canonical path
+   inside `Roots` (`AINV12`) and re-checks target file existence (a Tier-2 `WriteFile` whose target
+   appeared on disk mid-dialog refuses rather than silently overwriting). The one-shot grant is
+   consumed **strictly after** the guarded operation succeeds (`AINV9`): a stale, gesture-refused,
+   or `io_error` commit never burns an approval grant.
+
+**Dialog content, placement, and keyboard focus (`UD3`, `UD5`, `AD14`, `UINV1`, `UINV12`, `UINV13`).**
+
+- Built with `dialogs::dialog_card` and `dialogs::attach_dialog_nav`, using `omnia-theme` tokens
+  only (`UINV1`). Anchored inside `ModalLayer`'s occluding scrim (`active.shadow`, `UINV13`) at
+  the top-right inset (`16 px` margin from the sheet area) rather than dead-centre so the sheet
+  and its agent ghosts remain visible for inspection while pointer/scroll input behind the scrim
+  is still blocked (`UINV13`).
+- **Displayed fields** (all document-derived strings rendered strictly as inert data values, never
+  spliced into instructions, `AD14`):
+  - Tier icon (`mark/conflict` for Tier 3, `stage/select` for Tier 1/2), static operation heading
+    (e.g. `"Approve agent edit"`, `"Approve file overwrite"`), and queue indicator (`"1 of N"` when
+    `N > 1`).
+  - Target tab name (`Document::name()`), `doc_id`, `base_revision`, and for Tier 2/3 file
+    operations the resolved display path and explicit destructive warning text.
+  - For Tier 1: operation count and static operation-kind breakdown (e.g. `2 place_part, 3 add_wires`),
+    diff counts (`+added`, `~modified`, `-removed` across parts/wires/labels), `"nets changed"`
+    badge when `change.nets_changed`, and a `"diff truncated"` notice when `diff.truncated`.
+  - Monospace verification row showing `approval_id` (`ap-<n>`) and `effect_digest` (`ed-<16 hex>`).
+  - Tier 1 only: `"Approve undoable edits for this session"` checkbox (unchecked by default, `AQ7`).
+  - Action buttons: **`Reject`** (safe default focus, matching `UnsavedDialog`'s `Cancel` rule in
+    `UINV13`) and **`Approve`** (primary variant for Tier 1/2; conflict-accented destructive
+    confirmation for Tier 3).
+- **Focus and modal interaction (`UD3`, `UQ14`, `UINV12`, `UINV13`):**
+  - Opens via `ModalLayer::open_dialog(view, dialog.default_focus(), on_cancel, window, cx)`,
+    dismissing any open menu/popover first (`Workspace::dismiss_chrome`). `KeyContext::Dialog`
+    and `attach_dialog_nav` trap `Tab`/`Shift+Tab`/`Left`/`Right` within the dialog controls;
+    `Enter` activates the focused control (`Reject` by default); `Esc` (`NavCancel`) triggers
+    `Reject`. Closing calls `ModalLayer::close_and_restore(window, cx)`.
+  - **No gesture interruption:** `AgentHost` never opens `AgentApprovalDialog` (or switches tabs)
+    while any active gesture is running in the active window or while another modal (`UnsavedDialog`,
+    `ErrorDialog`, `PreferencesDialog`, etc.) is open; the item stays queued until the window is
+    idle and modal-free. If an urgent user modal (`CloseDirty`/`QuitDirty`) opens over an active
+    approval, the approval is deferred back to the front of the queue with its ghosts cleared (or
+    rejected cleanly on quit).
+- **Rejection, cancellation, timeout, and queueing:**
+  - `Reject` / `Esc` dismisses the dialog, clears ghosts, drops the pending challenge, and returns
+    `approval_denied` (`retryable: false`; for `apply_job`, the job ends `failed` with
+    `approval_denied`). Because `approval_denied` is non-retryable, a keyed replay under the same
+    `idempotency_key` returns the stored refusal without re-prompting (11.2).
+  - Live revision/lineage change or tab close while the dialog is open immediately dismisses the
+    dialog, clears ghosts, and returns `stale_revision` / `document_not_found`.
+  - Client `notifications/cancelled`, `omnia_job_cancel`, or bridge disconnect immediately
+    dismisses the dialog, clears ghosts, and ends the call/job as `cancelled` /
+    `cancelled_by_client` / `cancelled_by_system`.
+  - **No auto-approve timeout:** the dialog never times out into approval; it waits until the user
+    decides or the client cancels/disconnects.
+  - **Queueing:** FIFO `VecDeque<PendingApproval>` capped at `MAX_PENDING_APPROVALS = 64` per
+    session (matching `approval.rs`; excess concurrent requests fail with `limit_exceeded`). At
+    most one dialog is open and only the head item's ghosts are drawn. Before presenting the next
+    queued item, stale or cancelled entries are pruned silently; if the user enabled Tier-1
+    session auto-approve on the previous item, queued Tier-1 items for that session still run the
+    full pre-commit revision/lineage/gesture check so edits planned against an earlier revision
+    fail cleanly with `stale_revision`.
+
+#### 11.6.5 Local channel bridge and security boundary alignment (`A4.4`, §12.2)
+
+**CLI attach surface (`crates/omnia-cli/src/bridge.rs`).**
+
+- `omnia mcp --attach`, `omnia serve --attach`, and `omnia call --attach` connect to a running
+  `omnia-app` instance over the local channel instead of instantiating an in-process
+  `HeadlessHost` (without `--attach`, A1–A3 headless behavior is unchanged). An optional
+  `--app-token-file PATH` flag (for isolated integration tests only) overrides discovery while
+  still enforcing every token-file security check below.
+- `omnia-cli` stays GPUI-free and async-runtime-free (`AINV8`, `AD1`): plain blocking `std`
+  I/O threads and OS IPC primitives, with zero domain logic. On attach/detach, `mcp.rs` emits
+  `notifications/tools/list_changed` per section 10.4.
+
+**Endpoint and token file locations and permissions (§12.2).**
+
+| Platform | Runtime directory (owner-only, created `0700` / owner-only DACL) | Transport endpoint | Token descriptor file |
+| --- | --- | --- | --- |
+| Linux | `$XDG_RUNTIME_DIR/omnia` (fail closed if `$XDG_RUNTIME_DIR` is unset/invalid; **never** fall back to `/tmp`) | Unix domain socket `agent.sock` (`0600`) | `agent.token` (`0600`) |
+| macOS (dev parity) | `$XDG_RUNTIME_DIR/omnia` if set, else `$HOME/Library/Application Support/Omnia/run` (`0700`; **never** `/tmp`) | Unix domain socket `agent.sock` (`0600`) | `agent.token` (`0600`) |
+| Windows | `%LOCALAPPDATA%\Omnia\run` (owner-only DACL, inheritance disabled; **never** `%TEMP%`) | Local named pipe `\\.\pipe\omnia-agent-<user-hash>-<pid>` (`PIPE_REJECT_REMOTE_CLIENTS`, owner-only DACL) | `agent.token` (owner-only DACL) |
+
+- If loopback TCP is ever compiled for diagnostic use, both listener and bridge bind/connect
+  literally to `127.0.0.1` (never `localhost` or any name that may resolve to `::1`, §12.2).
+- **Token generation and descriptor:** On startup of the local listener (`crates/omnia-app/src/agent_ipc.rs`),
+  `omnia-app` generates a fresh 256-bit (32-byte, 64 lowercase hex) session token from the OS
+  CSPRNG (`BCryptGenRandom` on Windows, `/dev/urandom` on POSIX — zero new external crates) and
+  writes `{"v":1,"pid":<u32>,"endpoint":"...","token":"<64 hex>"}` atomically into `agent.token`
+  with owner-only permissions. Tokens are never logged or echoed in errors.
+- **Fail-closed token file verification (`A4.4` done-when, §12.2):** Before reading `agent.token`,
+  `bridge.rs` inspects both the parent runtime directory and the token file (via `symlink_metadata`,
+  and on POSIX `O_NOFOLLOW` + `fstat` on the opened file descriptor to close TOCTOU):
+  1. Rejects any symlink (on the token file or runtime directory).
+  2. Rejects any non-regular file (directory, FIFO, socket, device).
+  3. Rejects any file not owned by the current OS user (`uid == geteuid()` on POSIX; owner SID ==
+     current user SID on Windows).
+  4. Rejects any file accessible by group or others (`mode & 0o077 != 0` on POSIX; any non-owner /
+     non-SYSTEM ACE on Windows).
+  5. Has **no fallback path**: any failure prints a concise diagnostic to `stderr` and exits with
+     code `1`.
+
+**Framing, authentication, and disconnect cleanup.**
+
+- **Framing:** Length-prefixed frames: `u32` big-endian payload length (strictly capped at `AK2` =
+  8 MiB; any frame header > `AK2` closes the connection immediately without allocating) followed
+  by compact UTF-8 JSON.
+- **Mandatory first-frame handshake:** The bridge sends
+  `{"type":"hello","protocol":1,"token":"<64 hex>","client":"mcp"|"serve"|"call"}`.
+  `agent_ipc.rs` compares tokens in constant time; on mismatch or malformed hello it closes the
+  connection immediately with no reply. On match, `AgentHost` opens one `SessionId`, binds the
+  open `Workspace` tabs, and replies `{"type":"welcome","protocol":1,"session_id":<u64>,"docs":[...]}`.
+- **Channel messages:** Bridge → App: `request {id, form, payload, progress_token?}`,
+  `cancel {id}`, `subscribe {uris}`, `unsubscribe {uris}`, `ping`. App → Bridge:
+  `response {id, response}`, `progress {id, progress_token, progress}`, `resource_updated {uri}`,
+  `resources_list_changed`, `pong`, `shutdown`.
+- **Disconnect and shutdown cleanup:** On bridge EOF/error, `agent_ipc.rs` notifies `AgentHost` on
+  the UI thread, which closes that `SessionId` (detaching tab handles without closing user tabs),
+  cancels all active jobs for that session by system (`CancelReason::System`), dismisses any open
+  or queued approvals for that session, clears active ghosts from `OverlayView`, and drops the
+  session's Tier-1 auto-approve flag. On app quit, `AgentHost` sends `shutdown`, cancels active
+  jobs, stops the listener, and removes `agent.sock` and `agent.token`.
+- **Security alignment (§12.2):** File `open`/`save` remain bounded to configured app roots
+  (`Roots::empty()` by default if none are configured, refusing arbitrary disk paths per `AINV12`
+  while keeping already-open tabs addressable by `doc_id`); no GUI input injection (`AD9`), no
+  project-process access (`AD10`), all document text stays untrusted data (`AD14`), and all
+  Tier-1/2/3 approvals execute strictly inside the app window (`AD7`).
+
+#### 11.6.6 `HA4` sign-off checklist
+
+Owner decisions to confirm at `HA4` before `A4.2` begins (each item shows the designed default):
+
+1. **Agent ghost visual grammar (11.6.3):** `stage/snap` solid + ink sprite for additions,
+   `stage/select` + dashed `stage/ink-secondary` origin footprint for moves/edits, and
+   `mark/conflict` dashed frame + horizontal strike-bar / hollow junction ring for removals —
+   strictly existing `omnia-theme` tokens (`INV6`), zero `CachedSheet` repaints (`INV11`).
+2. **Approval dialog layout and safe default (11.6.4):** Top-right inset inside `ModalLayer`'s
+   occluding scrim (leaving the schematic centre and ghosts visible while blocking sheet input per
+   `UINV13`), `Reject` as the default-focused button (`Enter`/`Esc` safe), monospace
+   `approval_id`/`effect_digest` row, and Tier-1-only session toggle (`AQ7`, never persisted, never
+   bypassing Tier 2 or Tier 3).
+3. **Background-tab approval switching (11.6.4):** Switching `Workspace` to the target tab when
+   presenting its approval modal (only when no active gesture or other modal is open in the window)
+   so the user always inspects ghosts on screen before approving.
+4. **Gesture gate scope (11.6.2):** Blocking mutations during active canvas drags, anchored wire
+   chains (`start.is_some()`), pressed place/paste/zoom-area drags, rubber-band selection, open
+   inline label editors, canvas pan/pinch drags, and workspace splitter/instrument drags — shared
+   verbatim between `A4.2` (`AINV13`) and `E3.4` (`EINV11`), while allowing mutations during
+   passive hover and non-editing camera animations.
+5. **Local channel attach and default roots (11.6.5):** Explicit `--attach` flag on `omnia`
+   subcommands, fail-closed owner-only token file with no `/tmp` or `%TEMP%` fallback, and
+   `Roots::empty()` default for app-mode file paths unless explicit roots are configured.
 
 ## 12. Security and trust
 
