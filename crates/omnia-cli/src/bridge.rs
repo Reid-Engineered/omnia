@@ -123,7 +123,7 @@ impl BridgeClient {
     ) -> io::Result<Self> {
         let token_path = resolve_token_path(explicit_token_file)?;
         let desc = read_verified_token_file(&token_path)?;
-        let mut stream = connect_endpoint(&desc.endpoint)?;
+        let mut stream = connect_endpoint(&desc.endpoint, &token_path)?;
         let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
 
         let hello = serde_json::to_vec(&json!({
@@ -347,7 +347,10 @@ impl BridgeClient {
 
 fn run_reader(stream: &mut PlatformStream, shared: &Arc<SharedState>) {
     let mut saw_shutdown = false;
-    while let Ok(bytes) = read_frame(stream) {
+    while !shared.closed.load(Ordering::Acquire) {
+        let Ok(bytes) = read_frame(stream) else {
+            break;
+        };
         let Ok(val) = parse_strict(&bytes) else {
             break;
         };
@@ -993,8 +996,72 @@ mod platform_unix {
         Ok(unsafe { stat.assume_init() })
     }
 
-    pub(super) fn connect_endpoint(endpoint: &str) -> io::Result<PlatformStream> {
+    pub(super) fn connect_endpoint(
+        endpoint: &str,
+        token_path: &Path,
+    ) -> io::Result<PlatformStream> {
         let path = Path::new(endpoint);
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "local socket endpoint must be an absolute path",
+            ));
+        }
+        let expected_parent = token_path.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "token path has no parent directory",
+            )
+        })?;
+        let sock_parent = path.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket endpoint has no parent directory",
+            )
+        })?;
+        if path.file_name() != Some(std::ffi::OsStr::new("agent.sock")) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "local socket endpoint must be named agent.sock",
+            ));
+        }
+        // Verify the socket's parent directory (without following symlinks) is the exact same
+        // inode as the already-verified `token_path` parent runtime directory.
+        let c_expected = CString::new(expected_parent.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in runtime dir path"))?;
+        let c_sock_parent = CString::new(sock_parent.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in socket dir path"))?;
+        let expected_fd = unsafe {
+            libc::open(
+                c_expected.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if expected_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let expected_owned = unsafe { OwnedFd::from_raw_fd(expected_fd) };
+        let sock_parent_fd = unsafe {
+            libc::open(
+                c_sock_parent.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if sock_parent_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sock_parent_owned = unsafe { OwnedFd::from_raw_fd(sock_parent_fd) };
+        let expected_st = fstat_fd(expected_owned.as_raw_fd())?;
+        let sock_parent_st = fstat_fd(sock_parent_owned.as_raw_fd())?;
+        if expected_st.st_dev != sock_parent_st.st_dev
+            || expected_st.st_ino != sock_parent_st.st_ino
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "local socket must reside inside the verified runtime directory",
+            ));
+        }
+
         let meta = fs::symlink_metadata(path).map_err(|e| {
             io::Error::new(
                 e.kind(),
@@ -1034,9 +1101,11 @@ mod platform_windows {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{
         ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
+        INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
-    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::Authorization::{
+        GetSecurityInfo, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
+    };
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
         CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
@@ -1049,7 +1118,7 @@ mod platform_windows {
         FILE_FLAG_OVERLAPPED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FILE_TYPE_PIPE, FlushFileBuffers,
         GetFileInformationByHandle, GetFileType, OPEN_EXISTING, READ_CONTROL, ReadFile,
-        SYNCHRONIZE, WriteFile,
+        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, SYNCHRONIZE, WriteFile,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
@@ -1057,7 +1126,8 @@ mod platform_windows {
         ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
+        WaitForMultipleObjects, WaitForSingleObject,
     };
 
     struct LocalFreeGuard(PSECURITY_DESCRIPTOR);
@@ -1072,10 +1142,25 @@ mod platform_windows {
 
     pub(super) struct PlatformStream {
         handle: Arc<OwnedHandle>,
+        stop_event: Arc<OwnedHandle>,
         read_timeout: Option<Duration>,
     }
 
     impl PlatformStream {
+        fn new(handle: OwnedHandle) -> io::Result<Self> {
+            // SAFETY: manual-reset event initialized unsignaled for shutdown coordination.
+            let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if ev_raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let stop_event = Arc::new(unsafe { OwnedHandle::from_raw_handle(ev_raw) });
+            Ok(Self {
+                handle: Arc::new(handle),
+                stop_event,
+                read_timeout: None,
+            })
+        }
+
         pub(super) fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
             self.read_timeout = timeout;
             Ok(())
@@ -1084,6 +1169,7 @@ mod platform_windows {
         pub(super) fn try_clone_reader(&self) -> Option<Self> {
             Some(Self {
                 handle: Arc::clone(&self.handle),
+                stop_event: Arc::clone(&self.stop_event),
                 read_timeout: self.read_timeout,
             })
         }
@@ -1091,17 +1177,25 @@ mod platform_windows {
         pub(super) fn shutdown_handle(&self) -> StreamShutdown {
             StreamShutdown {
                 handle: Arc::clone(&self.handle),
+                stop_event: Arc::clone(&self.stop_event),
             }
+        }
+
+        fn is_stopped(&self) -> bool {
+            unsafe { WaitForSingleObject(self.stop_event.as_raw_handle(), 0) != WAIT_TIMEOUT }
         }
     }
 
     pub(super) struct StreamShutdown {
         handle: Arc<OwnedHandle>,
+        stop_event: Arc<OwnedHandle>,
     }
 
     impl StreamShutdown {
         pub(super) fn shutdown(&self) {
-            // SAFETY: cancels pending overlapped I/O on the shared pipe handle.
+            // SAFETY: signal stop_event before cancelling pending overlapped I/O so `run_reader`
+            // never enters a blocking wait between `read_frame` calls.
+            let _ = unsafe { SetEvent(self.stop_event.as_raw_handle()) };
             let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), null()) };
         }
     }
@@ -1110,6 +1204,12 @@ mod platform_windows {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             if buf.is_empty() {
                 return Ok(0);
+            }
+            if self.is_stopped() {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "pipe read stopped",
+                ));
             }
             let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
             if ev_raw.is_null() {
@@ -1142,8 +1242,9 @@ mod platform_windows {
             let timeout_ms = self.read_timeout.map_or(INFINITE, |d| {
                 u32::try_from(d.as_millis()).unwrap_or(u32::MAX)
             });
-            // SAFETY: `ev` is live.
-            let wait = unsafe { WaitForSingleObject(ev.as_raw_handle(), timeout_ms) };
+            let handles = [ev.as_raw_handle(), self.stop_event.as_raw_handle()];
+            // SAFETY: `ev` and `stop_event` are live.
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
             if wait != WAIT_OBJECT_0 {
                 let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
                 let mut unused: u32 = 0;
@@ -1170,6 +1271,12 @@ mod platform_windows {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             if buf.is_empty() {
                 return Ok(0);
+            }
+            if self.is_stopped() {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "pipe write stopped",
+                ));
             }
             let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
             if ev_raw.is_null() {
@@ -1199,7 +1306,19 @@ mod platform_windows {
             if err != ERROR_IO_PENDING {
                 return Err(io::Error::from_raw_os_error(err as i32));
             }
-            let _ = unsafe { WaitForSingleObject(ev.as_raw_handle(), INFINITE) };
+            let handles = [ev.as_raw_handle(), self.stop_event.as_raw_handle()];
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+            if wait != WAIT_OBJECT_0 {
+                let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
+                let mut unused: u32 = 0;
+                let _ = unsafe {
+                    GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut unused, 1)
+                };
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "pipe write interrupted on shutdown",
+                ));
+            }
             // SAFETY: `overlapped` completed.
             if unsafe {
                 GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut written, 1)
@@ -1226,7 +1345,7 @@ mod platform_windows {
         Ok(wide)
     }
 
-    fn current_user_sid() -> io::Result<Vec<u8>> {
+    pub(super) fn current_user_sid() -> io::Result<Vec<u8>> {
         let mut token_raw: HANDLE = null_mut();
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_raw) } == 0 {
             return Err(io::Error::last_os_error());
@@ -1280,8 +1399,9 @@ mod platform_windows {
         Ok(buf)
     }
 
-    fn verify_windows_owner_and_dacl(
+    pub(super) fn verify_windows_owner_and_dacl(
         handle: HANDLE,
+        obj_type: SE_OBJECT_TYPE,
         label: &str,
         user_sid: &[u8],
         system_sid: &[u8],
@@ -1292,7 +1412,7 @@ mod platform_windows {
         let rc = unsafe {
             GetSecurityInfo(
                 handle,
-                SE_FILE_OBJECT,
+                obj_type,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &mut owner_sid,
                 null_mut(),
@@ -1425,6 +1545,7 @@ mod platform_windows {
         }
         verify_windows_owner_and_dacl(
             parent_handle.as_raw_handle(),
+            SE_FILE_OBJECT,
             "runtime directory",
             &user_sid,
             &system_sid,
@@ -1490,6 +1611,7 @@ mod platform_windows {
         }
         verify_windows_owner_and_dacl(
             file_handle.as_raw_handle(),
+            SE_FILE_OBJECT,
             "token file",
             &user_sid,
             &system_sid,
@@ -1497,23 +1619,45 @@ mod platform_windows {
         read_bounded_file(File::from(file_handle), token_path)
     }
 
-    pub(super) fn connect_endpoint(endpoint: &str) -> io::Result<PlatformStream> {
-        if !endpoint.starts_with(r"\\.\pipe\omnia-agent-") {
+    pub(super) fn is_valid_pipe_suffix(suffix: &str) -> bool {
+        let Some((hash, pid_str)) = suffix.split_once('-') else {
+            return false;
+        };
+        hash.len() == 16
+            && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && !pid_str.is_empty()
+            && pid_str.bytes().all(|b| b.is_ascii_digit())
+            && pid_str.parse::<u32>().is_ok()
+    }
+
+    pub(super) fn connect_endpoint(
+        endpoint: &str,
+        _token_path: &Path,
+    ) -> io::Result<PlatformStream> {
+        let Some(suffix) = endpoint.strip_prefix(r"\\.\pipe\omnia-agent-") else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid local named pipe endpoint",
             ));
+        };
+        if !is_valid_pipe_suffix(suffix) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid local named pipe endpoint suffix",
+            ));
         }
+        let user_sid = current_user_sid()?;
+        let system_sid = local_system_sid()?;
         let wide: Vec<u16> = endpoint.encode_utf16().chain(std::iter::once(0)).collect();
         for _ in 0..10 {
             let raw = unsafe {
                 CreateFileW(
                     wide.as_ptr(),
-                    GENERIC_READ | GENERIC_WRITE,
+                    GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
                     0,
                     null(),
                     OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                     null_mut(),
                 )
             };
@@ -1525,10 +1669,14 @@ mod platform_windows {
                         "endpoint is not a named pipe",
                     ));
                 }
-                return Ok(PlatformStream {
-                    handle: Arc::new(handle),
-                    read_timeout: None,
-                });
+                verify_windows_owner_and_dacl(
+                    handle.as_raw_handle(),
+                    SE_KERNEL_OBJECT,
+                    "named pipe endpoint",
+                    &user_sid,
+                    &system_sid,
+                )?;
+                return PlatformStream::new(handle);
             }
             let err = unsafe { GetLastError() };
             if err == ERROR_PIPE_BUSY {
@@ -1778,6 +1926,322 @@ mod tests {
         assert_eq!(resp.revision(), Some(0));
         drop(client);
         server.join().expect("server thread");
+
+        // Endpoint pointing outside the token's runtime directory or wrong filename is refused.
+        let escaped_tok = base.join("escaped.token");
+        let elsewhere = temp_dir("elsewhere");
+        write_owner_only_dir(&elsewhere);
+        let elsewhere_sock = elsewhere.join("agent.sock");
+        let _elsewhere_listener = UnixListener::bind(&elsewhere_sock).expect("bind elsewhere");
+        write_token_file(&escaped_tok, &elsewhere_sock.to_string_lossy(), 0o600);
+        assert!(BridgeClient::connect(ClientKind::Call, Some(&escaped_tok), None).is_err());
+
+        let wrong_name = base.join("evil.sock");
+        write_token_file(&escaped_tok, &wrong_name.to_string_lossy(), 0o600);
+        assert!(BridgeClient::connect(ClientKind::Call, Some(&escaped_tok), None).is_err());
+
+        let _ = fs::remove_dir_all(&elsewhere);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    mod windows_tests {
+        use super::*;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::Foundation::{
+            ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Security::Authorization::{SE_FILE_OBJECT, SetSecurityInfo};
+        use windows_sys::Win32::Security::{
+            ACL, ACL_REVISION, AddAccessAllowedAce, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
+            InitializeAcl, InitializeSecurityDescriptor, PROTECTED_DACL_SECURITY_INFORMATION, PSID,
+            SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+            SECURITY_DESCRIPTOR_REVISION, SECURITY_MAX_SID_SIZE, SetSecurityDescriptorControl,
+            SetSecurityDescriptorDacl, WinWorldSid,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING, PIPE_ACCESS_DUPLEX, READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
+        };
+        use windows_sys::Win32::System::Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        };
+
+        fn build_dacl(allow_world: bool) -> (Vec<u8>, Vec<u32>, SECURITY_DESCRIPTOR) {
+            let user_sid = super::super::platform_windows::current_user_sid().expect("user sid");
+            let mut acl_buf = vec![0u32; 128];
+            let acl_bytes = (acl_buf.len() * std::mem::size_of::<u32>()) as u32;
+            let acl_ptr = acl_buf.as_mut_ptr().cast::<ACL>();
+            assert_ne!(
+                unsafe { InitializeAcl(acl_ptr, acl_bytes, ACL_REVISION) },
+                0
+            );
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAce(
+                        acl_ptr,
+                        ACL_REVISION,
+                        FILE_ALL_ACCESS,
+                        user_sid.as_ptr() as PSID,
+                    )
+                },
+                0
+            );
+            if allow_world {
+                let mut world_sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+                let mut size = world_sid.len() as u32;
+                assert_ne!(
+                    unsafe {
+                        CreateWellKnownSid(
+                            WinWorldSid,
+                            null_mut(),
+                            world_sid.as_mut_ptr() as PSID,
+                            &mut size,
+                        )
+                    },
+                    0
+                );
+                assert_ne!(
+                    unsafe {
+                        AddAccessAllowedAce(
+                            acl_ptr,
+                            ACL_REVISION,
+                            FILE_ALL_ACCESS,
+                            world_sid.as_ptr() as PSID,
+                        )
+                    },
+                    0
+                );
+            }
+            let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+            let sd_ptr = (&raw mut sd).cast::<core::ffi::c_void>();
+            assert_ne!(
+                unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) },
+                0
+            );
+            assert_ne!(
+                unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, acl_ptr, 0) },
+                0
+            );
+            assert_ne!(
+                unsafe {
+                    SetSecurityDescriptorControl(sd_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED)
+                },
+                0
+            );
+            (user_sid, acl_buf, sd)
+        }
+
+        fn set_protected_dacl(path: &Path, allow_world: bool) {
+            use std::os::windows::ffi::OsStrExt;
+            let (_sid, acl_buf, _sd) = build_dacl(allow_world);
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let raw = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC | SYNCHRONIZE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                    null_mut(),
+                )
+            };
+            assert_ne!(raw, INVALID_HANDLE_VALUE, "open path for DACL");
+            let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+            let rc = unsafe {
+                SetSecurityInfo(
+                    handle.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    acl_buf.as_ptr().cast::<ACL>(),
+                    null(),
+                )
+            };
+            assert_eq!(rc, 0, "SetSecurityInfo failed: {rc}");
+        }
+
+        #[test]
+        fn windows_refuses_directory_and_permissive_dacl_token_files() {
+            let base = temp_dir("win_verify");
+            let rt = base.join("rt");
+            fs::create_dir_all(&rt).expect("mkdir rt");
+            set_protected_dacl(&rt, false);
+
+            let pipe_name = format!(
+                r"\\.\pipe\omnia-agent-0123456789abcdef-{}",
+                std::process::id()
+            );
+            let token_path = rt.join("agent.token");
+            let payload = serde_json::to_vec(&json!({
+                "v": 1,
+                "pid": std::process::id(),
+                "endpoint": pipe_name,
+                "token": TEST_TOKEN,
+            }))
+            .expect("json");
+            fs::write(&token_path, &payload).expect("write token");
+            set_protected_dacl(&token_path, false);
+
+            let desc = read_verified_token_file(&token_path).expect("owner-only passes");
+            assert_eq!(desc.endpoint, pipe_name);
+
+            // Directory in place of token file is refused.
+            let dir_token = rt.join("dir.token");
+            fs::create_dir_all(&dir_token).expect("mkdir dir token");
+            set_protected_dacl(&dir_token, false);
+            assert!(read_verified_token_file(&dir_token).is_err());
+
+            // Token file accessible to Everyone (WinWorldSid) is refused without leaking secret.
+            set_protected_dacl(&token_path, true);
+            let err = read_verified_token_file(&token_path)
+                .err()
+                .expect("world-accessible token file must be refused");
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            assert!(!err.to_string().contains(TEST_TOKEN));
+
+            // Runtime directory accessible to Everyone is refused.
+            set_protected_dacl(&token_path, false);
+            set_protected_dacl(&rt, true);
+            let err = read_verified_token_file(&token_path)
+                .err()
+                .expect("world-accessible runtime dir must be refused");
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+            set_protected_dacl(&rt, false);
+            let _ = fs::remove_dir_all(&base);
+        }
+
+        #[test]
+        fn windows_named_pipe_round_trip_and_endpoint_validation() {
+            use std::os::windows::ffi::OsStrExt;
+
+            // Validate suffix rejection against path traversal / extra separators.
+            assert!(!super::super::platform_windows::is_valid_pipe_suffix(
+                r"..\other"
+            ));
+            assert!(!super::super::platform_windows::is_valid_pipe_suffix(
+                "0123456789abcdef-notpid"
+            ));
+            assert!(!super::super::platform_windows::is_valid_pipe_suffix(
+                "short-123"
+            ));
+            assert!(super::super::platform_windows::is_valid_pipe_suffix(
+                "0123456789abcdef-42"
+            ));
+
+            let base = temp_dir("win_pipe");
+            let rt = base.join("rt");
+            fs::create_dir_all(&rt).expect("mkdir rt");
+            set_protected_dacl(&rt, false);
+
+            let pipe_name = format!(
+                r"\\.\pipe\omnia-agent-0123456789abcdef-{}",
+                std::process::id()
+            );
+            let token_path = rt.join("agent.token");
+            let payload = serde_json::to_vec(&json!({
+                "v": 1,
+                "pid": std::process::id(),
+                "endpoint": pipe_name,
+                "token": TEST_TOKEN,
+            }))
+            .expect("json");
+            fs::write(&token_path, &payload).expect("write token");
+            set_protected_dacl(&token_path, false);
+
+            let (_sid, _acl, mut sd) = build_dacl(false);
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: (&raw mut sd).cast(),
+                bInheritHandle: 0,
+            };
+            let wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
+            let raw_pipe = unsafe {
+                CreateNamedPipeW(
+                    wide.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    PIPE_UNLIMITED_INSTANCES,
+                    65_536,
+                    65_536,
+                    0,
+                    &sa,
+                )
+            };
+            assert_ne!(raw_pipe, INVALID_HANDLE_VALUE, "CreateNamedPipeW");
+            let pipe_handle = unsafe { OwnedHandle::from_raw_handle(raw_pipe) };
+
+            let server = thread::spawn(move || {
+                let connected =
+                    unsafe { ConnectNamedPipe(pipe_handle.as_raw_handle(), null_mut()) };
+                if connected == 0 {
+                    assert_eq!(unsafe { GetLastError() }, ERROR_PIPE_CONNECTED);
+                }
+                let mut stream = File::from(pipe_handle);
+                let mut service = omnia_agent::AgentService::headless();
+                let session = service.open_session();
+                let _ = service.handle(
+                    session,
+                    &Request::from_slice(br#"{"op":"new","params":{}}"#).unwrap(),
+                );
+
+                let hello: Value =
+                    serde_json::from_slice(&read_frame(&mut stream).expect("hello")).expect("json");
+                assert_eq!(hello["token"], TEST_TOKEN);
+                let welcome = serde_json::to_vec(&json!({
+                    "type": "welcome",
+                    "protocol": 1,
+                    "session_id": session.as_u64(),
+                    "docs": [{"doc_id": "d1", "path": "a.om", "revision": 0, "dirty": true}]
+                }))
+                .unwrap();
+                write_frame(&mut stream, &welcome).expect("welcome");
+
+                let ping: Value =
+                    serde_json::from_slice(&read_frame(&mut stream).expect("ping")).expect("json");
+                assert_eq!(ping["type"], "ping");
+                write_frame(&mut stream, br#"{"type":"pong"}"#).expect("pong");
+
+                let req_msg: Value =
+                    serde_json::from_slice(&read_frame(&mut stream).expect("req")).expect("json");
+                let payload_bytes = serde_json::to_vec(&req_msg["payload"]).unwrap();
+                let parsed = Request::from_slice(&payload_bytes).unwrap();
+                let resp_val: Value =
+                    serde_json::from_str(&service.handle(session, &parsed).to_json()).unwrap();
+                write_frame(
+                    &mut stream,
+                    &serde_json::to_vec(&json!({
+                        "type": "response",
+                        "id": req_msg["id"],
+                        "response": resp_val
+                    }))
+                    .unwrap(),
+                )
+                .expect("resp");
+            });
+
+            let client =
+                BridgeClient::connect(ClientKind::Call, Some(&token_path), None).expect("connect");
+            client.ping().expect("ping");
+            let req = Request::from_slice(
+                br#"{"op":"inspect","params":{"doc_id":"d1","include":["summary"]}}"#,
+            )
+            .unwrap();
+            let resp = client.request(Form::Envelope, &req).expect("inspect");
+            assert!(resp.outcome().is_ok());
+            drop(client);
+            server.join().expect("server");
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 }

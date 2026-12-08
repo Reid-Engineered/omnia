@@ -671,10 +671,12 @@ impl<'a> Server<'a> {
             };
             match event {
                 McpEvent::Stdin(incoming) => {
-                    let incoming = incoming?;
-                    let res = self.process(incoming, pending, out);
+                    // Release bounded 1-line lookahead BEFORE running `process()` so an in-flight
+                    // `tools/call` does not prevent `read_input_attached` from observing a
+                    // `notifications/cancelled` frame for the active call.
                     let _ = ack.send(());
-                    res?;
+                    let incoming = incoming?;
+                    self.process(incoming, pending, out)?;
                 }
                 McpEvent::Bridge(ev) => {
                     if self.process_bridge_event(ev, out)? {
@@ -718,6 +720,11 @@ impl<'a> Server<'a> {
         }
         self.handshake_subs
             .retain(|u| subscribed_doc_id(u).is_none_or(|id| live.contains(&id)));
+        for listener in self.stateless_listeners.values_mut() {
+            listener
+                .resource_subscriptions
+                .retain(|u| subscribed_doc_id(u).is_none_or(|id| live.contains(&id)));
+        }
     }
 
     fn process(
@@ -5431,5 +5438,223 @@ mod tests {
             tools_changed_count >= 2,
             "expected attach+detach tools/list_changed, got {tools_changed_count}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a4_4_serve_attached_forwards_in_flight_cancellation_and_prunes_stateless_subs() {
+        use std::io::BufReader;
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        struct ChannelReader {
+            rx: mpsc::Receiver<Vec<u8>>,
+            cur: Vec<u8>,
+            pos: usize,
+        }
+
+        impl io::Read for ChannelReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                while self.pos >= self.cur.len() {
+                    match self.rx.recv() {
+                        Ok(next) => {
+                            self.cur = next;
+                            self.pos = 0;
+                        }
+                        Err(_) => return Ok(0),
+                    }
+                }
+                let avail = &self.cur[self.pos..];
+                let n = avail.len().min(buf.len());
+                buf[..n].copy_from_slice(&avail[..n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "omcp_cancel_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+
+        let sock = dir.join("agent.sock");
+        let token_path = dir.join("agent.token");
+        let secret = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+        let payload = serde_json::to_vec(&json!({
+            "v": 1,
+            "pid": std::process::id(),
+            "endpoint": sock.to_string_lossy(),
+            "token": secret,
+        }))
+        .expect("token");
+        std::fs::write(&token_path, payload).expect("write token");
+        std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod token");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod sock");
+
+        let (req_seen_tx, req_seen_rx) = mpsc::channel();
+        let (cancel_seen_tx, cancel_seen_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let _ = service.handle(
+                session,
+                &Request::from_slice(br#"{"op":"new","params":{}}"#).unwrap(),
+            );
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("hello"))
+                    .unwrap();
+            crate::bridge::write_frame(
+                &mut stream,
+                &serde_json::to_vec(&json!({
+                    "type": "welcome",
+                    "protocol": 1,
+                    "session_id": session.as_u64(),
+                    "docs": [{"doc_id": "d1", "path": "a.om", "revision": 0, "dirty": false}]
+                }))
+                .unwrap(),
+            )
+            .expect("welcome");
+
+            // Wait for `request` first, notify test, then wait for `cancel` BEFORE replying.
+            let req_msg: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("req"))
+                    .unwrap();
+            assert_eq!(req_msg["type"], "request");
+            let req_id = req_msg["id"].as_u64().expect("req id");
+            let _ = req_seen_tx.send(req_id);
+
+            let cancel_msg: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("cancel"))
+                    .unwrap();
+            assert_eq!(cancel_msg["type"], "cancel");
+            assert_eq!(cancel_msg["id"], req_id);
+            let _ = cancel_seen_tx.send(());
+
+            // Answer with cancelled error once `cancel` has been received.
+            let cancelled_err = Request::from_slice(
+                br#"{"op":"inspect","params":{"doc_id":"d1","include":["summary"]}}"#,
+            )
+            .unwrap();
+            let token = CancelToken::new();
+            token.cancel_by_client();
+            let mut noop = omnia_agent::NoopProgress;
+            let mut call = CallContext::new(&token, &mut noop);
+            let resp_val: Value = serde_json::from_str(
+                &service
+                    .handle_in_cx(session, &cancelled_err, Form::Arguments, &mut call)
+                    .to_json(),
+            )
+            .unwrap();
+            crate::bridge::write_frame(
+                &mut stream,
+                &serde_json::to_vec(&json!({
+                    "type": "response",
+                    "id": req_id,
+                    "response": resp_val
+                }))
+                .unwrap(),
+            )
+            .expect("response");
+            crate::bridge::write_frame(&mut stream, br#"{"type":"shutdown"}"#).expect("shutdown");
+        });
+
+        let bridge = crate::bridge::BridgeClient::connect(
+            crate::bridge::ClientKind::Mcp,
+            Some(&token_path),
+            None,
+        )
+        .expect("connect");
+
+        let (in_tx, in_rx) = mpsc::channel();
+        let reader = BufReader::new(ChannelReader {
+            rx: in_rx,
+            cur: Vec::new(),
+            pos: 0,
+        });
+        let mcp_thread = thread::spawn(move || {
+            let mut out = Vec::new();
+            serve_attached(bridge, reader, &mut out).expect("serve_attached");
+            String::from_utf8(out).expect("utf8")
+        });
+
+        in_tx
+            .send(format!("{}\n", handshake_init("2025-11-25")).into_bytes())
+            .unwrap();
+        in_tx
+            .send(format!("{}\n", initialized_notif()).into_bytes())
+            .unwrap();
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"omnia_inspect\",\"arguments\":{\"doc_id\":\"d1\",\"include\":[\"summary\"]}}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+
+        // Wait until the app mock server receives `request` and is holding the call in flight.
+        let _req_id = req_seen_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("app received in-flight request");
+
+        // Send `notifications/cancelled` while `tools/call` id=2 is still pending.
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        cancel_seen_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("app must receive IPC cancel while tools/call is in flight");
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(in_tx);
+
+        let _stdout = mcp_thread.join().expect("mcp thread");
+        server.join().expect("server thread");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Also verify `apply_welcome_docs` prunes closed docs from `stateless_listeners`.
+        let mut service = AgentService::headless();
+        let session = service.open_session();
+        let mut server = Server::new(&mut service, session);
+        let d1: DocId = "d1".parse().unwrap();
+        let d2: DocId = "d2".parse().unwrap();
+        let mut subs = BTreeSet::new();
+        subs.insert("omnia://doc/d1".to_owned());
+        subs.insert("omnia://doc/d2".to_owned());
+        subs.insert("omnia://docs".to_owned());
+        server.stateless_listeners.insert(
+            RequestId::Int(10),
+            ListenStream {
+                resources_list_changed: true,
+                tools_list_changed: false,
+                resource_subscriptions: subs,
+            },
+        );
+        server.apply_welcome_docs(&[crate::bridge::WelcomeDoc {
+            doc_id: d1,
+            path: None,
+            revision: 0,
+            dirty: false,
+        }]);
+        let remaining = &server
+            .stateless_listeners
+            .get(&RequestId::Int(10))
+            .unwrap()
+            .resource_subscriptions;
+        assert!(remaining.contains("omnia://doc/d1"));
+        assert!(remaining.contains("omnia://docs"));
+        assert!(!remaining.contains("omnia://doc/d2"));
+        let _ = d2;
     }
 }
