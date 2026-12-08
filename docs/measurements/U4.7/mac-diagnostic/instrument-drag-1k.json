@@ -1,0 +1,114 @@
+{
+ "schema": 1,
+ "kind": "ui",
+ "config": {
+  "sheet": "1k",
+  "script": "instrument-drag",
+  "docs": 1,
+  "iterations": 600,
+  "warmup": 60,
+  "window_logical": [
+   1440.0,
+   900.0
+  ],
+  "scene_counts": false
+ },
+ "environment": {
+  "gpu": null,
+  "fullscreen": false,
+  "os": "macos",
+  "arch": "aarch64",
+  "logical_cpus": 10,
+  "scale_factor": 2.0,
+  "viewport_logical": [
+   1440.0,
+   900.0
+  ],
+  "viewport_device": [
+   2880.0,
+   1800.0
+  ],
+  "refresh_hz": 120.0
+ },
+ "frames": {
+  "drawn": 600,
+  "on_time": 600,
+  "late": 0,
+  "unmeasured": 0,
+  "wall_s": 5.0024
+ },
+ "details": {
+  "modality_switches": 0,
+  "refresh_interval_ms": 8.3333,
+  "view_renders": {
+   "shell": 600,
+   "modal": 0,
+   "workspace": 600,
+   "title_bar": 0,
+   "menu_bar": 0,
+   "toolbar": 0,
+   "tab_strip": 0,
+   "status_bar": 0,
+   "readouts": 0,
+   "toast_layer": 0,
+   "instrument_strip": 0,
+   "panels": 0,
+   "canvases": 0,
+   "sheet_paints": 0
+  },
+  "frame_x": {
+   "min": 24.0,
+   "max": 224.0,
+   "travel": 200.0
+  }
+ },
+ "warnings": [],
+ "metrics": {
+  "frame_ms": {
+   "mean": 1.5467,
+   "p50": 1.3568,
+   "p95": 2.9245,
+   "p99": 3.5164,
+   "max": 5.3494
+  },
+  "draw_ms": {
+   "mean": 1.5253,
+   "p50": 1.3445,
+   "p95": 2.8836,
+   "p99": 3.4304,
+   "max": 5.3248
+  },
+  "dirty_to_present_ms": {
+   "mean": 1.7209,
+   "p50": 1.4889,
+   "p95": 3.3874,
+   "p99": 3.9936,
+   "max": 5.4641
+  },
+  "present_interval_ms": {
+   "mean": 8.3339,
+   "p50": 8.4541,
+   "p95": 10.2728,
+   "p99": 10.9363,
+   "max": 12.3617
+  },
+  "max_frame_ms": 5.3494,
+  "late_frames": 0,
+  "missed_refreshes": 0,
+  "present_intervals_over_2_5_refreshes": 0,
+  "max_present_interval_ms": 12.3617,
+  "work_missed_refreshes": 0,
+  "dispatch_ms": {
+   "mean": 0.0334,
+   "p50": 0.0147,
+   "p95": 0.1496,
+   "p99": 0.2472,
+   "max": 0.5629
+  },
+  "sheet_paints": 0,
+  "shell_sheet_paints": 0,
+  "modality_paints": 0,
+  "max_sheet_paints_per_frame": 0,
+  "heap_peak_mb": 27.3566
+ }
+}

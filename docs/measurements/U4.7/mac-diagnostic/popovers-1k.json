@@ -1,0 +1,110 @@
+{
+ "schema": 1,
+ "kind": "ui",
+ "config": {
+  "sheet": "1k",
+  "script": "popovers",
+  "docs": 1,
+  "iterations": 240,
+  "warmup": 12,
+  "window_logical": [
+   1440.0,
+   900.0
+  ],
+  "scene_counts": false
+ },
+ "environment": {
+  "gpu": null,
+  "fullscreen": false,
+  "os": "macos",
+  "arch": "aarch64",
+  "logical_cpus": 10,
+  "scale_factor": 2.0,
+  "viewport_logical": [
+   1440.0,
+   900.0
+  ],
+  "viewport_device": [
+   2880.0,
+   1800.0
+  ],
+  "refresh_hz": 120.0
+ },
+ "frames": {
+  "drawn": 240,
+  "on_time": 240,
+  "late": 0,
+  "unmeasured": 0,
+  "wall_s": 2.0103
+ },
+ "details": {
+  "modality_switches": 0,
+  "refresh_interval_ms": 8.3333,
+  "view_renders": {
+   "shell": 240,
+   "modal": 0,
+   "workspace": 240,
+   "title_bar": 0,
+   "menu_bar": 0,
+   "toolbar": 240,
+   "tab_strip": 0,
+   "status_bar": 0,
+   "readouts": 0,
+   "toast_layer": 0,
+   "instrument_strip": 0,
+   "panels": 0,
+   "canvases": 0,
+   "sheet_paints": 0
+  },
+  "picker_popover": "InUse"
+ },
+ "warnings": [],
+ "metrics": {
+  "frame_ms": {
+   "mean": 1.6642,
+   "p50": 1.3732,
+   "p95": 3.6618,
+   "p99": 4.3213,
+   "max": 4.3991
+  },
+  "draw_ms": {
+   "mean": 1.6503,
+   "p50": 1.3599,
+   "p95": 3.6413,
+   "p99": 4.2885,
+   "max": 4.3663
+  },
+  "dirty_to_present_ms": {
+   "mean": 1.7998,
+   "p50": 1.4828,
+   "p95": 3.8318,
+   "p99": 4.6039,
+   "max": 4.7759
+  },
+  "present_interval_ms": {
+   "mean": 8.381,
+   "p50": 8.5443,
+   "p95": 10.6496,
+   "p99": 11.7719,
+   "max": 18.2682
+  },
+  "max_frame_ms": 4.3991,
+  "late_frames": 0,
+  "missed_refreshes": 1,
+  "present_intervals_over_2_5_refreshes": 0,
+  "max_present_interval_ms": 18.2682,
+  "work_missed_refreshes": 0,
+  "dispatch_ms": {
+   "mean": 0.0397,
+   "p50": 0.0233,
+   "p95": 0.1593,
+   "p99": 0.2448,
+   "max": 0.2854
+  },
+  "sheet_paints": 0,
+  "shell_sheet_paints": 0,
+  "modality_paints": 0,
+  "max_sheet_paints_per_frame": 0,
+  "heap_peak_mb": 25.4617
+ }
+}
