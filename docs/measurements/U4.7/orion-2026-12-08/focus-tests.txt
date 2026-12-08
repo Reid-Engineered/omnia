@@ -1,0 +1,19 @@
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 56s
+     Running tests/focus.rs (/home/marcus/omnia/target/debug/deps/focus-8398feed36057ccb)
+
+running 11 tests
+test u4_5_multi_frame_esc_from_lower_frame_returns_focus_to_sheet ... ok
+test u4_5_home_and_empty_workspace_esc_keep_keyboard_alive ... ok
+test u4_5_switching_to_home_under_open_modal_restores_home_focus ... ok
+test u4_5_open_instrument_frame_releases_key_target_for_dialogs_and_home_search ... ok
+test u4_5_instrument_key_target_allows_enter_and_arrows_on_focused_chrome ... ok
+test uinv12_esc_returns_focus_and_key_target ... ok
+test u4_5_disabling_focused_control_or_closing_focused_tab_keeps_keyboard_alive ... ok
+test uq14_pointer_activation_keeps_focus_and_zero_shell_paints ... ok
+test uinv12_tab_and_shift_tab_cycle_workspace_in_order ... ok
+test ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token ... ok
+test uinv3_every_registry_action_executes_from_keyboard_alone ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.78s
+
