@@ -23,18 +23,22 @@
 
 use crate::{
     Workspace,
-    document::{DocState, Document},
+    document::{DocState, Document, DocumentEvent},
 };
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, SharedString, Task, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId, EventEmitter, SharedString,
+    Subscription, Task, WeakEntity, Window,
 };
 use omnia_agent::{
-    AgentError, AgentService, CallContext, CancelToken, DocHandle, DocHost, ErrorKind, JobState,
-    NoopProgress, Policy, Request, Response, SessionId,
+    AgentError, AgentService, CallContext, CancelToken, DocHandle, DocHost, ErrorKind, Form, JobId,
+    JobState, NoopProgress, Policy, Request, Response, SessionId,
     schema::{DocId, Operation, Output},
 };
 use omnia_doc::{Change, Command, CommandError, Doc};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 /// Why a person's gesture blocks a mutation (mcp-plan.md 11.6.2). Checked in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,11 +162,29 @@ pub struct AppDocHost {
     next: u64,
     /// `close_session` is running: `remove` unbinds instead of closing the tab.
     detaching: bool,
+    /// Handles still referenced by other active sessions during `close_session`.
+    keep_on_detach: BTreeSet<DocHandle>,
     /// Handles whose tab disappeared since the last turn, for job cancellation.
     gone: Vec<DocHandle>,
 }
 
 impl AppDocHost {
+    /// Returns the existing handle for `document` or binds a fresh monotonic handle to it.
+    pub(crate) fn bind_tab(
+        &mut self,
+        document: &Entity<Document>,
+    ) -> Result<DocHandle, AgentError> {
+        if let Some(existing) = self.handle_of(document) {
+            return Ok(existing);
+        }
+        let h = DocHandle(self.next);
+        self.next = self.next.checked_add(1).ok_or_else(|| {
+            AgentError::with_message(ErrorKind::Internal, "document handles exhausted")
+        })?;
+        self.slots
+            .insert(h, Slot::new(Binding::Tab(document.downgrade()), None));
+        Ok(h)
+    }
     /// The tab bound to `h`, while it is open.
     pub fn document(&self, h: DocHandle) -> Option<Entity<Document>> {
         match &self.slots.get(&h)?.binding {
@@ -328,6 +350,9 @@ impl DocHost for AppDocHost {
     fn remove(&mut self, h: DocHandle) -> Result<(), AgentError> {
         if self.detaching {
             // Non-destructive detach (11.6.1): the person's tab stays open.
+            if self.keep_on_detach.contains(&h) {
+                return Ok(());
+            }
             return self
                 .slots
                 .remove(&h)
@@ -422,14 +447,37 @@ impl NewTabNames {
     }
 }
 
+/// Document metadata returned on attach and `resources_list_changed` (mcp-plan.md 11.6.5).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachedDoc {
+    pub doc_id: DocId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub revision: u64,
+    pub dirty: bool,
+}
+
+/// Notifications emitted by [`AgentHost`] for attached local-channel bridges (A4.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentHostEvent {
+    DocsListChanged { session: SessionId },
+    DocUpdated { session: SessionId, doc_id: DocId },
+    JobUpdated { session: SessionId, job_id: JobId },
+}
+
 /// The agent service hosted by one app window (mcp-plan.md 11.6.1).
 pub struct AgentHost {
     window: AnyWindowHandle,
     workspace: WeakEntity<Workspace>,
     service: AgentService<AppDocHost>,
     sessions: Vec<SessionId>,
+    attached_sessions: BTreeSet<SessionId>,
+    workspace_sub: Option<Subscription>,
+    tab_subs: BTreeMap<EntityId, Subscription>,
     names: NewTabNames,
 }
+
+impl EventEmitter<AgentHostEvent> for AgentHost {}
 
 impl AgentHost {
     /// A host for `workspace` in `window` with `policy` (the in-app approval policy arrives
@@ -440,6 +488,9 @@ impl AgentHost {
             workspace,
             service: AgentService::new(AppDocHost::default(), policy),
             sessions: Vec::new(),
+            attached_sessions: BTreeSet::new(),
+            workspace_sub: None,
+            tab_subs: BTreeMap::new(),
             names: NewTabNames::default(),
         }
     }
@@ -456,12 +507,58 @@ impl AgentHost {
         session
     }
 
+    /// Starts an attached local-channel session and binds every open `DocState::Ready` tab in
+    /// `Workspace` in tab order (`AK6`, monotonic non-reused `DocId`s, mcp-plan.md 11.6.1).
+    pub fn open_attached_session(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (SessionId, Vec<AttachedDoc>) {
+        let session = self.open_session();
+        self.attached_sessions.insert(session);
+        self.ensure_workspace_observers(cx);
+        self.bind_open_tabs_into(session, cx);
+        let docs = self.session_docs_snapshot(session, cx);
+        (session, docs)
+    }
+
+    /// Current metadata snapshot of every document bound in `session` (`omnia://docs` shape).
+    pub fn session_docs_snapshot(&self, session: SessionId, cx: &App) -> Vec<AttachedDoc> {
+        self.service
+            .session_docs(session)
+            .into_iter()
+            .filter_map(|entry| {
+                let document = self.service.host().document(entry.handle)?;
+                let doc_ref = document.read(cx);
+                let revision = doc_ref.doc().read(cx).revision();
+                let path = entry
+                    .path
+                    .clone()
+                    .or_else(|| doc_ref.path().map(Path::to_path_buf))
+                    .map(|p| p.display().to_string());
+                Some(AttachedDoc {
+                    doc_id: entry.doc_id,
+                    path,
+                    revision,
+                    dirty: revision != entry.saved_revision,
+                })
+            })
+            .collect()
+    }
+
     /// Ends a session without closing any tab (non-destructive detach, 11.6.1). Its jobs are
     /// cancelled. False if there was no such session.
     pub fn close_session(&mut self, session: SessionId) -> bool {
         self.sessions.retain(|s| *s != session);
+        self.attached_sessions.remove(&session);
+        let keep: BTreeSet<DocHandle> = self
+            .sessions
+            .iter()
+            .flat_map(|&s| self.service.session_docs(s).into_iter().map(|d| d.handle))
+            .collect();
         self.service.host_mut().detaching = true;
+        self.service.host_mut().keep_on_detach = keep;
         let closed = self.service.close_session(session);
+        self.service.host_mut().keep_on_detach.clear();
         self.service.host_mut().detaching = false;
         closed
     }
@@ -479,16 +576,29 @@ impl AgentHost {
         req: &Request,
         cx: &mut Context<Self>,
     ) -> Response {
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        let mut call = CallContext::new(&cancel, &mut sink);
+        self.handle_with_cx(session, req, Form::Envelope, &mut call, cx)
+    }
+
+    /// Answers one request in `form` with the caller's cancellation and progress context (D8,
+    /// A4.4), advancing background jobs and emitting host events as needed.
+    pub fn handle_with_cx(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        form: Form,
+        call: &mut CallContext<'_>,
+        cx: &mut Context<Self>,
+    ) -> Response {
         self.names.opening = match req.op() {
             Operation::Open(args) => Some(PathBuf::from(&args.path)),
             _ => None,
         };
         let response = self.turn(cx, |service, names| {
             let before = service.host().next;
-            let cancel = CancelToken::new();
-            let mut sink = NoopProgress;
-            let mut call = CallContext::new(&cancel, &mut sink);
-            let response = service.handle_cx(session, req, &mut call);
+            let response = service.handle_in_cx(session, req, form, call);
             if let Some(path) = names.opening.take()
                 && let Ok(Output::Document(info)) = response.outcome()
                 && service.host().next > before
@@ -501,6 +611,7 @@ impl AgentHost {
         match response {
             Some(response) => {
                 self.after_save(session, &response, cx);
+                self.emit_call_events(session, req, &response, cx);
                 response
             }
             None => closed_window(),
@@ -523,13 +634,21 @@ impl AgentHost {
     /// Advances `session`'s next active job by one step in one turn. `None` when no job is
     /// active.
     pub fn poll_job(&mut self, session: SessionId, cx: &mut Context<Self>) -> Option<JobState> {
-        self.turn(cx, |service, _| {
-            let cancel = CancelToken::new();
-            let mut sink = NoopProgress;
-            let mut call = CallContext::new(&cancel, &mut sink);
-            service.poll_job(session, &mut call)
-        })
-        .flatten()
+        let state = self
+            .turn(cx, |service, _| {
+                let cancel = CancelToken::new();
+                let mut sink = NoopProgress;
+                let mut call = CallContext::new(&cancel, &mut sink);
+                service.poll_job(session, &mut call)
+            })
+            .flatten();
+        if let Some(state) = &state {
+            cx.emit(AgentHostEvent::JobUpdated {
+                session,
+                job_id: state.job_id,
+            });
+        }
+        state
     }
 
     /// Steps `session`'s jobs one foreground turn at a time until none is active.
@@ -562,12 +681,18 @@ impl AgentHost {
             .ok()
             .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
         let gone = std::mem::take(&mut self.service.host_mut().gone);
+        let mut changed = BTreeSet::new();
         for h in gone {
             for &session in &self.sessions {
-                if let Some(jobs) = self.service.jobs_mut(session) {
-                    jobs.cancel_document(h);
+                if self.service.unbind_handle(session, h).is_some()
+                    && self.attached_sessions.contains(&session)
+                {
+                    changed.insert(session);
                 }
             }
+        }
+        for session in changed {
+            cx.emit(AgentHostEvent::DocsListChanged { session });
         }
         result
     }
@@ -589,6 +714,181 @@ impl AgentHost {
             document.mark_saved_at(cursor, cx);
         });
     }
+
+    fn emit_call_events(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        response: &Response,
+        cx: &mut Context<Self>,
+    ) {
+        if response.outcome().is_err() {
+            return;
+        }
+        match (req.op(), response.outcome()) {
+            (Operation::New(_) | Operation::Open(_), Ok(Output::Document(_)))
+            | (Operation::Close(_), Ok(Output::Closed(_))) => {
+                cx.emit(AgentHostEvent::DocsListChanged { session });
+            }
+            (Operation::Save(_), Ok(Output::Saved(_))) => {
+                if let Some(doc_id) = response.doc_id() {
+                    cx.emit(AgentHostEvent::DocUpdated { session, doc_id });
+                }
+                cx.emit(AgentHostEvent::DocsListChanged { session });
+            }
+            (Operation::ApplyJob(_), Ok(Output::JobStarted(job)))
+            | (Operation::SimRun(_), Ok(Output::SimRun(job))) => {
+                cx.emit(AgentHostEvent::DocsListChanged { session });
+                cx.emit(AgentHostEvent::JobUpdated {
+                    session,
+                    job_id: job.job_id,
+                });
+                self.pump_jobs(session, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn ensure_workspace_observers(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_sub.is_some() {
+            return;
+        }
+        let Some(ws) = self.workspace.upgrade() else {
+            return;
+        };
+        let sub = cx.observe(&ws, |host, ws, cx| host.sync_workspace_tabs(&ws, cx));
+        self.workspace_sub = Some(sub);
+        self.sync_workspace_tabs(&ws, cx);
+    }
+
+    fn bind_open_tabs_into(&mut self, session: SessionId, cx: &App) -> bool {
+        let Some(ws) = self.workspace.upgrade() else {
+            return false;
+        };
+        let docs: Vec<Entity<Document>> = ws.read(cx).documents().to_vec();
+        let mut changed = false;
+        for doc in docs {
+            if doc.read(cx).state() != DocState::Ready {
+                continue;
+            }
+            if let Some(h) = self.service.host().handle_of(&doc)
+                && self.service.doc_id_for_handle(session, h).is_some()
+            {
+                continue;
+            }
+            let (path, saved_rev) = tab_metadata(&doc, cx);
+            let Ok(h) = self.service.host_mut().bind_tab(&doc) else {
+                break;
+            };
+            if self.service.bind_doc(session, h, path, saved_rev).is_ok() {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn sync_workspace_tabs(&mut self, ws: &Entity<Workspace>, cx: &mut Context<Self>) {
+        let docs: Vec<Entity<Document>> = ws.read(cx).documents().to_vec();
+        let live_ids: BTreeSet<EntityId> = docs.iter().map(Entity::entity_id).collect();
+        self.tab_subs.retain(|id, _| live_ids.contains(id));
+        for doc in &docs {
+            let id = doc.entity_id();
+            self.tab_subs
+                .entry(id)
+                .or_insert_with(|| cx.subscribe(doc, Self::on_document_event));
+        }
+
+        let mut changed_sessions = BTreeSet::new();
+        let attached: Vec<SessionId> = self.attached_sessions.iter().copied().collect();
+        for session in &attached {
+            if self.bind_open_tabs_into(*session, cx) {
+                changed_sessions.insert(*session);
+            }
+        }
+
+        let stale_handles: Vec<DocHandle> = self
+            .service
+            .host()
+            .slots
+            .iter()
+            .filter_map(|(&h, slot)| match &slot.binding {
+                Binding::Tab(weak) => {
+                    let still_open = weak.upgrade().is_some_and(|d| docs.contains(&d));
+                    (!still_open).then_some(h)
+                }
+                Binding::Pending => None,
+            })
+            .collect();
+        for h in stale_handles {
+            for &session in &self.sessions {
+                if self.service.unbind_handle(session, h).is_some()
+                    && self.attached_sessions.contains(&session)
+                {
+                    changed_sessions.insert(session);
+                }
+            }
+            self.service.host_mut().slots.remove(&h);
+        }
+
+        for session in changed_sessions {
+            cx.emit(AgentHostEvent::DocsListChanged { session });
+        }
+    }
+
+    fn on_document_event(
+        &mut self,
+        document: Entity<Document>,
+        event: &DocumentEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DocumentEvent::Loaded => {
+                if let Some(ws) = self.workspace.upgrade() {
+                    self.sync_workspace_tabs(&ws, cx);
+                }
+            }
+            DocumentEvent::Changed => {
+                let Some(h) = self.service.host().handle_of(&document) else {
+                    return;
+                };
+                for &session in &self.attached_sessions {
+                    if let Some(doc_id) = self.service.doc_id_for_handle(session, h) {
+                        cx.emit(AgentHostEvent::DocUpdated { session, doc_id });
+                    }
+                }
+            }
+            DocumentEvent::Saved => {
+                let Some(h) = self.service.host().handle_of(&document) else {
+                    return;
+                };
+                let path = document.read(cx).path().map(Path::to_path_buf);
+                let rev = document.read(cx).doc().read(cx).revision();
+                for &session in &self.attached_sessions {
+                    if self
+                        .service
+                        .mark_handle_saved(session, h, path.clone(), rev)
+                        && let Some(doc_id) = self.service.doc_id_for_handle(session, h)
+                    {
+                        cx.emit(AgentHostEvent::DocUpdated { session, doc_id });
+                        cx.emit(AgentHostEvent::DocsListChanged { session });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn tab_metadata(document: &Entity<Document>, cx: &App) -> (Option<PathBuf>, u64) {
+    let doc_ref = document.read(cx);
+    let path = doc_ref.path().map(Path::to_path_buf);
+    let rev = doc_ref.doc().read(cx).revision();
+    let saved_rev = if doc_ref.is_modified(cx) {
+        if rev == 0 { u64::MAX } else { rev - 1 }
+    } else {
+        rev
+    };
+    (path, saved_rev)
 }
 
 /// Checks every bound tab out, runs `f`, and checks them back in even when `f` panics, so a

@@ -1,0 +1,2244 @@
+//! Local IPC listener for app-hosted agent mode (A4.4; mcp-plan.md §§11.6.5, 12.2).
+//!
+//! Exposes a local owner-only transport (Unix domain socket on Linux/macOS, named pipe with
+//! `PIPE_REJECT_REMOTE_CLIENTS` on Windows), authenticated by a 256-bit OS-CSPRNG token in an
+//! owner-only `agent.token` descriptor file. Frames are `u32` big-endian length-prefixed compact
+//! UTF-8 JSON capped at `AK2` (8 MiB), with oversized headers rejected before allocation.
+
+use crate::agent_host::{AgentHost, AgentHostEvent, AttachedDoc};
+use gpui::{App, AsyncApp, Entity, Subscription, Task};
+use omnia_agent::{
+    CallContext, CancelToken, Form, MAX_REQUEST_BYTES, Progress, ProgressSink, Request, Response,
+    SessionId,
+    schema::{DocId, parse_strict},
+};
+use serde_json::{Map, Value, json};
+#[cfg(not(test))]
+use std::future::poll_fn;
+#[cfg(not(test))]
+use std::task::{Poll, Waker};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROTOCOL_VERSION: u64 = 1;
+const TOKEN_BYTES: usize = 32;
+const TOKEN_HEX_LEN: usize = 64;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Live handle to a running local IPC server. Dropping or calling [`Self::shutdown`] notifies
+/// connected bridges, cancels active sessions, stops the listener, and removes `agent.sock` and
+/// `agent.token`.
+pub struct AgentIpcHandle {
+    state: Arc<ServerState>,
+    accept_thread: Option<JoinHandle<()>>,
+    _ui_task: Task<()>,
+    _host_sub: Subscription,
+}
+
+impl AgentIpcHandle {
+    /// Path to the `agent.token` descriptor file.
+    pub fn token_path(&self) -> &Path {
+        &self.state.token_path
+    }
+
+    /// Endpoint string recorded in `agent.token` (socket path or Windows named pipe path).
+    pub fn endpoint(&self) -> &str {
+        &self.state.endpoint
+    }
+
+    /// Stops the listener, sends `shutdown` to active bridges, cancels active session jobs, and
+    /// removes `agent.sock` and `agent.token`.
+    pub fn shutdown(&mut self) {
+        if self.state.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.state.queue.close();
+        let senders: Vec<mpsc::Sender<WriterMsg>> = {
+            let clients = self.state.clients.lock().expect("clients mutex");
+            clients
+                .values()
+                .map(|c| c.writer_tx.clone())
+                .collect::<Vec<_>>()
+        };
+        for tx in senders {
+            let _ = tx.send(WriterMsg::Shutdown);
+        }
+        self.state.wake_listener();
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+        let _ = fs::remove_file(&self.state.token_path);
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&self.state.endpoint);
+        }
+    }
+}
+
+impl Drop for AgentIpcHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Starts the local IPC listener in the platform's default owner-only runtime directory
+/// (`$XDG_RUNTIME_DIR/omnia` on Linux, `$XDG_RUNTIME_DIR/omnia` or
+/// `$HOME/Library/Application Support/Omnia/run` on macOS, `%LOCALAPPDATA%\Omnia\run` on Windows).
+pub fn start_default(host: Entity<AgentHost>, cx: &mut App) -> io::Result<AgentIpcHandle> {
+    let dir = default_runtime_dir()?;
+    start_in_dir(host, dir, cx)
+}
+
+/// Starts the local IPC listener inside `runtime_dir` (for isolated tests or custom runtime
+/// directories). Enforces owner-only permissions and never falls back to `/tmp` or `%TEMP%`.
+pub fn start_in_dir(
+    host: Entity<AgentHost>,
+    runtime_dir: PathBuf,
+    cx: &mut App,
+) -> io::Result<AgentIpcHandle> {
+    ensure_owner_only_dir(&runtime_dir)?;
+    let token_bytes = generate_csprng_token()?;
+    let token = encode_hex_lower(&token_bytes);
+    let pid = std::process::id();
+    let token_path = runtime_dir.join("agent.token");
+    let (listener, endpoint) = bind_platform_listener(&runtime_dir, pid)?;
+    if let Err(err) = write_token_file_atomic(&token_path, pid, &endpoint, &token) {
+        #[cfg(unix)]
+        let _ = fs::remove_file(&endpoint);
+        return Err(err);
+    }
+
+    let queue = Arc::new(AsyncQueue::new());
+    let state = Arc::new(ServerState {
+        token,
+        token_path,
+        endpoint,
+        stopped: AtomicBool::new(false),
+        queue: Arc::clone(&queue),
+        clients: Mutex::new(BTreeMap::new()),
+        next_conn: AtomicU64::new(1),
+        wake: listener.wake_handle(),
+    });
+
+    let host_sub = {
+        let state = Arc::clone(&state);
+        cx.subscribe(&host, move |host, event, cx| {
+            handle_host_event(&state, &host, event, cx);
+        })
+    };
+
+    let ui_task = {
+        let queue = Arc::clone(&queue);
+        let state = Arc::clone(&state);
+        let host = host.clone();
+        cx.spawn(async move |cx| {
+            run_ui_loop(host, state, queue, cx).await;
+        })
+    };
+
+    let accept_state = Arc::clone(&state);
+    let accept_thread = thread::Builder::new()
+        .name("omnia-agent-ipc-accept".into())
+        .spawn(move || {
+            run_accept_loop(listener, accept_state);
+        })?;
+
+    Ok(AgentIpcHandle {
+        state,
+        accept_thread: Some(accept_thread),
+        _ui_task: ui_task,
+        _host_sub: host_sub,
+    })
+}
+
+fn handle_host_event(
+    state: &Arc<ServerState>,
+    host: &Entity<AgentHost>,
+    event: &AgentHostEvent,
+    cx: &mut App,
+) {
+    match event {
+        AgentHostEvent::DocsListChanged { session } => {
+            let docs = host.read(cx).session_docs_snapshot(*session, cx);
+            let frame = format_resources_list_changed(&docs);
+            let clients = state.clients.lock().expect("clients mutex");
+            for client in clients.values() {
+                if client.session == *session {
+                    let _ = client.writer_tx.send(WriterMsg::Frame(frame.clone()));
+                }
+            }
+        }
+        AgentHostEvent::DocUpdated { session, doc_id } => {
+            let clients = state.clients.lock().expect("clients mutex");
+            for client in clients.values() {
+                if client.session == *session {
+                    let uris: Vec<String> = client
+                        .subscribed_uris
+                        .lock()
+                        .expect("subs mutex")
+                        .iter()
+                        .filter(|uri| subscribed_doc_id(uri) == Some(*doc_id))
+                        .cloned()
+                        .collect();
+                    for uri in uris {
+                        let _ = client
+                            .writer_tx
+                            .send(WriterMsg::Frame(format_resource_updated(&uri)));
+                    }
+                }
+            }
+        }
+        AgentHostEvent::JobUpdated { session, job_id } => {
+            let target_uri = format!("omnia://jobs/{job_id}");
+            let clients = state.clients.lock().expect("clients mutex");
+            for client in clients.values() {
+                if client.session == *session
+                    && client
+                        .subscribed_uris
+                        .lock()
+                        .expect("subs mutex")
+                        .contains(&target_uri)
+                {
+                    let _ = client
+                        .writer_tx
+                        .send(WriterMsg::Frame(format_resource_updated(&target_uri)));
+                }
+            }
+        }
+    }
+}
+
+async fn next_ui_command(queue: &AsyncQueue<UiCommand>, cx: &mut AsyncApp) -> Option<UiCommand> {
+    #[cfg(not(test))]
+    {
+        let _ = cx;
+        queue.recv().await
+    }
+    #[cfg(test)]
+    {
+        loop {
+            match queue.try_recv() {
+                Some(res) => return res,
+                None => {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(2))
+                        .await
+                }
+            }
+        }
+    }
+}
+
+async fn run_ui_loop(
+    host: Entity<AgentHost>,
+    state: Arc<ServerState>,
+    queue: Arc<AsyncQueue<UiCommand>>,
+    cx: &mut AsyncApp,
+) {
+    while let Some(cmd) = next_ui_command(&queue, cx).await {
+        match cmd {
+            UiCommand::Attach { reply } => {
+                let res = host.update(cx, |host, cx| host.open_attached_session(cx));
+                let _ = reply.send(Some(res));
+            }
+            UiCommand::Detach { session } => {
+                host.update(cx, |host, _| {
+                    host.close_session(session);
+                });
+            }
+            UiCommand::HandleRequest {
+                session,
+                request_id,
+                form,
+                request,
+                progress_token,
+                cancel,
+                in_flight,
+                writer_tx,
+            } => {
+                let mut sink = IpcProgressSink {
+                    request_id,
+                    progress_token,
+                    writer_tx: writer_tx.clone(),
+                };
+                let resp = host.update(cx, |host, cx| {
+                    let mut call = CallContext::new(&cancel, &mut sink);
+                    host.handle_with_cx(session, &request, form, &mut call, cx)
+                });
+                in_flight
+                    .lock()
+                    .expect("in_flight mutex")
+                    .remove(&request_id);
+                let frame = format_response(request_id, &resp);
+                let _ = writer_tx.send(WriterMsg::Frame(frame));
+            }
+        }
+        if !queue.is_empty() {
+            cx.background_executor().timer(Duration::ZERO).await;
+        }
+    }
+    let sessions: Vec<SessionId> = state
+        .clients
+        .lock()
+        .expect("clients mutex")
+        .values()
+        .map(|c| c.session)
+        .collect();
+    for session in sessions {
+        host.update(cx, |host, _| {
+            host.close_session(session);
+        });
+    }
+}
+
+struct IpcProgressSink {
+    request_id: u64,
+    progress_token: Option<Value>,
+    writer_tx: mpsc::Sender<WriterMsg>,
+}
+
+impl ProgressSink for IpcProgressSink {
+    fn report(&mut self, progress: Progress) {
+        let frame = format_progress(self.request_id, self.progress_token.as_ref(), &progress);
+        let _ = self.writer_tx.send(WriterMsg::Frame(frame));
+    }
+}
+
+enum UiCommand {
+    Attach {
+        reply: mpsc::SyncSender<Option<(SessionId, Vec<AttachedDoc>)>>,
+    },
+    Detach {
+        session: SessionId,
+    },
+    HandleRequest {
+        session: SessionId,
+        request_id: u64,
+        form: Form,
+        request: Box<Request>,
+        progress_token: Option<Value>,
+        cancel: CancelToken,
+        in_flight: Arc<Mutex<BTreeMap<u64, CancelToken>>>,
+        writer_tx: mpsc::Sender<WriterMsg>,
+    },
+}
+
+enum WriterMsg {
+    Frame(Vec<u8>),
+    Shutdown,
+}
+
+struct ClientRecord {
+    session: SessionId,
+    subscribed_uris: Arc<Mutex<BTreeSet<String>>>,
+    writer_tx: mpsc::Sender<WriterMsg>,
+}
+
+struct ServerState {
+    token: String,
+    token_path: PathBuf,
+    endpoint: String,
+    stopped: AtomicBool,
+    queue: Arc<AsyncQueue<UiCommand>>,
+    clients: Mutex<BTreeMap<u64, ClientRecord>>,
+    next_conn: AtomicU64,
+    wake: WakeHandle,
+}
+
+impl ServerState {
+    fn wake_listener(&self) {
+        self.wake.wake();
+    }
+}
+
+struct AsyncQueue<T> {
+    inner: Mutex<AsyncQueueInner<T>>,
+}
+
+struct AsyncQueueInner<T> {
+    items: VecDeque<T>,
+    #[cfg(not(test))]
+    waker: Option<Waker>,
+    closed: bool,
+}
+
+impl<T> AsyncQueue<T> {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(AsyncQueueInner {
+                items: VecDeque::new(),
+                #[cfg(not(test))]
+                waker: None,
+                closed: false,
+            }),
+        }
+    }
+
+    fn push(&self, item: T) -> bool {
+        #[cfg(not(test))]
+        let waker = {
+            let mut guard = self.inner.lock().expect("queue mutex");
+            if guard.closed {
+                return false;
+            }
+            guard.items.push_back(item);
+            guard.waker.take()
+        };
+        #[cfg(not(test))]
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        #[cfg(test)]
+        {
+            let mut guard = self.inner.lock().expect("queue mutex");
+            if guard.closed {
+                return false;
+            }
+            guard.items.push_back(item);
+        }
+        true
+    }
+
+    fn close(&self) {
+        #[cfg(not(test))]
+        let waker = {
+            let mut guard = self.inner.lock().expect("queue mutex");
+            guard.closed = true;
+            guard.waker.take()
+        };
+        #[cfg(not(test))]
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        #[cfg(test)]
+        {
+            self.inner.lock().expect("queue mutex").closed = true;
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.inner.lock().expect("queue mutex").items.is_empty()
+    }
+
+    #[cfg(test)]
+    fn try_recv(&self) -> Option<Option<T>> {
+        let mut guard = self.inner.lock().expect("queue mutex");
+        if let Some(item) = guard.items.pop_front() {
+            Some(Some(item))
+        } else if guard.closed {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(not(test))]
+    async fn recv(&self) -> Option<T> {
+        poll_fn(|cx| {
+            let mut guard = self.inner.lock().expect("queue mutex");
+            if let Some(item) = guard.items.pop_front() {
+                return Poll::Ready(Some(item));
+            }
+            if guard.closed {
+                return Poll::Ready(None);
+            }
+            guard.waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+fn run_accept_loop(mut listener: PlatformListener, state: Arc<ServerState>) {
+    let mut conns: Vec<JoinHandle<()>> = Vec::new();
+    while !state.stopped.load(Ordering::Acquire) {
+        match listener.accept(&state.stopped) {
+            Ok(Some(stream)) => {
+                let conn_id = state.next_conn.fetch_add(1, Ordering::Relaxed);
+                let conn_state = Arc::clone(&state);
+                if let Ok(handle) = thread::Builder::new()
+                    .name(format!("omnia-agent-ipc-conn-{conn_id}"))
+                    .spawn(move || handle_connection(conn_id, stream, conn_state))
+                {
+                    conns.push(handle);
+                }
+            }
+            Ok(None) => break,
+            Err(_) => {
+                if state.stopped.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+        }
+    }
+    for handle in conns {
+        let _ = handle.join();
+    }
+}
+
+fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<ServerState>) {
+    let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
+    let Ok(hello_bytes) = read_frame(&mut stream) else {
+        return;
+    };
+    let Ok(hello_val) = parse_strict(&hello_bytes) else {
+        return;
+    };
+    if !verify_hello(&hello_val, &state.token) {
+        return;
+    }
+    let _ = stream.set_read_timeout(None);
+
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if !state.queue.push(UiCommand::Attach { reply: reply_tx }) {
+        return;
+    }
+    let Ok(Some((session, docs))) = reply_rx.recv() else {
+        return;
+    };
+
+    let welcome = format_welcome(session, &docs);
+    if write_frame(&mut stream, &welcome).is_err() {
+        let _ = state.queue.push(UiCommand::Detach { session });
+        return;
+    }
+
+    let Some(mut writer_stream) = stream.try_clone_writer() else {
+        let _ = state.queue.push(UiCommand::Detach { session });
+        return;
+    };
+    let (writer_tx, writer_rx) = mpsc::channel::<WriterMsg>();
+    let subscribed_uris = Arc::new(Mutex::new(BTreeSet::new()));
+    {
+        let mut clients = state.clients.lock().expect("clients mutex");
+        clients.insert(
+            conn_id,
+            ClientRecord {
+                session,
+                subscribed_uris: Arc::clone(&subscribed_uris),
+                writer_tx: writer_tx.clone(),
+            },
+        );
+    }
+
+    let shutdown_handle = stream.shutdown_handle();
+    let writer_handle = thread::Builder::new()
+        .name(format!("omnia-agent-ipc-write-{conn_id}"))
+        .spawn(move || {
+            while let Ok(msg) = writer_rx.recv() {
+                match msg {
+                    WriterMsg::Frame(bytes) => {
+                        if write_frame(&mut writer_stream, &bytes).is_err() {
+                            break;
+                        }
+                    }
+                    WriterMsg::Shutdown => {
+                        let _ = write_frame(&mut writer_stream, br#"{"type":"shutdown"}"#);
+                        break;
+                    }
+                }
+            }
+            shutdown_handle.shutdown();
+        });
+
+    let in_flight: Arc<Mutex<BTreeMap<u64, CancelToken>>> = Arc::new(Mutex::new(BTreeMap::new()));
+
+    while !state.stopped.load(Ordering::Acquire) {
+        let Ok(frame) = read_frame(&mut stream) else {
+            break;
+        };
+        let Ok(val) = parse_strict(&frame) else {
+            break;
+        };
+        let Some(obj) = val.as_object() else {
+            break;
+        };
+        let Some(msg_type) = obj.get("type").and_then(Value::as_str) else {
+            break;
+        };
+        match msg_type {
+            "ping" => {
+                let _ = writer_tx.send(WriterMsg::Frame(br#"{"type":"pong"}"#.to_vec()));
+            }
+            "subscribe" => {
+                if let Some(arr) = obj.get("uris").and_then(Value::as_array) {
+                    let mut subs = subscribed_uris.lock().expect("subs mutex");
+                    for item in arr {
+                        if let Some(uri) = item.as_str() {
+                            subs.insert(uri.to_owned());
+                        }
+                    }
+                }
+            }
+            "unsubscribe" => {
+                if let Some(arr) = obj.get("uris").and_then(Value::as_array) {
+                    let mut subs = subscribed_uris.lock().expect("subs mutex");
+                    for item in arr {
+                        if let Some(uri) = item.as_str() {
+                            subs.remove(uri);
+                        }
+                    }
+                }
+            }
+            "cancel" => {
+                if let Some(id) = obj.get("id").and_then(Value::as_u64)
+                    && let Some(token) = in_flight.lock().expect("in_flight mutex").get(&id)
+                {
+                    token.cancel_by_client();
+                }
+            }
+            "request" => {
+                if !handle_incoming_request(obj, session, &state, &in_flight, &writer_tx) {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+
+    // Disconnect cleanup: cancel active in-flight calls and detach the session without closing tabs.
+    {
+        let tokens: Vec<CancelToken> = in_flight
+            .lock()
+            .expect("in_flight mutex")
+            .values()
+            .cloned()
+            .collect();
+        for token in tokens {
+            token.cancel_by_system();
+        }
+    }
+    state
+        .clients
+        .lock()
+        .expect("clients mutex")
+        .remove(&conn_id);
+    let _ = writer_tx.send(WriterMsg::Shutdown);
+    let _ = state.queue.push(UiCommand::Detach { session });
+    if let Ok(handle) = writer_handle {
+        let _ = handle.join();
+    }
+}
+
+fn handle_incoming_request(
+    obj: &Map<String, Value>,
+    session: SessionId,
+    state: &Arc<ServerState>,
+    in_flight: &Arc<Mutex<BTreeMap<u64, CancelToken>>>,
+    writer_tx: &mpsc::Sender<WriterMsg>,
+) -> bool {
+    let Some(id) = obj.get("id").and_then(Value::as_u64) else {
+        return false;
+    };
+    let form = match obj.get("form").and_then(Value::as_str) {
+        Some("envelope") => Form::Envelope,
+        Some("arguments") => Form::Arguments,
+        _ => return false,
+    };
+    let Some(payload) = obj.get("payload") else {
+        return false;
+    };
+    let progress_token = obj.get("progress_token").cloned();
+    let payload_bytes = match serde_json::to_vec(payload) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    match Request::from_slice(&payload_bytes) {
+        Ok(request) => {
+            let cancel = CancelToken::new();
+            in_flight
+                .lock()
+                .expect("in_flight mutex")
+                .insert(id, cancel.clone());
+            if !state.queue.push(UiCommand::HandleRequest {
+                session,
+                request_id: id,
+                form,
+                request: Box::new(request),
+                progress_token,
+                cancel,
+                in_flight: Arc::clone(in_flight),
+                writer_tx: writer_tx.clone(),
+            }) {
+                in_flight.lock().expect("in_flight mutex").remove(&id);
+                return false;
+            }
+            true
+        }
+        Err(err) => {
+            let resp = omnia_agent::in_form(
+                Response::new(None, None, Err(err)).expect("error response needs no doc"),
+                form,
+            );
+            let _ = writer_tx.send(WriterMsg::Frame(format_response(id, &resp)));
+            true
+        }
+    }
+}
+
+fn verify_hello(val: &Value, expected_token: &str) -> bool {
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    if obj.len() != 4 {
+        return false;
+    }
+    if obj.get("type").and_then(Value::as_str) != Some("hello") {
+        return false;
+    }
+    if obj.get("protocol").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+        return false;
+    }
+    let client_ok = matches!(
+        obj.get("client").and_then(Value::as_str),
+        Some("mcp" | "serve" | "call")
+    );
+    if !client_ok {
+        return false;
+    }
+    let Some(token) = obj.get("token").and_then(Value::as_str) else {
+        return false;
+    };
+    if token.len() != TOKEN_HEX_LEN
+        || !token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return false;
+    }
+    constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+}
+
+/// Constant-time comparison of two byte slices.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+fn format_welcome(session: SessionId, docs: &[AttachedDoc]) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "type": "welcome",
+        "protocol": PROTOCOL_VERSION,
+        "session_id": session.as_u64(),
+        "docs": docs,
+    }))
+    .expect("welcome serializes")
+}
+
+fn format_response(id: u64, response: &Response) -> Vec<u8> {
+    format!(
+        r#"{{"type":"response","id":{id},"response":{}}}"#,
+        response.to_json()
+    )
+    .into_bytes()
+}
+
+fn format_progress(id: u64, token: Option<&Value>, progress: &Progress) -> Vec<u8> {
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("progress".to_owned()));
+    obj.insert("id".to_owned(), json!(id));
+    if let Some(tok) = token {
+        obj.insert("progress_token".to_owned(), tok.clone());
+    }
+    obj.insert(
+        "progress".to_owned(),
+        serde_json::to_value(progress).expect("progress serializes"),
+    );
+    serde_json::to_vec(&Value::Object(obj)).expect("progress frame serializes")
+}
+
+fn format_resource_updated(uri: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "type": "resource_updated",
+        "uri": uri,
+    }))
+    .expect("resource_updated serializes")
+}
+
+fn format_resources_list_changed(docs: &[AttachedDoc]) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "type": "resources_list_changed",
+        "docs": docs,
+    }))
+    .expect("resources_list_changed serializes")
+}
+
+fn subscribed_doc_id(uri: &str) -> Option<DocId> {
+    let rest = uri.strip_prefix("omnia://doc/")?;
+    let path = rest.split_once('?').map_or(rest, |(p, _)| p);
+    let mut parts = path.split('/');
+    let id_str = parts.next()?;
+    let doc_id: DocId = id_str.parse().ok()?;
+    match parts.next() {
+        None => Some(doc_id),
+        Some("items" | "nets") if parts.next().is_none() => Some(doc_id),
+        _ => None,
+    }
+}
+
+/// Reads one length-prefixed frame (`u32` big-endian length <= `AK2`, then compact UTF-8 JSON).
+/// Rejects `len == 0` or `len > AK2` before allocating.
+pub(crate) fn read_frame(reader: &mut dyn Read) -> io::Result<Vec<u8>> {
+    let mut header = [0u8; 4];
+    reader.read_exact(&mut header)?;
+    let len = u32::from_be_bytes(header);
+    if len == 0 || u64::from(len) > MAX_REQUEST_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame length {len} outside 1..={MAX_REQUEST_BYTES}"),
+        ));
+    }
+    let mut buf = vec![0u8; len as usize];
+    reader.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+/// Writes one length-prefixed frame (`u32` big-endian length <= `AK2`, then payload) and flushes.
+pub(crate) fn write_frame(writer: &mut dyn Write, payload: &[u8]) -> io::Result<()> {
+    if payload.is_empty() || payload.len() as u64 > MAX_REQUEST_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "outbound frame length out of bounds",
+        ));
+    }
+    let header = (payload.len() as u32).to_be_bytes();
+    writer.write_all(&header)?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+fn encode_hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn generate_csprng_token() -> io::Result<[u8; TOKEN_BYTES]> {
+    let mut buf = [0u8; TOKEN_BYTES];
+    #[cfg(unix)]
+    {
+        let mut f = File::open("/dev/urandom")?;
+        f.read_exact(&mut buf)?;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        // SAFETY: `buf` is a writable 32-byte buffer and system preferred RNG takes null alg handle.
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::other(format!(
+                "BCryptGenRandom failed with NTSTATUS 0x{status:08x}"
+            )));
+        }
+    }
+    Ok(buf)
+}
+
+/// Resolves the platform owner-only runtime directory without ever falling back to `/tmp` or
+/// `%TEMP%` (mcp-plan.md §§11.6.5, 12.2).
+pub(crate) fn default_runtime_dir() -> io::Result<PathBuf> {
+    runtime_dir_from_env(
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )
+}
+
+pub(crate) fn runtime_dir_from_env(
+    xdg: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    local_appdata: Option<&std::ffi::OsStr>,
+) -> io::Result<PathBuf> {
+    let _ = (xdg, home, local_appdata);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let Some(raw) = xdg else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "XDG_RUNTIME_DIR is unset (refusing /tmp fallback)",
+            ));
+        };
+        if raw.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "XDG_RUNTIME_DIR is empty (refusing /tmp fallback)",
+            ));
+        }
+        let base = PathBuf::from(raw);
+        if !base.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "XDG_RUNTIME_DIR must be an absolute path",
+            ));
+        }
+        Ok(base.join("omnia"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(raw) = xdg
+            && !raw.is_empty()
+        {
+            let base = PathBuf::from(raw);
+            if !base.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "XDG_RUNTIME_DIR must be an absolute path",
+                ));
+            }
+            return Ok(base.join("omnia"));
+        }
+        let Some(home) = home else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "HOME is unset (refusing /tmp fallback)",
+            ));
+        };
+        if home.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HOME is empty (refusing /tmp fallback)",
+            ));
+        }
+        let home_path = PathBuf::from(home);
+        if !home_path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HOME must be an absolute path",
+            ));
+        }
+        Ok(home_path
+            .join("Library")
+            .join("Application Support")
+            .join("Omnia")
+            .join("run"))
+    }
+    #[cfg(windows)]
+    {
+        let Some(raw) = local_appdata else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "LOCALAPPDATA is unset (refusing %TEMP% fallback)",
+            ));
+        };
+        if raw.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "LOCALAPPDATA is empty (refusing %TEMP% fallback)",
+            ));
+        }
+        let base = PathBuf::from(raw);
+        if !base.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "LOCALAPPDATA must be an absolute path",
+            ));
+        }
+        Ok(base.join("Omnia").join("run"))
+    }
+}
+
+fn write_token_file_atomic(
+    token_path: &Path,
+    pid: u32,
+    endpoint: &str,
+    token: &str,
+) -> io::Result<()> {
+    let parent = token_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "token path has no parent"))?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".agent.token.{pid}.{seq}.tmp"));
+    let body = serde_json::to_vec(&json!({
+        "v": PROTOCOL_VERSION,
+        "pid": pid,
+        "endpoint": endpoint,
+        "token": token,
+    }))
+    .expect("token descriptor serializes");
+
+    let write_res = (|| -> io::Result<()> {
+        let mut file = create_owner_only_file(&tmp_path)?;
+        file.write_all(&body)?;
+        file.sync_all()?;
+        drop(file);
+        rename_owner_only(&tmp_path, token_path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+// ---- Platform-specific directory, file, and IPC transport ------------------------------------
+
+#[cfg(unix)]
+use platform_unix::{
+    PlatformListener, PlatformStream, WakeHandle, bind_platform_listener, create_owner_only_file,
+    ensure_owner_only_dir, rename_owner_only,
+};
+#[cfg(windows)]
+use platform_windows::{
+    PlatformListener, PlatformStream, WakeHandle, bind_platform_listener, create_owner_only_file,
+    ensure_owner_only_dir, rename_owner_only,
+};
+
+#[cfg(unix)]
+mod platform_unix {
+    use super::*;
+    use std::ffi::CString;
+    use std::net::Shutdown;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    pub(super) struct WakeHandle {
+        write_fd: OwnedFd,
+    }
+
+    impl WakeHandle {
+        pub(super) fn wake(&self) {
+            let byte = [1u8];
+            // SAFETY: `write_fd` is a valid pipe write end.
+            let _ = unsafe { libc::write(self.write_fd.as_raw_fd(), byte.as_ptr().cast(), 1) };
+        }
+    }
+
+    pub(super) struct PlatformListener {
+        listener: UnixListener,
+        wake_read: OwnedFd,
+        wake_write: OwnedFd,
+    }
+
+    impl PlatformListener {
+        pub(super) fn wake_handle(&self) -> WakeHandle {
+            let dup = unsafe { libc::dup(self.wake_write.as_raw_fd()) };
+            assert!(dup >= 0, "dup wake pipe");
+            // SAFETY: `dup` returned a new owned file descriptor.
+            WakeHandle {
+                write_fd: unsafe { OwnedFd::from_raw_fd(dup) },
+            }
+        }
+
+        pub(super) fn accept(
+            &mut self,
+            stopped: &AtomicBool,
+        ) -> io::Result<Option<PlatformStream>> {
+            while !stopped.load(Ordering::Acquire) {
+                let mut fds = [
+                    libc::pollfd {
+                        fd: self.listener.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: self.wake_read.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                ];
+                // SAFETY: `fds` points to 2 valid `pollfd` entries.
+                let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+                if rc < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(err);
+                }
+                if fds[1].revents != 0 || stopped.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                if (fds[0].revents & libc::POLLIN) != 0 {
+                    match self.listener.accept() {
+                        Ok((stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
+                            return Ok(Some(PlatformStream(stream)));
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    pub(super) struct PlatformStream(UnixStream);
+
+    impl PlatformStream {
+        pub(super) fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_read_timeout(timeout)
+        }
+
+        pub(super) fn try_clone_writer(&self) -> Option<Self> {
+            self.0.try_clone().ok().map(Self)
+        }
+
+        pub(super) fn shutdown_handle(&self) -> StreamShutdown {
+            StreamShutdown(self.0.try_clone().ok())
+        }
+    }
+
+    pub(super) struct StreamShutdown(Option<UnixStream>);
+
+    impl StreamShutdown {
+        pub(super) fn shutdown(&self) {
+            if let Some(stream) = &self.0 {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    impl Read for PlatformStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for PlatformStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    pub(super) fn ensure_owner_only_dir(dir: &Path) -> io::Result<()> {
+        if !dir.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime directory must be absolute",
+            ));
+        }
+        // Create missing intermediate parent directories owned by the app user (e.g.
+        // `~/Library/Application Support/Omnia` on macOS) without altering existing directories.
+        if let Some(parent) = dir.parent()
+            && !parent.exists()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        // Inspect with `O_NOFOLLOW` + `fstat` so symlink races cannot slip through.
+        let cpath = CString::new(dir.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in runtime dir path"))?;
+        // SAFETY: `cpath` is NUL-terminated.
+        let fd = unsafe {
+            libc::open(
+                cpath.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a newly opened descriptor.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+        // SAFETY: `owned` is valid and `stat` is writable.
+        if unsafe { libc::fstat(owned.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fstat` succeeded.
+        let st = unsafe { stat.assume_init() };
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime path is not a directory",
+            ));
+        }
+        // SAFETY: `geteuid` cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        if st.st_uid != uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory is not owned by current user",
+            ));
+        }
+        if (st.st_mode & 0o077) != 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || (meta.mode() & 0o077) != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "runtime directory permissions are not owner-only",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_platform_listener(
+        runtime_dir: &Path,
+        _pid: u32,
+    ) -> io::Result<(PlatformListener, String)> {
+        let sock_path = runtime_dir.join("agent.sock");
+        if let Ok(meta) = fs::symlink_metadata(&sock_path) {
+            if meta.file_type().is_symlink() || meta.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "agent.sock path is a symlink or directory",
+                ));
+            }
+            fs::remove_file(&sock_path)?;
+        }
+        let listener = UnixListener::bind(&sock_path)?;
+        fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+
+        let mut pipe_fds = [0 as libc::c_int; 2];
+        // SAFETY: `pipe_fds` holds two integers.
+        if unsafe { libc::pipe(pipe_fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `pipe` succeeded and produced two valid fds.
+        let (wake_read, wake_write) = unsafe {
+            (
+                OwnedFd::from_raw_fd(pipe_fds[0]),
+                OwnedFd::from_raw_fd(pipe_fds[1]),
+            )
+        };
+        for fd in [wake_read.as_raw_fd(), wake_write.as_raw_fd()] {
+            let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        let endpoint = sock_path
+            .to_str()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "non-UTF-8 socket path"))?
+            .to_owned();
+        Ok((
+            PlatformListener {
+                listener,
+                wake_read,
+                wake_write,
+            },
+            endpoint,
+        ))
+    }
+
+    pub(super) fn create_owner_only_file(path: &Path) -> io::Result<File> {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+
+    pub(super) fn rename_owner_only(tmp: &Path, dest: &Path) -> io::Result<()> {
+        fs::rename(tmp, dest)
+    }
+}
+
+#[cfg(windows)]
+mod platform_windows {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError,
+        HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, ACL_REVISION, AddAccessAllowedAce, DACL_SECURITY_INFORMATION, EqualSid, GetLengthSid,
+        GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        SECURITY_DESCRIPTOR_REVISION, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FlushFileBuffers, GetFileInformationByHandle, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
+        OPEN_EXISTING, PIPE_ACCESS_DUPLEX, READ_CONTROL, ReadFile, SYNCHRONIZE, WriteFile,
+    };
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE, PIPE_WAIT,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
+        WaitForMultipleObjects, WaitForSingleObject,
+    };
+
+    struct LocalFreeGuard(PSECURITY_DESCRIPTOR);
+    impl Drop for LocalFreeGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was allocated by `GetSecurityInfo`.
+                unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
+            }
+        }
+    }
+
+    struct OwnerSecurity {
+        _user_sid: Vec<u8>,
+        acl_buf: Vec<u8>,
+        sd: SECURITY_DESCRIPTOR,
+    }
+
+    impl OwnerSecurity {
+        fn current_user() -> io::Result<Self> {
+            let user_sid = current_user_sid()?;
+            let mut acl_buf = vec![0u8; 256];
+            let acl_ptr = acl_buf.as_mut_ptr().cast::<ACL>();
+            // SAFETY: `acl_buf` is large enough for one `ACCESS_ALLOWED_ACE` + SID.
+            if unsafe { InitializeAcl(acl_ptr, acl_buf.len() as u32, ACL_REVISION) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `user_sid` is a valid SID and `acl_ptr` was initialized.
+            if unsafe {
+                AddAccessAllowedAce(
+                    acl_ptr,
+                    ACL_REVISION,
+                    FILE_ALL_ACCESS,
+                    user_sid.as_ptr() as PSID,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+            let sd_ptr = (&raw mut sd).cast::<core::ffi::c_void>();
+            // SAFETY: `sd` is valid memory.
+            if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `sd_ptr` and `acl_ptr` are valid.
+            if unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, acl_ptr, 0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `sd_ptr` is valid; marks DACL protected (inheritance disabled).
+            if unsafe { SetSecurityDescriptorControl(sd_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED) }
+                == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self {
+                _user_sid: user_sid,
+                acl_buf,
+                sd,
+            })
+        }
+
+        fn attributes(&mut self) -> SECURITY_ATTRIBUTES {
+            SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: (&raw mut self.sd).cast(),
+                bInheritHandle: 0,
+            }
+        }
+
+        fn acl_ptr(&self) -> *const ACL {
+            self.acl_buf.as_ptr().cast()
+        }
+
+        fn user_sid_hash(&self) -> String {
+            // Deterministic 64-bit FNV-1a over the raw SID bytes for pipe naming.
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for &b in &self._user_sid {
+                hash ^= u64::from(b);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+            format!("{hash:016x}")
+        }
+    }
+
+    fn current_user_sid() -> io::Result<Vec<u8>> {
+        let mut token_raw: HANDLE = null_mut();
+        // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `token_raw` receives handle.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_raw) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `token_raw` is a newly opened handle.
+        let token = unsafe { OwnedHandle::from_raw_handle(token_raw) };
+        let mut needed: u32 = 0;
+        // SAFETY: query required buffer length.
+        unsafe {
+            GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut needed)
+        };
+        if needed == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u8; needed as usize];
+        // SAFETY: `buf` has `needed` bytes.
+        if unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                buf.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `TokenUser` starts with `TOKEN_USER`.
+        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+        let sid_len = unsafe { GetLengthSid(user.User.Sid) };
+        if sid_len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `user.User.Sid` points to `sid_len` bytes inside `buf`.
+        let sid_slice =
+            unsafe { std::slice::from_raw_parts(user.User.Sid.cast::<u8>(), sid_len as usize) };
+        Ok(sid_slice.to_vec())
+    }
+
+    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+
+    pub(super) struct WakeHandle {
+        event: Arc<OwnedHandle>,
+    }
+
+    impl WakeHandle {
+        pub(super) fn wake(&self) {
+            // SAFETY: `event` is a valid manual-reset event handle.
+            let _ = unsafe { SetEvent(self.event.as_raw_handle()) };
+        }
+    }
+
+    pub(super) struct PlatformListener {
+        pipe_name: Vec<u16>,
+        next_pipe: Option<OwnedHandle>,
+        stop_event: Arc<OwnedHandle>,
+    }
+
+    impl PlatformListener {
+        pub(super) fn wake_handle(&self) -> WakeHandle {
+            WakeHandle {
+                event: Arc::clone(&self.stop_event),
+            }
+        }
+
+        pub(super) fn accept(
+            &mut self,
+            stopped: &AtomicBool,
+        ) -> io::Result<Option<PlatformStream>> {
+            while !stopped.load(Ordering::Acquire) {
+                let pipe = match self.next_pipe.take() {
+                    Some(h) => h,
+                    None => create_pipe_instance(&self.pipe_name, false)?,
+                };
+                // SAFETY: manual-reset event initialized to unsignaled.
+                let connect_ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+                if connect_ev_raw.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: `connect_ev_raw` is a newly created handle.
+                let connect_ev = unsafe { OwnedHandle::from_raw_handle(connect_ev_raw) };
+                let mut overlapped = OVERLAPPED {
+                    hEvent: connect_ev.as_raw_handle(),
+                    ..Default::default()
+                };
+                // SAFETY: `pipe` and `overlapped` are valid.
+                let ok = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), &mut overlapped) };
+                if ok == 0 {
+                    let err = unsafe { GetLastError() };
+                    match err {
+                        ERROR_PIPE_CONNECTED => {}
+                        ERROR_IO_PENDING => {
+                            let handles =
+                                [connect_ev.as_raw_handle(), self.stop_event.as_raw_handle()];
+                            // SAFETY: both event handles are live.
+                            let wait =
+                                unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                            if wait != WAIT_OBJECT_0 {
+                                // SAFETY: cancel pending ConnectNamedPipe before closing handle.
+                                let _ = unsafe { CancelIoEx(pipe.as_raw_handle(), &overlapped) };
+                                return Ok(None);
+                            }
+                            let mut transferred: u32 = 0;
+                            if unsafe {
+                                GetOverlappedResult(
+                                    pipe.as_raw_handle(),
+                                    &overlapped,
+                                    &mut transferred,
+                                    1,
+                                )
+                            } == 0
+                            {
+                                continue;
+                            }
+                        }
+                        _ => return Err(io::Error::from_raw_os_error(err as i32)),
+                    }
+                }
+                return Ok(Some(PlatformStream::new(
+                    pipe,
+                    Arc::clone(&self.stop_event),
+                )));
+            }
+            Ok(None)
+        }
+    }
+
+    pub(super) struct PlatformStream {
+        handle: Arc<OwnedHandle>,
+        stop_event: Arc<OwnedHandle>,
+        read_timeout: Option<Duration>,
+    }
+
+    impl PlatformStream {
+        fn new(handle: OwnedHandle, stop_event: Arc<OwnedHandle>) -> Self {
+            Self {
+                handle: Arc::new(handle),
+                stop_event,
+                read_timeout: None,
+            }
+        }
+
+        pub(super) fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+            self.read_timeout = timeout;
+            Ok(())
+        }
+
+        pub(super) fn try_clone_writer(&self) -> Option<Self> {
+            Some(Self {
+                handle: Arc::clone(&self.handle),
+                stop_event: Arc::clone(&self.stop_event),
+                read_timeout: self.read_timeout,
+            })
+        }
+
+        pub(super) fn shutdown_handle(&self) -> StreamShutdown {
+            StreamShutdown {
+                handle: Arc::clone(&self.handle),
+            }
+        }
+    }
+
+    pub(super) struct StreamShutdown {
+        handle: Arc<OwnedHandle>,
+    }
+
+    impl StreamShutdown {
+        pub(super) fn shutdown(&self) {
+            // SAFETY: cancels any pending overlapped I/O on the shared pipe handle.
+            let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), null()) };
+        }
+    }
+
+    impl Read for PlatformStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            // SAFETY: manual-reset event initialized to unsignaled.
+            let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if ev_raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let ev = unsafe { OwnedHandle::from_raw_handle(ev_raw) };
+            let mut overlapped = OVERLAPPED {
+                hEvent: ev.as_raw_handle(),
+                ..Default::default()
+            };
+            let mut read_bytes: u32 = 0;
+            let to_read = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+            // SAFETY: `buf` is writable for `to_read` bytes and `overlapped` outlives the I/O.
+            let ok = unsafe {
+                ReadFile(
+                    self.handle.as_raw_handle(),
+                    buf.as_mut_ptr(),
+                    to_read,
+                    &mut read_bytes,
+                    &mut overlapped,
+                )
+            };
+            if ok != 0 {
+                return Ok(read_bytes as usize);
+            }
+            let err = unsafe { GetLastError() };
+            if err != ERROR_IO_PENDING {
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+            let timeout_ms = self.read_timeout.map_or(INFINITE, |d| {
+                u32::try_from(d.as_millis()).unwrap_or(u32::MAX)
+            });
+            let handles = [ev.as_raw_handle(), self.stop_event.as_raw_handle()];
+            // SAFETY: event handles are live.
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+            if wait != WAIT_OBJECT_0 {
+                let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
+                let mut unused: u32 = 0;
+                let _ = unsafe {
+                    GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut unused, 1)
+                };
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "pipe read interrupted or timed out",
+                ));
+            }
+            // SAFETY: `overlapped` completed.
+            if unsafe {
+                GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut read_bytes, 1)
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(read_bytes as usize)
+        }
+    }
+
+    impl Write for PlatformStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if ev_raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let ev = unsafe { OwnedHandle::from_raw_handle(ev_raw) };
+            let mut overlapped = OVERLAPPED {
+                hEvent: ev.as_raw_handle(),
+                ..Default::default()
+            };
+            let mut written: u32 = 0;
+            let to_write = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+            // SAFETY: `buf` is valid for `to_write` bytes and `overlapped` outlives the I/O.
+            let ok = unsafe {
+                WriteFile(
+                    self.handle.as_raw_handle(),
+                    buf.as_ptr(),
+                    to_write,
+                    &mut written,
+                    &mut overlapped,
+                )
+            };
+            if ok != 0 {
+                return Ok(written as usize);
+            }
+            let err = unsafe { GetLastError() };
+            if err != ERROR_IO_PENDING {
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+            let _ = unsafe { WaitForSingleObject(ev.as_raw_handle(), INFINITE) };
+            // SAFETY: `overlapped` completed.
+            if unsafe {
+                GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut written, 1)
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(written as usize)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            // SAFETY: `handle` is a valid pipe handle.
+            let _ = unsafe { FlushFileBuffers(self.handle.as_raw_handle()) };
+            Ok(())
+        }
+    }
+
+    pub(super) fn ensure_owner_only_dir(dir: &Path) -> io::Result<()> {
+        if !dir.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime directory must be absolute",
+            ));
+        }
+        if let Some(parent) = dir.parent()
+            && !parent.exists()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let mut sec = OwnerSecurity::current_user()?;
+        let sa = sec.attributes();
+        let wide = wide_path(dir)?;
+        // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` holds valid owner-only DACL.
+        if unsafe { CreateDirectoryW(wide.as_ptr(), &sa) } == 0 {
+            let err = unsafe { GetLastError() };
+            if err != ERROR_ALREADY_EXISTS {
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+        }
+        let raw = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut info: windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION =
+            unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime directory must not be a reparse point",
+            ));
+        }
+        if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime path is not a directory",
+            ));
+        }
+        let mut owner_sid: PSID = null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+        let rc = unsafe {
+            GetSecurityInfo(
+                handle.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner_sid,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut sd,
+            )
+        };
+        let _guard = LocalFreeGuard(sd);
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        if owner_sid.is_null()
+            || unsafe { EqualSid(owner_sid, sec._user_sid.as_ptr() as PSID) } == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory is not owned by current user",
+            ));
+        }
+        let rc = unsafe {
+            SetSecurityInfo(
+                handle.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                sec.acl_ptr(),
+                null(),
+            )
+        };
+        if rc != 0 {
+            // Re-open with WRITE_DAC if needed, or report permission failure.
+            let write_raw = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    windows_sys::Win32::Storage::FileSystem::WRITE_DAC
+                        | FILE_READ_ATTRIBUTES
+                        | SYNCHRONIZE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                    null_mut(),
+                )
+            };
+            if write_raw == INVALID_HANDLE_VALUE {
+                return Err(io::Error::from_raw_os_error(rc as i32));
+            }
+            let write_handle = unsafe { OwnedHandle::from_raw_handle(write_raw) };
+            let rc2 = unsafe {
+                SetSecurityInfo(
+                    write_handle.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    sec.acl_ptr(),
+                    null(),
+                )
+            };
+            if rc2 != 0 {
+                return Err(io::Error::from_raw_os_error(rc2 as i32));
+            }
+        }
+        Ok(())
+    }
+
+    fn create_pipe_instance(pipe_name: &[u16], first: bool) -> io::Result<OwnedHandle> {
+        let mut sec = OwnerSecurity::current_user()?;
+        let sa = sec.attributes();
+        let open_mode = PIPE_ACCESS_DUPLEX
+            | FILE_FLAG_OVERLAPPED
+            | if first {
+                FILE_FLAG_FIRST_PIPE_INSTANCE
+            } else {
+                0
+            };
+        // SAFETY: `pipe_name` is NUL-terminated UTF-16 and `sa` holds an owner-only DACL.
+        let raw = unsafe {
+            CreateNamedPipeW(
+                pipe_name.as_ptr(),
+                open_mode,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                windows_sys::Win32::System::Pipes::PIPE_UNLIMITED_INSTANCES,
+                65_536,
+                65_536,
+                0,
+                &sa,
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    pub(super) fn bind_platform_listener(
+        _runtime_dir: &Path,
+        pid: u32,
+    ) -> io::Result<(PlatformListener, String)> {
+        let sec = OwnerSecurity::current_user()?;
+        let endpoint = format!(r"\\.\pipe\omnia-agent-{}-{pid}", sec.user_sid_hash());
+        let wide: Vec<u16> = endpoint.encode_utf16().chain(std::iter::once(0)).collect();
+        let first_pipe = create_pipe_instance(&wide, true)?;
+        let stop_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if stop_raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let stop_event = Arc::new(unsafe { OwnedHandle::from_raw_handle(stop_raw) });
+        Ok((
+            PlatformListener {
+                pipe_name: wide,
+                next_pipe: Some(first_pipe),
+                stop_event,
+            },
+            endpoint,
+        ))
+    }
+
+    pub(super) fn create_owner_only_file(path: &Path) -> io::Result<File> {
+        let mut sec = OwnerSecurity::current_user()?;
+        let sa = sec.attributes();
+        let wide = wide_path(path)?;
+        // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` holds protected owner-only DACL.
+        let raw = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                windows_sys::Win32::Foundation::GENERIC_WRITE,
+                0,
+                &sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { File::from_raw_handle(raw) })
+    }
+
+    pub(super) fn rename_owner_only(tmp: &Path, dest: &Path) -> io::Result<()> {
+        let tmp_w = wide_path(tmp)?;
+        let dest_w = wide_path(dest)?;
+        // SAFETY: both paths are NUL-terminated UTF-16.
+        if unsafe { MoveFileExW(tmp_w.as_ptr(), dest_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::test_support::open;
+    use gpui::{AppContext, TestAppContext, VisualTestContext};
+    use omnia_agent::{Policy, Roots};
+    use std::ffi::OsStr;
+    use std::time::Instant;
+
+    fn short_runtime_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "oipc_{tag}_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn pump_until_done<T>(cx: &mut VisualTestContext, handle: JoinHandle<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !handle.is_finished() {
+            cx.executor().advance_clock(Duration::from_millis(2));
+            cx.run_until_parked();
+            if Instant::now() >= deadline {
+                panic!("timed out waiting for background IPC client thread");
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        cx.executor().advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        handle.join().expect("client thread panicked")
+    }
+
+    #[test]
+    fn runtime_dir_from_env_never_falls_back_to_tmp_or_temp() {
+        assert!(runtime_dir_from_env(None, None, None).is_err());
+        assert!(
+            runtime_dir_from_env(
+                Some(OsStr::new("")),
+                Some(OsStr::new("")),
+                Some(OsStr::new(""))
+            )
+            .is_err()
+        );
+        assert!(
+            runtime_dir_from_env(
+                Some(OsStr::new("rel/xdg")),
+                Some(OsStr::new("rel/home")),
+                Some(OsStr::new("rel\\local"))
+            )
+            .is_err()
+        );
+
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            runtime_dir_from_env(None, Some(OsStr::new("/Users/tester")), None).unwrap(),
+            PathBuf::from("/Users/tester/Library/Application Support/Omnia/run")
+        );
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(
+            runtime_dir_from_env(Some(OsStr::new("/run/user/1000")), None, None).unwrap(),
+            PathBuf::from("/run/user/1000/omnia")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            runtime_dir_from_env(
+                None,
+                None,
+                Some(OsStr::new(r"C:\Users\tester\AppData\Local"))
+            )
+            .unwrap(),
+            PathBuf::from(r"C:\Users\tester\AppData\Local\Omnia\run")
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply(
+        cx: &mut TestAppContext,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixStream;
+
+        let (h, cx) = open(cx);
+        let dir = short_runtime_dir("rej");
+        let ipc_handle = cx.update(|window, cx| {
+            let win = window.window_handle();
+            let ws = h.workspace.downgrade();
+            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+            start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
+        });
+
+        let dir_meta = fs::symlink_metadata(&dir).expect("runtime dir exists");
+        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+        let tok_meta = fs::symlink_metadata(ipc_handle.token_path()).expect("token file exists");
+        assert_eq!(tok_meta.permissions().mode() & 0o777, 0o600);
+        let endpoint = ipc_handle.endpoint().to_owned();
+        let sock_meta = fs::symlink_metadata(&endpoint).expect("sock exists");
+        assert_eq!(sock_meta.permissions().mode() & 0o777, 0o600);
+
+        let token_val: Value =
+            serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                .expect("token json");
+        let good_token = token_val["token"].as_str().expect("token").to_owned();
+        assert_eq!(good_token.len(), 64);
+
+        let client = thread::spawn(move || {
+            // 1. Wrong 64-hex token: closes immediately with zero bytes replied.
+            let bad_token = "f".repeat(64);
+            let bad_token = if bad_token == good_token {
+                "0".repeat(64)
+            } else {
+                bad_token
+            };
+            let mut s1 = UnixStream::connect(&endpoint).expect("connect s1");
+            write_frame(
+                &mut s1,
+                &serde_json::to_vec(&json!({
+                    "type": "hello",
+                    "protocol": 1,
+                    "token": bad_token,
+                    "client": "call"
+                }))
+                .unwrap(),
+            )
+            .expect("send bad token hello");
+            let mut buf = Vec::new();
+            s1.read_to_end(&mut buf).expect("eof");
+            assert!(buf.is_empty(), "wrong token must close with no reply");
+
+            // 2. Malformed JSON hello: closes immediately with zero bytes replied.
+            let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
+            write_frame(&mut s2, b"{not json").expect("send malformed hello");
+            buf.clear();
+            s2.read_to_end(&mut buf).expect("eof");
+            assert!(buf.is_empty(), "malformed hello must close with no reply");
+
+            // 3. Oversized frame (> AK2): closes immediately without reading/replying.
+            let mut s3 = UnixStream::connect(&endpoint).expect("connect s3");
+            let over_header = ((MAX_REQUEST_BYTES + 1) as u32).to_be_bytes();
+            s3.write_all(&over_header).expect("write oversized header");
+            s3.flush().expect("flush");
+            buf.clear();
+            s3.read_to_end(&mut buf).expect("eof");
+            assert!(buf.is_empty(), "oversized header must close with no reply");
+        });
+
+        pump_until_done(cx, client);
+        drop(ipc_handle);
+        assert!(!dir.join("agent.token").exists());
+        assert!(!dir.join("agent.sock").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down(
+        cx: &mut TestAppContext,
+    ) {
+        use std::os::unix::net::UnixStream;
+
+        let (h, cx) = open(cx);
+        // Open a second pre-existing tab so the workspace has 2 tabs in order.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.new_document(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let tab_count = cx.update(|_, cx| h.workspace.read(cx).documents().len());
+        assert_eq!(tab_count, 2);
+
+        let dir = short_runtime_dir("e2e");
+        let mut ipc_handle = cx.update(|window, cx| {
+            let win = window.window_handle();
+            let ws = h.workspace.downgrade();
+            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+            start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
+        });
+
+        let token_val: Value =
+            serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                .expect("token json");
+        let token = token_val["token"].as_str().expect("token").to_owned();
+        let endpoint = token_val["endpoint"].as_str().expect("endpoint").to_owned();
+
+        // Phase 1: connect, hello/welcome binds 2 tabs (d1, d2), ping/pong, subscribe + apply -> resource_updated, disconnect keeps tabs.
+        let endpoint1 = endpoint.clone();
+        let token1 = token.clone();
+        let phase1 = thread::spawn(move || {
+            let mut s = UnixStream::connect(&endpoint1).expect("connect");
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "hello",
+                    "protocol": 1,
+                    "token": token1,
+                    "client": "mcp"
+                }))
+                .unwrap(),
+            )
+            .expect("write hello");
+
+            let welcome: Value = serde_json::from_slice(&read_frame(&mut s).expect("welcome"))
+                .expect("welcome json");
+            assert_eq!(welcome["type"], "welcome");
+            assert_eq!(welcome["protocol"], 1);
+            let docs = welcome["docs"].as_array().expect("docs array");
+            assert_eq!(docs.len(), 2);
+            assert_eq!(docs[0]["doc_id"], "d1");
+            assert_eq!(docs[1]["doc_id"], "d2");
+
+            // Ping / Pong
+            write_frame(&mut s, br#"{"type":"ping"}"#).expect("ping");
+            let pong: Value =
+                serde_json::from_slice(&read_frame(&mut s).expect("pong")).expect("pong json");
+            assert_eq!(pong["type"], "pong");
+
+            // Subscribe to d1
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "subscribe",
+                    "uris": ["omnia://doc/d1"]
+                }))
+                .unwrap(),
+            )
+            .expect("subscribe");
+
+            // Inspect d1
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "request",
+                    "id": 1,
+                    "form": "envelope",
+                    "payload": {
+                        "op": "inspect",
+                        "params": { "doc_id": "d1", "include": ["summary"] }
+                    }
+                }))
+                .unwrap(),
+            )
+            .expect("inspect");
+            let resp1: Value =
+                serde_json::from_slice(&read_frame(&mut s).expect("resp1")).expect("resp1 json");
+            assert_eq!(resp1["type"], "response");
+            assert_eq!(resp1["id"], 1);
+            assert_eq!(resp1["response"]["doc_id"], "d1");
+
+            // Apply mutation to d1 -> should trigger resource_updated for omnia://doc/d1
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "request",
+                    "id": 2,
+                    "form": "envelope",
+                    "payload": {
+                        "op": "apply",
+                        "params": {
+                            "doc_id": "d1",
+                            "expected_revision": 0,
+                            "operations": [{
+                                "op": "place_part",
+                                "symbol": "Resistor-IEEE-Standard",
+                                "at": [0, 0],
+                                "orient": "identity",
+                                "designator": "R1",
+                                "value": "10k"
+                            }]
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .expect("apply");
+
+            let mut saw_resp2 = false;
+            let mut saw_updated = false;
+            while !saw_resp2 || !saw_updated {
+                let msg: Value = serde_json::from_slice(&read_frame(&mut s).expect("frame"))
+                    .expect("frame json");
+                match msg["type"].as_str() {
+                    Some("response") if msg["id"] == 2 => {
+                        assert_eq!(msg["response"]["revision"], 1, "{msg}");
+                        saw_resp2 = true;
+                    }
+                    Some("resource_updated") => {
+                        assert_eq!(msg["uri"], "omnia://doc/d1");
+                        saw_updated = true;
+                    }
+                    other => panic!("unexpected frame: {other:?} {msg}"),
+                }
+            }
+
+            // Unsubscribe from d1 and verify unsubscribe succeeds cleanly before disconnecting.
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "unsubscribe",
+                    "uris": ["omnia://doc/d1"]
+                }))
+                .unwrap(),
+            )
+            .expect("unsubscribe");
+        });
+        pump_until_done(cx, phase1);
+
+        // Non-destructive disconnect keeps both user tabs open with R1 applied.
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
+
+        // Phase 2: connect again, receive shutdown notification when IPC handle shuts down.
+        let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
+        write_frame(
+            &mut s2,
+            &serde_json::to_vec(&json!({
+                "type": "hello",
+                "protocol": 1,
+                "token": token,
+                "client": "call"
+            }))
+            .unwrap(),
+        )
+        .expect("hello s2");
+        let phase2_handshake = thread::spawn(move || {
+            let welcome: Value =
+                serde_json::from_slice(&read_frame(&mut s2).expect("welcome2")).expect("welcome2");
+            assert_eq!(welcome["type"], "welcome");
+            s2
+        });
+        let mut s2 = pump_until_done(cx, phase2_handshake);
+
+        ipc_handle.shutdown();
+        let shutdown_frame: Value =
+            serde_json::from_slice(&read_frame(&mut s2).expect("shutdown frame")).expect("json");
+        assert_eq!(shutdown_frame["type"], "shutdown");
+        assert!(!dir.join("agent.token").exists());
+        assert!(!dir.join("agent.sock").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

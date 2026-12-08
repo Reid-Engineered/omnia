@@ -69,6 +69,13 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(u64);
 
+impl SessionId {
+    /// Numeric identifier of this session on the wire (A4.4).
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
 /// The wire form a request arrived in (section 9.1), which decides how error pointers read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
@@ -76,6 +83,15 @@ pub enum Form {
     Envelope,
     /// MCP tool arguments: pointers start at the params (`/cursor`).
     Arguments,
+}
+
+/// Summary metadata of a document bound into an [`AgentService`] session (A4.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDoc {
+    pub doc_id: DocId,
+    pub handle: DocHandle,
+    pub path: Option<PathBuf>,
+    pub saved_revision: u64,
 }
 
 /// An open document of a session (section 11.1).
@@ -282,6 +298,92 @@ impl<H: DocHost> AgentService<H> {
     /// An open document, read-only.
     pub fn document(&self, session: SessionId, doc_id: DocId) -> Option<&Doc> {
         self.host.doc(self.doc_handle(session, doc_id)?).ok()
+    }
+
+    /// Binds an already-existing host document handle into `session` (A4.4, mcp-plan.md 11.6.1),
+    /// assigning a monotonic, never-reused [`DocId`] (`d1`, `d2`, ...) and enforcing `AK6`.
+    ///
+    /// If `handle` is already bound in `session`, returns its existing [`DocId`].
+    pub fn bind_doc(
+        &mut self,
+        session: SessionId,
+        handle: DocHandle,
+        path: Option<PathBuf>,
+        saved_revision: u64,
+    ) -> Result<DocId, AgentError> {
+        if let Some(existing) = self.doc_id_for_handle(session, handle) {
+            return Ok(existing);
+        }
+        self.check_open_capacity(session)?;
+        let s = self.session_mut(session);
+        let doc_id = DocId(s.next_doc);
+        s.next_doc += 1;
+        s.docs.insert(
+            doc_id,
+            DocEntry {
+                handle,
+                path,
+                saved_revision,
+            },
+        );
+        Ok(doc_id)
+    }
+
+    /// Unbinds `handle` from `session` without removing it from the host (A4.4: user closed a
+    /// tab in app mode), cancelling any pending jobs targeting `handle` by system.
+    pub fn unbind_handle(&mut self, session: SessionId, handle: DocHandle) -> Option<DocId> {
+        let doc_id = self.doc_id_for_handle(session, handle)?;
+        let s = self.session_mut(session);
+        s.docs.remove(&doc_id);
+        s.jobs.cancel_document(handle);
+        s.sim_runs.retain(|_, r| r.doc_id != doc_id);
+        Some(doc_id)
+    }
+
+    /// Updates the stored path and `saved_revision` for `handle` in `session` when the host
+    /// saves a bound tab outside an agent `save` call (A4.4).
+    pub fn mark_handle_saved(
+        &mut self,
+        session: SessionId,
+        handle: DocHandle,
+        path: Option<PathBuf>,
+        saved_revision: u64,
+    ) -> bool {
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return false;
+        };
+        let Some(entry) = s.docs.values_mut().find(|e| e.handle == handle) else {
+            return false;
+        };
+        if let Some(path) = path {
+            entry.path = Some(path);
+        }
+        entry.saved_revision = saved_revision;
+        true
+    }
+
+    /// The [`DocId`] bound to `handle` in `session`, if any.
+    pub fn doc_id_for_handle(&self, session: SessionId, handle: DocHandle) -> Option<DocId> {
+        self.sessions
+            .get(&session)?
+            .docs
+            .iter()
+            .find_map(|(&doc_id, entry)| (entry.handle == handle).then_some(doc_id))
+    }
+
+    /// Every document currently bound in `session`, in canonical [`DocId`] order.
+    pub fn session_docs(&self, session: SessionId) -> Vec<SessionDoc> {
+        self.sessions.get(&session).map_or_else(Vec::new, |s| {
+            s.docs
+                .iter()
+                .map(|(&doc_id, entry)| SessionDoc {
+                    doc_id,
+                    handle: entry.handle,
+                    path: entry.path.clone(),
+                    saved_revision: entry.saved_revision,
+                })
+                .collect()
+        })
     }
 
     /// Answers one request for `session`, with error pointers in envelope space.
@@ -3704,6 +3806,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a4_4_bind_doc_enforces_ak6_monotonic_ids_and_unbind_cancels_jobs() {
+        let mut svc = Service::headless();
+        let s = svc.open_session();
+        let mut handles = Vec::new();
+        for _ in 0..=MAX_OPEN_DOCUMENTS {
+            handles.push(svc.host_mut().insert(Doc::new()).unwrap());
+        }
+        let mut bound = Vec::new();
+        for (i, &h) in handles[..MAX_OPEN_DOCUMENTS as usize].iter().enumerate() {
+            let doc_id = svc
+                .bind_doc(s, h, Some(PathBuf::from(format!("tab-{i}.ron"))), 0)
+                .unwrap();
+            assert_eq!(doc_id, DocId((i as u64) + 1));
+            // Re-binding the same handle in the same session returns the existing DocId.
+            assert_eq!(svc.bind_doc(s, h, None, 0).unwrap(), doc_id);
+            bound.push(doc_id);
+        }
+        let over = svc
+            .bind_doc(s, handles[MAX_OPEN_DOCUMENTS as usize], None, 0)
+            .unwrap_err();
+        assert_eq!(over.code(), ErrorCode::LimitExceeded);
+
+        // Start a job on d1, then unbind d1's handle: the job is cancelled by system and the
+        // freed slot allows binding the 9th handle with monotonic id d9 (never reusing d1).
+        let started = send(
+            &mut svc,
+            s,
+            &Request::new(
+                Operation::ApplyJob(EditArgs {
+                    doc_id: bound[0],
+                    expected_revision: 0,
+                    operations: vec![label_op(0, 0, "VCC")],
+                }),
+                None,
+            )
+            .unwrap(),
+        );
+        let Output::JobStarted(job) = result(&started) else {
+            panic!("expected job_started");
+        };
+        assert_eq!(svc.unbind_handle(s, handles[0]), Some(bound[0]));
+        assert_eq!(
+            svc.job_status(s, job.job_id).unwrap().state,
+            JobPhase::CancelledBySystem
+        );
+        assert!(svc.doc_handle(s, bound[0]).is_none());
+        let next_id = svc
+            .bind_doc(s, handles[MAX_OPEN_DOCUMENTS as usize], None, 0)
+            .unwrap();
+        assert_eq!(next_id, DocId(u64::from(MAX_OPEN_DOCUMENTS) + 1));
+        assert!(svc.mark_handle_saved(
+            s,
+            handles[MAX_OPEN_DOCUMENTS as usize],
+            Some(PathBuf::from("saved.ron")),
+            3
+        ));
+        let docs = svc.session_docs(s);
+        let last = docs.iter().find(|d| d.doc_id == next_id).unwrap();
+        assert_eq!(last.path.as_deref(), Some(Path::new("saved.ron")));
+        assert_eq!(last.saved_revision, 3);
     }
 
     // ---- random sheets and random batches ----
