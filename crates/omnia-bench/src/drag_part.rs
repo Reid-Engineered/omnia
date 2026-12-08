@@ -952,6 +952,7 @@ mod tests {
             warmup: 10,
             size: (1280.0, 800.0),
             instrument: None,
+            agent_load: false,
         };
         let report = crate::scripts::run_headless(config).expect("headless drag-part");
         assert_eq!(report["config"]["script"], "drag-part");
@@ -1045,6 +1046,7 @@ mod tests {
             warmup: 10,
             size: (1280.0, 800.0),
             instrument: None,
+            agent_load: false,
         };
         let report =
             crate::scripts::run_headless_drag_part_wired(config).expect("headless wired drag-part");
