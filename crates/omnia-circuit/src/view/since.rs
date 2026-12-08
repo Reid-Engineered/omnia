@@ -27,7 +27,7 @@ use super::{
 
 /// Fixed worst-case CK9+JSON byte ceiling per non-live `since` token under bounded budgets
 /// (`CK15`). Keeps every `E`/`+` line `<= 512` bytes and request-budget-independent.
-const SINCE_LINES_TOKEN_CAP: usize = 320;
+pub(crate) const SINCE_LINES_TOKEN_CAP: usize = 320;
 /// JSON-encoded chunk ceiling per string field when fragmenting a `since` row (`CK15`).
 /// Bounded so any single fragment fits well below `MIN_VIEW_SHARE_BYTES` (`2,048` B).
 const JSON_SINCE_CHUNK_CAP: usize = 480;

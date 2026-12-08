@@ -2762,6 +2762,7 @@ impl Journal {
         let start_rev = r0 + 1;
         let first_idx = start_rev.saturating_sub(first_rev) as usize;
         let end_idx = ((r1 + 1).saturating_sub(first_rev) as usize).min(self.entries.len());
+        let first_idx = first_idx.min(end_idx);
 
         let mut total_facts = 0usize;
         for meta in self.entries.range(first_idx..end_idx) {
@@ -7353,5 +7354,58 @@ mod tests {
             }
             other => panic!("expected Delta, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn consolidate_packed_facts_empty_and_out_of_range_spans_do_not_panic() {
+        let mut doc = Doc::new();
+        let symbols = SymbolLibrary::builtin();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+
+        // Advance journal by two revisions so `entries` is non-empty at revisions 1..=2.
+        let c1 = doc
+            .apply(Command::AddWires(vec![Wire {
+                a: lpt(0, 0),
+                b: lpt(2, 0),
+            }]))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c1);
+        let c2 = doc
+            .apply(Command::AddWires(vec![Wire {
+                a: lpt(4, 0),
+                b: lpt(6, 0),
+            }]))
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c2);
+
+        let mut packed_out = Vec::new();
+        let mut packed_buf = Vec::new();
+        let mut heads_buf = Vec::new();
+        let mut heap_buf = Vec::new();
+
+        // Out-of-range high span where `start_rev > first_rev + entries.len()` (`first_idx > end_idx` before clamp).
+        let res = journal.consolidate_packed_facts_into(
+            100,
+            200,
+            &mut packed_out,
+            &mut packed_buf,
+            &mut heads_buf,
+            &mut heap_buf,
+        );
+        assert!(res.is_none());
+        assert!(packed_out.is_empty());
+
+        // Equal span `r0 == r1`.
+        let res_eq = journal.consolidate_packed_facts_into(
+            1,
+            1,
+            &mut packed_out,
+            &mut packed_buf,
+            &mut heads_buf,
+            &mut heap_buf,
+        );
+        assert!(res_eq.is_none());
+        assert!(packed_out.is_empty());
     }
 }

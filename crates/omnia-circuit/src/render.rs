@@ -43,9 +43,9 @@ use super::view::{
         GraphNode, PathScratch, PathStepJson, resolve_path_endpoint, shortest_non_hub_path_with,
     },
     since::{
-        NetEndpointJson, SinceLineToken, SinceRowJson, build_since_json_frags,
-        build_since_line_tokens_with, event_all_strings_within, event_to_json_with,
-        query_since_with,
+        NetEndpointJson, SINCE_LINES_TOKEN_CAP, SinceLineToken, SinceRowJson,
+        build_since_json_frags, build_since_line_tokens_with, event_all_strings_within,
+        event_to_json_with, query_since_with,
     },
     summary::{SummaryRowJson, SummaryScratch, collect_summary_into},
     text::{
@@ -4391,7 +4391,12 @@ fn render_since_delta(
             let mut shown = 0usize;
             let mut next_cursor: Option<(usize, usize)> = None;
 
-            let short_cap = (field_budget.saturating_sub(16) / 6).min(32);
+            let short_cap = if view_budget == usize::MAX {
+                STRING_TRUNCATE_THRESHOLD
+            } else {
+                let eff = field_budget.min(SINCE_LINES_TOKEN_CAP);
+                (eff.saturating_sub(32) / 18).min(32)
+            };
             while cur < total_events {
                 if cur_sub == 0
                     && short_cap > 0
@@ -7147,6 +7152,391 @@ mod tests {
                 tok.write_ck9(&mut tokenized);
             }
             assert_eq!(fast, tokenized, "line mismatch for event {ev:?}");
+        }
+    }
+
+    #[test]
+    fn cb4_budgeted_since_lines_fast_path_matches_general_token_path() {
+        use std::sync::Arc;
+
+        use omnia_doc::{Command, ItemId, Label, Orient, PartId, Pt, TextField, Wire};
+        use omnia_symbols::SymbolLibrary;
+
+        use crate::journal::{Journal, MemberDisplay, NetEndpoint};
+
+        let mut doc = Doc::new();
+        let symbols = SymbolLibrary::builtin();
+        let sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+        let step = 2_540_000i32;
+
+        // Live part with 23x 0x1f control chars: `ck9_field_json_escaped_len` = 4 + 7*23 = 165.
+        let ctrl_23: Arc<str> = Arc::from("\x1f".repeat(23).as_str());
+        let p_ctrl = match doc
+            .apply(symbols.place_command(
+                sym,
+                Pt { x: 0, y: 0 },
+                Orient::IDENTITY,
+                Arc::clone(&ctrl_23),
+                Arc::clone(&ctrl_23),
+            ))
+            .unwrap()
+            .added[..]
+        {
+            [ItemId::Part(id)] => id,
+            ref other => panic!("expected placed part, got {other:?}"),
+        };
+
+        // Live part with 2x 0x1f control chars wired to form a live `CircuitKey::Pin` net.
+        let ctrl_2: Arc<str> = Arc::from("\x1f\x1f");
+        let p_pin = match doc
+            .apply(symbols.place_command(
+                sym,
+                Pt { x: 8 * step, y: 0 },
+                Orient::IDENTITY,
+                Arc::clone(&ctrl_2),
+                Arc::from("10k"),
+            ))
+            .unwrap()
+            .added[..]
+        {
+            [ItemId::Part(id)] => id,
+            ref other => panic!("expected placed part, got {other:?}"),
+        };
+        let pin_a = doc.pins(p_pin).unwrap()[0];
+        let pin_b = doc.pins(p_pin).unwrap()[1];
+        doc.apply(Command::AddWires(vec![Wire {
+            a: pin_a,
+            b: Pt {
+                x: pin_a.x - step,
+                y: pin_a.y,
+            },
+        }]))
+        .unwrap();
+        doc.apply(Command::AddLabel(Label {
+            at: pin_b,
+            text: Arc::clone(&ctrl_23),
+        }))
+        .unwrap();
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let base_rev = doc.revision();
+
+        // Mutate the live fields so `Journal` records `Value`, `Designator`, and `AddPart`.
+        let c_val = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(p_ctrl),
+                field: TextField::Value,
+                text: Arc::from("4.7k\x1f"),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_val);
+        let c_val2 = doc
+            .apply(Command::SetText {
+                item: ItemId::Part(p_ctrl),
+                field: TextField::Value,
+                text: Arc::clone(&ctrl_23),
+            })
+            .unwrap();
+        journal.update(&mut circuit, &doc, &symbols, &c_val2);
+
+        // Build a reference `RenderScratch`-backed general-token-path renderer (fast path disabled).
+        let render_general_page = |circuit: &Circuit,
+                                   rev_range: (u64, u64),
+                                   events: &[JournalEvent],
+                                   pos: (usize, usize),
+                                   view_budget: usize|
+         -> RenderedView {
+            let (from, to) = rev_range;
+            let (start_event_pos, start_sub_pos) = pos;
+            let total_events = events.len();
+            let field_budget = compute_field_budget(view_budget, 6);
+            let mut scratch = RenderScratch::new();
+            let mut acc = LinesAccumulator::from_pool(VIEW_WRAPPER_RESERVE, &mut scratch.pool);
+            acc.push(
+                scratch
+                    .pool
+                    .clone_str("# lines/1 since: E kind ... ; tokens after the tag are data"),
+            );
+            let header_idx = acc.lines.len();
+            let cont_suffix = if start_sub_pos > 0 {
+                " continuing=since"
+            } else {
+                ""
+            };
+            let mut h = scratch.pool.take_string();
+            let _ = write!(
+                h,
+                "= since rev={to} from={from} to={to} events={total_events} shown={total_events}{cont_suffix}"
+            );
+            acc.push(h);
+
+            let mut cur = start_event_pos;
+            let mut cur_sub = start_sub_pos;
+            let mut shown = 0usize;
+            let mut next_cursor: Option<(usize, usize)> = None;
+            while cur < total_events {
+                let min_prefix = build_since_line_tokens_with(
+                    circuit,
+                    events,
+                    cur,
+                    field_budget,
+                    view_budget,
+                    &mut scratch.since_line_tokens,
+                    &mut scratch.pool,
+                );
+                let (started, stop_sub) = emit_since_tokens_lines(
+                    &scratch.since_line_tokens,
+                    min_prefix,
+                    cur_sub,
+                    view_budget,
+                    &mut acc,
+                    &mut scratch.work_str,
+                    &mut scratch.pool,
+                );
+                if started {
+                    shown += 1;
+                }
+                if let Some(ns) = stop_sub {
+                    next_cursor = Some((cur, ns));
+                    break;
+                }
+                cur += 1;
+                cur_sub = 0;
+            }
+            scratch.work_str.clear();
+            let _ = write!(
+                scratch.work_str,
+                "= since rev={to} from={from} to={to} events={total_events} shown={shown}{cont_suffix}"
+            );
+            acc.replace_header(header_idx, &scratch.work_str);
+            let elided = next_cursor.map(|(ev_p, sub_p)| {
+                let remaining = total_events.saturating_sub(ev_p);
+                let mut cursor = scratch.pool.take_string();
+                CursorPayload::new(
+                    circuit,
+                    CursorTarget::Since {
+                        from_rev: from,
+                        event_pos: ev_p as u32,
+                        sub_pos: sub_p as u32,
+                    },
+                )
+                .encode_into(&mut scratch.cursor_raw, &mut cursor);
+                let mut el_line = scratch.pool.take_string();
+                let _ = write!(
+                    el_line,
+                    ". {remaining} more events; next since cursor={cursor}"
+                );
+                acc.push(el_line);
+                ElidedInfo {
+                    count: remaining,
+                    next: cursor,
+                }
+            });
+            RenderedView {
+                view: scratch.pool.clone_str("since"),
+                revision: to,
+                counts: ViewCountsJson {
+                    events: Some(total_events),
+                    shown: Some(shown),
+                    ..ViewCountsJson::default()
+                },
+                elided,
+                lines: Some(acc.lines),
+                rows: None,
+            }
+        };
+
+        // 1. Verify end-to-end `Circuit::render_since` at `MIN_BUDGET_BYTES`.
+        let mut since_scratch = SinceScratch::new();
+        let journal_events = match journal.since_events_with(base_rev, &mut since_scratch) {
+            SinceView::Delta { events, .. } => events.to_vec(),
+            other => panic!("expected Delta, got {other:?}"),
+        };
+        let mut out_bytes = Vec::new();
+        let rendered = circuit
+            .render_since(
+                &journal,
+                base_rev,
+                RenderBudget::Bytes(MIN_BUDGET_BYTES),
+                Format::Lines,
+                None,
+                &mut out_bytes,
+            )
+            .unwrap();
+        assert_eq!(rendered.views, 1);
+        let expected_view = render_general_page(
+            &circuit,
+            (base_rev, doc.revision()),
+            &journal_events,
+            (0, 0),
+            MIN_BUDGET_BYTES - OUTER_ENVELOPE_RESERVE,
+        );
+        let expected_text = expected_view.lines.as_ref().unwrap().join("\n");
+        assert_eq!(out_bytes, expected_text.as_bytes());
+
+        // 2. Construct events exercising every tight-budget edge case:
+        //    - live `0x1f` field (`AddPart` / `Value`)
+        //    - live `CircuitKey::Pin` and `CircuitKey::Label` endpoints with `0x1f`
+        //    - non-live `MemberDisplay::Pin` with `0x1f` and `"` causing double-escaping > 320
+        //    - non-live `MemberDisplay::Pin` with `pin_number: None` and `0x1f`
+        //    - short safe event (`R1.1`) that still takes the fast path
+        let live_pin_net = circuit
+            .pin_row(p_pin, 0)
+            .map(|pr| circuit.pin_net_row(pr))
+            .expect("wired pin has live net");
+        let live_pin_ep = NetEndpoint {
+            key: circuit.net_key(live_pin_net).clone(),
+            name: Arc::from(circuit.net_display_name(live_pin_net)),
+        };
+        let live_lbl_ep = NetEndpoint {
+            key: CircuitKey::Label(Arc::clone(&ctrl_23)),
+            name: Arc::clone(&ctrl_23),
+        };
+        let nonlive_pin_ep = NetEndpoint {
+            key: CircuitKey::Pin {
+                part: PartId(999),
+                pin: 0,
+            },
+            name: Arc::from("N(OLD.1)"),
+        };
+
+        let edge_events = vec![
+            JournalEvent::AddPart {
+                part: p_ctrl,
+                designator: Arc::clone(&ctrl_23),
+                value: Arc::clone(&ctrl_23),
+            },
+            JournalEvent::Split {
+                from: live_pin_ep.clone(),
+                to: vec![live_lbl_ep.clone(), nonlive_pin_ep.clone()],
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: PartId(998),
+                    pin: 0,
+                    designator: Arc::from("\x1f".repeat(20).as_str()),
+                    pin_number: Some(Arc::from("\x1f".repeat(20).as_str())),
+                },
+                from: nonlive_pin_ep.clone(),
+                to: live_pin_ep.clone(),
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: PartId(997),
+                    pin: 1,
+                    designator: Arc::from("\"".repeat(24).as_str()),
+                    pin_number: Some(Arc::from("\"".repeat(24).as_str())),
+                },
+                from: live_lbl_ep.clone(),
+                to: nonlive_pin_ep.clone(),
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: PartId(996),
+                    pin: 42,
+                    designator: Arc::from("\x1f".repeat(30).as_str()),
+                    pin_number: None,
+                },
+                from: nonlive_pin_ep.clone(),
+                to: live_pin_ep,
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: p_pin,
+                    pin: 0,
+                    designator: Arc::clone(&ctrl_2),
+                    pin_number: Some(Arc::from("1")),
+                },
+                from: nonlive_pin_ep,
+                to: live_lbl_ep,
+            },
+            JournalEvent::Value {
+                part: PartId(995),
+                designator: Arc::from("R1"),
+                from: Arc::from("1k"),
+                to: Arc::from("2k"),
+            },
+        ];
+
+        for view_budget in [
+            600usize,
+            700,
+            900,
+            1400,
+            MIN_VIEW_SHARE_BYTES,
+            MIN_BUDGET_BYTES - OUTER_ENVELOPE_RESERVE,
+            usize::MAX,
+        ] {
+            let mut cur_pos = (0usize, 0usize);
+            let mut fast_all_lines = Vec::new();
+            let mut gen_all_lines = Vec::new();
+            let mut pages = 0usize;
+            loop {
+                let mut scratch = RenderScratch::new();
+                let mut delta_scratch = SinceDeltaScratch {
+                    pool: &mut scratch.pool,
+                    tokens: &mut scratch.since_line_tokens,
+                    row_scratch: &mut scratch.row_scratch,
+                    cursor_raw: &mut scratch.cursor_raw,
+                    work_str: &mut scratch.work_str,
+                };
+                let actual = render_since_delta(
+                    &circuit,
+                    (1, 5),
+                    &edge_events,
+                    cur_pos,
+                    view_budget,
+                    Format::Lines,
+                    &mut delta_scratch,
+                );
+                let expected =
+                    render_general_page(&circuit, (1, 5), &edge_events, cur_pos, view_budget);
+                assert_eq!(
+                    actual.lines, expected.lines,
+                    "lines mismatch at budget={view_budget}, pos={cur_pos:?}"
+                );
+                assert_eq!(
+                    actual.counts, expected.counts,
+                    "counts mismatch at budget={view_budget}, pos={cur_pos:?}"
+                );
+                assert_eq!(
+                    actual.elided, expected.elided,
+                    "elided mismatch at budget={view_budget}, pos={cur_pos:?}"
+                );
+
+                fast_all_lines.extend(actual.lines.unwrap());
+                gen_all_lines.extend(expected.lines.unwrap());
+
+                if let Some(el) = actual.elided {
+                    let payload = CursorPayload::decode_checked(&circuit, &el.next).unwrap();
+                    let CursorTarget::Since {
+                        event_pos, sub_pos, ..
+                    } = payload.target
+                    else {
+                        panic!("expected Since cursor");
+                    };
+                    cur_pos = (event_pos as usize, sub_pos as usize);
+                } else {
+                    break;
+                }
+                pages += 1;
+                assert!(pages < 64);
+            }
+            assert_eq!(fast_all_lines, gen_all_lines);
+            if view_budget == 1400 {
+                // Live 23x 0x1f field triggers CK15 truncation and non-live Pin triggers +part(1/k).
+                assert!(
+                    fast_all_lines.iter().any(|l| l.contains("(text:")),
+                    "expected CK15 text handle truncation at budget={view_budget}: {fast_all_lines:?}"
+                );
+            }
+            if view_budget == 1400 || view_budget == MIN_VIEW_SHARE_BYTES {
+                assert!(
+                    fast_all_lines.iter().any(|l| l.contains("+part(1/")),
+                    "expected SINCE_LINES_TOKEN_CAP splitting at budget={view_budget}: {fast_all_lines:?}"
+                );
+            }
         }
     }
 }
