@@ -1,0 +1,131 @@
+   Compiling bytemuck v1.25.2
+   Compiling nano-gemm-codegen v0.2.1
+   Compiling serde_json v1.0.157
+   Compiling paste v1.0.15
+   Compiling num-complex v0.4.6
+   Compiling pulp v0.22.3
+   Compiling raw-cpuid v11.6.0
+   Compiling zlib-rs v0.6.8
+   Compiling pulp-wasm-simd-flag v0.1.1
+   Compiling reborrow v0.5.5
+   Compiling syn v1.0.109
+   Compiling dyn-stack-macros v0.1.3
+   Compiling dyn-stack v0.13.2
+   Compiling seq-macro v0.3.6
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling nano-gemm-core v0.2.1
+   Compiling zeroize v1.9.1
+   Compiling serde_spanned v1.1.3
+   Compiling tiny-skia-path v0.11.4
+   Compiling flate2 v1.1.11
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling wgpu-types v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling interpol v0.2.1
+   Compiling nano-gemm-c64 v0.2.1
+   Compiling nano-gemm-c32 v0.2.1
+   Compiling nano-gemm-f64 v0.2.1
+   Compiling nano-gemm-f32 v0.2.1
+   Compiling defer v0.2.1
+   Compiling rustybuzz v0.20.1
+   Compiling gemm-common v0.19.0
+   Compiling private-gemm-x86 v0.1.22
+   Compiling png v0.17.16
+   Compiling wgpu-naga-bridge v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling embed-resource v3.0.12
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-doc)
+   Compiling tinytemplate v1.2.1
+   Compiling font-types v0.12.7
+   Compiling font-types v0.11.3
+   Compiling crossbeam-channel v0.5.17
+   Compiling equator-macro v0.2.1
+   Compiling matrixmultiply v0.3.11
+   Compiling tiff v0.11.3
+   Compiling wgpu-hal v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling equator v0.2.2
+   Compiling usvg v0.46.0
+   Compiling criterion v0.8.2
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-symbols)
+   Compiling schemars v1.2.3
+   Compiling thread-tree v0.3.3
+   Compiling read-fonts v0.37.0
+   Compiling read-fonts v0.41.0
+   Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling tiny-skia v0.11.4
+   Compiling gemm-f32 v0.19.0
+   Compiling gemm-c32 v0.19.0
+   Compiling gemm-f64 v0.19.0
+   Compiling gemm-c64 v0.19.0
+   Compiling qd v0.8.0
+   Compiling png v0.18.1
+   Compiling lambert_w v1.2.34
+   Compiling rgb v0.8.53
+   Compiling qoi v0.4.1
+   Compiling rustversion v1.0.23
+   Compiling equator-macro v0.6.0
+   Compiling generativity v1.2.1
+   Compiling rawpointer v0.2.1
+   Compiling resvg v0.46.0
+   Compiling equator v0.6.0
+   Compiling faer-traits v0.24.0
+   Compiling image v0.25.10
+   Compiling puruspe v0.4.4
+   Compiling gemm v0.19.0
+   Compiling nano-gemm v0.2.2
+   Compiling bench_metrics v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling skrifa v0.44.0
+   Compiling wgpu-core-deps-linux-android-bsd v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling cipher v0.4.4
+   Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling peroxide-ad v0.3.0
+   Compiling peroxide-num v0.1.4
+   Compiling order-stat v0.1.3
+   Compiling wgpu-core v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling peroxide v0.43.1
+   Compiling swash v0.2.10
+   Compiling faer v0.24.4
+   Compiling skrifa v0.40.0
+   Compiling harfrust v0.5.2
+   Compiling constant_time_eq v0.6.1
+   Compiling wgpu v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling cosmic-text v0.19.0
+   Compiling num v0.4.3
+   Compiling num-bigint-dig v0.9.1
+   Compiling cbc v0.1.2
+   Compiling aes v0.8.4
+   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-circuit)
+   Compiling oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
+   Compiling risc-c-core v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling risc-c-netlist v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling omnia-sim v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-sim)
+   Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling risc-c v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling omnia-theme v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-theme)
+   Compiling typed-path v0.13.0
+   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-sim-risc)
+   Compiling zip v9.6.0
+   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-sim-ngspice)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-canvas)
+   Compiling omnia-parts v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-parts)
+   Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-agent)
+   Compiling omnia-golden v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/tests/golden)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 19s
+     Running unittests src/lib.rs (/home/marcus/omnia/target/debug/deps/omnia_app-b289b180dda811c3)
+
+running 8 tests
+test theme::tests::uinv11_declared_pairs_cover_every_view_module ... ok
+test theme::tests::uinv11_rejects_failing_contrast_pairs ... ok
+test theme::tests::uinv11_theme_token_enum_covers_all_tokens ... ok
+test theme::tests::uinv11_all_declared_pairs_meet_contrast_in_both_themes ... ok
+test theme::tests::uinv11_wcag_luminance_alpha_blend_and_ud20_reference_values ... ok
+test theme::tests::uinv1_detector_ignores_lookalikes ... ok
+test theme::tests::uinv1_detector_finds_planted_literals ... ok
+test theme::tests::uinv1_omnia_app_has_no_colour_literal ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 0.48s
+

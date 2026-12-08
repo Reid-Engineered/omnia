@@ -1,0 +1,25 @@
+PASS  UINV11/UINV1 tests: 8 passed, 0 failed (need >= 8 passed, 0 failed)
+== s100
+FAIL  theme-10k rep10: warning: a switch did not repaint the open sheet exactly once (per-switch sheet paints 1..=5)
+PASS  UB1 start --home ran with 20 recent entries and card previews
+PASS  UB1 Home with 20 recent entries interactive < 400 ms: median 374.896 (range 342.776-403.594)
+PASS  UB7 theme-1k measured 20 switch windows in every rep
+PASS  UB7 theme-1k present intervals over 2.0 refreshes in the 10 frames around a switch: 0 in every rep: max count 0; worst interval in refreshes median 1.263 (range 1.202-1.360)
+PASS  UTC-theme theme-1k every switch left the expected theme: max mismatches 0
+PASS  UTC-theme theme-1k each switch repaints the open sheet once: min 1, max 1
+PASS  UB7 theme-10k measured 20 switch windows in every rep
+PASS  UB7 theme-10k present intervals over 2.5 refreshes in the 10 frames around a switch: 0 in every rep: max count 0; worst interval in refreshes median 1.303 (range 1.253-1.488)
+PASS  UTC-theme theme-10k every switch left the expected theme: max mismatches 0
+FAIL  UTC-theme theme-10k each switch repaints the open sheet once: min 1, max 5
+== s125
+PASS  UB1 start --home ran with 20 recent entries and card previews
+FAIL  UB1 Home with 20 recent entries interactive < 400 ms: median 401.884 (range 381.004-419.838)
+PASS  UB7 theme-1k measured 20 switch windows in every rep
+PASS  UB7 theme-1k present intervals over 2.0 refreshes in the 10 frames around a switch: 0 in every rep: max count 0; worst interval in refreshes median 1.233 (range 1.226-1.263)
+PASS  UTC-theme theme-1k every switch left the expected theme: max mismatches 0
+PASS  UTC-theme theme-1k each switch repaints the open sheet once: min 1, max 1
+PASS  UB7 theme-10k measured 20 switch windows in every rep
+PASS  UB7 theme-10k present intervals over 2.5 refreshes in the 10 frames around a switch: 0 in every rep: max count 0; worst interval in refreshes median 1.248 (range 1.211-1.304)
+PASS  UTC-theme theme-10k every switch left the expected theme: max mismatches 0
+PASS  UTC-theme theme-10k each switch repaints the open sheet once: min 1, max 1
+U3.8 gate: FAIL
