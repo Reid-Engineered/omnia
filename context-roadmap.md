@@ -872,7 +872,7 @@ p99 (`14.613593..24.978483`, `< 20.0 ms`); `CB3` `0.000038`–`0.000094 ms` (`0.
 (`wire_add/delete` `0.000938`/`0.000977 ms`, `chain_20k_add/delete` `0.060148`/`0.190655 ms`,
 `move_100_wires_apply/undo` `0.105653`/`0.041316 ms`, `move_100_mixed_undo` `0.145646 ms`); `CB1`
 bulk multi-part & `5k` bridge tier (`<= 3.000 ms` per owner-approved `HC2` disposition,
-`2026-12-08`, confirmed on PR #297 prior to merge) `7/7` pass (`move_100_mixed_apply`
+`2026-12-08`, signed off on PR #297) `7/7` pass (`move_100_mixed_apply`
 `0.228656 ms`, `label_bridge_add/delete` `1.293018`/`1.297878 ms`, `move_100_parts_undo/apply`
 `1.597274`/`1.864005 ms`, `doc_10k_move_100` `1.867118 ms`, `doc_10k_move_100_connected`
 `2.952634 ms`); post-timing `CB9` / `CINV1`–`CINV10`, `CINV12`–`CINV14` release checks passed (`5`
@@ -883,7 +883,7 @@ in `--test alloc_circuit` + `127` in `omnia-circuit`: `lib` `54` + `alloc_circui
 (`cq7_wire_only_20k_split`: `CQ7: record`, `Doc::apply` `1.930551 ms`, `Circuit::update`
 `0.114663 ms`) and paired `Doc::apply` split tails (`cb1_doc_chain_20k_delete` `2.417806 ms`,
 `cb1_doc_label_bridge_add/delete` `1.006351`/`1.455194 ms`) deferred to optional `C5.2`. Applied
-owner disposition (`Reid-Engineered`, `2026-12-08`, confirmed on PR #297 prior to merge) in
+owner disposition (`Reid-Engineered`, `2026-12-08`, signed off on PR #297) in
 `context-plan.md` (§3 `CB1` bulk tier `<= 3.0 ms`; §14 `CQ1`, `CQ7`). Local checks (docs-only branch
 off CI-green `c2cba52`): `summarize.py --self-test`, byte-identical `orion-2026-12-08/raw.tar.gz`
 and `local-dev/raw.tar.gz` replays, `.github/wiki` unit tests, `git diff --check`, and Rule-1 scan
