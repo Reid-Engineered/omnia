@@ -1,28 +1,30 @@
-//! First boot setup screen (`UD15`, `UK9`, `UQ9`, `UD1`, `UD3`, `UQ1`, `UQ12`, `UQ14`, `UINV1`,
-//! `UINV5`).
+//! First boot setup screen (`UD15`, `UK9`, `UQ9`, `UD1`, `UD3`, `UQ1`, `UQ12`, `UQ14`, `SQ6`,
+//! `UINV1`, `UINV5`).
 //!
 //! Shown when the application launches without an existing `prefs.ron` and with no CLI file paths
 //! (`UD15`). The window is frameless except for the window controls (`UD1`, `UK9`), has no menu
 //! bar, and reuses the `Shell`-hosted [`crate::key_target::KeyTargetRouter`] outside any
 //! `Workspace` (`UD3`, `UQ14`).
 //!
-//! Sections 1 and 2 are working selectors for Appearance (`Graphite`, `Gray`, `Match system`, with
-//! live previews in each theme) and Schematic symbols (`IEEE`, `IEC`, stored in [`Prefs`], `UQ12`).
-//! Sections 3 and 4 are reserved rows listing only what this build ships: the built-in symbol set,
-//! and `"Simulator: not available in this build"` (`UQ9`). Accepting via `"Start designing"` or
-//! `Enter` emits [`FirstBootEvent::Accept`] so [`crate::Shell`] persists `prefs.ron`, activates
-//! the chosen theme, and transitions to `Home`.
+//! Sections 1 and 2 are selectors for Appearance (`Graphite`, `Gray`, `Match system`, with live
+//! previews in each theme) and Schematic symbols (`IEEE`, `IEC`, stored in [`Prefs`], `UQ12`).
+//! Section 3 lists the built-in symbol library (`UQ9`), and Section 4 selects the default
+//! simulator (`ngspice` `stable` with an off-UI-thread `STC-lin-01` self-test on this machine, or
+//! `RIS-C` `preview`, `SQ6`, `D8`). Accepting via `"Start designing"` or `Enter` emits
+//! [`FirstBootEvent::Accept`] so [`crate::Shell`] persists `prefs.ron`, activates the chosen
+//! theme, and transitions to `Home`.
 //!
 //! Every colour comes from `omnia-theme` tokens via [`crate::theme::color`] (`UINV1`).
 
 use crate::{
-    actions::{KeyContext, Quit},
+    actions::{EngineChoice, KeyContext, Quit},
     chrome::title_bar::{
         self, TITLE_BAR_HEIGHT, WINDOW_CONTROL_ICON, WINDOW_CONTROL_MARGIN, WINDOW_CONTROL_PITCH,
         WindowControl,
     },
     keymap::{NavConfirm, NavLeft, NavRight},
-    persist::{Prefs, SymbolStyle},
+    persist::{Prefs, SimEngineFile, SymbolStyle},
+    sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton, button::no_pointer_focus},
 };
@@ -32,6 +34,7 @@ use gpui::{
     Render, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, WindowControlArea, canvas,
     div, point, prelude::*, px,
 };
+use omnia_sim::EngineKind;
 use omnia_symbols::SymbolLibrary;
 use omnia_theme::{GRAPHITE, GRAY, Theme};
 use std::{rc::Rc, sync::Arc};
@@ -48,8 +51,6 @@ pub const SETUP_X: f32 = 640.0;
 pub const SETUP_WIDTH: f32 = 760.0;
 /// Gap between the hero panel and setup column, and right margin at 1440x900 (`UK9`).
 pub const SETUP_GAP: f32 = 40.0;
-/// Reserved section 4 status string when no simulator is bundled (`UQ9`, `UD15`).
-pub const SIMULATOR_UNAVAILABLE_TEXT: &str = "Simulator: not available in this build";
 
 const THEME_OPTIONS: [ThemeChoice; 3] = [
     ThemeChoice::Graphite,
@@ -57,9 +58,10 @@ const THEME_OPTIONS: [ThemeChoice; 3] = [
     ThemeChoice::System,
 ];
 const SYMBOL_OPTIONS: [SymbolStyle; 2] = [SymbolStyle::Ieee, SymbolStyle::Iec];
+const SIM_ENGINE_OPTIONS: [EngineChoice; 2] = [EngineChoice::Ngspice, EngineChoice::RiscPreview];
 
 /// Events emitted from [`FirstBootScreen`] to [`crate::Shell`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FirstBootEvent {
     /// The user accepted the shown setup choices (`Enter` or `"Start designing"`).
     Accept(Prefs),
@@ -71,9 +73,12 @@ impl EventEmitter<FirstBootEvent> for FirstBootScreen {}
 pub struct FirstBootScreen {
     prefs: Prefs,
     builtin_symbol_count: usize,
+    ngspice_status: SelfTestStatus,
+    risc_status: SelfTestStatus,
     focus_handle: FocusHandle,
     theme_focus: [FocusHandle; 3],
     symbol_focus: [FocusHandle; 2],
+    sim_focus: [FocusHandle; 2],
     start_focus: FocusHandle,
     scroll_handle: ScrollHandle,
     renders: u64,
@@ -88,12 +93,36 @@ struct CompactLayout {
 
 impl FirstBootScreen {
     /// Creates a First boot screen initialized from `initial` preferences (typically
-    /// [`Prefs::default`]).
+    /// [`Prefs::default`]) and launches off-UI-thread `STC-lin-01` self-tests (`D8`).
     pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self {
         let builtin_symbol_count = SymbolLibrary::builtin().len();
+        let (ngspice_status, risc_status) =
+            if let Some(overridden) = cx.try_global::<SelfTestOverride>().cloned() {
+                (overridden.ngspice, overridden.risc)
+            } else {
+                for kind in [EngineKind::Ngspice, EngineKind::RisC] {
+                    let job = cx
+                        .background_executor()
+                        .spawn(async move { selftest::run_selftest(kind) });
+                    cx.spawn(async move |this, cx| {
+                        let status = job.await;
+                        let _ = this.update(cx, |this, cx| {
+                            match kind {
+                                EngineKind::Ngspice => this.ngspice_status = status,
+                                EngineKind::RisC => this.risc_status = status,
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                (SelfTestStatus::Running, SelfTestStatus::Running)
+            };
         Self {
             prefs: initial,
             builtin_symbol_count,
+            ngspice_status,
+            risc_status,
             focus_handle: cx.focus_handle().tab_stop(false),
             theme_focus: [
                 cx.focus_handle().tab_stop(true),
@@ -101,6 +130,10 @@ impl FirstBootScreen {
                 cx.focus_handle().tab_stop(true),
             ],
             symbol_focus: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
+            sim_focus: [
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
@@ -126,9 +159,24 @@ impl FirstBootScreen {
         self.prefs.symbols
     }
 
-    /// Count of built-in symbols reported in the reserved Part libraries row (`UQ9`).
+    /// Count of built-in symbols reported in the Part libraries row (`UQ9`).
     pub fn builtin_symbol_count(&self) -> usize {
         self.builtin_symbol_count
+    }
+
+    /// Currently selected default simulator engine (`SQ6`).
+    pub fn sim_engine(&self) -> EngineChoice {
+        self.prefs.simulator.engine.into()
+    }
+
+    /// Latest `ngspice` self-test status (`S4.3`, `D8`).
+    pub fn ngspice_status(&self) -> &SelfTestStatus {
+        &self.ngspice_status
+    }
+
+    /// Latest `RIS-C` self-test status (`S4.3`, `D8`).
+    pub fn risc_status(&self) -> &SelfTestStatus {
+        &self.risc_status
     }
 
     /// Selects Appearance `choice` and updates [`ActiveTheme`] immediately for a live preview
@@ -152,6 +200,16 @@ impl FirstBootScreen {
             return;
         }
         self.prefs.symbols = style;
+        cx.notify();
+    }
+
+    /// Selects the default simulator `engine` (`SQ6`).
+    pub fn set_sim_engine(&mut self, engine: EngineChoice, cx: &mut Context<Self>) {
+        let next = SimEngineFile::from(engine);
+        if self.prefs.simulator.engine == next {
+            return;
+        }
+        self.prefs.simulator.engine = next;
         cx.notify();
     }
 
@@ -183,6 +241,17 @@ impl FirstBootScreen {
         let next = (current + delta).rem_euclid(SYMBOL_OPTIONS.len() as isize) as usize;
         self.set_symbol_style(SYMBOL_OPTIONS[next], cx);
         window.focus(&self.symbol_focus[next], cx);
+    }
+
+    fn cycle_sim_engine(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let selected: EngineChoice = self.prefs.simulator.engine.into();
+        let current = SIM_ENGINE_OPTIONS
+            .iter()
+            .position(|&e| e == selected)
+            .unwrap_or(0) as isize;
+        let next = (current + delta).rem_euclid(SIM_ENGINE_OPTIONS.len() as isize) as usize;
+        self.set_sim_engine(SIM_ENGINE_OPTIONS[next], cx);
+        window.focus(&self.sim_focus[next], cx);
     }
 
     fn render_theme_card(
@@ -220,7 +289,7 @@ impl FirstBootScreen {
         let view_left = cx.entity();
         let view_right = cx.entity();
         let card_height = if compact.h {
-            80.0
+            68.0
         } else if compact.w {
             92.0
         } else {
@@ -349,7 +418,7 @@ impl FirstBootScreen {
         let view_left = cx.entity();
         let view_right = cx.entity();
         let card_height = if compact.h {
-            70.0
+            58.0
         } else if compact.w {
             82.0
         } else {
@@ -417,6 +486,154 @@ impl FirstBootScreen {
                         .text_color(theme::color(active.text_secondary))
                         .child(subtitle),
                 ),
+        )
+    }
+
+    fn render_simulator_row(
+        &self,
+        index: usize,
+        engine: EngineChoice,
+        compact: CompactLayout,
+        active: &'static Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = self.sim_engine() == engine;
+        let (selector, title, tag, status) = match engine {
+            EngineChoice::Ngspice => (
+                "first-boot-sim-ngspice",
+                "ngspice",
+                "stable",
+                &self.ngspice_status,
+            ),
+            EngineChoice::RiscPreview => {
+                ("first-boot-sim-risc", "RIS-C", "preview", &self.risc_status)
+            }
+        };
+        let meta: SharedString = match (engine, status) {
+            (EngineChoice::Ngspice, SelfTestStatus::Running) => {
+                "Bundled \u{b7} running self-test on this machine\u{2026}".into()
+            }
+            (EngineChoice::Ngspice, SelfTestStatus::Passed { elapsed }) => format!(
+                "Bundled \u{b7} tested on this machine in {}",
+                SelfTestStatus::format_elapsed(*elapsed)
+            )
+            .into(),
+            (EngineChoice::Ngspice, SelfTestStatus::Unavailable) => {
+                "Bundled ngspice not available in this build".into()
+            }
+            (EngineChoice::Ngspice, SelfTestStatus::Failed(reason)) => {
+                format!("Bundled \u{b7} self-test failed: {reason}").into()
+            }
+            (EngineChoice::RiscPreview, SelfTestStatus::Running) => {
+                "Omnia's own SPICE engine, written in Rust \u{b7} testing\u{2026}".into()
+            }
+            (EngineChoice::RiscPreview, SelfTestStatus::Passed { elapsed }) => format!(
+                "Omnia's own SPICE engine, written in Rust \u{b7} verified in {}",
+                SelfTestStatus::format_elapsed(*elapsed)
+            )
+            .into(),
+            (EngineChoice::RiscPreview, SelfTestStatus::Unavailable) => {
+                "Omnia's own SPICE engine, written in Rust \u{b7} unavailable".into()
+            }
+            (EngineChoice::RiscPreview, SelfTestStatus::Failed(reason)) => format!(
+                "Omnia's own SPICE engine, written in Rust \u{b7} self-test failed: {reason}"
+            )
+            .into(),
+        };
+        let (status_icon, status_color) = match status {
+            SelfTestStatus::Running => ("clock", active.text_secondary),
+            SelfTestStatus::Passed { .. } => ("check", active.text_primary),
+            SelfTestStatus::Unavailable | SelfTestStatus::Failed(_) => {
+                ("alert-triangle", active.text_secondary)
+            }
+        };
+        let status_label = match status {
+            SelfTestStatus::Running => None,
+            SelfTestStatus::Passed { .. } => None,
+            SelfTestStatus::Unavailable => Some("unavailable"),
+            SelfTestStatus::Failed(_) => Some("failed"),
+        };
+
+        let handle = self.sim_focus[index].clone();
+        let view_select = cx.entity();
+        let view_left = cx.entity();
+        let view_right = cx.entity();
+        let row_py = if compact.h { 4.0 } else { 10.0 };
+
+        selectable_card(
+            CardSpec {
+                selector,
+                aria_label: title,
+                selected,
+                focus_handle: &handle,
+                active,
+            },
+            move |_, cx| {
+                view_select.update(cx, |this, cx| this.set_sim_engine(engine, cx));
+            },
+            window,
+            cx,
+        )
+        .on_action(move |_: &NavLeft, window, cx| {
+            view_left.update(cx, |this, cx| this.cycle_sim_engine(-1, window, cx));
+        })
+        .on_action(move |_: &NavRight, window, cx| {
+            view_right.update(cx, |this, cx| this.cycle_sim_engine(1, window, cx));
+        })
+        .w_full()
+        .px(px(14.0))
+        .py(px(row_py))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .flex_1()
+                .min_w_0()
+                .child(radio_dot(selected, active))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(if compact.h { 0.0 } else { 2.0 }))
+                        .child(
+                            div()
+                                .font_family("Inter")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(13.0))
+                                .text_color(theme::color(active.text_primary))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .font_family("Inter")
+                                .text_size(px(11.5))
+                                .text_color(theme::color(active.text_secondary))
+                                .child(meta),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .when_some(status_label, |row, label| {
+                    row.child(status_pill(label, active))
+                })
+                .child(status_pill(tag, active))
+                .child(Icon::new(status_icon).size(px(15.0)).color(status_color)),
         )
     }
 
@@ -559,9 +776,9 @@ impl FirstBootScreen {
             w: setup_width < 660.0,
             h: compact_h,
         };
-        let section_gap = if compact_h { 10.0 } else { 20.0 };
-        let header_gap = if compact_h { 6.0 } else { 10.0 };
-        let reserved_py = if compact_h { 8.0 } else { 12.0 };
+        let section_gap = if compact_h { 6.0 } else { 20.0 };
+        let header_gap = if compact_h { 4.0 } else { 10.0 };
+        let reserved_py = if compact_h { 6.0 } else { 12.0 };
         let symbols_subtitle: SharedString = format!(
             "{} built-in symbols \u{b7} ships with the app",
             self.builtin_symbol_count
@@ -647,53 +864,21 @@ impl FirstBootScreen {
         let simulator_card = div()
             .id("first-boot-simulator")
             .debug_selector(|| "first-boot-simulator".to_owned())
+            .role(Role::RadioGroup)
+            .aria_label("Simulator")
             .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .flex_col()
             .w_full()
-            .px(px(14.0))
-            .py(px(reserved_py))
-            .rounded(px(12.0))
-            .bg(theme::color(active.bg_panel))
-            .border_1()
-            .border_color(theme::color(active.rule))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(Icon::new("cpu").size(px(18.0)).color(active.text_secondary))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_family("Inter")
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(13.0))
-                                    .text_color(theme::color(active.text_primary))
-                                    .child(SIMULATOR_UNAVAILABLE_TEXT),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Inter")
-                                    .text_size(px(11.5))
-                                    .text_color(theme::color(active.text_secondary))
-                                    .child(
-                                        "Circuit capture is ready; simulation arrives in a later stage.",
-                                    ),
-                            ),
-                    ),
-            )
-            .child(status_pill("unavailable", active));
+            .gap(px(if compact_h { 4.0 } else { 8.0 }))
+            .child(self.render_simulator_row(0, EngineChoice::Ngspice, compact, active, window, cx))
+            .child(self.render_simulator_row(
+                1,
+                EngineChoice::RiscPreview,
+                compact,
+                active,
+                window,
+                cx,
+            ));
 
         let open_sample = TextButton::new("first-boot-open-sample", "Open a sample")
             .variant(ButtonVariant::Plain)
@@ -1723,9 +1908,11 @@ mod tests {
         });
     }
 
-    /// `UD15` & `UQ9`: `"Open a sample"` is disabled until a sample ships, reserved sections 3 & 4
-    /// list only the built-in symbol set and `"Simulator: not available in this build"`, and
-    /// clicking `"Start designing"` writes `prefs.ron` (including `Match system`) and opens Home.
+    /// `UD15`, `UQ9`, `SQ6`, `S4.3`: `"Open a sample"` is disabled until a sample ships, section 3
+    /// lists the built-in symbol set, section 4 defaults to `ngspice` and runs the off-UI-thread
+    /// `STC-lin-01` self-test (`RIS-C` passes in `< 500 ms`; `ngspice` passes when bundled or
+    /// reports `Unavailable` cleanly), and clicking `"Start designing"` writes `prefs.ron`
+    /// (including `Match system` and chosen simulator) and opens Home.
     #[gpui::test]
     fn u3_5_start_button_system_theme_disabled_sample_and_reserved_rows(cx: &mut TestAppContext) {
         let dir = TestDir::new("start_and_reserved");
@@ -1733,6 +1920,8 @@ mod tests {
 
         assert!(vcx.debug_bounds("first-boot-libraries").is_some());
         assert!(vcx.debug_bounds("first-boot-simulator").is_some());
+        assert!(vcx.debug_bounds("first-boot-sim-ngspice").is_some());
+        assert!(vcx.debug_bounds("first-boot-sim-risc").is_some());
         assert!(vcx.debug_bounds("first-boot-open-sample").is_some());
         assert!(vcx.debug_bounds("first-boot-start").is_some());
 
@@ -1740,10 +1929,26 @@ mod tests {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
             assert_eq!(fb.builtin_symbol_count(), SymbolLibrary::builtin().len());
             assert!(fb.builtin_symbol_count() > 0);
-            assert_eq!(
-                SIMULATOR_UNAVAILABLE_TEXT,
-                "Simulator: not available in this build"
-            );
+            assert_eq!(fb.sim_engine(), EngineChoice::Ngspice);
+            match fb.risc_status() {
+                SelfTestStatus::Passed { elapsed } => {
+                    assert!(
+                        *elapsed < std::time::Duration::from_millis(500),
+                        "RIS-C self-test took {elapsed:?}"
+                    );
+                }
+                other => panic!("expected RIS-C self-test to pass, got {other:?}"),
+            }
+            match fb.ngspice_status() {
+                SelfTestStatus::Passed { elapsed } => {
+                    assert!(
+                        *elapsed < std::time::Duration::from_millis(500),
+                        "ngspice self-test took {elapsed:?}"
+                    );
+                }
+                SelfTestStatus::Unavailable => {}
+                other => panic!("unexpected ngspice self-test status: {other:?}"),
+            }
         });
 
         // Clicking the disabled "Open a sample" button must be a no-op (UD15).
@@ -1752,13 +1957,22 @@ mod tests {
         assert!(vcx.debug_bounds("first-boot-screen").is_some());
         assert!(vcx.debug_bounds("home-screen").is_none());
 
-        // Choosing Match system and clicking "Start designing" persists System and opens Home.
+        // Choosing Match system and RIS-C, then clicking "Start designing" persists both and opens Home.
         click_selector(&mut vcx, "first-boot-theme-system");
+        click_selector(&mut vcx, "first-boot-sim-risc");
         click_selector(&mut vcx, "first-boot-start");
 
         let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
         assert_eq!(saved.theme, ThemeChoice::System);
+        assert_eq!(saved.simulator.engine, SimEngineFile::RiscPreview);
         assert!(vcx.debug_bounds("home-screen").is_some());
+        vcx.update(|_, cx| {
+            let ws = shell.read(cx).workspace_entity().read(cx);
+            assert_eq!(
+                ws.sim_controller().unwrap().read(cx).engine(),
+                EngineChoice::RiscPreview
+            );
+        });
     }
 
     /// `UD3`, `UQ14`, `UINV12`: First boot reuses the `Shell`-hosted `KeyTargetRouter` outside any
@@ -1851,8 +2065,37 @@ mod tests {
         let pointer_saved = Prefs::load(&pointer_prefs).expect("saved prefs.ron");
         assert_eq!(pointer_saved.theme, ThemeChoice::Gray);
 
-        // Tabbing to "Start designing" (skipping disabled "Open a sample") and pressing Space
+        // Tabbing past IEC traverses the Simulator radio rows (ngspice -> RIS-C), cycling with
+        // Left/Right/Space, then reaches "Start designing" (skipping disabled "Open a sample") and
         // activates the primary button from the keyboard alone.
+        keys(&mut vcx, "tab");
+        vcx.update(|window, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(fb.sim_focus[0].is_focused(window));
+            assert_eq!(fb.sim_engine(), EngineChoice::Ngspice);
+        });
+        keys(&mut vcx, "right");
+        vcx.update(|window, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(fb.sim_focus[1].is_focused(window));
+            assert_eq!(fb.sim_engine(), EngineChoice::RiscPreview);
+        });
+        keys(&mut vcx, "left");
+        vcx.update(|window, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(fb.sim_focus[0].is_focused(window));
+            assert_eq!(fb.sim_engine(), EngineChoice::Ngspice);
+        });
+        keys(&mut vcx, "tab");
+        vcx.update(|window, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(fb.sim_focus[1].is_focused(window));
+        });
+        keys(&mut vcx, "space");
+        vcx.update(|_, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert_eq!(fb.sim_engine(), EngineChoice::RiscPreview);
+        });
         keys(&mut vcx, "tab");
         vcx.update(|window, cx| {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
@@ -1862,6 +2105,7 @@ mod tests {
         let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
         assert_eq!(saved.theme, ThemeChoice::Gray);
         assert_eq!(saved.symbols, SymbolStyle::Iec);
+        assert_eq!(saved.simulator.engine, SimEngineFile::RiscPreview);
         assert!(vcx.debug_bounds("home-screen").is_some());
 
         // Closing the window while on FirstBoot after previewing Gray must not write prefs.ron.
@@ -2071,5 +2315,34 @@ mod tests {
             fs::read_to_string(&corrupt_path).unwrap(),
             "not valid ron ((("
         );
+    }
+
+    /// `S4.3`, `D8`: without `SelfTestOverride`, `FirstBootScreen::new` initializes both engine
+    /// statuses to `SelfTestStatus::Running` synchronously before background work parks.
+    #[gpui::test]
+    fn s4_3_d8_initial_selftest_status_is_running_before_parked(cx: &mut TestAppContext) {
+        let dir = TestDir::new("d8_running_before_parked");
+        isolate_dirs(cx, &dir);
+        let (win, shell) = cx.update(|cx| {
+            assert!(cx.try_global::<SelfTestOverride>().is_none());
+            let win = crate::open_app(cx, None, false, Vec::new()).expect("open_app");
+            let shell = win.entity(cx).expect("shell entity");
+            (win, shell)
+        });
+        cx.update(|cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert_eq!(fb.ngspice_status(), &SelfTestStatus::Running);
+            assert_eq!(fb.risc_status(), &SelfTestStatus::Running);
+        });
+        let mut vcx = VisualTestContext::from_window(win.into(), cx);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(matches!(fb.risc_status(), SelfTestStatus::Passed { .. }));
+            assert!(matches!(
+                fb.ngspice_status(),
+                SelfTestStatus::Passed { .. } | SelfTestStatus::Unavailable
+            ));
+        });
     }
 }

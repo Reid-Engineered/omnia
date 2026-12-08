@@ -44,6 +44,7 @@ use omnia_app::{
         RecoveryDialog, RecoveryDir, RecoveryMeta, RecoveryOrigin, scan_recovery_dir,
         write_recovery_copy,
     },
+    sim::{SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice},
 };
 use omnia_doc::{Command, Doc, GRID_NM, Orient, Pt, Wire};
@@ -394,6 +395,14 @@ impl Probe {
         cx.set_global(Prefs {
             theme: THEMES[theme_index].1,
             ..Prefs::default()
+        });
+        cx.set_global(SelfTestOverride {
+            ngspice: SelfTestStatus::Passed {
+                elapsed: Duration::from_millis(12),
+            },
+            risc: SelfTestStatus::Passed {
+                elapsed: Duration::from_millis(4),
+            },
         });
         let (recent, recovery) = match scene {
             Scene::HomeEmpty => (RecentFiles::new(), &self.fixtures.recovery_empty),
