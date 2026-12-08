@@ -44,6 +44,7 @@ use omnia_app::{
     keymap,
     panels::Panel,
     persist::{Prefs, RecentEntry, RecentFiles},
+    sim::{SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice},
     toast::ToastKind,
 };
@@ -431,6 +432,14 @@ mod headless {
             cx.set_global(Prefs {
                 theme: choice,
                 ..Prefs::default()
+            });
+            cx.set_global(SelfTestOverride {
+                ngspice: SelfTestStatus::Passed {
+                    elapsed: Duration::from_millis(12),
+                },
+                risc: SelfTestStatus::Passed {
+                    elapsed: Duration::from_millis(4),
+                },
             });
             cx.set_global(sample_recent_files());
             let bindings = keymap::default_bindings();
@@ -1695,6 +1704,14 @@ mod window_render {
             cx,
             case(ThemeChoice::Graphite, 1.25, 1.5, "first-boot-graphite"),
             |win, cx, sf, label| {
+                cx.set_global(SelfTestOverride {
+                    ngspice: SelfTestStatus::Passed {
+                        elapsed: Duration::from_millis(12),
+                    },
+                    risc: SelfTestStatus::Passed {
+                        elapsed: Duration::from_millis(4),
+                    },
+                });
                 win.update(cx, |frame, window, cx| {
                     window.set_scale_factor(sf);
                     frame.child = Some(
