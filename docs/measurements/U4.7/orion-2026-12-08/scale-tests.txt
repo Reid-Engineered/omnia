@@ -1,0 +1,25 @@
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
+warning: unused imports: `App` and `size`
+  --> crates/omnia-app/tests/scale.rs:27:5
+   |
+27 |     App, AppContext as _, Background, Bounds, ContentMask, Context, Corners, DevicePixels, Edges,
+   |     ^^^
+...
+30 |     point, px, size,
+   |                ^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `FirstBootScreen` and `HomeScreen`
+  --> crates/omnia-app/tests/scale.rs:33:5
+   |
+33 |     FirstBootScreen, HomeScreen, Shell, Workspace,
+   |     ^^^^^^^^^^^^^^^  ^^^^^^^^^^
+
+warning: `omnia-app` (test "scale") generated 2 warnings (run `cargo fix --test "scale" -p omnia-app` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.10s
+     Running tests/scale.rs (/home/marcus/omnia/target/debug/deps/scale-3b7fa4d553a6eeb7)
+test headless_workspace_chrome_at_all_scales_and_live_change ... ok
+test headless_utc_scale_workspace_parity ... ok
+test headless_other_screens_and_text_field_caret_alignment ... ok
+test window_utc_scale_matches_fresh ... skipped: render_to_image unsupported

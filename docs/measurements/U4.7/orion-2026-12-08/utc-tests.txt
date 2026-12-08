@@ -1,0 +1,21 @@
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 22s
+     Running unittests src/lib.rs (/home/marcus/omnia/target/debug/deps/omnia_app-b289b180dda811c3)
+
+running 13 tests
+test chrome::toolbar::utc_small::uk1_the_window_cannot_go_below_960x600 ... ok
+test chrome::toolbar::utc_small::ud12_toolbar_steps_follow_from_uk3_widths ... ok
+test chrome::menu_bar::tests::utc_small_title_bar_keeps_title_clear_of_menus_at_960x600 ... ok
+test chrome::toolbar::utc_small::utc_small_instruments_strip_scrolls_to_the_probe ... ok
+test chrome::toolbar::utc_small::utc_small_in_use_picker_stays_until_the_second_step ... ok
+test chrome::toolbar::utc_small::utc_small_place_popover_places_a_part_by_pointer ... ok
+test chrome::toolbar::utc_small::utc_small_overflow_popovers_by_keyboard ... ok
+test chrome::toolbar::utc_small::utc_small_960x600_gives_way_and_nothing_overlaps ... ok
+test panels::tests::utc_small_docks_at_the_minimum_window ... ok
+test chrome::toolbar::utc_small::utc_small_resizing_strands_neither_popovers_nor_focus ... ok
+test chrome::toolbar::utc_small::utc_small_tab_scrolling_never_paints_the_sheet ... ok
+test chrome::toolbar::utc_small::utc_small_toolbar_gives_way_in_ud12_order ... ok
+test workspace::tests::utc_instrument_open_drag_raise_esc_clamp_and_close_with_zero_sheet_paints ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 333 filtered out; finished in 1.79s
+
