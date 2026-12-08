@@ -503,7 +503,7 @@ impl GhostPalette {
 }
 
 /// Paints a single symbol ghost as an atlas sprite or LOD square box (matching `SheetView`).
-fn paint_symbol_shape(
+pub(super) fn paint_symbol_shape(
     shape: Shape<'_>,
     color: Hsla,
     sf: f32,

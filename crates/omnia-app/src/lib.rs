@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod agent_host;
 pub mod agent_ipc;
+pub mod approval;
 pub mod assets;
 pub mod chrome;
 pub mod dialogs;
@@ -23,6 +24,7 @@ pub mod toast;
 pub mod widgets;
 pub mod workspace;
 
+pub use agent_host::AgentHost;
 pub use files::{ErrorAction, FileError, FileErrorReport};
 pub use first_boot::FirstBootScreen;
 pub use home::HomeScreen;
@@ -168,6 +170,7 @@ fn open_shell_window(
     .detach();
     let bounds = chrome::title_bar::default_window_bounds(cx);
     let mut agent_workspace = None;
+    let mut agent_shell = None;
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
         let workspace = match target {
             LaunchTarget::FirstBoot | LaunchTarget::Home => {
@@ -191,24 +194,29 @@ fn open_shell_window(
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
             });
         }
-        match target {
+        let shell = match target {
             LaunchTarget::FirstBoot => {
                 cx.new(|cx| Shell::new_on_first_boot(workspace, frames, window, cx))
             }
             LaunchTarget::Home => cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx)),
             LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
-        }
+        };
+        agent_shell = Some(shell.clone());
+        shell
     })?;
     if frames.is_none()
-        && let Some(ws) = agent_workspace
+        && let (Some(ws), Some(shell)) = (agent_workspace, agent_shell)
         && !cx.has_global::<GlobalAgentIpc>()
     {
         let host = cx.new(|_| {
             agent_host::AgentHost::new(
                 window.into(),
                 ws.downgrade(),
-                omnia_agent::Policy::headless(omnia_agent::Roots::empty()),
+                approval::app_policy(omnia_agent::Roots::empty()),
             )
+        });
+        host.update(cx, |host, cx| {
+            host.set_shell(shell.downgrade(), cx);
         });
         match agent_ipc::start_default(host, cx) {
             Ok(handle) => {

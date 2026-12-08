@@ -1012,13 +1012,15 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
   `DocId`s); `AgentHost::open_attached_session` and `AgentHost::sync_workspace_tabs` bind
   pre-existing open `Workspace` tabs in tab order and detach closed tabs (cancelling their active
   jobs by system), and `AgentHost` emits `AgentHostEvent::{DocsListChanged, DocUpdated, JobUpdated}`
-  for local-channel resource notifications.
+  for local-channel resource notifications. Following `A4.3` merge integration, `omnia-app/src/lib.rs`
+  wires `AgentHost` with `approval::app_policy(Roots::empty())` and `host.set_shell(shell.downgrade(), cx)`,
+  and `omnia-app/src/agent_ipc.rs` dispatches app-mode requests asynchronously via
+  `AgentHost::submit_with_cancel`, sweeps cancelled approvals on `cancel` frames, and tears down
+  sessions via `AgentHost::detach_session` so open modals and preview ghosts dismiss on disconnect.
 - **Still open after A4.4:** (2) Off-thread fork compute (`D8`). `validate`, `preview` and the
   `apply` forecast still run inside the UI-thread turn, because the service has no API split
   between compute and commit. (3) The gesture check on `close`. The service gates `apply`,
-  `apply_job`, `undo` and `redo`, but not `close`. (4) App policy wiring (`AD7`, `A4.3`):
-  `omnia-app/src/lib.rs` currently constructs `AgentHost` with `Policy::headless(Roots::empty())`
-  until `A4.3` introduces `Policy::app` and the in-app approval dialog.
+  `apply_job`, `undo` and `redo`, but not `close`.
 
 #### 11.6.2 Gesture gate (`A4.2`, `AINV13`, `INV5`, `E3.4`, `EINV11`)
 
@@ -1176,12 +1178,14 @@ in-app approval enforced by `AgentHost` so the agent can never approve itself (`
 **Two-phase non-blocking flow.** Because `AgentService` is synchronous (`AD1`, `AINV8`) while the
 GPUI UI thread must remain responsive to paint ghosts and handle modal input:
 
-1. **Prepare & validate first:** `apply` (and `undo`/`redo`) runs its fork preview and diff
-   off-thread before any dialog opens; `apply_job` returns `JobStarted` immediately (`A3.3`), runs
-   `BatchJob` steps on `cx.background_executor()`, and enters the approval gate once validation
-   succeeds (progress message `"awaiting approval"` while pending). Any invalid command,
-   `stale_revision`, `preview_mismatch`, `nothing_to_undo`/`nothing_to_redo`, `path_outside_root`,
-   or `user_gesture_in_progress` fails immediately without opening a dialog.
+1. **Prepare & validate first:** `apply` runs its fork preview and diff off-thread before any
+   dialog opens (`undo`/`redo` verify live `can_undo`/`can_redo` and open without preview ghosts
+   because `Doc::fork()` resets undo/redo history); `apply_job` returns `JobStarted` immediately
+   (`A3.3`), runs batch command/preview steps off-thread on `cx.background_executor()`, and
+   enters the approval gate once validation succeeds (progress message `"awaiting approval"` while
+   pending). Any invalid command, `stale_revision`, `preview_mismatch`,
+   `nothing_to_undo`/`nothing_to_redo`, `path_outside_root`, or `user_gesture_in_progress` fails
+   immediately without opening a dialog.
 2. **Present & await:** `AgentHost` issues a deterministic `(approval_id, effect_digest)` (`AQ10`)
    and opens `AgentApprovalDialog` (`crates/omnia-app/src/approval.rs`) in `Shell`'s `ModalLayer`
    (`ModalKind::AgentApproval`, `MODAL_PRIORITY = 100`), mounting `AgentPreviewGhost` for Tier-1

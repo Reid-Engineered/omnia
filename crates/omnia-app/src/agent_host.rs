@@ -161,9 +161,9 @@ pub struct AppDocHost {
     slots: BTreeMap<DocHandle, Slot>,
     next: u64,
     /// `close_session` is running: `remove` unbinds instead of closing the tab.
-    detaching: bool,
+    pub(crate) detaching: bool,
     /// Handles still referenced by other active sessions during `close_session`.
-    keep_on_detach: BTreeSet<DocHandle>,
+    pub(crate) keep_on_detach: BTreeSet<DocHandle>,
     /// Handles whose tab disappeared since the last turn, for job cancellation.
     gone: Vec<DocHandle>,
 }
@@ -424,7 +424,7 @@ fn publish_changes(document: &Entity<Document>, changes: &[Change], cx: &mut App
 
 /// Names and paths for the tabs that `new` and `open` create this turn.
 #[derive(Default)]
-struct NewTabNames {
+pub(crate) struct NewTabNames {
     next_untitled: u32,
     /// The path the current request opens, for the handle it creates.
     opening: Option<PathBuf>,
@@ -469,19 +469,19 @@ pub enum AgentHostEvent {
 pub struct AgentHost {
     window: AnyWindowHandle,
     workspace: WeakEntity<Workspace>,
-    service: AgentService<AppDocHost>,
-    sessions: Vec<SessionId>,
-    attached_sessions: BTreeSet<SessionId>,
+    pub(crate) service: AgentService<AppDocHost>,
+    pub(crate) sessions: Vec<SessionId>,
+    pub(crate) attached_sessions: BTreeSet<SessionId>,
     workspace_sub: Option<Subscription>,
     tab_subs: BTreeMap<EntityId, Subscription>,
-    names: NewTabNames,
+    pub(crate) names: NewTabNames,
+    pub(crate) approval: crate::approval::ApprovalCoordinator,
 }
 
 impl EventEmitter<AgentHostEvent> for AgentHost {}
 
 impl AgentHost {
-    /// A host for `workspace` in `window` with `policy` (the in-app approval policy arrives
-    /// with A4.3).
+    /// A host for `workspace` in `window` with `policy` (`mcp-plan.md` §11.6.1, §11.6.4).
     pub fn new(window: AnyWindowHandle, workspace: WeakEntity<Workspace>, policy: Policy) -> Self {
         Self {
             window,
@@ -492,7 +492,26 @@ impl AgentHost {
             workspace_sub: None,
             tab_subs: BTreeMap::new(),
             names: NewTabNames::default(),
+            approval: crate::approval::ApprovalCoordinator::default(),
         }
+    }
+
+    pub(crate) fn window(&self) -> AnyWindowHandle {
+        self.window
+    }
+
+    pub(crate) fn workspace(&self) -> &WeakEntity<Workspace> {
+        &self.workspace
+    }
+
+    pub(crate) fn split_approval_parts(
+        &mut self,
+    ) -> (
+        &mut AgentService<AppDocHost>,
+        &mut NewTabNames,
+        &mut crate::approval::ApprovalCoordinator,
+    ) {
+        (&mut self.service, &mut self.names, &mut self.approval)
     }
 
     /// The service, read-only. Its documents are reachable only inside a turn.
@@ -504,6 +523,7 @@ impl AgentHost {
     pub fn open_session(&mut self) -> SessionId {
         let session = self.service.open_session();
         self.sessions.push(session);
+        self.approval.open_session(session);
         session
     }
 
@@ -548,6 +568,7 @@ impl AgentHost {
     /// Ends a session without closing any tab (non-destructive detach, 11.6.1). Its jobs are
     /// cancelled. False if there was no such session.
     pub fn close_session(&mut self, session: SessionId) -> bool {
+        self.approval.mark_session_closed_async(session);
         self.sessions.retain(|s| *s != session);
         self.attached_sessions.remove(&session);
         let keep: BTreeSet<DocHandle> = self
@@ -570,6 +591,10 @@ impl AgentHost {
     }
 
     /// Answers one request in one bounded UI-thread turn (D8).
+    ///
+    /// Under app-mode policy (`Tier::Edit != Allow`), approval-gated mutations cannot bypass the
+    /// asynchronous approval dialog synchronously (`AD7`) and fail immediately with
+    /// `unsupported_in_mode`; use [`Self::submit`] or [`Self::submit_with_cancel`].
     pub fn handle(
         &mut self,
         session: SessionId,
@@ -584,6 +609,10 @@ impl AgentHost {
 
     /// Answers one request in `form` with the caller's cancellation and progress context (D8,
     /// A4.4), advancing background jobs and emitting host events as needed.
+    ///
+    /// Under app-mode policy (`Tier::Edit != Allow`), approval-gated mutations cannot bypass the
+    /// asynchronous approval dialog synchronously (`AD7`) and fail immediately with
+    /// `unsupported_in_mode`; use [`Self::submit`] or [`Self::submit_with_cancel`].
     pub fn handle_with_cx(
         &mut self,
         session: SessionId,
@@ -592,6 +621,79 @@ impl AgentHost {
         call: &mut CallContext<'_>,
         cx: &mut Context<Self>,
     ) -> Response {
+        let app_mode = self.service.policy().decision(omnia_agent::Tier::Edit)
+            != omnia_agent::approval::TierDecision::Allow;
+        let gated_mutation = app_mode
+            && match req.op() {
+                Operation::Apply(_)
+                | Operation::ApplyJob(_)
+                | Operation::Undo(_)
+                | Operation::Redo(_) => true,
+                Operation::Save(_) => {
+                    self.service.policy().decision(omnia_agent::Tier::WriteFile)
+                        != omnia_agent::approval::TierDecision::Allow
+                        || self
+                            .service
+                            .policy()
+                            .decision(omnia_agent::Tier::Destructive)
+                            != omnia_agent::approval::TierDecision::Allow
+                }
+                Operation::Close(args) => {
+                    args.discard_unsaved
+                        && self
+                            .service
+                            .policy()
+                            .decision(omnia_agent::Tier::Destructive)
+                            != omnia_agent::approval::TierDecision::Allow
+                }
+                _ => false,
+            };
+        if gated_mutation {
+            return omnia_agent::in_form(
+                Response::new(
+                    None,
+                    None,
+                    Err(AgentError::with_message(
+                        ErrorKind::UnsupportedInMode,
+                        "synchronous handle() cannot approve mutations in app mode; use submit()",
+                    )),
+                )
+                .expect("valid error response"),
+                form,
+            );
+        }
+        self.handle_internal_with_cx(session, req, form, call, cx)
+    }
+
+    /// Executes an already-authorized or non-gated request synchronously on the UI thread (D8).
+    pub(crate) fn handle_internal(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        let mut call = CallContext::new(&cancel, &mut sink);
+        self.handle_internal_with_cx(session, req, Form::Envelope, &mut call, cx)
+    }
+
+    /// Executes an already-authorized or non-gated request in `form` with caller cancellation and
+    /// progress on the UI thread (D8, A4.4).
+    pub(crate) fn handle_internal_with_cx(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        form: Form,
+        call: &mut CallContext<'_>,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        if self.service.policy().decision(omnia_agent::Tier::Edit)
+            != omnia_agent::approval::TierDecision::Allow
+            && let Operation::JobCancel(args) = req.op()
+        {
+            self.cancel_job_approval(session, args.job_id, omnia_agent::CancelReason::Client, cx);
+        }
         self.names.opening = match req.op() {
             Operation::Open(args) => Some(PathBuf::from(&args.path)),
             _ => None,
@@ -609,7 +711,19 @@ impl AgentHost {
             response
         });
         match response {
-            Some(response) => {
+            Some(mut response) => {
+                if self.service.policy().decision(omnia_agent::Tier::Edit)
+                    != omnia_agent::approval::TierDecision::Allow
+                    && let Operation::RequestStatus(args) = req.op()
+                    && let Ok(Output::RequestStatus(omnia_agent::schema::RequestStatus::NotRun)) =
+                        response.outcome()
+                    && let Some(cached) = self
+                        .approval
+                        .lookup_request_status(session, &args.idempotency_key)
+                    && let Ok(r) = Response::new(None, None, Ok(Output::RequestStatus(cached)))
+                {
+                    response = omnia_agent::in_form(r, form);
+                }
                 self.after_save(session, &response, cx);
                 self.emit_call_events(session, req, &response, cx);
                 response
@@ -619,14 +733,37 @@ impl AgentHost {
     }
 
     /// Schedules `req` as its own foreground turn, after input and frames already queued (D8).
+    /// When app-mode approval policy is active (`Tier::Edit != Allow`), routes Tier 1–3 calls
+    /// through the non-blocking preview + modal approval pipeline (`mcp-plan.md` §11.6.4).
     pub fn submit(
         &mut self,
         session: SessionId,
         req: Request,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        self.submit_with_cancel(session, req, CancelToken::new(), cx)
+    }
+
+    /// Schedules `req` with an explicit cooperative [`CancelToken`] (for IPC bridge
+    /// `notifications/cancelled`, `mcp-plan.md` §11.6.4).
+    pub fn submit_with_cancel(
+        &mut self,
+        session: SessionId,
+        req: Request,
+        cancel: CancelToken,
+        cx: &mut Context<Self>,
+    ) -> Task<Response> {
+        if self.service.policy().decision(omnia_agent::Tier::Edit)
+            != omnia_agent::approval::TierDecision::Allow
+        {
+            return self.submit_app_request(session, req, cancel, cx);
+        }
         cx.spawn(async move |this, cx| {
-            this.update(cx, |host, cx| host.handle(session, &req, cx))
+            if cancel.is_cancelled() {
+                return Response::new(None, None, Err(AgentError::new(ErrorKind::Cancelled)))
+                    .expect("valid cancel response");
+            }
+            this.update(cx, |host, cx| host.handle_internal(session, &req, cx))
                 .unwrap_or_else(|_| closed_window())
         })
     }
@@ -665,7 +802,7 @@ impl AgentHost {
 
     /// Runs `f` with every bound tab checked out, then checks them back in. `None` when the
     /// window is gone. A panic in `f` is re-raised only after every `Doc` is back in its tab.
-    fn turn<R>(
+    pub(crate) fn turn<R>(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut AgentService<AppDocHost>, &mut NewTabNames) -> R,
@@ -906,7 +1043,7 @@ fn tab_metadata(document: &Entity<Document>, cx: &App) -> (Option<PathBuf>, u64)
 /// Checks every bound tab out, runs `f`, and checks them back in even when `f` panics, so a
 /// tab never keeps the placeholder and its `Doc` is never stranded in a slot. The panic, if
 /// any, is returned for the caller to re-raise outside GPUI's window update.
-fn checked_out<R>(
+pub(crate) fn checked_out<R>(
     service: &mut AgentService<AppDocHost>,
     names: &mut NewTabNames,
     workspace: Option<&Entity<Workspace>>,
@@ -921,7 +1058,7 @@ fn checked_out<R>(
 }
 
 /// The answer when the host's window has closed.
-fn closed_window() -> Response {
+pub(crate) fn closed_window() -> Response {
     Response::new(
         None,
         None,

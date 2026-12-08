@@ -19,6 +19,8 @@ use crate::{
         About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowShortcuts,
         action_spec,
     },
+    agent_host::AgentHost,
+    approval::{AGENT_DIALOG_MARGIN_PX, AGENT_SHEET_TOP_OFFSET_PX, AgentApprovalDialog},
     chrome::{MenuBar, tab_order, title_bar},
     dialogs::{
         AboutDialog, AboutDialogEvent, ErrorDialog, ErrorDialogEvent, PreferencesDialog,
@@ -37,8 +39,9 @@ use crate::{
     workspace::{PrefsPath, Workspace, WorkspaceEvent},
 };
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, IntoElement, Render, Role,
-    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, prelude::*,
+    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, InteractiveElement as _,
+    IntoElement, MouseButton, Render, Role, StyleRefinement, Subscription, Task, WeakEntity,
+    Window, deferred, div, prelude::*, px,
 };
 use omnia_canvas::tool::ToolState;
 use std::{
@@ -252,6 +255,7 @@ enum ModalKind {
     Preferences,
     Shortcuts,
     About,
+    AgentApproval,
 }
 
 /// The window root (UD4).
@@ -265,6 +269,8 @@ pub struct Shell {
     modal: Entity<ModalLayer>,
     modal_kind: Option<ModalKind>,
     recovery_dialog: Option<Entity<RecoveryDialog>>,
+    approval_dialog: Option<Entity<AgentApprovalDialog>>,
+    agent_host: Option<WeakEntity<AgentHost>>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _first_boot_subscription: Option<Subscription>,
@@ -353,6 +359,8 @@ impl Shell {
             modal,
             modal_kind: None,
             recovery_dialog: None,
+            approval_dialog: None,
+            agent_host: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _first_boot_subscription: first_boot_subscription,
@@ -570,7 +578,107 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn attach_agent_host(&mut self, host: WeakEntity<AgentHost>) {
+        self.agent_host = Some(host);
+    }
+
+    /// Returns `true` when any modal dialog (including [`AgentApprovalDialog`]) is open.
+    pub fn has_open_modal(&self, cx: &App) -> bool {
+        self.modal.read(cx).is_open()
+    }
+
+    /// Returns `true` while the first-boot onboarding screen is active.
+    pub fn is_first_boot(&self) -> bool {
+        matches!(self.screen, Screen::FirstBoot(_))
+    }
+
+    fn schedule_approval_pump(&self, _window: &mut Window, cx: &mut App) {
+        let Some(host) = self.agent_host.clone() else {
+            return;
+        };
+        cx.spawn(async move |cx| {
+            let _ = host.update(cx, |host, cx| {
+                if host.has_pending_approvals() {
+                    host.pump_approvals(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens `dialog` in the top-right inset of `ModalLayer` (`mcp-plan.md` §11.6.4).
+    pub fn open_agent_approval_dialog(
+        &mut self,
+        ws: &Entity<Workspace>,
+        dialog: Entity<AgentApprovalDialog>,
+        on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_for_modal(ws, window, cx);
+        let focus = dialog.read(cx).default_focus().clone();
+        self.modal_kind = Some(ModalKind::AgentApproval);
+        self.approval_dialog = Some(dialog.clone());
+        self._modal_subscriptions.clear();
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog_at(
+                dialog.into(),
+                focus,
+                ModalPlacement::TopRightInset,
+                on_cancel,
+                window,
+                cx,
+            );
+        });
+    }
+
+    pub(crate) fn close_agent_approval_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal_kind == Some(ModalKind::AgentApproval) {
+            self.close_modal(window, cx);
+        }
+    }
+
+    fn defer_agent_approval_for_urgent_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal_kind != Some(ModalKind::AgentApproval) {
+            return;
+        }
+        self.modal_kind = None;
+        self.approval_dialog = None;
+        self._modal_subscriptions.clear();
+        self.modal
+            .update(cx, |modal, cx| modal.close_and_restore(window, cx));
+        if let Some(host) = self.agent_host.as_ref().and_then(WeakEntity::upgrade) {
+            host.update(cx, |host, cx| {
+                host.defer_active_approval_for_urgent_modal(cx);
+            });
+        }
+    }
+
+    fn reject_agent_approvals_for_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_kind == Some(ModalKind::AgentApproval) {
+            self.modal_kind = None;
+            self.approval_dialog = None;
+            self._modal_subscriptions.clear();
+            self.modal
+                .update(cx, |modal, cx| modal.close_and_restore(window, cx));
+        }
+        if let Some(host) = self.agent_host.as_ref().and_then(WeakEntity::upgrade) {
+            host.update(cx, |host, cx| host.reject_all_approvals_for_quit(cx));
+        }
+    }
+
     fn handle_window_should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.modal_kind == Some(ModalKind::AgentApproval) {
+            self.reject_agent_approvals_for_quit(window, cx);
+        }
         if self.modal.read(cx).is_open() {
             return false;
         }
@@ -587,9 +695,11 @@ impl Shell {
     fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal_kind = None;
         self.recovery_dialog = None;
+        self.approval_dialog = None;
         self._modal_subscriptions.clear();
         self.modal
             .update(cx, |modal, cx| modal.close_and_restore(window, cx));
+        self.schedule_approval_pump(window, cx);
     }
 
     fn prepare_for_modal(&self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
@@ -700,7 +810,8 @@ impl Shell {
             | ModalKind::RecoveryOffer { .. }
             | ModalKind::Preferences
             | ModalKind::Shortcuts
-            | ModalKind::About => {}
+            | ModalKind::About
+            | ModalKind::AgentApproval => {}
         });
     }
 
@@ -1072,6 +1183,7 @@ impl Shell {
     ) {
         match event {
             WorkspaceEvent::FileError(_) => {
+                self.defer_agent_approval_for_urgent_modal(window, cx);
                 self.open_front_workspace_error(ws, window, cx);
             }
             WorkspaceEvent::FileErrorDismissed(dismissed_id) => {
@@ -1084,6 +1196,7 @@ impl Shell {
                 }
             }
             WorkspaceEvent::CloseDirty(doc) => {
+                self.defer_agent_approval_for_urgent_modal(window, cx);
                 if self.modal.read(cx).is_open() {
                     ws.update(cx, |ws, _| ws.clear_pending_close_dirty());
                     return;
@@ -1115,6 +1228,9 @@ impl Shell {
                 }
             }
             WorkspaceEvent::QuitDirty(items) => {
+                if self.modal_kind == Some(ModalKind::AgentApproval) {
+                    self.reject_agent_approvals_for_quit(window, cx);
+                }
                 if self.modal.read(cx).is_open() {
                     ws.update(cx, |ws, _| ws.clear_pending_quit());
                     return;
@@ -1239,6 +1355,20 @@ impl Render for Shell {
         let mut root =
             KeyTargetRouter::attach(&self.router, div().key_context(KeyContext::Shell.as_str()));
         if !modal_open {
+            if self.agent_host.is_some() {
+                root = root
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.schedule_approval_pump(window, cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, _, window, cx| this.schedule_approval_pump(window, cx)),
+                    )
+                    .on_key_up(
+                        cx.listener(|this, _, window, cx| this.schedule_approval_pump(window, cx)),
+                    );
+            }
             root = root
                 .on_action(cx.listener(|this, _: &Quit, window, cx| {
                     if !this.modal.read(cx).is_open() {
@@ -1297,8 +1427,17 @@ impl Render for Shell {
 
 type ModalCancel = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Where a modal card sits inside [`ModalLayer`]'s window-wide occluding scrim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModalPlacement {
+    #[default]
+    Center,
+    TopRightInset,
+}
+
 struct ModalEntry {
     view: AnyView,
+    placement: ModalPlacement,
     on_cancel: Option<ModalCancel>,
 }
 
@@ -1317,17 +1456,32 @@ impl ModalLayer {
     pub fn open(&mut self, dialog: AnyView, cx: &mut Context<Self>) {
         self.dialog = Some(ModalEntry {
             view: dialog,
+            placement: ModalPlacement::Center,
             on_cancel: None,
         });
         cx.notify();
     }
 
-    /// Shows `dialog`, captures prior focus if no dialog is open, focuses `focus`, and installs
-    /// a scrim Esc fallback `on_cancel` (`UD5`, `UQ14`, `UINV12`, `UINV13`).
+    /// Shows `dialog` centered, captures prior focus if no dialog is open, focuses `focus`, and
+    /// installs a scrim Esc fallback `on_cancel` (`UD5`, `UQ14`, `UINV12`, `UINV13`).
     pub fn open_dialog(
         &mut self,
         dialog: AnyView,
         focus: FocusHandle,
+        on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_dialog_at(dialog, focus, ModalPlacement::Center, on_cancel, window, cx);
+    }
+
+    /// Shows `dialog` at `placement` (`Center` or `TopRightInset`), capturing prior focus and
+    /// installing `on_cancel` (`UD5`, `UINV12`, `UINV13`, `mcp-plan.md` §11.6.4).
+    pub fn open_dialog_at(
+        &mut self,
+        dialog: AnyView,
+        focus: FocusHandle,
+        placement: ModalPlacement,
         on_cancel: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1337,6 +1491,7 @@ impl ModalLayer {
         }
         self.dialog = Some(ModalEntry {
             view: dialog,
+            placement,
             on_cancel: Some(Rc::new(on_cancel)),
         });
         window.focus(&focus, cx);
@@ -1397,33 +1552,37 @@ impl Render for ModalLayer {
         div().when_some(self.dialog.as_ref(), |layer, entry| {
             let dialog = entry.view.clone();
             let on_cancel = entry.on_cancel.clone();
-            layer.size_full().child(
-                deferred(
-                    div()
-                        .id("modal-scrim")
-                        .debug_selector(|| "modal-scrim".to_owned())
-                        .role(Role::Dialog)
-                        .key_context(KeyContext::Dialog.as_str())
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .occlude()
-                        .bg(theme::color(active.shadow))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                        .on_scroll(|_, _, cx| cx.stop_propagation())
-                        .on_action(move |_: &NavCancel, window, cx| {
-                            if let Some(cancel) = &on_cancel {
-                                cancel(window, cx);
-                            }
-                        })
-                        .child(dialog),
-                )
-                .priority(MODAL_PRIORITY),
-            )
+            let scrim = div()
+                .id("modal-scrim")
+                .debug_selector(|| "modal-scrim".to_owned())
+                .role(Role::Dialog)
+                .key_context(KeyContext::Dialog.as_str())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .bg(theme::color(active.shadow))
+                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .on_action(move |_: &NavCancel, window, cx| {
+                    if let Some(cancel) = &on_cancel {
+                        cancel(window, cx);
+                    }
+                });
+            let positioned = match entry.placement {
+                ModalPlacement::Center => scrim.flex().items_center().justify_center(),
+                ModalPlacement::TopRightInset => scrim
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .justify_start()
+                    .pt(px(AGENT_SHEET_TOP_OFFSET_PX + AGENT_DIALOG_MARGIN_PX))
+                    .pr(px(AGENT_DIALOG_MARGIN_PX)),
+            };
+            layer
+                .size_full()
+                .child(deferred(positioned.child(dialog)).priority(MODAL_PRIORITY))
         })
     }
 }
