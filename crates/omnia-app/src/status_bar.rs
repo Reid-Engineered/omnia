@@ -11,14 +11,15 @@
 //! below [`HINT_MIN_BAR_WIDTH`] it is not drawn and the message takes its room, so the ERC
 //! indicator stays inside the bar beside the readouts.
 
+use crate::sim::ErcBar;
 use crate::{
     chrome::{tab_order, toolbar::fit_to_size},
     theme,
     widgets::button::no_pointer_focus,
 };
 use gpui::{
-    AnyElement, Context, FocusHandle, IntoElement, Pixels, Render, Role, SharedString, Size,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, IntoElement, Pixels, Render, Role, SharedString,
+    Size, Window, div, prelude::*, px,
 };
 use omnia_theme::Theme;
 use std::time::Duration;
@@ -55,6 +56,8 @@ pub struct StatusBar {
     message: SharedString,
     hint: SharedString,
     theme: &'static Theme,
+    /// Live ERC indicator (S3.1); replaces the static `ERC not run` slot when set.
+    erc_bar: Option<Entity<ErcBar>>,
     focus: Option<FocusHandle>,
     renders: u64,
     /// Bumped on every message change, so a stale 5 s timer cannot clear a newer message.
@@ -67,6 +70,7 @@ impl StatusBar {
             message: DEFAULT_MESSAGE.into(),
             hint: SharedString::default(),
             theme,
+            erc_bar: None,
             focus: None,
             renders: 0,
             message_gen: 0,
@@ -126,6 +130,12 @@ impl StatusBar {
         }
     }
 
+    /// Installs the live ERC indicator in the ERC slot (S3.1).
+    pub fn set_erc_bar(&mut self, erc_bar: Entity<ErcBar>, cx: &mut Context<Self>) {
+        self.erc_bar = Some(erc_bar);
+        cx.notify();
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -136,6 +146,9 @@ impl StatusBar {
 
     /// Updates the theme used when rendering the status bar.
     pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
+        if let Some(erc_bar) = &self.erc_bar {
+            erc_bar.update(cx, |bar, cx| bar.set_theme(theme, cx));
+        }
         if self.theme != theme {
             self.theme = theme;
             cx.notify();
@@ -241,8 +254,16 @@ impl StatusBar {
                         .child(self.hint.clone()),
                 )
             })
-            .child(
-                div()
+            .child(match &self.erc_bar {
+                // Live ERC (S3.1): the `ErcBar` view owns the dot, label and click.
+                Some(erc_bar) => div()
+                    .when(!show_hint, |erc| erc.ml(px(HINT_GAP)))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(erc_bar.clone())
+                    .into_any_element(),
+                None => div()
                     .when(!show_hint, |erc| erc.ml(px(HINT_GAP)))
                     .id("status-erc")
                     .debug_selector(|| "status-erc".to_owned())
@@ -261,8 +282,9 @@ impl StatusBar {
                             .rounded_full()
                             .bg(theme::color(self.theme.text_secondary)),
                     )
-                    .child(ERC_NOT_RUN),
-            )
+                    .child(ERC_NOT_RUN)
+                    .into_any_element(),
+            })
             .into_any_element()
     }
 }

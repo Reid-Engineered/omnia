@@ -34,7 +34,8 @@
 
 use super::tab_order;
 use crate::actions::{
-    ActionSpec, CommandState, PlacePart, SimState, ToolbarGroup, TransientAnalysis, action_spec,
+    AcSweepAnalysis, ActionSpec, AnalysisChoice, CommandState, CycleSimEngine, DcOpAnalysis,
+    DcSweepAnalysis, PlacePart, SimState, ToolbarGroup, TransientAnalysis, action_spec,
     place_part_enabled, toolbar_actions,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
@@ -105,6 +106,15 @@ pub const OVERFLOW_LIST_MAX_HEIGHT: f32 = 440.0;
 pub const SIM_UNAVAILABLE_TOOLTIP: &str = "Simulation is not available in this build";
 /// Text of the simulation-time pill while no simulation time exists (UD19).
 pub const SIM_TIME_PLACEHOLDER: &str = "—";
+
+/// Formats the toolbar pill's sim time (S3.1): milliseconds below a second.
+pub fn format_sim_time(sim_time_ms: Option<u64>) -> String {
+    match sim_time_ms {
+        None => SIM_TIME_PLACEHOLDER.to_owned(),
+        Some(ms) if ms < 1_000 => format!("{ms} ms"),
+        Some(ms) => format!("{:.2} s", ms as f64 / 1_000.0),
+    }
+}
 
 /// One place-strip category button (mockup order, `design/build-omnia.mjs`).
 ///
@@ -361,11 +371,16 @@ struct ShownState {
     buttons: Vec<(bool, bool)>,
     /// Whether the analysis picker entry (`simulate.transient`) is enabled.
     analysis_enabled: bool,
+    /// Whether the engine switcher (`simulate.engine`) is enabled.
+    engine_enabled: bool,
     /// Whether simulation is unavailable, greying the analysis picker (UD19).
-    /// The time pill shows the same placeholder in every other state too, and
-    /// Run/Pause checked and enabled already ride in `buttons`, so sub-state
-    /// flips that change nothing shown (Idle to Failed) must not render.
     sim_unavailable: bool,
+    /// Analysis label in the picker trigger (S3.1).
+    analysis: AnalysisChoice,
+    /// Engine label in the switcher (S3.1).
+    engine: crate::actions::EngineChoice,
+    /// Live sim time for the pill, in milliseconds (S3.1).
+    sim_time_ms: Option<u64>,
 }
 
 impl ShownState {
@@ -384,7 +399,12 @@ impl ShownState {
             buttons,
             analysis_enabled: action_spec("simulate.transient")
                 .is_some_and(|spec| (spec.enabled)(state)),
+            engine_enabled: action_spec("simulate.engine")
+                .is_some_and(|spec| (spec.enabled)(state)),
             sim_unavailable: state.sim == SimState::Unavailable,
+            analysis: state.analysis,
+            engine: state.engine,
+            sim_time_ms: state.sim_time_ms,
         }
     }
 }
@@ -405,8 +425,8 @@ pub struct Toolbar {
     /// while collapsed tracks the part picker's own "In use" handle.
     place_focus: FocusHandle,
     zoom_focus: FocusHandle,
-    /// Whether the analysis popover's one row is keyboard-highlighted.
-    analysis_highlight: bool,
+    /// Keyboard-highlighted row of the analysis popover (index into `AnalysisChoice::ALL`).
+    analysis_highlight: usize,
     /// How far the toolbar had given way at its last render (UD12).
     overflow: ToolbarOverflow,
     place_page: PlacePage,
@@ -500,7 +520,7 @@ impl Toolbar {
                 .focus_handle()
                 .tab_index(tab_order::TOOLBAR_ZOOM)
                 .tab_stop(true),
-            analysis_highlight: false,
+            analysis_highlight: 0,
             overflow: ToolbarOverflow::None,
             place_page: PlacePage::Categories,
             row_highlight: None,
@@ -599,7 +619,7 @@ impl Toolbar {
         let Some(popover) = self.open_picker.take() else {
             return;
         };
-        self.analysis_highlight = false;
+        self.analysis_highlight = 0;
         self.row_highlight = None;
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
@@ -660,28 +680,68 @@ impl Toolbar {
     }
 
     fn nav_analysis(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        // The one row is reachable only while enabled (UD19: unavailable in stage 2).
-        let enabled = self.shown.analysis_enabled;
+        // Four analysis rows, then the two engine rows.
+        let count = AnalysisChoice::ALL.len() + 2;
         match nav {
             Nav::Cancel => self.dismiss_popover(cx),
-            Nav::Up | Nav::Down | Nav::Next | Nav::Prev => {
-                if enabled != self.analysis_highlight {
-                    self.analysis_highlight = enabled;
-                    cx.notify();
-                }
+            Nav::Up | Nav::Prev => {
+                self.analysis_highlight = (self.analysis_highlight + count - 1) % count;
+                cx.notify();
+            }
+            Nav::Down | Nav::Next => {
+                self.analysis_highlight = (self.analysis_highlight + 1) % count;
+                cx.notify();
             }
             Nav::Confirm => {
                 // Re-check `enabled` (UINV5) before dispatching.
                 let state = *self.state.read(cx);
-                if self.analysis_highlight
-                    && action_spec("simulate.transient").is_some_and(|spec| (spec.enabled)(&state))
+                let row = self.analysis_highlight;
+                if row < AnalysisChoice::ALL.len() {
+                    if action_spec("simulate.transient").is_some_and(|spec| (spec.enabled)(&state))
+                    {
+                        self.choose_analysis(AnalysisChoice::ALL[row], window, cx);
+                    }
+                } else if action_spec("simulate.engine").is_some_and(|spec| (spec.enabled)(&state))
                 {
-                    window.dispatch_action(Box::new(TransientAnalysis), cx);
-                    self.dismiss_popover(cx);
+                    if row == AnalysisChoice::ALL.len() {
+                        self.choose_engine(crate::actions::EngineChoice::Ngspice, window, cx);
+                    } else {
+                        self.choose_engine(crate::actions::EngineChoice::RiscPreview, window, cx);
+                    }
                 }
             }
             Nav::Left | Nav::Right => {}
         }
+    }
+
+    /// Dispatches the registry action for `choice` and closes the picker (S3.1).
+    fn choose_analysis(
+        &mut self,
+        choice: AnalysisChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let action: Box<dyn gpui::Action> = match choice {
+            AnalysisChoice::Transient => Box::new(TransientAnalysis),
+            AnalysisChoice::AcSweep => Box::new(AcSweepAnalysis),
+            AnalysisChoice::DcSweep => Box::new(DcSweepAnalysis),
+            AnalysisChoice::DcOp => Box::new(DcOpAnalysis),
+        };
+        window.dispatch_action(action, cx);
+        self.dismiss_popover(cx);
+    }
+
+    /// Selects an engine (the switcher toggles between the two, `SD1`).
+    fn choose_engine(
+        &mut self,
+        engine: crate::actions::EngineChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).engine != engine {
+            window.dispatch_action(Box::new(CycleSimEngine), cx);
+        }
+        self.dismiss_popover(cx);
     }
 
     /// Keys in an overflow popover: arrows and Tab move over the enabled rows, Enter chooses,
@@ -1344,6 +1404,8 @@ impl Toolbar {
         let sim_unavailable = state.sim == SimState::Unavailable;
         let analysis_spec = action_spec("simulate.transient");
         let analysis_enabled = analysis_spec.is_some_and(|spec| (spec.enabled)(&state));
+        let engine_enabled =
+            action_spec("simulate.engine").is_some_and(|spec| (spec.enabled)(&state));
         let analysis_focus_visible =
             self.analysis_focus.is_focused(window) && window.last_input_was_keyboard();
 
@@ -1465,7 +1527,7 @@ impl Toolbar {
                         no_pointer_focus(div().id("toolbar-analysis"))
                             .debug_selector(|| "toolbar-analysis".to_owned())
                             .role(Role::Button)
-                            .aria_label("Analysis: Transient")
+                            .aria_label(format!("Analysis: {}", state.analysis.label()))
                             .aria_expanded(analysis_open)
                             .flex()
                             .flex_row()
@@ -1514,7 +1576,7 @@ impl Toolbar {
                                     // `text/muted` and Gray `text/secondary` (4.43:1) fail 4.5:1;
                                     // step up to `text/primary` (flagged in U1.9.md item 8).
                                     .text_color(theme::color(active.text_primary))
-                                    .child("Transient"),
+                                    .child(state.analysis.label()),
                             )
                             .child(
                                 Icon::new("chevron-down")
@@ -1552,12 +1614,90 @@ impl Toolbar {
                                     },
                                 ))
                                 .child(
-                                    TextButton::new("toolbar-analysis-transient", "Transient")
-                                        .full_width()
-                                        .tab_stop(false)
-                                        .active(self.analysis_highlight)
-                                        .disabled(!analysis_enabled)
-                                        .aria_label("Transient"),
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .children(AnalysisChoice::ALL.iter().enumerate().map(
+                                            |(index, choice)| {
+                                                let choice = *choice;
+                                                TextButton::new(
+                                                    match choice {
+                                                        AnalysisChoice::Transient => {
+                                                            "toolbar-analysis-transient"
+                                                        }
+                                                        AnalysisChoice::AcSweep => {
+                                                            "toolbar-analysis-ac-sweep"
+                                                        }
+                                                        AnalysisChoice::DcSweep => {
+                                                            "toolbar-analysis-dc-sweep"
+                                                        }
+                                                        AnalysisChoice::DcOp => {
+                                                            "toolbar-analysis-dc-op"
+                                                        }
+                                                    },
+                                                    choice.label(),
+                                                )
+                                                .full_width()
+                                                .tab_stop(false)
+                                                .active(
+                                                    self.analysis_highlight == index
+                                                        || state.analysis == choice,
+                                                )
+                                                .disabled(!analysis_enabled)
+                                                .aria_label(choice.label())
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.choose_analysis(choice, window, cx);
+                                                    },
+                                                ))
+                                            },
+                                        ))
+                                        // Engine switcher (S3.1, SD1) below the analyses.
+                                        .child(
+                                            div()
+                                                .h(px(1.0))
+                                                .my(px(4.0))
+                                                .bg(theme::color(active.rule)),
+                                        )
+                                        .children(
+                                            [
+                                                crate::actions::EngineChoice::Ngspice,
+                                                crate::actions::EngineChoice::RiscPreview,
+                                            ]
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(index, engine)| {
+                                                let engine = *engine;
+                                                let row = AnalysisChoice::ALL.len() + index;
+                                                TextButton::new(
+                                                    match engine {
+                                                        crate::actions::EngineChoice::Ngspice => {
+                                                            "toolbar-engine-ngspice"
+                                                        }
+                                                        crate::actions::EngineChoice::RiscPreview => {
+                                                            "toolbar-engine-risc"
+                                                        }
+                                                    },
+                                                    engine.label(),
+                                                )
+                                                .full_width()
+                                                .tab_stop(false)
+                                                .active(
+                                                    self.analysis_highlight == row
+                                                        || state.engine == engine,
+                                                )
+                                                .disabled(!engine_enabled)
+                                                .aria_label(format!(
+                                                    "Engine: {}",
+                                                    engine.label()
+                                                ))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.choose_engine(engine, window, cx);
+                                                    },
+                                                ))
+                                            }),
+                                        ),
                                 ),
                         )
                     }),
@@ -1571,7 +1711,10 @@ impl Toolbar {
                     .id("toolbar-time-pill")
                     .debug_selector(|| "toolbar-time-pill".to_owned())
                     .role(Role::Status)
-                    .aria_label(format!("Simulation time {SIM_TIME_PLACEHOLDER}"))
+                    .aria_label(format!(
+                        "Simulation time {}",
+                        format_sim_time(state.sim_time_ms)
+                    ))
                     .flex()
                     .flex_row()
                     .flex_none()
@@ -1587,7 +1730,7 @@ impl Toolbar {
                             .font_family("Source Code Pro")
                             .text_size(px(10.5))
                             .text_color(theme::color(active.text_secondary))
-                            .child(SIM_TIME_PLACEHOLDER),
+                            .child(format_sim_time(state.sim_time_ms)),
                     ),
             )
             .into_any_element()
@@ -1770,6 +1913,12 @@ mod tests {
         assert!(shown(&|s| s.has_clip = false), "has_clip");
         assert!(shown(&|s| s.full_screen = true), "full_screen");
         assert!(shown(&|s| s.sim = SimState::Idle), "sim");
+        assert!(shown(&|s| s.analysis = AnalysisChoice::AcSweep), "analysis");
+        assert!(
+            shown(&|s| s.engine = crate::actions::EngineChoice::RiscPreview),
+            "engine"
+        );
+        assert!(shown(&|s| s.sim_time_ms = Some(42)), "sim_time_ms");
         assert!(shown(&|s| s.canvas_edits.undo = false), "canvas_edits.undo");
         assert!(
             shown(&|s| s.canvas_edits.clipboard = false),
@@ -1808,6 +1957,16 @@ mod tests {
             "untitled enables Save when unmodified"
         );
         assert_eq!(PLACE_CATEGORIES.len(), 12);
+    }
+
+    #[test]
+    fn format_sim_time_formats_none_ms_and_seconds() {
+        assert_eq!(format_sim_time(None), SIM_TIME_PLACEHOLDER);
+        assert_eq!(format_sim_time(Some(0)), "0 ms");
+        assert_eq!(format_sim_time(Some(12)), "12 ms");
+        assert_eq!(format_sim_time(Some(999)), "999 ms");
+        assert_eq!(format_sim_time(Some(1_000)), "1.00 s");
+        assert_eq!(format_sim_time(Some(1_250)), "1.25 s");
     }
 
     #[gpui::test]

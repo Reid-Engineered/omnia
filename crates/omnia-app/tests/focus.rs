@@ -9,11 +9,12 @@ use gpui::{
 use omnia_app::{
     Shell, Workspace,
     actions::{
-        ACTIONS, About, CanvasEdits, CloseTab, CommandState, Copy, Cut, Delete, InstrumentKind,
-        KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open, OpenRecent,
-        Paste, PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab,
-        Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind,
-        SelectAll, SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
+        ACTIONS, About, AcSweepAnalysis, CanvasEdits, CloseTab, CommandState, Copy, Cut,
+        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, InstrumentKind, KeyContext,
+        MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open, OpenRecent, Paste,
+        PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab, Print,
+        Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll,
+        SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
         ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup,
         ToolsUnavailable, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut,
         action_spec, toolbar_actions,
@@ -639,6 +640,7 @@ impl SpyRoot {
             full_screen: false,
             sim: SimState::Idle,
             theme: ThemeChoice::Graphite,
+            ..CommandState::default()
         });
         let library = SymbolLibrary::builtin();
         let menu = cx.new(|cx| {
@@ -735,6 +737,10 @@ impl Render for SpyRoot {
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
         root = on_spy::<PlacePart>(root, &self.executed);
         root = on_spy::<TransientAnalysis>(root, &self.executed);
+        root = on_spy::<AcSweepAnalysis>(root, &self.executed);
+        root = on_spy::<DcSweepAnalysis>(root, &self.executed);
+        root = on_spy::<DcOpAnalysis>(root, &self.executed);
+        root = on_spy::<CycleSimEngine>(root, &self.executed);
         root = on_spy::<RunSimulation>(root, &self.executed);
         root = on_spy::<PauseSimulation>(root, &self.executed);
         root = on_spy::<StopSimulation>(root, &self.executed);
@@ -1148,7 +1154,8 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         vec![
             tb.action_focus("file.print").unwrap().clone(),
             tb.action_focus("edit.undo").unwrap().clone(),
-            tb.action_focus("simulate.run").unwrap().clone(),
+            tb.action_focus("simulate.pause").unwrap().clone(),
+            tb.action_focus("simulate.stop").unwrap().clone(),
         ]
     });
     for _ in 0..40 {
