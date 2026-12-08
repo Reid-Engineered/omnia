@@ -263,7 +263,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Do: update `mcp-plan.md` (§1 simulation bullet, `AD7` worker policy, `AD8`/`AD12` `sim.*`-scoped finite canonical JSON numbers, `XD8`); add `sim.erc` (tier 0, document ERC), `sim.run` (tier 0 + bounded worker process execution as an `A3` cancellable job with progress updates and `engine: ngspice|risc`), `sim.results` (tier 0), and `sim.measure` (tier 0) to `omnia-agent` catalog and schemas (`AINV11`), exposed automatically over CLI and MCP stdio. `sim.run` uses Run preflight for both document ERC and request probe validation (`SD8`, `SD14`). Circuit views stay with `omnia_context`.
 - Done when: end-to-end headless MCP test builds an RC filter or Wien oscillator, runs `sim.erc`, runs `sim.run` on both engines, cancels a run cleanly, verifies `AINV5` canonical JSON and `NaN`/`Inf` rejection, and asserts `sim.measure` frequency within `SK5`.
 
-### S4.2 Bundled `ngspice` distribution packaging & final licence audit · todo → HS2
+### S4.2 Bundled `ngspice` distribution packaging & final licence audit · needs-human (HS2)
 - Lane: sim-ngspice · Depends: S0.3, S2.3 · Read: `sim-plan.md` SD12, SINV11, SQ9
 - Owns: `scripts/build-ngspice.*` (release bundle packaging), `THIRD_PARTY.md`
 - Do: finalise reproducible `SD12` replaceable `libngspice` + `omnia-ngspice-worker` release bundles for Windows and Linux (building on `S1.6`'s CI build script; checksum-pinned, zero GPL code, zero third-party GPL/LGPL dynamic libraries, system C/compiler runtimes excepted, LGPLv2.1 §6 compliant for upstream `src/frontend/numparam`) and record full `ngspice` (BSD-3-Clause + LGPLv2+ `numparam`) + `RIS-C` attribution in `THIRD_PARTY.md`.
@@ -1100,5 +1100,79 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
 
 2026-12-07 S2.3 done (SB1, SB2, SB3, SB4, SB7, XD9, S2.1, S2.2, STC-erc-01, STC-erc-03, PD11) — Certified `S2.3` on the Orion reference laptop (`i5-7300U`, DMI `20HES0Y906`, Arch Linux `7.2.7-arch1-1`, AC mains online, `performance` governor on all 4 online CPUs, pinned Rust `1.98.1`, `--locked --release`, SD12 `libngspice.so`) at clean `main` commit `9199f0cba75fac08bc3e7596e31559d6b09e33fd` (following cold `10k` context/ERC/lowering optimizations in PRs #275 and #278) under `canvas-plan.md` §2.1 (10 rotating passes across all 20 cases). Archived full evidence in `docs/measurements/S2.3/orion-2026-12-07/` (`raw.tar.gz`, `summary.txt`, `status.txt`, `machine.txt`, `preserved.txt`, `planned-order.txt`, `order.txt`, `invariants-release.txt.gz`) and updated `docs/measurements/S2.3.md`. All `16/16` budgeted cases pass on Orion (`Med p99` `[min..max]`): `sb1_erc_cold_1k` `2.335 ms` `[2.066..2.642]`, `sb1_erc_inc_1k` `1.700 ms` `[1.577..2.088]`, `sb1_erc_cached_1k` `0.000 ms`, `sb1_erc_cold_10k` `37.684 ms` `[29.795..75.761]` (`< 40 ms`), `sb1_erc_inc_10k` `21.129 ms` `[17.614..22.579]`, `sb1_erc_cached_10k` `0.000 ms`, `sb2_lower_cold_1k` `2.441 ms` `[1.827..3.431]`, `sb2_lower_inc_1k` `1.635 ms` `[1.385..4.541]`, `sb2_lower_cached_1k` `0.000 ms`, `sb2_lower_cold_10k` `36.804 ms` `[26.637..45.807]` (`< 40 ms`), `sb2_lower_inc_10k` `16.501 ms` `[15.490..19.122]`, `sb2_lower_cached_10k` `0.000 ms`, `sb3_wien_ngspice` `5.003 ms` `[4.509..20.349]` (`< 150 ms`), `sb3_wien_risc` `1.773 ms` `[1.577..2.299]` (`< 50 ms`), `sb4_cancel_ngspice` `0.896 ms` `[0.695..1.072]` (`< 100 ms`, `0` orphans), `sb4_cancel_risc` `4.126 ms` `[3.527..6.655]` (`< 100 ms`); `XD9` bindings recorded at `0.030`/`0.031 ms` (`1k`) and `0.246`/`0.259 ms` (`10k`). Post-timing `--release --locked` Orion checks all pass (`omnia-sim-tests` `22/22` with `OMNIA_NGSPICE_REQUIRED=1`, `omnia-sim` `72/72`, `omnia-bench --lib generate::tests` `4/4` + 1 ignored `measure_10k`, `omnia-bench --lib sim::tests` `4/4`). Verified locally: `python3 docs/measurements/S2.3/summarize.py --self-test`, `python3 docs/measurements/S2.3/summarize.py docs/measurements/S2.3/orion-2026-12-07/raw.tar.gz`, `python3 -m unittest discover -s .github/wiki`, and `git diff --check`. No budget, threshold, tolerance, or lint weakened. `S3.1` and `S4.2` are now unblocked.
 
-2026-12-07 S3.1 done (SD1, SD2, SD8, SD11, SK9, SK11, SQ7, XD7, UK3, UK6, UB3, UINV3, UINV5, UQ14) — Implemented `SimController` (`crates/omnia-app/src/sim/controller.rs`) and `ErcBar` (`crates/omnia-app/src/sim/erc_bar.rs`), and wired them into `omnia-app` (`actions.rs`, `chrome/toolbar.rs`, `status_bar.rs`, `workspace.rs`, `tests/focus.rs`). `SimController` runs `Doc::fork()`, `Circuit::build`, `run_erc`, `CircuitIr::lower`, and `SimEngine::start` off the UI thread (`SD11`, `SINV1`), enforces the `SD8` ERC `Error` Run gate before starting any engine, supports Pause/Resume/Stop over `SimRunHandle` with cooperative cancellation and off-thread `wait()` reaping (plus `Drop` cleanup), schedules `150 ms` debounced background ERC (`SK9`) that forks only after the debounce settles, and invalidates results strictly on `(DocLineage, revision)` mismatch (`XD7`) while stopping any live run cleanly on schematic edits (`SQ7`). Extended the Simulate action registry and toolbar analysis popover with all four `SD2` analyses (`Transient`, `AC Sweep`, `DC Sweep`, `DC OP`) and the `SD1` engine switcher (`ngspice` / `RIS-C preview`) inside the popover so `UK3` widths remain exact, wired Run / Pause / Stop actions with `UINV5` enabled guards, formatted live sim time in the toolbar pill, and mounted `ErcBar` in `StatusBar`'s `UK6` ERC slot with `UQ14`/`UG16`-clean pointer activation (`no_pointer_focus` + mouse-down/up), theme propagation, and click-to-jump part selection. Added unit and simulated-input GPUI tests covering Run → Pause → Resume → Stop, ERC error blocking Run, `150 ms` debounced ERC, `ErcBar` click-to-jump, `XD7`/`SQ7` stale invalidation (document replacement at equal revision, `SetParam`-only edit while running, and `UpdatePartDef` with unchanged topology and text), real `RIS-C` DC OP execution, and `UB3` (`0` `SheetView` paints across toolbar, picker, sim-time, and ERC-click updates). Checks on non-reference macOS development machine (pinned Rust `1.98.1`, `OMNIA_HEADLESS_CI=1`; certifies nothing; full workspace/Windows CI checks left to CI): `cargo fmt -p omnia-app --check`, `cargo clippy --no-deps -p omnia-app --all-targets -- -D warnings`, `OMNIA_HEADLESS_CI=1 cargo test -p omnia-app` (`291` lib + `1` bin + `11` `focus` + `1` `fonts` + `1` `icons` + `6` `navigation` + `3` `scale`, window goldens skipped headless), `cargo deny check`, `python3 -m unittest discover -s .github/wiki` (`35`), and `git diff --check` all pass; `cargo clippy --no-deps -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings` hits only the known macOS-only dead code in `spike/plugin_surface.rs`. Zero new external crates, zero `#[allow]`/`#[expect]`, zero color literals, and no check weakened. `S3.3`, `S3.4`, and `S3.5` are now unblocked on the simulation side.
+2026-12-07 S4.2 needs-human (SD12, SINV11, SQ9; HS2) — Finalised the `SD12` release-bundle packaging and
+                       linked-library audit in `scripts/build-ngspice.{sh,ps1}` and recorded the
+                       ngspice and `RIS-C` attribution in `THIRD_PARTY.md`. Scripts: both build
+                       modes keep their S1.6 interface and outputs (`libngspice.sha256`,
+                       `build.stamp`, `audit.txt`; CI and `docs/measurements/S2.3/run.sh` call
+                       them unchanged), fix `SOURCE_DATE_EPOCH`/`TZ`/`LC_ALL` for the build, and
+                       add `--bundle <dir> [--worker <path>]` / `-BundleDir <dir> [-WorkerExe
+                       <path>]` (a cached library is reused only if it matches its recorded
+                       `libngspice.sha256`, otherwise it is rebuilt), which assembles `omnia-ngspice-47-<os>-<arch>/` (replaceable
+                       libngspice, `omnia-ngspice-worker`, the Windows exempt MinGW runtime DLLs
+                       (collected transitively: `libstdc++-6.dll` pulls in `libgcc_s_seh-1.dll`
+                       and `libwinpthread-1.dll`; a missing one or any non-system, non-exempt
+                       import fails),
+                       unmodified pinned source tarball, the recipe script, `licenses/` with
+                       ngspice `COPYING` + numparam readme, `BUILD-INFO.txt`,
+                       `REPLACING-LIBNGSPICE.txt` (LGPLv2.1 §6 replace/source-offer notice: the
+                       worker takes `--lib`/`OMNIA_NGSPICE_LIB`; `omnia-sim-ngspice` finds the
+                       library beside the worker),
+                       `AUDIT.txt`, `MANIFEST.sha256`) plus a `.tar.gz` (Linux, sorted names,
+                       fixed mtime/owner) or `.zip` (Windows) and its SHA-256. The audit now
+                       covers both binaries and throws/exits non-zero without writing a bundle on
+                       any disallowed dependency: Linux checks `readelf -d` NEEDED (host
+                       independent), RPATH/RUNPATH (only `$ORIGIN`), transitive `ldd` against the
+                       glibc/GCC-runtime allowlist, and undefined dynamic symbols of the disabled
+                       optional modules (KLU, FFTW, readline, OpenMP, libsndfile,
+                       libsamplerate, Tcl, X11); Windows checks `objdump -p` imports (libngspice:
+                       system/UCRT + exempt MinGW runtimes; worker: system/UCRT/MSVC runtime, any
+                       `lib*.dll` refused). `--audit <file>...` audits existing binaries. The
+                       Windows script's imports helper now also feeds `audit.txt`, so the CI
+                       `windows-latest` job (cache key is the script hash) rebuilds and re-audits
+                       `libngspice-0.dll` on this PR. THIRD_PARTY.md: version, tarball URL and
+                       SHA-256, configure flags, per-component licence table, LGPLv2.1 §6
+                       compliance notes and the ngspice Modified BSD text, all checked against
+                       the pinned tarball's `COPYING` and `src/frontend/numparam` headers
+                       (re-fetched and SHA-256 verified; `numparam` is LGPL v2 or later by Georg
+                       Post, linked unconditionally by `src/Makefile.am`; GPL-headed `src/xspice/{vhdl/ghdl_vpi.c,
+                       verilog/vpi.c}` are not in `libngspice_la_LIBADD` and not built; MPL-2.0 text in `COPYING`
+                       belongs to the excluded `src/osdi`), plus `RIS-C` `1ef3f8dc…` BSD-3-Clause
+                       attribution (`LICENSE`, `THIRD_PARTY_NOTICES`). Verified on macOS only
+                       (Apple M1 Max, developer convenience, certifies nothing and is not an `SD12`
+                       release target): full `build-ngspice.sh` build + audit passes, and
+                       `--bundle` with the release-built `omnia-ngspice-worker` writes a bundle
+                       whose `MANIFEST.sha256` verifies; negative tests (non-allowlisted worker,
+                       `--audit` of a Homebrew-linked binary) exit non-zero with no bundle
+                       written. The Linux branch was exercised only with stubbed `readelf`/
+                       `ldd`/`nm` output (good and bad cases), never on a real ELF. The Windows
+                       bundle logic was exercised with PowerShell 7.6.10 on macOS against a
+                       fake MSYS2 root and fake `objdump` (cached-library bundle path, a libngspice
+                       importing only `libstdc++-6.dll` yielding all three runtime DLLs, manifest,
+                       licence extraction, allowlist, forbidden-DLL, runtime-DLL-import, missing-
+                       runtime-DLL and cache-checksum-mismatch failures, 0 parse errors);
+                       it has not run on Windows. `cargo fmt --all --check`, `cargo deny check`
+                       and `python3 -m unittest discover -s .github/wiki` pass locally; no Rust
+                       source changed, so clippy and `cargo test --workspace` are left to CI. Not
+                       claimed: bit-for-bit reproducibility (inputs, flags, epoch and archive
+                       order are fixed, but identical output across hosts was not measured; the
+                       `.zip` is not byte-deterministic and the Windows libngspice still imports
+                       MinGW runtime DLLs shipped beside it). Remaining for the owner (`HS2`):
+                       (1) on Orion (or another Linux host) run `cargo build --release --locked -p
+                       omnia-ngspice-worker` then `bash scripts/build-ngspice.sh --bundle <dir>`
+                       and confirm `AUDIT.txt` shows PASS (a libtool RUNPATH other than
+                       `$ORIGIN`, or a worker NEEDED outside the allowlist, would fail and need a
+                       decision); (2) on Windows run the same with `build-ngspice.ps1
+                       -BundleDir` (needs MSYS2 UCRT64 and an MSVC-target worker) and check the
+                       MinGW licence directories were found (the script warns if not); (3) confirm
+                       Windows CI is green; (4) sign `HS2`. (5) HS2 decision for the owner: the
+                       bundle ships `omnia-ngspice-worker` without the MIT/BSD/Apache notices of
+                       the Rust crates compiled into it, which those licences require on binary
+                       redistribution; these scripts do not generate them and S4.2 owns no file
+                       for them; the owner decides who adds them (e.g. a generated notices
+                       file) before release. Follow-up for another owner: no workflow step builds or
+                       publishes the bundles (`.github/workflows` belongs to another task). No budget, threshold, tolerance, or lint
+                       weakened.
+
+2026-12-07 S3.1 done (SD1, SD2, SD8, SD11, SK9, SK11, SQ7, XD7, UK3, UK6, UB3, UINV3, UINV5, UQ14) — Implemented `SimController` (`crates/omnia-app/src/sim/controller.rs`) and `ErcBar` (`crates/omnia-app/src/sim/erc_bar.rs`), and wired them into `omnia-app` (`actions.rs`, `chrome/toolbar.rs`, `status_bar.rs`, `workspace.rs`, `tests/focus.rs`). `SimController` forks a read-only `Doc` snapshot on the UI thread and runs `analysis_spec`, `Circuit::build`, `run_erc`, `CircuitIr::lower`, and `SimEngine::start` off the UI thread (`SD11`, `SINV1`), enforces the `SD8` ERC `Error` Run gate before starting any engine, supports Pause/Resume/Stop over `SimRunHandle` with off-thread `pause()`, cooperative cancellation, and off-thread `wait()`/`Drop` reaping, schedules `150 ms` debounced background ERC (`SK9`) that forks only after the debounce settles, and invalidates results strictly on `(DocLineage, revision)` mismatch (`XD7`) while stopping any live run cleanly on schematic edits (`SQ7`). Extended the Simulate action registry and toolbar analysis popover with all four `SD2` analyses (`Transient`, `AC Sweep`, `DC Sweep`, `DC OP`) and the `SD1` engine switcher (`ngspice` / `RIS-C preview`) inside the popover so `UK3` widths remain exact, wired Run / Pause / Stop actions with `UINV5` enabled guards, formatted live sim time in the toolbar pill, and mounted `ErcBar` in `StatusBar`'s `UK6` ERC slot with `UQ14`/`UG16`-clean pointer activation (`no_pointer_focus` + mouse-down/up), theme propagation, and click-to-jump part selection. Added unit and simulated-input GPUI tests covering Run → Pause → Resume → Stop, ERC error blocking Run, `150 ms` debounced ERC, `ErcBar` click-to-jump, `XD7`/`SQ7` stale invalidation (document replacement at equal revision, `SetParam`-only edit while running, and `UpdatePartDef` with unchanged topology and text), real `RIS-C` DC OP execution, and `UB3` (`0` `SheetView` paints across toolbar, picker, sim-time, and ERC-click updates). Checks on non-reference macOS development machine (pinned Rust `1.98.1`, `OMNIA_HEADLESS_CI=1`; certifies nothing; full workspace/Windows CI checks left to CI): `cargo fmt -p omnia-app --check`, `cargo clippy --no-deps -p omnia-app --all-targets -- -D warnings`, `OMNIA_HEADLESS_CI=1 cargo test -p omnia-app` (`291` lib + `1` bin + `11` `focus` + `1` `fonts` + `1` `icons` + `6` `navigation` + `3` `scale`, window goldens skipped headless), `cargo deny check`, `python3 -m unittest discover -s .github/wiki` (`35`), and `git diff --check` all pass; `cargo clippy --no-deps -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings` hits only the known macOS-only dead code in `spike/plugin_surface.rs`. Zero new external crates, zero `#[allow]`/`#[expect]`, zero color literals, and no check weakened. `S3.3`, `S3.4`, and `S3.5` are now unblocked on the simulation side.
 ```
