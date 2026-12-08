@@ -31,16 +31,24 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{self, BufRead, ErrorKind as IoErrorKind, Write},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
 };
 
 use omnia_agent::{
-    AgentService, CallContext, CancelToken, Form, MAX_REQUEST_BYTES, Operation, Output,
-    PROTOCOL_REVISIONS, Progress, ProgressSink, Request, Response, SessionId, read,
-    schema::{DocId, JobId, KeyArgs, RequestStatus, schema_text},
+    AgentService, CallContext, CancelToken, Catalog, ErrorKind, Form, MAX_REQUEST_BYTES, Operation,
+    Output, PROTOCOL_REVISIONS, Progress, ProgressSink, Request, Response, SessionId, read,
+    schema::{
+        DocId, Include, InspectArgs, JobArgs, JobId, KeyArgs, NetsArgs, RequestStatus, schema_text,
+    },
 };
 use serde_json::{Map, Value};
+
+use crate::bridge::{BridgeClient, BridgeEvent, WelcomeDoc};
 
 /// Server implementation name reported in `serverInfo`.
 const SERVER_NAME: &str = "omnia";
@@ -93,6 +101,42 @@ pub(crate) fn serve(
     let result = server.run(input, out);
     service.close_session(session);
     result
+}
+
+/// Runs the MCP stdio server attached to a running `omnia-app` instance via `bridge`.
+pub(crate) fn serve_attached(
+    bridge: BridgeClient,
+    input: impl BufRead + Send + 'static,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let (event_tx, event_rx) = mpsc::channel();
+    let (bridge_tx, bridge_rx) = mpsc::channel();
+    bridge.set_event_sender(bridge_tx);
+    let bridge = Arc::new(bridge);
+
+    let pending = Arc::new(PendingCalls::default());
+    let reader_pending = Arc::clone(&pending);
+    let reader_bridge = Arc::clone(&bridge);
+    let stdin_tx = event_tx.clone();
+    let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(1);
+    thread::Builder::new()
+        .name("mcp-stdin".into())
+        .spawn(move || {
+            read_input_attached(input, stdin_tx, ack_rx, &reader_pending, &reader_bridge);
+        })?;
+    thread::Builder::new()
+        .name("mcp-bridge-events".into())
+        .spawn(move || {
+            while let Ok(ev) = bridge_rx.recv() {
+                let is_shutdown = matches!(ev, BridgeEvent::Shutdown);
+                if event_tx.send(McpEvent::Bridge(ev)).is_err() || is_shutdown {
+                    break;
+                }
+            }
+        })?;
+
+    let mut server = Server::attached(&bridge);
+    server.run_attached_events(&event_rx, &ack_tx, &pending, out)
 }
 
 // ---- protocol state ------------------------------------------------------------------------
@@ -202,6 +246,7 @@ struct DispatchMode {
 #[derive(Debug, Clone)]
 struct ListenStream {
     resources_list_changed: bool,
+    tools_list_changed: bool,
     resource_subscriptions: BTreeSet<String>,
 }
 
@@ -302,16 +347,30 @@ impl CacheHints {
 }
 
 /// Tool calls awaiting dispatch or a response, shared with the stdin reader.
-type PendingCalls = Mutex<BTreeMap<RequestId, VecDeque<CancelToken>>>;
+struct PendingCall {
+    cancel: CancelToken,
+    ipc_id: Arc<AtomicU64>,
+}
+
+type PendingCalls = Mutex<BTreeMap<RequestId, VecDeque<PendingCall>>>;
+
+enum McpEvent {
+    Stdin(io::Result<Incoming>),
+    Bridge(BridgeEvent),
+}
 
 struct Incoming {
     line: LineFrame,
     parsed: Option<Result<Value, serde_json::Error>>,
-    call: Option<(RequestId, CancelToken)>,
+    call: Option<(RequestId, CancelToken, Arc<AtomicU64>)>,
 }
 
 impl Incoming {
-    fn register(line: LineFrame, pending: &PendingCalls) -> Self {
+    fn register(
+        line: LineFrame,
+        pending: &PendingCalls,
+        bridge: Option<&Arc<BridgeClient>>,
+    ) -> Self {
         // Cancellation must be visible even while the server is inside a tool call.
         // Still queue the notification so the server can also tear down listen streams.
         let parsed = (!line.oversized).then(|| parse_rpc_value(&line.bytes));
@@ -322,22 +381,32 @@ impl Incoming {
             match value["method"].as_str() {
                 Some("tools/call") if let Some(id) = RequestId::from_value(&value["id"]) => {
                     let cancel = CancelToken::new();
+                    let ipc_id = Arc::new(AtomicU64::new(0));
                     pending
                         .lock()
                         .unwrap()
                         .entry(id.clone())
                         .or_default()
-                        .push_back(cancel.clone());
-                    call = Some((id, cancel));
+                        .push_back(PendingCall {
+                            cancel: cancel.clone(),
+                            ipc_id: Arc::clone(&ipc_id),
+                        });
+                    call = Some((id, cancel, ipc_id));
                 }
                 Some("notifications/cancelled")
                     if value.get("id").is_none()
                         && !has_duplicate_keys(&line.bytes, 0, 0)
                         && let Some(id) = RequestId::from_value(&value["params"]["requestId"]) =>
                 {
-                    if let Some(cancel) = pending.lock().unwrap().get(&id).and_then(VecDeque::front)
+                    if let Some(entry) = pending.lock().unwrap().get(&id).and_then(VecDeque::front)
                     {
-                        cancel.cancel_by_client();
+                        entry.cancel.cancel_by_client();
+                        let ipc = entry.ipc_id.load(Ordering::Acquire);
+                        if ipc != 0
+                            && let Some(b) = bridge
+                        {
+                            let _ = b.cancel(ipc);
+                        }
                     }
                 }
                 _ => {}
@@ -356,7 +425,10 @@ fn read_input(
         match read_line_bounded(&mut input) {
             Ok(Some(line)) if !line.oversized && line.bytes.iter().all(|&b| is_json_space(b)) => {}
             Ok(Some(line)) => {
-                if sender.send(Ok(Incoming::register(line, pending))).is_err() {
+                if sender
+                    .send(Ok(Incoming::register(line, pending, None)))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -369,8 +441,37 @@ fn read_input(
     }
 }
 
+fn read_input_attached(
+    mut input: impl BufRead,
+    sender: mpsc::Sender<McpEvent>,
+    ack: mpsc::Receiver<()>,
+    pending: &PendingCalls,
+    bridge: &Arc<BridgeClient>,
+) {
+    loop {
+        match read_line_bounded(&mut input) {
+            Ok(Some(line)) if !line.oversized && line.bytes.iter().all(|&b| is_json_space(b)) => {}
+            Ok(Some(line)) => {
+                let incoming = Incoming::register(line, pending, Some(bridge));
+                if sender.send(McpEvent::Stdin(Ok(incoming))).is_err() {
+                    break;
+                }
+                if ack.recv().is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                let _ = sender.send(McpEvent::Stdin(Err(error)));
+                break;
+            }
+        }
+    }
+}
+
 struct RequestContext<'a> {
     cancel: &'a CancelToken,
+    ipc_id: Option<&'a Arc<AtomicU64>>,
     emit: &'a mut dyn FnMut(&str),
 }
 
@@ -409,10 +510,52 @@ fn write_message(out: &mut dyn Write, message: &str) -> io::Result<()> {
 type TestDispatch =
     fn(&mut AgentService, SessionId, &Request, &mut CallContext<'_>) -> Option<Response>;
 
+enum Backend<'a> {
+    Headless {
+        service: &'a mut AgentService,
+        session: SessionId,
+    },
+    Attached {
+        bridge: &'a Arc<BridgeClient>,
+        helper: Box<AgentService>,
+    },
+}
+
+impl Backend<'_> {
+    fn is_attached(&self) -> bool {
+        matches!(self, Self::Attached { .. })
+    }
+
+    fn catalog(&self) -> &Catalog {
+        match self {
+            Self::Headless { service, .. } => service.catalog(),
+            Self::Attached { helper, .. } => helper.catalog(),
+        }
+    }
+
+    fn helper_symbols(&self) -> &AgentService {
+        match self {
+            Self::Headless { service, .. } => service,
+            Self::Attached { helper, .. } => helper,
+        }
+    }
+
+    fn subscribe(&self, uris: &[String]) {
+        if let Self::Attached { bridge, .. } = self {
+            let _ = bridge.subscribe(uris);
+        }
+    }
+
+    fn unsubscribe(&self, uris: &[String]) {
+        if let Self::Attached { bridge, .. } = self {
+            let _ = bridge.unsubscribe(uris);
+        }
+    }
+}
+
 /// State of one stdio MCP server process.
 struct Server<'a> {
-    service: &'a mut AgentService,
-    session: SessionId,
+    backend: Backend<'a>,
     #[cfg(test)]
     test_dispatch: Option<TestDispatch>,
     era: Era,
@@ -420,6 +563,8 @@ struct Server<'a> {
     handshake_log_level: Option<LogLevel>,
     /// Open documents tracked for `omnia://docs` and change notifications.
     open_docs: BTreeMap<DocId, OpenDoc>,
+    /// Jobs seen in attached mode for `resources/list`.
+    tracked_jobs: BTreeSet<JobId>,
     /// Handshake-era subscribed resource URIs (`resources/subscribe`).
     handshake_subs: BTreeSet<String>,
     /// Stateless-era active `subscriptions/listen` streams, keyed by request id.
@@ -429,15 +574,44 @@ struct Server<'a> {
 impl<'a> Server<'a> {
     fn new(service: &'a mut AgentService, session: SessionId) -> Self {
         Self {
-            service,
-            session,
+            backend: Backend::Headless { service, session },
             #[cfg(test)]
             test_dispatch: None,
             era: Era::Undecided,
             handshake_log_level: None,
             open_docs: BTreeMap::new(),
+            tracked_jobs: BTreeSet::new(),
             handshake_subs: BTreeSet::new(),
             stateless_listeners: BTreeMap::new(),
+        }
+    }
+
+    fn attached(bridge: &'a Arc<BridgeClient>) -> Self {
+        let mut open_docs = BTreeMap::new();
+        for doc in bridge.welcome_docs() {
+            open_docs.insert(doc.doc_id, open_doc_from_welcome(doc));
+        }
+        Self {
+            backend: Backend::Attached {
+                bridge,
+                helper: Box::new(AgentService::headless()),
+            },
+            #[cfg(test)]
+            test_dispatch: None,
+            era: Era::Undecided,
+            handshake_log_level: None,
+            open_docs,
+            tracked_jobs: BTreeSet::new(),
+            handshake_subs: BTreeSet::new(),
+            stateless_listeners: BTreeMap::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn headless_service(&self) -> &AgentService {
+        match &self.backend {
+            Backend::Headless { service, .. } => service,
+            Backend::Attached { .. } => panic!("not headless"),
         }
     }
 
@@ -483,6 +657,76 @@ impl<'a> Server<'a> {
         }
     }
 
+    fn run_attached_events(
+        &mut self,
+        receiver: &mpsc::Receiver<McpEvent>,
+        ack: &mpsc::SyncSender<()>,
+        pending: &PendingCalls,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        loop {
+            let event = match receiver.recv() {
+                Ok(event) => event,
+                Err(_) => return Ok(()),
+            };
+            match event {
+                McpEvent::Stdin(incoming) => {
+                    // Release bounded 1-line lookahead BEFORE running `process()` so an in-flight
+                    // `tools/call` does not prevent `read_input_attached` from observing a
+                    // `notifications/cancelled` frame for the active call.
+                    let _ = ack.send(());
+                    let incoming = incoming?;
+                    self.process(incoming, pending, out)?;
+                }
+                McpEvent::Bridge(ev) => {
+                    if self.process_bridge_event(ev, out)? {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    fn process_bridge_event(&mut self, ev: BridgeEvent, out: &mut dyn Write) -> io::Result<bool> {
+        let mut notifications = Vec::new();
+        match ev {
+            BridgeEvent::ResourceUpdated { uri } => {
+                self.emit_uri_updated(&uri, &mut notifications);
+            }
+            BridgeEvent::ResourcesListChanged { docs } => {
+                self.apply_welcome_docs(&docs);
+                self.emit_resources_list_changed(&mut notifications);
+            }
+            BridgeEvent::Shutdown => {
+                self.emit_tools_list_changed(&mut notifications);
+                for message in notifications {
+                    write_message(out, &message)?;
+                }
+                return Ok(true);
+            }
+        }
+        for message in notifications {
+            write_message(out, &message)?;
+        }
+        Ok(false)
+    }
+
+    fn apply_welcome_docs(&mut self, docs: &[WelcomeDoc]) {
+        let live: BTreeSet<DocId> = docs.iter().map(|d| d.doc_id).collect();
+        self.open_docs.clear();
+        for doc in docs {
+            self.open_docs
+                .insert(doc.doc_id, open_doc_from_welcome(doc));
+        }
+        self.handshake_subs
+            .retain(|u| subscribed_doc_id(u).is_none_or(|id| live.contains(&id)));
+        for listener in self.stateless_listeners.values_mut() {
+            listener
+                .resource_subscriptions
+                .retain(|u| subscribed_doc_id(u).is_none_or(|id| live.contains(&id)));
+        }
+    }
+
     fn process(
         &mut self,
         incoming: Incoming,
@@ -490,12 +734,16 @@ impl<'a> Server<'a> {
         out: &mut dyn Write,
     ) -> io::Result<()> {
         let no_call = CancelToken::new();
-        let cancel = incoming.call.as_ref().map_or(&no_call, |(_, token)| token);
+        let (cancel, ipc_id) = match &incoming.call {
+            Some((_, token, ipc_id)) => (token, Some(ipc_id)),
+            None => (&no_call, None),
+        };
         let mut output_result = Ok(());
         let messages = self.handle_line(
             &incoming,
             &mut RequestContext {
                 cancel,
+                ipc_id,
                 emit: &mut |message| {
                     if output_result.is_ok() {
                         output_result = write_message(out, message);
@@ -506,7 +754,7 @@ impl<'a> Server<'a> {
                 },
             },
         );
-        if let Some((id, _)) = incoming.call {
+        if let Some((id, _, _)) = incoming.call {
             let mut pending = pending.lock().unwrap();
             if let Some(calls) = pending.get_mut(&id) {
                 calls.pop_front();
@@ -524,6 +772,9 @@ impl<'a> Server<'a> {
     }
 
     fn advance_job(&mut self, out: &mut dyn Write) -> io::Result<bool> {
+        let Backend::Headless { .. } = &self.backend else {
+            return Ok(false);
+        };
         let before_jobs = self.snapshot_jobs();
         if before_jobs.values().all(|s| s.state.is_terminal()) {
             return Ok(false);
@@ -532,7 +783,11 @@ impl<'a> Server<'a> {
         let cancel = CancelToken::new();
         let mut sink = omnia_agent::NoopProgress;
         let mut cx = CallContext::new(&cancel, &mut sink);
-        if self.service.poll_job(self.session, &mut cx).is_none() {
+        let polled = match &mut self.backend {
+            Backend::Headless { service, session } => service.poll_job(*session, &mut cx),
+            Backend::Attached { .. } => None,
+        };
+        if polled.is_none() {
             return Ok(false);
         }
 
@@ -639,28 +894,34 @@ impl<'a> Server<'a> {
         };
 
         match id {
-            None => {
-                self.handle_notification(method, params);
-                Vec::new()
-            }
+            None => self.handle_notification(method, params),
             Some(id) => self.handle_request(&id, method, params, &line.bytes, context),
         }
     }
 
-    fn handle_notification(&mut self, method: &str, params: &Map<String, Value>) {
+    fn handle_notification(&mut self, method: &str, params: &Map<String, Value>) -> Vec<String> {
+        let mut out = Vec::new();
         match method {
             "notifications/initialized" => {
                 if let Era::Handshake { initialized, .. } = &mut self.era {
+                    let was_init = *initialized;
                     *initialized = true;
+                    if !was_init && self.backend.is_attached() {
+                        self.emit_tools_list_changed(&mut out);
+                    }
                 }
             }
             "notifications/cancelled" => {
-                if let Some(req_id) = params.get("requestId").and_then(RequestId::from_value) {
-                    self.stateless_listeners.remove(&req_id);
+                if let Some(req_id) = params.get("requestId").and_then(RequestId::from_value)
+                    && let Some(removed) = self.stateless_listeners.remove(&req_id)
+                {
+                    let to_unsub = self.unreferenced_uris(&removed.resource_subscriptions);
+                    self.backend.unsubscribe(&to_unsub);
                 }
             }
             _ => {}
         }
+        out
     }
 
     fn handle_request(
@@ -949,7 +1210,10 @@ impl<'a> Server<'a> {
 
         let mut res = JsonObj::new();
         res.str("protocolVersion", negotiated);
-        res.raw("capabilities", server_capabilities());
+        res.raw(
+            "capabilities",
+            server_capabilities(self.backend.is_attached()),
+        );
         res.raw("serverInfo", server_info());
         res.str("instructions", INSTRUCTIONS);
         Ok((negotiated, res.finish()))
@@ -963,7 +1227,10 @@ impl<'a> Server<'a> {
         let mut res = JsonObj::new();
         res.str("resultType", "complete");
         res.raw("supportedVersions", format!("[{}]", supported.join(",")));
-        res.raw("capabilities", server_capabilities());
+        res.raw(
+            "capabilities",
+            server_capabilities(self.backend.is_attached()),
+        );
         res.raw("_meta", meta.finish());
         res.str("instructions", INSTRUCTIONS);
         res.u64("ttlMs", CacheHints::STATIC.ttl_ms);
@@ -975,8 +1242,9 @@ impl<'a> Server<'a> {
 
     fn tools_list(&self, params: &Map<String, Value>, stateless: bool) -> Result<String, RpcError> {
         check_no_cursor(params)?;
-        let mut tools = Vec::with_capacity(self.service.catalog().operations.len());
-        for entry in &self.service.catalog().operations {
+        let catalog = self.backend.catalog();
+        let mut tools = Vec::with_capacity(catalog.operations.len());
+        for entry in &catalog.operations {
             let input_schema = compact_schema(&entry.arguments_schema);
             let output_schema = compact_schema(&entry.response_schema);
 
@@ -1032,7 +1300,7 @@ impl<'a> Server<'a> {
 
         // Section 10.1: unknown tool names are JSON-RPC protocol errors.
         let Some(op) = self
-            .service
+            .backend
             .catalog()
             .operations
             .iter()
@@ -1077,11 +1345,11 @@ impl<'a> Server<'a> {
         // resource notifications.
         let before_revs = self.snapshot_revisions();
         let before_jobs = self.snapshot_jobs();
-        let token = params
+        let token_meta = params
             .get("_meta")
             .and_then(Value::as_object)
-            .and_then(|meta| meta.get("progressToken"))
-            .and_then(RequestId::from_value);
+            .and_then(|meta| meta.get("progressToken"));
+        let token = token_meta.and_then(RequestId::from_value);
         let mut sink = WireProgress {
             token,
             emit: context.emit,
@@ -1094,7 +1362,7 @@ impl<'a> Server<'a> {
                     (Operation::Save(_), Some(key)) => self.is_key_cached(key),
                     _ => false,
                 };
-                let resp = self.dispatch_tool(&req, &mut cx);
+                let resp = self.dispatch_tool(&req, context.ipc_id, token_meta, &mut cx);
                 (Some(req), save_replay, resp)
             }
             Err(err) => (
@@ -1178,23 +1446,64 @@ impl<'a> Server<'a> {
         out.extend(post_notifications);
     }
 
-    fn dispatch_tool(&mut self, request: &Request, cx: &mut CallContext<'_>) -> Response {
-        #[cfg(test)]
-        if let Some(dispatch) = self.test_dispatch
-            && let Some(response) = dispatch(self.service, self.session, request, cx)
-        {
-            return response;
+    fn dispatch_tool(
+        &mut self,
+        request: &Request,
+        ipc_id: Option<&Arc<AtomicU64>>,
+        progress_token: Option<&Value>,
+        cx: &mut CallContext<'_>,
+    ) -> Response {
+        match &mut self.backend {
+            Backend::Headless { service, session } => {
+                #[cfg(test)]
+                if let Some(dispatch) = self.test_dispatch
+                    && let Some(response) = dispatch(service, *session, request, cx)
+                {
+                    return response;
+                }
+                service.handle_in_cx(*session, request, Form::Arguments, cx)
+            }
+            Backend::Attached { bridge, .. } => {
+                let id = bridge.next_request_id();
+                if let Some(slot) = ipc_id {
+                    slot.store(id, Ordering::Release);
+                }
+                let result = bridge.request_with_id(
+                    id,
+                    Form::Arguments,
+                    request,
+                    progress_token,
+                    cx.cancel,
+                    &mut |p| cx.progress.report(p),
+                );
+                if let Some(slot) = ipc_id {
+                    slot.store(0, Ordering::Release);
+                }
+                match result {
+                    Ok(resp) => resp,
+                    Err(err) => Response::new(
+                        None,
+                        None,
+                        Err(omnia_agent::AgentError::with_message(
+                            ErrorKind::IoError,
+                            err.to_string(),
+                        )),
+                    )
+                    .expect("error response needs no document"),
+                }
+            }
         }
-        self.service
-            .handle_in_cx(self.session, request, Form::Arguments, cx)
     }
 
     fn snapshot_jobs(&self) -> BTreeMap<JobId, omnia_agent::JobState> {
-        self.service
-            .list_jobs(self.session)
-            .into_iter()
-            .map(|state| (state.job_id, state))
-            .collect()
+        match &self.backend {
+            Backend::Headless { service, session } => service
+                .list_jobs(*session)
+                .into_iter()
+                .map(|state| (state.job_id, state))
+                .collect(),
+            Backend::Attached { .. } => BTreeMap::new(),
+        }
     }
 
     fn emit_changed_jobs(
@@ -1202,7 +1511,10 @@ impl<'a> Server<'a> {
         before: &BTreeMap<JobId, omnia_agent::JobState>,
         notifications: &mut Vec<String>,
     ) {
-        let after = self.service.list_jobs(self.session);
+        let Backend::Headless { service, session } = &self.backend else {
+            return;
+        };
+        let after = service.list_jobs(*session);
         if after
             .iter()
             .any(|state| !before.contains_key(&state.job_id))
@@ -1217,11 +1529,14 @@ impl<'a> Server<'a> {
     }
 
     fn snapshot_revisions(&self) -> BTreeMap<DocId, u64> {
+        let Backend::Headless { service, session } = &self.backend else {
+            return BTreeMap::new();
+        };
         self.open_docs
             .keys()
             .filter_map(|&doc_id| {
-                self.service
-                    .document(self.session, doc_id)
+                service
+                    .document(*session, doc_id)
                     .map(|doc| (doc_id, doc.revision()))
             })
             .collect()
@@ -1236,7 +1551,15 @@ impl<'a> Server<'a> {
         ) else {
             return false;
         };
-        let resp = self.service.handle(self.session, &status_req);
+        let resp = match &mut self.backend {
+            Backend::Headless { service, session } => service.handle(*session, &status_req),
+            Backend::Attached { bridge, .. } => {
+                match bridge.request(Form::Arguments, &status_req) {
+                    Ok(r) => r,
+                    Err(_) => return false,
+                }
+            }
+        };
         matches!(
             resp.outcome(),
             Ok(Output::RequestStatus(
@@ -1281,10 +1604,13 @@ impl<'a> Server<'a> {
                 }
             }
             (Operation::Save(args), Output::Saved(saved)) if !is_save_replay => {
-                if let Some(current_rev) = self
-                    .service
-                    .document(self.session, args.doc_id)
-                    .map(|doc| doc.revision())
+                let current_rev = match &self.backend {
+                    Backend::Headless { service, session } => service
+                        .document(*session, args.doc_id)
+                        .map(|doc| doc.revision()),
+                    Backend::Attached { .. } => response.revision(),
+                };
+                if let Some(current_rev) = current_rev
                     && saved.saved_revision == current_rev
                     && let Some(entry) = self.open_docs.get_mut(&args.doc_id)
                 {
@@ -1292,9 +1618,17 @@ impl<'a> Server<'a> {
                     entry.saved_revision = saved.saved_revision;
                 }
             }
+            (Operation::ApplyJob(_), Output::JobStarted(job))
+            | (Operation::SimRun(_), Output::SimRun(job)) => {
+                self.tracked_jobs.insert(job.job_id);
+            }
             _ => {}
         }
 
+        if self.backend.is_attached() {
+            // In attach mode, app-side `BridgeEvent`s drive resource notifications.
+            return;
+        }
         if list_changed {
             self.emit_resources_list_changed(notifications);
         }
@@ -1302,14 +1636,90 @@ impl<'a> Server<'a> {
     }
 
     fn emit_changed_docs(&self, before: &BTreeMap<DocId, u64>, notifications: &mut Vec<String>) {
+        let Backend::Headless { service, session } = &self.backend else {
+            return;
+        };
         for (&doc_id, &old_rev) in before {
             if self.open_docs.contains_key(&doc_id)
-                && let Some(doc) = self.service.document(self.session, doc_id)
+                && let Some(doc) = service.document(*session, doc_id)
                 && doc.revision() != old_rev
             {
                 self.emit_doc_updated(doc_id, notifications);
             }
         }
+    }
+
+    fn emit_tools_list_changed(&self, out: &mut Vec<String>) {
+        match self.era {
+            Era::Handshake {
+                initialized: true, ..
+            } => {
+                out.push(format_notification(
+                    "notifications/tools/list_changed",
+                    None,
+                ));
+            }
+            Era::Stateless => {
+                for (sub_id, stream) in &self.stateless_listeners {
+                    if stream.tools_list_changed {
+                        let mut meta = JsonObj::new();
+                        meta.raw(META_SUBSCRIPTION_ID, sub_id.to_json());
+                        let mut p = JsonObj::new();
+                        p.raw("_meta", meta.finish());
+                        out.push(format_notification(
+                            "notifications/tools/list_changed",
+                            Some(p.finish()),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn emit_uri_updated(&self, uri: &str, out: &mut Vec<String>) {
+        match self.era {
+            Era::Handshake { .. } => {
+                if self.handshake_subs.contains(uri) {
+                    let mut p = JsonObj::new();
+                    p.str("uri", uri);
+                    out.push(format_notification(
+                        "notifications/resources/updated",
+                        Some(p.finish()),
+                    ));
+                }
+            }
+            Era::Stateless => {
+                for (sub_id, stream) in &self.stateless_listeners {
+                    if stream.resource_subscriptions.contains(uri) {
+                        let mut meta = JsonObj::new();
+                        meta.raw(META_SUBSCRIPTION_ID, sub_id.to_json());
+                        let mut p = JsonObj::new();
+                        p.raw("_meta", meta.finish());
+                        p.str("uri", uri);
+                        out.push(format_notification(
+                            "notifications/resources/updated",
+                            Some(p.finish()),
+                        ));
+                    }
+                }
+            }
+            Era::Undecided => {}
+        }
+    }
+
+    fn unreferenced_uris(&self, candidate: &BTreeSet<String>) -> Vec<String> {
+        candidate
+            .iter()
+            .filter(|uri| {
+                !self.handshake_subs.contains(uri.as_str())
+                    && !self
+                        .stateless_listeners
+                        .values()
+                        .any(|s| s.resource_subscriptions.contains(uri.as_str()))
+            })
+            .cloned()
+            .collect()
     }
 
     fn emit_resources_list_changed(&self, out: &mut Vec<String>) {
@@ -1459,10 +1869,18 @@ impl<'a> Server<'a> {
             ));
         }
 
-        for state in self.service.list_jobs(self.session) {
-            let id = state.job_id.to_string();
+        let jobs: Vec<JobId> = match &self.backend {
+            Backend::Headless { service, session } => service
+                .list_jobs(*session)
+                .into_iter()
+                .map(|s| s.job_id)
+                .collect(),
+            Backend::Attached { .. } => self.tracked_jobs.iter().copied().collect(),
+        };
+        for job_id in jobs {
+            let id = job_id.to_string();
             resources.push(resource_entry(
-                &job_uri(state.job_id),
+                &job_uri(job_id),
                 &format!("{id} job"),
                 "Job state and progress (A3).",
                 "application/json",
@@ -1553,7 +1971,7 @@ impl<'a> Server<'a> {
         let (mime, text, cache) = match parsed {
             ResourceUri::Capabilities => (
                 "application/json",
-                serde_json::to_string(self.service.catalog()).expect("catalog serializes"),
+                serde_json::to_string(self.backend.catalog()).expect("catalog serializes"),
                 CacheHints::STATIC,
             ),
             ResourceUri::Schema(name) => {
@@ -1566,8 +1984,30 @@ impl<'a> Server<'a> {
             ResourceUri::Docs => {
                 let mut entries = Vec::with_capacity(self.open_docs.len());
                 for (&doc_id, info) in &self.open_docs {
-                    if let Some(doc) = self.service.document(self.session, doc_id) {
-                        let rev = doc.revision();
+                    let rev = match &self.backend {
+                        Backend::Headless { service, session } => {
+                            service.document(*session, doc_id).map(|d| d.revision())
+                        }
+                        Backend::Attached { bridge, .. } => {
+                            let req = Request::new(
+                                Operation::Inspect(InspectArgs {
+                                    doc_id,
+                                    include: vec![Include::Summary],
+                                    area: None,
+                                    cursor: None,
+                                    limit: None,
+                                }),
+                                None,
+                            )
+                            .expect("valid inspect");
+                            bridge
+                                .request(Form::Arguments, &req)
+                                .ok()
+                                .filter(|r| r.outcome().is_ok())
+                                .and_then(|r| r.revision())
+                        }
+                    };
+                    if let Some(rev) = rev {
                         let mut item = JsonObj::new();
                         item.str("doc_id", &doc_id.to_string());
                         if let Some(path) = &info.path {
@@ -1582,61 +2022,176 @@ impl<'a> Server<'a> {
                 body.raw("docs", format!("[{}]", entries.join(",")));
                 ("application/json", body.finish(), CacheHints::LIVE)
             }
-            ResourceUri::DocSummary(doc_id) => {
-                let Some(doc) = self.service.document(self.session, doc_id) else {
-                    return Err(RpcError::resource_not_found(uri, stateless));
-                };
-                let summary =
-                    serde_json::to_string(&read::summary(doc)).expect("summary serializes");
-                let mut body = JsonObj::new();
-                body.str("doc_id", &doc_id.to_string());
-                body.u64("revision", doc.revision());
-                body.raw("summary", summary);
-                ("application/json", body.finish(), CacheHints::LIVE)
-            }
-            ResourceUri::DocItems { doc_id, cursor } => {
-                let Some(doc) = self.service.document(self.session, doc_id) else {
-                    return Err(RpcError::resource_not_found(uri, stateless));
-                };
-                let page = read::items(doc, self.service.symbols(), cursor.as_deref(), None)
-                    .map_err(|e| RpcError::invalid_params(e.message))?;
-                let items = serde_json::to_string(&page.items).expect("items serialize");
-                let mut body = JsonObj::new();
-                body.str("doc_id", &doc_id.to_string());
-                body.u64("revision", doc.revision());
-                body.raw("items", items);
-                if let Some(next) = page.next_cursor {
-                    body.str("next_cursor", &next);
+            ResourceUri::DocSummary(doc_id) => match &self.backend {
+                Backend::Headless { service, session } => {
+                    let Some(doc) = service.document(*session, doc_id) else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let summary =
+                        serde_json::to_string(&read::summary(doc)).expect("summary serializes");
+                    let mut body = JsonObj::new();
+                    body.str("doc_id", &doc_id.to_string());
+                    body.u64("revision", doc.revision());
+                    body.raw("summary", summary);
+                    ("application/json", body.finish(), CacheHints::LIVE)
                 }
-                ("application/json", body.finish(), CacheHints::LIVE)
-            }
-            ResourceUri::DocNets(doc_id) => {
-                let Some(doc) = self.service.document(self.session, doc_id) else {
-                    return Err(RpcError::resource_not_found(uri, stateless));
-                };
-                let nets = serde_json::to_string(&read::all_nets(doc)).expect("nets serialize");
-                let mut body = JsonObj::new();
-                body.str("doc_id", &doc_id.to_string());
-                body.u64("revision", doc.revision());
-                body.raw("nets", nets);
-                ("application/json", body.finish(), CacheHints::LIVE)
-            }
-            ResourceUri::Job(job_id) => {
-                let Ok(state) = self.service.job_status(self.session, job_id) else {
-                    return Err(RpcError::resource_not_found(uri, stateless));
-                };
-                let text = serde_json::to_string(&state).expect("job state serializes");
-                ("application/json", text, CacheHints::LIVE)
-            }
+                Backend::Attached { bridge, .. } => {
+                    let req = Request::new(
+                        Operation::Inspect(InspectArgs {
+                            doc_id,
+                            include: vec![Include::Summary],
+                            area: None,
+                            cursor: None,
+                            limit: None,
+                        }),
+                        None,
+                    )
+                    .expect("valid inspect");
+                    let resp = bridge
+                        .request(Form::Arguments, &req)
+                        .map_err(|_| RpcError::resource_not_found(uri, stateless))?;
+                    let Ok(Output::Inspect(res)) = resp.outcome() else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let summary = serde_json::to_string(
+                        res.summary
+                            .as_ref()
+                            .ok_or_else(|| RpcError::resource_not_found(uri, stateless))?,
+                    )
+                    .expect("summary serializes");
+                    let mut body = JsonObj::new();
+                    body.str("doc_id", &doc_id.to_string());
+                    body.u64("revision", resp.revision().unwrap_or(0));
+                    body.raw("summary", summary);
+                    ("application/json", body.finish(), CacheHints::LIVE)
+                }
+            },
+            ResourceUri::DocItems { doc_id, cursor } => match &self.backend {
+                Backend::Headless { service, session } => {
+                    let Some(doc) = service.document(*session, doc_id) else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let page = read::items(doc, service.symbols(), cursor.as_deref(), None)
+                        .map_err(|e| RpcError::invalid_params(e.message))?;
+                    let items = serde_json::to_string(&page.items).expect("items serialize");
+                    let mut body = JsonObj::new();
+                    body.str("doc_id", &doc_id.to_string());
+                    body.u64("revision", doc.revision());
+                    body.raw("items", items);
+                    if let Some(next) = page.next_cursor {
+                        body.str("next_cursor", &next);
+                    }
+                    ("application/json", body.finish(), CacheHints::LIVE)
+                }
+                Backend::Attached { bridge, .. } => {
+                    let req = Request::new(
+                        Operation::Inspect(InspectArgs {
+                            doc_id,
+                            include: vec![Include::Items],
+                            area: None,
+                            cursor,
+                            limit: None,
+                        }),
+                        None,
+                    )
+                    .expect("valid inspect");
+                    let resp = bridge
+                        .request(Form::Arguments, &req)
+                        .map_err(|_| RpcError::resource_not_found(uri, stateless))?;
+                    match resp.outcome() {
+                        Ok(Output::Inspect(res)) => {
+                            let page = res
+                                .items
+                                .as_ref()
+                                .ok_or_else(|| RpcError::resource_not_found(uri, stateless))?;
+                            let items =
+                                serde_json::to_string(&page.items).expect("items serialize");
+                            let mut body = JsonObj::new();
+                            body.str("doc_id", &doc_id.to_string());
+                            body.u64("revision", resp.revision().unwrap_or(0));
+                            body.raw("items", items);
+                            if let Some(next) = &page.next_cursor {
+                                body.str("next_cursor", next);
+                            }
+                            ("application/json", body.finish(), CacheHints::LIVE)
+                        }
+                        Err(e) if matches!(e.kind, ErrorKind::SchemaViolation { .. }) => {
+                            return Err(RpcError::invalid_params(e.message.clone()));
+                        }
+                        Err(_) | Ok(_) => {
+                            return Err(RpcError::resource_not_found(uri, stateless));
+                        }
+                    }
+                }
+            },
+            ResourceUri::DocNets(doc_id) => match &self.backend {
+                Backend::Headless { service, session } => {
+                    let Some(doc) = service.document(*session, doc_id) else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let nets = serde_json::to_string(&read::all_nets(doc)).expect("nets serialize");
+                    let mut body = JsonObj::new();
+                    body.str("doc_id", &doc_id.to_string());
+                    body.u64("revision", doc.revision());
+                    body.raw("nets", nets);
+                    ("application/json", body.finish(), CacheHints::LIVE)
+                }
+                Backend::Attached { bridge, .. } => {
+                    let req = Request::new(
+                        Operation::Nets(NetsArgs {
+                            doc_id,
+                            at: None,
+                            wire: None,
+                        }),
+                        None,
+                    )
+                    .expect("valid nets");
+                    let resp = bridge
+                        .request(Form::Arguments, &req)
+                        .map_err(|_| RpcError::resource_not_found(uri, stateless))?;
+                    let Ok(Output::Nets(res)) = resp.outcome() else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let nets = serde_json::to_string(&res.nets).expect("nets serialize");
+                    let mut body = JsonObj::new();
+                    body.str("doc_id", &doc_id.to_string());
+                    body.u64("revision", resp.revision().unwrap_or(0));
+                    body.raw("nets", nets);
+                    ("application/json", body.finish(), CacheHints::LIVE)
+                }
+            },
+            ResourceUri::Job(job_id) => match &self.backend {
+                Backend::Headless { service, session } => {
+                    let Ok(state) = service.job_status(*session, job_id) else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let text = serde_json::to_string(&state).expect("job state serializes");
+                    ("application/json", text, CacheHints::LIVE)
+                }
+                Backend::Attached { bridge, .. } => {
+                    let req = Request::new(Operation::JobStatus(JobArgs { job_id }), None)
+                        .expect("valid job_status");
+                    let resp = bridge
+                        .request(Form::Arguments, &req)
+                        .map_err(|_| RpcError::resource_not_found(uri, stateless))?;
+                    let Ok(Output::Job(state)) = resp.outcome() else {
+                        return Err(RpcError::resource_not_found(uri, stateless));
+                    };
+                    let text = serde_json::to_string(state).expect("job state serializes");
+                    ("application/json", text, CacheHints::LIVE)
+                }
+            },
             ResourceUri::Symbols => {
-                let list = serde_json::to_string(&read::symbols(self.service.symbols()))
-                    .expect("symbols serialize");
+                let list =
+                    serde_json::to_string(&read::symbols(self.backend.helper_symbols().symbols()))
+                        .expect("symbols serialize");
                 let mut body = JsonObj::new();
                 body.raw("symbols", list);
                 ("application/json", body.finish(), CacheHints::STATIC)
             }
             ResourceUri::Symbol(name) => {
-                let Some(info) = read::symbol(self.service.symbols(), &name) else {
+                let Some(info) = read::symbol(self.backend.helper_symbols().symbols(), &name)
+                else {
                     return Err(RpcError::resource_not_found(uri, stateless));
                 };
                 let text = serde_json::to_string(&info).expect("symbol serializes");
@@ -1677,7 +2232,19 @@ impl<'a> Server<'a> {
                 }
             }
             ResourceUri::Job(job_id) => {
-                if self.service.job_status(self.session, job_id).is_err() {
+                let exists = match &self.backend {
+                    Backend::Headless { service, session } => {
+                        service.job_status(*session, job_id).is_ok()
+                    }
+                    Backend::Attached { bridge, .. } => {
+                        let req = Request::new(Operation::JobStatus(JobArgs { job_id }), None)
+                            .expect("valid job_status");
+                        bridge
+                            .request(Form::Arguments, &req)
+                            .is_ok_and(|r| r.outcome().is_ok())
+                    }
+                };
+                if !exists {
                     return Err(RpcError::resource_not_found(uri, false));
                 }
             }
@@ -1687,7 +2254,9 @@ impl<'a> Server<'a> {
                 )));
             }
         }
-        self.handshake_subs.insert(uri.to_owned());
+        if self.handshake_subs.insert(uri.to_owned()) {
+            self.backend.subscribe(&[uri.to_owned()]);
+        }
         Ok(())
     }
 
@@ -1695,7 +2264,14 @@ impl<'a> Server<'a> {
         let Some(uri) = params.get("uri").and_then(Value::as_str) else {
             return Err(RpcError::invalid_params("`uri` must be a string"));
         };
-        self.handshake_subs.remove(uri);
+        if self.handshake_subs.remove(uri)
+            && !self
+                .stateless_listeners
+                .values()
+                .any(|s| s.resource_subscriptions.contains(uri))
+        {
+            self.backend.unsubscribe(&[uri.to_owned()]);
+        }
         Ok(())
     }
 
@@ -1711,6 +2287,7 @@ impl<'a> Server<'a> {
         }
 
         let mut resources_list_changed = false;
+        let mut tools_list_changed = false;
         let mut resource_subscriptions = BTreeSet::new();
 
         let Some(notif) = params.get("notifications").and_then(Value::as_object) else {
@@ -1726,14 +2303,22 @@ impl<'a> Server<'a> {
             };
             resources_list_changed = b;
         }
-        for flag in ["toolsListChanged", "promptsListChanged"] {
-            if let Some(v) = notif.get(flag)
-                && !v.is_boolean()
-            {
-                return Err(RpcError::invalid_params(format!(
-                    "`{flag}` must be a boolean"
-                )));
+        if let Some(v) = notif.get("toolsListChanged") {
+            let Some(b) = v.as_bool() else {
+                return Err(RpcError::invalid_params(
+                    "`toolsListChanged` must be a boolean",
+                ));
+            };
+            if self.backend.is_attached() {
+                tools_list_changed = b;
             }
+        }
+        if let Some(v) = notif.get("promptsListChanged")
+            && !v.is_boolean()
+        {
+            return Err(RpcError::invalid_params(
+                "`promptsListChanged` must be a boolean",
+            ));
         }
         if let Some(v) = notif.get("resourceSubscriptions") {
             let Some(arr) = v.as_array() else {
@@ -1758,18 +2343,24 @@ impl<'a> Server<'a> {
         if resources_list_changed {
             ack_notifs.bool("resourcesListChanged", true);
         }
+        if tools_list_changed {
+            ack_notifs.bool("toolsListChanged", true);
+        }
         if !resource_subscriptions.is_empty() {
             let uris: Vec<String> = resource_subscriptions.iter().map(|u| json_str(u)).collect();
             ack_notifs.raw("resourceSubscriptions", format!("[{}]", uris.join(",")));
         }
 
+        let to_subscribe: Vec<String> = resource_subscriptions.iter().cloned().collect();
         self.stateless_listeners.insert(
             id.clone(),
             ListenStream {
                 resources_list_changed,
+                tools_list_changed,
                 resource_subscriptions,
             },
         );
+        self.backend.subscribe(&to_subscribe);
 
         let mut meta = JsonObj::new();
         meta.raw(META_SUBSCRIPTION_ID, id.to_json());
@@ -1946,7 +2537,7 @@ fn check_no_cursor(params: &Map<String, Value>) -> Result<(), RpcError> {
 }
 
 /// Server capabilities advertised by both eras. Never advertises `tasks` (AQ15).
-fn server_capabilities() -> String {
+fn server_capabilities(tools_list_changed: bool) -> String {
     let mut prompts = JsonObj::new();
     prompts.bool("listChanged", false);
 
@@ -1955,7 +2546,7 @@ fn server_capabilities() -> String {
     resources.bool("listChanged", true);
 
     let mut tools = JsonObj::new();
-    tools.bool("listChanged", false);
+    tools.bool("listChanged", tools_list_changed);
 
     let mut caps = JsonObj::new();
     caps.raw("logging", "{}".to_owned());
@@ -1963,6 +2554,22 @@ fn server_capabilities() -> String {
     caps.raw("resources", resources.finish());
     caps.raw("tools", tools.finish());
     caps.finish()
+}
+
+fn open_doc_from_welcome(doc: &WelcomeDoc) -> OpenDoc {
+    let saved_revision = if doc.dirty {
+        if doc.revision == 0 {
+            u64::MAX
+        } else {
+            doc.revision - 1
+        }
+    } else {
+        doc.revision
+    };
+    OpenDoc {
+        path: doc.path.clone(),
+        saved_revision,
+    }
 }
 
 fn server_info() -> String {
@@ -3507,6 +4114,7 @@ mod tests {
                 oversized: false,
             },
             pending,
+            None,
         )
     }
 
@@ -3626,12 +4234,16 @@ mod tests {
                 assert!(server.advance_job(&mut out).unwrap());
             }
             assert_eq!(
-                server.service.job_status(session, JobId(1)).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, JobId(1))
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::Succeeded
             );
             assert_eq!(
                 server
-                    .service
+                    .headless_service()
                     .document(session, DocId(1))
                     .unwrap()
                     .revision(),
@@ -3666,12 +4278,16 @@ mod tests {
             );
             server.advance_job(&mut out).unwrap();
             assert_eq!(
-                server.service.job_status(session, JobId(2)).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, JobId(2))
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::CancelledByClient
             );
             assert_eq!(
                 server
-                    .service
+                    .headless_service()
                     .document(session, DocId(1))
                     .unwrap()
                     .revision(),
@@ -3698,19 +4314,23 @@ mod tests {
                 .unwrap();
             server.advance_job(&mut out).unwrap();
             assert_eq!(
-                server.service.job_status(session, JobId(3)).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, JobId(3))
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::CancelledByClient
             );
             third["id"] = json!(9);
             send(&mut server, third, &mut out);
             assert_eq!(
-                server.service.list_jobs(session).len(),
+                server.headless_service().list_jobs(session).len(),
                 3,
                 "keyed replay never re-enqueues"
             );
             assert_eq!(
                 server
-                    .service
+                    .headless_service()
                     .document(session, DocId(1))
                     .unwrap()
                     .revision(),
@@ -3787,7 +4407,11 @@ mod tests {
             server.advance_job(&mut out).unwrap();
             let first = JobId(1);
             assert_eq!(
-                server.service.job_status(session, first).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, first)
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::CancelledByClient
             );
 
@@ -3813,7 +4437,11 @@ mod tests {
             status["params"]["_meta"]["progressToken"] = json!("unrelated");
             send(&mut server, status, &mut out);
             assert_eq!(
-                server.service.job_status(session, JobId(2)).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, JobId(2))
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::Queued
             );
 
@@ -3845,7 +4473,12 @@ mod tests {
             );
             send(&mut server, cancel_notification(8), &mut out);
             server.process(cancelled, &pending, &mut out).unwrap();
-            assert!(server.service.document(session, DocId(1)).is_none());
+            assert!(
+                server
+                    .headless_service()
+                    .document(session, DocId(1))
+                    .is_none()
+            );
 
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/job-transcripts/jobs-live-{era}.jsonl"));
@@ -3905,7 +4538,11 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                server.service.job_status(session, id).unwrap().state,
+                server
+                    .headless_service()
+                    .job_status(session, id)
+                    .unwrap()
+                    .state,
                 omnia_agent::JobPhase::Succeeded
             );
         });
@@ -4524,5 +5161,500 @@ mod tests {
         assert_eq!(deep_replies.len(), 2);
         assert_eq!(deep_replies[1]["id"], json!(11));
         assert_eq!(deep_replies[1]["result"]["isError"], json!(true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a4_4_serve_attached_forwards_notifications_progress_and_tools_list_changed() {
+        use std::io::BufReader;
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        struct ChannelReader {
+            rx: mpsc::Receiver<Vec<u8>>,
+            cur: Vec<u8>,
+            pos: usize,
+        }
+
+        impl io::Read for ChannelReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                while self.pos >= self.cur.len() {
+                    match self.rx.recv() {
+                        Ok(next) => {
+                            self.cur = next;
+                            self.pos = 0;
+                        }
+                        Err(_) => return Ok(0),
+                    }
+                }
+                let avail = &self.cur[self.pos..];
+                let n = avail.len().min(buf.len());
+                buf[..n].copy_from_slice(&avail[..n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "omcp_attach_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+
+        let sock = dir.join("agent.sock");
+        let token_path = dir.join("agent.token");
+        let secret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let payload = serde_json::to_vec(&json!({
+            "v": 1,
+            "pid": std::process::id(),
+            "endpoint": sock.to_string_lossy(),
+            "token": secret,
+        }))
+        .expect("token");
+        std::fs::write(&token_path, payload).expect("write token");
+        std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod token");
+
+        let listener = UnixListener::bind(&sock).expect("bind");
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod sock");
+
+        let (sub_done_tx, sub_done_rx) = mpsc::channel();
+        let (call_done_tx, call_done_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let _ = service.handle(
+                session,
+                &Request::from_slice(br#"{"op":"new","params":{}}"#).unwrap(),
+            );
+
+            let (mut stream, _) = listener.accept().expect("accept");
+            let hello: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("hello"))
+                    .expect("hello json");
+            assert_eq!(hello["client"], "mcp");
+            crate::bridge::write_frame(
+                &mut stream,
+                &serde_json::to_vec(&json!({
+                    "type": "welcome",
+                    "protocol": 1,
+                    "session_id": session.as_u64(),
+                    "docs": [{"doc_id": "d1", "path": "a.om", "revision": 0, "dirty": false}]
+                }))
+                .unwrap(),
+            )
+            .expect("welcome");
+
+            let mut handled_tool_call = false;
+            while let Ok(bytes) = crate::bridge::read_frame(&mut stream) {
+                let msg: Value = serde_json::from_slice(&bytes).expect("frame json");
+                match msg["type"].as_str() {
+                    Some("request") => {
+                        let req_id = msg["id"].as_u64().expect("req id");
+                        let form = match msg["form"].as_str() {
+                            Some("arguments") => Form::Arguments,
+                            _ => Form::Envelope,
+                        };
+                        let payload_bytes =
+                            serde_json::to_vec(&msg["payload"]).expect("payload bytes");
+                        let parsed = Request::from_slice(&payload_bytes).expect("valid req");
+                        if msg.get("progress_token").is_some() {
+                            crate::bridge::write_frame(
+                                &mut stream,
+                                &serde_json::to_vec(&json!({
+                                    "type": "progress",
+                                    "id": req_id,
+                                    "progress": {
+                                        "completed": 1,
+                                        "total": 2,
+                                        "unit": "items",
+                                        "message": "halfway"
+                                    }
+                                }))
+                                .unwrap(),
+                            )
+                            .expect("progress");
+                            handled_tool_call = true;
+                        }
+                        let resp_val: Value = serde_json::from_str(
+                            &service.handle_in(session, &parsed, form).to_json(),
+                        )
+                        .unwrap();
+                        crate::bridge::write_frame(
+                            &mut stream,
+                            &serde_json::to_vec(&json!({
+                                "type": "response",
+                                "id": req_id,
+                                "response": resp_val
+                            }))
+                            .unwrap(),
+                        )
+                        .expect("response");
+                        if handled_tool_call {
+                            let _ = call_done_tx.send(());
+                            crate::bridge::write_frame(&mut stream, br#"{"type":"shutdown"}"#)
+                                .expect("shutdown");
+                            break;
+                        }
+                    }
+                    Some("subscribe") => {
+                        crate::bridge::write_frame(
+                            &mut stream,
+                            &serde_json::to_vec(&json!({
+                                "type": "resource_updated",
+                                "uri": "omnia://doc/d1"
+                            }))
+                            .unwrap(),
+                        )
+                        .expect("resource_updated");
+                        crate::bridge::write_frame(
+                            &mut stream,
+                            &serde_json::to_vec(&json!({
+                                "type": "resources_list_changed",
+                                "docs": [
+                                    {"doc_id": "d1", "path": "a.om", "revision": 0, "dirty": true},
+                                    {"doc_id": "d2", "path": "b.om", "revision": 0, "dirty": false}
+                                ]
+                            }))
+                            .unwrap(),
+                        )
+                        .expect("resources_list_changed");
+                        let _ = sub_done_tx.send(());
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let bridge = crate::bridge::BridgeClient::connect(
+            crate::bridge::ClientKind::Mcp,
+            Some(&token_path),
+            None,
+        )
+        .expect("connect");
+
+        let (in_tx, in_rx) = mpsc::channel();
+        let reader = BufReader::new(ChannelReader {
+            rx: in_rx,
+            cur: Vec::new(),
+            pos: 0,
+        });
+
+        let mcp_thread = thread::spawn(move || {
+            let mut out = Vec::new();
+            serve_attached(bridge, reader, &mut out).expect("serve_attached");
+            String::from_utf8(out).expect("utf8")
+        });
+
+        in_tx
+            .send(format!("{}\n", handshake_init("2025-11-25")).into_bytes())
+            .unwrap();
+        in_tx
+            .send(format!("{}\n", initialized_notif()).into_bytes())
+            .unwrap();
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/read\",\"params\":{\"uri\":\"omnia://docs\"}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/subscribe\",\"params\":{\"uri\":\"omnia://doc/d1\"}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        sub_done_rx.recv().expect("sub notifications pushed");
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"omnia_inspect\",\"arguments\":{\"doc_id\":\"d1\",\"include\":[\"summary\"]},\"_meta\":{\"progressToken\":\"p1\"}}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        call_done_rx.recv().expect("tool call finished");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(in_tx);
+
+        let stdout = mcp_thread.join().expect("mcp thread");
+        server.join().expect("server thread");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let msgs: Vec<Value> = stdout
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("valid jsonl"))
+            .collect();
+
+        // Check initialize capability advertises tools.listChanged == true.
+        let init_reply = msgs
+            .iter()
+            .find(|m| m["id"] == json!(1))
+            .expect("init reply");
+        assert_eq!(
+            init_reply["result"]["capabilities"]["tools"]["listChanged"],
+            json!(true)
+        );
+
+        // Initial omnia://docs reflects welcome snapshot.
+        let docs_reply = msgs
+            .iter()
+            .find(|m| m["id"] == json!(2))
+            .expect("docs reply");
+        let docs_text = docs_reply["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(docs_text.contains("\"doc_id\":\"d1\""));
+
+        // Progress notification forwarded.
+        assert!(
+            msgs.iter()
+                .any(|m| m["method"] == "notifications/progress"
+                    && m["params"]["progressToken"] == "p1"),
+            "missing progress notification in {msgs:?}"
+        );
+        // Resource notifications forwarded.
+        assert!(
+            msgs.iter()
+                .any(|m| m["method"] == "notifications/resources/updated"
+                    && m["params"]["uri"] == "omnia://doc/d1"),
+            "missing resources/updated in {msgs:?}"
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m["method"] == "notifications/resources/list_changed"),
+            "missing resources/list_changed in {msgs:?}"
+        );
+        // Tools listChanged emitted on attach and on shutdown.
+        let tools_changed_count = msgs
+            .iter()
+            .filter(|m| m["method"] == "notifications/tools/list_changed")
+            .count();
+        assert!(
+            tools_changed_count >= 2,
+            "expected attach+detach tools/list_changed, got {tools_changed_count}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a4_4_serve_attached_forwards_in_flight_cancellation_and_prunes_stateless_subs() {
+        use std::io::BufReader;
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        struct ChannelReader {
+            rx: mpsc::Receiver<Vec<u8>>,
+            cur: Vec<u8>,
+            pos: usize,
+        }
+
+        impl io::Read for ChannelReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                while self.pos >= self.cur.len() {
+                    match self.rx.recv() {
+                        Ok(next) => {
+                            self.cur = next;
+                            self.pos = 0;
+                        }
+                        Err(_) => return Ok(0),
+                    }
+                }
+                let avail = &self.cur[self.pos..];
+                let n = avail.len().min(buf.len());
+                buf[..n].copy_from_slice(&avail[..n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "omcp_cancel_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+
+        let sock = dir.join("agent.sock");
+        let token_path = dir.join("agent.token");
+        let secret = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+        let payload = serde_json::to_vec(&json!({
+            "v": 1,
+            "pid": std::process::id(),
+            "endpoint": sock.to_string_lossy(),
+            "token": secret,
+        }))
+        .expect("token");
+        std::fs::write(&token_path, payload).expect("write token");
+        std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod token");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod sock");
+
+        let (req_seen_tx, req_seen_rx) = mpsc::channel();
+        let (cancel_seen_tx, cancel_seen_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let _ = service.handle(
+                session,
+                &Request::from_slice(br#"{"op":"new","params":{}}"#).unwrap(),
+            );
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("hello"))
+                    .unwrap();
+            crate::bridge::write_frame(
+                &mut stream,
+                &serde_json::to_vec(&json!({
+                    "type": "welcome",
+                    "protocol": 1,
+                    "session_id": session.as_u64(),
+                    "docs": [{"doc_id": "d1", "path": "a.om", "revision": 0, "dirty": false}]
+                }))
+                .unwrap(),
+            )
+            .expect("welcome");
+
+            // Wait for `request` first, notify test, then wait for `cancel` BEFORE replying.
+            let req_msg: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("req"))
+                    .unwrap();
+            assert_eq!(req_msg["type"], "request");
+            let req_id = req_msg["id"].as_u64().expect("req id");
+            let _ = req_seen_tx.send(req_id);
+
+            let cancel_msg: Value =
+                serde_json::from_slice(&crate::bridge::read_frame(&mut stream).expect("cancel"))
+                    .unwrap();
+            assert_eq!(cancel_msg["type"], "cancel");
+            assert_eq!(cancel_msg["id"], req_id);
+            let _ = cancel_seen_tx.send(());
+
+            // Answer with cancelled error once `cancel` has been received.
+            let cancelled_err = Request::from_slice(
+                br#"{"op":"inspect","params":{"doc_id":"d1","include":["summary"]}}"#,
+            )
+            .unwrap();
+            let token = CancelToken::new();
+            token.cancel_by_client();
+            let mut noop = omnia_agent::NoopProgress;
+            let mut call = CallContext::new(&token, &mut noop);
+            let resp_val: Value = serde_json::from_str(
+                &service
+                    .handle_in_cx(session, &cancelled_err, Form::Arguments, &mut call)
+                    .to_json(),
+            )
+            .unwrap();
+            crate::bridge::write_frame(
+                &mut stream,
+                &serde_json::to_vec(&json!({
+                    "type": "response",
+                    "id": req_id,
+                    "response": resp_val
+                }))
+                .unwrap(),
+            )
+            .expect("response");
+            crate::bridge::write_frame(&mut stream, br#"{"type":"shutdown"}"#).expect("shutdown");
+        });
+
+        let bridge = crate::bridge::BridgeClient::connect(
+            crate::bridge::ClientKind::Mcp,
+            Some(&token_path),
+            None,
+        )
+        .expect("connect");
+
+        let (in_tx, in_rx) = mpsc::channel();
+        let reader = BufReader::new(ChannelReader {
+            rx: in_rx,
+            cur: Vec::new(),
+            pos: 0,
+        });
+        let mcp_thread = thread::spawn(move || {
+            let mut out = Vec::new();
+            serve_attached(bridge, reader, &mut out).expect("serve_attached");
+            String::from_utf8(out).expect("utf8")
+        });
+
+        in_tx
+            .send(format!("{}\n", handshake_init("2025-11-25")).into_bytes())
+            .unwrap();
+        in_tx
+            .send(format!("{}\n", initialized_notif()).into_bytes())
+            .unwrap();
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"omnia_inspect\",\"arguments\":{\"doc_id\":\"d1\",\"include\":[\"summary\"]}}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+
+        // Wait until the app mock server receives `request` and is holding the call in flight.
+        let _req_id = req_seen_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("app received in-flight request");
+
+        // Send `notifications/cancelled` while `tools/call` id=2 is still pending.
+        in_tx
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        cancel_seen_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("app must receive IPC cancel while tools/call is in flight");
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(in_tx);
+
+        let _stdout = mcp_thread.join().expect("mcp thread");
+        server.join().expect("server thread");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Also verify `apply_welcome_docs` prunes closed docs from `stateless_listeners`.
+        let mut service = AgentService::headless();
+        let session = service.open_session();
+        let mut server = Server::new(&mut service, session);
+        let d1: DocId = "d1".parse().unwrap();
+        let d2: DocId = "d2".parse().unwrap();
+        let mut subs = BTreeSet::new();
+        subs.insert("omnia://doc/d1".to_owned());
+        subs.insert("omnia://doc/d2".to_owned());
+        subs.insert("omnia://docs".to_owned());
+        server.stateless_listeners.insert(
+            RequestId::Int(10),
+            ListenStream {
+                resources_list_changed: true,
+                tools_list_changed: false,
+                resource_subscriptions: subs,
+            },
+        );
+        server.apply_welcome_docs(&[crate::bridge::WelcomeDoc {
+            doc_id: d1,
+            path: None,
+            revision: 0,
+            dirty: false,
+        }]);
+        let remaining = &server
+            .stateless_listeners
+            .get(&RequestId::Int(10))
+            .unwrap()
+            .resource_subscriptions;
+        assert!(remaining.contains("omnia://doc/d1"));
+        assert!(remaining.contains("omnia://docs"));
+        assert!(!remaining.contains("omnia://doc/d2"));
+        let _ = d2;
     }
 }

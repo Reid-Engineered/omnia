@@ -1007,13 +1007,20 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
 - **Tabs.** `new` and `open` make a tab through `Workspace::open_doc`, which activates it;
   `new` tabs are named "Agent document N". `close` closes the tab; `close_session` unbinds without
   closing tabs. A successful `save` updates the tab's path and saved cursor.
-- **Not yet built (needs an owner):** (1) binding the tabs that are already open when a session
-  attaches. `AgentService` registers documents only through its crate-private `adopt`, so this
-  needs a public bind API in `omnia-agent`; the attach itself is A4.4. (2) Off-thread fork compute
-  (`D8`). `validate`, `preview` and the `apply` forecast still run inside the UI-thread turn,
-  because the service has no API split between compute and commit. (3) The gesture check on `close`.
-  The service gates `apply`, `apply_job`, `undo` and `redo`, but not `close`. (4) Resource
-  notifications (`list_changed`, `updated`), which belong to the transport (A4.4).
+- **Built at A4.4 (2026-12-07).** `AgentService` now exports `bind_doc`, `unbind_handle`,
+  `mark_handle_saved`, `doc_id_for_handle`, and `session_docs` (`AK6` cap, monotonic non-reused
+  `DocId`s); `AgentHost::open_attached_session` and `AgentHost::sync_workspace_tabs` bind
+  pre-existing open `Workspace` tabs in tab order and detach closed tabs (cancelling their active
+  jobs by system), and `AgentHost` emits `AgentHostEvent::{DocsListChanged, DocUpdated, JobUpdated}`
+  for local-channel resource notifications. Following `A4.3` merge integration, `omnia-app/src/lib.rs`
+  wires `AgentHost` with `approval::app_policy(Roots::empty())` and `host.set_shell(shell.downgrade(), cx)`,
+  and `omnia-app/src/agent_ipc.rs` dispatches app-mode requests asynchronously via
+  `AgentHost::submit_with_cancel`, sweeps cancelled approvals on `cancel` frames, and tears down
+  sessions via `AgentHost::detach_session` so open modals and preview ghosts dismiss on disconnect.
+- **Still open after A4.4:** (2) Off-thread fork compute (`D8`). `validate`, `preview` and the
+  `apply` forecast still run inside the UI-thread turn, because the service has no API split
+  between compute and commit. (3) The gesture check on `close`. The service gates `apply`,
+  `apply_job`, `undo` and `redo`, but not `close`.
 
 #### 11.6.2 Gesture gate (`A4.2`, `AINV13`, `INV5`, `E3.4`, `EINV11`)
 
@@ -1299,8 +1306,8 @@ GPUI UI thread must remain responsive to paint ghosts and handle modal input:
   open `Workspace` tabs, and replies `{"type":"welcome","protocol":1,"session_id":<u64>,"docs":[...]}`.
 - **Channel messages:** Bridge → App: `request {id, form, payload, progress_token?}`,
   `cancel {id}`, `subscribe {uris}`, `unsubscribe {uris}`, `ping`. App → Bridge:
-  `response {id, response}`, `progress {id, progress_token, progress}`, `resource_updated {uri}`,
-  `resources_list_changed`, `pong`, `shutdown`.
+  `response {id, response}`, `progress {id, progress_token?, progress}`, `resource_updated {uri}`,
+  `resources_list_changed {docs}`, `pong`, `shutdown`.
 - **Disconnect and shutdown cleanup:** On bridge EOF/error, `agent_ipc.rs` notifies `AgentHost` on
   the UI thread, which closes that `SessionId` (detaching tab handles without closing user tabs),
   cancels all active jobs for that session by system (`CancelReason::System`), dismisses any open

@@ -1908,8 +1908,15 @@ impl crate::AgentHost {
 
     /// Ends `session` cleanly and immediately dismisses any active dialog or ghost for it.
     pub fn detach_session(&mut self, session: SessionId, cx: &mut Context<Self>) -> bool {
+        self.sessions.retain(|s| *s != session);
+        self.attached_sessions.remove(&session);
         let workspace = self.workspace().upgrade();
         let window = self.window();
+        let keep: BTreeSet<omnia_agent::DocHandle> = self
+            .sessions
+            .iter()
+            .flat_map(|&s| self.service.session_docs(s).into_iter().map(|d| d.handle))
+            .collect();
         let closed = {
             let (service, names, approval) = self.split_approval_parts();
             approval.close_session(
@@ -1923,11 +1930,12 @@ impl crate::AgentHost {
                 cx,
             );
             service.host_mut().detaching = true;
+            service.host_mut().keep_on_detach = keep;
             let closed = service.close_session(session);
+            service.host_mut().keep_on_detach.clear();
             service.host_mut().detaching = false;
             closed
         };
-        self.sessions.retain(|s| *s != session);
         self.pump_approvals(cx);
         closed
     }
