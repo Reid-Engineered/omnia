@@ -17,6 +17,7 @@ pub mod persist;
 pub mod readout;
 pub mod recovery;
 pub mod shell;
+pub mod sim;
 pub mod status_bar;
 pub mod theme;
 pub mod toast;
