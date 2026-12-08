@@ -2135,13 +2135,16 @@ impl Element for OverlayLayer {
 
         if let Some(overlay) = self.overlay.upgrade() {
             let scope = self.scope.as_deref();
+            // B10/UB5, Q5: entity access tracking can allocate inside GPUI. Attribute
+            // only those reads to GPUI; preview construction and painting remain ours.
+            let (view, doc, sheet) = run_gpui(scope, || {
+                let view = overlay.read(cx);
+                (view, self.doc.read(cx), view.sheet.read(cx))
+            });
             run_omnia(scope, || {
                 let mut camera = self.camera.clone();
                 camera.set_viewport(bounds);
                 let sf = window.scale_factor();
-                let view = overlay.read(cx);
-                let doc = self.doc.read(cx);
-                let sheet = view.sheet.read(cx);
                 let ghost_preview = match view.tools.state() {
                     tool::ToolState::Placing(place) => match place.at {
                         Some(at) => ghosts::GhostPreview::Place {
