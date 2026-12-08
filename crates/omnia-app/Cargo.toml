@@ -35,6 +35,10 @@ name = "golden_shell"
 harness = false
 
 [[test]]
+name = "home_firstboot_golden"
+harness = false
+
+[[test]]
 name = "home_preview_golden"
 harness = false
 
