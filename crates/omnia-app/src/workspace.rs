@@ -2134,12 +2134,13 @@ impl Workspace {
         if let DocumentEvent::PartActivated(part_id) = event {
             let kind = is_active
                 .then(|| {
-                    emitter
-                        .read(cx)
-                        .doc()
-                        .read(cx)
-                        .part(*part_id)
+                    let doc = emitter.read(cx).doc().read(cx);
+                    doc.part(*part_id)
                         .and_then(|part| sheet.library.try_get(part.symbol))
+                        .filter(|sym| {
+                            crate::sim::primary_instrument_part(doc, &sheet.library, sym.name)
+                                == Some(*part_id)
+                        })
                         .and_then(|sym| {
                             SHEET_INSTRUMENTS
                                 .iter()
@@ -2336,13 +2337,16 @@ impl Workspace {
         let erc_bar = sheet.erc_bar.clone();
         let results_panel = sheet.results_panel.clone();
         let last_erc_version = sheet.last_erc_version;
-        let (phase, analysis, engine) = {
+        let (phase, analysis, engine, transient_time_s) = {
             let c = controller.read(cx);
-            (c.phase().clone(), c.analysis(), c.engine())
+            (
+                c.phase().clone(),
+                c.analysis(),
+                c.engine(),
+                c.transient_time_s(),
+            )
         };
-        let sim_time_ms = phase
-            .sim_time_s()
-            .map(|t| (t * 1_000.0).round().max(0.0) as u64);
+        let sim_time_ms = transient_time_s.map(|t| (t * 1_000.0).round().max(0.0) as u64);
         sheet.state.update(cx, |state, cx| {
             let mut next = *state;
             next.sim = phase.command_state();

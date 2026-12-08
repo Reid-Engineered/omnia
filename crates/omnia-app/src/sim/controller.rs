@@ -245,6 +245,23 @@ pub struct ScopeStreamChannels {
     pub resumed_after_close: bool,
 }
 
+/// Returns the primary placed instrument part for `symbol_name`, ordered
+/// deterministically by `(designator, PartId)` (`SD4`, `S3.6`).
+pub fn primary_instrument_part(
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    symbol_name: &str,
+) -> Option<PartId> {
+    doc.parts()
+        .filter(|(_, part)| {
+            symbols
+                .try_get(part.symbol)
+                .is_some_and(|sym| sym.class == SymbolClass::Instrument && sym.name == symbol_name)
+        })
+        .min_by(|(id_a, a), (id_b, b)| a.designator.cmp(&b.designator).then_with(|| id_a.cmp(id_b)))
+        .map(|(id, _)| id)
+}
+
 /// Collects deterministic voltage probes for connected non-ground nets (`SD4`, `SD7`, `SK12`),
 /// prioritizing nets wired to placed `XSC`/`XMM`/`XBP` instrument pins before labelled and
 /// unlabelled fallback nets up to [`MAX_PROBES`].
@@ -282,31 +299,10 @@ fn collect_run_probes(
 
     labelled.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-    // Scan placed instrument parts deterministically by `(designator, PartId)`.
-    let mut instruments: Vec<(PartId, &str, &str)> = doc
-        .parts()
-        .filter_map(|(part_id, part)| {
-            let sym = symbols.try_get(part.symbol)?;
-            (sym.class == SymbolClass::Instrument).then_some((
-                part_id,
-                part.designator.as_ref(),
-                sym.name,
-            ))
-        })
-        .collect();
-    instruments.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut first_xsc: Option<PartId> = None;
-    let mut first_xmm: Option<PartId> = None;
-    let mut first_xbp: Option<PartId> = None;
-    for (part_id, _, sym_name) in instruments {
-        match sym_name {
-            "Instrument-Omnia-XSC" if first_xsc.is_none() => first_xsc = Some(part_id),
-            "Instrument-Omnia-XMM" if first_xmm.is_none() => first_xmm = Some(part_id),
-            "Instrument-Omnia-XBP" if first_xbp.is_none() => first_xbp = Some(part_id),
-            _ => {}
-        }
-    }
+    // Pick the primary placed instrument of each kind deterministically by `(designator, PartId)`.
+    let first_xsc = primary_instrument_part(doc, symbols, "Instrument-Omnia-XSC");
+    let first_xmm = primary_instrument_part(doc, symbols, "Instrument-Omnia-XMM");
+    let first_xbp = primary_instrument_part(doc, symbols, "Instrument-Omnia-XBP");
 
     let pin_net = |part_opt: Option<PartId>, pin_idx: u32| -> Option<omnia_doc::NetId> {
         let part_id = part_opt?;
@@ -432,6 +428,8 @@ pub struct SimController {
     erc: Vec<ErcDiagnostic>,
     /// Pair captured with the snapshot the current/last run was lowered from (`XD7`).
     run_pair: Option<(DocLineage, u64)>,
+    /// Analysis choice captured when the current/last active run started, if any.
+    run_analysis: Option<AnalysisChoice>,
     /// Monotonic counter bumped whenever `last_result` is set or cleared.
     result_version: u64,
     /// Completed result from the last run, cleared on new run or stale invalidation.
@@ -492,6 +490,7 @@ impl SimController {
             erc_version: 0,
             erc: Vec::new(),
             run_pair: None,
+            run_analysis: None,
             result_version: 0,
             last_result: None,
             instrument_bindings: InstrumentBindings::default(),
@@ -520,6 +519,19 @@ impl SimController {
 
     pub fn analysis(&self) -> AnalysisChoice {
         self.analysis
+    }
+
+    /// Analysis choice captured when the current/last active run started, if any.
+    pub fn run_analysis(&self) -> Option<AnalysisChoice> {
+        self.run_analysis
+    }
+
+    /// Elapsed/final simulation time in seconds for an active or completed `Transient`
+    /// run; `None` for `DC OP`, `AC Sweep`, `DC Sweep`, `Idle`, `Stale`, or `Failed`.
+    pub fn transient_time_s(&self) -> Option<f64> {
+        (self.run_analysis == Some(AnalysisChoice::Transient))
+            .then(|| self.phase.sim_time_s())
+            .flatten()
     }
 
     pub fn engine(&self) -> EngineChoice {
@@ -717,6 +729,7 @@ impl SimController {
             self.result_version += 1;
         }
         self.run_pair = Some(pair);
+        self.run_analysis = Some(analysis_choice);
         self.run_gen += 1;
         let generation = self.run_gen;
         self.phase = SimPhase::Running { sim_time_s: 0.0 };
@@ -837,6 +850,7 @@ impl SimController {
                         this.erc_pair = Some(pair);
                         this.erc_version += 1;
                         this.run_pair = None;
+                        this.run_analysis = None;
                         this.pending_pause = false;
                         this.pending_scope_streams = None;
                         this.phase = SimPhase::Idle;
@@ -846,6 +860,7 @@ impl SimController {
                     }
                     Err(failure) => {
                         this.run_pair = None;
+                        this.run_analysis = None;
                         this.pending_pause = false;
                         this.pending_scope_streams = None;
                         this.phase = SimPhase::Failed(failure);
@@ -928,6 +943,7 @@ impl SimController {
                             Some(EngineState::Failed(error)) => {
                                 this.phase = SimPhase::Failed(SimFailure::Engine(error));
                                 this.run_pair = None;
+                                this.run_analysis = None;
                                 this.handle_installed = false;
                                 this.pending_pause = false;
                                 if let Some(handle) =
@@ -999,6 +1015,7 @@ impl SimController {
                     }
                     Err(error) => {
                         this.run_pair = None;
+                        this.run_analysis = None;
                         this.phase = SimPhase::Failed(SimFailure::Engine(error));
                         cx.emit(SimEvent::StateChanged);
                         cx.notify();
@@ -1113,6 +1130,7 @@ impl SimController {
         self.run_gen += 1;
         if !matches!(self.phase, SimPhase::Stale) {
             self.run_pair = None;
+            self.run_analysis = None;
             if self.last_result.take().is_some() {
                 self.result_version += 1;
             }
@@ -1131,6 +1149,7 @@ impl SimController {
         self.run_gen += 1;
         self.erc_gen += 1;
         self.run_pair = None;
+        self.run_analysis = None;
         if self.last_result.take().is_some() {
             self.result_version += 1;
         }
@@ -1163,6 +1182,7 @@ impl SimController {
             if was_running || matches!(self.phase, SimPhase::Completed { .. }) {
                 self.pending_scope_streams = None;
                 self.run_gen += 1;
+                self.run_analysis = None;
                 if self.last_result.take().is_some() {
                     self.result_version += 1;
                 }
@@ -1171,6 +1191,7 @@ impl SimController {
             }
         } else if matches!(self.phase, SimPhase::Failed(_)) && self.erc_pair != Some(pair) {
             self.pending_scope_streams = None;
+            self.run_analysis = None;
             self.phase = SimPhase::Idle;
             state_changed = true;
         }
@@ -2104,6 +2125,17 @@ mod tests {
                         )
                         .unwrap();
                     }
+                    Analysis::Ac { .. } => {
+                        res.store_ac(
+                            "V(N1)",
+                            &[omnia_sim::AcSample {
+                                hz: 1_000.0,
+                                magnitude: 1.0,
+                                phase_deg: 0.0,
+                            }],
+                        )
+                        .unwrap();
+                    }
                     _ => {
                         res.store_real(
                             "V(N1)",
@@ -2161,13 +2193,23 @@ mod tests {
         cx.executor().advance_clock(POLL_INTERVAL * 2);
         cx.run_until_parked();
         cx.update(|_, cx| {
-            assert_eq!(
-                controller.read(cx).phase(),
-                &SimPhase::Completed { sim_time_s: 0.040 }
-            );
+            let c = controller.read(cx);
+            assert_eq!(c.phase(), &SimPhase::Completed { sim_time_s: 0.040 });
+            assert_eq!(c.run_analysis(), Some(AnalysisChoice::Transient));
+            assert_eq!(c.transient_time_s(), Some(0.040));
         });
 
-        // 2. OperatingPoint leaves Completed { sim_time_s: 0.0 }.
+        // Switching the analysis selector after completion does not clobber the captured run analysis.
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| c.select_analysis(AnalysisChoice::DcOp, cx));
+        });
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert_eq!(c.run_analysis(), Some(AnalysisChoice::Transient));
+            assert_eq!(c.transient_time_s(), Some(0.040));
+        });
+
+        // 2. OperatingPoint leaves Completed { sim_time_s: 0.0 } and transient_time_s() == None.
         inner.completed.store(false, Ordering::SeqCst);
         cx.update(|_, cx| {
             controller.update(cx, |c, cx| {
@@ -2180,10 +2222,29 @@ mod tests {
         cx.executor().advance_clock(POLL_INTERVAL * 2);
         cx.run_until_parked();
         cx.update(|_, cx| {
-            assert_eq!(
-                controller.read(cx).phase(),
-                &SimPhase::Completed { sim_time_s: 0.0 }
-            );
+            let c = controller.read(cx);
+            assert_eq!(c.phase(), &SimPhase::Completed { sim_time_s: 0.0 });
+            assert_eq!(c.run_analysis(), Some(AnalysisChoice::DcOp));
+            assert_eq!(c.transient_time_s(), None);
+        });
+
+        // 3. AC Sweep also yields transient_time_s() == None.
+        inner.completed.store(false, Ordering::SeqCst);
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_analysis(AnalysisChoice::AcSweep, cx);
+                c.run(&doc, cx);
+            });
+        });
+        cx.run_until_parked();
+        inner.completed.store(true, Ordering::SeqCst);
+        cx.executor().advance_clock(POLL_INTERVAL * 2);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert_eq!(c.phase(), &SimPhase::Completed { sim_time_s: 0.0 });
+            assert_eq!(c.run_analysis(), Some(AnalysisChoice::AcSweep));
+            assert_eq!(c.transient_time_s(), None);
         });
     }
 }
