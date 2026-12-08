@@ -2066,37 +2066,7 @@ mod platform_windows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::test_support::open;
-    use gpui::{AppContext, TestAppContext, VisualTestContext};
-    use omnia_agent::{Policy, Roots};
     use std::ffi::OsStr;
-    use std::time::Instant;
-
-    fn short_runtime_dir(tag: &str) -> PathBuf {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "oipc_{tag}_{}_{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        dir
-    }
-
-    fn pump_until_done<T>(cx: &mut VisualTestContext, handle: JoinHandle<T>) -> T {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !handle.is_finished() {
-            cx.executor().advance_clock(Duration::from_millis(2));
-            cx.run_until_parked();
-            if Instant::now() >= deadline {
-                panic!("timed out waiting for background IPC client thread");
-            }
-            thread::sleep(Duration::from_millis(2));
-        }
-        cx.executor().advance_clock(Duration::from_millis(2));
-        cx.run_until_parked();
-        handle.join().expect("client thread panicked")
-    }
 
     #[test]
     fn runtime_dir_from_env_never_falls_back_to_tmp_or_temp() {
@@ -2141,436 +2111,468 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[gpui::test]
-    fn a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply(
-        cx: &mut TestAppContext,
-    ) {
+    mod unix_tests {
+        use super::*;
+        use crate::shell::test_support::open;
+        use gpui::{AppContext, TestAppContext, VisualTestContext};
+        use omnia_agent::{Policy, Roots};
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::UnixStream;
+        use std::time::Instant;
 
-        let (h, cx) = open(cx);
-        let dir = short_runtime_dir("rej");
-        let ipc_handle = cx.update(|window, cx| {
-            let win = window.window_handle();
-            let ws = h.workspace.downgrade();
-            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
-            start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
-        });
+        fn short_runtime_dir(tag: &str) -> PathBuf {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "oipc_{tag}_{}_{}",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            dir
+        }
 
-        let dir_meta = fs::symlink_metadata(&dir).expect("runtime dir exists");
-        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
-        let tok_meta = fs::symlink_metadata(ipc_handle.token_path()).expect("token file exists");
-        assert_eq!(tok_meta.permissions().mode() & 0o777, 0o600);
-        let endpoint = ipc_handle.endpoint().to_owned();
-        let sock_meta = fs::symlink_metadata(&endpoint).expect("sock exists");
-        assert_eq!(sock_meta.permissions().mode() & 0o777, 0o600);
+        fn pump_until_done<T>(cx: &mut VisualTestContext, handle: JoinHandle<T>) -> T {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !handle.is_finished() {
+                cx.executor().advance_clock(Duration::from_millis(2));
+                cx.run_until_parked();
+                if Instant::now() >= deadline {
+                    panic!("timed out waiting for background IPC client thread");
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            cx.executor().advance_clock(Duration::from_millis(2));
+            cx.run_until_parked();
+            handle.join().expect("client thread panicked")
+        }
 
-        let token_val: Value =
-            serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
-                .expect("token json");
-        let good_token = token_val["token"].as_str().expect("token").to_owned();
-        assert_eq!(good_token.len(), 64);
+        #[gpui::test]
+        fn a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply(
+            cx: &mut TestAppContext,
+        ) {
+            let (h, cx) = open(cx);
+            let dir = short_runtime_dir("rej");
+            let ipc_handle = cx.update(|window, cx| {
+                let win = window.window_handle();
+                let ws = h.workspace.downgrade();
+                let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+                start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
+            });
 
-        let client = thread::spawn(move || {
-            // 1. Wrong 64-hex token: closes immediately with zero bytes replied.
-            let bad_token = "f".repeat(64);
-            let bad_token = if bad_token == good_token {
-                "0".repeat(64)
-            } else {
-                bad_token
-            };
-            let mut s1 = UnixStream::connect(&endpoint).expect("connect s1");
+            let dir_meta = fs::symlink_metadata(&dir).expect("runtime dir exists");
+            assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+            let tok_meta =
+                fs::symlink_metadata(ipc_handle.token_path()).expect("token file exists");
+            assert_eq!(tok_meta.permissions().mode() & 0o777, 0o600);
+            let endpoint = ipc_handle.endpoint().to_owned();
+            let sock_meta = fs::symlink_metadata(&endpoint).expect("sock exists");
+            assert_eq!(sock_meta.permissions().mode() & 0o777, 0o600);
+
+            let token_val: Value =
+                serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                    .expect("token json");
+            let good_token = token_val["token"].as_str().expect("token").to_owned();
+            assert_eq!(good_token.len(), 64);
+
+            let client = thread::spawn(move || {
+                // 1. Wrong 64-hex token: closes immediately with zero bytes replied.
+                let bad_token = "f".repeat(64);
+                let bad_token = if bad_token == good_token {
+                    "0".repeat(64)
+                } else {
+                    bad_token
+                };
+                let mut s1 = UnixStream::connect(&endpoint).expect("connect s1");
+                write_frame(
+                    &mut s1,
+                    &serde_json::to_vec(&json!({
+                        "type": "hello",
+                        "protocol": 1,
+                        "token": bad_token,
+                        "client": "call"
+                    }))
+                    .unwrap(),
+                )
+                .expect("send bad token hello");
+                let mut buf = Vec::new();
+                s1.read_to_end(&mut buf).expect("eof");
+                assert!(buf.is_empty(), "wrong token must close with no reply");
+
+                // 2. Malformed JSON hello: closes immediately with zero bytes replied.
+                let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
+                write_frame(&mut s2, b"{not json").expect("send malformed hello");
+                buf.clear();
+                s2.read_to_end(&mut buf).expect("eof");
+                assert!(buf.is_empty(), "malformed hello must close with no reply");
+
+                // 3. Oversized frame (> AK2): closes immediately without reading/replying.
+                let mut s3 = UnixStream::connect(&endpoint).expect("connect s3");
+                let over_header = ((MAX_REQUEST_BYTES + 1) as u32).to_be_bytes();
+                s3.write_all(&over_header).expect("write oversized header");
+                s3.flush().expect("flush");
+                buf.clear();
+                s3.read_to_end(&mut buf).expect("eof");
+                assert!(buf.is_empty(), "oversized header must close with no reply");
+            });
+
+            pump_until_done(cx, client);
+            drop(ipc_handle);
+            assert!(!dir.join("agent.token").exists());
+            assert!(!dir.join("agent.sock").exists());
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[gpui::test]
+        fn a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down(
+            cx: &mut TestAppContext,
+        ) {
+            let (h, cx) = open(cx);
+            // Open a second pre-existing tab so the workspace has 2 tabs in order.
+            cx.update(|window, cx| {
+                h.workspace.update(cx, |ws, cx| {
+                    ws.new_document(window, cx);
+                });
+            });
+            cx.run_until_parked();
+            let tab_count = cx.update(|_, cx| h.workspace.read(cx).documents().len());
+            assert_eq!(tab_count, 2);
+
+            let dir = short_runtime_dir("e2e");
+            let mut ipc_handle = cx.update(|window, cx| {
+                let win = window.window_handle();
+                let ws = h.workspace.downgrade();
+                let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+                start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
+            });
+
+            let token_val: Value =
+                serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                    .expect("token json");
+            let token = token_val["token"].as_str().expect("token").to_owned();
+            let endpoint = token_val["endpoint"].as_str().expect("endpoint").to_owned();
+
+            // Phase 1: connect, hello/welcome binds 2 tabs (d1, d2), ping/pong, subscribe + apply -> resource_updated, disconnect keeps tabs.
+            let endpoint1 = endpoint.clone();
+            let token1 = token.clone();
+            let phase1 = thread::spawn(move || {
+                let mut s = UnixStream::connect(&endpoint1).expect("connect");
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "hello",
+                        "protocol": 1,
+                        "token": token1,
+                        "client": "mcp"
+                    }))
+                    .unwrap(),
+                )
+                .expect("write hello");
+
+                let welcome: Value = serde_json::from_slice(&read_frame(&mut s).expect("welcome"))
+                    .expect("welcome json");
+                assert_eq!(welcome["type"], "welcome");
+                assert_eq!(welcome["protocol"], 1);
+                let docs = welcome["docs"].as_array().expect("docs array");
+                assert_eq!(docs.len(), 2);
+                assert_eq!(docs[0]["doc_id"], "d1");
+                assert_eq!(docs[1]["doc_id"], "d2");
+
+                // Ping / Pong
+                write_frame(&mut s, br#"{"type":"ping"}"#).expect("ping");
+                let pong: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("pong")).expect("pong json");
+                assert_eq!(pong["type"], "pong");
+
+                // Subscribe to d1
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "subscribe",
+                        "uris": ["omnia://doc/d1"]
+                    }))
+                    .unwrap(),
+                )
+                .expect("subscribe");
+
+                // Inspect d1
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 1,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "inspect",
+                            "params": { "doc_id": "d1", "include": ["summary"] }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("inspect");
+                let resp1: Value = serde_json::from_slice(&read_frame(&mut s).expect("resp1"))
+                    .expect("resp1 json");
+                assert_eq!(resp1["type"], "response");
+                assert_eq!(resp1["id"], 1);
+                assert_eq!(resp1["response"]["doc_id"], "d1");
+
+                // Apply mutation to d1 -> should trigger resource_updated for omnia://doc/d1
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 2,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "apply",
+                            "params": {
+                                "doc_id": "d1",
+                                "expected_revision": 0,
+                                "operations": [{
+                                    "op": "place_part",
+                                    "symbol": "Resistor-IEEE-Standard",
+                                    "at": [0, 0],
+                                    "orient": "identity",
+                                    "designator": "R1",
+                                    "value": "10k"
+                                }]
+                            }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("apply");
+
+                let mut saw_resp2 = false;
+                let mut saw_updated = false;
+                while !saw_resp2 || !saw_updated {
+                    let msg: Value = serde_json::from_slice(&read_frame(&mut s).expect("frame"))
+                        .expect("frame json");
+                    match msg["type"].as_str() {
+                        Some("response") if msg["id"] == 2 => {
+                            assert_eq!(msg["response"]["revision"], 1, "{msg}");
+                            saw_resp2 = true;
+                        }
+                        Some("resource_updated") => {
+                            assert_eq!(msg["uri"], "omnia://doc/d1");
+                            saw_updated = true;
+                        }
+                        other => panic!("unexpected frame: {other:?} {msg}"),
+                    }
+                }
+
+                // Unsubscribe from d1 and verify unsubscribe succeeds cleanly before disconnecting.
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "unsubscribe",
+                        "uris": ["omnia://doc/d1"]
+                    }))
+                    .unwrap(),
+                )
+                .expect("unsubscribe");
+            });
+            pump_until_done(cx, phase1);
+
+            // Non-destructive disconnect keeps both user tabs open with R1 applied.
+            cx.run_until_parked();
+            assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
+
+            // Phase 2: connect again, receive shutdown notification when IPC handle shuts down.
+            let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
             write_frame(
-                &mut s1,
+                &mut s2,
                 &serde_json::to_vec(&json!({
                     "type": "hello",
                     "protocol": 1,
-                    "token": bad_token,
+                    "token": token,
                     "client": "call"
                 }))
                 .unwrap(),
             )
-            .expect("send bad token hello");
-            let mut buf = Vec::new();
-            s1.read_to_end(&mut buf).expect("eof");
-            assert!(buf.is_empty(), "wrong token must close with no reply");
-
-            // 2. Malformed JSON hello: closes immediately with zero bytes replied.
-            let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
-            write_frame(&mut s2, b"{not json").expect("send malformed hello");
-            buf.clear();
-            s2.read_to_end(&mut buf).expect("eof");
-            assert!(buf.is_empty(), "malformed hello must close with no reply");
-
-            // 3. Oversized frame (> AK2): closes immediately without reading/replying.
-            let mut s3 = UnixStream::connect(&endpoint).expect("connect s3");
-            let over_header = ((MAX_REQUEST_BYTES + 1) as u32).to_be_bytes();
-            s3.write_all(&over_header).expect("write oversized header");
-            s3.flush().expect("flush");
-            buf.clear();
-            s3.read_to_end(&mut buf).expect("eof");
-            assert!(buf.is_empty(), "oversized header must close with no reply");
-        });
-
-        pump_until_done(cx, client);
-        drop(ipc_handle);
-        assert!(!dir.join("agent.token").exists());
-        assert!(!dir.join("agent.sock").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[gpui::test]
-    fn a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down(
-        cx: &mut TestAppContext,
-    ) {
-        use std::os::unix::net::UnixStream;
-
-        let (h, cx) = open(cx);
-        // Open a second pre-existing tab so the workspace has 2 tabs in order.
-        cx.update(|window, cx| {
-            h.workspace.update(cx, |ws, cx| {
-                ws.new_document(window, cx);
+            .expect("hello s2");
+            let phase2_handshake = thread::spawn(move || {
+                let welcome: Value =
+                    serde_json::from_slice(&read_frame(&mut s2).expect("welcome2"))
+                        .expect("welcome2");
+                assert_eq!(welcome["type"], "welcome");
+                s2
             });
-        });
-        cx.run_until_parked();
-        let tab_count = cx.update(|_, cx| h.workspace.read(cx).documents().len());
-        assert_eq!(tab_count, 2);
+            let mut s2 = pump_until_done(cx, phase2_handshake);
 
-        let dir = short_runtime_dir("e2e");
-        let mut ipc_handle = cx.update(|window, cx| {
-            let win = window.window_handle();
-            let ws = h.workspace.downgrade();
-            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
-            start_in_dir(host, dir.clone(), cx).expect("start_in_dir")
-        });
+            ipc_handle.shutdown();
+            let shutdown_frame: Value =
+                serde_json::from_slice(&read_frame(&mut s2).expect("shutdown frame"))
+                    .expect("json");
+            assert_eq!(shutdown_frame["type"], "shutdown");
+            assert!(!dir.join("agent.token").exists());
+            assert!(!dir.join("agent.sock").exists());
+            let _ = fs::remove_dir_all(&dir);
+        }
 
-        let token_val: Value =
-            serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
-                .expect("token json");
-        let token = token_val["token"].as_str().expect("token").to_owned();
-        let endpoint = token_val["endpoint"].as_str().expect("endpoint").to_owned();
+        #[gpui::test]
+        fn a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs(
+            cx: &mut TestAppContext,
+        ) {
+            // Part 1: Pre-handshake idle socket + queued `UiCommand::Attach` must not stall or deadlock `shutdown_with_cx`.
+            let (h, cx) = open(cx);
+            let dir1 = short_runtime_dir("sd1");
+            let (host, mut ipc1) = cx.update(|window, cx| {
+                let win = window.window_handle();
+                let ws = h.workspace.downgrade();
+                let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+                let handle = start_in_dir(host.clone(), dir1.clone(), cx).expect("start_in_dir");
+                (host, handle)
+            });
+            let tok1_val: Value =
+                serde_json::from_slice(&fs::read(ipc1.token_path()).expect("read tok1"))
+                    .expect("tok1 json");
+            let token1 = tok1_val["token"].as_str().expect("token1").to_owned();
+            let endpoint1 = tok1_val["endpoint"].as_str().expect("endpoint1").to_owned();
 
-        // Phase 1: connect, hello/welcome binds 2 tabs (d1, d2), ping/pong, subscribe + apply -> resource_updated, disconnect keeps tabs.
-        let endpoint1 = endpoint.clone();
-        let token1 = token.clone();
-        let phase1 = thread::spawn(move || {
-            let mut s = UnixStream::connect(&endpoint1).expect("connect");
+            // Open an idle pre-handshake connection AND send `hello` on a second connection so
+            // `handle_connection` queues `UiCommand::Attach` without pumping `run_ui_loop`.
+            let idle = UnixStream::connect(&endpoint1).expect("connect idle");
+            let mut s_attach = UnixStream::connect(&endpoint1).expect("connect attach");
             write_frame(
-                &mut s,
+                &mut s_attach,
                 &serde_json::to_vec(&json!({
                     "type": "hello",
                     "protocol": 1,
                     "token": token1,
-                    "client": "mcp"
+                    "client": "call"
                 }))
                 .unwrap(),
             )
             .expect("write hello");
+            // Let the accept + conn threads reach `read_frame` (idle) and `reply_rx.recv()` (s_attach).
+            thread::sleep(Duration::from_millis(50));
 
-            let welcome: Value = serde_json::from_slice(&read_frame(&mut s).expect("welcome"))
-                .expect("welcome json");
-            assert_eq!(welcome["type"], "welcome");
-            assert_eq!(welcome["protocol"], 1);
-            let docs = welcome["docs"].as_array().expect("docs array");
-            assert_eq!(docs.len(), 2);
-            assert_eq!(docs[0]["doc_id"], "d1");
-            assert_eq!(docs[1]["doc_id"], "d2");
+            let t0 = Instant::now();
+            cx.update(|_, cx| ipc1.shutdown_with_cx(cx));
+            assert!(
+                t0.elapsed() < Duration::from_secs(1),
+                "shutdown stalled on pre-handshake/queued Attach: {:?}",
+                t0.elapsed()
+            );
+            drop(idle);
+            drop(s_attach);
+            let _ = fs::remove_dir_all(&dir1);
 
-            // Ping / Pong
-            write_frame(&mut s, br#"{"type":"ping"}"#).expect("ping");
-            let pong: Value =
-                serde_json::from_slice(&read_frame(&mut s).expect("pong")).expect("pong json");
-            assert_eq!(pong["type"], "pong");
+            // Part 2: An active session is closed synchronously on `shutdown_with_cx`, cancelling its jobs.
+            let dir2 = short_runtime_dir("sd2");
+            let mut ipc2 =
+                cx.update(|_, cx| start_in_dir(host.clone(), dir2.clone(), cx).expect("start2"));
+            let tok2_val: Value =
+                serde_json::from_slice(&fs::read(ipc2.token_path()).expect("read tok2"))
+                    .expect("tok2 json");
+            let token2 = tok2_val["token"].as_str().expect("token2").to_owned();
+            let endpoint2 = tok2_val["endpoint"].as_str().expect("endpoint2").to_owned();
 
-            // Subscribe to d1
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "subscribe",
-                    "uris": ["omnia://doc/d1"]
-                }))
-                .unwrap(),
-            )
-            .expect("subscribe");
-
-            // Inspect d1
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "request",
-                    "id": 1,
-                    "form": "envelope",
-                    "payload": {
-                        "op": "inspect",
-                        "params": { "doc_id": "d1", "include": ["summary"] }
-                    }
-                }))
-                .unwrap(),
-            )
-            .expect("inspect");
-            let resp1: Value =
-                serde_json::from_slice(&read_frame(&mut s).expect("resp1")).expect("resp1 json");
-            assert_eq!(resp1["type"], "response");
-            assert_eq!(resp1["id"], 1);
-            assert_eq!(resp1["response"]["doc_id"], "d1");
-
-            // Apply mutation to d1 -> should trigger resource_updated for omnia://doc/d1
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "request",
-                    "id": 2,
-                    "form": "envelope",
-                    "payload": {
-                        "op": "apply",
-                        "params": {
-                            "doc_id": "d1",
-                            "expected_revision": 0,
-                            "operations": [{
-                                "op": "place_part",
-                                "symbol": "Resistor-IEEE-Standard",
-                                "at": [0, 0],
-                                "orient": "identity",
-                                "designator": "R1",
-                                "value": "10k"
-                            }]
-                        }
-                    }
-                }))
-                .unwrap(),
-            )
-            .expect("apply");
-
-            let mut saw_resp2 = false;
-            let mut saw_updated = false;
-            while !saw_resp2 || !saw_updated {
-                let msg: Value = serde_json::from_slice(&read_frame(&mut s).expect("frame"))
-                    .expect("frame json");
-                match msg["type"].as_str() {
-                    Some("response") if msg["id"] == 2 => {
-                        assert_eq!(msg["response"]["revision"], 1, "{msg}");
-                        saw_resp2 = true;
-                    }
-                    Some("resource_updated") => {
-                        assert_eq!(msg["uri"], "omnia://doc/d1");
-                        saw_updated = true;
-                    }
-                    other => panic!("unexpected frame: {other:?} {msg}"),
+            let client = thread::spawn(move || {
+                let mut s = UnixStream::connect(&endpoint2).expect("connect s");
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "hello",
+                        "protocol": 1,
+                        "token": token2,
+                        "client": "mcp"
+                    }))
+                    .unwrap(),
+                )
+                .expect("hello");
+                let welcome: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("welcome")).expect("welcome");
+                let session_u64 = welcome["session_id"].as_u64().expect("session_id");
+                let mut batch_ops = Vec::new();
+                for i in 0..8 {
+                    batch_ops.push(json!({
+                        "op": "place_part",
+                        "symbol": "Resistor-IEEE-Standard",
+                        "at": [i * 10_000_000, 0],
+                        "orient": "identity",
+                        "designator": format!("R{}", i + 1),
+                        "value": "10k"
+                    }));
                 }
-            }
-
-            // Unsubscribe from d1 and verify unsubscribe succeeds cleanly before disconnecting.
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "unsubscribe",
-                    "uris": ["omnia://doc/d1"]
-                }))
-                .unwrap(),
-            )
-            .expect("unsubscribe");
-        });
-        pump_until_done(cx, phase1);
-
-        // Non-destructive disconnect keeps both user tabs open with R1 applied.
-        cx.run_until_parked();
-        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
-
-        // Phase 2: connect again, receive shutdown notification when IPC handle shuts down.
-        let mut s2 = UnixStream::connect(&endpoint).expect("connect s2");
-        write_frame(
-            &mut s2,
-            &serde_json::to_vec(&json!({
-                "type": "hello",
-                "protocol": 1,
-                "token": token,
-                "client": "call"
-            }))
-            .unwrap(),
-        )
-        .expect("hello s2");
-        let phase2_handshake = thread::spawn(move || {
-            let welcome: Value =
-                serde_json::from_slice(&read_frame(&mut s2).expect("welcome2")).expect("welcome2");
-            assert_eq!(welcome["type"], "welcome");
-            s2
-        });
-        let mut s2 = pump_until_done(cx, phase2_handshake);
-
-        ipc_handle.shutdown();
-        let shutdown_frame: Value =
-            serde_json::from_slice(&read_frame(&mut s2).expect("shutdown frame")).expect("json");
-        assert_eq!(shutdown_frame["type"], "shutdown");
-        assert!(!dir.join("agent.token").exists());
-        assert!(!dir.join("agent.sock").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[gpui::test]
-    fn a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs(
-        cx: &mut TestAppContext,
-    ) {
-        use std::os::unix::net::UnixStream;
-
-        // Part 1: Pre-handshake idle socket + queued `UiCommand::Attach` must not stall or deadlock `shutdown_with_cx`.
-        let (h, cx) = open(cx);
-        let dir1 = short_runtime_dir("sd1");
-        let (host, mut ipc1) = cx.update(|window, cx| {
-            let win = window.window_handle();
-            let ws = h.workspace.downgrade();
-            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
-            let handle = start_in_dir(host.clone(), dir1.clone(), cx).expect("start_in_dir");
-            (host, handle)
-        });
-        let tok1_val: Value =
-            serde_json::from_slice(&fs::read(ipc1.token_path()).expect("read tok1"))
-                .expect("tok1 json");
-        let token1 = tok1_val["token"].as_str().expect("token1").to_owned();
-        let endpoint1 = tok1_val["endpoint"].as_str().expect("endpoint1").to_owned();
-
-        // Open an idle pre-handshake connection AND send `hello` on a second connection so
-        // `handle_connection` queues `UiCommand::Attach` without pumping `run_ui_loop`.
-        let idle = UnixStream::connect(&endpoint1).expect("connect idle");
-        let mut s_attach = UnixStream::connect(&endpoint1).expect("connect attach");
-        write_frame(
-            &mut s_attach,
-            &serde_json::to_vec(&json!({
-                "type": "hello",
-                "protocol": 1,
-                "token": token1,
-                "client": "call"
-            }))
-            .unwrap(),
-        )
-        .expect("write hello");
-        // Let the accept + conn threads reach `read_frame` (idle) and `reply_rx.recv()` (s_attach).
-        thread::sleep(Duration::from_millis(50));
-
-        let t0 = Instant::now();
-        cx.update(|_, cx| ipc1.shutdown_with_cx(cx));
-        assert!(
-            t0.elapsed() < Duration::from_secs(1),
-            "shutdown stalled on pre-handshake/queued Attach: {:?}",
-            t0.elapsed()
-        );
-        drop(idle);
-        drop(s_attach);
-        let _ = fs::remove_dir_all(&dir1);
-
-        // Part 2: An active session is closed synchronously on `shutdown_with_cx`, cancelling its jobs.
-        let dir2 = short_runtime_dir("sd2");
-        let mut ipc2 =
-            cx.update(|_, cx| start_in_dir(host.clone(), dir2.clone(), cx).expect("start2"));
-        let tok2_val: Value =
-            serde_json::from_slice(&fs::read(ipc2.token_path()).expect("read tok2"))
-                .expect("tok2 json");
-        let token2 = tok2_val["token"].as_str().expect("token2").to_owned();
-        let endpoint2 = tok2_val["endpoint"].as_str().expect("endpoint2").to_owned();
-
-        let client = thread::spawn(move || {
-            let mut s = UnixStream::connect(&endpoint2).expect("connect s");
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "hello",
-                    "protocol": 1,
-                    "token": token2,
-                    "client": "mcp"
-                }))
-                .unwrap(),
-            )
-            .expect("hello");
-            let welcome: Value =
-                serde_json::from_slice(&read_frame(&mut s).expect("welcome")).expect("welcome");
-            let session_u64 = welcome["session_id"].as_u64().expect("session_id");
-            let mut batch_ops = Vec::new();
-            for i in 0..8 {
-                batch_ops.push(json!({
-                    "op": "place_part",
-                    "symbol": "Resistor-IEEE-Standard",
-                    "at": [i * 10_000_000, 0],
-                    "orient": "identity",
-                    "designator": format!("R{}", i + 1),
-                    "value": "10k"
-                }));
-            }
-            write_frame(
-                &mut s,
-                &serde_json::to_vec(&json!({
-                    "type": "request",
-                    "id": 1,
-                    "form": "envelope",
-                    "payload": {
-                        "op": "apply_job",
-                        "params": {
-                            "doc_id": "d1",
-                            "expected_revision": 0,
-                            "operations": batch_ops
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 1,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "apply_job",
+                            "params": {
+                                "doc_id": "d1",
+                                "expected_revision": 0,
+                                "operations": batch_ops
+                            }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("apply_job");
+                let job_id = loop {
+                    let msg: Value =
+                        serde_json::from_slice(&read_frame(&mut s).expect("resp")).expect("msg");
+                    match msg["type"].as_str() {
+                        Some("progress" | "resources_list_changed") => continue,
+                        Some("response") => {
+                            break msg["response"]["result"]["job_id"]
+                                .as_str()
+                                .unwrap_or_else(|| panic!("expected job_id in {msg}"))
+                                .to_owned();
+                        }
+                        other => {
+                            panic!(
+                                "unexpected frame waiting for apply_job response: {other:?} {msg}"
+                            )
                         }
                     }
-                }))
-                .unwrap(),
-            )
-            .expect("apply_job");
-            let job_id = loop {
+                };
+                (s, session_u64, job_id)
+            });
+            let (mut s, session_u64, job_id_str) = pump_until_done(cx, client);
+
+            let session_id = ipc2
+                .state
+                .active_sessions
+                .lock()
+                .expect("active_sessions mutex")
+                .iter()
+                .copied()
+                .find(|s| s.as_u64() == session_u64)
+                .expect("attached session recorded in active_sessions");
+            let job_id: omnia_agent::JobId = job_id_str.parse().expect("job_id parses");
+            cx.update(|_, cx| {
+                let h_ref = host.read(cx);
+                assert!(h_ref.document(session_id, "d1".parse().unwrap()).is_some());
+                let job = h_ref
+                    .service()
+                    .job_status(session_id, job_id)
+                    .expect("job exists before shutdown");
+                assert!(!job.state.is_cancelled());
+            });
+
+            cx.update(|_, cx| ipc2.shutdown_with_cx(cx));
+            // Session must be closed immediately (and any active jobs torn down), while shutdown frame arrives.
+            assert!(ipc2.state.active_sessions.lock().unwrap().is_empty());
+            assert!(
+                cx.update(|_, cx| host
+                    .read(cx)
+                    .document(session_id, "d1".parse().unwrap())
+                    .is_none()),
+                "active session must be closed on shutdown_with_cx"
+            );
+            loop {
                 let msg: Value =
-                    serde_json::from_slice(&read_frame(&mut s).expect("resp")).expect("msg");
-                match msg["type"].as_str() {
-                    Some("progress" | "resources_list_changed") => continue,
-                    Some("response") => {
-                        break msg["response"]["result"]["job_id"]
-                            .as_str()
-                            .unwrap_or_else(|| panic!("expected job_id in {msg}"))
-                            .to_owned();
-                    }
-                    other => {
-                        panic!("unexpected frame waiting for apply_job response: {other:?} {msg}")
-                    }
+                    serde_json::from_slice(&read_frame(&mut s).expect("shutdown")).expect("json");
+                if msg["type"] == "shutdown" {
+                    break;
                 }
-            };
-            (s, session_u64, job_id)
-        });
-        let (mut s, session_u64, job_id_str) = pump_until_done(cx, client);
-
-        let session_id = ipc2
-            .state
-            .active_sessions
-            .lock()
-            .expect("active_sessions mutex")
-            .iter()
-            .copied()
-            .find(|s| s.as_u64() == session_u64)
-            .expect("attached session recorded in active_sessions");
-        let job_id: omnia_agent::JobId = job_id_str.parse().expect("job_id parses");
-        cx.update(|_, cx| {
-            let h_ref = host.read(cx);
-            assert!(h_ref.document(session_id, "d1".parse().unwrap()).is_some());
-            let job = h_ref
-                .service()
-                .job_status(session_id, job_id)
-                .expect("job exists before shutdown");
-            assert!(!job.state.is_cancelled());
-        });
-
-        cx.update(|_, cx| ipc2.shutdown_with_cx(cx));
-        // Session must be closed immediately (and any active jobs torn down), while shutdown frame arrives.
-        assert!(ipc2.state.active_sessions.lock().unwrap().is_empty());
-        assert!(
-            cx.update(|_, cx| host
-                .read(cx)
-                .document(session_id, "d1".parse().unwrap())
-                .is_none()),
-            "active session must be closed on shutdown_with_cx"
-        );
-        loop {
-            let msg: Value =
-                serde_json::from_slice(&read_frame(&mut s).expect("shutdown")).expect("json");
-            if msg["type"] == "shutdown" {
-                break;
             }
+            let _ = fs::remove_dir_all(&dir2);
         }
-        let _ = fs::remove_dir_all(&dir2);
     }
 }

@@ -2104,8 +2104,7 @@ mod tests {
             // Token file accessible to Everyone (WinWorldSid) is refused without leaking secret.
             set_protected_dacl(&token_path, true);
             let err = read_verified_token_file(&token_path)
-                .err()
-                .expect("world-accessible token file must be refused");
+                .expect_err("world-accessible token file must be refused");
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
             assert!(!err.to_string().contains(TEST_TOKEN));
 
@@ -2113,8 +2112,7 @@ mod tests {
             set_protected_dacl(&token_path, false);
             set_protected_dacl(&rt, true);
             let err = read_verified_token_file(&token_path)
-                .err()
-                .expect("world-accessible runtime dir must be refused");
+                .expect_err("world-accessible runtime dir must be refused");
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
             set_protected_dacl(&rt, false);
