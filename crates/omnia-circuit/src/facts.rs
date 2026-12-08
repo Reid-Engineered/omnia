@@ -49,6 +49,165 @@ pub(crate) struct PackedFact {
     words: [u32; 4],
 }
 
+/// Compact key copy inside [`PackedFact`] before unpacking to [`CircuitKey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PackedKey {
+    pub(crate) key_tag: u8,
+    pub(crate) a: u32,
+    pub(crate) b: u32,
+}
+
+/// Borrowed net key reference shared across [`PackedFact`] and [`Fact`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FactKeyRef<'a> {
+    Label(&'a Arc<str>),
+    Pin { part: PartId, pin: u32 },
+    Wire(WireId),
+}
+
+impl FactKeyRef<'_> {
+    #[inline]
+    pub(crate) fn cmp_circuit_key(self, other: &CircuitKey) -> Ordering {
+        match (self, other) {
+            (Self::Label(a), CircuitKey::Label(b)) => a.as_bytes().cmp(b.as_bytes()),
+            (Self::Label(_), _) => Ordering::Less,
+            (_, CircuitKey::Label(_)) => Ordering::Greater,
+            (
+                Self::Pin {
+                    part: pa,
+                    pin: pa_idx,
+                },
+                CircuitKey::Pin {
+                    part: pb,
+                    pin: pb_idx,
+                },
+            ) => (pa.0, pa_idx).cmp(&(pb.0, *pb_idx)),
+            (Self::Pin { .. }, CircuitKey::Wire(_)) => Ordering::Less,
+            (Self::Wire(_), CircuitKey::Pin { .. }) => Ordering::Greater,
+            (Self::Wire(a), CircuitKey::Wire(b)) => a.0.cmp(&b.0),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn eq_circuit_key(self, other: &CircuitKey) -> bool {
+        self.cmp_circuit_key(other) == Ordering::Equal
+    }
+
+    #[inline]
+    pub(crate) fn to_circuit_key(self) -> CircuitKey {
+        match self {
+            Self::Label(s) => CircuitKey::Label(Arc::clone(s)),
+            Self::Pin { part, pin } => CircuitKey::Pin { part, pin },
+            Self::Wire(wire) => CircuitKey::Wire(wire),
+        }
+    }
+}
+
+/// Zero-allocation borrowed view of one [`PackedFact`] or [`Fact`].
+pub(crate) enum FactRef<'a> {
+    PinOnNet {
+        part: PartId,
+        pin: u32,
+        key: FactKeyRef<'a>,
+    },
+    LabelOnNet {
+        label: LabelId,
+        key: FactKeyRef<'a>,
+    },
+    LabelText {
+        label: LabelId,
+        text: &'a Arc<str>,
+    },
+    NetName {
+        key: FactKeyRef<'a>,
+        name: &'a Arc<str>,
+    },
+    NetKind {
+        key: FactKeyRef<'a>,
+        kind: NetKind,
+    },
+    PartField {
+        part: PartId,
+        field: PartFieldKind,
+        value: &'a Arc<str>,
+    },
+    PartParam {
+        part: PartId,
+        name: &'a Arc<str>,
+        raw: &'a Arc<str>,
+    },
+    PartDef {
+        part: PartId,
+        source_id: &'a Arc<str>,
+        content_hash: Option<[u8; 32]>,
+    },
+    Finding {
+        id: &'a Arc<str>,
+        handles: &'a [Arc<str>],
+    },
+}
+
+#[inline]
+fn circuit_key_ref(k: &CircuitKey) -> FactKeyRef<'_> {
+    match k {
+        CircuitKey::Label(s) => FactKeyRef::Label(s),
+        CircuitKey::Pin { part, pin } => FactKeyRef::Pin {
+            part: *part,
+            pin: *pin,
+        },
+        CircuitKey::Wire(wire) => FactKeyRef::Wire(*wire),
+    }
+}
+
+impl Fact {
+    pub(crate) fn as_ref(&self) -> FactRef<'_> {
+        match self {
+            Self::PinOnNet { part, pin, key } => FactRef::PinOnNet {
+                part: *part,
+                pin: *pin,
+                key: circuit_key_ref(key),
+            },
+            Self::LabelOnNet { label, key } => FactRef::LabelOnNet {
+                label: *label,
+                key: circuit_key_ref(key),
+            },
+            Self::LabelText { label, text } => FactRef::LabelText {
+                label: *label,
+                text,
+            },
+            Self::NetName { key, name } => FactRef::NetName {
+                key: circuit_key_ref(key),
+                name,
+            },
+            Self::NetKind { key, kind } => FactRef::NetKind {
+                key: circuit_key_ref(key),
+                kind: *kind,
+            },
+            Self::PartField { part, field, value } => FactRef::PartField {
+                part: *part,
+                field: *field,
+                value,
+            },
+            Self::PartParam { part, name, raw } => FactRef::PartParam {
+                part: *part,
+                name,
+                raw,
+            },
+            Self::PartDef {
+                part,
+                source_id,
+                content_hash,
+            } => FactRef::PartDef {
+                part: *part,
+                source_id,
+                content_hash: *content_hash,
+            },
+            Self::Finding { id, handles } => FactRef::Finding { id, handles },
+        }
+    }
+}
+
+/// Content of an unused ring slot.
 impl PackedFact {
     /// Content of an unused ring slot.
     pub(crate) const VACANT: Self = Self {
@@ -291,6 +450,109 @@ impl FactTables {
                 pin: b,
             },
             _ => CircuitKey::Wire(WireId(a)),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn key_ref_of<'a>(&'a self, packed: &PackedFact) -> FactKeyRef<'a> {
+        let [_, _, a, b] = packed.words;
+        match packed.key_tag {
+            KEY_LABEL => FactKeyRef::Label(self.string(a)),
+            KEY_PIN => FactKeyRef::Pin {
+                part: PartId(a),
+                pin: b,
+            },
+            _ => FactKeyRef::Wire(WireId(a)),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn pack_key_of(packed: &PackedFact) -> PackedKey {
+        PackedKey {
+            key_tag: packed.key_tag,
+            a: packed.words[2],
+            b: packed.words[3],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn unpack_packed_key(&self, key: PackedKey) -> CircuitKey {
+        match key.key_tag {
+            KEY_LABEL => CircuitKey::Label(Arc::clone(self.string(key.a))),
+            KEY_PIN => CircuitKey::Pin {
+                part: PartId(key.a),
+                pin: key.b,
+            },
+            _ => CircuitKey::Wire(WireId(key.a)),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn cmp_packed_key(&self, a: &PackedKey, b: &PackedKey) -> Ordering {
+        a.key_tag.cmp(&b.key_tag).then_with(|| {
+            if a.key_tag == KEY_LABEL {
+                self.cmp_strings(a.a, b.a)
+            } else {
+                (a.a, a.b).cmp(&(b.a, b.b))
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn packed_ref<'a>(&'a self, packed: &PackedFact) -> FactRef<'a> {
+        let [a, b, c, _] = packed.words;
+        match packed.tag {
+            PIN_ON_NET => FactRef::PinOnNet {
+                part: PartId(a),
+                pin: b,
+                key: self.key_ref_of(packed),
+            },
+            LABEL_ON_NET => FactRef::LabelOnNet {
+                label: LabelId(a),
+                key: self.key_ref_of(packed),
+            },
+            LABEL_TEXT => FactRef::LabelText {
+                label: LabelId(a),
+                text: self.string(b),
+            },
+            NET_NAME => FactRef::NetName {
+                key: self.key_ref_of(packed),
+                name: self.string(b),
+            },
+            NET_KIND => FactRef::NetKind {
+                key: self.key_ref_of(packed),
+                kind: match a {
+                    0 => NetKind::Signal,
+                    1 => NetKind::Power,
+                    _ => NetKind::Ground,
+                },
+            },
+            PART_FIELD => FactRef::PartField {
+                part: PartId(a),
+                field: if b == 0 {
+                    PartFieldKind::Designator
+                } else {
+                    PartFieldKind::Value
+                },
+                value: self.string(c),
+            },
+            PART_PARAM => FactRef::PartParam {
+                part: PartId(a),
+                name: self.string(b),
+                raw: self.string(c),
+            },
+            PART_DEF => FactRef::PartDef {
+                part: PartId(a),
+                source_id: self.string(b),
+                content_hash: (c != NO_HASH).then(|| self.hashes[c as usize]),
+            },
+            _ => {
+                let stored = self.finding(packed);
+                FactRef::Finding {
+                    id: &stored.id,
+                    handles: &stored.handles,
+                }
+            }
         }
     }
 

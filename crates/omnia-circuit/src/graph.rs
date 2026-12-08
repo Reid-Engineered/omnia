@@ -12,7 +12,7 @@ pub use omnia_symbols::SymbolClass;
 
 use crate::{
     findings::Tier0State,
-    intern::{IndexTable, Interner, StrId},
+    intern::{IndexTable, Interner, LookupMap, StrId},
     keys::{
         CircuitKey, LabelSortKey, PinSortKey, WireSortKey, cmp_natural, cmp_pin_number,
         format_pin_net_name, format_wire_net_name, is_ground_name_hint, pack_natural_key,
@@ -403,9 +403,24 @@ impl NameIndex {
     }
 
     /// Appends `row` unless it is already the last entry. Callers visit rows in ascending order.
+    #[inline]
     fn push_unique(&mut self, id: StrId, row: NetRow) {
-        if self.get(id).last() != Some(&row) {
-            self.push(id, row);
+        let idx = id.raw() as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize(idx + 1, EMPTY_NAME_SLOT);
+        }
+        let slot = &mut self.slots[idx];
+        if slot.multi != ROW_NONE {
+            let list = &mut self.overflow[slot.multi as usize];
+            if list.last() != Some(&row) {
+                list.push(row);
+            }
+        } else if slot.single.0 == ROW_NONE {
+            slot.single = row;
+        } else if slot.single != row {
+            slot.multi = u32::try_from(self.overflow.len()).expect("name index overflow");
+            self.overflow.push(vec![slot.single, row]);
+            slot.single = NetRow(ROW_NONE);
         }
     }
 
@@ -454,8 +469,14 @@ pub(crate) struct UpdateScratch {
     /// Nets whose names or order may have changed within a shared name bucket.
     pub(crate) renamed: Vec<NetRow>,
     pub(crate) renamed_names: Vec<StrId>,
-    /// Previous island anchor of each net that wires moved from, by destination net.
-    pub(crate) wire_sources: Vec<(NetId, Option<WireId>)>,
+    /// Nets that kept their anchor pin and may still be in CD18 place.
+    pub(crate) order_check_in_place: Vec<NetRow>,
+    /// Stamped per `NetRow` when `unorder_net` removes it from `net_rows_ordered`.
+    pub(crate) net_reordered_gen: Vec<u32>,
+    /// Stamped per `PartRow` when `apply_surviving_edits` changes its `designator`.
+    pub(crate) part_des_changed_gen: Vec<u32>,
+    /// Previous island anchor (and sort key) of each net that wires moved from, by destination net.
+    pub(crate) wire_sources: Vec<(NetId, Option<(WireId, WireSortKey)>)>,
     /// Added or edited wires by net.
     pub(crate) wire_candidates: Vec<(NetRow, WireId)>,
     pub(crate) fresh_wires: Vec<WireId>,
@@ -482,6 +503,7 @@ impl UpdateScratch {
             touched_nets: Vec::with_capacity(32),
             order_insert: Vec::with_capacity(16),
             renamed: Vec::with_capacity(32),
+            order_check_in_place: Vec::with_capacity(32),
             wire_sources: Vec::with_capacity(16),
             wire_candidates: Vec::with_capacity(16),
             fresh_wires: Vec::with_capacity(16),
@@ -578,11 +600,17 @@ pub struct Circuit {
     // ---- Point-query indexes (non-iterable: CINV10) ----
     pub(crate) key_to_net: KeyIndex,
     pub(crate) name_to_nets: NameIndex,
+    /// Cached `(anchor_wire, WireSortKey)` for bare wire islands only (`NetRow.0 -> ...`).
+    pub(crate) island_anchors: LookupMap<u32, (WireId, WireSortKey)>,
 
     // ---- Nets re-derived by the latest incremental update, for dependent caches (CD5) ----
     pub(crate) derived_nets: Vec<NetRow>,
     /// Part rows the latest incremental update freed (some may have been reused since).
     pub(crate) derived_freed_parts: Vec<PartRow>,
+    /// Whether the latest incremental update saw any moved `Pin` in `net_delta.moved`.
+    pub(crate) derived_has_moved_pin: bool,
+    /// Whether the latest incremental update saw any moved `Pin` or `Label` in `net_delta.moved`.
+    pub(crate) derived_has_moved_pin_or_label: bool,
     /// Revision the `derived_*` lists describe; `None` after a full build.
     pub(crate) derived_revision: Option<u64>,
 
@@ -593,6 +621,13 @@ pub struct Circuit {
     pub(crate) tier0: Tier0State,
 }
 
+#[derive(Debug, Clone)]
+enum SymPinOrder {
+    Identity,
+    Perm(SmallVec<[u8; 8]>),
+    NeedsSort,
+}
+
 /// Per-net facts gathered while discovering nets during [`Circuit::build`].
 #[derive(Default)]
 struct TempNets {
@@ -601,7 +636,6 @@ struct TempNets {
     doc_ids: Vec<NetId>,
     pin_count: Vec<u32>,
     label_count: Vec<u32>,
-    anchor_wire: Vec<Option<(WireId, WireSortKey)>>,
 }
 
 impl TempNets {
@@ -611,10 +645,10 @@ impl TempNets {
             doc_ids: Vec::with_capacity(capacity),
             pin_count: Vec::with_capacity(capacity),
             label_count: Vec::with_capacity(capacity),
-            anchor_wire: Vec::with_capacity(capacity),
         }
     }
 
+    #[inline]
     fn get_or_add(&mut self, id: NetId) -> usize {
         if let Some(row) = self.of_doc_id.get(id) {
             return row.index();
@@ -625,7 +659,17 @@ impl TempNets {
         self.doc_ids.push(id);
         self.pin_count.push(0);
         self.label_count.push(0);
-        self.anchor_wire.push(None);
+        temp
+    }
+
+    #[inline]
+    fn add_island(&mut self, id: NetId) -> usize {
+        let temp = self.doc_ids.len();
+        self.of_doc_id
+            .insert(id, NetRow(u32::try_from(temp).expect("net overflow")));
+        self.doc_ids.push(id);
+        self.pin_count.push(0);
+        self.label_count.push(0);
         temp
     }
 }
@@ -641,7 +685,7 @@ impl Circuit {
         let lineage = doc.lineage();
         let revision = doc.revision();
         let estimated_nets = doc.net_count();
-        let part_total = doc.parts().count();
+        let part_total = doc.parts().size_hint().1.unwrap_or(0);
 
         let est_strings = estimated_nets
             .saturating_add(part_total.saturating_mul(2))
@@ -667,9 +711,9 @@ impl Circuit {
         let mut pin_positions: Vec<Pt> = Vec::with_capacity(est_pins);
 
         // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
-        // numbers once rather than once per placed pin, and track whether each symbol's pins are
-        // already in strictly ascending `cmp_pin_number` order.
-        let mut sym_pin_num_cache: Vec<Option<(SmallVec<[StrId; 8]>, bool)>> =
+        // numbers once rather than once per placed pin, together with the CD18 pin order within
+        // a single-part run when pin numbers are strictly ordered.
+        let mut sym_pin_num_cache: Vec<Option<(SmallVec<[StrId; 8]>, SymPinOrder)>> =
             vec![None; symbols.len()];
 
         // Temporary net numbering in discovery order.
@@ -724,10 +768,33 @@ impl Circuit {
                     for p in sym_def.pins {
                         ids.push(interner.intern(p.number));
                     }
-                    let strictly_sorted = sym_def.pins.windows(2).all(|w| {
-                        cmp_pin_number(Some(w[0].number), Some(w[1].number)) == Ordering::Less
-                    });
-                    *slot = Some((ids, strictly_sorted));
+                    let pin_order = if sym_def.pins.len() <= 1
+                        || sym_def.pins.windows(2).all(|w| {
+                            cmp_pin_number(Some(w[0].number), Some(w[1].number)) == Ordering::Less
+                        }) {
+                        SymPinOrder::Identity
+                    } else if sym_def.pins.len() <= u8::MAX as usize {
+                        let mut perm: SmallVec<[u8; 8]> = (0..sym_def.pins.len() as u8).collect();
+                        perm.sort_by(|&a, &b| {
+                            cmp_pin_number(
+                                Some(sym_def.pins[a as usize].number),
+                                Some(sym_def.pins[b as usize].number),
+                            )
+                        });
+                        if perm.windows(2).all(|w| {
+                            cmp_pin_number(
+                                Some(sym_def.pins[w[0] as usize].number),
+                                Some(sym_def.pins[w[1] as usize].number),
+                            ) == Ordering::Less
+                        }) {
+                            SymPinOrder::Perm(perm)
+                        } else {
+                            SymPinOrder::NeedsSort
+                        }
+                    } else {
+                        SymPinOrder::NeedsSort
+                    };
+                    *slot = Some((ids, pin_order));
                 }
                 slot.as_ref().map(|(ids, _)| ids.as_slice())
             } else {
@@ -753,20 +820,7 @@ impl Circuit {
         // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
         let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
 
-        // 2. Collect wires: only the CK1 anchor wire is needed per net.
-        for (wire_id, &wire) in doc.wires() {
-            let net_id = doc
-                .net_of(wire_id)
-                .expect("every live wire belongs to a net in connectivity");
-            let temp = nets.get_or_add(net_id);
-            let candidate = WireSortKey::from_wire(wire_id, wire);
-            let slot = &mut nets.anchor_wire[temp];
-            if slot.is_none_or(|(_, best)| candidate < best) {
-                *slot = Some((wire_id, candidate));
-            }
-        }
-
-        // 3. Collect labels in CD18 order.
+        // 2. Collect labels in CD18 order (before wires so wire-only islands are identifiable).
         let mut sorted_labels: Vec<(LabelId, u32)> = Vec::new();
         for (label_id, label) in doc.labels() {
             let net_id = doc
@@ -779,6 +833,30 @@ impl Circuit {
         sorted_labels.sort_unstable_by(|&(a, _), &(b, _)| {
             make_label_sort_key(doc, a).cmp_cd18(&make_label_sort_key(doc, b))
         });
+
+        // 3. Collect wires: only wire-only islands (nets with neither pins nor labels) need a
+        //    CK1 anchor wire.
+        let pin_or_label_net_count = nets.doc_ids.len();
+        let mut island_temp_anchors: Vec<(WireId, WireSortKey)> = Vec::new();
+        for (wire_id, &wire) in doc.wires() {
+            let net_id = doc
+                .net_of(wire_id)
+                .expect("every live wire belongs to a net in connectivity");
+            if let Some(existing) = nets.of_doc_id.get(net_id) {
+                let temp = existing.index();
+                if temp >= pin_or_label_net_count {
+                    let candidate = WireSortKey::from_wire(wire_id, wire);
+                    let slot = &mut island_temp_anchors[temp - pin_or_label_net_count];
+                    if candidate < slot.1 {
+                        *slot = (wire_id, candidate);
+                    }
+                }
+            } else {
+                let _temp = nets.add_island(net_id);
+                let candidate = WireSortKey::from_wire(wire_id, wire);
+                island_temp_anchors.push((wire_id, candidate));
+            }
+        }
 
         // 4. Global CD18 pin order: parts by designator, then the pins of each equal-designator
         //    run (almost always one part).
@@ -853,20 +931,36 @@ impl Circuit {
                     run_end += 1;
                 }
                 let first = sorted_pins.len();
-                for &(_, part) in &keyed_parts[run_start..run_end] {
-                    let range = part_pin_ranges[part as usize];
-                    sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
-                }
-                let already_sorted = run_end - run_start == 1 && {
+                let single_part_order = if run_end - run_start == 1 {
                     let part = keyed_parts[run_start].1 as usize;
                     let range = part_pin_ranges[part];
                     let sym_idx = part_symbols[part].index();
-                    sym_pin_num_cache
-                        .get(sym_idx)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|(ids, sorted)| *sorted && (range.len as usize) <= ids.len())
+                    match sym_pin_num_cache.get(sym_idx).and_then(Option::as_ref) {
+                        Some((ids, SymPinOrder::Identity)) if (range.len as usize) <= ids.len() => {
+                            sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
+                            true
+                        }
+                        Some((_, SymPinOrder::Perm(perm)))
+                            if (range.len as usize) == perm.len() =>
+                        {
+                            sorted_pins.extend(
+                                perm.iter().map(|&idx| PinRow(range.start + u32::from(idx))),
+                            );
+                            true
+                        }
+                        _ => {
+                            sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
+                            false
+                        }
+                    }
+                } else {
+                    for &(_, part) in &keyed_parts[run_start..run_end] {
+                        let range = part_pin_ranges[part as usize];
+                        sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
+                    }
+                    false
                 };
-                if !already_sorted && sorted_pins.len() - first > 1 {
+                if !single_part_order && sorted_pins.len() - first > 1 {
                     sorted_pins[first..].sort_by(|&a, &b| key_cols.cmp_pins(a, b));
                 }
                 run_start = run_end;
@@ -892,13 +986,13 @@ impl Circuit {
             assign(temp, &mut row_of_temp, &mut temp_of_row);
         }
         if temp_of_row.len() < net_count {
-            let mut islands: Vec<u32> = (0..u32::try_from(net_count).expect("net row overflow"))
+            let mut islands: Vec<u32> = (u32::try_from(pin_or_label_net_count)
+                .expect("net row overflow")
+                ..u32::try_from(net_count).expect("net row overflow"))
                 .filter(|&t| row_of_temp[t as usize] == ROW_NONE)
                 .collect();
             islands.sort_unstable_by_key(|&t| {
-                nets.anchor_wire[t as usize]
-                    .expect("wire-only net has anchor wire")
-                    .1
+                island_temp_anchors[t as usize - pin_or_label_net_count].1
             });
             for temp in islands {
                 assign(temp, &mut row_of_temp, &mut temp_of_row);
@@ -964,6 +1058,7 @@ impl Circuit {
         let mut csr_ground: Vec<GroundEvidence> = Vec::new();
 
         let mut key_to_net = KeyIndex::with_capacity(net_count);
+        let mut island_anchors = LookupMap::with_capacity(island_temp_anchors.len());
 
         let mut scratch_candidates: Vec<StrId> = Vec::new();
         let mut scratch_ground: Vec<GroundEvidence> = Vec::new();
@@ -976,6 +1071,13 @@ impl Circuit {
             let temp = temp as usize;
             let pins = &csr_pin_rows[net_pin_ranges[row_idx].as_usize_range()];
             let labels = &csr_labels[net_label_ranges[row_idx].as_usize_range()];
+            let island_anchor = if temp >= pin_or_label_net_count {
+                let anchor = island_temp_anchors[temp - pin_or_label_net_count];
+                island_anchors.insert(net_row.0, anchor);
+                Some(anchor.0)
+            } else {
+                None
+            };
 
             let derived = append_net_derived(
                 NetComputeInputs {
@@ -992,7 +1094,7 @@ impl Circuit {
                     pin_roles: &[],
                     pins,
                     labels,
-                    anchor_wire: nets.anchor_wire[temp].map(|(w, _)| w),
+                    anchor_wire: island_anchor,
                 },
                 &mut csr_pin_refs,
                 &mut scratch_candidates,
@@ -1003,14 +1105,18 @@ impl Circuit {
 
             let cand_csr_start =
                 u32::try_from(csr_candidates.len()).expect("csr candidate overflow");
-            csr_candidates.extend_from_slice(&scratch_candidates);
             let cand_csr_len =
                 u32::try_from(scratch_candidates.len()).expect("csr candidate overflow");
+            if cand_csr_len > 0 {
+                csr_candidates.extend_from_slice(&scratch_candidates);
+            }
             net_candidate_ranges.push(CsrRange::packed(cand_csr_start, cand_csr_len));
 
             let ground_start = u32::try_from(csr_ground.len()).expect("csr ground overflow");
-            csr_ground.extend_from_slice(&scratch_ground);
             let ground_len = u32::try_from(scratch_ground.len()).expect("csr ground overflow");
+            if ground_len > 0 {
+                csr_ground.extend_from_slice(&scratch_ground);
+            }
             net_ground_ranges.push(CsrRange::packed(ground_start, ground_len));
 
             net_id_to_row.insert(nets.doc_ids[temp], net_row);
@@ -1103,8 +1209,11 @@ impl Circuit {
             csr_ground_free: FreeRanges::with_capacity(32),
             key_to_net,
             name_to_nets,
+            island_anchors,
             derived_nets: Vec::new(),
             derived_freed_parts: Vec::new(),
+            derived_has_moved_pin: false,
+            derived_has_moved_pin_or_label: false,
             derived_revision: None,
             scratch: UpdateScratch::pre_sized(),
             tier0: Tier0State {
@@ -1719,7 +1828,9 @@ impl Circuit {
         let labels_a = &self.csr_labels[self.net_label_ranges[ra].as_usize_range()];
         let labels_b = &self.csr_labels[self.net_label_ranges[rb].as_usize_range()];
         let wire_a = if pins_a.is_empty() && labels_a.is_empty() {
-            if let CircuitKey::Wire(wire_id) = self.net_keys[ra] {
+            if let Some(&(_, key)) = self.island_anchors.get(&a.0) {
+                Some(key)
+            } else if let CircuitKey::Wire(wire_id) = self.net_keys[ra] {
                 let wire = *doc.wire(wire_id).expect("live anchor wire exists");
                 Some(WireSortKey::from_wire(wire_id, wire))
             } else {
@@ -1729,7 +1840,9 @@ impl Circuit {
             None
         };
         let wire_b = if pins_b.is_empty() && labels_b.is_empty() {
-            if let CircuitKey::Wire(wire_id) = self.net_keys[rb] {
+            if let Some(&(_, key)) = self.island_anchors.get(&b.0) {
+                Some(key)
+            } else if let CircuitKey::Wire(wire_id) = self.net_keys[rb] {
                 let wire = *doc.wire(wire_id).expect("live anchor wire exists");
                 Some(WireSortKey::from_wire(wire_id, wire))
             } else {

@@ -44,7 +44,8 @@ use super::view::{
     },
     since::{
         NetEndpointJson, SinceLineToken, SinceRowJson, build_since_json_frags,
-        build_since_line_tokens_with, event_to_json_with, query_since_with,
+        build_since_line_tokens_with, event_all_strings_within, event_to_json_with,
+        query_since_with,
     },
     summary::{SummaryRowJson, SummaryScratch, collect_summary_into},
     text::{
@@ -1489,15 +1490,24 @@ pub(crate) fn render_since_with_inner(
         total_budget.saturating_sub(OUTER_ENVELOPE_RESERVE)
     };
     scratch.pool.recycle_doc(&mut scratch.doc);
-    let view = render_since_view(
+    let view = render_since_inner(
         circuit,
         journal,
-        circuit.tier0_findings(),
+        None,
         (from_rev, event_pos, sub_pos),
-        view_budget,
-        format,
+        (format, view_budget),
         scratch,
+        (format == Format::Json && cursor.is_none() && total_budget == usize::MAX).then_some(out),
     )?;
+
+    let Some(view) = view else {
+        return Ok(Rendered {
+            views: 1,
+            elided: false,
+            bytes: out.len(),
+            json_channel_bytes: out.len(),
+        });
+    };
 
     scratch.doc.views.push(view);
     let rendered = write_rendered_doc_bytes(&scratch.doc, format, out);
@@ -4263,49 +4273,75 @@ fn render_since_view(
     format: Format,
     scratch: &mut RenderScratch,
 ) -> Result<RenderedView, ViewError> {
+    render_since_inner(
+        circuit,
+        journal,
+        Some(findings),
+        pos,
+        (format, view_budget),
+        scratch,
+        None,
+    )
+    .map(|opt| opt.expect("non-streaming since always yields a RenderedView"))
+}
+
+fn render_since_inner(
+    circuit: &Circuit,
+    journal: &Journal,
+    findings: Option<&[FindingItem]>,
+    pos: (u64, usize, usize),
+    opts: (Format, usize),
+    scratch: &mut RenderScratch,
+    stream_out: Option<&mut Vec<u8>>,
+) -> Result<Option<RenderedView>, ViewError> {
     let (from_rev, start_event_pos, start_sub_pos) = pos;
-    let since_res = query_since_with(circuit, journal, from_rev, &mut scratch.since)?;
-    match since_res {
-        SinceView::UnknownRevision { requested, current } => {
-            Err(ViewError::UnknownRevision { requested, current })
-        }
-        SinceView::Truncated {
-            requested,
-            base,
-            current,
-        } => {
-            let _ = since_res;
-            Ok(render_since_truncated(
-                circuit,
-                findings,
-                (requested, base, current),
-                start_sub_pos,
-                view_budget,
-                format,
-                scratch,
-            ))
-        }
-        SinceView::Delta {
-            from, to, events, ..
-        } => {
-            let mut delta_scratch = SinceDeltaScratch {
-                pool: &mut scratch.pool,
-                tokens: &mut scratch.since_line_tokens,
-                row_scratch: &mut scratch.row_scratch,
-                cursor_raw: &mut scratch.cursor_raw,
-                work_str: &mut scratch.work_str,
-            };
-            Ok(render_since_delta(
-                circuit,
-                (from, to),
-                events,
-                (start_event_pos, start_sub_pos),
-                view_budget,
-                format,
-                &mut delta_scratch,
-            ))
-        }
-    }
+    let (format, view_budget) = opts;
+    let (requested, base, current) =
+        match query_since_with(circuit, journal, from_rev, &mut scratch.since)? {
+            SinceView::UnknownRevision { requested, current } => {
+                return Err(ViewError::UnknownRevision { requested, current });
+            }
+            SinceView::Truncated {
+                requested,
+                base,
+                current,
+            } => (requested, base, current),
+            SinceView::Delta {
+                from, to, events, ..
+            } => {
+                if let Some(out) = stream_out
+                    && stream::write_whole_since_delta_json(to, events, out)
+                {
+                    return Ok(None);
+                }
+                let mut delta_scratch = SinceDeltaScratch {
+                    pool: &mut scratch.pool,
+                    tokens: &mut scratch.since_line_tokens,
+                    row_scratch: &mut scratch.row_scratch,
+                    cursor_raw: &mut scratch.cursor_raw,
+                    work_str: &mut scratch.work_str,
+                };
+                return Ok(Some(render_since_delta(
+                    circuit,
+                    (from, to),
+                    events,
+                    (start_event_pos, start_sub_pos),
+                    view_budget,
+                    format,
+                    &mut delta_scratch,
+                )));
+            }
+        };
+    let findings = findings.unwrap_or_else(|| circuit.tier0_findings());
+    Ok(Some(render_since_truncated(
+        circuit,
+        findings,
+        (requested, base, current),
+        start_sub_pos,
+        view_budget,
+        format,
+        scratch,
+    )))
 }
 
 struct SinceDeltaScratch<'a> {
@@ -4355,7 +4391,27 @@ fn render_since_delta(
             let mut shown = 0usize;
             let mut next_cursor: Option<(usize, usize)> = None;
 
+            let short_cap = (field_budget.saturating_sub(16) / 6).min(32);
             while cur < total_events {
+                if cur_sub == 0
+                    && short_cap > 0
+                    && !matches!(events[cur], JournalEvent::Finding { .. })
+                    && event_all_strings_within(&events[cur], short_cap)
+                {
+                    events[cur].format_ck9_line(scratch.work_str);
+                    if (view_budget == usize::MAX || scratch.work_str.len() <= 512)
+                        && acc.fits_with_reserve(
+                            scratch.work_str,
+                            ELISION_LINE_RESERVE,
+                            view_budget,
+                        )
+                    {
+                        acc.push(scratch.pool.clone_str(scratch.work_str));
+                        shown += 1;
+                        cur += 1;
+                        continue;
+                    }
+                }
                 let min_prefix = build_since_line_tokens_with(
                     circuit,
                     events,
@@ -6882,5 +6938,215 @@ mod tests {
         let paged_j_all: Vec<ViewRowJson> =
             paged_j.into_iter().flat_map(|v| v.rows.unwrap()).collect();
         assert_eq!(reassemble_since_finding_json(&paged_j_all), expected);
+    }
+
+    #[test]
+    fn cb4_whole_since_streaming_bytes_equal_structured_serialization() {
+        use std::sync::Arc;
+
+        use omnia_doc::{Doc, LabelId, PartId, WireId};
+        use omnia_symbols::SymbolLibrary;
+
+        use crate::journal::{MemberDisplay, NetEndpoint};
+
+        let doc = Doc::new();
+        let symbols = SymbolLibrary::builtin();
+        let circuit = Circuit::build(&doc, &symbols);
+
+        let ep_pin = NetEndpoint {
+            key: CircuitKey::Pin {
+                part: PartId(3),
+                pin: 1,
+            },
+            name: Arc::from("N(R3.2)"),
+        };
+        let ep_wire = NetEndpoint {
+            key: CircuitKey::Wire(WireId(7)),
+            name: Arc::from("N(wire:7)"),
+        };
+        let ep_lbl = NetEndpoint {
+            key: CircuitKey::Label(Arc::from("A\"B\\C\nD")),
+            name: Arc::from("A\"B\\C\nD"),
+        };
+
+        let events = vec![
+            JournalEvent::Split {
+                from: ep_pin.clone(),
+                to: vec![ep_wire.clone(), ep_lbl.clone()],
+            },
+            JournalEvent::Merge {
+                from: vec![ep_pin.clone(), ep_wire.clone()],
+                to: ep_lbl.clone(),
+            },
+            JournalEvent::Rename {
+                from: ep_pin.clone(),
+                to: ep_lbl.clone(),
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: PartId(3),
+                    pin: 0,
+                    designator: Arc::from("R\"1"),
+                    pin_number: Some(Arc::from("A")),
+                },
+                from: ep_pin.clone(),
+                to: ep_wire.clone(),
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Pin {
+                    part: PartId(4),
+                    pin: 2,
+                    designator: Arc::from("U1"),
+                    pin_number: None,
+                },
+                from: ep_wire.clone(),
+                to: ep_lbl.clone(),
+            },
+            JournalEvent::Move {
+                member: MemberDisplay::Label {
+                    id: LabelId(9),
+                    text: Arc::from("VCC"),
+                },
+                from: ep_lbl.clone(),
+                to: ep_pin.clone(),
+            },
+            JournalEvent::Value {
+                part: PartId(5),
+                designator: Arc::from("R5"),
+                from: Arc::from("1k"),
+                to: Arc::from("4.7k\t\"quoted\""),
+            },
+            JournalEvent::Param {
+                part: PartId(6),
+                designator: Arc::from("C1"),
+                name: Arc::from("temp"),
+                from: None,
+                to: Some(Arc::from("85C")),
+            },
+            JournalEvent::Param {
+                part: PartId(6),
+                designator: Arc::from("C1"),
+                name: Arc::from("tol"),
+                from: Some(Arc::from("5%")),
+                to: None,
+            },
+            JournalEvent::Def {
+                part: PartId(7),
+                designator: Arc::from("U2"),
+                from_source_id: Arc::from("lib:old"),
+                from_hash: None,
+                to_source_id: Arc::from("lib:new"),
+                to_hash: Some([0xAB; 32]),
+            },
+            JournalEvent::Designator {
+                part: PartId(8),
+                from: Arc::from("R1"),
+                to: Arc::from("R10"),
+            },
+            JournalEvent::Label {
+                label: LabelId(2),
+                from: Arc::from("net_a"),
+                to: Arc::from("net\\b"),
+            },
+            JournalEvent::AddPart {
+                part: PartId(10),
+                designator: Arc::from("L1"),
+                value: Arc::from("10u"),
+            },
+            JournalEvent::RemovePart {
+                part: PartId(11),
+                designator: Arc::from("D1"),
+                value: Arc::from("1N4148"),
+            },
+            JournalEvent::AddLabel {
+                label: LabelId(12),
+                text: Arc::from("SIG"),
+                net: Some(ep_lbl.clone()),
+            },
+            JournalEvent::AddLabel {
+                label: LabelId(13),
+                text: Arc::from("FLOAT"),
+                net: None,
+            },
+            JournalEvent::RemoveLabel {
+                label: LabelId(14),
+                text: Arc::from("OLD"),
+                net: Some(ep_pin.clone()),
+            },
+            JournalEvent::RemoveLabel {
+                label: LabelId(15),
+                text: Arc::from("GONE"),
+                net: None,
+            },
+            JournalEvent::Finding {
+                added: true,
+                id: Arc::from("erc:pin.unconnected"),
+                handles: vec![Arc::from("R1.1"), Arc::from("U1.2")],
+            },
+            JournalEvent::Finding {
+                added: false,
+                id: Arc::from("erc:net.no_pins"),
+                handles: vec![],
+            },
+        ];
+
+        // 1. JSON byte-for-byte identity against serde_json RenderedDocument serialization.
+        let mut streamed_json = Vec::new();
+        assert!(stream::write_whole_since_delta_json(
+            42,
+            &events,
+            &mut streamed_json
+        ));
+
+        let mut scratch = RenderScratch::new();
+        let mut delta_scratch = SinceDeltaScratch {
+            pool: &mut scratch.pool,
+            tokens: &mut scratch.since_line_tokens,
+            row_scratch: &mut scratch.row_scratch,
+            cursor_raw: &mut scratch.cursor_raw,
+            work_str: &mut scratch.work_str,
+        };
+        let rv = render_since_delta(
+            &circuit,
+            (10, 42),
+            &events,
+            (0, 0),
+            usize::MAX,
+            Format::Json,
+            &mut delta_scratch,
+        );
+        scratch.doc.views.push(rv);
+        let mut structured_json = Vec::new();
+        let _ = write_rendered_doc_bytes(&scratch.doc, Format::Json, &mut structured_json);
+        assert_eq!(streamed_json, structured_json);
+
+        // 2. Lines fast-path CK9 byte identity for every non-Finding event.
+        for (i, ev) in events.iter().enumerate() {
+            if matches!(ev, JournalEvent::Finding { .. }) {
+                continue;
+            }
+            let mut fast = String::new();
+            ev.format_ck9_line(&mut fast);
+
+            let mut tokens = Vec::new();
+            let mut pool = ScratchPool::default();
+            let _ = build_since_line_tokens_with(
+                &circuit,
+                &events,
+                i,
+                usize::MAX,
+                usize::MAX,
+                &mut tokens,
+                &mut pool,
+            );
+            let mut tokenized = String::new();
+            for (ti, tok) in tokens.iter().enumerate() {
+                if ti > 0 {
+                    tokenized.push(' ');
+                }
+                tok.write_ck9(&mut tokenized);
+            }
+            assert_eq!(fast, tokenized, "line mismatch for event {ev:?}");
+        }
     }
 }
