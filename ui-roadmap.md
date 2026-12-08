@@ -551,7 +551,7 @@ without being drawn.
 - Done when: a headless test tabs through the whole workspace and lands on each stop in order; a
   test executes every registry action from the keyboard alone.
 
-### U4.6 Home previews · done (Windows golden check waived 2026-12-08)
+### U4.6 Home previews · done (Windows desktop check waived 2026-12-08)
 - Lane: shell · Depends: U3.4 · Read: UD15, D4, D5
 - Owns: `crates/omnia-app/src/home/preview.rs`, `home/mod.rs` (`mod preview;`, `RecentCardData::preview`), `home/cards.rs` (card preview rendering), `persist.rs` (preview summary in `RecentEntry` / `recent.ron`), `workspace.rs` (save-snapshot capture in `write_document_to_path` / `record_recent_for_doc` and `RecentSaver` serialization/quit flush), `shell.rs` (test literal), `crates/omnia-app/tests/home_preview_golden.rs`, `crates/omnia-app/Cargo.toml`, `ui-plan.md` §10
 - Do: at save, store a capped summary (at most 2,000 wire segments and part boxes, chosen) next
@@ -840,4 +840,4 @@ development machine.
 2026-12-08 U3.7 done — Owner signed off `UH3` and waived the remaining Windows 66-PNG baseline capture (`home_firstboot_golden`) on 2026-12-08; diagnostic macOS side-by-sides and Windows capture commands remain recorded in `docs/measurements/U3.7.md` for future revisit. Zero Rust or dependency changes.
 2026-12-08 U4.3 done — Owner waived the remaining Windows `960x600` golden baseline capture (`small_sizes_golden`) on 2026-12-08 (keeping headless `UTC-small` and diagnostic macOS checks recorded; Windows capture command retained for future revisit). Zero Rust or dependency changes.
 2026-12-08 U4.4 done — Owner waived the remaining Windows desktop DirectX/DirectWrite execution of `cargo test -p omnia-app --test scale` on 2026-12-08 (keeping headless `scale` parity suites and diagnostic macOS checks recorded; Windows verification retained for future revisit). Zero Rust or dependency changes.
-2026-12-08 U4.6 done — Owner waived the remaining Windows Home card preview golden baseline capture (`home_preview_golden`) on 2026-12-08 (keeping headless `HomePreviewElement` tests and diagnostic macOS `24/24` checks recorded; Windows capture retained for future revisit). Zero Rust or dependency changes.
+2026-12-08 U4.6 done — Owner waived the remaining Windows desktop execution of `cargo test -p omnia-app --test home_preview_golden` (in-memory render/compare test; no baseline PNGs written) on 2026-12-08 (keeping headless `HomePreviewElement` tests and diagnostic macOS `24/24` checks recorded; Windows verification retained for future revisit). Orion `UB1` (`bench start --home --recent 20`) certification remains carried forward under `U3.8`, which owns that run. Zero Rust or dependency changes.
