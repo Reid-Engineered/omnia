@@ -13,11 +13,13 @@
 //! - All overlay colours come exclusively from `omnia-theme` tokens (`stage/select`,
 //!   `stage/select-halo`, `stage/hover`, `stage/net-highlight`, INV6).
 
+mod agent;
 mod follow;
 mod ghosts;
 mod net;
 mod snap_marker;
 
+pub use agent::{AgentGhostMovedPart, AgentGhostPart, AgentPreviewGhost};
 pub use net::NetHighlight;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -363,6 +365,8 @@ pub struct OverlayView {
     label_editor: Option<ActiveLabelEditor>,
     /// W2.3: latest refusal notice for the status bar (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
+    /// A4.3: pending agent edit preview ghosts (`INV11`, `mcp-plan.md` §11.6.3).
+    agent_ghost: Option<AgentPreviewGhost>,
     navigation: Option<WeakEntity<SheetCanvas>>,
     /// When `true`, the caller mounts [`Self::sheet_entity`] as a sibling `.cached()` view
     /// below [`SheetCanvas`] so GPUI's cache-miss `window.refreshing` never repaints the
@@ -414,6 +418,7 @@ impl OverlayView {
             window_handle: None,
             label_editor: None,
             last_notice: None,
+            agent_ghost: None,
             navigation: None,
             external_sheet: false,
         }
@@ -1153,9 +1158,26 @@ impl OverlayView {
         }
     }
 
+    /// Installs or clears the active agent-preview ghost snapshot (`mcp-plan.md` §11.6.3).
+    ///
+    /// Notifies only [`OverlayView`] and never touches `CachedSheet::hidden` (`INV11`).
+    pub fn set_agent_ghost(&mut self, ghost: Option<AgentPreviewGhost>, cx: &mut Context<Self>) {
+        if self.agent_ghost == ghost {
+            return;
+        }
+        self.agent_ghost = ghost;
+        cx.notify();
+    }
+
+    /// Current agent-preview ghost snapshot, if mounted.
+    pub fn agent_ghost(&self) -> Option<&AgentPreviewGhost> {
+        self.agent_ghost.as_ref()
+    }
+
     /// Replaces the displayed document, clearing transient state and invalidating both views.
     pub fn set_document(&mut self, doc: Entity<Doc>, cx: &mut Context<Self>) {
         self.anim = None;
+        self.agent_ghost = None;
         // T5.2: no gesture survives a document swap; end_gesture releases its capture (C4).
         self.end_gesture(GestureEndReason::DocumentSwitch, None, Some(cx));
         debug_assert!(self.state.rubber_band().is_none());
@@ -1193,7 +1215,17 @@ impl OverlayView {
         {
             self.tools.hover(None);
         }
-        let doc_rev = self.doc.read(cx).revision();
+        let doc_ref = self.doc.read(cx);
+        let doc_rev = doc_ref.revision();
+        let doc_lineage = doc_ref.lineage();
+        if self
+            .agent_ghost
+            .as_ref()
+            .is_some_and(|g| g.base_revision != doc_rev || g.base_lineage != doc_lineage)
+        {
+            self.agent_ghost = None;
+            update.visual_changed = true;
+        }
         if self
             .label_editor
             .as_ref()
@@ -2190,6 +2222,7 @@ impl Element for OverlayLayer {
                     &view.net_highlight,
                     OverlayPreviews {
                         ghost: ghost_preview,
+                        agent_ghost: view.agent_ghost.as_ref(),
                         wire: wire_preview,
                         label: label_preview,
                         label_edit_at,
@@ -2477,7 +2510,7 @@ fn paint_solid_outline(
 }
 
 /// Paints a dashed four-edge rectangle outline (used for Intersecting rubber-band mode).
-fn paint_dashed_outline(
+pub(super) fn paint_dashed_outline(
     rect: DevRect,
     thickness: u32,
     color: Hsla,
@@ -2606,6 +2639,7 @@ struct OverlayPaintContext<'a> {
 
 struct OverlayPreviews<'a> {
     ghost: ghosts::GhostPreview<'a>,
+    agent_ghost: Option<&'a AgentPreviewGhost>,
     wire: Option<tool::WireGesture>,
     label: Option<&'a tool::LabelGesture>,
     label_edit_at: Option<Pt>,
@@ -2622,6 +2656,7 @@ fn paint_overlay(
 ) {
     let OverlayPreviews {
         ghost: ghost_preview,
+        agent_ghost,
         wire: wire_preview,
         label: label_preview,
         label_edit_at,
@@ -2657,12 +2692,14 @@ fn paint_overlay(
     let has_wire_preview = wire_preview.is_some_and(|w| w.start.is_some() || w.snap.is_some());
     let has_label_preview = label_edit_at.is_some()
         || label_preview.is_some_and(|l| l.target.is_some() || l.editing.is_some());
+    let has_agent_ghost = agent_ghost.is_some_and(|g| !g.is_empty());
     if hovered.is_none()
         && selection.is_empty()
         && band.is_none()
         && zoom_area.is_none()
         && (is_dragging_ghosts || net_highlight.is_empty())
         && !ghost_preview.is_active()
+        && !has_agent_ghost
         && !has_wire_preview
         && !has_label_preview
     {
@@ -3006,6 +3043,26 @@ fn paint_overlay(
                     }
                 });
             });
+
+            // A4.3: pending agent edit preview ghosts (`INV6`, `INV11`, `B10`).
+            if let Some(agent_ghost) = agent_ghost
+                && has_agent_ghost
+                && let Some(masks) = masks
+            {
+                let ghost_params = ghosts::GhostPaintParams {
+                    doc,
+                    camera,
+                    bounds,
+                    visible_padded,
+                    sf,
+                    clip,
+                    theme,
+                    masks,
+                    text_cache,
+                    scope,
+                };
+                agent::paint_agent_ghosts(agent_ghost, &ghost_params, window, cx);
+            }
 
             // T5.3: placement preview and drag-move ghosts (D7, INV6, INV11).
             if ghost_preview.is_active()
