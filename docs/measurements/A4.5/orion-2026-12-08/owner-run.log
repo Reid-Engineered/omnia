@@ -1,0 +1,63 @@
+owner-run: live output /tmp/omnia-a45-live.Wzgc83; copied to /home/marcus/omnia-a45-owner-20261208T165039Z after the gate
+owner-run: sudo is needed once, now, for the governor and tailscaled
+Place your finger on the fingerprint reader
+Verification timed out
+owner-run: building origin/main 02e71a4fdae12ed40821a168c6c5f478635dbfca
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-bench` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 1m 44s
+owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
+s100 1/10 1k-pan-agent
+s100 1/10 1k-zoom-agent
+s100 2/10 1k-zoom-agent
+s100 2/10 1k-pan-agent
+s100 3/10 1k-pan-agent
+s100 3/10 1k-zoom-agent
+s100 4/10 1k-zoom-agent
+s100 4/10 1k-pan-agent
+s100 5/10 1k-pan-agent
+s100 5/10 1k-zoom-agent
+s100 6/10 1k-zoom-agent
+s100 6/10 1k-pan-agent
+s100 7/10 1k-pan-agent
+s100 7/10 1k-zoom-agent
+s100 8/10 1k-zoom-agent
+s100 8/10 1k-pan-agent
+s100 9/10 1k-pan-agent
+s100 9/10 1k-zoom-agent
+s100 10/10 1k-zoom-agent
+s100 10/10 1k-pan-agent
+s125 1/10 1k-pan-agent
+s125 1/10 1k-zoom-agent
+s125 2/10 1k-zoom-agent
+s125 2/10 1k-pan-agent
+s125 3/10 1k-pan-agent
+s125 3/10 1k-zoom-agent
+s125 4/10 1k-zoom-agent
+s125 4/10 1k-pan-agent
+s125 5/10 1k-pan-agent
+s125 5/10 1k-zoom-agent
+s125 6/10 1k-zoom-agent
+s125 6/10 1k-pan-agent
+s125 7/10 1k-pan-agent
+s125 7/10 1k-zoom-agent
+s125 8/10 1k-zoom-agent
+s125 8/10 1k-pan-agent
+s125 9/10 1k-pan-agent
+s125 9/10 1k-zoom-agent
+s125 10/10 1k-zoom-agent
+s125 10/10 1k-pan-agent
+pass: /tmp/omnia-a45-live.Wzgc83/gate/summary.txt
+
+owner-run: gate exit 0 (pass)
