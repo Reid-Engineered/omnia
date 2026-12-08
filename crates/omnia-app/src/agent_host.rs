@@ -1,0 +1,1098 @@
+//! App-hosted agent mode: the agent service over the workspace's open tabs, and the gesture
+//! gate (A4.2; mcp-plan.md sections 11.6.1 and 11.6.2; D8, INV5, AINV1, AINV4, AINV13).
+//!
+//! [`AgentHost`] owns an [`AgentService`] over [`AppDocHost`], a [`DocHost`] whose documents are
+//! `Workspace` tabs. Every request, job step and commit runs in one bounded turn on the UI
+//! thread ([`AgentHost::handle`]), and [`AgentHost::submit`] schedules each request as its own
+//! foreground task, so input and frames interleave between agent turns (D8).
+//!
+//! **Check-out turns.** `DocHost` hands out `&Doc` without a GPUI context, while a tab's `Doc`
+//! lives in an `Entity<Doc>` that is read through `&App`. A turn therefore moves each bound
+//! tab's `Doc` out of its entity (`std::mem::take`, which keeps its history, revision and
+//! lineage), runs the service against the owned values, and moves every `Doc` back before the
+//! turn returns. Nothing else runs on the UI thread in between, so no view sees the empty
+//! placeholder. Mutations still go only through `Doc::apply`, `undo` and `redo` (AINV1). After
+//! a turn that committed, the host notifies the `Entity<Doc>` (so `Document::sync` updates the
+//! dirty mark, counts and history state, UINV6) and passes each `Change` to the tab's
+//! `OverlayView::on_doc_change`, which repaints `SheetView` only when the change is visible (D7).
+//!
+//! **Gesture gate.** The gesture state of every bound tab is captured at check-out by
+//! [`GestureGate`]. The service refuses `apply`, `apply_job` (at enqueue and at final commit),
+//! `undo` and `redo` while it holds, with the retryable `user_gesture_in_progress` and no side
+//! effect (AINV13, AINV4). Plugin writes (E3.4) share the same gate.
+
+use crate::{
+    Workspace,
+    document::{DocState, Document},
+};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, SharedString, Task, WeakEntity, Window,
+};
+use omnia_agent::{
+    AgentError, AgentService, CallContext, CancelToken, DocHandle, DocHost, ErrorKind, JobState,
+    NoopProgress, Policy, Request, Response, SessionId,
+    schema::{DocId, Operation, Output},
+};
+use omnia_doc::{Change, Command, CommandError, Doc};
+use std::{collections::BTreeMap, path::PathBuf};
+
+/// Why a person's gesture blocks a mutation (mcp-plan.md 11.6.2). Checked in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GestureBlockReason {
+    /// A tool gesture on the target's `OverlayView`: a part or segment drag, an anchored wire
+    /// chain, a pressed place, paste or zoom-area drag, or a pointer capture.
+    CanvasTool,
+    /// A rubber-band selection on the target's `OverlayView`.
+    RubberBand,
+    /// An open, uncommitted inline net-label editor on the target's `OverlayView`.
+    InlineLabelEditor,
+    /// A pan drag or touch pan or pinch on the target's `SheetCanvas`.
+    CanvasNavigation,
+    /// A dock splitter drag or a floating instrument header drag in the owning `Workspace`.
+    WorkspaceDrag,
+}
+
+/// The shared UI-thread gesture gate (INV5, AINV13, EINV11): stateless, read-only, shared by
+/// [`AppDocHost`] and the plugin host (E3.4). Hover, a static selection and a K13 camera
+/// animation are not gestures.
+pub struct GestureGate;
+
+impl GestureGate {
+    /// The first reason a gesture blocks a mutation of `target`, if any.
+    pub fn active_reason(
+        workspace: &Workspace,
+        target: &Entity<Document>,
+        cx: &App,
+    ) -> Option<GestureBlockReason> {
+        let canvas = target.read(cx).canvas().read(cx);
+        if let Some(overlay) = canvas.overlay() {
+            let overlay = overlay.read(cx);
+            if overlay.has_active_tool_gesture() {
+                return Some(GestureBlockReason::CanvasTool);
+            }
+            if overlay.is_rubber_banding() {
+                return Some(GestureBlockReason::RubberBand);
+            }
+            if overlay.is_editing_label() {
+                return Some(GestureBlockReason::InlineLabelEditor);
+            }
+        }
+        if canvas.is_navigating() {
+            return Some(GestureBlockReason::CanvasNavigation);
+        }
+        let instrument_drag = workspace
+            .instrument_layer()
+            .is_some_and(|layer| layer.read(cx).is_dragging());
+        if workspace.splitter_dragging() || instrument_drag {
+            return Some(GestureBlockReason::WorkspaceDrag);
+        }
+        None
+    }
+
+    /// Whether any gesture blocks a mutation of `target`.
+    pub fn is_active(workspace: &Workspace, target: &Entity<Document>, cx: &App) -> bool {
+        Self::active_reason(workspace, target, cx).is_some()
+    }
+
+    /// `Ok` when `target` may be mutated now, else the retryable `user_gesture_in_progress`.
+    pub fn check(
+        workspace: &Workspace,
+        target: &Entity<Document>,
+        cx: &App,
+    ) -> Result<(), AgentError> {
+        if Self::is_active(workspace, target, cx) {
+            Err(AgentError::new(ErrorKind::UserGestureInProgress))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Where a handle's document lives between turns.
+enum Binding {
+    /// A workspace tab.
+    Tab(WeakEntity<Document>),
+    /// Built by the service during this turn (`new`, `open`); its tab is made at check-in.
+    Pending,
+}
+
+/// Why a handle has no document in this turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unavailable {
+    /// The tab was closed (`document_not_found`).
+    Gone,
+    /// The tab is loading, saving or failed (`io_error`, retryable).
+    NotReady,
+}
+
+struct Slot {
+    binding: Binding,
+    /// The tab's document, owned by the host for the length of one turn.
+    doc: Option<Doc>,
+    unavailable: Option<Unavailable>,
+    gesture: Option<GestureBlockReason>,
+    /// Changes committed this turn, in order, for `OverlayView::on_doc_change` (D7).
+    changes: Vec<Change>,
+    /// `close` dropped the document this turn; its tab closes at check-in.
+    closed: bool,
+}
+
+impl Slot {
+    fn new(binding: Binding, doc: Option<Doc>) -> Self {
+        Self {
+            binding,
+            doc,
+            unavailable: None,
+            gesture: None,
+            changes: Vec::new(),
+            closed: false,
+        }
+    }
+}
+
+/// The app's document host (mcp-plan.md 11.6.1): each monotonic [`DocHandle`] maps to a
+/// workspace tab. Documents are reachable only inside an [`AgentHost`] turn.
+#[derive(Default)]
+pub struct AppDocHost {
+    slots: BTreeMap<DocHandle, Slot>,
+    next: u64,
+    /// `close_session` is running: `remove` unbinds instead of closing the tab.
+    detaching: bool,
+    /// Handles whose tab disappeared since the last turn, for job cancellation.
+    gone: Vec<DocHandle>,
+}
+
+impl AppDocHost {
+    /// The tab bound to `h`, while it is open.
+    pub fn document(&self, h: DocHandle) -> Option<Entity<Document>> {
+        match &self.slots.get(&h)?.binding {
+            Binding::Tab(tab) => tab.upgrade(),
+            Binding::Pending => None,
+        }
+    }
+
+    /// The handle bound to `document`, if any.
+    pub fn handle_of(&self, document: &Entity<Document>) -> Option<DocHandle> {
+        self.slots.iter().find_map(|(h, slot)| match &slot.binding {
+            Binding::Tab(tab) if tab == &document.downgrade() => Some(*h),
+            _ => None,
+        })
+    }
+
+    /// Takes each bound tab's `Doc` and gesture state for one turn.
+    fn check_out(&mut self, workspace: Option<&Entity<Workspace>>, cx: &mut App) {
+        for (&h, slot) in &mut self.slots {
+            debug_assert!(slot.doc.is_none() && slot.changes.is_empty());
+            slot.gesture = None;
+            slot.unavailable = None;
+            let Binding::Tab(tab) = &slot.binding else {
+                continue;
+            };
+            // A tab is bound while the workspace still lists it, whoever else holds it.
+            let open = tab.upgrade().filter(|document| {
+                workspace.is_some_and(|ws| ws.read(cx).documents().contains(document))
+            });
+            let Some(document) = open else {
+                slot.unavailable = Some(Unavailable::Gone);
+                self.gone.push(h);
+                continue;
+            };
+            if document.read(cx).state() != DocState::Ready {
+                slot.unavailable = Some(Unavailable::NotReady);
+                continue;
+            }
+            slot.gesture = workspace.and_then(|workspace| {
+                GestureGate::active_reason(workspace.read(cx), &document, cx)
+            });
+            let doc = document.read(cx).doc().clone();
+            slot.doc = Some(doc.update(cx, |doc, _| std::mem::take(doc)));
+        }
+        self.slots
+            .retain(|_, slot| slot.unavailable != Some(Unavailable::Gone));
+    }
+
+    /// Returns every checked-out `Doc` to its tab, then publishes the turn's commits, makes
+    /// tabs for new documents and closes tabs for closed ones.
+    fn check_in(
+        &mut self,
+        workspace: Option<&Entity<Workspace>>,
+        names: &mut NewTabNames,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut close = Vec::new();
+        let mut publish = Vec::new();
+        let mut make = Vec::new();
+        for (&h, slot) in &mut self.slots {
+            match &slot.binding {
+                Binding::Tab(tab) => {
+                    let Some(document) = tab.upgrade() else {
+                        continue;
+                    };
+                    if let Some(doc) = slot.doc.take() {
+                        let entity = document.read(cx).doc().clone();
+                        entity.update(cx, |live, _| *live = doc);
+                    }
+                    let changes = std::mem::take(&mut slot.changes);
+                    if slot.closed {
+                        close.push(document);
+                    } else if !changes.is_empty() {
+                        publish.push((document, changes));
+                    }
+                }
+                Binding::Pending => {
+                    slot.changes.clear();
+                    if let Some(doc) = slot.doc.take()
+                        && !slot.closed
+                    {
+                        make.push((h, doc));
+                    }
+                }
+            }
+        }
+        for (document, changes) in publish {
+            publish_changes(&document, &changes, cx);
+        }
+        let Some(workspace) = workspace else {
+            self.slots
+                .retain(|_, slot| matches!(slot.binding, Binding::Tab(_)));
+            return;
+        };
+        for (h, doc) in make {
+            let (path, name) = names.take(h);
+            let entity = cx.new(|_| doc);
+            let tab = workspace.update(cx, |ws, cx| ws.open_doc(entity, path, name, window, cx));
+            match tab {
+                Some(tab) => {
+                    if let Some(slot) = self.slots.get_mut(&h) {
+                        slot.binding = Binding::Tab(tab.downgrade());
+                    }
+                }
+                None => {
+                    self.slots.remove(&h);
+                }
+            }
+        }
+        self.slots
+            .retain(|_, slot| !slot.closed && !matches!(slot.binding, Binding::Pending));
+        for document in close {
+            workspace.update(cx, |ws, cx| ws.force_close_document(&document, window, cx));
+        }
+    }
+
+    fn slot(&self, h: DocHandle) -> Result<&Slot, AgentError> {
+        self.slots
+            .get(&h)
+            .filter(|slot| !slot.closed)
+            .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))
+    }
+
+    fn unavailable(slot: &Slot) -> AgentError {
+        match slot.unavailable {
+            Some(Unavailable::NotReady) => AgentError::new(ErrorKind::IoError),
+            Some(Unavailable::Gone) | None => AgentError::new(ErrorKind::DocumentNotFound),
+        }
+    }
+
+    fn commit(
+        &mut self,
+        h: DocHandle,
+        f: impl FnOnce(&mut Doc) -> Option<Change>,
+    ) -> Result<Option<Change>, AgentError> {
+        let slot = self
+            .slots
+            .get_mut(&h)
+            .filter(|slot| !slot.closed)
+            .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
+        let Some(doc) = slot.doc.as_mut() else {
+            return Err(Self::unavailable(slot));
+        };
+        let change = f(doc);
+        if let Some(change) = &change {
+            slot.changes.push(change.clone());
+        }
+        Ok(change)
+    }
+}
+
+impl DocHost for AppDocHost {
+    fn insert(&mut self, doc: Doc) -> Result<DocHandle, AgentError> {
+        let h = DocHandle(self.next);
+        self.next = self.next.checked_add(1).ok_or_else(|| {
+            AgentError::with_message(ErrorKind::Internal, "document handles exhausted")
+        })?;
+        self.slots.insert(h, Slot::new(Binding::Pending, Some(doc)));
+        Ok(h)
+    }
+
+    fn remove(&mut self, h: DocHandle) -> Result<(), AgentError> {
+        if self.detaching {
+            // Non-destructive detach (11.6.1): the person's tab stays open.
+            return self
+                .slots
+                .remove(&h)
+                .map(drop)
+                .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound));
+        }
+        let slot = self
+            .slots
+            .get_mut(&h)
+            .filter(|slot| !slot.closed)
+            .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
+        slot.closed = true;
+        Ok(())
+    }
+
+    fn doc(&self, h: DocHandle) -> Result<&Doc, AgentError> {
+        let slot = self.slot(h)?;
+        slot.doc.as_ref().ok_or_else(|| Self::unavailable(slot))
+    }
+
+    fn apply(
+        &mut self,
+        h: DocHandle,
+        c: Command,
+    ) -> Result<Result<Change, CommandError>, AgentError> {
+        let mut refused = None;
+        let change = self.commit(h, |doc| doc.apply(c).map_err(|e| refused = Some(e)).ok())?;
+        Ok(match (change, refused) {
+            (Some(change), _) => Ok(change),
+            (None, Some(e)) => Err(e),
+            // Never panic mid-turn: a typed error leaves the turn's check-in intact.
+            (None, None) => {
+                return Err(AgentError::with_message(
+                    ErrorKind::Internal,
+                    "Doc::apply returned neither a change nor an error",
+                ));
+            }
+        })
+    }
+
+    fn undo(&mut self, h: DocHandle) -> Result<Option<Change>, AgentError> {
+        self.commit(h, Doc::undo)
+    }
+
+    fn redo(&mut self, h: DocHandle) -> Result<Option<Change>, AgentError> {
+        self.commit(h, Doc::redo)
+    }
+
+    fn gesture_active(&self, h: DocHandle) -> bool {
+        self.slots
+            .get(&h)
+            .is_some_and(|slot| slot.gesture.is_some())
+    }
+}
+
+/// Notifies the tab's `Entity<Doc>` (D7, UINV6) and hands each change to its overlay.
+fn publish_changes(document: &Entity<Document>, changes: &[Change], cx: &mut App) {
+    let entity = document.read(cx).doc().clone();
+    entity.update(cx, |_, cx| cx.notify());
+    let overlay = document.read(cx).canvas().read(cx).overlay();
+    if let Some(overlay) = overlay {
+        overlay.update(cx, |overlay, cx| {
+            for change in changes {
+                overlay.on_doc_change(change, cx);
+            }
+        });
+    }
+}
+
+/// Names and paths for the tabs that `new` and `open` create this turn.
+#[derive(Default)]
+struct NewTabNames {
+    next_untitled: u32,
+    /// The path the current request opens, for the handle it creates.
+    opening: Option<PathBuf>,
+    paths: BTreeMap<DocHandle, PathBuf>,
+}
+
+impl NewTabNames {
+    fn take(&mut self, h: DocHandle) -> (Option<PathBuf>, SharedString) {
+        match self.paths.remove(&h) {
+            Some(path) => {
+                let name = Document::name_for_path(&path);
+                (Some(path), name)
+            }
+            None => {
+                self.next_untitled = self.next_untitled.saturating_add(1);
+                let name = format!("Agent document {}", self.next_untitled).into();
+                (None, name)
+            }
+        }
+    }
+}
+
+/// The agent service hosted by one app window (mcp-plan.md 11.6.1).
+pub struct AgentHost {
+    window: AnyWindowHandle,
+    workspace: WeakEntity<Workspace>,
+    service: AgentService<AppDocHost>,
+    sessions: Vec<SessionId>,
+    names: NewTabNames,
+}
+
+impl AgentHost {
+    /// A host for `workspace` in `window` with `policy` (the in-app approval policy arrives
+    /// with A4.3).
+    pub fn new(window: AnyWindowHandle, workspace: WeakEntity<Workspace>, policy: Policy) -> Self {
+        Self {
+            window,
+            workspace,
+            service: AgentService::new(AppDocHost::default(), policy),
+            sessions: Vec::new(),
+            names: NewTabNames::default(),
+        }
+    }
+
+    /// The service, read-only. Its documents are reachable only inside a turn.
+    pub fn service(&self) -> &AgentService<AppDocHost> {
+        &self.service
+    }
+
+    /// Starts a session.
+    pub fn open_session(&mut self) -> SessionId {
+        let session = self.service.open_session();
+        self.sessions.push(session);
+        session
+    }
+
+    /// Ends a session without closing any tab (non-destructive detach, 11.6.1). Its jobs are
+    /// cancelled. False if there was no such session.
+    pub fn close_session(&mut self, session: SessionId) -> bool {
+        self.sessions.retain(|s| *s != session);
+        self.service.host_mut().detaching = true;
+        let closed = self.service.close_session(session);
+        self.service.host_mut().detaching = false;
+        closed
+    }
+
+    /// The tab bound to `doc_id` in `session`.
+    pub fn document(&self, session: SessionId, doc_id: DocId) -> Option<Entity<Document>> {
+        let h = self.service.doc_handle(session, doc_id)?;
+        self.service.host().document(h)
+    }
+
+    /// Answers one request in one bounded UI-thread turn (D8).
+    pub fn handle(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        self.names.opening = match req.op() {
+            Operation::Open(args) => Some(PathBuf::from(&args.path)),
+            _ => None,
+        };
+        let response = self.turn(cx, |service, names| {
+            let before = service.host().next;
+            let cancel = CancelToken::new();
+            let mut sink = NoopProgress;
+            let mut call = CallContext::new(&cancel, &mut sink);
+            let response = service.handle_cx(session, req, &mut call);
+            if let Some(path) = names.opening.take()
+                && let Ok(Output::Document(info)) = response.outcome()
+                && service.host().next > before
+            {
+                let path = info.path.as_ref().map_or(path, PathBuf::from);
+                names.paths.insert(DocHandle(before), path);
+            }
+            response
+        });
+        match response {
+            Some(response) => {
+                self.after_save(session, &response, cx);
+                response
+            }
+            None => closed_window(),
+        }
+    }
+
+    /// Schedules `req` as its own foreground turn, after input and frames already queued (D8).
+    pub fn submit(
+        &mut self,
+        session: SessionId,
+        req: Request,
+        cx: &mut Context<Self>,
+    ) -> Task<Response> {
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |host, cx| host.handle(session, &req, cx))
+                .unwrap_or_else(|_| closed_window())
+        })
+    }
+
+    /// Advances `session`'s next active job by one step in one turn. `None` when no job is
+    /// active.
+    pub fn poll_job(&mut self, session: SessionId, cx: &mut Context<Self>) -> Option<JobState> {
+        self.turn(cx, |service, _| {
+            let cancel = CancelToken::new();
+            let mut sink = NoopProgress;
+            let mut call = CallContext::new(&cancel, &mut sink);
+            service.poll_job(session, &mut call)
+        })
+        .flatten()
+    }
+
+    /// Steps `session`'s jobs one foreground turn at a time until none is active.
+    pub fn pump_jobs(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |host, cx| {
+                if host.poll_job(session, cx).is_some() {
+                    host.pump_jobs(session, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Runs `f` with every bound tab checked out, then checks them back in. `None` when the
+    /// window is gone. A panic in `f` is re-raised only after every `Doc` is back in its tab.
+    fn turn<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut AgentService<AppDocHost>, &mut NewTabNames) -> R,
+    ) -> Option<R> {
+        let workspace = self.workspace.upgrade();
+        let service = &mut self.service;
+        let names = &mut self.names;
+        let result = self
+            .window
+            .update(cx, |_, window, cx| {
+                checked_out(service, names, workspace.as_ref(), window, cx, f)
+            })
+            .ok()
+            .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        let gone = std::mem::take(&mut self.service.host_mut().gone);
+        for h in gone {
+            for &session in &self.sessions {
+                if let Some(jobs) = self.service.jobs_mut(session) {
+                    jobs.cancel_document(h);
+                }
+            }
+        }
+        result
+    }
+
+    /// Keeps the tab's path and modified mark in step with a successful `save` (11.6.1).
+    fn after_save(&mut self, session: SessionId, response: &Response, cx: &mut Context<Self>) {
+        let Ok(Output::Saved(saved)) = response.outcome() else {
+            return;
+        };
+        let Some(document) = response.doc_id().and_then(|d| self.document(session, d)) else {
+            return;
+        };
+        let path = PathBuf::from(&saved.path);
+        document.update(cx, |document, cx| {
+            if document.path() != Some(path.as_path()) {
+                document.set_path(path, cx);
+            }
+            let cursor = document.doc().read(cx).history_cursor();
+            document.mark_saved_at(cursor, cx);
+        });
+    }
+}
+
+/// Checks every bound tab out, runs `f`, and checks them back in even when `f` panics, so a
+/// tab never keeps the placeholder and its `Doc` is never stranded in a slot. The panic, if
+/// any, is returned for the caller to re-raise outside GPUI's window update.
+fn checked_out<R>(
+    service: &mut AgentService<AppDocHost>,
+    names: &mut NewTabNames,
+    workspace: Option<&Entity<Workspace>>,
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut AgentService<AppDocHost>, &mut NewTabNames) -> R,
+) -> std::thread::Result<R> {
+    service.host_mut().check_out(workspace, cx);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(service, names)));
+    service.host_mut().check_in(workspace, names, window, cx);
+    result
+}
+
+/// The answer when the host's window has closed.
+fn closed_window() -> Response {
+    Response::new(
+        None,
+        None,
+        Err(AgentError::with_message(
+            ErrorKind::Internal,
+            "the app window is closed",
+        )),
+    )
+    .expect("an error response without a document is valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::test_support::{H, bounds, keys, open};
+    use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, px};
+    use omnia_agent::{
+        ErrorCode, Roots,
+        schema::{
+            ApplyArgs, CloseArgs, EditArgs, EditOp, ItemRef, NoArgs, OrientName,
+            Point as WirePoint, RevArgs,
+        },
+    };
+    use omnia_canvas::tool::ToolState;
+    use omnia_doc::{GRID_NM, ItemId, Orient, PartId, Pt};
+
+    const RESISTOR: &str = "Resistor-IEEE-Standard";
+
+    struct Agent {
+        host: Entity<AgentHost>,
+        session: SessionId,
+    }
+
+    fn attach(h: &H, cx: &mut VisualTestContext) -> Agent {
+        let window = cx.update(|window, _| window.window_handle());
+        let workspace = h.workspace.downgrade();
+        let host = cx.new(|_| AgentHost::new(window, workspace, Policy::headless(Roots::empty())));
+        let session = host.update(cx, |host, _| host.open_session());
+        Agent { host, session }
+    }
+
+    fn call(agent: &Agent, op: Operation, cx: &mut VisualTestContext) -> Response {
+        let req = Request::new(op, None).expect("a valid request");
+        let response = agent
+            .host
+            .update(cx, |host, cx| host.handle(agent.session, &req, cx));
+        cx.run_until_parked();
+        response
+    }
+
+    fn code(response: &Response) -> Option<ErrorCode> {
+        response.outcome().as_ref().err().map(AgentError::code)
+    }
+
+    fn place(designator: &str, at: Pt) -> EditOp {
+        EditOp::PlacePart {
+            symbol: RESISTOR.to_owned(),
+            at: WirePoint(at),
+            orient: OrientName(Orient::IDENTITY),
+            designator: designator.to_owned(),
+            value: "10k".to_owned(),
+        }
+    }
+
+    fn move_r1() -> EditOp {
+        EditOp::Move {
+            items: vec![ItemRef(ItemId::Part(PartId(0)))],
+            delta: WirePoint(Pt { x: 0, y: GRID_NM }),
+            invert_follow: false,
+        }
+    }
+
+    fn apply(doc_id: DocId, expected_revision: u64, op: EditOp) -> Operation {
+        Operation::Apply(ApplyArgs {
+            doc_id,
+            expected_revision,
+            operations: vec![op],
+            preview_id: None,
+        })
+    }
+
+    /// `new`, then one resistor R1 at the origin, in a tab the agent made (revision 1).
+    fn agent_doc_with_r1(h: &H, cx: &mut VisualTestContext) -> (Agent, DocId, Entity<Document>) {
+        let agent = attach(h, cx);
+        let created = call(&agent, Operation::New(NoArgs {}), cx);
+        let doc_id = created.doc_id().expect("new answers its doc id");
+        let r = call(&agent, apply(doc_id, 0, place("R1", Pt::ZERO)), cx);
+        assert_eq!(r.revision(), Some(1), "{:?}", r.outcome());
+        let document = agent
+            .host
+            .read_with(cx, |host, _| host.document(agent.session, doc_id))
+            .expect("the agent's document is a tab");
+        (agent, doc_id, document)
+    }
+
+    fn revision(document: &Entity<Document>, cx: &mut VisualTestContext) -> u64 {
+        cx.update(|_, cx| document.read(cx).doc().read(cx).revision())
+    }
+
+    fn screen(document: &Entity<Document>, at: Pt, cx: &mut VisualTestContext) -> Point<Pixels> {
+        cx.update(|_, cx| {
+            let p = document
+                .read(cx)
+                .canvas()
+                .read(cx)
+                .camera()
+                .world_to_screen(at);
+            Point {
+                x: px(p.x as f32),
+                y: px(p.y as f32),
+            }
+        })
+    }
+
+    fn reason(
+        h: &H,
+        document: &Entity<Document>,
+        cx: &mut VisualTestContext,
+    ) -> Option<GestureBlockReason> {
+        cx.update(|_, cx| GestureGate::active_reason(h.workspace.read(cx), document, cx))
+    }
+
+    fn shift(p: Point<Pixels>, dx: f32, dy: f32) -> Point<Pixels> {
+        Point {
+            x: p.x + px(dx),
+            y: p.y + px(dy),
+        }
+    }
+
+    #[gpui::test]
+    fn ainv13_agent_mutation_during_a_part_drag_is_refused_and_the_revision_does_not_change(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let (agent, d, document) = agent_doc_with_r1(&h, cx);
+        let active = cx.update(|_, cx| h.workspace.read(cx).active_document().cloned());
+        assert_eq!(active.as_ref(), Some(&document), "the agent's tab is shown");
+        let before = cx.update(|_, cx| document.read(cx).doc().read(cx).fork());
+
+        // A person presses on R1 and drags it, without releasing.
+        let r1 = screen(&document, Pt::ZERO, cx);
+        cx.simulate_mouse_move(r1, None, Modifiers::none());
+        cx.simulate_mouse_down(r1, MouseButton::Left, Modifiers::none());
+        let mut at = r1;
+        for _ in 0..4 {
+            at = shift(at, 10.0, 0.0);
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        }
+        cx.run_until_parked();
+        let canvas = cx.update(|_, cx| document.read(cx).canvas().clone());
+        assert!(
+            cx.update(|_, cx| matches!(canvas.read(cx).tool_state(cx), ToolState::Dragging(_))),
+            "the simulated drag is under way"
+        );
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::CanvasTool)
+        );
+
+        // Every mutating request is refused at once, retryably, and changes nothing (AINV13).
+        let refused = [
+            apply(d, 1, move_r1()),
+            Operation::ApplyJob(EditArgs {
+                doc_id: d,
+                expected_revision: 1,
+                operations: vec![move_r1()],
+            }),
+            Operation::Undo(RevArgs {
+                doc_id: d,
+                expected_revision: 1,
+            }),
+        ];
+        for op in refused {
+            let name = op.name();
+            let r = call(&agent, op, cx);
+            assert_eq!(code(&r), Some(ErrorCode::UserGestureInProgress), "{name:?}");
+            assert!(r.outcome().as_ref().unwrap_err().retryable(), "{name:?}");
+            assert_eq!(r.revision(), Some(1), "{name:?}");
+            assert_eq!(
+                revision(&document, cx),
+                1,
+                "{name:?}: the revision does not change"
+            );
+        }
+        assert!(
+            agent
+                .host
+                .read_with(cx, |host, _| host.service().list_jobs(agent.session))
+                .is_empty(),
+            "no job was queued"
+        );
+        cx.update(|_, cx| {
+            assert!(
+                *document.read(cx).doc().read(cx) == before,
+                "AINV4: the document is unchanged"
+            );
+        });
+        // The gesture survived the agent's turns.
+        assert!(
+            cx.update(|_, cx| matches!(canvas.read(cx).tool_state(cx), ToolState::Dragging(_)))
+        );
+
+        // Reads are never blocked by a gesture (AINV3).
+        let validate = call(
+            &agent,
+            Operation::Validate(EditArgs {
+                doc_id: d,
+                expected_revision: 1,
+                operations: vec![move_r1()],
+            }),
+            cx,
+        );
+        assert!(validate.outcome().is_ok(), "{:?}", validate.outcome());
+
+        // Release: the person's drag commits as their own edit (revision 2); the agent's retry
+        // at the new revision then succeeds.
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(reason(&h, &document, cx), None);
+        assert_eq!(revision(&document, cx), 2, "the person's drag committed");
+        let r = call(&agent, apply(d, 2, move_r1()), cx);
+        assert!(r.outcome().is_ok(), "{:?}", r.outcome());
+        assert_eq!(revision(&document, cx), 3);
+    }
+
+    #[gpui::test]
+    fn gesture_gate_names_each_simulated_gesture_and_ignores_hover(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (_agent, _d, document) = agent_doc_with_r1(&h, cx);
+        let empty = screen(&document, Pt::ZERO, cx);
+        let empty = shift(empty, 200.0, 150.0);
+
+        // Hover is not a gesture.
+        cx.simulate_mouse_move(empty, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(reason(&h, &document, cx), None, "hover");
+
+        // A rubber band from empty sheet.
+        cx.simulate_mouse_down(empty, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift(empty, 40.0, 30.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::RubberBand)
+        );
+        cx.simulate_mouse_up(
+            shift(empty, 40.0, 30.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(reason(&h, &document, cx), None, "rubber band released");
+
+        // A middle-button pan.
+        cx.simulate_mouse_down(empty, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift(empty, 30.0, 0.0),
+            MouseButton::Middle,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::CanvasNavigation)
+        );
+        cx.simulate_mouse_up(
+            shift(empty, 30.0, 0.0),
+            MouseButton::Middle,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(reason(&h, &document, cx), None, "pan released");
+
+        // An anchored wire chain blocks; the armed wire tool alone does not.
+        keys(cx, "w");
+        cx.simulate_mouse_move(empty, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            None,
+            "wire tool without an anchor"
+        );
+        cx.simulate_mouse_down(empty, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(empty, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::CanvasTool),
+            "anchored wire"
+        );
+        keys(cx, "escape escape");
+        assert_eq!(reason(&h, &document, cx), None, "wire chain cancelled");
+
+        // A dock splitter drag in the workspace.
+        keys(cx, "ctrl-2");
+        let splitter = bounds(cx, "splitter-bottom").center();
+        cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::WorkspaceDrag)
+        );
+        cx.simulate_mouse_up(
+            shift(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(reason(&h, &document, cx), None, "splitter released");
+    }
+
+    #[gpui::test]
+    fn agent_commits_update_the_tab_share_its_undo_history_and_detach_keeps_tabs(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let (agent, d, document) = agent_doc_with_r1(&h, cx);
+        cx.update(|_, cx| {
+            let doc = document.read(cx);
+            assert_eq!(doc.part_count(cx), 1, "Document::sync saw the commit");
+            assert!(
+                doc.is_modified(cx),
+                "UINV6: the agent's edit marks the tab modified"
+            );
+            assert!(doc.can_undo(cx));
+        });
+        // AD5: the agent's commit is one ordinary step in the shared history.
+        keys(cx, "ctrl-z");
+        assert_eq!(cx.update(|_, cx| document.read(cx).part_count(cx)), 0);
+        let r = call(
+            &agent,
+            Operation::Redo(RevArgs {
+                doc_id: d,
+                expected_revision: revision(&document, cx),
+            }),
+            cx,
+        );
+        assert!(r.outcome().is_ok(), "{:?}", r.outcome());
+        assert_eq!(cx.update(|_, cx| document.read(cx).part_count(cx)), 1);
+
+        // A stale revision is refused and changes nothing (AD4).
+        let rev = revision(&document, cx);
+        let r = call(&agent, apply(d, rev - 1, move_r1()), cx);
+        assert!(
+            matches!(code(&r), Some(ErrorCode::StaleRevision)),
+            "{:?}",
+            r.outcome()
+        );
+        assert_eq!(revision(&document, cx), rev);
+
+        // Detach leaves the person's tab open.
+        let tabs = cx.update(|_, cx| h.workspace.read(cx).documents().len());
+        assert!(
+            agent
+                .host
+                .update(cx, |host, _| host.close_session(agent.session))
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).documents().len()),
+            tabs
+        );
+        assert!(cx.update(|_, cx| h.workspace.read(cx).documents().contains(&document)));
+    }
+
+    #[gpui::test]
+    fn a_panic_mid_turn_returns_every_doc_to_its_tab(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (agent, d, document) = agent_doc_with_r1(&h, cx);
+        let before = cx.update(|_, cx| document.read(cx).doc().read(cx).fork());
+        let window = cx.update(|window, _| window.window_handle());
+        let workspace = h.workspace.clone();
+        let panicked = agent.host.update(cx, |host, cx| {
+            let AgentHost { service, names, .. } = host;
+            window
+                .update(cx, |_, window, cx| {
+                    checked_out(
+                        service,
+                        names,
+                        Some(&workspace),
+                        window,
+                        cx,
+                        |service, _| {
+                            let h = service.doc_handle(agent.session, d).unwrap();
+                            assert!(service.host().doc(h).is_ok(), "the Doc is checked out");
+                            panic!("a service panic mid-turn");
+                        },
+                    )
+                })
+                .unwrap()
+                .is_err()
+        });
+        assert!(panicked);
+        cx.update(|_, cx| {
+            assert!(
+                *document.read(cx).doc().read(cx) == before,
+                "the Doc is back in its tab, not the placeholder"
+            );
+        });
+        // The next turn sees the same document.
+        let r = call(&agent, apply(d, 1, move_r1()), cx);
+        assert!(r.outcome().is_ok(), "{:?}", r.outcome());
+        assert_eq!(revision(&document, cx), 2);
+    }
+
+    #[gpui::test]
+    fn closing_the_dock_mid_splitter_drag_clears_the_workspace_drag(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (_agent, _d, document) = agent_doc_with_r1(&h, cx);
+        keys(cx, "ctrl-2");
+        let splitter = bounds(cx, "splitter-bottom").center();
+        cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            reason(&h, &document, cx),
+            Some(GestureBlockReason::WorkspaceDrag)
+        );
+        // The splitter disappears with its dock, so its drag-end never fires.
+        keys(cx, "ctrl-2");
+        assert!(cx.debug_bounds("splitter-bottom").is_none());
+        assert_eq!(
+            reason(&h, &document, cx),
+            None,
+            "the gate does not wedge closed"
+        );
+    }
+
+    #[gpui::test]
+    fn a_closed_tab_is_document_not_found_and_close_closes_the_agents_tab(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let (agent, d, document) = agent_doc_with_r1(&h, cx);
+        let tabs = cx.update(|_, cx| h.workspace.read(cx).documents().len());
+
+        // A clean agent document closes without the dirty-discard approval; its tab goes.
+        let created = call(&agent, Operation::New(NoArgs {}), cx);
+        let d2 = created.doc_id().unwrap();
+        let second = agent
+            .host
+            .read_with(cx, |host, _| host.document(agent.session, d2))
+            .unwrap();
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).documents().len()),
+            tabs + 1
+        );
+        let r = call(
+            &agent,
+            Operation::Close(CloseArgs {
+                doc_id: d2,
+                discard_unsaved: false,
+                approval: None,
+            }),
+            cx,
+        );
+        assert!(r.outcome().is_ok(), "{:?}", r.outcome());
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).documents().len()),
+            tabs
+        );
+        assert!(!cx.update(|_, cx| h.workspace.read(cx).documents().contains(&second)));
+
+        // The person closes the first agent tab: the agent's handle is gone.
+        cx.update(|window, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.force_close_document(&document, window, cx));
+        });
+        cx.run_until_parked();
+        let r = call(&agent, apply(d, 1, move_r1()), cx);
+        assert_eq!(code(&r), Some(ErrorCode::DocumentNotFound));
+    }
+}

@@ -589,8 +589,34 @@ impl OverlayView {
         self.state.rubber_band()
     }
 
-    pub(crate) fn is_rubber_banding(&self) -> bool {
+    /// Whether a rubber-band selection drag is under way (`GestureBlockReason::RubberBand`,
+    /// mcp-plan.md 11.6.2).
+    pub fn is_rubber_banding(&self) -> bool {
         self.state.is_rubber_banding()
+    }
+
+    /// Whether the tool holds an uncommitted gesture (mcp-plan.md 11.6.2 `CanvasTool`, A4.2):
+    /// a part or segment drag, an anchored wire chain, a pressed place, paste or zoom-area
+    /// drag, or a pointer capture other than a rubber band's (that one is `RubberBand`).
+    /// Hover, an unanchored wire tool and a static selection are not gestures.
+    pub fn has_active_tool_gesture(&self) -> bool {
+        use tool::ToolState;
+        let tool = match self.tools.state() {
+            ToolState::Idle | ToolState::Hovering(_) | ToolState::Labeling(_) => false,
+            ToolState::Dragging(_) | ToolState::DraggingSegment(_) => true,
+            ToolState::Wiring(wire) => wire.start.is_some(),
+            ToolState::Placing(place) => place.pressed,
+            ToolState::Pasting(paste) => paste.pressed,
+            ToolState::ZoomingArea(zoom) => zoom.is_dragging(),
+        };
+        tool || (self.capture.get().is_some() && !self.is_rubber_banding())
+    }
+
+    /// Whether a person's gesture is in progress on this overlay (INV5, AINV13, EINV11): a tool
+    /// gesture, a rubber band or an open inline label editor (mcp-plan.md 11.6.2). The agent
+    /// host refuses mutations while this holds.
+    pub fn has_active_gesture(&self) -> bool {
+        self.has_active_tool_gesture() || self.is_rubber_banding() || self.is_editing_label()
     }
 
     pub fn select_mode(&self) -> SelectMode {
