@@ -10,9 +10,9 @@
 use crate::{
     actions::{
         self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
-        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, InstrumentKind, NewDocument,
-        NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart, PreviousTab, Redo,
-        RunSimulation, Save, SaveAs, ScreenKind, SelectAll, ShowHome, StopSimulation,
+        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, EngineChoice, InstrumentKind,
+        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart, PreviousTab,
+        Redo, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, ShowHome, StopSimulation,
         ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, TransientAnalysis, Undo,
         ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
@@ -50,6 +50,7 @@ use omnia_canvas::{
     tool::{CanvasHistory, Tool, doc_key},
 };
 use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
+use omnia_sim::SolverOptions;
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -217,6 +218,8 @@ struct Sheet {
     status_bar: Entity<StatusBar>,
     /// Live simulation controller, ERC indicator (S3.1), and Results dock panel (S3.5).
     sim_controller: Entity<SimController>,
+    /// Last default simulator engine observed from global [`Prefs`] (`SQ6`, `S4.3`).
+    last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
     results_panel: Entity<ResultsPanel>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
@@ -355,9 +358,11 @@ impl Workspace {
         let tab_strip = cx.new(|_| TabStrip::with_doc_tabs(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
-        // S3.1: live simulation controller + ERC indicator for the status bar.
+        // S3.1 / S4.3: live simulation controller initialized from global Prefs + ERC indicator.
         // S3.5: bottom-dock ResultsPanel mounted into `dock-results`.
-        let sim_controller = cx.new(|_| SimController::new());
+        let (default_engine, solver_options) = validated_simulator_prefs(cx);
+        let sim_controller =
+            cx.new(|_| SimController::with_defaults(default_engine, solver_options));
         let erc_bar = cx.new(|_| ErcBar::new(theme));
         let results_panel = cx.new(|_| ResultsPanel::new());
         panels[Panel::Results as usize].update(cx, |panel, cx| {
@@ -394,7 +399,7 @@ impl Workspace {
             this.sync_clipboard_state(cx);
         });
         let theme_subscription = cx.observe_global::<ActiveTheme>(|this, cx| this.apply_theme(cx));
-        let prefs_subscription = cx.observe_global::<Prefs>(|this, cx| this.apply_wiring_prefs(cx));
+        let prefs_subscription = cx.observe_global::<Prefs>(|this, cx| this.apply_prefs(cx));
         self.sheet = Some(Sheet {
             documents,
             active,
@@ -419,6 +424,7 @@ impl Workspace {
             panels,
             status_bar,
             sim_controller,
+            last_pref_engine: default_engine,
             erc_bar,
             results_panel,
             last_erc_version: None,
@@ -485,8 +491,14 @@ impl Workspace {
         }
     }
 
-    /// Propagates validated [`WiringPrefs`] from [`Prefs`] to every open canvas (`UD14`, `WD12`),
-    /// without notifying `Workspace` or repainting `SheetView` (`UINV2`, `UB3`).
+    /// Propagates validated [`WiringPrefs`] and simulator defaults from [`Prefs`] (`UD14`,
+    /// `WD12`, `SQ6`, `SK2`), without notifying `Workspace` or repainting `SheetView` (`UINV2`,
+    /// `UB3`).
+    fn apply_prefs(&mut self, cx: &mut Context<Self>) {
+        self.apply_wiring_prefs(cx);
+        self.apply_simulator_prefs(cx);
+    }
+
     fn apply_wiring_prefs(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
@@ -500,6 +512,24 @@ impl Workspace {
         for canvas in canvases {
             sync_canvas_wiring_prefs(&canvas, prefs, cx);
         }
+    }
+
+    fn apply_simulator_prefs(&mut self, cx: &mut Context<Self>) {
+        let (next_engine, next_options) = validated_simulator_prefs(cx);
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let engine_changed = sheet.last_pref_engine != next_engine;
+        sheet.last_pref_engine = next_engine;
+        let controller = sheet.sim_controller.clone();
+        controller.update(cx, |controller, cx| {
+            if controller.solver_options() != next_options {
+                controller.set_solver_options(next_options);
+            }
+            if engine_changed {
+                controller.select_engine(next_engine, cx);
+            }
+        });
     }
 
     /// Shows the document name in the drawn and the window title (UD1), scans for leftover recovery
@@ -3415,6 +3445,20 @@ fn validated_wiring_prefs(cx: &App) -> WiringPrefs {
     cx.try_global::<Prefs>()
         .and_then(|prefs| prefs.validate().ok())
         .unwrap_or_default()
+}
+
+/// Returns validated simulator defaults `(EngineChoice, SolverOptions)` from global [`Prefs`]
+/// (`SQ6`, `SK2`, `S4.3`).
+fn validated_simulator_prefs(cx: &App) -> (EngineChoice, SolverOptions) {
+    let Some(prefs) = cx.try_global::<Prefs>() else {
+        return (EngineChoice::default(), SolverOptions::INTERACTIVE);
+    };
+    let engine = prefs.simulator.engine.into();
+    let options = prefs
+        .simulator
+        .to_solver_options()
+        .unwrap_or(SolverOptions::INTERACTIVE);
+    (engine, options)
 }
 
 /// Pushes `prefs` onto `canvas` only when its current [`WiringPrefs`] differ, avoiding

@@ -1302,8 +1302,14 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
     ),
     ContrastPair::icon(
         "first_boot",
-        "reserved card icon",
+        "reserved card and simulator status icon",
         ThemeToken::TextSecondary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "first_boot",
+        "verified simulator status icon",
+        ThemeToken::TextPrimary,
         ThemeToken::BgPanel,
     ),
     ContrastPair::text(
