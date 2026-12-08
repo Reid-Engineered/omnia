@@ -56,6 +56,10 @@ name = "icons"
 harness = false
 
 [[test]]
+name = "instruments_golden"
+harness = false
+
+[[test]]
 name = "scale"
 harness = false
 
