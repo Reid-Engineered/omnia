@@ -42,7 +42,7 @@ pub use jobs::{
     JobRegistry, NoopProgress, ProgressSink, StepJob, StepOutcome, run_job_steps,
 };
 pub use schema::{JobId, JobPhase, JobState, Operation, Output, Progress, Request, Response};
-pub use service::{AgentService, Form, SessionId, in_form};
+pub use service::{AgentService, Form, SessionDoc, SessionId, in_form};
 
 /// Schema version string carried by every response (AK7).
 pub const SCHEMA: &str = "omnia.agent/1";

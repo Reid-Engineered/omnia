@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod agent_host;
+pub mod agent_ipc;
 pub mod approval;
 pub mod assets;
 pub mod chrome;
@@ -126,6 +127,9 @@ struct PrefsInstallOutcome {
     warning: Option<(SharedString, SharedString)>,
 }
 
+struct GlobalAgentIpc(Option<agent_ipc::AgentIpcHandle>);
+impl gpui::Global for GlobalAgentIpc {}
+
 fn open_shell_window(
     cx: &mut App,
     frames: Option<NonZeroU64>,
@@ -166,6 +170,8 @@ fn open_shell_window(
     })
     .detach();
     let bounds = chrome::title_bar::default_window_bounds(cx);
+    let mut agent_workspace = None;
+    let mut agent_shell = None;
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
         let workspace = match target {
             LaunchTarget::FirstBoot | LaunchTarget::Home => {
@@ -183,19 +189,54 @@ fn open_shell_window(
                 }
             }
         };
+        agent_workspace = Some(workspace.clone());
         if let Some((title, detail)) = prefs_outcome.warning {
             workspace.update(cx, |ws, cx| {
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
             });
         }
-        match target {
+        let shell = match target {
             LaunchTarget::FirstBoot => {
                 cx.new(|cx| Shell::new_on_first_boot(workspace, frames, window, cx))
             }
             LaunchTarget::Home => cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx)),
             LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
-        }
+        };
+        agent_shell = Some(shell.clone());
+        shell
     })?;
+    if frames.is_none()
+        && let (Some(ws), Some(shell)) = (agent_workspace, agent_shell)
+        && !cx.has_global::<GlobalAgentIpc>()
+    {
+        let host = cx.new(|_| {
+            agent_host::AgentHost::new(
+                window.into(),
+                ws.downgrade(),
+                approval::app_policy(omnia_agent::Roots::empty()),
+            )
+        });
+        host.update(cx, |host, cx| {
+            host.set_shell(shell.downgrade(), cx);
+        });
+        match agent_ipc::start_default(host, cx) {
+            Ok(handle) => {
+                cx.set_global(GlobalAgentIpc(Some(handle)));
+                cx.on_app_quit(|cx| {
+                    if cx.has_global::<GlobalAgentIpc>()
+                        && let Some(mut handle) = cx.global_mut::<GlobalAgentIpc>().0.take()
+                    {
+                        handle.shutdown_with_cx(cx);
+                    }
+                    async {}
+                })
+                .detach();
+            }
+            Err(err) => {
+                eprintln!("omnia-app: local agent channel disabled: {err}");
+            }
+        }
+    }
     cx.activate(true);
     Ok(window)
 }

@@ -18,10 +18,12 @@ use std::{
 };
 
 use omnia_agent::{
-    AgentError, AgentService, ErrorKind, MAX_REQUEST_BYTES, Request, Response, SessionId,
+    AgentError, AgentService, ErrorKind, Form, MAX_REQUEST_BYTES, Request, Response, SessionId,
     error::Limit, schema::parse_envelope,
 };
 use serde_json::Value;
+
+use crate::bridge::BridgeClient;
 
 /// One frame of input: a line without its terminator, or the whole input for `omnia call -`.
 ///
@@ -200,24 +202,71 @@ fn is_json_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
+/// Serves `input` line by line over an attached app-mode [`BridgeClient`], writing one response
+/// line per request to `out` and flushing after each.
+pub(crate) fn serve_attached(
+    bridge: &BridgeClient,
+    mut input: impl BufRead + Send + 'static,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("jsonl-stdin".into())
+        .spawn(move || {
+            loop {
+                match read_frame(&mut input, Some(b'\n')) {
+                    Ok(None) => break,
+                    frame => {
+                        let failed = frame.is_err();
+                        if sender.send(frame.map(|f| f.expect("not EOF"))).is_err() || failed {
+                            break;
+                        }
+                    }
+                }
+            }
+        })?;
+    loop {
+        let frame = match receiver.recv() {
+            Ok(frame) => frame?,
+            Err(_) => return Ok(()),
+        };
+        let frame = frame.without_cr();
+        if !frame.oversized() && frame.bytes().iter().all(|b| is_json_space(*b)) {
+            continue;
+        }
+        let line = answer_with(&frame, |request| bridge.request(Form::Envelope, request))?;
+        out.write_all(line.as_bytes())?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+}
+
 /// The response line for one input line.
 pub(crate) fn answer(service: &mut AgentService, session: SessionId, frame: &Frame) -> String {
+    answer_with(frame, |request| Ok(service.handle(session, request)))
+        .expect("in-process service never fails I/O")
+}
+
+fn answer_with(
+    frame: &Frame,
+    dispatch: impl FnOnce(&Request) -> io::Result<Response>,
+) -> io::Result<String> {
     if frame.oversized() {
-        return refusal(frame.limit_error()).to_json();
+        return Ok(refusal(frame.limit_error()).to_json());
     }
     let value = match parse_envelope(frame.bytes()) {
         Ok(value) => value,
-        Err(error) => return refusal(error).to_json(),
+        Err(error) => return Ok(refusal(error).to_json()),
     };
     let (id, envelope) = match lift_id(value) {
         Ok(parts) => parts,
-        Err(error) => return refusal(error).to_json(),
+        Err(error) => return Ok(refusal(error).to_json()),
     };
     let response = match Request::from_envelope_value(envelope) {
-        Ok(request) => service.handle(session, &request),
+        Ok(request) => dispatch(&request)?,
         Err(error) => refusal(error),
     };
-    echo(id.as_ref(), &response.to_json())
+    Ok(echo(id.as_ref(), &response.to_json()))
 }
 
 /// Takes the JSON-lines `id` off an envelope parsed by `parse_strict`. Anything that is not an
