@@ -11,14 +11,16 @@
 
 use crate::actions::{AnalysisChoice, EngineChoice, SimState};
 use gpui::{Context, Entity, EventEmitter};
-use omnia_circuit::Circuit;
+use omnia_circuit::{Bindings, Circuit};
 use omnia_doc::{Doc, DocLineage};
 use omnia_sim::{
-    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, SimEngine, SimError,
-    SimResult, SimRunHandle, SimState as EngineState, StaleBindings, blocks_run, run_erc,
+    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, MAX_PROBES, ProbeSpec,
+    SimEngine, SimError, SimResult, SimRunHandle, SimState as EngineState, StaleBindings,
+    blocks_run, run_erc,
 };
 use omnia_symbols::SymbolLibrary;
 use std::{
+    collections::BTreeSet,
     fmt,
     sync::{
         Arc, Mutex, TryLockError,
@@ -161,6 +163,58 @@ fn analysis_spec_for(choice: AnalysisChoice, doc: &Doc) -> Analysis {
     }
 }
 
+/// Collects deterministic voltage probes for connected non-ground nets (`SD4`, `SD7`, `SK12`),
+/// prioritizing explicitly labelled nets before unlabelled nets up to [`MAX_PROBES`].
+fn collect_default_probes(doc: &Doc, bindings: &Bindings<'_>) -> Vec<ProbeSpec> {
+    let mut labelled: Vec<(String, omnia_doc::NetId)> = Vec::new();
+    let mut unlabelled: Vec<omnia_doc::NetId> = Vec::new();
+
+    for bnet in bindings.nets() {
+        if bnet.is_ground_reference() || bnet.pins.is_empty() {
+            continue;
+        }
+        let best_label = bnet
+            .labels
+            .iter()
+            .filter_map(|&id| doc.label(id))
+            .map(|label| label.text.trim())
+            .filter(|text| !text.is_empty())
+            .min();
+        if let Some(label) = best_label {
+            labelled.push((label.to_owned(), bnet.net));
+        } else {
+            unlabelled.push(bnet.net);
+        }
+    }
+
+    labelled.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut used_names: BTreeSet<String> = BTreeSet::new();
+    let mut probes: Vec<ProbeSpec> = Vec::new();
+
+    let mut push_unique = |base: String, net: omnia_doc::NetId| {
+        if probes.len() >= MAX_PROBES {
+            return;
+        }
+        let mut candidate = format!("V({base})");
+        let mut suffix = 2usize;
+        while !used_names.insert(candidate.to_ascii_lowercase()) {
+            candidate = format!("V({base}_{suffix})");
+            suffix += 1;
+        }
+        probes.push(ProbeSpec::net_id_voltage(candidate, net));
+    };
+
+    for (label, net) in labelled {
+        push_unique(label, net);
+    }
+    for (idx, net) in unlabelled.into_iter().enumerate() {
+        push_unique(format!("N{}", idx + 1), net);
+    }
+
+    probes
+}
+
 pub struct SimController {
     analysis: AnalysisChoice,
     engine: EngineChoice,
@@ -173,6 +227,8 @@ pub struct SimController {
     erc: Vec<ErcDiagnostic>,
     /// Pair captured with the snapshot the current/last run was lowered from (`XD7`).
     run_pair: Option<(DocLineage, u64)>,
+    /// Monotonic counter bumped whenever `last_result` is set or cleared.
+    result_version: u64,
     /// Completed result from the last run, cleared on new run or stale invalidation.
     last_result: Option<SimResult>,
     /// Handle slot for the current run. Replaced on stop/clear so off-thread teardown
@@ -217,6 +273,7 @@ impl SimController {
             erc_version: 0,
             erc: Vec::new(),
             run_pair: None,
+            result_version: 0,
             last_result: None,
             handle: Arc::new(Mutex::new(None)),
             handle_installed: false,
@@ -267,6 +324,11 @@ impl SimController {
     /// `true` when displayed results no longer match the live document (`XD7`).
     pub fn results_stale(&self, live_pair: (DocLineage, u64)) -> bool {
         self.run_pair.is_some_and(|pair| pair != live_pair)
+    }
+
+    /// Monotonic version of the stored `last_result`.
+    pub fn result_version(&self) -> u64 {
+        self.result_version
     }
 
     /// Last completed simulation result, if any and not yet invalidated.
@@ -373,7 +435,9 @@ impl SimController {
         self.cancel_active_handle(cx);
         let cancelled = Arc::new(AtomicBool::new(false));
         self.prepare_cancelled = cancelled.clone();
-        self.last_result = None;
+        if self.last_result.take().is_some() {
+            self.result_version += 1;
+        }
         self.run_pair = Some(pair);
         self.run_gen += 1;
         let generation = self.run_gen;
@@ -394,7 +458,8 @@ impl SimController {
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
-            let (ir, _map) = omnia_sim::CircuitIr::lower(&snapshot, &bindings, &analysis, &[])
+            let probes = collect_default_probes(&snapshot, &bindings);
+            let (ir, _map) = omnia_sim::CircuitIr::lower(&snapshot, &bindings, &analysis, &probes)
                 .map_err(SimFailure::Lower)?;
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
@@ -584,6 +649,9 @@ impl SimController {
                 match result {
                     Ok(sim_result) => {
                         this.last_result = Some(sim_result);
+                        this.result_version += 1;
+                        cx.emit(SimEvent::StateChanged);
+                        cx.notify();
                     }
                     Err(error) => {
                         this.run_pair = None;
@@ -700,7 +768,9 @@ impl SimController {
         self.run_gen += 1;
         if !matches!(self.phase, SimPhase::Stale) {
             self.run_pair = None;
-            self.last_result = None;
+            if self.last_result.take().is_some() {
+                self.result_version += 1;
+            }
             self.phase = SimPhase::Idle;
         }
         cx.emit(SimEvent::StateChanged);
@@ -714,7 +784,9 @@ impl SimController {
         self.run_gen += 1;
         self.erc_gen += 1;
         self.run_pair = None;
-        self.last_result = None;
+        if self.last_result.take().is_some() {
+            self.result_version += 1;
+        }
         self.erc.clear();
         self.erc_pair = None;
         self.erc_version += 1;
@@ -743,7 +815,9 @@ impl SimController {
                 self.run_gen += 1;
             }
             if was_running || matches!(self.phase, SimPhase::Completed { .. }) {
-                self.last_result = None;
+                if self.last_result.take().is_some() {
+                    self.result_version += 1;
+                }
                 self.phase = SimPhase::Stale;
                 state_changed = true;
             }
