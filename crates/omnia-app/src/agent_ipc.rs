@@ -96,10 +96,7 @@ impl AgentIpcHandle {
             let _ = handle.join();
         }
         let _ = fs::remove_file(&self.state.token_path);
-        #[cfg(unix)]
-        {
-            let _ = fs::remove_file(&self.state.endpoint);
-        }
+        cleanup_endpoint(&self.state.endpoint);
     }
 
     /// Stops the listener via [`Self::shutdown`] and synchronously closes all remaining attached
@@ -123,6 +120,17 @@ fn close_remaining_sessions(host: &Entity<AgentHost>, state: &ServerState, cx: &
             host.close_session(session);
         }
     });
+}
+
+fn cleanup_endpoint(endpoint: &str) {
+    #[cfg(unix)]
+    {
+        let _ = fs::remove_file(endpoint);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = endpoint;
+    }
 }
 
 impl Drop for AgentIpcHandle {
@@ -152,11 +160,8 @@ pub fn start_in_dir(
     let pid = std::process::id();
     let token_path = runtime_dir.join("agent.token");
     let (listener, endpoint) = bind_platform_listener(&runtime_dir, pid)?;
-    if let Err(err) = write_token_file_atomic(&token_path, pid, &endpoint, &token) {
-        #[cfg(unix)]
-        let _ = fs::remove_file(&endpoint);
-        return Err(err);
-    }
+    write_token_file_atomic(&token_path, pid, &endpoint, &token)
+        .inspect_err(|_| cleanup_endpoint(&endpoint))?;
 
     let queue = Arc::new(AsyncQueue::new());
     let state = Arc::new(ServerState {
