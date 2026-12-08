@@ -1,16 +1,34 @@
 <#
 .SYNOPSIS
-Builds checksum-pinned SD12 libngspice-0.dll on Windows using MSYS2 UCRT64 and audits its
-DLL imports (sim-plan.md SD12, SINV11, SQ9; verified configure flags from S0.3).
+Builds checksum-pinned SD12 libngspice-0.dll on Windows using MSYS2 UCRT64, audits its DLL
+imports, and (with -BundleDir) packages the SD12 release bundle (sim-plan.md SD12, SINV11, SQ9;
+sim-roadmap.md S1.6 / S4.2; verified configure flags from S0.3).
+
+.DESCRIPTION
+Build mode (default; what CI calls) writes <OutDir>\libngspice-0.dll, libngspice.sha256,
+audit.txt, build.stamp and the exempt MinGW runtime DLLs the library imports.
+
+-BundleDir <dir> additionally assembles <dir>\omnia-ngspice-<ver>-windows-<arch>\ and a .zip of
+it: the replaceable libngspice-0.dll (+ exempt runtime DLLs), omnia-ngspice-worker.exe
+(default <repo>\target\release\omnia-ngspice-worker.exe; build it with
+`cargo build --release --locked -p omnia-ngspice-worker`), the unmodified source tarball, this
+recipe, licence texts, the LGPLv2.1 s.6 replacement notice, AUDIT.txt and MANIFEST.sha256. The
+import audit runs on every binary in the bundle and the script throws on any disallowed
+dependency.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 -OutDir ngspice-artifact
+
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 -OutDir ngspice-artifact -BundleDir bundles
 #>
 [CmdletBinding()]
 param(
     [string]$OutDir = "ngspice-artifact",
     [string]$WorkDir = (Join-Path ([System.IO.Path]::GetTempPath()) "omnia-ngspice-build"),
-    [string]$MsysRoot = "C:\msys64"
+    [string]$MsysRoot = "C:\msys64",
+    [string]$BundleDir = "",
+    [string]$WorkerExe = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +37,10 @@ Set-StrictMode -Version Latest
 $NgspiceVer = "47"
 $NgspiceUrl = "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/$NgspiceVer/ngspice-$NgspiceVer.tar.gz"
 $NgspiceSha256 = "894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f"
+
+# Fixed so ngspice's embedded build date (configure honours SOURCE_DATE_EPOCH) does not depend on
+# when the build ran. 1735689600 = 2025-01-01T00:00:00Z.
+$BuildEpoch = "1735689600"
 
 $ConfigureFlags = @(
     "--disable-dependency-tracking",
@@ -50,10 +72,60 @@ $BuildSubdirs = @(
     "src/xspice/idn"
 )
 
-$StampInput = "os=windows-ucrt64`nver=$NgspiceVer`nsha256=$NgspiceSha256`ncflags=-O2`nflags=$($ConfigureFlags -join ' ')`nsubdirs=$($BuildSubdirs -join ' ')`n"
+# Allowed imports of libngspice-0.dll: Windows system / UCRT DLLs only (SD12).
+$AllowedSystemRegex = '^(advapi32|kernel32|shell32|shlwapi|user32|msvcrt|ucrtbase|ws2_32|bcrypt|ole32|api-ms-win-crt-[a-z0-9-]+)\.dll$'
+# Compiler / C++ / pthread runtimes, exempt under SD12/SINV11 and shipped beside the library.
+$ExemptMinGw = @("libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")
+# Allowed imports of omnia-ngspice-worker.exe (a Rust MSVC-target binary): Windows system DLLs,
+# the UCRT / API sets, and the Microsoft C/C++ runtime. Anything named lib*.dll (MinGW, GPL/LGPL
+# ports) is refused outright.
+$AllowedWorkerRegex = '^(advapi32|kernel32|ntdll|user32|shell32|ole32|oleaut32|ws2_32|bcrypt|userenv|crypt32|secur32|ncrypt|msvcrt|ucrtbase|vcruntime140|vcruntime140_1|msvcp140|api-ms-win-[a-z0-9-]+|ext-ms-win-[a-z0-9-]+)\.dll$'
+$ForbiddenWorkerRegex = '^lib.*\.dll$'
+
+$StampInput = "os=windows-ucrt64`nver=$NgspiceVer`nsha256=$NgspiceSha256`ncflags=-O2`nflags=$($ConfigureFlags -join ' ')`nsubdirs=$($BuildSubdirs -join ' ')`nepoch=$BuildEpoch`n"
 $Sha = [System.Security.Cryptography.SHA256]::Create()
 $BuildStamp = ([BitConverter]::ToString($Sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($StampInput))) -replace '-', '').ToLowerInvariant()
 $Sha.Dispose()
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+function Write-Utf8Lf([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+}
+
+function Get-Sha256Hex([string]$Path) {
+    return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# Returns the DLL names a PE file imports, via MSYS2 binutils `objdump -p`.
+function Get-PeImports([string]$Path) {
+    $objdump = Join-Path $MsysRoot "ucrt64\bin\objdump.exe"
+    if (-not (Test-Path $objdump)) {
+        $objdump = Join-Path $MsysRoot "usr\bin\objdump.exe"
+    }
+    if (-not (Test-Path $objdump)) {
+        throw "objdump.exe not found under $MsysRoot (install mingw-w64-ucrt-x86_64-binutils)."
+    }
+    $lines = & $objdump -p $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "objdump -p failed for $Path (exit code $LASTEXITCODE)"
+    }
+    $names = @()
+    foreach ($line in $lines) {
+        if ($line -match 'DLL Name:\s*(\S+)') {
+            $names += $Matches[1]
+        }
+    }
+    return $names
+}
+
+function Convert-ToMsysPath([string]$WinPath) {
+    $resolved = $WinPath -replace '\\', '/'
+    if ($resolved -match '^([A-Za-z]):/(.*)$') {
+        return "/$($Matches[1].ToLowerInvariant())/$($Matches[2])"
+    }
+    return $resolved
+}
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
@@ -62,7 +134,10 @@ $WorkDirAbs = (Resolve-Path $WorkDir).Path
 
 $OutDll = Join-Path $OutDirAbs "libngspice-0.dll"
 $OutStamp = Join-Path $OutDirAbs "build.stamp"
-if ((Test-Path $OutDll) -and (Test-Path $OutStamp) -and ((Get-Content -Raw $OutStamp).Trim() -eq $BuildStamp)) {
+$Cached = (Test-Path $OutDll) -and (Test-Path $OutStamp) -and ((Get-Content -Raw $OutStamp).Trim() -eq $BuildStamp)
+$Bundling = $BundleDir -ne ""
+
+if ($Cached -and -not $Bundling) {
     Write-Host "==> Reusing cached $OutDll (stamp=$($BuildStamp.Substring(0, 12)))"
     exit 0
 }
@@ -70,6 +145,16 @@ if ((Test-Path $OutDll) -and (Test-Path $OutStamp) -and ((Get-Content -Raw $OutS
 $MsysBash = Join-Path $MsysRoot "usr\bin\bash.exe"
 if (-not (Test-Path $MsysBash)) {
     throw "MSYS2 bash not found at $MsysBash. Install MSYS2 or pass -MsysRoot."
+}
+
+if ($Bundling) {
+    if ($WorkerExe -eq "") {
+        $WorkerExe = Join-Path $RepoRoot "target\release\omnia-ngspice-worker.exe"
+    }
+    if (-not (Test-Path $WorkerExe)) {
+        throw "omnia-ngspice-worker.exe not found at $WorkerExe (run: cargo build --release --locked -p omnia-ngspice-worker, or pass -WorkerExe)."
+    }
+    $WorkerExe = (Resolve-Path $WorkerExe).Path
 }
 
 $Tarball = Join-Path $WorkDirAbs "ngspice-$NgspiceVer.tar.gz"
@@ -91,29 +176,26 @@ if (-not (Test-Path $Tarball)) {
 }
 
 Write-Host "==> Verifying tarball SHA-256..."
-$ActualSha = (Get-FileHash -Path $Tarball -Algorithm SHA256).Hash.ToLowerInvariant()
+$ActualSha = Get-Sha256Hex $Tarball
 if ($ActualSha -ne $NgspiceSha256) {
     Remove-Item -Force -ErrorAction SilentlyContinue $Tarball
     throw "Tarball SHA-256 mismatch: got $ActualSha, expected $NgspiceSha256"
 }
 
-function Convert-ToMsysPath([string]$WinPath) {
-    $resolved = $WinPath -replace '\\', '/'
-    if ($resolved -match '^([A-Za-z]):/(.*)$') {
-        return "/$($Matches[1].ToLowerInvariant())/$($Matches[2])"
-    }
-    return $resolved
-}
-
 $WorkMsys = Convert-ToMsysPath $WorkDirAbs
 $OutMsys = Convert-ToMsysPath $OutDirAbs
-$FlagsJoined = $ConfigureFlags -join ' '
-$SubdirsJoined = $BuildSubdirs -join ' '
+$env:MSYSTEM = "UCRT64"
+$env:CHERE_INVOKING = "1"
 
-$BuildScript = @"
+if (-not $Cached) {
+    $FlagsJoined = $ConfigureFlags -join ' '
+    $SubdirsJoined = $BuildSubdirs -join ' '
+
+    $BuildScript = @"
 set -euo pipefail
 unset INCLUDE LIB LIBPATH
 export PATH="/ucrt64/bin:/usr/bin:`$PATH"
+export SOURCE_DATE_EPOCH="$BuildEpoch" TZ=UTC LC_ALL=C
 WORK="$WorkMsys"
 OUT="$OutMsys"
 SRC="`$WORK/ngspice-$NgspiceVer"
@@ -153,37 +235,30 @@ if [ -z "`$DLL" ] || [ ! -f "`$DLL" ]; then
 fi
 
 cp -f "`$DLL" "`$OUT/libngspice-0.dll"
-objdump -p "`$OUT/libngspice-0.dll" | grep -i 'DLL Name:' > "`$OUT/audit.txt"
 "@
 
-$BuildScriptPath = Join-Path $WorkDirAbs "run-build.sh"
-[System.IO.File]::WriteAllText($BuildScriptPath, ($BuildScript -replace "`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
-$BuildScriptMsys = Convert-ToMsysPath $BuildScriptPath
+    $BuildScriptPath = Join-Path $WorkDirAbs "run-build.sh"
+    Write-Utf8Lf $BuildScriptPath $BuildScript
+    $BuildScriptMsys = Convert-ToMsysPath $BuildScriptPath
 
-Write-Host "==> Configuring and building libngspice-0.dll via MSYS2 UCRT64 (stamp=$($BuildStamp.Substring(0, 12)))..."
-$env:MSYSTEM = "UCRT64"
-$env:CHERE_INVOKING = "1"
-& $MsysBash -lc "bash '$BuildScriptMsys'"
-if ($LASTEXITCODE -ne 0) {
-    throw "MSYS2 ngspice build failed with exit code $LASTEXITCODE"
-}
-
-Write-Host "==> Auditing DLL imports (SD12/SINV11)..."
-$AuditFile = Join-Path $OutDirAbs "audit.txt"
-$DllLines = Get-Content $AuditFile
-$ExemptMinGw = @("libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")
-$AllowedSystemRegex = '^(advapi32|kernel32|shell32|shlwapi|user32|msvcrt|ucrtbase|ws2_32|bcrypt|ole32|api-ms-win-crt-[a-z0-9-]+)\.dll$'
-
-$ImportedDlls = @()
-foreach ($line in $DllLines) {
-    if ($line -match 'DLL Name:\s*(\S+)') {
-        $ImportedDlls += $Matches[1]
+    Write-Host "==> Configuring and building libngspice-0.dll via MSYS2 UCRT64 (stamp=$($BuildStamp.Substring(0, 12)))..."
+    & $MsysBash -lc "bash '$BuildScriptMsys'"
+    if ($LASTEXITCODE -ne 0) {
+        throw "MSYS2 ngspice build failed with exit code $LASTEXITCODE"
     }
 }
 
+# ---------------------------------------------------------------------------------------------
+# Linked-library audit (SD12 / SINV11). Throws on any disallowed import.
+# ---------------------------------------------------------------------------------------------
+Write-Host "==> Auditing DLL imports (SD12/SINV11)..."
+$ImportedDlls = @(Get-PeImports $OutDll)
+$AuditLines = @("=== libngspice-0.dll ($((Get-Item $OutDll).Length) bytes, sha256 $(Get-Sha256Hex $OutDll)) ===")
+$RuntimeDlls = @()
 foreach ($dll in $ImportedDlls) {
     $lower = $dll.ToLowerInvariant()
     if ($lower -match $AllowedSystemRegex) {
+        $AuditLines += "DLL Name: $dll  [windows system / UCRT]"
         continue
     }
     if ($ExemptMinGw -contains $lower) {
@@ -193,23 +268,222 @@ foreach ($dll in $ImportedDlls) {
             throw "Required exempt MinGW runtime DLL '$dll' imported by libngspice-0.dll was not found at $srcRuntime"
         }
         Copy-Item -Force $srcRuntime (Join-Path $OutDirAbs $dll)
+        $RuntimeDlls += $dll
+        $AuditLines += "DLL Name: $dll  [exempt compiler/pthread runtime, shipped beside the library]"
         continue
     }
     Remove-Item -Force -ErrorAction SilentlyContinue $OutDll
     throw "Forbidden non-system DLL imported by libngspice-0.dll (SD12/SINV11): $dll"
 }
+$AuditLines += "PASS: libngspice-0.dll imports only allowlisted system DLLs and exempt runtimes."
+Write-Utf8Lf (Join-Path $OutDirAbs "audit.txt") (($AuditLines -join "`n") + "`n")
 
-$DllSha = (Get-FileHash -Path $OutDll -Algorithm SHA256).Hash.ToLowerInvariant()
-[System.IO.File]::WriteAllText(
-    (Join-Path $OutDirAbs "libngspice.sha256"),
-    "$DllSha  libngspice-0.dll`n",
-    [System.Text.UTF8Encoding]::new($false)
-)
-[System.IO.File]::WriteAllText(
-    $OutStamp,
-    "$BuildStamp`n",
-    [System.Text.UTF8Encoding]::new($false)
-)
+$DllSha = Get-Sha256Hex $OutDll
+if (-not $Cached) {
+    [System.IO.File]::WriteAllText(
+        (Join-Path $OutDirAbs "libngspice.sha256"),
+        "$DllSha  libngspice-0.dll`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
+    [System.IO.File]::WriteAllText(
+        $OutStamp,
+        "$BuildStamp`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
+}
 
 Write-Host "==> Built and audited: $OutDll ($DllSha)"
 Write-Host "    Imported DLLs: $($ImportedDlls -join ', ')"
+
+if (-not $Bundling) {
+    exit 0
+}
+
+# ---------------------------------------------------------------------------------------------
+# Release bundle (S4.2): replaceable libngspice + omnia-ngspice-worker + licence/source material.
+# ---------------------------------------------------------------------------------------------
+$Arch = switch ($env:PROCESSOR_ARCHITECTURE) {
+    "AMD64" { "x86_64" }
+    "ARM64" { "aarch64" }
+    default { throw "Unsupported architecture for the bundle name: $($env:PROCESSOR_ARCHITECTURE)" }
+}
+New-Item -ItemType Directory -Force -Path $BundleDir | Out-Null
+$BundleRoot = (Resolve-Path $BundleDir).Path
+$BundleName = "omnia-ngspice-$NgspiceVer-windows-$Arch"
+$BundleOut = Join-Path $BundleRoot $BundleName
+Write-Host "==> Assembling bundle $BundleOut"
+
+# Worker audit: it must import only Windows system DLLs and the Microsoft C/C++ runtime.
+$WorkerImports = @(Get-PeImports $WorkerExe)
+$WorkerLines = @("=== omnia-ngspice-worker.exe ($((Get-Item $WorkerExe).Length) bytes, sha256 $(Get-Sha256Hex $WorkerExe)) ===")
+$SystemDir = Join-Path $env:SystemRoot "System32"
+foreach ($dll in $WorkerImports) {
+    $lower = $dll.ToLowerInvariant()
+    if ($lower -match $ForbiddenWorkerRegex) {
+        throw "Forbidden non-system DLL imported by omnia-ngspice-worker.exe (SD12/SINV11): $dll"
+    }
+    if ($lower -match $AllowedWorkerRegex) {
+        $WorkerLines += "DLL Name: $dll  [windows system / UCRT / MSVC runtime]"
+    } elseif (Test-Path (Join-Path $SystemDir $dll)) {
+        $WorkerLines += "DLL Name: $dll  [present in System32]"
+    } else {
+        throw "Non-allowlisted DLL imported by omnia-ngspice-worker.exe (SD12/SINV11): $dll"
+    }
+}
+$WorkerLines += "PASS: omnia-ngspice-worker.exe imports only Windows system DLLs and the MSVC runtime."
+
+if (Test-Path $BundleOut) {
+    Remove-Item -Recurse -Force $BundleOut
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $BundleOut "licenses") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $BundleOut "source") | Out-Null
+
+Copy-Item -Force $WorkerExe (Join-Path $BundleOut "omnia-ngspice-worker.exe")
+Copy-Item -Force $OutDll (Join-Path $BundleOut "libngspice-0.dll")
+foreach ($dll in $RuntimeDlls) {
+    Copy-Item -Force (Join-Path $OutDirAbs $dll) (Join-Path $BundleOut $dll)
+}
+
+$AuditText = "Omnia ngspice bundle linked-library audit (SD12 / SINV11)`n" +
+    "ngspice $NgspiceVer  build stamp $BuildStamp`n`n" +
+    (($AuditLines -join "`n")) + "`n`n" + (($WorkerLines -join "`n")) + "`n"
+Write-Utf8Lf (Join-Path $BundleOut "AUDIT.txt") $AuditText
+Write-Host $AuditText
+
+# Unmodified upstream source (the LGPLv2.1 s.6 source offer is satisfied by shipping it) + recipe.
+Copy-Item -Force $Tarball (Join-Path $BundleOut "source\ngspice-$NgspiceVer.tar.gz")
+Copy-Item -Force (Join-Path $PSScriptRoot "build-ngspice.ps1") (Join-Path $BundleOut "source\build-ngspice.ps1")
+
+# Licence texts from the verified tarball (ngspice COPYING holds the Modified BSD text, the
+# Georgia Tech (XSPICE) public-domain notice and the LGPL v2.1 text that applies to numparam).
+$LicTmp = Join-Path $WorkDirAbs "licenses-extract"
+if (Test-Path $LicTmp) {
+    Remove-Item -Recurse -Force $LicTmp
+}
+New-Item -ItemType Directory -Force -Path $LicTmp | Out-Null
+$TarballMsys = Convert-ToMsysPath $Tarball
+$LicTmpMsys = Convert-ToMsysPath $LicTmp
+& $MsysBash -lc "tar -xzf '$TarballMsys' -C '$LicTmpMsys' ngspice-$NgspiceVer/COPYING ngspice-$NgspiceVer/src/frontend/numparam/readme.txt"
+if ($LASTEXITCODE -ne 0) {
+    throw "Extracting licence files from the ngspice tarball failed (exit code $LASTEXITCODE)"
+}
+Copy-Item -Force (Join-Path $LicTmp "ngspice-$NgspiceVer\COPYING") (Join-Path $BundleOut "licenses\ngspice-COPYING.txt")
+Copy-Item -Force (Join-Path $LicTmp "ngspice-$NgspiceVer\src\frontend\numparam\readme.txt") (Join-Path $BundleOut "licenses\ngspice-numparam-readme.txt")
+foreach ($f in @("LICENSE", "NOTICE", "THIRD_PARTY.md")) {
+    $p = Join-Path $RepoRoot $f
+    if (Test-Path $p) {
+        Copy-Item -Force $p (Join-Path $BundleOut "licenses\Omnia-$f")
+    }
+}
+
+# Licence texts of the redistributed MinGW runtime DLLs, when the MSYS2 packages ship them.
+$MingwLicenseRoot = Join-Path $MsysRoot "ucrt64\share\licenses"
+$MingwCopied = @()
+if (($RuntimeDlls.Count -gt 0) -and (Test-Path $MingwLicenseRoot)) {
+    foreach ($d in (Get-ChildItem -Path $MingwLicenseRoot -Directory | Where-Object { $_.Name -match 'gcc-libs|winpthreads|libwinpthread' })) {
+        Copy-Item -Recurse -Force $d.FullName (Join-Path $BundleOut "licenses\mingw-runtime-$($d.Name)")
+        $MingwCopied += $d.Name
+    }
+}
+$MingwNote = if ($RuntimeDlls.Count -eq 0) {
+    "This bundle redistributes no MinGW runtime DLLs."
+} elseif ($MingwCopied.Count -gt 0) {
+    "Licence texts shipped by the MSYS2 packages are in licenses\mingw-runtime-*: $($MingwCopied -join ', ')."
+} else {
+    "WARNING: the MSYS2 packages' licence directories were not found under $MingwLicenseRoot; add the licence texts for the DLLs above before release."
+}
+if ($MingwNote.StartsWith("WARNING")) {
+    Write-Warning $MingwNote
+}
+Write-Utf8Lf (Join-Path $BundleOut "licenses\MinGW-RUNTIME-NOTICE.txt") @"
+MinGW runtime DLLs beside libngspice-0.dll
+
+SD12 / SINV11 exempt system C and compiler runtimes from the zero third-party GPL/LGPL
+dynamic-library rule. The DLLs shipped here, built by the MSYS2 UCRT64 GCC toolchain, are:
+  $($RuntimeDlls -join "`n  ")
+libstdc++-6.dll and libgcc_s_seh-1.dll are GCC runtime libraries distributed under the GNU GPL
+with the GCC Runtime Library Exception; libwinpthread-1.dll is the mingw-w64 winpthreads library
+under a permissive (MIT/BSD-style) licence (recorded in docs/measurements/S0.3.md).
+Corresponding sources: https://gcc.gnu.org/ and the MSYS2 package sources at
+https://github.com/msys2/MINGW-packages.
+$MingwNote
+"@
+
+Write-Utf8Lf (Join-Path $BundleOut "BUILD-INFO.txt") @"
+Omnia ngspice bundle (sim-plan.md SD12, SINV11; sim-roadmap.md S4.2)
+
+platform         : windows $Arch (MSYS2 UCRT64 build)
+ngspice version  : $NgspiceVer (unmodified upstream release)
+source tarball   : $NgspiceUrl
+source sha256    : $NgspiceSha256
+build stamp      : $BuildStamp
+SOURCE_DATE_EPOCH: $BuildEpoch
+CFLAGS           : -O2
+configure flags  : $($ConfigureFlags -join ' ')
+build subdirs    : $($BuildSubdirs -join ' ')
+                   (src/xspice/icm is skipped: it holds the GPLv2+ table.cm codemodel)
+
+Rebuild: powershell -NoProfile -ExecutionPolicy Bypass -File source\build-ngspice.ps1 -OutDir <dir>
+(build prerequisites: MSYS2 UCRT64 with gcc, binutils, make, bison, flex, diffutils)
+"@
+
+Write-Utf8Lf (Join-Path $BundleOut "REPLACING-LIBNGSPICE.txt") @"
+Replacing libngspice (LGPLv2.1 section 6)
+
+This bundle ships ngspice $NgspiceVer. ngspice is released under the Modified BSD licence, but
+its src/frontend/numparam component is licensed LGPL v2 or later (see licenses\ngspice-COPYING.txt
+and licenses\ngspice-numparam-readme.txt) and is compiled into libngspice-0.dll.
+
+Omnia does not link against libngspice. The Omnia executables contain no LGPL code: the
+omnia-ngspice-worker process loads libngspice-0.dll at run time from the directory it sits in
+(or from the path given with --lib, or the OMNIA_NGSPICE_LIB environment variable).
+libngspice-0.dll is an ordinary shared library that you may replace.
+
+To use your own build:
+  1. Obtain the source: source\ngspice-$NgspiceVer.tar.gz in this bundle is the exact unmodified
+     upstream tarball ($NgspiceSha256). Apply your changes, or use another release.
+  2. Build a shared library with the recipe in BUILD-INFO.txt and source\build-ngspice.ps1.
+  3. Replace libngspice-0.dll in this directory with your build (same file name, keeping the
+     runtime DLLs your build imports beside it), or point OMNIA_NGSPICE_LIB at it. No relinking
+     of any Omnia program is needed.
+
+The replacement must export the ngspice shared-library API (sharedspice.h of ngspice $NgspiceVer).
+Omnia verifies nothing about a replacement beyond loading it; a library built with other flags
+is outside the audited SD12 configuration.
+"@
+
+# MANIFEST.sha256: every other file in the bundle, sorted by path (ordinal), in sha256sum format.
+$Prefix = $BundleOut.TrimEnd('\') + '\'
+$Rels = @()
+foreach ($f in (Get-ChildItem -Path $BundleOut -Recurse -File)) {
+    if ($f.Name -eq "MANIFEST.sha256" -and $f.DirectoryName -eq $BundleOut) {
+        continue
+    }
+    $Rels += ($f.FullName.Substring($Prefix.Length) -replace '\\', '/')
+}
+[System.Array]::Sort($Rels, [System.StringComparer]::Ordinal)
+$ManifestLines = @()
+foreach ($rel in $Rels) {
+    $ManifestLines += "$(Get-Sha256Hex (Join-Path $BundleOut ($rel -replace '/', '\')))  $rel"
+}
+Write-Utf8Lf (Join-Path $BundleOut "MANIFEST.sha256") (($ManifestLines -join "`n") + "`n")
+foreach ($line in (Get-Content (Join-Path $BundleOut "MANIFEST.sha256"))) {
+    $parts = $line -split '  ', 2
+    $actual = Get-Sha256Hex (Join-Path $BundleOut ($parts[1] -replace '/', '\'))
+    if ($actual -ne $parts[0]) {
+        throw "MANIFEST.sha256 verification failed for $($parts[1])"
+    }
+}
+Write-Host "==> Manifest verified: $(Join-Path $BundleOut 'MANIFEST.sha256') ($($Rels.Count) files)"
+
+$Archive = Join-Path $BundleRoot "$BundleName.zip"
+if (Test-Path $Archive) {
+    Remove-Item -Force $Archive
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($BundleOut, $Archive, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+$ArchiveSha = Get-Sha256Hex $Archive
+Write-Utf8Lf "$Archive.sha256" "$ArchiveSha  $BundleName.zip`n"
+
+Write-Host "==> Bundle ready: $BundleOut"
+Write-Host "==> Archive: $Archive ($ArchiveSha)"

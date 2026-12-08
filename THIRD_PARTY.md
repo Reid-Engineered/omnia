@@ -84,3 +84,119 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   NPN and PNP silicon BJT models).
 - `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
   small-signal enhancement NMOS and PMOS MOSFET models).
+
+## ngspice (bundled `libngspice`)
+
+Omnia's reference SPICE engine is [ngspice](https://ngspice.sourceforge.io/) 47, shipped unmodified
+as a replaceable shared library (`libngspice.so` on Linux, `libngspice-0.dll` on Windows) next to
+`omnia-ngspice-worker`, which loads it at run time (`SD12`, `SINV11`). Omnia's own executables and
+Rust crates link no ngspice code.
+
+- **Source:** `ngspice-47.tar.gz`, unmodified,
+  `https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47.tar.gz`,
+  SHA-256 `894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f`. Both build scripts
+  refuse any other tarball.
+- **Recipe:** `scripts/build-ngspice.sh` (Linux) and `scripts/build-ngspice.ps1` (Windows, MSYS2
+  UCRT64) hold the pinned URL, checksum and configure flags (`docs/measurements/S0.3.md`):
+
+  ```sh
+  ./configure --disable-dependency-tracking --with-ngshared --disable-debug --enable-xspice \
+    --disable-cider --disable-klu --disable-osdi --disable-openmp --without-x \
+    --with-readline=no --with-editline=no --with-fftw3=no \
+    ac_cv_header_sndfile_h=no ac_cv_lib_sndfile_sf_command=no \
+    ac_cv_header_samplerate_h=no ac_cv_lib_samplerate_src_process=no CFLAGS="-O2"
+  ```
+
+  Only `src/misc`, `src/maths`, `src/frontend`, `src/spicelib` and `src/xspice/{mif,cm,enh,evt,idn}`
+  are built; `src/xspice/icm` is skipped. `SOURCE_DATE_EPOCH` is fixed in the scripts so the build
+  date inside the library does not vary.
+- **Release bundle** (`--bundle` / `-BundleDir`): `libngspice`, `omnia-ngspice-worker`, the
+  unmodified source tarball, the recipe script, `licenses/`, `BUILD-INFO.txt`,
+  `REPLACING-LIBNGSPICE.txt`, `AUDIT.txt` (linked-library audit of both binaries) and
+  `MANIFEST.sha256` (SHA-256 of every other file in the bundle). The scripts fail without writing
+  a bundle if either binary links a disallowed library.
+
+### Licences, checked against the pinned tarball's `COPYING`
+
+| Part of `ngspice-47` | Licence | In Omnia's `libngspice` |
+| --- | --- | --- |
+| Core (`spicelib`, `frontend`, `maths`, `misc`) | Modified BSD (BSD-3-Clause), Copyright 1985 - 2018, Regents of the University of California and others | Compiled in |
+| `src/maths/sparse` | Unnamed MIT-style licence, compatible with BSD-3-Clause | Compiled in |
+| `src/xspice/{mif,cm,enh,evt,idn}` | Public domain (Georgia Tech Research Corporation notice in `COPYING`) | Compiled in |
+| `src/frontend/parse-bison.*`, `src/spicelib/parser/inpptree-parser.*` | GNU Bison output under the Bison special exception | Compiled in |
+| **`src/frontend/numparam`** (Georg Post, 2002) | **LGPL v2 or later** (file headers and `numparam/readme.txt`; the LGPL v2.1 text is in `COPYING`) | **Compiled in**: upstream `src/Makefile.am` links `libnumparam.la` unconditionally and `./configure` has no switch to drop it |
+| `src/maths/KLU` | LGPL v2 | Excluded (`--disable-klu`) |
+| `src/tclspice.c` | LGPL v2 | Not built (`--with-ngshared`) |
+| `src/osdi` | MPL-2.0 | Excluded (`--disable-osdi`) |
+| `src/xspice/icm/table` (`table.cm`) | GPL v2 or later | Excluded (`src/xspice/icm` is not built) |
+| `src/xspice/vhdl/ghdl_vpi.c`, `src/xspice/verilog/vpi.c` | GPL (file headers) | Not in upstream's `libngspice_la_LIBADD` and not built by the recipe |
+| `fftw3`, `readline`, `editline`, OpenMP, `libsndfile`, `libsamplerate`, X11 | GPL / LGPL system libraries ngspice may auto-detect | Disabled by the flags above; the audit fails if any appears among the library's dependencies |
+
+The owner's decision of 2026-12-02 (`SD12`, `docs/measurements/S0.3.md`) accepts the LGPL `numparam`
+code inside an unmodified, user-replaceable shared library. How the bundle meets LGPL v2.1 section 6
+for it:
+
+- `libngspice` is a separate shared library loaded at run time by `omnia-ngspice-worker`
+  (`libloading`); no Omnia program links it, so a user can replace it with a modified build
+  without relinking anything.
+- The bundle contains the complete, unmodified ngspice source (`source/ngspice-47.tar.gz`), the
+  build recipe, the ngspice `COPYING` (LGPL v2.1 text included) and `numparam` readme under
+  `licenses/`, and `REPLACING-LIBNGSPICE.txt` with the replacement steps.
+- Windows bundles also carry the MinGW runtime DLLs the library imports (`libstdc++-6.dll`,
+  `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`): system compiler runtimes, exempt under `SD12`.
+  `libstdc++` and `libgcc_s` are GPL with the GCC Runtime Library Exception.
+
+The Modified BSD licence text of ngspice (verbatim from `COPYING`, whitespace aside):
+
+```text
+Copyright 1985 - 2018, Regents of the University of California and others
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+The full licence texts (ngspice `COPYING`, including the LGPL v2.1 text) are inside the pinned
+tarball and inside every release bundle under `licenses/`.
+
+## RIS-C
+
+The pure-Rust SPICE engine `omnia-sim-risc` wraps is
+[`risc-c`](https://github.com/Reid-Engineered/RIS-C), pinned to commit
+`1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a` in the workspace `Cargo.toml` (`SD6`, `SQ4`) and
+statically linked into Omnia. BSD-3-Clause, `LICENSE` at that commit:
+
+```text
+Copyright 2026, Rust SPICE contributors
+Portions copyright 1985 - 2018, Regents of the University of California and others
+```
+
+followed by the same three-clause Modified BSD conditions and disclaimer as reproduced for ngspice
+above. RIS-C's `THIRD_PARTY_NOTICES` at that commit records that its device equations follow
+ngspice / Berkeley SPICE (Copyright 1990 Regents of the University of California; Thomas L. Quarles
+1985; diode modifications by Paolo Nenzi, Dietmar Warning and Arpad Buermen; switch reference
+authors Gordon Jacobs and Jon Engelbert), and lists its Rust dependencies Peroxide (MIT OR
+Apache-2.0), faer (MIT), num-complex (MIT OR Apache-2.0) and thiserror (MIT OR Apache-2.0).
+`cargo deny check` rejects any dependency whose licence is outside the allow-list in `deny.toml`
+(no GPL or LGPL), which covers `risc-c` and its transitive crates (`SINV11`).
