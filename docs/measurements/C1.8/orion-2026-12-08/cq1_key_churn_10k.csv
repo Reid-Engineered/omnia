@@ -1,0 +1,2 @@
+case,revisions_recorded,total_facts_recorded,unlabelled_net_rekeys,unlabelled_pin_fact_churn,labelled_net_rekeys,wire_net_rekeys,evicted_entries,oversized_entries
+cq1_key_churn_10k,140,5658,144,204,2,0,0,0

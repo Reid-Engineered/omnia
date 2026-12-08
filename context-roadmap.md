@@ -245,7 +245,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CINV6 passes with negative controls, the specified warm-up and the separately counted oversized journal case; the
   bench runs on a development machine and its numbers are recorded and labelled.
 
-### C1.8 Gate: milestone C1 · needs-human → HC2
+### C1.8 Gate: milestone C1 · done → HC2 (certified 2026-12-08 on Orion; owner-approved amendment)
 - Lane: bench · Depends: C1.7 · Read: section 3
 - Owns: `docs/measurements/C1.8.md` and `docs/measurements/C1.8/`
 - Do: prepare the reference campaign as one command; record development-machine numbers;
@@ -844,3 +844,42 @@ negative checks), byte-identical `local-dev/raw.tar.gz` replay, `cargo test --re
 omnia-circuit` (`106` passed), `cargo clippy -p omnia-circuit --all-targets -- -D warnings`,
 `cargo fmt --all --check`, `cargo deny check`, `python3 -m unittest discover -s .github/wiki`, and
 `git diff --check`; Orion run pending (`HC2` gated). Rule-1 scan clean.
+
+2026-12-08 C1.8 done — Certified `C1.8` (`HC2`, Milestone `C1`) on the Orion reference laptop
+(`orion-laptop`, `Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz`, DMI `20HES0Y906`, Arch Linux
+`7.2.7-arch1-1`, `7.5 GiB` RAM, AC `Mains` online, `performance` governor on all 4 CPUs across
+all 800 before/after snapshots, pinned `rustc 1.98.1` / `cargo 1.98.1`, `--release --locked`) at
+clean `main` commit `c2cba529b0c701da045b170ce98c713f135b7329` following the Bucket 1
+`omnia-circuit` optimizations in PR #294 (`TIMING_BIN` SHA-256
+`1faabaeb10574fe84a9a734b5605d47d47cba1de19d145c5c227753ee02a598c`, `MEM_PROBE_BIN` SHA-256
+`cf9a799b772db18e7d4eb3a8f23e7cf63c0f88efb9325561a319f3636b00483a`). Started remotely under
+`systemd-run --user` (`omnia-c18-owner.service`, `12min 52.108s` runtime; `2026-12-08T19:57:32Z`–
+`2026-12-08T20:05:13Z` timed window) with user GUI apps closed, zero SSH polling during the
+timed window, and `tailscaled` + starting SSH link disclosed; 1-min `loadavg` ranged
+`2.06`–`4.43` (median `2.21`). Archived full Orion evidence under
+`docs/measurements/C1.8/orion-2026-12-08/` and updated `docs/measurements/C1.8.md`,
+`context-plan.md`, and this roadmap: `CB10` resident `10k` heap `25,549,088` B (`24.366 MiB` vs
+`<= 40.000 MiB`: `Circuit` `8,276,768` B / `7.893 MiB`, `Journal` `15,384,864` B / `14.672 MiB`,
+`OutlineCache` `1,887,456` B / `1.800 MiB`); `CB2` `cb2_circuit_build_10k` `17.311 ms` median p99
+(`14.614..24.978`, `< 20.0 ms`); `CB3` `0.000038`–`0.000094 ms` (`0.038`–`0.094 us` vs `<= 50 us`);
+`CB4` `0.001788`–`0.396605 ms` (`<= 0.500 ms`, incl. `cb4_since_lines_10k` `0.375487 ms` and
+`cb4_since_json_10k` `0.396605 ms`); `CB5` `0.147877 ms` `Lines` / `0.130784 ms` `Json`
+(`<= 2.000 ms`); `CB6` `2.570377 ms` `Lines` / `2.575883 ms` `Json` (`<= 5.000 ms`); `XD9`
+`0.218396 ms` cold / `0.304432 ms` incremental; `CB1` standard (`<= 0.200 ms`) `7/7` pass
+(`wire_add/delete` `0.000938`/`0.000977 ms`, `chain_20k_add/delete` `0.060148`/`0.190655 ms`,
+`move_100_wires_apply/undo` `0.105653`/`0.041316 ms`, `move_100_mixed_undo` `0.145646 ms`); `CB1`
+bulk multi-part & `5k` bridge tier (`<= 3.000 ms` per owner-signed `HC2` amendment, `2026-12-08`)
+`7/7` pass (`move_100_mixed_apply` `0.228656 ms`, `label_bridge_add/delete`
+`1.293018`/`1.297878 ms`, `move_100_parts_undo/apply` `1.597274`/`1.864005 ms`, `doc_10k_move_100`
+`1.867118 ms`, `doc_10k_move_100_connected` `2.952634 ms`); post-timing `CB9` / `CINV1`–`CINV10`,
+`CINV12`–`CINV14` release checks passed (`5` in `--test alloc_circuit` + `127` in `omnia-circuit`:
+`lib` `54` + `alloc_circuit` `5` + `bindings` `8` + `findings` `13` + `graph` `10` + `incremental` `4` +
+`invariants` `3` + `views` `26` + `doc` `4`, `132/132` total); `CQ1` churn kept `CK1` default (`144` unlabelled
+rekeys across `140` revs, `204` / `3.61%` pin-fact churn, `0` evicted/oversized); `CQ7` / `apply`
+split tails (`cq7_wire_only_20k_split` `1.930551 ms`, `cb1_doc_chain_20k_delete` `2.417806 ms`,
+`cb1_doc_label_bridge_add/delete` `1.006351`/`1.455194 ms`) deferred to optional `C5.2`.
+Applied owner-signed `HC2` amendment in `context-plan.md` (§3 `CB1` bulk tier `<= 3.0 ms`; §14
+`CQ1`, `CQ7`). Local checks (docs-only branch off CI-green `c2cba52`): `summarize.py --self-test`,
+byte-identical `orion-2026-12-08/raw.tar.gz` and `local-dev/raw.tar.gz` replays, `.github/wiki`
+unit tests, `git diff --check`, and Rule-1 scan passed; full workspace Rust CI left to PR checks.
+Milestones `C2`, `C3`, `C4`, and `C5.1` are now unblocked.
