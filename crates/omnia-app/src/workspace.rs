@@ -241,6 +241,8 @@ struct Sheet {
     scope_streamed_run_gen: Option<u64>,
     /// `true` while `scope_view` currently holds live ring consumers.
     scope_streaming_attached: bool,
+    /// `true` when the attached stream resumed after closing `scope_view` mid-run (`S3.6`).
+    scope_stream_partial: bool,
     /// `true` while `scope_view` displays traces or attached stream data from a run.
     scope_has_data: bool,
     /// Last `SimController::result_version()` mirrored into `scope_view`.
@@ -424,6 +426,7 @@ impl Workspace {
                             .map(|scope| scope.update(cx, |s, cx| s.take_channels(cx)));
                         let streamed_gen = sheet.scope_streamed_run_gen.take();
                         sheet.scope_streaming_attached = false;
+                        sheet.scope_stream_partial = false;
                         sheet.scope_has_data = false;
                         if let (Some((ch_a, ch_b)), Some(run_gen)) = (taken, streamed_gen)
                             && (ch_a.is_some() || ch_b.is_some())
@@ -436,6 +439,7 @@ impl Workspace {
                                         ch_a,
                                         ch_b,
                                         subtitle,
+                                        resumed_after_close: true,
                                     },
                                 );
                             });
@@ -499,6 +503,7 @@ impl Workspace {
             bode_view: None,
             scope_streamed_run_gen: None,
             scope_streaming_attached: false,
+            scope_stream_partial: false,
             scope_has_data: false,
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
@@ -2391,10 +2396,12 @@ impl Workspace {
 
             let mut attached_now = sheet.scope_streaming_attached;
             let mut streamed_gen = sheet.scope_streamed_run_gen;
+            let mut scope_stream_partial = sheet.scope_stream_partial;
             let mut scope_has_data = sheet.scope_has_data;
             let mut next_scope_result_ver = sheet.last_scope_result_version;
 
             if let Some(streams) = pending_streams {
+                let resumed_after_close = streams.resumed_after_close;
                 scope.update(cx, |s, cx| {
                     s.attach_channels(streams.ch_a, streams.ch_b, cx);
                     s.set_subtitle(streams.subtitle, cx);
@@ -2403,6 +2410,7 @@ impl Workspace {
                     }
                 });
                 streamed_gen = Some(run_gen);
+                scope_stream_partial = resumed_after_close;
                 scope_has_data = true;
                 attached_now = !matches!(phase, SimPhase::Completed { .. });
                 if matches!(phase, SimPhase::Completed { .. }) {
@@ -2475,6 +2483,7 @@ impl Workspace {
                             });
                             attached_now = false;
                             streamed_gen = None;
+                            scope_stream_partial = false;
                             scope_has_data = false;
                             next_scope_result_ver = result_ver;
                         } else {
@@ -2497,6 +2506,8 @@ impl Workspace {
                 && (next_scope_result_ver != result_ver || force_scope)
             {
                 let need_static = streamed_gen != Some(run_gen)
+                    || scope_stream_partial
+                    || scope.read(cx).dropped_counts() != (0, 0)
                     || inst_bindings.scope_shared_probe()
                     || force_scope;
                 if need_static {
@@ -2524,6 +2535,7 @@ impl Workspace {
                             });
                             scope_has_data = false;
                         }
+                        scope_stream_partial = false;
                         next_scope_result_ver = result_ver;
                     }
                 } else {
@@ -2534,6 +2546,7 @@ impl Workspace {
             if let Some(sheet) = &mut self.sheet {
                 sheet.scope_streaming_attached = attached_now;
                 sheet.scope_streamed_run_gen = streamed_gen;
+                sheet.scope_stream_partial = scope_stream_partial;
                 sheet.scope_has_data = scope_has_data;
                 sheet.last_scope_result_version = next_scope_result_ver;
             }
@@ -2558,7 +2571,10 @@ impl Workspace {
                 }
                 let extracted = {
                     let ctrl = controller.read(cx);
-                    if let Some(result) = ctrl.last_result() {
+                    if let Some(result) = matches!(phase, SimPhase::Completed { .. })
+                        .then(|| ctrl.last_result())
+                        .flatten()
+                    {
                         let mm = update_mm.is_some().then(|| {
                             match (
                                 inst_bindings.multimeter_pos.as_ref(),

@@ -18,7 +18,10 @@ use std::{
     f64::consts::TAU,
     fs,
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -903,19 +906,35 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
     assert_zero_idle_frames(cx, "after Stop");
     assert_zero_sheet_overlay_paints(&ws, baseline, cx, "after Stop");
 
-    // Non-transient completed run clears prior transient waveforms instead of looking current (P2-2).
-    // First run a full Transient to Completed so Workspace owns live/static scope data, then run DcOp.
-    stream_ctrl.finish_now();
+    // Closing and reopening XSC1 mid-run with 0 tail samples pushed must still populate the full
+    // waveform on completion (`P2-1`), and a subsequent non-transient completed run clears it (`P2-2`).
     click_selector(cx, "toolbar-simulate.run");
     for _ in 0..50 {
-        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. })) {
+        if cx.update(|_, cx| {
+            matches!(controller.read(cx).phase(), SimPhase::Running { .. })
+                && !stream_ctrl.inner.lock().unwrap().rings.is_empty()
+        }) {
             assert_eq!(stream_ctrl.push_wave(400, 0, 723.4), 400);
-            stream_ctrl.finish_now();
+            let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
         cx.run_until_parked();
     }
+    click_selector(cx, "instrument-frame-oscilloscope-close");
+    click_selector(cx, &item_selector(InstrumentKind::Oscilloscope));
+    let reopened_scope = cx.update(|_, cx| {
+        ws.read(cx)
+            .oscilloscope_view()
+            .expect("reopened scope mid-run before completion")
+            .clone()
+    });
+    assert!(
+        cx.update(|_, cx| reopened_scope.read(cx).measurements().ch_a.vpp.is_none()),
+        "freshly reopened scope has no waveform when 0 tail samples follow reopen"
+    );
+    stream_ctrl.finish_now();
     for _ in 0..100 {
         if cx.update(|_, cx| {
             let c = controller.read(cx);
@@ -928,10 +947,13 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
         cx.run_until_parked();
     }
     cx.update(|_, cx| {
-        let meas = reopened_scope.read(cx).measurements();
+        let vpp =
+            reopened_scope.read(cx).measurements().ch_a.vpp.expect(
+                "completed Transient run restores full static trace after close/reopen (P2-1)",
+            );
         assert!(
-            meas.ch_a.vpp.is_some(),
-            "completed Transient run must populate reopened scope"
+            (vpp - 1.0).abs() < 1e-3,
+            "expected completed ControllableEngine static trace Vpp ≈ 1.0 V, got {vpp}"
         );
     });
     cx.update(|_, cx| {
@@ -939,7 +961,12 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
     });
     click_selector(cx, "toolbar-simulate.run");
     for _ in 0..50 {
-        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. })) {
+        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. }))
+            && matches!(
+                stream_ctrl.inner.lock().unwrap().analysis,
+                Some(Analysis::Op)
+            )
+        {
             stream_ctrl.finish_now();
             break;
         }
@@ -1215,12 +1242,13 @@ fn s3_6_multimeter_and_bode_live_wiring_on_stc_lin_01_and_stc_ac_01(cx: &mut Tes
         label_pin(&mut doc, xmm, 1, "VDIV");
         doc
     };
-    cx.update(|window, cx| {
+    let inv_doc_entity = cx.update(|window, cx| {
         let doc_entity = cx.new(|_| inv_doc);
         ws.update(cx, |ws, cx| {
-            ws.open_doc(doc_entity, None, "stc-lin-inv".into(), window, cx)
+            ws.open_doc(doc_entity.clone(), None, "stc-lin-inv".into(), window, cx)
                 .unwrap();
         });
+        doc_entity
     });
     cx.run_until_parked();
     click_selector(cx, "toolbar-simulate.run");
@@ -1522,6 +1550,89 @@ fn s3_6_multimeter_and_bode_live_wiring_on_stc_lin_01_and_stc_ac_01(cx: &mut Tes
         cx.run_until_parked();
     }
     assert!(cx.update(|_, cx| bode.read(cx).samples().is_empty()));
+
+    // Editing while `Completed` awaits `reap_completed` keeps `XMM1` cleared (`P1`).
+    let stream_ctrl = ControllableStreamControl::default();
+    let factory_ctrl = stream_ctrl.clone();
+    let reap_doc_entity = cx.update(|window, cx| {
+        let forked = inv_doc_entity.read(cx).fork();
+        let doc_entity = cx.new(|_| forked);
+        ws.update(cx, |ws, cx| {
+            ws.open_doc(doc_entity.clone(), None, "stc-lin-reap".into(), window, cx)
+                .unwrap();
+        });
+        controller.update(cx, |c, cx| {
+            c.select_analysis(AnalysisChoice::DcOp, cx);
+            c.set_factory(Arc::new(move |_| {
+                Box::new(ControllableEngine {
+                    ctrl: factory_ctrl.clone(),
+                })
+            }));
+        });
+        doc_entity
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| mm.read(cx).reading().dc_v.is_none()));
+
+    let edited_during_reap = Arc::new(AtomicBool::new(false));
+    let edited_flag = edited_during_reap.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.observe(&controller, move |ctrl, cx| {
+            if !edited_flag.load(Ordering::SeqCst)
+                && matches!(ctrl.read(cx).phase(), SimPhase::Completed { .. })
+                && ctrl.read(cx).last_result().is_none()
+            {
+                edited_flag.store(true, Ordering::SeqCst);
+                reap_doc_entity.update(cx, |doc, cx| {
+                    let r1 = doc
+                        .parts()
+                        .find(|(_, p)| &*p.designator == "R1")
+                        .map(|(id, _)| id)
+                        .unwrap();
+                    let val = parse_value("2k", Some("Ω")).unwrap();
+                    doc.apply(Command::SetParam {
+                        part: r1,
+                        name: "resistance".into(),
+                        value: Some(ParamValue::Real {
+                            raw: "2k".into(),
+                            value: val,
+                        }),
+                    })
+                    .unwrap();
+                    cx.notify();
+                });
+            }
+        })
+    });
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..50 {
+        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. }))
+            && matches!(
+                stream_ctrl.inner.lock().unwrap().analysis,
+                Some(Analysis::Op)
+            )
+        {
+            stream_ctrl.finish_now();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(
+        edited_during_reap.load(Ordering::SeqCst),
+        "observer must intercept Completed before reap_completed lands"
+    );
+    cx.update(|_, cx| {
+        let ctrl = controller.read(cx);
+        assert_eq!(ctrl.phase(), &SimPhase::Stale);
+        assert!(ctrl.last_result().is_none());
+        assert!(
+            mm.read(cx).reading().dc_v.is_none(),
+            "stale reap_completed result must not repopulate XMM1 after edit"
+        );
+    });
 }
 
 fn slice_window(samples: &[Sample], start_s: f64, stop_s: f64) -> Vec<Sample> {

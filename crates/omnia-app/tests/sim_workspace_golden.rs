@@ -8,7 +8,11 @@
 //! `OMNIA_GOLDEN_UPDATE=1 cargo test -p omnia-app --test sim_workspace_golden`.
 //! Skips under `OMNIA_HEADLESS_CI=1` and on Linux/FreeBSD (no `render_to_image`, `T0.8`).
 
-use std::{fs, path::Path, sync::Arc};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, Condvar, Mutex},
+};
 
 use gpui::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
@@ -16,7 +20,7 @@ use gpui::{
 };
 use omnia_app::{
     Shell, Workspace,
-    actions::InstrumentKind,
+    actions::{AnalysisChoice, EngineChoice, InstrumentKind},
     keymap,
     panels::Panel,
     persist::{Prefs, RecentFiles},
@@ -26,7 +30,8 @@ use omnia_circuit::Circuit;
 use omnia_doc::Doc;
 use omnia_golden::{Hooks, SCALE_FACTORS, Shot, Suite, scale_tag};
 use omnia_sim::{
-    Analysis, CircuitIr, ProbeSpec, Sample, SimResult, SolverOptions, Trace, TraceKind,
+    Analysis, CircuitIr, EngineKind, ProbeSpec, Sample, SampleRingProducer, SimEngine, SimError,
+    SimResult, SimRunHandle, SolverOptions, Trace, TraceKind,
 };
 use omnia_sim_risc::RiscEngine;
 use omnia_symbols::SymbolLibrary;
@@ -36,9 +41,46 @@ const THEMES: [(&str, ThemeChoice); 2] = [
     ("gray", ThemeChoice::Gray),
 ];
 
+/// Blocks inside `SimEngine::start` on the background pool until `Probe` drops, keeping
+/// `SimController` deterministically in `SimPhase::Running` across every golden shot (`S3.6`)
+/// without spawning long-lived timers or racing completion (`AGENT` GUI runs end by themselves).
+struct GoldenRunningEngine {
+    release_gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl SimEngine for GoldenRunningEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind::RisC
+    }
+
+    fn start(
+        &self,
+        _ir: Arc<CircuitIr>,
+        _analysis: Analysis,
+        _probes: Vec<ProbeSpec>,
+        _rings: Vec<SampleRingProducer>,
+    ) -> Result<Box<dyn SimRunHandle>, SimError> {
+        let (lock, cv) = &*self.release_gate;
+        let mut released = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !*released {
+            released = cv.wait(released).unwrap_or_else(|e| e.into_inner());
+        }
+        Err(SimError::Cancelled)
+    }
+}
+
 struct Probe {
     shells: [Entity<Shell>; 2],
     current: usize,
+    release_gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.release_gate;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cv.notify_all();
+    }
 }
 
 impl Render for Probe {
@@ -92,6 +134,7 @@ fn build_shell(
     choice: ThemeChoice,
     doc_bytes: &[u8],
     sim_result: &SimResult,
+    release_gate: &Arc<(Mutex<bool>, Condvar)>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Shell> {
@@ -101,7 +144,28 @@ fn build_shell(
     let shell = cx.new(|cx| Shell::new(workspace.clone(), window, cx));
     let doc_entity = cx.new(|_| doc);
     workspace.update(cx, |ws, cx| {
-        ws.open_doc(doc_entity, None, "wien-oscillator-live".into(), window, cx);
+        let _ = ws
+            .open_doc(
+                doc_entity.clone(),
+                None,
+                "wien-oscillator-live".into(),
+                window,
+                cx,
+            )
+            .expect("open doc");
+        if let Some(controller) = ws.sim_controller().cloned() {
+            let gate = release_gate.clone();
+            controller.update(cx, |c, cx| {
+                c.select_analysis(AnalysisChoice::Transient, cx);
+                c.select_engine(EngineChoice::RiscPreview, cx);
+                c.set_factory(Arc::new(move |_| {
+                    Box::new(GoldenRunningEngine {
+                        release_gate: gate.clone(),
+                    })
+                }));
+                c.run(&doc_entity, cx);
+            });
+        }
         ws.open_live_instrument(InstrumentKind::Oscilloscope, window, cx);
         ws.toggle_panel(Panel::Results, cx);
     });
@@ -148,6 +212,7 @@ fn main() {
         let doc_bytes = fs::read(&fixture).expect("read tests/golden/sim/wien-oscillator-live.ron");
         let doc = Doc::load(doc_bytes.as_slice()).expect("load wien-oscillator-live.ron");
         let sim_result = solve_wien_live_tran(&doc);
+        let release_gate = Arc::new((Mutex::new(false), Condvar::new()));
 
         omnia_app::load_fonts(cx).expect("register bundled Omnia fonts");
         cx.set_global(Prefs::default());
@@ -155,9 +220,14 @@ fn main() {
         cx.bind_keys(keymap::default_bindings());
         window.resize(content);
 
-        let shells =
-            THEMES.map(|(_, choice)| build_shell(choice, &doc_bytes, &sim_result, window, cx));
-        cx.new(|_| Probe { shells, current: 0 })
+        let shells = THEMES.map(|(_, choice)| {
+            build_shell(choice, &doc_bytes, &sim_result, &release_gate, window, cx)
+        });
+        cx.new(|_| Probe {
+            shells,
+            current: 0,
+            release_gate,
+        })
     };
 
     omnia_golden::run_with(
