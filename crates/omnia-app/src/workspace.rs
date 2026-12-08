@@ -218,6 +218,9 @@ struct Sheet {
     /// Live simulation controller and its ERC indicator (S3.1).
     sim_controller: Entity<SimController>,
     erc_bar: Entity<ErcBar>,
+    /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
+    /// diagnostics on 100 ms sim-time ticks).
+    last_erc_version: Option<u64>,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
     docks: DockLayout,
@@ -402,6 +405,7 @@ impl Workspace {
             status_bar,
             sim_controller,
             erc_bar,
+            last_erc_version: None,
             readouts,
             toast_layer,
             docks: DockLayout::default(),
@@ -422,9 +426,10 @@ impl Workspace {
             window_subscriptions_bound: false,
             splitter_dragging: false,
         });
-        // S3.1: the controller makes sim available (Idle) and starts debounced ERC.
+        // S3.1: the controller makes sim available (Idle) and starts debounced ERC
+        // once a ready (non-Loading) document is active.
         self.sync_sim_state(cx);
-        if let Some(doc) = self.active_doc_entity(cx) {
+        if let Some(doc) = self.active_ready_doc_entity(cx) {
             let controller = self
                 .sheet
                 .as_ref()
@@ -2152,6 +2157,7 @@ impl Workspace {
         };
         let controller = sheet.sim_controller.clone();
         let erc_bar = sheet.erc_bar.clone();
+        let last_erc_version = sheet.last_erc_version;
         let (phase, analysis, engine) = {
             let c = controller.read(cx);
             (c.phase().clone(), c.analysis(), c.engine())
@@ -2170,29 +2176,38 @@ impl Workspace {
                 cx.notify();
             }
         });
-        let active_doc = self.active_document().and_then(|doc| {
-            let d = doc.read(cx);
-            (d.state() != DocState::Loading).then(|| d.doc().clone())
-        });
-        if let Some(doc_entity) = active_doc {
+        let active_doc = self.active_ready_doc_entity(cx);
+        let next_erc_version = if let Some(doc_entity) = active_doc {
             let live_pair = {
                 let doc = doc_entity.read(cx);
                 (doc.lineage(), doc.revision())
             };
             let controller_ref = controller.read(cx);
             let erc_pair = controller_ref.erc_pair();
+            let erc_version = controller_ref.erc_version();
             let stale = controller_ref.results_stale(live_pair)
                 || matches!(phase, crate::sim::SimPhase::Stale);
             if erc_pair == Some(live_pair) {
-                let diagnostics = controller_ref.erc().to_vec();
-                erc_bar.update(cx, |bar, cx| bar.set_diagnostics(&diagnostics, stale, cx));
+                if last_erc_version == Some(erc_version) {
+                    erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
+                } else {
+                    let diagnostics = controller_ref.erc().to_vec();
+                    erc_bar.update(cx, |bar, cx| bar.set_diagnostics(&diagnostics, stale, cx));
+                }
+                Some(erc_version)
             } else if erc_pair.is_some_and(|(lineage, _)| lineage == live_pair.0) {
                 erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
+                None
             } else {
                 erc_bar.update(cx, |bar, cx| bar.set_not_run(stale, cx));
+                None
             }
         } else {
             erc_bar.update(cx, |bar, cx| bar.set_not_run(false, cx));
+            None
+        };
+        if let Some(sheet) = &mut self.sheet {
+            sheet.last_erc_version = next_erc_version;
         }
     }
 
@@ -2209,9 +2224,12 @@ impl Workspace {
         }
     }
 
-    /// The active document's `Doc` entity, for the sim controller.
-    fn active_doc_entity(&self, cx: &App) -> Option<Entity<Doc>> {
-        self.active_document().map(|doc| doc.read(cx).doc().clone())
+    /// The active ready (non-Loading) document's `Doc` entity, for the sim controller.
+    fn active_ready_doc_entity(&self, cx: &App) -> Option<Entity<Doc>> {
+        self.active_document().and_then(|doc| {
+            let d = doc.read(cx);
+            (d.state() != DocState::Loading).then(|| d.doc().clone())
+        })
     }
 
     fn sim_run(&mut self, cx: &mut Context<Self>) {
@@ -2220,7 +2238,7 @@ impl Workspace {
         }
         let Some(sheet) = &self.sheet else { return };
         let controller = sheet.sim_controller.clone();
-        if let Some(doc) = self.active_doc_entity(cx) {
+        if let Some(doc) = self.active_ready_doc_entity(cx) {
             controller.update(cx, |c, cx| {
                 // Run while paused resumes (the registry enables Run when Paused).
                 if matches!(c.phase(), crate::sim::SimPhase::Paused { .. }) {

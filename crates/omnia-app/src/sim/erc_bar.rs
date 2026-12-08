@@ -122,35 +122,43 @@ impl ErcBar {
     }
 
     /// Replaces the shown diagnostics (fresh ERC for the live document).
+    /// Zero-allocation early-return when neither summary nor target parts changed.
     pub fn set_diagnostics(
         &mut self,
         diagnostics: &[ErcDiagnostic],
         stale: bool,
         cx: &mut Context<Self>,
     ) {
-        let errors = diagnostics
-            .iter()
-            .filter(|d| d.severity == ErcSeverity::Error)
-            .count();
-        let warnings = diagnostics
-            .iter()
-            .filter(|d| d.severity == ErcSeverity::Warning)
-            .count();
-        let targets: Vec<PartId> = diagnostics
-            .iter()
-            .flat_map(|d| d.parts.iter().copied())
-            .collect();
+        let mut errors = 0usize;
+        let mut warnings = 0usize;
+        for d in diagnostics {
+            match d.severity {
+                ErcSeverity::Error => errors += 1,
+                ErcSeverity::Warning => warnings += 1,
+                ErcSeverity::Info => {}
+            }
+        }
         let summary = ErcSummary::Fresh {
             errors,
             warnings,
             stale,
         };
-        if summary != self.summary || targets != self.targets {
-            self.summary = summary;
-            self.targets = targets;
-            self.next = 0;
-            cx.notify();
+        let targets_unchanged = self
+            .targets
+            .iter()
+            .copied()
+            .eq(diagnostics.iter().flat_map(|d| d.parts.iter().copied()));
+        if summary == self.summary && targets_unchanged {
+            return;
         }
+        self.summary = summary;
+        if !targets_unchanged {
+            self.targets.clear();
+            self.targets
+                .extend(diagnostics.iter().flat_map(|d| d.parts.iter().copied()));
+            self.next = 0;
+        }
+        cx.notify();
     }
 
     /// Updates the stale flag without discarding shown diagnostics (`SD11`, `SQ7`).
@@ -321,5 +329,12 @@ mod tests {
             *jumped.borrow(),
             vec![PartId(1), PartId(2), PartId(3), PartId(1)]
         );
+
+        // Re-applying identical diagnostics does not reset `next` (no-op early return).
+        cx.update(|cx| {
+            assert_eq!(bar.read(cx).next_target(), Some(PartId(2)));
+            bar.update(cx, |b, cx| b.set_diagnostics(&diagnostics, true, cx));
+            assert_eq!(bar.read(cx).next_target(), Some(PartId(2)));
+        });
     }
 }
