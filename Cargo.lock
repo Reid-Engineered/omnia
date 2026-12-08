@@ -3882,6 +3882,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "omnia-agent",
  "omnia-canvas",
  "omnia-doc",
  "omnia-golden",

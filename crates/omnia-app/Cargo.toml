@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+omnia-agent = { path = "../omnia-agent" }
 omnia-canvas = { path = "../omnia-canvas" }
 omnia-doc = { path = "../omnia-doc" }
 omnia-parts = { path = "../omnia-parts" }

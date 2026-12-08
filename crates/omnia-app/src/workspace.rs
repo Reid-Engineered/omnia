@@ -217,6 +217,8 @@ struct Sheet {
     docks: DockLayout,
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
+    /// A dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`, A4.2).
+    splitter_dragging: bool,
     /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
     active_counts: (usize, usize),
     focus_handle: FocusHandle,
@@ -394,6 +396,7 @@ impl Workspace {
             tab_strip_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
+            splitter_dragging: false,
         });
         self
     }
@@ -2250,6 +2253,8 @@ impl Workspace {
             return;
         };
         sheet.docks.toggle(panel);
+        // A splitter that leaves with its dock never reports its drag end (11.6.2).
+        sheet.splitter_dragging = false;
         let open = sheet.docks.is_open(panel);
         sheet
             .tab_strip
@@ -2297,6 +2302,20 @@ impl Workspace {
         }
         if let Some(canvas) = self.canvas() {
             canvas.update(cx, |canvas, cx| canvas.fit_sheet(window, cx));
+        }
+    }
+
+    /// Whether a dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`). The
+    /// flag changes no view, so setting it notifies nothing.
+    pub fn splitter_dragging(&self) -> bool {
+        self.sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.splitter_dragging)
+    }
+
+    fn set_splitter_dragging(&mut self, dragging: bool) {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.splitter_dragging = dragging;
         }
     }
 
@@ -2373,6 +2392,7 @@ impl Workspace {
         menu_bar.update(cx, |bar, cx| bar.close(cx));
         toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
         instruments.update(cx, |layer, _| layer.cancel_drag());
+        ws.update(cx, |ws, _| ws.set_splitter_dragging(false));
     }
 
     pub fn focus_handle(&self) -> Option<&FocusHandle> {
@@ -3391,11 +3411,13 @@ fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
         Panel::Toolbox => Splitter::vertical(id),
         Panel::Spreadsheet | Panel::Results => Splitter::horizontal(id),
     };
-    splitter.aria_label(label).on_drag(cx.listener(
-        move |this, event: &SplitterDragEvent, _, cx| {
+    splitter
+        .aria_label(label)
+        .on_drag_start(cx.listener(|this, _, _, _| this.set_splitter_dragging(true)))
+        .on_drag(cx.listener(move |this, event: &SplitterDragEvent, _, cx| {
             this.drag_splitter(panel, f32::from(event.delta), cx);
-        },
-    ))
+        }))
+        .on_drag_end(cx.listener(|this, _, _, _| this.set_splitter_dragging(false)))
 }
 
 fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {
@@ -6124,6 +6146,39 @@ mod tests {
         assert!(src.is_dir(), "{} is missing", src.display());
         let mut hits = Vec::new();
         scan_non_test_doc_apply(&src, &mut hits);
+        // UINV14's one exception (owner decision 2026-12-07, A4.2): the agent host's
+        // `DocHost::apply`, which omnia-agent gates (AINV1, AINV13, AD4). Exactly one call.
+        let agent_host = src.join("agent_host.rs").display().to_string();
+        let (allowed, hits): (Vec<_>, Vec<_>) = hits
+            .into_iter()
+            .partition(|hit| hit.starts_with(&format!("{agent_host}:")));
+        assert_eq!(
+            allowed.len(),
+            1,
+            "UINV14: agent_host.rs may call Doc::apply exactly once (AppDocHost::apply):\n{}",
+            allowed.join("\n")
+        );
+        // Pinned to `fn apply` inside `impl DocHost for AppDocHost`, not anywhere in the file.
+        let text = std::fs::read_to_string(src.join("agent_host.rs")).expect("agent_host.rs");
+        let lines: Vec<&str> = text.lines().collect();
+        let find = |from: usize, needle: &str| {
+            (from..lines.len())
+                .find(|&i| lines[i].trim_start().starts_with(needle))
+                .unwrap_or_else(|| panic!("agent_host.rs: `{needle}` not found"))
+        };
+        let imp = find(0, "impl DocHost for AppDocHost");
+        let start = find(imp, "fn apply(") + 1;
+        let end = find(start, "fn undo(") + 1;
+        let line: usize = allowed[0]
+            .strip_prefix(&format!("{agent_host}:"))
+            .and_then(|rest| rest.split_once(':'))
+            .and_then(|(l, _)| l.parse().ok())
+            .expect("hit line");
+        assert!(
+            (start..end).contains(&line),
+            "UINV14: the allowed Doc::apply at line {line} is not in AppDocHost::apply \
+             (lines {start}..{end})"
+        );
         assert!(
             hits.is_empty(),
             "UINV14: non-test code in omnia-app must not call Doc::apply:\n{}",
