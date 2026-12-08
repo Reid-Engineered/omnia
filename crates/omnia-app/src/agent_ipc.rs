@@ -115,9 +115,9 @@ fn close_remaining_sessions(host: &Entity<AgentHost>, state: &ServerState, cx: &
     if sessions.is_empty() {
         return;
     }
-    host.update(cx, |host, _| {
+    host.update(cx, |host, cx| {
         for session in sessions {
-            host.close_session(session);
+            host.detach_session(session, cx);
         }
     });
 }
@@ -310,8 +310,13 @@ async fn run_ui_loop(
                     .lock()
                     .expect("active_sessions mutex")
                     .remove(&session);
-                host.update(cx, |host, _| {
-                    host.close_session(session);
+                host.update(cx, |host, cx| {
+                    host.detach_session(session, cx);
+                });
+            }
+            UiCommand::SweepCancelled => {
+                host.update(cx, |host, cx| {
+                    host.sweep_cancelled_approvals(cx);
                 });
             }
             UiCommand::HandleRequest {
@@ -324,21 +329,41 @@ async fn run_ui_loop(
                 in_flight,
                 writer_tx,
             } => {
-                let mut sink = IpcProgressSink {
-                    request_id,
-                    progress_token,
-                    writer_tx: writer_tx.clone(),
-                };
-                let resp = host.update(cx, |host, cx| {
-                    let mut call = CallContext::new(&cancel, &mut sink);
-                    host.handle_with_cx(session, &request, form, &mut call, cx)
+                let app_mode = host.update(cx, |host, _| {
+                    host.service().policy().decision(omnia_agent::Tier::Edit)
+                        != omnia_agent::approval::TierDecision::Allow
                 });
-                in_flight
-                    .lock()
-                    .expect("in_flight mutex")
-                    .remove(&request_id);
-                let frame = format_response(request_id, &resp);
-                let _ = writer_tx.send(WriterMsg::Frame(frame));
+                if app_mode {
+                    let task = host.update(cx, |host, cx| {
+                        host.submit_with_cancel(session, *request, cancel.clone(), cx)
+                    });
+                    cx.spawn(async move |_| {
+                        let resp = omnia_agent::in_form(task.await, form);
+                        in_flight
+                            .lock()
+                            .expect("in_flight mutex")
+                            .remove(&request_id);
+                        let frame = format_response(request_id, &resp);
+                        let _ = writer_tx.send(WriterMsg::Frame(frame));
+                    })
+                    .detach();
+                } else {
+                    let mut sink = IpcProgressSink {
+                        request_id,
+                        progress_token,
+                        writer_tx: writer_tx.clone(),
+                    };
+                    let resp = host.update(cx, |host, cx| {
+                        let mut call = CallContext::new(&cancel, &mut sink);
+                        host.handle_with_cx(session, &request, form, &mut call, cx)
+                    });
+                    in_flight
+                        .lock()
+                        .expect("in_flight mutex")
+                        .remove(&request_id);
+                    let frame = format_response(request_id, &resp);
+                    let _ = writer_tx.send(WriterMsg::Frame(frame));
+                }
             }
         }
         if !queue.is_empty() {
@@ -350,9 +375,9 @@ async fn run_ui_loop(
         std::mem::take(&mut *active)
     };
     if !sessions.is_empty() {
-        host.update(cx, |host, _| {
+        host.update(cx, |host, cx| {
             for session in sessions {
-                host.close_session(session);
+                host.detach_session(session, cx);
             }
         });
     }
@@ -378,6 +403,7 @@ enum UiCommand {
     Detach {
         session: SessionId,
     },
+    SweepCancelled,
     HandleRequest {
         session: SessionId,
         request_id: u64,
@@ -711,6 +737,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
                     && let Some(token) = in_flight.lock().expect("in_flight mutex").get(&id)
                 {
                     token.cancel_by_client();
+                    let _ = state.queue.push(UiCommand::SweepCancelled);
                 }
             }
             "request" => {
@@ -2601,6 +2628,240 @@ mod tests {
                 }
             }
             let _ = fs::remove_dir_all(&dir2);
+        }
+
+        fn pump_until(
+            cx: &mut VisualTestContext,
+            mut pred: impl FnMut(&mut VisualTestContext) -> bool,
+        ) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !pred(cx) {
+                cx.executor().advance_clock(Duration::from_millis(2));
+                cx.run_until_parked();
+                if Instant::now() >= deadline {
+                    panic!("timed out waiting for app condition");
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        #[gpui::test]
+        fn a4_4_a4_3_ipc_app_mode_approval_cancel_and_detach_clear_ghosts(cx: &mut TestAppContext) {
+            use crate::shell::test_support::bounds;
+            use gpui::{Modifiers, MouseButton};
+
+            let (h, cx) = open(cx);
+            let dir = short_runtime_dir("app_approval");
+            let (host, ipc_handle) = cx.update(|window, cx| {
+                let host = cx.new(|_| {
+                    AgentHost::new(
+                        window.window_handle(),
+                        h.workspace.downgrade(),
+                        crate::approval::app_policy(Roots::empty()),
+                    )
+                });
+                host.update(cx, |host, cx| {
+                    host.set_shell(h.shell.downgrade(), cx);
+                });
+                let ipc_handle = start_in_dir(host.clone(), dir.clone(), cx).expect("start_in_dir");
+                (host, ipc_handle)
+            });
+
+            let token_val: Value =
+                serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                    .expect("token json");
+            let token = token_val["token"].as_str().expect("token").to_owned();
+            let endpoint = token_val["endpoint"].as_str().expect("endpoint").to_owned();
+
+            let overlay = cx.update(|_, cx| {
+                h.workspace.read(cx).documents()[0]
+                    .read(cx)
+                    .canvas()
+                    .read(cx)
+                    .overlay()
+                    .expect("overlay")
+            });
+
+            // Phase 1: IPC apply in app mode opens AgentApprovalDialog + ghost; Approve commits revision 1.
+            let (cancel_armed_tx, cancel_armed_rx) = mpsc::channel::<()>();
+            let (detach_armed_tx, detach_armed_rx) = mpsc::channel::<()>();
+            let client = thread::spawn(move || {
+                let mut s = UnixStream::connect(&endpoint).expect("connect");
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "hello",
+                        "protocol": 1,
+                        "token": token,
+                        "client": "mcp"
+                    }))
+                    .unwrap(),
+                )
+                .expect("hello");
+                let welcome: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("welcome")).expect("json");
+                assert_eq!(welcome["type"], "welcome");
+
+                // 1) Approved apply
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 1,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "apply",
+                            "params": {
+                                "doc_id": "d1",
+                                "expected_revision": 0,
+                                "operations": [{
+                                    "op": "place_part",
+                                    "symbol": "Resistor-IEEE-Standard",
+                                    "at": [0, 0],
+                                    "orient": "identity",
+                                    "designator": "R1",
+                                    "value": "10k"
+                                }]
+                            }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("apply 1");
+                let resp1: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("resp1")).expect("json");
+                assert_eq!(resp1["id"], 1);
+                assert_eq!(
+                    resp1["response"]["revision"], 1,
+                    "expected revision 1 in {resp1}"
+                );
+
+                // 2) Cancelled apply while awaiting approval
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 2,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "apply",
+                            "params": {
+                                "doc_id": "d1",
+                                "expected_revision": 1,
+                                "operations": [{
+                                    "op": "place_part",
+                                    "symbol": "Resistor-IEEE-Standard",
+                                    "at": [10_000_000, 0],
+                                    "orient": "identity",
+                                    "designator": "R2",
+                                    "value": "10k"
+                                }]
+                            }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("apply 2");
+                cancel_armed_rx.recv().expect("modal opened for id 2");
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({"type": "cancel", "id": 2})).unwrap(),
+                )
+                .expect("cancel 2");
+                let resp2: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("resp2")).expect("json");
+                assert_eq!(resp2["id"], 2);
+                assert_eq!(resp2["response"]["error"]["code"], "cancelled", "{resp2}");
+
+                // 3) Disconnect while awaiting approval
+                write_frame(
+                    &mut s,
+                    &serde_json::to_vec(&json!({
+                        "type": "request",
+                        "id": 3,
+                        "form": "envelope",
+                        "payload": {
+                            "op": "apply",
+                            "params": {
+                                "doc_id": "d1",
+                                "expected_revision": 1,
+                                "operations": [{
+                                    "op": "place_part",
+                                    "symbol": "Resistor-IEEE-Standard",
+                                    "at": [20_000_000, 0],
+                                    "orient": "identity",
+                                    "designator": "R3",
+                                    "value": "10k"
+                                }]
+                            }
+                        }
+                    }))
+                    .unwrap(),
+                )
+                .expect("apply 3");
+                detach_armed_rx.recv().expect("modal opened for id 3");
+                drop(s);
+            });
+
+            // Phase 1: wait for modal + ghost, then click Approve
+            pump_until(cx, |cx| {
+                cx.update(|_, cx| {
+                    h.shell.read(cx).has_open_modal(cx)
+                        && overlay.read(cx).agent_ghost().is_some()
+                        && host.read(cx).active_approval_dialog().is_some()
+                })
+            });
+            let approve_bounds = bounds(cx, "agent-approval-approve");
+            let center = approve_bounds.center();
+            cx.simulate_mouse_move(center, None, Modifiers::none());
+            cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
+
+            pump_until(cx, |cx| {
+                cx.update(|_, cx| {
+                    !h.shell.read(cx).has_open_modal(cx)
+                        && overlay.read(cx).agent_ghost().is_none()
+                        && host.read(cx).active_approval_dialog().is_none()
+                })
+            });
+
+            // Phase 2: wait for modal + ghost on request 2, signal client to send cancel, verify dismissed
+            pump_until(cx, |cx| {
+                cx.update(|_, cx| {
+                    h.shell.read(cx).has_open_modal(cx)
+                        && overlay.read(cx).agent_ghost().is_some()
+                        && host.read(cx).active_approval_dialog().is_some()
+                })
+            });
+            cancel_armed_tx.send(()).expect("signal cancel");
+            pump_until(cx, |cx| {
+                cx.update(|_, cx| {
+                    !h.shell.read(cx).has_open_modal(cx)
+                        && overlay.read(cx).agent_ghost().is_none()
+                        && host.read(cx).active_approval_dialog().is_none()
+                })
+            });
+
+            // Phase 3: wait for modal + ghost on request 3, signal client to disconnect, verify detach cleans up
+            pump_until(cx, |cx| {
+                cx.update(|_, cx| {
+                    h.shell.read(cx).has_open_modal(cx)
+                        && overlay.read(cx).agent_ghost().is_some()
+                        && host.read(cx).active_approval_dialog().is_some()
+                })
+            });
+            detach_armed_tx.send(()).expect("signal disconnect");
+            pump_until_done(cx, client);
+            pump_until(cx, |cx| {
+                ipc_handle.state.active_sessions.lock().unwrap().is_empty()
+                    && cx.update(|_, cx| {
+                        !h.shell.read(cx).has_open_modal(cx)
+                            && overlay.read(cx).agent_ghost().is_none()
+                            && host.read(cx).active_approval_dialog().is_none()
+                    })
+            });
+            drop(ipc_handle);
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 }

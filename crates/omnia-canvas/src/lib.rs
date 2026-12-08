@@ -21,7 +21,10 @@ pub use instrument_host::{
     DEFAULT_INSTRUMENT_SIZE, DEFAULT_TRACE_COLUMNS, InstrumentPaintScope, InstrumentRate,
     InstrumentStub, frame_stride,
 };
-pub use overlay::{CachedSheet, NetHighlight, OverlayEvent, OverlayPaintScope, OverlayView};
+pub use overlay::{
+    AgentGhostMovedPart, AgentGhostPart, AgentPreviewGhost, CachedSheet, NetHighlight,
+    OverlayEvent, OverlayPaintScope, OverlayView,
+};
 pub use selection::{RubberBand, Selection, SelectionState};
 pub use sheet::{PreparedTextCache, SheetView};
 pub use tool::{
