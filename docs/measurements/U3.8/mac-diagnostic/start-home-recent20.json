@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "kind": "start",
+  "config": {
+    "sheet": "empty",
+    "shell": false,
+    "home": true,
+    "recent": 20,
+    "preview_primitives": 2000,
+    "runs": 10,
+    "window_logical": [
+      960.0,
+      640.0
+    ]
+  },
+  "environment": {
+    "os": "macos",
+    "arch": "aarch64",
+    "logical_cpus": 10
+  },
+  "samples_ms": [
+    252.5321,
+    252.0993,
+    262.5778,
+    323.0325,
+    314.7176,
+    259.442,
+    317.5736,
+    271.3986,
+    258.5311,
+    253.4614
+  ],
+  "metrics": {
+    "start_ms": {
+      "median": 261.0099,
+      "max": 323.0325
+    }
+  }
+}
