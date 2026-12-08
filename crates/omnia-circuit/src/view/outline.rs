@@ -253,11 +253,13 @@ impl OutlineCache {
         }
 
         // 4. Pins whose net changed or whose net's display name changed (`CD5`, `CTC-key-04`).
-        for &moved in &change.net_delta.moved {
-            if let omnia_doc::NetMember::Pin { part, .. } = moved.member
-                && let Some(row) = circuit.part_row(part)
-            {
-                self.mark_part_dirty(row);
+        if circuit.derived_has_moved_pin {
+            for &moved in &change.net_delta.moved {
+                if let omnia_doc::NetMember::Pin { part, .. } = moved.member
+                    && let Some(row) = circuit.part_row(part)
+                {
+                    self.mark_part_dirty(row);
+                }
             }
         }
         for &net_row in &circuit.derived_nets {
