@@ -346,6 +346,7 @@ impl DocumentCache {
         doc: &Doc,
         camera: &Camera,
         sf: f32,
+        always_draw_sprites: bool,
         hidden: &[ItemId],
         mut layer: impl FnMut(Layer, &mut EmitMarks<'a, '_>),
     ) {
@@ -357,6 +358,7 @@ impl DocumentCache {
             segments,
             junctions,
         } = &mut *scratch;
+        let use_lod_boxes = lod::use_symbol_boxes(doc.part_count(), always_draw_sprites);
         let diameter = lod::junction_diameter(camera);
         let wire_width = wires::width(camera, sf);
         // Include ink whose centreline is just outside the viewport, including the one-device
@@ -428,7 +430,8 @@ impl DocumentCache {
                     .filter(|segment| lod::wire_run(segment.length_px(camera)))
                     .for_each(draw);
             }
-            for shape in part_shapes().filter(|s| lod::symbol_box(s.logical_side)) {
+            for shape in part_shapes().filter(|s| use_lod_boxes && lod::symbol_box(s.logical_side))
+            {
                 let side = stroke_device_px(shape.logical_side, sf);
                 let scale = f64::from(sf);
                 sink(Mark::Quad(centered_square(
@@ -440,7 +443,9 @@ impl DocumentCache {
         });
 
         layer(Layer::SymbolsAndDots, &mut |sink| {
-            for shape in part_shapes().filter(|s| !lod::symbol_box(s.logical_side)) {
+            for shape in
+                part_shapes().filter(|s| !use_lod_boxes || !lod::symbol_box(s.logical_side))
+            {
                 sink(Mark::Sprite(shape));
             }
             if let Some(diameter) = diameter {
@@ -482,6 +487,8 @@ pub struct SheetView {
     /// 700-label per-frame cap so high-priority follow labels can displace lower-priority sheet
     /// labels without repainting `SheetView` during pointer motion (`INV11`).
     reserved_follow_labels: usize,
+    /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
+    always_draw_sprites: bool,
 }
 
 impl SheetView {
@@ -493,6 +500,7 @@ impl SheetView {
             document: None,
             hidden: None,
             reserved_follow_labels: 0,
+            always_draw_sprites: false,
         }
     }
 
@@ -504,7 +512,14 @@ impl SheetView {
             document: Some(document),
             hidden: None,
             reserved_follow_labels: 0,
+            always_draw_sprites: false,
         }
+    }
+
+    /// Sets whether K9 far-zoom LOD box replacement should be bypassed to always draw sprites.
+    pub fn with_always_draw_sprites(mut self, always: bool) -> Self {
+        self.always_draw_sprites = always;
+        self
     }
 
     /// Hides canonically sorted `hidden` items while they are rendered as overlay ghosts (T5.3, D7).
@@ -568,9 +583,13 @@ impl SheetView {
                         let ink = gpui_color(self.theme.stage_ink);
                         let ink_secondary = gpui_color(self.theme.stage_ink_secondary);
                         let hidden = self.hidden.as_deref().unwrap_or(&[]);
-                        document
-                            .cache
-                            .draw(doc, &camera, scale_factor, hidden, |_, emit| {
+                        document.cache.draw(
+                            doc,
+                            &camera,
+                            scale_factor,
+                            self.always_draw_sprites,
+                            hidden,
+                            |_, emit| {
                                 scope.gpui(|| {
                                     window.paint_layer(|window| {
                                         scope.omnia(|| {
@@ -587,7 +606,8 @@ impl SheetView {
                                         });
                                     });
                                 });
-                            });
+                            },
+                        );
                         let scratch = document.cache.scratch.borrow();
                         scope.gpui(|| {
                             window.paint_layer(|window| {
@@ -880,7 +900,7 @@ mod tests {
         let cache = DocumentCache::default();
         let paint = |camera: &Camera| {
             let mut marks = 0;
-            cache.draw(&doc, camera, 1.25, &[], |_, emit| {
+            cache.draw(&doc, camera, 1.25, false, &[], |_, emit| {
                 emit(&mut |mark| {
                     match mark {
                         Mark::Quad(bounds) => {
@@ -929,7 +949,7 @@ mod tests {
             let (sheet, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(&doc, sheet.camera(), 1.5, &[], |_, emit| {
+            cache.draw(&doc, sheet.camera(), 1.5, false, &[], |_, emit| {
                 emit(&mut |mark| match mark {
                     Mark::Quad(_) => quads += 1,
                     Mark::Sprite(_) => sprites += 1,
@@ -949,7 +969,7 @@ mod tests {
             let (view, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(doc, view.camera(), 1.25, &[], |_, emit| {
+            cache.draw(doc, view.camera(), 1.25, false, &[], |_, emit| {
                 emit(&mut |mark| match mark {
                     Mark::Quad(_) => quads += 1,
                     Mark::Sprite(_) => sprites += 1,
@@ -1044,7 +1064,7 @@ mod tests {
             let (view, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(&doc, view.camera(), 1.25, &[], |_, emit| {
+            cache.draw(&doc, view.camera(), 1.25, false, &[], |_, emit| {
                 emit(&mut |mark| match mark {
                     Mark::Quad(_) => quads += 1,
                     Mark::Sprite(_) => sprites += 1,
@@ -1420,7 +1440,7 @@ mod tests {
         let cache = DocumentCache::default();
         let count_marks = |hidden: &[ItemId]| {
             let mut count = 0usize;
-            cache.draw(&doc, &camera, 1.0, hidden, |_, emit| {
+            cache.draw(&doc, &camera, 1.0, false, hidden, |_, emit| {
                 emit(&mut |_| count += 1);
             });
             count
@@ -1536,7 +1556,7 @@ mod tests {
         let collect = |cache: &DocumentCache, camera: &Camera, sf: f32| -> FrameSnapshot {
             let mut quads = Vec::new();
             let mut sprites = Vec::new();
-            cache.draw(&doc, camera, sf, &[], |_, emit| {
+            cache.draw(&doc, camera, sf, false, &[], |_, emit| {
                 emit(&mut |mark| match mark {
                     Mark::Quad(rect) => quads.push([
                         f32::from(rect.origin.x),
@@ -1572,7 +1592,7 @@ mod tests {
         for step in 0..20 {
             let mut pan_cam = near_cam.clone();
             pan_cam.pan_by(point(f64::from(step) * 0.25, f64::from(step) * 0.15));
-            cache.draw(&doc, &pan_cam, 1.25, &[], |_, emit| {
+            cache.draw(&doc, &pan_cam, 1.25, false, &[], |_, emit| {
                 emit(&mut |_| {});
             });
         }
@@ -1598,7 +1618,7 @@ mod tests {
                 far_cam.clone()
             };
             cam.pan_by(point(f64::from(step) * 0.3, f64::from(step) * 0.2));
-            cache.draw(&doc, &cam, 1.5, &[], |_, emit| {
+            cache.draw(&doc, &cam, 1.5, false, &[], |_, emit| {
                 emit(&mut |_| {});
             });
         }
@@ -1691,5 +1711,86 @@ mod tests {
             paints_at_15
         );
         assert_eq!(sheet_notifies.get(), 0);
+    }
+
+    #[test]
+    fn k9_lod_boxes_require_dense_sheet_and_honor_always_draw_sprites() {
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let gnd = library.get(library.by_name("Ground-COM-General").unwrap());
+        let build_grounds = |count: usize| -> Doc {
+            let mut doc = Doc::new();
+            let cols = 25usize;
+            for idx in 0..count {
+                let at = Pt {
+                    x: (idx % cols) as i32 * 4 * GRID_NM - 50 * GRID_NM,
+                    y: (idx / cols) as i32 * 4 * GRID_NM - 50 * GRID_NM,
+                };
+                doc.apply(Command::PlacePart {
+                    part: Part {
+                        symbol: gnd.id,
+                        at,
+                        orient: Orient::IDENTITY,
+                        designator: "".into(),
+                        value: "".into(),
+                    },
+                    local_pins: gnd.pins.iter().map(|pin| pin.at).collect(),
+                    local_bounds: gnd.bounds,
+                    def: omnia_doc::PlaceDef::Unmodelled,
+                    params: omnia_doc::Params::new(),
+                })
+                .unwrap();
+            }
+            doc
+        };
+
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        // At zoom 14%, 48 px ground symbol is 6.72 px (< K9 8 px threshold).
+        let camera = Camera::new(Pt::ZERO, 0.14, bounds);
+        let cache = DocumentCache::default();
+        let count_layers = |doc: &Doc, always_draw_sprites: bool| -> (usize, usize) {
+            let mut quads = 0usize;
+            let mut sprites = 0usize;
+            cache.draw(
+                doc,
+                &camera,
+                2.0,
+                always_draw_sprites,
+                &[],
+                |layer, emit| {
+                    emit(&mut |mark| match (layer, mark) {
+                        (Layer::WiresAndBoxes, Mark::Quad(_)) => quads += 1,
+                        (Layer::SymbolsAndDots, Mark::Sprite(_)) => sprites += 1,
+                        _ => {}
+                    });
+                },
+            );
+            (quads, sprites)
+        };
+
+        // Small schematic (< 500 parts): always draws sprites even at 14% zoom (no black LOD boxes).
+        let small = build_grounds(4);
+        assert_eq!(count_layers(&small, false), (0, 4));
+        assert_eq!(count_layers(&small, true), (0, 4));
+
+        // 499 parts still stays crisp sprites.
+        let just_below = build_grounds(lod::MIN_LOD_BOX_PARTS - 1);
+        assert_eq!(
+            count_layers(&just_below, false),
+            (0, lod::MIN_LOD_BOX_PARTS - 1)
+        );
+
+        // 500 parts uses K9 LOD boxes when `always_draw_sprites == false`, and sprites when enabled.
+        let dense = build_grounds(lod::MIN_LOD_BOX_PARTS);
+        assert_eq!(count_layers(&dense, false), (lod::MIN_LOD_BOX_PARTS, 0));
+        assert_eq!(count_layers(&dense, true), (0, lod::MIN_LOD_BOX_PARTS));
+
+        // Both paths remain zero-allocation once cache scratch is warm (B10).
+        ALLOCS.set(Some(0));
+        for _ in 0..10 {
+            assert_eq!(count_layers(&small, false), (0, 4));
+            assert_eq!(count_layers(&dense, false), (lod::MIN_LOD_BOX_PARTS, 0));
+            assert_eq!(count_layers(&dense, true), (0, lod::MIN_LOD_BOX_PARTS));
+        }
+        assert_eq!(ALLOCS.replace(None), Some(0));
     }
 }

@@ -728,10 +728,19 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
 
     cx.update(|_, cx| {
         let c = controller.read(cx);
-        assert!(
-            matches!(c.phase(), SimPhase::Completed { .. }),
-            "expected Completed, got {:?}",
-            c.phase()
+        match c.phase() {
+            SimPhase::Completed { sim_time_s } => {
+                assert!(
+                    (*sim_time_s - WIEN_STOP_S).abs() < 1e-6,
+                    "expected final Transient sim_time_s ≈ {WIEN_STOP_S} s (40 ms), got {sim_time_s} s"
+                );
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+        assert_eq!(
+            ws.read(cx).readouts().unwrap().read(cx).sim_time_ms(),
+            Some(40),
+            "status bar Tran readout must display final 40 ms on completion"
         );
         let s = scope.read(cx);
         let consumed = s.consumed_counts();
@@ -895,9 +904,14 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
     cx.run_until_parked();
     assert!(cx.update(|_, cx| reopened_scope.read(cx).consumed_counts().0 >= 400));
 
-    // Stop cancels cleanly with cleared waveforms (P1-2), 0 idle callbacks, and 0 SheetView repaints.
+    // Stop cancels cleanly with cleared waveforms (P1-2), Tran: — readout, 0 idle callbacks, and 0 SheetView repaints.
     click_selector(cx, "toolbar-simulate.stop");
     assert!(cx.update(|_, cx| controller.read(cx).phase() == &SimPhase::Idle));
+    assert_eq!(
+        cx.update(|_, cx| ws.read(cx).readouts().unwrap().read(cx).sim_time_ms()),
+        None,
+        "Stop resets status bar Tran readout to placeholder"
+    );
     cx.update(|_, cx| {
         let meas = reopened_scope.read(cx).measurements();
         assert!(
@@ -1020,6 +1034,92 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
         );
     });
     assert_zero_idle_frames(cx, "after closing XSC1");
+
+    // Fit the schematic into the docked viewport, then double-clicking placed XSC1 opens the
+    // floating oscilloscope with 0 SheetView paints.
+    cx.update(|window, cx| {
+        let canvas = ws
+            .read(cx)
+            .active_document()
+            .unwrap()
+            .read(cx)
+            .canvas()
+            .clone();
+        canvas.update(cx, |c, cx| c.fit_sheet(window, cx));
+    });
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+
+    let (xsc_screen, sheet_paints_before_dbl) = cx.update(|_, cx| {
+        let ws_ref = ws.read(cx);
+        let canvas = ws_ref.active_document().unwrap().read(cx).canvas().clone();
+        let xsc_at = ws_ref
+            .active_document()
+            .unwrap()
+            .read(cx)
+            .doc()
+            .read(cx)
+            .parts()
+            .find(|(_, p)| &*p.designator == "XSC1")
+            .map(|(_, p)| p.at)
+            .expect("placed XSC1 on wien-oscillator-live");
+        let overlay = canvas.read(cx).overlay().expect("overlay mounted");
+        let pos = canvas.read(cx).camera().world_to_pixels(xsc_at);
+        let vp = canvas.read(cx).viewport();
+        assert!(
+            vp.contains(&pos),
+            "XSC1 screen pos {pos:?} must lie inside canvas viewport {vp:?}"
+        );
+        (pos, overlay.read(cx).sheet_paint_count(cx))
+    });
+    cx.simulate_mouse_move(xsc_screen, None, Modifiers::none());
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: xsc_screen,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(xsc_screen, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: xsc_screen,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(xsc_screen, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let ws_ref = ws.read(cx);
+        assert!(
+            ws_ref.oscilloscope_view().is_some(),
+            "double-clicking placed XSC1 must open live OscilloscopeView"
+        );
+        assert!(
+            ws_ref
+                .instrument_layer()
+                .unwrap()
+                .read(cx)
+                .is_open(InstrumentKind::Oscilloscope)
+        );
+        let overlay = ws_ref
+            .active_document()
+            .unwrap()
+            .read(cx)
+            .canvas()
+            .read(cx)
+            .overlay()
+            .unwrap();
+        assert_eq!(
+            overlay.read(cx).sheet_paint_count(cx),
+            sheet_paints_before_dbl,
+            "UB3: double-clicking placed XSC1 must not repaint SheetView"
+        );
+    });
+    click_selector(cx, "instrument-frame-oscilloscope-close");
     stream_ctrl.finish_now();
 }
 

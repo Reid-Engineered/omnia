@@ -92,6 +92,8 @@ pub(crate) fn gpui_color(c: omnia_theme::Rgba) -> Hsla {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayEvent {
     SelectionChanged,
+    /// Double-click activation on a placed part in `Tool::Select`.
+    PartActivated(omnia_doc::PartId),
 }
 
 /// Cached view wrapping [`SheetView`] with a real paint counter (D7, G6, INV11).
@@ -105,6 +107,8 @@ pub struct CachedSheet {
     hidden: Option<Rc<[ItemId]>>,
     /// W3.6 / K9: count of hidden follow labels competing in the overlay under the shared cap.
     reserved_follow_labels: usize,
+    /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
+    always_draw_sprites: bool,
     paints: Rc<Cell<u64>>,
     renders: u64,
 }
@@ -117,6 +121,7 @@ impl CachedSheet {
             document,
             hidden: None,
             reserved_follow_labels: 0,
+            always_draw_sprites: false,
             paints: Rc::new(Cell::new(0)),
             renders: 0,
         }
@@ -162,6 +167,7 @@ impl Render for CachedSheet {
                 SheetView::with_document(self.camera.clone(), self.theme, document.clone())
                     .with_hidden(self.hidden.clone())
                     .with_reserved_follow_labels(self.reserved_follow_labels)
+                    .with_always_draw_sprites(self.always_draw_sprites)
             }
             None => SheetView::new(self.camera.clone(), self.theme),
         };
@@ -372,6 +378,8 @@ pub struct OverlayView {
     /// below [`SheetCanvas`] so GPUI's cache-miss `window.refreshing` never repaints the
     /// static sheet on overlay updates (D7, INV11).
     external_sheet: bool,
+    /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
+    always_draw_sprites: bool,
 }
 
 impl EventEmitter<OverlayEvent> for OverlayView {}
@@ -421,6 +429,7 @@ impl OverlayView {
             agent_ghost: None,
             navigation: None,
             external_sheet: false,
+            always_draw_sprites: false,
         }
     }
 
@@ -673,6 +682,25 @@ impl OverlayView {
         if self.state.apply_prefs(prefs) {
             cx.notify();
         }
+    }
+
+    /// Whether far-zoom symbols bypass K9 LOD quad replacement to always draw sprites.
+    pub fn always_draw_sprites(&self) -> bool {
+        self.always_draw_sprites
+    }
+
+    /// Updates whether far-zoom symbols always draw sprites instead of K9 LOD quads, notifying
+    /// the cached sheet and overlay only when changed (`INV11`, `UB3`).
+    pub fn set_always_draw_sprites(&mut self, always: bool, cx: &mut Context<Self>) {
+        if self.always_draw_sprites == always {
+            return;
+        }
+        self.always_draw_sprites = always;
+        self.sheet.update(cx, |sheet, cx| {
+            sheet.always_draw_sprites = always;
+            cx.notify();
+        });
+        cx.notify();
     }
 
     fn sync_net_highlight(&mut self, cx: &App) -> bool {
@@ -1569,6 +1597,20 @@ impl OverlayView {
             self.open_label_editor(target, base, cx);
             return false;
         }
+        if self.tools.tool() == tool::Tool::Select
+            && event.button == MouseButton::Left
+            && event.click_count == 2
+            && !event.modifiers.shift
+            && let Some(ItemId::Part(id)) =
+                self.state
+                    .hit_test_at(self.doc.read(cx), &self.camera, world)
+        {
+            if !self.state.is_selected(ItemId::Part(id)) {
+                self.set_selection([ItemId::Part(id)], cx);
+            }
+            cx.emit(OverlayEvent::PartActivated(id));
+            return false;
+        }
         let outcome = self.tools.pointer_down_with_radii_and_modifiers(
             self.doc.read(cx),
             tool::doc_key(&self.doc),
@@ -2219,6 +2261,7 @@ impl Element for OverlayLayer {
                     masks: sheet.masks(),
                     text_cache: sheet.text_cache(),
                     scope,
+                    always_draw_sprites: view.always_draw_sprites,
                 };
                 paint_overlay(
                     &view.state,
@@ -2638,6 +2681,7 @@ struct OverlayPaintContext<'a> {
     masks: Option<&'a crate::sheet::symbols::Masks>,
     text_cache: Option<&'a std::cell::RefCell<crate::sheet::text::TextCache>>,
     scope: Option<&'a dyn OverlayPaintScope>,
+    always_draw_sprites: bool,
 }
 
 struct OverlayPreviews<'a> {
@@ -2674,6 +2718,7 @@ fn paint_overlay(
         masks,
         text_cache,
         scope,
+        always_draw_sprites,
     } = *ctx;
     let is_dragging_ghosts = matches!(
         ghost_preview,
@@ -3063,6 +3108,7 @@ fn paint_overlay(
                     masks,
                     text_cache,
                     scope,
+                    always_draw_sprites,
                 };
                 agent::paint_agent_ghosts(agent_ghost, &ghost_params, window, cx);
             }
@@ -3082,6 +3128,7 @@ fn paint_overlay(
                     masks,
                     text_cache,
                     scope,
+                    always_draw_sprites,
                 };
                 ghosts::paint_ghosts(ghost_preview, &ghost_params, window, cx);
             }
@@ -3197,6 +3244,7 @@ mod tests {
     use omnia_doc::{Command, GRID_NM, Label, LabelId, Orient, Part, PartId, Wire, WireId};
     use omnia_symbols::SymbolLibrary;
     use omnia_theme::{GRAPHITE, GRAY};
+    use std::cell::RefCell;
 
     fn test_doc() -> Doc {
         let lib = SymbolLibrary::builtin();
@@ -4241,5 +4289,114 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[gpui::test]
+    fn t7_2_double_click_part_emits_part_activated_without_drag_and_sets_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let (
+            OverlayFixture {
+                overlay,
+                doc,
+                sheet_notifies,
+                ..
+            },
+            cx,
+        ) = open_overlay(cx);
+
+        let activated: Rc<RefCell<Vec<omnia_doc::PartId>>> = Rc::new(RefCell::new(Vec::new()));
+        let activated_sub = activated.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&overlay, move |_, event: &OverlayEvent, _| {
+                if let OverlayEvent::PartActivated(part_id) = *event {
+                    activated_sub.borrow_mut().push(part_id);
+                }
+            })
+            .detach();
+        });
+
+        let g = GRID_NM;
+        let r1_pt = Pt { x: -6 * g, y: 0 };
+        let r1_id = cx.update(|_, cx| {
+            doc.read(cx)
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, _)| id)
+                .unwrap()
+        });
+        let r1_screen = screen_of(&overlay, cx, r1_pt);
+        let sheet_paints_before = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        cx.simulate_mouse_move(r1_screen, None, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: r1_screen,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(r1_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            activated.borrow().is_empty(),
+            "single click does not activate part"
+        );
+
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: r1_screen,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(r1_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(activated.borrow().as_slice(), &[r1_id]);
+        cx.update(|window, cx| {
+            let view = overlay.read(cx);
+            assert_eq!(view.selection(), &[ItemId::Part(r1_id)]);
+            assert!(!view.tools.holds_capture());
+            assert!(!view.state.is_rubber_banding());
+            assert!(window.captured_hitbox().is_none());
+            assert_eq!(view.sheet_paint_count(cx), sheet_paints_before);
+        });
+        assert_eq!(sheet_notifies.get(), 0);
+    }
+
+    #[gpui::test]
+    fn k9_set_always_draw_sprites_notifies_sheet_only_on_change(cx: &mut TestAppContext) {
+        let (
+            OverlayFixture {
+                overlay,
+                sheet_notifies,
+                ..
+            },
+            cx,
+        ) = open_overlay(cx);
+
+        assert_eq!(sheet_notifies.get(), 0);
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| v.set_always_draw_sprites(false, cx));
+        });
+        assert_eq!(sheet_notifies.get(), 0, "matching value must not notify");
+
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| v.set_always_draw_sprites(true, cx));
+        });
+        assert_eq!(sheet_notifies.get(), 1);
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| overlay.read(cx).always_draw_sprites()));
+
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| v.set_always_draw_sprites(true, cx));
+        });
+        assert_eq!(sheet_notifies.get(), 1, "unchanged true must not notify");
+
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| v.set_always_draw_sprites(false, cx));
+        });
+        assert_eq!(sheet_notifies.get(), 2);
     }
 }
