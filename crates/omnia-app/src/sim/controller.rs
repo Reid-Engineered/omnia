@@ -10,17 +10,17 @@
 //! Editing while `Running` stops the run cleanly and marks the results stale (`SQ7`).
 
 use crate::actions::{AnalysisChoice, EngineChoice, SimState};
-use gpui::{Context, Entity, EventEmitter};
+use gpui::{Context, Entity, EventEmitter, SharedString};
 use omnia_circuit::{Bindings, Circuit};
-use omnia_doc::{Doc, DocLineage};
+use omnia_doc::{Doc, DocLineage, EmbeddedSimBinding, ParamValue, PartId, PrimitiveKind};
 use omnia_sim::{
     AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, MAX_PROBES, ProbeSpec,
-    SimEngine, SimError, SimResult, SimRunHandle, SimState as EngineState, SolverOptions,
-    StaleBindings, blocks_run, run_erc,
+    SampleRing, SampleRingConsumer, SimEngine, SimError, SimResult, SimRunHandle,
+    SimState as EngineState, SolverOptions, StaleBindings, blocks_run, run_erc,
 };
-use omnia_symbols::SymbolLibrary;
+use omnia_symbols::{SymbolClass, SymbolLibrary};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     sync::{
         Arc, Mutex, TryLockError,
@@ -127,17 +127,46 @@ fn build_real_engine(
 
 type SharedHandle = Arc<Mutex<Option<Box<dyn SimRunHandle>>>>;
 
+/// Returns `true` when any capacitor or inductor in `doc` declares an explicit or non-zero
+/// `ic` parameter so transient simulation starts with `uic = true` (`STC-wien-01`, `SD3`).
+fn doc_has_initial_conditions(doc: &Doc) -> bool {
+    doc.parts().any(|(part_id, _)| {
+        let Some(def_id) = doc.part_def_id(part_id) else {
+            return false;
+        };
+        let Some(def) = doc.part_def(def_id) else {
+            return false;
+        };
+        if !matches!(
+            def.sim,
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::Capacitor | PrimitiveKind::Inductor,
+                ..
+            }
+        ) {
+            return false;
+        }
+        let Some(ParamValue::Real { value, .. }) = doc.resolved_param(part_id, "ic") else {
+            return false;
+        };
+        let overridden = doc
+            .part_params(part_id)
+            .is_some_and(|params| params.contains_key("ic"));
+        overridden || value.get() != 0.0
+    })
+}
+
 /// Builds the `omnia_sim::Analysis` for `choice` against `doc` (`SD2` defaults).
-/// Runs off the UI thread during run preparation so the DC-sweep part scan never
-/// stalls UI frames.
+/// Runs off the UI thread during run preparation so the DC-sweep and `.ic` part scans
+/// never stall UI frames.
 fn analysis_spec_for(choice: AnalysisChoice, doc: &Doc) -> Analysis {
     match choice {
         AnalysisChoice::Transient => Analysis::Tran {
-            step_s: 1e-5,
-            stop_s: 1e-2,
+            step_s: 20e-6,
+            stop_s: 40e-3,
             start_s: 0.0,
-            max_step_s: None,
-            uic: false,
+            max_step_s: Some(20e-6),
+            uic: doc_has_initial_conditions(doc),
         },
         AnalysisChoice::AcSweep => Analysis::Ac {
             sweep: AcSweep::Dec,
@@ -170,11 +199,53 @@ fn analysis_spec_for(choice: AnalysisChoice, doc: &Doc) -> Analysis {
     }
 }
 
+/// Deterministic probe signal names routed to floating instruments (`SD4`, `SD10`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstrumentBindings {
+    pub scope_ch_a: Option<String>,
+    pub scope_ch_b: Option<String>,
+    pub multimeter_pos: Option<String>,
+    pub multimeter_neg: Option<String>,
+    pub bode_in: Option<String>,
+    pub bode_out: Option<String>,
+}
+
+impl InstrumentBindings {
+    /// Human-readable subtitle for the floating oscilloscope header/screen.
+    pub fn scope_subtitle(&self) -> SharedString {
+        match (&self.scope_ch_a, &self.scope_ch_b) {
+            (Some(a), Some(b)) => SharedString::from(format!("Ch A: {a}  ·  Ch B: {b}")),
+            (Some(a), None) => SharedString::from(format!("Ch A: {a}")),
+            (None, Some(b)) => SharedString::from(format!("Ch B: {b}")),
+            (None, None) => SharedString::new_static("Ready"),
+        }
+    }
+
+    /// `true` when both oscilloscope channels resolve to the same non-ground signal name.
+    pub fn scope_shared_probe(&self) -> bool {
+        self.scope_ch_a.is_some() && self.scope_ch_a == self.scope_ch_b
+    }
+}
+
+/// Live SPSC `SampleRingConsumer` endpoints attached to `OscilloscopeView` (`SD11`, `SK6`).
+pub struct ScopeStreamChannels {
+    pub ch_a: Option<SampleRingConsumer>,
+    pub ch_b: Option<SampleRingConsumer>,
+    pub subtitle: SharedString,
+}
+
 /// Collects deterministic voltage probes for connected non-ground nets (`SD4`, `SD7`, `SK12`),
-/// prioritizing explicitly labelled nets before unlabelled nets up to [`MAX_PROBES`].
-fn collect_default_probes(doc: &Doc, bindings: &Bindings<'_>) -> Vec<ProbeSpec> {
+/// prioritizing nets wired to placed `XSC`/`XMM`/`XBP` instrument pins before labelled and
+/// unlabelled fallback nets up to [`MAX_PROBES`].
+fn collect_run_probes(
+    doc: &Doc,
+    bindings: &Bindings<'_>,
+    symbols: &SymbolLibrary,
+) -> (Vec<ProbeSpec>, InstrumentBindings) {
+    let mut net_labels: BTreeMap<omnia_doc::NetId, String> = BTreeMap::new();
     let mut labelled: Vec<(String, omnia_doc::NetId)> = Vec::new();
     let mut unlabelled: Vec<omnia_doc::NetId> = Vec::new();
+    let mut unlabelled_base: BTreeMap<omnia_doc::NetId, String> = BTreeMap::new();
 
     for bnet in bindings.nets() {
         if bnet.is_ground_reference() || bnet.pins.is_empty() {
@@ -188,38 +259,133 @@ fn collect_default_probes(doc: &Doc, bindings: &Bindings<'_>) -> Vec<ProbeSpec> 
             .filter(|text| !text.is_empty())
             .min();
         if let Some(label) = best_label {
-            labelled.push((label.to_owned(), bnet.net));
+            let owned = label.to_owned();
+            net_labels.insert(bnet.net, owned.clone());
+            labelled.push((owned, bnet.net));
         } else {
+            let idx = unlabelled.len() + 1;
+            unlabelled_base.insert(bnet.net, format!("N{idx}"));
             unlabelled.push(bnet.net);
         }
     }
 
     labelled.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+    // Scan placed instrument parts deterministically by `(designator, PartId)`.
+    let mut instruments: Vec<(PartId, &str, &str)> = doc
+        .parts()
+        .filter_map(|(part_id, part)| {
+            let sym = symbols.try_get(part.symbol)?;
+            (sym.class == SymbolClass::Instrument).then_some((
+                part_id,
+                part.designator.as_ref(),
+                sym.name,
+            ))
+        })
+        .collect();
+    instruments.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut first_xsc: Option<PartId> = None;
+    let mut first_xmm: Option<PartId> = None;
+    let mut first_xbp: Option<PartId> = None;
+    for (part_id, _, sym_name) in instruments {
+        match sym_name {
+            "Instrument-Omnia-XSC" if first_xsc.is_none() => first_xsc = Some(part_id),
+            "Instrument-Omnia-XMM" if first_xmm.is_none() => first_xmm = Some(part_id),
+            "Instrument-Omnia-XBP" if first_xbp.is_none() => first_xbp = Some(part_id),
+            _ => {}
+        }
+    }
+
+    let pin_net = |part_opt: Option<PartId>, pin_idx: u32| -> Option<omnia_doc::NetId> {
+        let part_id = part_opt?;
+        let net = bindings.net_of_pin(part_id, pin_idx)?.net;
+        (net_labels.contains_key(&net) || unlabelled_base.contains_key(&net)).then_some(net)
+    };
+
+    let xsc_a = pin_net(first_xsc, 0);
+    let xsc_b = pin_net(first_xsc, 1);
+    let xmm_pos = pin_net(first_xmm, 0);
+    let xmm_neg = pin_net(first_xmm, 1);
+    let xbp_in = pin_net(first_xbp, 0);
+    let xbp_out = pin_net(first_xbp, 1);
+
     let mut used_names: BTreeSet<String> = BTreeSet::new();
+    let mut net_to_probe: BTreeMap<omnia_doc::NetId, String> = BTreeMap::new();
     let mut probes: Vec<ProbeSpec> = Vec::new();
 
-    let mut push_unique = |base: String, net: omnia_doc::NetId| {
-        if probes.len() >= MAX_PROBES {
+    let mut ensure_probe = |net: omnia_doc::NetId| {
+        if net_to_probe.contains_key(&net) || probes.len() >= MAX_PROBES {
             return;
         }
+        let base = net_labels
+            .get(&net)
+            .or_else(|| unlabelled_base.get(&net))
+            .cloned()
+            .unwrap_or_else(|| format!("N{}", net.0));
         let mut candidate = format!("V({base})");
         let mut suffix = 2usize;
         while !used_names.insert(candidate.to_ascii_lowercase()) {
             candidate = format!("V({base}_{suffix})");
             suffix += 1;
         }
+        net_to_probe.insert(net, candidate.clone());
         probes.push(ProbeSpec::net_id_voltage(candidate, net));
     };
 
-    for (label, net) in labelled {
-        push_unique(label, net);
+    for net in [xsc_a, xsc_b, xmm_pos, xmm_neg, xbp_in, xbp_out]
+        .into_iter()
+        .flatten()
+    {
+        ensure_probe(net);
     }
-    for (idx, net) in unlabelled.into_iter().enumerate() {
-        push_unique(format!("N{}", idx + 1), net);
+    for (_, net) in labelled {
+        ensure_probe(net);
+    }
+    for net in unlabelled {
+        ensure_probe(net);
     }
 
-    probes
+    let (scope_ch_a, scope_ch_b) = if first_xsc.is_some() {
+        (
+            xsc_a.and_then(|net| net_to_probe.get(&net).cloned()),
+            xsc_b.and_then(|net| net_to_probe.get(&net).cloned()),
+        )
+    } else {
+        (
+            probes.first().map(|p| p.name.clone()),
+            probes.get(1).map(|p| p.name.clone()),
+        )
+    };
+    let (multimeter_pos, multimeter_neg) = if first_xmm.is_some() {
+        (
+            xmm_pos.and_then(|net| net_to_probe.get(&net).cloned()),
+            xmm_neg.and_then(|net| net_to_probe.get(&net).cloned()),
+        )
+    } else {
+        (probes.first().map(|p| p.name.clone()), None)
+    };
+    let (bode_in, bode_out) = if first_xbp.is_some() {
+        (
+            xbp_in.and_then(|net| net_to_probe.get(&net).cloned()),
+            xbp_out.and_then(|net| net_to_probe.get(&net).cloned()),
+        )
+    } else if probes.len() >= 2 {
+        (Some(probes[0].name.clone()), Some(probes[1].name.clone()))
+    } else {
+        (None, probes.first().map(|p| p.name.clone()))
+    };
+
+    let instrument_bindings = InstrumentBindings {
+        scope_ch_a,
+        scope_ch_b,
+        multimeter_pos,
+        multimeter_neg,
+        bode_in,
+        bode_out,
+    };
+
+    (probes, instrument_bindings)
 }
 
 pub struct SimController {
@@ -239,6 +405,12 @@ pub struct SimController {
     result_version: u64,
     /// Completed result from the last run, cleared on new run or stale invalidation.
     last_result: Option<SimResult>,
+    /// Instrument probe signal bindings resolved for the current/last run (`SD4`, `S3.6`).
+    instrument_bindings: InstrumentBindings,
+    /// Monotonic counter bumped whenever new live oscilloscope streams are installed.
+    stream_version: u64,
+    /// Pending SPSC `SampleRingConsumer`s awaiting attachment to `OscilloscopeView`.
+    pending_scope_streams: Option<ScopeStreamChannels>,
     /// Handle slot for the current run. Replaced on stop/clear so off-thread teardown
     /// never contends with a subsequent run's slot.
     handle: SharedHandle,
@@ -291,6 +463,9 @@ impl SimController {
             run_pair: None,
             result_version: 0,
             last_result: None,
+            instrument_bindings: InstrumentBindings::default(),
+            stream_version: 0,
+            pending_scope_streams: None,
             handle: Arc::new(Mutex::new(None)),
             handle_installed: false,
             pending_pause: false,
@@ -368,6 +543,26 @@ impl SimController {
     /// Last completed simulation result, if any and not yet invalidated.
     pub fn last_result(&self) -> Option<&SimResult> {
         self.last_result.as_ref()
+    }
+
+    /// Monotonic generation id for the active or last started run.
+    pub fn run_gen(&self) -> u64 {
+        self.run_gen
+    }
+
+    /// Instrument probe signal bindings resolved for the current/last run (`SD4`, `S3.6`).
+    pub fn instrument_bindings(&self) -> &InstrumentBindings {
+        &self.instrument_bindings
+    }
+
+    /// Monotonic version of live oscilloscope stream availability.
+    pub fn stream_version(&self) -> u64 {
+        self.stream_version
+    }
+
+    /// Claims the pending live oscilloscope `SampleRingConsumer` endpoints for the active run.
+    pub fn take_scope_streams(&mut self) -> Option<ScopeStreamChannels> {
+        self.pending_scope_streams.take()
     }
 
     pub fn select_analysis(&mut self, analysis: AnalysisChoice, cx: &mut Context<Self>) {
@@ -468,6 +663,8 @@ impl SimController {
         let solver_options = self.solver_options;
         let kind = self.engine_kind();
         self.cancel_active_handle(cx);
+        self.pending_scope_streams = None;
+        self.instrument_bindings = InstrumentBindings::default();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.prepare_cancelled = cancelled.clone();
         if self.last_result.take().is_some() {
@@ -493,18 +690,47 @@ impl SimController {
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
-            let probes = collect_default_probes(&snapshot, &bindings);
+            let (probes, instrument_bindings) = collect_run_probes(&snapshot, &bindings, &symbols);
             let (ir, _map) = omnia_sim::CircuitIr::lower(&snapshot, &bindings, &analysis, &probes)
                 .map_err(SimFailure::Lower)?;
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
+            let (producers, scope_streams) = if matches!(analysis, Analysis::Tran { .. })
+                && !ir.probes().is_empty()
+            {
+                let mut producers = Vec::with_capacity(ir.probes().len());
+                let mut ch_a_consumer = None;
+                let mut ch_b_consumer = None;
+                let same_ch = instrument_bindings.scope_shared_probe();
+                for probe in ir.probes() {
+                    let (producer, consumer) = SampleRing::split();
+                    producers.push(producer);
+                    if instrument_bindings.scope_ch_a.as_deref() == Some(probe.name.as_str()) {
+                        ch_a_consumer = Some(consumer);
+                    } else if !same_ch
+                        && instrument_bindings.scope_ch_b.as_deref() == Some(probe.name.as_str())
+                    {
+                        ch_b_consumer = Some(consumer);
+                    }
+                }
+                let streams = (ch_a_consumer.is_some() || ch_b_consumer.is_some()).then(|| {
+                    ScopeStreamChannels {
+                        ch_a: ch_a_consumer,
+                        ch_b: ch_b_consumer,
+                        subtitle: instrument_bindings.scope_subtitle(),
+                    }
+                });
+                (producers, streams)
+            } else {
+                (Vec::new(), None)
+            };
             let engine = match custom_factory {
                 Some(factory) => factory(kind),
                 None => build_real_engine(kind, solver_options).map_err(SimFailure::Engine)?,
             };
             let handle = engine
-                .start(Arc::new(ir), analysis, Vec::new(), Vec::new())
+                .start(Arc::new(ir), analysis, Vec::new(), producers)
                 .map_err(SimFailure::Engine)?;
             if cancelled.load(Ordering::SeqCst) {
                 handle.cancel();
@@ -514,6 +740,8 @@ impl SimController {
             Ok(RunOutcome::Started {
                 handle,
                 erc: diagnostics,
+                instrument_bindings,
+                scope_streams,
             })
         });
         cx.spawn(async move |this, cx| {
@@ -532,13 +760,25 @@ impl SimController {
                     return;
                 }
                 match outcome {
-                    Ok(RunOutcome::Started { handle, erc }) => {
+                    Ok(RunOutcome::Started {
+                        handle,
+                        erc,
+                        instrument_bindings,
+                        scope_streams,
+                    }) => {
                         *this.handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
                         this.handle_installed = true;
                         this.erc = erc;
                         this.erc_pair = Some(pair);
                         this.erc_version += 1;
+                        this.instrument_bindings = instrument_bindings;
+                        this.pending_scope_streams = scope_streams;
+                        if this.pending_scope_streams.is_some() {
+                            this.stream_version += 1;
+                        }
                         cx.emit(SimEvent::ErcChanged);
+                        cx.emit(SimEvent::StateChanged);
+                        cx.notify();
                         this.poll_run(cx);
                         if std::mem::take(&mut this.pending_pause) {
                             this.pause(cx);
@@ -551,6 +791,7 @@ impl SimController {
                         this.erc_version += 1;
                         this.run_pair = None;
                         this.pending_pause = false;
+                        this.pending_scope_streams = None;
                         this.phase = SimPhase::Idle;
                         cx.emit(SimEvent::ErcChanged);
                         cx.emit(SimEvent::StateChanged);
@@ -559,6 +800,7 @@ impl SimController {
                     Err(failure) => {
                         this.run_pair = None;
                         this.pending_pause = false;
+                        this.pending_scope_streams = None;
                         this.phase = SimPhase::Failed(failure);
                         cx.emit(SimEvent::StateChanged);
                         cx.notify();
@@ -803,6 +1045,7 @@ impl SimController {
     /// when the document already moved on, per `SQ7`).
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.cancel_active_handle(cx);
+        self.pending_scope_streams = None;
         self.run_gen += 1;
         if !matches!(self.phase, SimPhase::Stale) {
             self.run_pair = None;
@@ -819,6 +1062,8 @@ impl SimController {
     /// to a loading tab): cancels any active run and pending ERC.
     pub fn clear_live_doc(&mut self, cx: &mut Context<Self>) {
         self.cancel_active_handle(cx);
+        self.pending_scope_streams = None;
+        self.instrument_bindings = InstrumentBindings::default();
         self.run_gen += 1;
         self.erc_gen += 1;
         self.run_pair = None;
@@ -850,9 +1095,11 @@ impl SimController {
             );
             if was_running {
                 self.cancel_active_handle(cx);
+                self.pending_scope_streams = None;
                 self.run_gen += 1;
             }
             if was_running || matches!(self.phase, SimPhase::Completed { .. }) {
+                self.pending_scope_streams = None;
                 if self.last_result.take().is_some() {
                     self.result_version += 1;
                 }
@@ -860,6 +1107,7 @@ impl SimController {
                 state_changed = true;
             }
         } else if matches!(self.phase, SimPhase::Failed(_)) && self.erc_pair != Some(pair) {
+            self.pending_scope_streams = None;
             self.phase = SimPhase::Idle;
             state_changed = true;
         }
@@ -944,6 +1192,8 @@ enum RunOutcome {
     Started {
         handle: Box<dyn SimRunHandle>,
         erc: Vec<ErcDiagnostic>,
+        instrument_bindings: InstrumentBindings,
+        scope_streams: Option<ScopeStreamChannels>,
     },
     Cancelled,
     ErcBlocked(Vec<ErcDiagnostic>),
@@ -1495,5 +1745,147 @@ mod tests {
         cx.update(|_, cx| {
             assert_eq!(controller.read(cx).phase(), &SimPhase::Stale);
         });
+    }
+
+    #[test]
+    fn s3_6_analysis_spec_detects_ic_and_uses_40ms_default() {
+        let catalog = omnia_parts::Catalog::builtin();
+        let mut doc = Doc::new();
+        let c1_cmd = catalog
+            .place_command_with_value(
+                "omnia:capacitor",
+                Pt { x: 0, y: 0 },
+                Orient::IDENTITY,
+                "C1".into(),
+                Some("22n"),
+            )
+            .unwrap();
+        let c1_change = doc.apply(c1_cmd).unwrap();
+        let [ItemId::Part(c1)] = c1_change.added.as_slice() else {
+            panic!("one capacitor");
+        };
+        let c1 = *c1;
+        assert_eq!(
+            analysis_spec_for(AnalysisChoice::Transient, &doc),
+            Analysis::Tran {
+                step_s: 20e-6,
+                stop_s: 40e-3,
+                start_s: 0.0,
+                max_step_s: Some(20e-6),
+                uic: false,
+            }
+        );
+
+        let ic = omnia_doc::parse_value("5m", Some("V")).unwrap();
+        doc.apply(Command::SetParam {
+            part: c1,
+            name: "ic".into(),
+            value: Some(ParamValue::Real {
+                raw: "5m".into(),
+                value: ic,
+            }),
+        })
+        .unwrap();
+        assert_eq!(
+            analysis_spec_for(AnalysisChoice::Transient, &doc),
+            Analysis::Tran {
+                step_s: 20e-6,
+                stop_s: 40e-3,
+                start_s: 0.0,
+                max_step_s: Some(20e-6),
+                uic: true,
+            }
+        );
+    }
+
+    #[test]
+    fn s3_6_collect_run_probes_prioritizes_placed_instruments() {
+        let catalog = omnia_parts::Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let place = |doc: &mut Doc, source: &str, x: i32, y: i32, des: &str| -> PartId {
+            let cmd = catalog
+                .place_command(source, Pt { x, y }, Orient::IDENTITY, des.into())
+                .unwrap();
+            let change = doc.apply(cmd).unwrap();
+            let [ItemId::Part(pid)] = change.added.as_slice() else {
+                panic!("one part");
+            };
+            *pid
+        };
+
+        let gnd = place(&mut doc, "omnia:ground", 0, 20_320_000, "");
+        let v1 = place(&mut doc, "omnia:vsource-dc", -20_320_000, 0, "V1");
+        let r1 = place(&mut doc, "omnia:resistor", 0, 0, "R1");
+        let xsc = place(&mut doc, "omnia:oscilloscope", 40_640_000, 0, "XSC1");
+        let xmm = place(&mut doc, "omnia:multimeter", 40_640_000, 30_480_000, "XMM1");
+
+        let gp = doc.pins(gnd).unwrap()[0];
+        let vp = doc.pins(v1).unwrap().to_vec();
+        let rp = doc.pins(r1).unwrap().to_vec();
+        let xscp = doc.pins(xsc).unwrap().to_vec();
+        let xmmp = doc.pins(xmm).unwrap().to_vec();
+
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: vp[0],
+            text: "AAA".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: rp[1],
+            text: "ZZZ_OUT".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: xscp[0],
+            text: "ZZZ_OUT".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: xscp[1],
+            text: "MID".into(),
+        }))
+        .unwrap();
+        doc.apply(Command::AddLabel(omnia_doc::Label {
+            at: xmmp[0],
+            text: "ZZZ_OUT".into(),
+        }))
+        .unwrap();
+        let corner_v = Pt {
+            x: vp[1].x,
+            y: gp.y,
+        };
+        let corner_xmm = Pt {
+            x: xmmp[1].x,
+            y: gp.y,
+        };
+        doc.apply(Command::AddWires(vec![
+            omnia_doc::Wire {
+                a: vp[1],
+                b: corner_v,
+            },
+            omnia_doc::Wire { a: corner_v, b: gp },
+            omnia_doc::Wire {
+                a: xmmp[1],
+                b: corner_xmm,
+            },
+            omnia_doc::Wire {
+                a: corner_xmm,
+                b: gp,
+            },
+        ]))
+        .unwrap();
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (probes, inst) = collect_run_probes(&doc, &bindings, &symbols);
+
+        // XSC1 Ch A ("ZZZ_OUT") and Ch B ("MID") are prioritized ahead of alphabetical "AAA".
+        assert_eq!(probes[0].name, "V(ZZZ_OUT)");
+        assert_eq!(probes[1].name, "V(MID)");
+        assert_eq!(inst.scope_ch_a.as_deref(), Some("V(ZZZ_OUT)"));
+        assert_eq!(inst.scope_ch_b.as_deref(), Some("V(MID)"));
+        assert_eq!(inst.multimeter_pos.as_deref(), Some("V(ZZZ_OUT)"));
+        assert_eq!(inst.multimeter_neg, None);
     }
 }

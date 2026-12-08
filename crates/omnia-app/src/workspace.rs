@@ -26,13 +26,21 @@ use crate::{
     document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
     files::{self, ErrorAction, FileError, FileErrorReport},
     home::preview::PreviewSummary,
-    instruments::{InstrumentLayer, InstrumentStrip, strip::STRIP_WIDTH},
+    instruments::{
+        BodePlotterView, InstrumentLayer, InstrumentLayerEvent, InstrumentStrip, MultimeterReading,
+        MultimeterView, OscilloscopeView, compute_ac_samples_from_result,
+        compute_diff_reading_from_result, compute_reading_from_result,
+        compute_transfer_from_result, strip::STRIP_WIDTH,
+    },
     key_target::KeyTargetRouter,
     panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
-    sim::{ErcBar, ErcBarEvent, ResultsPanel, ResultsPanelEvent, SimController, SimEvent},
+    sim::{
+        ErcBar, ErcBarEvent, InstrumentBindings, ResultsPanel, ResultsPanelEvent, SimController,
+        SimEvent, SimPhase,
+    },
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme::{self, ActiveTheme, ThemeObserver},
     toast::{ToastKind, ToastLayer},
@@ -50,7 +58,7 @@ use omnia_canvas::{
     tool::{CanvasHistory, Tool, doc_key},
 };
 use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
-use omnia_sim::SolverOptions;
+use omnia_sim::{AcSample, Sample, SimResult, SolverOptions, Trace, TraceKind};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -225,6 +233,19 @@ struct Sheet {
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     last_erc_version: Option<u64>,
+    /// Live floating instrument views mounted inside `instruments` (`S3.3`, `S3.4`, `S3.6`).
+    scope_view: Option<Entity<OscilloscopeView>>,
+    multimeter_view: Option<Entity<MultimeterView>>,
+    bode_view: Option<Entity<BodePlotterView>>,
+    /// Run generation whose live `SampleRing` streams were attached to `scope_view`.
+    scope_streamed_run_gen: Option<u64>,
+    /// `true` while `scope_view` currently holds live ring consumers.
+    scope_streaming_attached: bool,
+    /// Last `SimController::result_version()` mirrored into `scope_view`.
+    last_scope_result_version: u64,
+    /// Last `SimController::result_version()` mirrored into `multimeter_view` / `bode_view`.
+    last_instrument_result_version: u64,
+    _instruments_subscription: Subscription,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
     docks: DockLayout,
@@ -385,6 +406,31 @@ impl Workspace {
                 }
             },
         );
+        let instruments_subscription = cx.subscribe(
+            &instruments,
+            |this, _layer, event: &InstrumentLayerEvent, cx| {
+                let InstrumentLayerEvent::Closed(kind) = event;
+                let Some(sheet) = &mut this.sheet else {
+                    return;
+                };
+                match kind {
+                    InstrumentKind::Oscilloscope => {
+                        if let Some(scope) = sheet.scope_view.take() {
+                            scope.update(cx, |s, cx| s.detach_channels(cx));
+                        }
+                        sheet.scope_streaming_attached = false;
+                        sheet.scope_streamed_run_gen = None;
+                    }
+                    InstrumentKind::Multimeter => {
+                        sheet.multimeter_view = None;
+                    }
+                    InstrumentKind::BodePlotter => {
+                        sheet.bode_view = None;
+                    }
+                    _ => {}
+                }
+            },
+        );
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
         let toast_layer = cx.new(|_| ToastLayer::new());
         let doc_subscriptions = documents
@@ -428,6 +474,14 @@ impl Workspace {
             erc_bar,
             results_panel,
             last_erc_version: None,
+            scope_view: None,
+            multimeter_view: None,
+            bode_view: None,
+            scope_streamed_run_gen: None,
+            scope_streaming_attached: false,
+            last_scope_result_version: 0,
+            last_instrument_result_version: 0,
+            _instruments_subscription: instruments_subscription,
             readouts,
             toast_layer,
             docks: DockLayout::default(),
@@ -486,6 +540,9 @@ impl Workspace {
         sheet
             .readouts
             .update(cx, |readouts, cx| readouts.set_theme(theme, cx));
+        if let Some(scope) = &sheet.scope_view {
+            scope.update(cx, |scope, cx| scope.set_theme(theme, cx));
+        }
         if let Some(canvas) = &sheet.canvas {
             theme::theme_sheet(canvas, cx);
         }
@@ -2266,6 +2323,266 @@ impl Workspace {
         if let Some(sheet) = &mut self.sheet {
             sheet.last_erc_version = next_erc_version;
         }
+        self.sync_instruments_from_controller(false, false, false, cx);
+    }
+
+    /// Mirrors `SimController` streams, completed results, and stale/idle state into any
+    /// open floating `XSC1` / `XMM1` / `XBP1` views without touching `SheetView` (`SINV9`, `UB3`).
+    fn sync_instruments_from_controller(
+        &mut self,
+        force_scope: bool,
+        force_multimeter: bool,
+        force_bode: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let controller = sheet.sim_controller.clone();
+        let scope_view = sheet.scope_view.clone();
+        let multimeter_view = sheet.multimeter_view.clone();
+        let bode_view = sheet.bode_view.clone();
+        if scope_view.is_none() && multimeter_view.is_none() && bode_view.is_none() {
+            return;
+        }
+
+        let (phase, run_gen, result_ver, inst_bindings) = {
+            let ctrl = controller.read(cx);
+            (
+                ctrl.phase().clone(),
+                ctrl.run_gen(),
+                ctrl.result_version(),
+                ctrl.instrument_bindings().clone(),
+            )
+        };
+
+        if let Some(scope) = scope_view {
+            let take_streams = matches!(phase, SimPhase::Running { .. } | SimPhase::Paused { .. })
+                || (!force_scope && matches!(phase, SimPhase::Completed { .. }));
+            let pending_streams = if take_streams {
+                controller.update(cx, |c, _| c.take_scope_streams())
+            } else {
+                None
+            };
+
+            let mut attached_now = sheet.scope_streaming_attached;
+            let mut streamed_gen = sheet.scope_streamed_run_gen;
+            let mut next_scope_result_ver = sheet.last_scope_result_version;
+
+            if let Some(streams) = pending_streams {
+                scope.update(cx, |s, cx| {
+                    s.attach_channels(streams.ch_a, streams.ch_b, cx);
+                    s.set_subtitle(streams.subtitle, cx);
+                    if matches!(phase, SimPhase::Paused { .. }) {
+                        s.set_streaming(false, cx);
+                    }
+                });
+                streamed_gen = Some(run_gen);
+                attached_now = !matches!(phase, SimPhase::Completed { .. });
+                if matches!(phase, SimPhase::Completed { .. }) {
+                    scope.update(cx, |s, cx| {
+                        let _ = s.drain_now();
+                        s.detach_channels(cx);
+                        s.set_stale(false, cx);
+                    });
+                }
+            } else {
+                match &phase {
+                    SimPhase::Running { .. } => {
+                        if attached_now && streamed_gen != Some(run_gen) {
+                            scope.update(cx, |s, cx| {
+                                s.detach_channels(cx);
+                                s.set_stale(false, cx);
+                            });
+                            attached_now = false;
+                        } else if attached_now {
+                            scope.update(cx, |s, cx| {
+                                s.set_streaming(true, cx);
+                                s.set_stale(false, cx);
+                            });
+                        } else if scope.read(cx).is_stale() {
+                            scope.update(cx, |s, cx| s.set_stale(false, cx));
+                        }
+                    }
+                    SimPhase::Paused { .. } => {
+                        scope.update(cx, |s, cx| s.set_streaming(false, cx));
+                    }
+                    SimPhase::Completed { .. } => {
+                        if attached_now {
+                            scope.update(cx, |s, cx| {
+                                let _ = s.drain_now();
+                                s.detach_channels(cx);
+                                s.set_stale(false, cx);
+                            });
+                            attached_now = false;
+                        } else if scope.read(cx).is_stale() {
+                            scope.update(cx, |s, cx| s.set_stale(false, cx));
+                        }
+                    }
+                    SimPhase::Stale => {
+                        let was_stale = scope.read(cx).is_stale();
+                        if attached_now || !was_stale {
+                            scope.update(cx, |s, cx| {
+                                if attached_now {
+                                    s.detach_channels(cx);
+                                }
+                                s.set_stale(true, cx);
+                            });
+                            attached_now = false;
+                        }
+                    }
+                    SimPhase::Idle | SimPhase::Failed(_) => {
+                        let was_stale = scope.read(cx).is_stale();
+                        if attached_now || was_stale {
+                            scope.update(cx, |s, cx| {
+                                if attached_now {
+                                    s.detach_channels(cx);
+                                }
+                                s.set_stale(false, cx);
+                            });
+                            attached_now = false;
+                        }
+                        if matches!(phase, SimPhase::Idle)
+                            && (next_scope_result_ver != result_ver || force_scope)
+                            && controller.read(cx).last_result().is_none()
+                        {
+                            scope.update(cx, |s, cx| {
+                                s.clear(cx);
+                                s.set_subtitle(SharedString::new_static("Ready"), cx);
+                            });
+                            next_scope_result_ver = result_ver;
+                        }
+                    }
+                }
+            }
+
+            if matches!(phase, SimPhase::Completed { .. })
+                && (next_scope_result_ver != result_ver || force_scope)
+            {
+                let need_static = streamed_gen != Some(run_gen)
+                    || inst_bindings.scope_shared_probe()
+                    || force_scope;
+                if need_static {
+                    let extracted = {
+                        let ctrl = controller.read(cx);
+                        ctrl.last_result().map(|result| {
+                            tran_traces_for_scope(result, &inst_bindings).map(
+                                |(ch_a, ch_b, subtitle)| (ch_a.to_vec(), ch_b.to_vec(), subtitle),
+                            )
+                        })
+                    };
+                    if let Some(traces_opt) = extracted {
+                        if let Some((ch_a, ch_b, subtitle)) = traces_opt {
+                            scope.update(cx, |s, cx| {
+                                s.load_static_traces(&ch_a, &ch_b, cx);
+                                s.set_subtitle(subtitle, cx);
+                                s.set_stale(false, cx);
+                            });
+                        }
+                        next_scope_result_ver = result_ver;
+                    }
+                } else {
+                    next_scope_result_ver = result_ver;
+                }
+            }
+
+            if let Some(sheet) = &mut self.sheet {
+                sheet.scope_streaming_attached = attached_now;
+                sheet.scope_streamed_run_gen = streamed_gen;
+                sheet.last_scope_result_version = next_scope_result_ver;
+            }
+        }
+
+        let last_inst_ver = self
+            .sheet
+            .as_ref()
+            .map_or(0, |s| s.last_instrument_result_version);
+        if last_inst_ver != result_ver || force_multimeter || force_bode {
+            let update_mm =
+                multimeter_view.filter(|_| last_inst_ver != result_ver || force_multimeter);
+            let update_bode = bode_view.filter(|_| last_inst_ver != result_ver || force_bode);
+
+            if update_mm.is_some() || update_bode.is_some() {
+                enum ExtractedInstruments {
+                    Result {
+                        mm: Option<Option<MultimeterReading>>,
+                        bode: Option<Option<Vec<AcSample>>>,
+                    },
+                    IdleClear,
+                    Keep,
+                }
+                let extracted = {
+                    let ctrl = controller.read(cx);
+                    if let Some(result) = ctrl.last_result() {
+                        let mm = update_mm.is_some().then(|| {
+                            match (
+                                inst_bindings.multimeter_pos.as_deref(),
+                                inst_bindings.multimeter_neg.as_deref(),
+                            ) {
+                                (Some(pos), Some(neg)) => {
+                                    compute_diff_reading_from_result(result, pos, neg, None).ok()
+                                }
+                                (Some(pos), None) => {
+                                    compute_reading_from_result(result, Some(pos), None).ok()
+                                }
+                                _ => None,
+                            }
+                        });
+                        let bode = update_bode.is_some().then(|| {
+                            match (
+                                inst_bindings.bode_in.as_deref(),
+                                inst_bindings.bode_out.as_deref(),
+                            ) {
+                                (Some(in_sig), Some(out_sig)) => {
+                                    compute_transfer_from_result(result, in_sig, out_sig).ok()
+                                }
+                                (None, Some(out_sig)) | (Some(out_sig), None) => {
+                                    compute_ac_samples_from_result(result, out_sig).ok()
+                                }
+                                (None, None) => None,
+                            }
+                        });
+                        ExtractedInstruments::Result { mm, bode }
+                    } else if matches!(phase, SimPhase::Idle) {
+                        ExtractedInstruments::IdleClear
+                    } else {
+                        ExtractedInstruments::Keep
+                    }
+                };
+                match extracted {
+                    ExtractedInstruments::Result {
+                        mm: mm_val,
+                        bode: bode_val,
+                    } => {
+                        if let (Some(mm), Some(reading_opt)) = (update_mm, mm_val) {
+                            mm.update(cx, |view, cx| match reading_opt {
+                                Some(reading) => view.set_reading(reading, cx),
+                                None => view.clear(cx),
+                            });
+                        }
+                        if let (Some(bode), Some(samples_opt)) = (update_bode, bode_val) {
+                            bode.update(cx, |view, cx| match samples_opt {
+                                Some(samples) => view.set_ac_samples(&samples, cx),
+                                None => view.clear(cx),
+                            });
+                        }
+                    }
+                    ExtractedInstruments::IdleClear => {
+                        if let Some(mm) = update_mm {
+                            mm.update(cx, |view, cx| view.clear(cx));
+                        }
+                        if let Some(bode) = update_bode {
+                            bode.update(cx, |view, cx| view.clear(cx));
+                        }
+                    }
+                    ExtractedInstruments::Keep => {}
+                }
+            }
+
+            if let Some(sheet) = &mut self.sheet {
+                sheet.last_instrument_result_version = result_ver;
+            }
+        }
     }
 
     /// Selects `part` on the active sheet (ERC click-to-jump, S3.1).
@@ -2460,7 +2777,75 @@ impl Workspace {
         self.start_place_tool(symbol, window, cx);
     }
 
-    fn toggle_instrument(&self, kind: InstrumentKind, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens or raises the live floating instrument frame for `kind`, mounting its
+    /// simulation view (`XSC1`, `XMM1`, `XBP1`) inside `InstrumentLayer` (`U4.1`, `S3.6`).
+    pub fn open_live_instrument(
+        &mut self,
+        kind: InstrumentKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let instruments = sheet.instruments.clone();
+        instruments.update(cx, |layer, cx| layer.open(kind, window, cx));
+        let mut sync = (false, false, false);
+        match kind {
+            InstrumentKind::Oscilloscope if sheet.scope_view.is_none() => {
+                let view = cx.new(|cx| OscilloscopeView::new(theme::theme(cx)));
+                sheet.scope_view = Some(view.clone());
+                sheet.scope_streaming_attached = false;
+                instruments.update(cx, |layer, cx| {
+                    layer.set_content(kind, view.into(), cx);
+                });
+                sync.0 = true;
+            }
+            InstrumentKind::Multimeter if sheet.multimeter_view.is_none() => {
+                let view = cx.new(|_| MultimeterView::new());
+                sheet.multimeter_view = Some(view.clone());
+                instruments.update(cx, |layer, cx| {
+                    layer.set_content(kind, view.into(), cx);
+                });
+                sync.1 = true;
+            }
+            InstrumentKind::BodePlotter if sheet.bode_view.is_none() => {
+                let view = cx.new(|_| BodePlotterView::new());
+                sheet.bode_view = Some(view.clone());
+                instruments.update(cx, |layer, cx| {
+                    layer.set_content(kind, view.into(), cx);
+                });
+                sync.2 = true;
+            }
+            _ => {}
+        }
+        if sync != (false, false, false) {
+            self.sync_instruments_from_controller(sync.0, sync.1, sync.2, cx);
+        }
+    }
+
+    fn has_sheet_instrument(&self, symbol_name: &str, cx: &App) -> bool {
+        let Some(sheet) = &self.sheet else {
+            return false;
+        };
+        let Some(doc_entity) = self.active_ready_doc_entity(cx) else {
+            return false;
+        };
+        let doc = doc_entity.read(cx);
+        doc.parts().any(|(_, part)| {
+            sheet
+                .library
+                .try_get(part.symbol)
+                .is_some_and(|sym| sym.name == symbol_name)
+        })
+    }
+
+    fn toggle_instrument(
+        &mut self,
+        kind: InstrumentKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let action_id = crate::instruments::strip::spec_for(kind).id;
         if !self.action_enabled(action_id, cx) {
             return;
@@ -2468,10 +2853,13 @@ impl Workspace {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if let Some(&(_, name, _)) = SHEET_INSTRUMENTS.iter().find(|entry| entry.0 == kind)
-            && !sheet.instruments.read(cx).is_open(kind)
-        {
-            self.place_instrument(action_id, name, window, cx);
+        if let Some(&(_, name, _)) = SHEET_INSTRUMENTS.iter().find(|entry| entry.0 == kind) {
+            let already_open = sheet.instruments.read(cx).is_open(kind);
+            if already_open || self.has_sheet_instrument(name, cx) {
+                self.open_live_instrument(kind, window, cx);
+            } else {
+                self.place_instrument(action_id, name, window, cx);
+            }
             return;
         }
         let instruments = sheet.instruments.clone();
@@ -2515,7 +2903,7 @@ impl Workspace {
         }
     }
 
-    fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+    pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         if !self.action_enabled(panel.action_id(), cx) {
             return;
         }
@@ -2702,6 +3090,27 @@ impl Workspace {
 
     pub fn instrument_layer(&self) -> Option<&Entity<InstrumentLayer>> {
         self.sheet.as_ref().map(|sheet| &sheet.instruments)
+    }
+
+    /// Mounted floating oscilloscope view (`XSC1`), if open (`S3.3`, `S3.6`).
+    pub fn oscilloscope_view(&self) -> Option<&Entity<OscilloscopeView>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.scope_view.as_ref())
+    }
+
+    /// Mounted floating multimeter view (`XMM1`), if open (`S3.4`, `S3.6`).
+    pub fn multimeter_view(&self) -> Option<&Entity<MultimeterView>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.multimeter_view.as_ref())
+    }
+
+    /// Mounted floating Bode plotter view (`XBP1`), if open (`S3.4`, `S3.6`).
+    pub fn bode_plotter_view(&self) -> Option<&Entity<BodePlotterView>> {
+        self.sheet
+            .as_ref()
+            .and_then(|sheet| sheet.bode_view.as_ref())
     }
 
     pub fn tab_strip(&self) -> Option<&Entity<TabStrip>> {
@@ -4149,6 +4558,31 @@ impl Render for Workspace {
                     ),
             )
     }
+}
+
+fn tran_traces_for_scope<'a>(
+    result: &'a SimResult,
+    bindings: &InstrumentBindings,
+) -> Option<(&'a [Sample], &'a [Sample], SharedString)> {
+    let find_tran = |name: Option<&str>| -> &'a [Sample] {
+        let Some(name) = name else {
+            return &[];
+        };
+        result
+            .trace(name)
+            .ok()
+            .and_then(|trace| match trace {
+                Trace::Real(TraceKind::Transient, samples) => Some(samples.as_slice()),
+                _ => None,
+            })
+            .unwrap_or(&[])
+    };
+    let ch_a = find_tran(bindings.scope_ch_a.as_deref());
+    let ch_b = find_tran(bindings.scope_ch_b.as_deref());
+    if ch_a.is_empty() && ch_b.is_empty() {
+        return None;
+    }
+    Some((ch_a, ch_b, bindings.scope_subtitle()))
 }
 
 #[cfg(test)]

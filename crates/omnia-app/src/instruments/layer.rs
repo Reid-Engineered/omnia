@@ -10,9 +10,10 @@ use crate::{
     widgets::{IconButton, button::no_pointer_focus},
 };
 use gpui::{
-    AnyView, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId, Entity, FocusHandle,
-    FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, Size,
-    StyleRefinement, Subscription, WeakEntity, Window, canvas, div, point, prelude::*, px, size,
+    AnyView, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId, Entity, EventEmitter,
+    FocusHandle, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    Role, Size, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, point, prelude::*,
+    px, size,
 };
 use omnia_canvas::InstrumentStub;
 use std::rc::Rc;
@@ -30,6 +31,14 @@ struct Drag {
     kind: InstrumentKind,
     pointer_offset: Point<Pixels>,
 }
+
+/// Events emitted by [`InstrumentLayer`] when a floating frame lifecycle changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstrumentLayerEvent {
+    Closed(InstrumentKind),
+}
+
+impl EventEmitter<InstrumentLayerEvent> for InstrumentLayer {}
 
 /// Owns the frame order and positions. Pointer motion invalidates only this layer.
 pub struct InstrumentLayer {
@@ -316,6 +325,7 @@ impl InstrumentLayer {
         self.strip
             .update(cx, |strip, cx| strip.set_placed(kind, false, cx))
             .ok();
+        cx.emit(InstrumentLayerEvent::Closed(kind));
         cx.notify();
     }
 
@@ -356,6 +366,7 @@ fn preferred_size(kind: InstrumentKind) -> Size<Pixels> {
         InstrumentKind::Oscilloscope | InstrumentKind::FourChannelScope => {
             size(px(576.0), px(468.0))
         }
+        InstrumentKind::BodePlotter => size(px(520.0), px(360.0)),
         _ => size(px(320.0), px(220.0)),
     }
 }
