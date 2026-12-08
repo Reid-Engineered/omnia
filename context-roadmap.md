@@ -852,34 +852,40 @@ all 800 before/after snapshots, pinned `rustc 1.98.1` / `cargo 1.98.1`, `--relea
 clean `main` commit `c2cba529b0c701da045b170ce98c713f135b7329` following the Bucket 1
 `omnia-circuit` optimizations in PR #294 (`TIMING_BIN` SHA-256
 `1faabaeb10574fe84a9a734b5605d47d47cba1de19d145c5c227753ee02a598c`, `MEM_PROBE_BIN` SHA-256
-`cf9a799b772db18e7d4eb3a8f23e7cf63c0f88efb9325561a319f3636b00483a`). Started remotely under
-`systemd-run --user` (`omnia-c18-owner.service`, `12min 52.108s` runtime; `2026-12-08T19:57:32Z`–
-`2026-12-08T20:05:13Z` timed window) with user GUI apps closed, zero SSH polling during the
-timed window, and `tailscaled` + starting SSH link disclosed; 1-min `loadavg` ranged
-`2.06`–`4.43` (median `2.21`). Archived full Orion evidence under
-`docs/measurements/C1.8/orion-2026-12-08/` and updated `docs/measurements/C1.8.md`,
+`cf9a799b772db18e7d4eb3a8f23e7cf63c0f88efb9325561a319f3636b00483a`). Launched remotely per owner
+direction (`Reid-Engineered`) via `systemd-run --user --wait` (`omnia-c18-owner.service`): the
+timed snapshot envelope spanned `2026-12-08T19:57:32Z`–`2026-12-08T20:05:14Z` (`order.txt`
+invocation starts `19:57:32Z`–`20:05:13Z`; final after-snapshot `20:05:14Z`; post-timing checks
+started `20:05:34Z`), while the launch operator's unit footer reported `12min 52.108s` total
+service runtime (`22min 30.461s` CPU time, `1.3G` peak memory, `0B` swap) and zero SSH polling
+during the run with user GUI apps closed (`tailscaled` and idle SSH link corroborated at snapshot
+capture times); 1-min `/proc/loadavg` ranged `2.06`–`4.43` (median `2.21`). Archived full Orion
+evidence under `docs/measurements/C1.8/orion-2026-12-08/` and updated `docs/measurements/C1.8.md`,
 `context-plan.md`, and this roadmap: `CB10` resident `10k` heap `25,549,088` B (`24.366 MiB` vs
 `<= 40.000 MiB`: `Circuit` `8,276,768` B / `7.893 MiB`, `Journal` `15,384,864` B / `14.672 MiB`,
-`OutlineCache` `1,887,456` B / `1.800 MiB`); `CB2` `cb2_circuit_build_10k` `17.311 ms` median p99
-(`14.614..24.978`, `< 20.0 ms`); `CB3` `0.000038`–`0.000094 ms` (`0.038`–`0.094 us` vs `<= 50 us`);
-`CB4` `0.001788`–`0.396605 ms` (`<= 0.500 ms`, incl. `cb4_since_lines_10k` `0.375487 ms` and
-`cb4_since_json_10k` `0.396605 ms`); `CB5` `0.147877 ms` `Lines` / `0.130784 ms` `Json`
-(`<= 2.000 ms`); `CB6` `2.570377 ms` `Lines` / `2.575883 ms` `Json` (`<= 5.000 ms`); `XD9`
+`OutlineCache` `1,887,456` B / `1.800 MiB`); `CB2` `cb2_circuit_build_10k` `17.311429 ms` median
+p99 (`14.613593..24.978483`, `< 20.0 ms`); `CB3` `0.000038`–`0.000094 ms` (`0.038`–`0.094 us` vs
+`<= 50 us`); `CB4` `0.001788`–`0.396605 ms` (`<= 0.500 ms`, incl. `cb4_since_lines_10k`
+`0.375487 ms` and `cb4_since_json_10k` `0.396605 ms`); `CB5` `0.147877 ms` `Lines` / `0.130784 ms`
+`Json` (`<= 2.000 ms`); `CB6` `2.570377 ms` `Lines` / `2.575883 ms` `Json` (`<= 5.000 ms`); `XD9`
 `0.218396 ms` cold / `0.304432 ms` incremental; `CB1` standard (`<= 0.200 ms`) `7/7` pass
 (`wire_add/delete` `0.000938`/`0.000977 ms`, `chain_20k_add/delete` `0.060148`/`0.190655 ms`,
 `move_100_wires_apply/undo` `0.105653`/`0.041316 ms`, `move_100_mixed_undo` `0.145646 ms`); `CB1`
-bulk multi-part & `5k` bridge tier (`<= 3.000 ms` per owner-signed `HC2` amendment, `2026-12-08`)
-`7/7` pass (`move_100_mixed_apply` `0.228656 ms`, `label_bridge_add/delete`
-`1.293018`/`1.297878 ms`, `move_100_parts_undo/apply` `1.597274`/`1.864005 ms`, `doc_10k_move_100`
-`1.867118 ms`, `doc_10k_move_100_connected` `2.952634 ms`); post-timing `CB9` / `CINV1`–`CINV10`,
-`CINV12`–`CINV14` release checks passed (`5` in `--test alloc_circuit` + `127` in `omnia-circuit`:
-`lib` `54` + `alloc_circuit` `5` + `bindings` `8` + `findings` `13` + `graph` `10` + `incremental` `4` +
-`invariants` `3` + `views` `26` + `doc` `4`, `132/132` total); `CQ1` churn kept `CK1` default (`144` unlabelled
-rekeys across `140` revs, `204` / `3.61%` pin-fact churn, `0` evicted/oversized); `CQ7` / `apply`
-split tails (`cq7_wire_only_20k_split` `1.930551 ms`, `cb1_doc_chain_20k_delete` `2.417806 ms`,
-`cb1_doc_label_bridge_add/delete` `1.006351`/`1.455194 ms`) deferred to optional `C5.2`.
-Applied owner-signed `HC2` amendment in `context-plan.md` (§3 `CB1` bulk tier `<= 3.0 ms`; §14
-`CQ1`, `CQ7`). Local checks (docs-only branch off CI-green `c2cba52`): `summarize.py --self-test`,
-byte-identical `orion-2026-12-08/raw.tar.gz` and `local-dev/raw.tar.gz` replays, `.github/wiki`
-unit tests, `git diff --check`, and Rule-1 scan passed; full workspace Rust CI left to PR checks.
-Milestones `C2`, `C3`, `C4`, and `C5.1` are now unblocked.
+bulk multi-part & `5k` bridge tier (`<= 3.000 ms` per owner-approved `HC2` disposition,
+`2026-12-08`, confirmed on PR #297 prior to merge) `7/7` pass (`move_100_mixed_apply`
+`0.228656 ms`, `label_bridge_add/delete` `1.293018`/`1.297878 ms`, `move_100_parts_undo/apply`
+`1.597274`/`1.864005 ms`, `doc_10k_move_100` `1.867118 ms`, `doc_10k_move_100_connected`
+`2.952634 ms`); post-timing `CB9` / `CINV1`–`CINV10`, `CINV12`–`CINV14` release checks passed (`5`
+in `--test alloc_circuit` + `127` in `omnia-circuit`: `lib` `54` + `alloc_circuit` `5` +
+`bindings` `8` + `findings` `13` + `graph` `10` + `incremental` `4` + `invariants` `3` + `views`
+`26` + `doc` `4`, `132/132` total); `CQ1` churn kept `CK1` default (`144` unlabelled rekeys across
+`140` revs, `204` / `3.61%` pin-fact churn, `0` evicted/oversized); diagnostic `CQ7` case
+(`cq7_wire_only_20k_split`: `CQ7: record`, `Doc::apply` `1.930551 ms`, `Circuit::update`
+`0.114663 ms`) and paired `Doc::apply` split tails (`cb1_doc_chain_20k_delete` `2.417806 ms`,
+`cb1_doc_label_bridge_add/delete` `1.006351`/`1.455194 ms`) deferred to optional `C5.2`. Applied
+owner disposition (`Reid-Engineered`, `2026-12-08`, confirmed on PR #297 prior to merge) in
+`context-plan.md` (§3 `CB1` bulk tier `<= 3.0 ms`; §14 `CQ1`, `CQ7`). Local checks (docs-only branch
+off CI-green `c2cba52`): `summarize.py --self-test`, byte-identical `orion-2026-12-08/raw.tar.gz`
+and `local-dev/raw.tar.gz` replays, `.github/wiki` unit tests, `git diff --check`, and Rule-1 scan
+passed; full workspace Rust CI left to PR checks. Milestones `C2`, `C3`, `C4`, and `C5.1` are now
+unblocked.
