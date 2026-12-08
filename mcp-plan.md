@@ -1011,12 +1011,14 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
   `mark_handle_saved`, `doc_id_for_handle`, and `session_docs` (`AK6` cap, monotonic non-reused
   `DocId`s); `AgentHost::open_attached_session` and `AgentHost::sync_workspace_tabs` bind
   pre-existing open `Workspace` tabs in tab order and detach closed tabs (cancelling their active
-  jobs by system), and `AgentHost` emits `AgentHostEvent::{DocsChanged, DocUpdated, JobUpdated}`
+  jobs by system), and `AgentHost` emits `AgentHostEvent::{DocsListChanged, DocUpdated, JobUpdated}`
   for local-channel resource notifications.
 - **Still open after A4.4:** (2) Off-thread fork compute (`D8`). `validate`, `preview` and the
   `apply` forecast still run inside the UI-thread turn, because the service has no API split
   between compute and commit. (3) The gesture check on `close`. The service gates `apply`,
-  `apply_job`, `undo` and `redo`, but not `close`.
+  `apply_job`, `undo` and `redo`, but not `close`. (4) App policy wiring (`AD7`, `A4.3`):
+  `omnia-app/src/lib.rs` currently constructs `AgentHost` with `Policy::headless(Roots::empty())`
+  until `A4.3` introduces `Policy::app` and the in-app approval dialog.
 
 #### 11.6.2 Gesture gate (`A4.2`, `AINV13`, `INV5`, `E3.4`, `EINV11`)
 

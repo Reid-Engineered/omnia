@@ -217,7 +217,7 @@ fn open_shell_window(
                     if cx.has_global::<GlobalAgentIpc>()
                         && let Some(mut handle) = cx.global_mut::<GlobalAgentIpc>().0.take()
                     {
-                        handle.shutdown();
+                        handle.shutdown_with_cx(cx);
                     }
                     async {}
                 })

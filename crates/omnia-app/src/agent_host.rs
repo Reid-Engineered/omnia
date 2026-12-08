@@ -539,7 +539,7 @@ impl AgentHost {
                     doc_id: entry.doc_id,
                     path,
                     revision,
-                    dirty: revision != entry.saved_revision,
+                    dirty: doc_ref.is_modified(cx),
                 })
             })
             .collect()
@@ -777,11 +777,23 @@ impl AgentHost {
                 continue;
             }
             let (path, saved_rev) = tab_metadata(&doc, cx);
+            let existed = self.service.host().handle_of(&doc).is_some();
             let Ok(h) = self.service.host_mut().bind_tab(&doc) else {
                 break;
             };
             if self.service.bind_doc(session, h, path, saved_rev).is_ok() {
                 changed = true;
+            } else {
+                if !existed {
+                    let still_used = self
+                        .sessions
+                        .iter()
+                        .any(|&s| self.service.doc_id_for_handle(s, h).is_some());
+                    if !still_used {
+                        self.service.host_mut().slots.remove(&h);
+                    }
+                }
+                break;
             }
         }
         changed

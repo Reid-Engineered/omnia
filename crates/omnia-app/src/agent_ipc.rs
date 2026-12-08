@@ -42,6 +42,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 /// connected bridges, cancels active sessions, stops the listener, and removes `agent.sock` and
 /// `agent.token`.
 pub struct AgentIpcHandle {
+    host: Entity<AgentHost>,
     state: Arc<ServerState>,
     accept_thread: Option<JoinHandle<()>>,
     _ui_task: Task<()>,
@@ -59,13 +60,14 @@ impl AgentIpcHandle {
         &self.state.endpoint
     }
 
-    /// Stops the listener, sends `shutdown` to active bridges, cancels active session jobs, and
-    /// removes `agent.sock` and `agent.token`.
+    /// Stops the listener, sends `shutdown` to active bridges, unblocks any waiting/pre-handshake
+    /// connections, and removes `agent.sock` and `agent.token`. Callers that have `&mut App`
+    /// (such as `on_app_quit`) should prefer [`Self::shutdown_with_cx`] so every remaining
+    /// `AgentHost` session and its active jobs are cancelled synchronously.
     pub fn shutdown(&mut self) {
         if self.state.stopped.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.state.queue.close();
         let senders: Vec<mpsc::Sender<WriterMsg>> = {
             let clients = self.state.clients.lock().expect("clients mutex");
             clients
@@ -75,6 +77,19 @@ impl AgentIpcHandle {
         };
         for tx in senders {
             let _ = tx.send(WriterMsg::Shutdown);
+        }
+        self.state.queue.close();
+        let conn_shutdowns: Vec<StreamShutdown> = {
+            self.state
+                .conn_shutdowns
+                .lock()
+                .expect("conn_shutdowns mutex")
+                .values()
+                .cloned()
+                .collect()
+        };
+        for h in conn_shutdowns {
+            h.shutdown();
         }
         self.state.wake_listener();
         if let Some(handle) = self.accept_thread.take() {
@@ -86,6 +101,28 @@ impl AgentIpcHandle {
             let _ = fs::remove_file(&self.state.endpoint);
         }
     }
+
+    /// Stops the listener via [`Self::shutdown`] and synchronously closes all remaining attached
+    /// sessions in `AgentHost`, cancelling any active session jobs by system.
+    pub fn shutdown_with_cx(&mut self, cx: &mut App) {
+        self.shutdown();
+        close_remaining_sessions(&self.host, &self.state, cx);
+    }
+}
+
+fn close_remaining_sessions(host: &Entity<AgentHost>, state: &ServerState, cx: &mut App) {
+    let sessions: BTreeSet<SessionId> = {
+        let mut active = state.active_sessions.lock().expect("active_sessions mutex");
+        std::mem::take(&mut *active)
+    };
+    if sessions.is_empty() {
+        return;
+    }
+    host.update(cx, |host, _| {
+        for session in sessions {
+            host.close_session(session);
+        }
+    });
 }
 
 impl Drop for AgentIpcHandle {
@@ -129,6 +166,8 @@ pub fn start_in_dir(
         stopped: AtomicBool::new(false),
         queue: Arc::clone(&queue),
         clients: Mutex::new(BTreeMap::new()),
+        active_sessions: Mutex::new(BTreeSet::new()),
+        conn_shutdowns: Mutex::new(BTreeMap::new()),
         next_conn: AtomicU64::new(1),
         wake: listener.wake_handle(),
     });
@@ -157,6 +196,7 @@ pub fn start_in_dir(
         })?;
 
     Ok(AgentIpcHandle {
+        host,
         state,
         accept_thread: Some(accept_thread),
         _ui_task: ui_task,
@@ -252,9 +292,19 @@ async fn run_ui_loop(
         match cmd {
             UiCommand::Attach { reply } => {
                 let res = host.update(cx, |host, cx| host.open_attached_session(cx));
+                state
+                    .active_sessions
+                    .lock()
+                    .expect("active_sessions mutex")
+                    .insert(res.0);
                 let _ = reply.send(Some(res));
             }
             UiCommand::Detach { session } => {
+                state
+                    .active_sessions
+                    .lock()
+                    .expect("active_sessions mutex")
+                    .remove(&session);
                 host.update(cx, |host, _| {
                     host.close_session(session);
                 });
@@ -290,16 +340,15 @@ async fn run_ui_loop(
             cx.background_executor().timer(Duration::ZERO).await;
         }
     }
-    let sessions: Vec<SessionId> = state
-        .clients
-        .lock()
-        .expect("clients mutex")
-        .values()
-        .map(|c| c.session)
-        .collect();
-    for session in sessions {
+    let sessions: BTreeSet<SessionId> = {
+        let mut active = state.active_sessions.lock().expect("active_sessions mutex");
+        std::mem::take(&mut *active)
+    };
+    if !sessions.is_empty() {
         host.update(cx, |host, _| {
-            host.close_session(session);
+            for session in sessions {
+                host.close_session(session);
+            }
         });
     }
 }
@@ -354,6 +403,8 @@ struct ServerState {
     stopped: AtomicBool,
     queue: Arc<AsyncQueue<UiCommand>>,
     clients: Mutex<BTreeMap<u64, ClientRecord>>,
+    active_sessions: Mutex<BTreeSet<SessionId>>,
+    conn_shutdowns: Mutex<BTreeMap<u64, StreamShutdown>>,
     next_conn: AtomicU64,
     wake: WakeHandle,
 }
@@ -414,18 +465,27 @@ impl<T> AsyncQueue<T> {
 
     fn close(&self) {
         #[cfg(not(test))]
-        let waker = {
+        let (waker, drained) = {
             let mut guard = self.inner.lock().expect("queue mutex");
             guard.closed = true;
-            guard.waker.take()
+            let drained: Vec<T> = guard.items.drain(..).collect();
+            (guard.waker.take(), drained)
         };
         #[cfg(not(test))]
-        if let Some(waker) = waker {
-            waker.wake();
+        {
+            drop(drained);
+            if let Some(waker) = waker {
+                waker.wake();
+            }
         }
         #[cfg(test)]
         {
-            self.inner.lock().expect("queue mutex").closed = true;
+            let drained: Vec<T> = {
+                let mut guard = self.inner.lock().expect("queue mutex");
+                guard.closed = true;
+                guard.items.drain(..).collect()
+            };
+            drop(drained);
         }
     }
 
@@ -462,9 +522,21 @@ impl<T> AsyncQueue<T> {
     }
 }
 
+fn reap_finished_conns(conns: &mut Vec<JoinHandle<()>>) {
+    let mut i = 0;
+    while i < conns.len() {
+        if conns[i].is_finished() {
+            let _ = conns.swap_remove(i).join();
+        } else {
+            i += 1;
+        }
+    }
+}
+
 fn run_accept_loop(mut listener: PlatformListener, state: Arc<ServerState>) {
     let mut conns: Vec<JoinHandle<()>> = Vec::new();
     while !state.stopped.load(Ordering::Acquire) {
+        reap_finished_conns(&mut conns);
         match listener.accept(&state.stopped) {
             Ok(Some(stream)) => {
                 let conn_id = state.next_conn.fetch_add(1, Ordering::Relaxed);
@@ -489,7 +561,37 @@ fn run_accept_loop(mut listener: PlatformListener, state: Arc<ServerState>) {
     }
 }
 
+struct ConnGuard<'a> {
+    conn_id: u64,
+    state: &'a ServerState,
+}
+
+impl Drop for ConnGuard<'_> {
+    fn drop(&mut self) {
+        self.state
+            .conn_shutdowns
+            .lock()
+            .expect("conn_shutdowns mutex")
+            .remove(&self.conn_id);
+    }
+}
+
 fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<ServerState>) {
+    let shutdown_handle = stream.shutdown_handle();
+    state
+        .conn_shutdowns
+        .lock()
+        .expect("conn_shutdowns mutex")
+        .insert(conn_id, shutdown_handle.clone());
+    let _conn_guard = ConnGuard {
+        conn_id,
+        state: &state,
+    };
+    if state.stopped.load(Ordering::Acquire) {
+        shutdown_handle.shutdown();
+        return;
+    }
+
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let Ok(hello_bytes) = read_frame(&mut stream) else {
         return;
@@ -533,8 +635,14 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
             },
         );
     }
+    // Handshake is complete and `clients` owns shutdown via `WriterMsg::Shutdown` so
+    // `{"type":"shutdown"}` flushes cleanly before `shutdown_handle.shutdown()` tears down I/O.
+    state
+        .conn_shutdowns
+        .lock()
+        .expect("conn_shutdowns mutex")
+        .remove(&conn_id);
 
-    let shutdown_handle = stream.shutdown_handle();
     let writer_handle = thread::Builder::new()
         .name(format!("omnia-agent-ipc-write-{conn_id}"))
         .spawn(move || {
@@ -1006,13 +1114,13 @@ fn write_token_file_atomic(
 
 #[cfg(unix)]
 use platform_unix::{
-    PlatformListener, PlatformStream, WakeHandle, bind_platform_listener, create_owner_only_file,
-    ensure_owner_only_dir, rename_owner_only,
+    PlatformListener, PlatformStream, StreamShutdown, WakeHandle, bind_platform_listener,
+    create_owner_only_file, ensure_owner_only_dir, rename_owner_only,
 };
 #[cfg(windows)]
 use platform_windows::{
-    PlatformListener, PlatformStream, WakeHandle, bind_platform_listener, create_owner_only_file,
-    ensure_owner_only_dir, rename_owner_only,
+    PlatformListener, PlatformStream, StreamShutdown, WakeHandle, bind_platform_listener,
+    create_owner_only_file, ensure_owner_only_dir, rename_owner_only,
 };
 
 #[cfg(unix)]
@@ -1021,7 +1129,7 @@ mod platform_unix {
     use std::ffi::CString;
     use std::net::Shutdown;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -1115,6 +1223,12 @@ mod platform_unix {
 
     pub(super) struct StreamShutdown(Option<UnixStream>);
 
+    impl Clone for StreamShutdown {
+        fn clone(&self) -> Self {
+            Self(self.0.as_ref().and_then(|s| s.try_clone().ok()))
+        }
+    }
+
     impl StreamShutdown {
         pub(super) fn shutdown(&self) {
             if let Some(stream) = &self.0 {
@@ -1195,9 +1309,18 @@ mod platform_unix {
             ));
         }
         if (st.st_mode & 0o077) != 0 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-            let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || (meta.mode() & 0o077) != 0 {
+            // SAFETY: `owned` is an `O_NOFOLLOW`-verified directory fd.
+            if unsafe { libc::fchmod(owned.as_raw_fd(), 0o700 as libc::mode_t) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut restat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+            // SAFETY: `owned` is valid and `restat` is writable.
+            if unsafe { libc::fstat(owned.as_raw_fd(), restat.as_mut_ptr()) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `fstat` succeeded.
+            let st2 = unsafe { restat.assume_init() };
+            if (st2.st_mode & 0o077) != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "runtime directory permissions are not owner-only",
@@ -1303,7 +1426,7 @@ mod platform_windows {
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
-        WaitForMultipleObjects, WaitForSingleObject,
+        WaitForMultipleObjects,
     };
 
     struct LocalFreeGuard(PSECURITY_DESCRIPTOR);
@@ -1318,17 +1441,18 @@ mod platform_windows {
 
     struct OwnerSecurity {
         _user_sid: Vec<u8>,
-        acl_buf: Vec<u8>,
+        acl_buf: Vec<u32>,
         sd: SECURITY_DESCRIPTOR,
     }
 
     impl OwnerSecurity {
         fn current_user() -> io::Result<Self> {
             let user_sid = current_user_sid()?;
-            let mut acl_buf = vec![0u8; 256];
+            let mut acl_buf = vec![0u32; 64];
+            let acl_bytes = (acl_buf.len() * std::mem::size_of::<u32>()) as u32;
             let acl_ptr = acl_buf.as_mut_ptr().cast::<ACL>();
-            // SAFETY: `acl_buf` is large enough for one `ACCESS_ALLOWED_ACE` + SID.
-            if unsafe { InitializeAcl(acl_ptr, acl_buf.len() as u32, ACL_REVISION) } == 0 {
+            // SAFETY: `acl_buf` is `DWORD`-aligned and large enough for one `ACCESS_ALLOWED_ACE` + SID.
+            if unsafe { InitializeAcl(acl_ptr, acl_bytes, ACL_REVISION) } == 0 {
                 return Err(io::Error::last_os_error());
             }
             // SAFETY: `user_sid` is a valid SID and `acl_ptr` was initialized.
@@ -1497,8 +1621,17 @@ mod platform_windows {
                             let wait =
                                 unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
                             if wait != WAIT_OBJECT_0 {
-                                // SAFETY: cancel pending ConnectNamedPipe before closing handle.
+                                // SAFETY: wait for cancelled overlapped I/O before dropping stack `overlapped`.
                                 let _ = unsafe { CancelIoEx(pipe.as_raw_handle(), &overlapped) };
+                                let mut unused: u32 = 0;
+                                let _ = unsafe {
+                                    GetOverlappedResult(
+                                        pipe.as_raw_handle(),
+                                        &overlapped,
+                                        &mut unused,
+                                        1,
+                                    )
+                                };
                                 return Ok(None);
                             }
                             let mut transferred: u32 = 0;
@@ -1520,7 +1653,7 @@ mod platform_windows {
                 return Ok(Some(PlatformStream::new(
                     pipe,
                     Arc::clone(&self.stop_event),
-                )));
+                )?));
             }
             Ok(None)
         }
@@ -1529,16 +1662,24 @@ mod platform_windows {
     pub(super) struct PlatformStream {
         handle: Arc<OwnedHandle>,
         stop_event: Arc<OwnedHandle>,
+        conn_stop_event: Arc<OwnedHandle>,
         read_timeout: Option<Duration>,
     }
 
     impl PlatformStream {
-        fn new(handle: OwnedHandle, stop_event: Arc<OwnedHandle>) -> Self {
-            Self {
+        fn new(handle: OwnedHandle, stop_event: Arc<OwnedHandle>) -> io::Result<Self> {
+            // SAFETY: manual-reset event initialized unsignaled for per-connection shutdown.
+            let conn_stop_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if conn_stop_raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let conn_stop_event = Arc::new(unsafe { OwnedHandle::from_raw_handle(conn_stop_raw) });
+            Ok(Self {
                 handle: Arc::new(handle),
                 stop_event,
+                conn_stop_event,
                 read_timeout: None,
-            }
+            })
         }
 
         pub(super) fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
@@ -1550,6 +1691,7 @@ mod platform_windows {
             Some(Self {
                 handle: Arc::clone(&self.handle),
                 stop_event: Arc::clone(&self.stop_event),
+                conn_stop_event: Arc::clone(&self.conn_stop_event),
                 read_timeout: self.read_timeout,
             })
         }
@@ -1557,17 +1699,32 @@ mod platform_windows {
         pub(super) fn shutdown_handle(&self) -> StreamShutdown {
             StreamShutdown {
                 handle: Arc::clone(&self.handle),
+                conn_stop_event: Arc::clone(&self.conn_stop_event),
+            }
+        }
+
+        fn is_stopped(&self) -> bool {
+            let checks = [
+                self.conn_stop_event.as_raw_handle(),
+                self.stop_event.as_raw_handle(),
+            ];
+            unsafe {
+                WaitForMultipleObjects(2, checks.as_ptr(), 0, 0)
+                    != windows_sys::Win32::Foundation::WAIT_TIMEOUT
             }
         }
     }
 
+    #[derive(Clone)]
     pub(super) struct StreamShutdown {
         handle: Arc<OwnedHandle>,
+        conn_stop_event: Arc<OwnedHandle>,
     }
 
     impl StreamShutdown {
         pub(super) fn shutdown(&self) {
-            // SAFETY: cancels any pending overlapped I/O on the shared pipe handle.
+            // SAFETY: signal per-connection stop first, then cancel any pending overlapped I/O.
+            let _ = unsafe { SetEvent(self.conn_stop_event.as_raw_handle()) };
             let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), null()) };
         }
     }
@@ -1576,6 +1733,12 @@ mod platform_windows {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             if buf.is_empty() {
                 return Ok(0);
+            }
+            if self.is_stopped() {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "pipe read stopped",
+                ));
             }
             // SAFETY: manual-reset event initialized to unsignaled.
             let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
@@ -1609,9 +1772,13 @@ mod platform_windows {
             let timeout_ms = self.read_timeout.map_or(INFINITE, |d| {
                 u32::try_from(d.as_millis()).unwrap_or(u32::MAX)
             });
-            let handles = [ev.as_raw_handle(), self.stop_event.as_raw_handle()];
-            // SAFETY: event handles are live.
-            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+            let handles = [
+                ev.as_raw_handle(),
+                self.conn_stop_event.as_raw_handle(),
+                self.stop_event.as_raw_handle(),
+            ];
+            // SAFETY: all 3 event handles are live.
+            let wait = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, timeout_ms) };
             if wait != WAIT_OBJECT_0 {
                 let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
                 let mut unused: u32 = 0;
@@ -1638,6 +1805,12 @@ mod platform_windows {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             if buf.is_empty() {
                 return Ok(0);
+            }
+            if self.is_stopped() {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "pipe write stopped",
+                ));
             }
             let ev_raw = unsafe { CreateEventW(null(), 1, 0, null()) };
             if ev_raw.is_null() {
@@ -1667,7 +1840,24 @@ mod platform_windows {
             if err != ERROR_IO_PENDING {
                 return Err(io::Error::from_raw_os_error(err as i32));
             }
-            let _ = unsafe { WaitForSingleObject(ev.as_raw_handle(), INFINITE) };
+            let handles = [
+                ev.as_raw_handle(),
+                self.conn_stop_event.as_raw_handle(),
+                self.stop_event.as_raw_handle(),
+            ];
+            // SAFETY: all 3 event handles are live.
+            let wait = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
+            if wait != WAIT_OBJECT_0 {
+                let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
+                let mut unused: u32 = 0;
+                let _ = unsafe {
+                    GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut unused, 1)
+                };
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "pipe write interrupted on shutdown",
+                ));
+            }
             // SAFETY: `overlapped` completed.
             if unsafe {
                 GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut written, 1)
@@ -1710,7 +1900,10 @@ mod platform_windows {
         let raw = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+                FILE_READ_ATTRIBUTES
+                    | READ_CONTROL
+                    | windows_sys::Win32::Storage::FileSystem::WRITE_DAC
+                    | SYNCHRONIZE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 null(),
                 OPEN_EXISTING,
@@ -1777,38 +1970,7 @@ mod platform_windows {
             )
         };
         if rc != 0 {
-            // Re-open with WRITE_DAC if needed, or report permission failure.
-            let write_raw = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    windows_sys::Win32::Storage::FileSystem::WRITE_DAC
-                        | FILE_READ_ATTRIBUTES
-                        | SYNCHRONIZE,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    null(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                    null_mut(),
-                )
-            };
-            if write_raw == INVALID_HANDLE_VALUE {
-                return Err(io::Error::from_raw_os_error(rc as i32));
-            }
-            let write_handle = unsafe { OwnedHandle::from_raw_handle(write_raw) };
-            let rc2 = unsafe {
-                SetSecurityInfo(
-                    write_handle.as_raw_handle(),
-                    SE_FILE_OBJECT,
-                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                    null_mut(),
-                    null_mut(),
-                    sec.acl_ptr(),
-                    null(),
-                )
-            };
-            if rc2 != 0 {
-                return Err(io::Error::from_raw_os_error(rc2 as i32));
-            }
+            return Err(io::Error::from_raw_os_error(rc as i32));
         }
         Ok(())
     }
@@ -2240,5 +2402,172 @@ mod tests {
         assert!(!dir.join("agent.token").exists());
         assert!(!dir.join("agent.sock").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs(
+        cx: &mut TestAppContext,
+    ) {
+        use std::os::unix::net::UnixStream;
+
+        // Part 1: Pre-handshake idle socket + queued `UiCommand::Attach` must not stall or deadlock `shutdown_with_cx`.
+        let (h, cx) = open(cx);
+        let dir1 = short_runtime_dir("sd1");
+        let (host, mut ipc1) = cx.update(|window, cx| {
+            let win = window.window_handle();
+            let ws = h.workspace.downgrade();
+            let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+            let handle = start_in_dir(host.clone(), dir1.clone(), cx).expect("start_in_dir");
+            (host, handle)
+        });
+        let tok1_val: Value =
+            serde_json::from_slice(&fs::read(ipc1.token_path()).expect("read tok1"))
+                .expect("tok1 json");
+        let token1 = tok1_val["token"].as_str().expect("token1").to_owned();
+        let endpoint1 = tok1_val["endpoint"].as_str().expect("endpoint1").to_owned();
+
+        // Open an idle pre-handshake connection AND send `hello` on a second connection so
+        // `handle_connection` queues `UiCommand::Attach` without pumping `run_ui_loop`.
+        let idle = UnixStream::connect(&endpoint1).expect("connect idle");
+        let mut s_attach = UnixStream::connect(&endpoint1).expect("connect attach");
+        write_frame(
+            &mut s_attach,
+            &serde_json::to_vec(&json!({
+                "type": "hello",
+                "protocol": 1,
+                "token": token1,
+                "client": "call"
+            }))
+            .unwrap(),
+        )
+        .expect("write hello");
+        // Let the accept + conn threads reach `read_frame` (idle) and `reply_rx.recv()` (s_attach).
+        thread::sleep(Duration::from_millis(50));
+
+        let t0 = Instant::now();
+        cx.update(|_, cx| ipc1.shutdown_with_cx(cx));
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "shutdown stalled on pre-handshake/queued Attach: {:?}",
+            t0.elapsed()
+        );
+        drop(idle);
+        drop(s_attach);
+        let _ = fs::remove_dir_all(&dir1);
+
+        // Part 2: An active session is closed synchronously on `shutdown_with_cx`, cancelling its jobs.
+        let dir2 = short_runtime_dir("sd2");
+        let mut ipc2 =
+            cx.update(|_, cx| start_in_dir(host.clone(), dir2.clone(), cx).expect("start2"));
+        let tok2_val: Value =
+            serde_json::from_slice(&fs::read(ipc2.token_path()).expect("read tok2"))
+                .expect("tok2 json");
+        let token2 = tok2_val["token"].as_str().expect("token2").to_owned();
+        let endpoint2 = tok2_val["endpoint"].as_str().expect("endpoint2").to_owned();
+
+        let client = thread::spawn(move || {
+            let mut s = UnixStream::connect(&endpoint2).expect("connect s");
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "hello",
+                    "protocol": 1,
+                    "token": token2,
+                    "client": "mcp"
+                }))
+                .unwrap(),
+            )
+            .expect("hello");
+            let welcome: Value =
+                serde_json::from_slice(&read_frame(&mut s).expect("welcome")).expect("welcome");
+            let session_u64 = welcome["session_id"].as_u64().expect("session_id");
+            let mut batch_ops = Vec::new();
+            for i in 0..8 {
+                batch_ops.push(json!({
+                    "op": "place_part",
+                    "symbol": "Resistor-IEEE-Standard",
+                    "at": [i * 10_000_000, 0],
+                    "orient": "identity",
+                    "designator": format!("R{}", i + 1),
+                    "value": "10k"
+                }));
+            }
+            write_frame(
+                &mut s,
+                &serde_json::to_vec(&json!({
+                    "type": "request",
+                    "id": 1,
+                    "form": "envelope",
+                    "payload": {
+                        "op": "apply_job",
+                        "params": {
+                            "doc_id": "d1",
+                            "expected_revision": 0,
+                            "operations": batch_ops
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .expect("apply_job");
+            let job_id = loop {
+                let msg: Value =
+                    serde_json::from_slice(&read_frame(&mut s).expect("resp")).expect("msg");
+                match msg["type"].as_str() {
+                    Some("progress" | "resources_list_changed") => continue,
+                    Some("response") => {
+                        break msg["response"]["result"]["job_id"]
+                            .as_str()
+                            .unwrap_or_else(|| panic!("expected job_id in {msg}"))
+                            .to_owned();
+                    }
+                    other => {
+                        panic!("unexpected frame waiting for apply_job response: {other:?} {msg}")
+                    }
+                }
+            };
+            (s, session_u64, job_id)
+        });
+        let (mut s, session_u64, job_id_str) = pump_until_done(cx, client);
+
+        let session_id = ipc2
+            .state
+            .active_sessions
+            .lock()
+            .expect("active_sessions mutex")
+            .iter()
+            .copied()
+            .find(|s| s.as_u64() == session_u64)
+            .expect("attached session recorded in active_sessions");
+        let job_id: omnia_agent::JobId = job_id_str.parse().expect("job_id parses");
+        cx.update(|_, cx| {
+            let h_ref = host.read(cx);
+            assert!(h_ref.document(session_id, "d1".parse().unwrap()).is_some());
+            let job = h_ref
+                .service()
+                .job_status(session_id, job_id)
+                .expect("job exists before shutdown");
+            assert!(!job.state.is_cancelled());
+        });
+
+        cx.update(|_, cx| ipc2.shutdown_with_cx(cx));
+        // Session must be closed immediately (and any active jobs torn down), while shutdown frame arrives.
+        assert!(ipc2.state.active_sessions.lock().unwrap().is_empty());
+        assert!(
+            cx.update(|_, cx| host
+                .read(cx)
+                .document(session_id, "d1".parse().unwrap())
+                .is_none()),
+            "active session must be closed on shutdown_with_cx"
+        );
+        loop {
+            let msg: Value =
+                serde_json::from_slice(&read_frame(&mut s).expect("shutdown")).expect("json");
+            if msg["type"] == "shutdown" {
+                break;
+            }
+        }
+        let _ = fs::remove_dir_all(&dir2);
     }
 }
