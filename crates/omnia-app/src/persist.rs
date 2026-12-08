@@ -15,6 +15,7 @@
 //!   [`WiringPrefs::new`], rejecting and reporting invalid thresholds such as `0` (`UD14`,
 //!   `WD12`).
 
+use crate::actions::EngineChoice;
 use crate::chrome::title_bar::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
 use crate::home::preview::PreviewSummary;
 use crate::theme::ThemeChoice;
@@ -22,6 +23,7 @@ use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Window, WindowBounds, p
 use omnia_canvas::Camera;
 use omnia_doc::Pt;
 use omnia_doc::prefs::{InvalidFollowThreshold, SelectMode, WiringPrefs};
+use omnia_sim::{EmitError, SolverOptions};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -54,6 +56,7 @@ pub enum PersistError {
     Io(io::Error),
     Format(String),
     InvalidWiring(InvalidFollowThreshold),
+    InvalidSimulator(EmitError),
     InvalidRecent(String),
     InvalidWindow(String),
 }
@@ -64,6 +67,7 @@ impl fmt::Display for PersistError {
             Self::Io(err) => write!(f, "I/O error: {err}"),
             Self::Format(msg) => write!(f, "invalid file format: {msg}"),
             Self::InvalidWiring(err) => write!(f, "invalid wiring preference: {err}"),
+            Self::InvalidSimulator(err) => write!(f, "invalid simulator preference: {err}"),
             Self::InvalidRecent(msg) => write!(f, "invalid recent file entry: {msg}"),
             Self::InvalidWindow(msg) => write!(f, "invalid window state: {msg}"),
         }
@@ -75,6 +79,7 @@ impl std::error::Error for PersistError {
         match self {
             Self::Io(err) => Some(err),
             Self::InvalidWiring(err) => Some(err),
+            Self::InvalidSimulator(err) => Some(err),
             Self::Format(_) | Self::InvalidRecent(_) | Self::InvalidWindow(_) => None,
         }
     }
@@ -405,14 +410,88 @@ impl Default for WiringPrefsFile {
     }
 }
 
-/// Persisted user preferences (`UD10`, `UD14`, `UQ5`, `UQ12`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// File-backed default simulation engine (`SD1`, `SQ6`, `S4.3`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SimEngineFile {
+    #[default]
+    Ngspice,
+    RiscPreview,
+}
+
+impl From<EngineChoice> for SimEngineFile {
+    fn from(choice: EngineChoice) -> Self {
+        match choice {
+            EngineChoice::Ngspice => Self::Ngspice,
+            EngineChoice::RiscPreview => Self::RiscPreview,
+        }
+    }
+}
+
+impl From<SimEngineFile> for EngineChoice {
+    fn from(engine: SimEngineFile) -> Self {
+        match engine {
+            SimEngineFile::Ngspice => Self::Ngspice,
+            SimEngineFile::RiscPreview => Self::RiscPreview,
+        }
+    }
+}
+
+/// Plain mirror of simulator defaults and `SK2` solver tolerances for `prefs.ron` (`S4.3`,
+/// `SQ6`, `UINV10`).
+///
+/// Validated through [`SolverOptions::validate`] via [`Self::to_solver_options`] before use.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimulatorPrefsFile {
+    pub engine: SimEngineFile,
+    pub reltol: f64,
+    pub abstol: f64,
+    pub vntol: f64,
+    pub itl1: u32,
+}
+
+impl SimulatorPrefsFile {
+    /// Builds a [`SimulatorPrefsFile`] from an engine choice and validated [`SolverOptions`].
+    pub fn from_solver_options(engine: SimEngineFile, options: SolverOptions) -> Self {
+        Self {
+            engine,
+            reltol: options.reltol,
+            abstol: options.abstol,
+            vntol: options.vntol,
+            itl1: options.itl1,
+        }
+    }
+
+    /// Validates and converts stored tolerances into [`SolverOptions`] (`SK2`, `SK3`).
+    pub fn to_solver_options(&self) -> Result<SolverOptions, EmitError> {
+        let options = SolverOptions {
+            reltol: self.reltol,
+            abstol: self.abstol,
+            vntol: self.vntol,
+            itl1: self.itl1,
+            ..SolverOptions::INTERACTIVE
+        };
+        options.validate()?;
+        Ok(options)
+    }
+}
+
+impl Default for SimulatorPrefsFile {
+    fn default() -> Self {
+        Self::from_solver_options(SimEngineFile::default(), SolverOptions::INTERACTIVE)
+    }
+}
+
+/// Persisted user preferences (`UD10`, `UD14`, `UQ5`, `UQ12`, `SQ6`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(with = "ThemeChoiceSerde")]
     pub theme: ThemeChoice,
     pub symbols: SymbolStyle,
     pub autosave: bool,
     pub wiring: WiringPrefsFile,
+    #[serde(default)]
+    pub simulator: SimulatorPrefsFile,
 }
 
 impl Global for Prefs {}
@@ -424,14 +503,23 @@ impl Default for Prefs {
             symbols: SymbolStyle::default(),
             autosave: true,
             wiring: WiringPrefsFile::default(),
+            simulator: SimulatorPrefsFile::default(),
         }
     }
 }
 
 impl Prefs {
-    /// Validates all preference fields, rejecting invalid wiring thresholds (`UD14`).
+    /// Validates all preference fields, rejecting invalid wiring thresholds and solver options
+    /// (`UD14`, `SK2`).
     pub fn validate(&self) -> Result<WiringPrefs, PersistError> {
-        self.wiring.to_prefs().map_err(PersistError::InvalidWiring)
+        let wiring = self
+            .wiring
+            .to_prefs()
+            .map_err(PersistError::InvalidWiring)?;
+        self.simulator
+            .to_solver_options()
+            .map_err(PersistError::InvalidSimulator)?;
+        Ok(wiring)
     }
 
     /// Serializes preferences to deterministic RON after validation (`UINV10`).
@@ -1036,6 +1124,13 @@ mod tests {
                     select_mode: SelectModeFile::Enclosed,
                     delete_wires_with_part: true,
                 },
+                simulator: SimulatorPrefsFile {
+                    engine: SimEngineFile::RiscPreview,
+                    reltol: 1e-4,
+                    abstol: 1e-13,
+                    vntol: 1e-7,
+                    itl1: 200,
+                },
             },
             Prefs {
                 theme: ThemeChoice::System,
@@ -1047,6 +1142,7 @@ mod tests {
                     select_mode: SelectModeFile::Intersecting,
                     delete_wires_with_part: false,
                 },
+                simulator: SimulatorPrefsFile::default(),
             },
         ];
 
@@ -1644,5 +1740,96 @@ mod tests {
             RecentFiles::from_ron_str(&wire_ron).expect("reload 1D wire recent"),
             wire_only
         );
+    }
+
+    #[test]
+    fn s4_3_prefs_backward_compat_and_simulator_validation() {
+        // Legacy prefs.ron without `simulator` loads cleanly with SQ6 / SK2 defaults.
+        let legacy_ron = r#"Prefs(
+    theme: Gray,
+    symbols: Iec,
+    autosave: false,
+    wiring: WiringPrefsFile(
+        follow_on_move: true,
+        follow_pin_threshold: 8,
+        select_mode: Intersecting,
+        delete_wires_with_part: false,
+    ),
+)
+"#;
+        let legacy = Prefs::from_ron_str(legacy_ron).expect("legacy prefs.ron loads");
+        assert_eq!(legacy.theme, ThemeChoice::Gray);
+        assert_eq!(legacy.symbols, SymbolStyle::Iec);
+        assert!(!legacy.autosave);
+        assert_eq!(legacy.simulator, SimulatorPrefsFile::default());
+        assert_eq!(legacy.simulator.engine, SimEngineFile::Ngspice);
+        assert_eq!(
+            legacy.simulator.to_solver_options().unwrap(),
+            SolverOptions::INTERACTIVE
+        );
+
+        // Partial simulator block fills missing fields from SK2 defaults.
+        let partial_ron = r#"Prefs(
+    theme: Graphite,
+    symbols: Ieee,
+    autosave: true,
+    wiring: WiringPrefsFile(
+        follow_on_move: true,
+        follow_pin_threshold: 8,
+        select_mode: Intersecting,
+        delete_wires_with_part: false,
+    ),
+    simulator: SimulatorPrefsFile(
+        engine: RiscPreview,
+    ),
+)
+"#;
+        let partial = Prefs::from_ron_str(partial_ron).expect("partial simulator prefs loads");
+        assert_eq!(partial.simulator.engine, SimEngineFile::RiscPreview);
+        assert_eq!(
+            partial.simulator.to_solver_options().unwrap(),
+            SolverOptions::INTERACTIVE
+        );
+
+        // Invalid solver options are rejected and never written to disk.
+        let dir = TempDir::new("invalid-sim-prefs");
+        let path = dir.path().join(PREFS_FILE_NAME);
+        for bad_sim in [
+            SimulatorPrefsFile {
+                reltol: 0.0,
+                ..SimulatorPrefsFile::default()
+            },
+            SimulatorPrefsFile {
+                reltol: f64::NAN,
+                ..SimulatorPrefsFile::default()
+            },
+            SimulatorPrefsFile {
+                abstol: -1e-12,
+                ..SimulatorPrefsFile::default()
+            },
+            SimulatorPrefsFile {
+                vntol: f64::INFINITY,
+                ..SimulatorPrefsFile::default()
+            },
+            SimulatorPrefsFile {
+                itl1: 0,
+                ..SimulatorPrefsFile::default()
+            },
+        ] {
+            let bad = Prefs {
+                simulator: bad_sim,
+                ..Prefs::default()
+            };
+            assert!(matches!(
+                bad.save(&path),
+                Err(PersistError::InvalidSimulator(_))
+            ));
+            assert!(!path.exists());
+            let raw = to_ron_bytes(&bad).expect("serialize test fixture");
+            assert!(matches!(
+                Prefs::from_ron_str(&raw),
+                Err(PersistError::InvalidSimulator(_))
+            ));
+        }
     }
 }
