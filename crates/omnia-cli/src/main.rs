@@ -18,6 +18,7 @@
 //! exit 0 at the end of their input. Standard output carries only results; usage errors and
 //! diagnostics go to standard error.
 
+mod bridge;
 mod call;
 mod jsonl;
 mod mcp;
@@ -48,12 +49,14 @@ usage: omnia <command>
 commands:
   capabilities                    print the capability catalog
   schema [NAME]                   print the JSON Schema NAME, or list the names
-  call [--root DIR]... [--] REQUEST
+  call [--root DIR]... [--attach] [--app-token-file PATH] [--] REQUEST
                                   answer one request envelope; REQUEST is JSON text, or -
                                   to read it from standard input; put -- before a REQUEST
                                   that starts with -
-  serve [--root DIR]...           JSON-lines session on standard input and output
-  mcp [--root DIR]...             MCP server on standard input and output
+  serve [--root DIR]... [--attach] [--app-token-file PATH]
+                                  JSON-lines session on standard input and output
+  mcp [--root DIR]... [--attach] [--app-token-file PATH]
+                                  MCP server on standard input and output
   plugin <subcommand> [options]   verify, pack, install, list, enable, disable, or remove plugins
   help                            print this text
 
@@ -79,13 +82,19 @@ enum Command {
     Schema(Option<String>),
     Call {
         roots: Vec<PathBuf>,
+        attach: bool,
+        app_token_file: Option<PathBuf>,
         source: call::Source,
     },
     Serve {
         roots: Vec<PathBuf>,
+        attach: bool,
+        app_token_file: Option<PathBuf>,
     },
     Mcp {
         roots: Vec<PathBuf>,
+        attach: bool,
+        app_token_file: Option<PathBuf>,
     },
     Plugin(plugin::PluginCommand),
 }
@@ -126,20 +135,70 @@ fn run(
                 }
             },
         },
-        Command::Call { roots, source } => match service(&roots) {
-            Ok(mut service) => call::response(&mut service, &source, &mut stdin)
+        Command::Call {
+            roots,
+            attach,
+            app_token_file,
+            source,
+        } => {
+            if attach {
+                bridge::BridgeClient::connect(
+                    bridge::ClientKind::Call,
+                    app_token_file.as_deref(),
+                    None,
+                )
+                .and_then(|bridge| call::response_attached(&bridge, &source, &mut stdin))
                 .and_then(|response| call::print(&response, stdout))
-                .map(|ok| if ok { EXIT_OK } else { EXIT_FAILURE }),
-            Err(message) => return usage_error(stderr, &message),
-        },
-        Command::Serve { roots } => match service(&roots) {
-            Ok(mut service) => jsonl::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
-            Err(message) => return usage_error(stderr, &message),
-        },
-        Command::Mcp { roots } => match service(&roots) {
-            Ok(mut service) => mcp::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
-            Err(message) => return usage_error(stderr, &message),
-        },
+                .map(|ok| if ok { EXIT_OK } else { EXIT_FAILURE })
+            } else {
+                match service(&roots) {
+                    Ok(mut service) => call::response(&mut service, &source, &mut stdin)
+                        .and_then(|response| call::print(&response, stdout))
+                        .map(|ok| if ok { EXIT_OK } else { EXIT_FAILURE }),
+                    Err(message) => return usage_error(stderr, &message),
+                }
+            }
+        }
+        Command::Serve {
+            roots,
+            attach,
+            app_token_file,
+        } => {
+            if attach {
+                bridge::BridgeClient::connect(
+                    bridge::ClientKind::Serve,
+                    app_token_file.as_deref(),
+                    None,
+                )
+                .and_then(|bridge| jsonl::serve_attached(&bridge, stdin, stdout))
+                .map(|()| EXIT_OK)
+            } else {
+                match service(&roots) {
+                    Ok(mut service) => jsonl::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
+                    Err(message) => return usage_error(stderr, &message),
+                }
+            }
+        }
+        Command::Mcp {
+            roots,
+            attach,
+            app_token_file,
+        } => {
+            if attach {
+                bridge::BridgeClient::connect(
+                    bridge::ClientKind::Mcp,
+                    app_token_file.as_deref(),
+                    None,
+                )
+                .and_then(|bridge| mcp::serve_attached(bridge, stdin, stdout))
+                .map(|()| EXIT_OK)
+            } else {
+                match service(&roots) {
+                    Ok(mut service) => mcp::serve(&mut service, stdin, stdout).map(|()| EXIT_OK),
+                    Err(message) => return usage_error(stderr, &message),
+                }
+            }
+        }
         Command::Plugin(cmd) => Ok(plugin::run(cmd, stdout, stderr)),
     };
     let outcome = outcome.and_then(|code| stdout.flush().map(|()| code));
@@ -177,14 +236,18 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
             _ => Err("`schema` takes at most one name".to_owned()),
         },
         "call" => {
-            let (roots, positional) = options(rest)?;
+            let (opts, positional) = options(rest)?;
             match positional.as_slice() {
                 [request] if *request == "-" => Ok(Command::Call {
-                    roots,
+                    roots: opts.roots,
+                    attach: opts.attach,
+                    app_token_file: opts.app_token_file,
                     source: call::Source::Stdin,
                 }),
                 [request] => Ok(Command::Call {
-                    roots,
+                    roots: opts.roots,
+                    attach: opts.attach,
+                    app_token_file: opts.app_token_file,
                     source: call::Source::Text(request.as_encoded_bytes().to_vec()),
                 }),
                 [] => Err("`call` needs a request".to_owned()),
@@ -192,17 +255,25 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
             }
         }
         "serve" => {
-            let (roots, positional) = options(rest)?;
+            let (opts, positional) = options(rest)?;
             if positional.is_empty() {
-                Ok(Command::Serve { roots })
+                Ok(Command::Serve {
+                    roots: opts.roots,
+                    attach: opts.attach,
+                    app_token_file: opts.app_token_file,
+                })
             } else {
                 Err("`serve` takes no request; it reads them from standard input".to_owned())
             }
         }
         "mcp" => {
-            let (roots, positional) = options(rest)?;
+            let (opts, positional) = options(rest)?;
             if positional.is_empty() {
-                Ok(Command::Mcp { roots })
+                Ok(Command::Mcp {
+                    roots: opts.roots,
+                    attach: opts.attach,
+                    app_token_file: opts.app_token_file,
+                })
             } else {
                 Err(
                     "`mcp` takes no arguments; it serves MCP over standard input and output"
@@ -229,10 +300,18 @@ fn no_more(rest: &[OsString], command: Command) -> Result<Command, String> {
     }
 }
 
-/// Splits `--root DIR` and `--root=DIR` (repeatable) from the positional arguments. `--` ends
-/// the options; `-` is positional (standard input).
-fn options(args: &[OsString]) -> Result<(Vec<PathBuf>, Vec<&OsStr>), String> {
+struct Options {
+    roots: Vec<PathBuf>,
+    attach: bool,
+    app_token_file: Option<PathBuf>,
+}
+
+/// Splits `--root DIR`, `--attach`, and `--app-token-file PATH` from positional arguments. `--`
+/// ends the options; `-` is positional (standard input).
+fn options(args: &[OsString]) -> Result<(Options, Vec<&OsStr>), String> {
     let mut roots = Vec::new();
+    let mut attach = false;
+    let mut app_token_file = None;
     let mut positional = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -244,13 +323,36 @@ fn options(args: &[OsString]) -> Result<(Vec<PathBuf>, Vec<&OsStr>), String> {
             roots.push(PathBuf::from(dir));
         } else if let Some(dir) = arg.to_str().and_then(|a| a.strip_prefix("--root=")) {
             roots.push(PathBuf::from(dir));
+        } else if bytes == b"--attach" {
+            attach = true;
+        } else if bytes == b"--app-token-file" {
+            let path = iter.next().ok_or("`--app-token-file` needs a file path")?;
+            app_token_file = Some(PathBuf::from(path));
+        } else if let Some(path) = arg
+            .to_str()
+            .and_then(|a| a.strip_prefix("--app-token-file="))
+        {
+            app_token_file = Some(PathBuf::from(path));
         } else if bytes.starts_with(b"-") && bytes != b"-" {
             return Err(format!("unknown option `{}`", arg.to_string_lossy()));
         } else {
             positional.push(arg.as_os_str());
         }
     }
-    Ok((roots, positional))
+    if app_token_file.is_some() && !attach {
+        return Err("`--app-token-file` requires `--attach`".to_owned());
+    }
+    if attach && !roots.is_empty() {
+        return Err("`--root` cannot be combined with `--attach`".to_owned());
+    }
+    Ok((
+        Options {
+            roots,
+            attach,
+            app_token_file,
+        },
+        positional,
+    ))
 }
 
 /// A headless service over `roots` under the AQ4 policy (section 12.1). A root that does not
@@ -1132,5 +1234,190 @@ mod tests {
             let err = String::from_utf8(stderr).unwrap();
             assert!(err.starts_with("omnia: "), "{command}: {err}");
         }
+    }
+
+    #[test]
+    fn a4_4_attach_flag_combinations_exit_2_with_nothing_on_stdout() {
+        let root = TempRoot::new("attach-usage");
+        let tok = root.path().join("agent.token");
+        let r = root.path().to_str().unwrap();
+        let t = tok.to_str().unwrap();
+        let req = r#"{"op":"inspect","params":{"doc_id":"d1","include":["summary"]}}"#;
+
+        let cases: Vec<Vec<OsString>> = vec![
+            args(&["call", "--app-token-file", t, req]),
+            args(&["call", "--attach", "--root", r, req]),
+            args(&["serve", "--app-token-file", t]),
+            args(&["serve", "--attach", "--root", r]),
+            args(&["mcp", "--app-token-file", t]),
+            args(&["mcp", "--attach", "--root", r]),
+            args(&["call", "--attach", "--app-token-file"]),
+            args(&["serve", "--attach", "--app-token-file"]),
+            args(&["mcp", "--attach", "--app-token-file"]),
+        ];
+        for a in cases {
+            let out = omnia(&a, b"");
+            assert_eq!(out.code, EXIT_USAGE, "{a:?}");
+            assert!(out.stdout.is_empty(), "{a:?}: usage errors stay off stdout");
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert!(err.starts_with("omnia: "), "{a:?}: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a4_4_attach_refuses_bad_token_with_exit_1_and_no_secret_leak() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = TempRoot::new("attach-fail-closed");
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).expect("chmod dir");
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let real = root.path().join("real.token");
+        let payload = serde_json::to_vec(&json!({
+            "v": 1,
+            "pid": 1234,
+            "endpoint": root.path().join("missing.sock").to_string_lossy(),
+            "token": secret,
+        }))
+        .expect("json");
+        fs::write(&real, payload).expect("write real");
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).expect("chmod real");
+
+        let link = root.path().join("agent.token");
+        symlink(&real, &link).expect("symlink");
+        let link_str = link.to_str().unwrap();
+
+        let call_out = omnia(
+            &args(&[
+                "call",
+                "--attach",
+                "--app-token-file",
+                link_str,
+                r#"{"op":"new","params":{}}"#,
+            ]),
+            b"",
+        );
+        assert_eq!(call_out.code, EXIT_FAILURE);
+        assert!(call_out.stdout.is_empty());
+        let call_err = String::from_utf8(call_out.stderr).unwrap();
+        assert!(call_err.starts_with("omnia: "), "{call_err}");
+        assert!(!call_err.contains(secret));
+
+        let serve_out = omnia(
+            &args(&["serve", "--attach", "--app-token-file", link_str]),
+            b"{\"op\":\"new\",\"params\":{}}\n",
+        );
+        assert_eq!(serve_out.code, EXIT_FAILURE);
+        assert!(serve_out.stdout.is_empty());
+        let serve_err = String::from_utf8(serve_out.stderr).unwrap();
+        assert!(serve_err.starts_with("omnia: "), "{serve_err}");
+        assert!(!serve_err.contains(secret));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a4_4_call_and_serve_attach_dispatch_over_local_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ocli_attach_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+
+        let sock = dir.join("agent.sock");
+        let token_path = dir.join("agent.token");
+        let secret = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let payload = serde_json::to_vec(&json!({
+            "v": 1,
+            "pid": std::process::id(),
+            "endpoint": sock.to_string_lossy(),
+            "token": secret,
+        }))
+        .expect("token json");
+        fs::write(&token_path, payload).expect("write token");
+        fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600)).expect("chmod token");
+
+        let listener = UnixListener::bind(&sock).expect("bind");
+        fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).expect("chmod sock");
+
+        let server = std::thread::spawn(move || {
+            let mut service = AgentService::headless();
+            for expected_client in ["call", "serve"] {
+                let session = service.open_session();
+                let (mut stream, _) = listener.accept().expect("accept");
+                let hello_bytes = bridge::read_frame(&mut stream).expect("read hello");
+                let hello: Value = serde_json::from_slice(&hello_bytes).expect("parse hello");
+                assert_eq!(hello["type"], "hello");
+                assert_eq!(hello["client"], expected_client);
+                assert_eq!(hello["token"], secret);
+
+                let welcome = serde_json::to_vec(&json!({
+                    "type": "welcome",
+                    "protocol": 1,
+                    "session_id": session.as_u64(),
+                    "docs": []
+                }))
+                .expect("welcome");
+                bridge::write_frame(&mut stream, &welcome).expect("write welcome");
+
+                let req_bytes = bridge::read_frame(&mut stream).expect("read request");
+                let req_msg: Value = serde_json::from_slice(&req_bytes).expect("parse req");
+                assert_eq!(req_msg["type"], "request");
+                let payload_bytes = serde_json::to_vec(&req_msg["payload"]).expect("payload");
+                let parsed = Request::from_slice(&payload_bytes).expect("valid request");
+                let resp_val: Value =
+                    serde_json::from_str(&service.handle(session, &parsed).to_json()).unwrap();
+                let resp = serde_json::to_vec(&json!({
+                    "type": "response",
+                    "id": req_msg["id"],
+                    "response": resp_val
+                }))
+                .expect("resp");
+                bridge::write_frame(&mut stream, &resp).expect("write resp");
+            }
+        });
+
+        let tok_str = token_path.to_str().unwrap();
+        let call_out = omnia(
+            &args(&[
+                "call",
+                "--attach",
+                "--app-token-file",
+                tok_str,
+                r#"{"op":"new","params":{}}"#,
+            ]),
+            b"",
+        );
+        assert_eq!(
+            call_out.code,
+            EXIT_OK,
+            "{}",
+            String::from_utf8_lossy(&call_out.stderr)
+        );
+        assert_eq!(field(call_out.text(), "/doc_id"), json!("d1"));
+        assert_eq!(field(call_out.text(), "/result/dirty"), json!(false));
+
+        let serve_out = omnia(
+            &args(&["serve", "--attach", "--app-token-file", tok_str]),
+            b"{\"id\":99,\"op\":\"new\",\"params\":{}}\n",
+        );
+        assert_eq!(
+            serve_out.code,
+            EXIT_OK,
+            "{}",
+            String::from_utf8_lossy(&serve_out.stderr)
+        );
+        assert_eq!(field(serve_out.text(), "/id"), json!(99));
+        assert_eq!(field(serve_out.text(), "/doc_id"), json!("d1"));
+
+        server.join().expect("server");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

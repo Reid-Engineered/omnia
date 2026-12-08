@@ -3882,6 +3882,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "libc",
  "omnia-agent",
  "omnia-canvas",
  "omnia-doc",
@@ -3892,6 +3893,8 @@ dependencies = [
  "proptest",
  "ron",
  "serde",
+ "serde_json",
+ "windows-sys",
 ]
 
 [[package]]
@@ -3949,12 +3952,14 @@ dependencies = [
 name = "omnia-cli"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "omnia-agent",
  "omnia-doc",
  "omnia-parts",
  "omnia-plugin",
  "omnia-sim-ngspice",
  "serde_json",
+ "windows-sys",
  "zip",
 ]
 

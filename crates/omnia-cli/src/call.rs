@@ -7,9 +7,12 @@
 
 use std::io::{self, BufRead, Write};
 
-use omnia_agent::{AgentService, Request, Response};
+use omnia_agent::{AgentError, AgentService, Form, Request, Response};
 
-use crate::jsonl::{read_frame, refusal};
+use crate::{
+    bridge::BridgeClient,
+    jsonl::{read_frame, refusal},
+};
 
 /// Where the request comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,14 +23,11 @@ pub(crate) enum Source {
     Stdin,
 }
 
-/// Answers the request from `source`. The response to a request that does not decode is its
-/// refusal, as from the service.
-pub(crate) fn response(
-    service: &mut AgentService,
+fn decode_source(
     source: &Source,
     stdin: &mut dyn BufRead,
-) -> io::Result<Response> {
-    let decoded = match source {
+) -> io::Result<Result<Request, AgentError>> {
+    Ok(match source {
         Source::Text(bytes) => Request::from_slice(bytes),
         Source::Stdin => {
             let frame = read_frame(stdin, None)?;
@@ -37,7 +37,17 @@ pub(crate) fn response(
                 None => Request::from_slice(b""),
             }
         }
-    };
+    })
+}
+
+/// Answers the request from `source`. The response to a request that does not decode is its
+/// refusal, as from the service.
+pub(crate) fn response(
+    service: &mut AgentService,
+    source: &Source,
+    stdin: &mut dyn BufRead,
+) -> io::Result<Response> {
+    let decoded = decode_source(source, stdin)?;
     let session = service.open_session();
     let response = match decoded {
         Ok(request) => service.handle(session, &request),
@@ -45,6 +55,19 @@ pub(crate) fn response(
     };
     service.close_session(session);
     Ok(response)
+}
+
+/// Answers the request from `source` over an attached app-mode [`BridgeClient`].
+pub(crate) fn response_attached(
+    bridge: &BridgeClient,
+    source: &Source,
+    stdin: &mut dyn BufRead,
+) -> io::Result<Response> {
+    let decoded = decode_source(source, stdin)?;
+    match decoded {
+        Ok(request) => bridge.request(Form::Envelope, &request),
+        Err(error) => Ok(refusal(error)),
+    }
 }
 
 /// Prints `response` as one line and flushes. True if it is a success.

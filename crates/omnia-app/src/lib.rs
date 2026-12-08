@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod agent_host;
+pub mod agent_ipc;
 pub mod assets;
 pub mod chrome;
 pub mod dialogs;
@@ -123,6 +124,9 @@ struct PrefsInstallOutcome {
     warning: Option<(SharedString, SharedString)>,
 }
 
+struct GlobalAgentIpc(Option<agent_ipc::AgentIpcHandle>);
+impl gpui::Global for GlobalAgentIpc {}
+
 fn open_shell_window(
     cx: &mut App,
     frames: Option<NonZeroU64>,
@@ -163,6 +167,7 @@ fn open_shell_window(
     })
     .detach();
     let bounds = chrome::title_bar::default_window_bounds(cx);
+    let mut agent_workspace = None;
     let window = cx.open_window(chrome::title_bar::window_options(bounds), |window, cx| {
         let workspace = match target {
             LaunchTarget::FirstBoot | LaunchTarget::Home => {
@@ -180,6 +185,7 @@ fn open_shell_window(
                 }
             }
         };
+        agent_workspace = Some(workspace.clone());
         if let Some((title, detail)) = prefs_outcome.warning {
             workspace.update(cx, |ws, cx| {
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
@@ -193,6 +199,35 @@ fn open_shell_window(
             LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
         }
     })?;
+    if frames.is_none()
+        && let Some(ws) = agent_workspace
+        && !cx.has_global::<GlobalAgentIpc>()
+    {
+        let host = cx.new(|_| {
+            agent_host::AgentHost::new(
+                window.into(),
+                ws.downgrade(),
+                omnia_agent::Policy::headless(omnia_agent::Roots::empty()),
+            )
+        });
+        match agent_ipc::start_default(host, cx) {
+            Ok(handle) => {
+                cx.set_global(GlobalAgentIpc(Some(handle)));
+                cx.on_app_quit(|cx| {
+                    if cx.has_global::<GlobalAgentIpc>()
+                        && let Some(mut handle) = cx.global_mut::<GlobalAgentIpc>().0.take()
+                    {
+                        handle.shutdown();
+                    }
+                    async {}
+                })
+                .detach();
+            }
+            Err(err) => {
+                eprintln!("omnia-app: local agent channel disabled: {err}");
+            }
+        }
+    }
     cx.activate(true);
     Ok(window)
 }
