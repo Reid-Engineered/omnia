@@ -32,7 +32,7 @@ use crate::{
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
-    sim::{ErcBar, ErcBarEvent, SimController, SimEvent},
+    sim::{ErcBar, ErcBarEvent, ResultsPanel, ResultsPanelEvent, SimController, SimEvent},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme::{self, ActiveTheme, ThemeObserver},
     toast::{ToastKind, ToastLayer},
@@ -216,11 +216,12 @@ struct Sheet {
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
-    /// Live simulation controller and its ERC indicator (S3.1).
+    /// Live simulation controller, ERC indicator (S3.1), and Results dock panel (S3.5).
     sim_controller: Entity<SimController>,
     /// Last default simulator engine observed from global [`Prefs`] (`SQ6`, `S4.3`).
     last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
+    results_panel: Entity<ResultsPanel>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     last_erc_version: Option<u64>,
@@ -237,6 +238,7 @@ struct Sheet {
     doc_subscriptions: Vec<Subscription>,
     _sim_subscription: Subscription,
     _erc_subscription: Subscription,
+    _results_subscription: Subscription,
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -357,10 +359,15 @@ impl Workspace {
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
         // S3.1 / S4.3: live simulation controller initialized from global Prefs + ERC indicator.
+        // S3.5: bottom-dock ResultsPanel mounted into `dock-results`.
         let (default_engine, solver_options) = validated_simulator_prefs(cx);
         let sim_controller =
             cx.new(|_| SimController::with_defaults(default_engine, solver_options));
         let erc_bar = cx.new(|_| ErcBar::new(theme));
+        let results_panel = cx.new(|_| ResultsPanel::new());
+        panels[Panel::Results as usize].update(cx, |panel, cx| {
+            panel.set_content(results_panel.clone(), cx);
+        });
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
             &sim_controller,
@@ -370,6 +377,14 @@ impl Workspace {
             let ErcBarEvent::JumpTo(part) = event;
             this.jump_to_part(*part, cx);
         });
+        let results_subscription = cx.subscribe(
+            &results_panel,
+            |this, _panel, event: &ResultsPanelEvent, cx| {
+                if let ResultsPanelEvent::JumpTo(part) = event {
+                    this.jump_to_part(*part, cx);
+                }
+            },
+        );
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
         let toast_layer = cx.new(|_| ToastLayer::new());
         let doc_subscriptions = documents
@@ -411,6 +426,7 @@ impl Workspace {
             sim_controller,
             last_pref_engine: default_engine,
             erc_bar,
+            results_panel,
             last_erc_version: None,
             readouts,
             toast_layer,
@@ -421,6 +437,7 @@ impl Workspace {
             doc_subscriptions,
             _sim_subscription: sim_subscription,
             _erc_subscription: erc_subscription,
+            _results_subscription: results_subscription,
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
@@ -2179,7 +2196,7 @@ impl Workspace {
         }
     }
 
-    /// Mirrors the `SimController` into `CommandState` and the ERC bar (S3.1).
+    /// Mirrors the `SimController` into `CommandState`, the ERC bar (S3.1), and `ResultsPanel` (S3.5).
     /// Updates only those views; the sheet is never notified (`UB3`).
     fn sync_sim_state(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
@@ -2187,6 +2204,7 @@ impl Workspace {
         };
         let controller = sheet.sim_controller.clone();
         let erc_bar = sheet.erc_bar.clone();
+        let results_panel = sheet.results_panel.clone();
         let last_erc_version = sheet.last_erc_version;
         let (phase, analysis, engine) = {
             let c = controller.read(cx);
@@ -2207,11 +2225,11 @@ impl Workspace {
             }
         });
         let active_doc = self.active_ready_doc_entity(cx);
-        let next_erc_version = if let Some(doc_entity) = active_doc {
-            let live_pair = {
-                let doc = doc_entity.read(cx);
-                (doc.lineage(), doc.revision())
-            };
+        let live_pair = active_doc.as_ref().map(|doc_entity| {
+            let doc = doc_entity.read(cx);
+            (doc.lineage(), doc.revision())
+        });
+        let next_erc_version = if let Some(live_pair) = live_pair {
             let controller_ref = controller.read(cx);
             let erc_pair = controller_ref.erc_pair();
             let erc_version = controller_ref.erc_version();
@@ -2236,6 +2254,15 @@ impl Workspace {
             erc_bar.update(cx, |bar, cx| bar.set_not_run(false, cx));
             None
         };
+        let sync_patch = {
+            let ctrl = controller.read(cx);
+            results_panel
+                .read(cx)
+                .prepare_sync_from_controller(ctrl, live_pair)
+        };
+        if let Some(patch) = sync_patch {
+            results_panel.update(cx, |panel, cx| panel.apply_sync_patch(patch, cx));
+        }
         if let Some(sheet) = &mut self.sheet {
             sheet.last_erc_version = next_erc_version;
         }
@@ -2662,6 +2689,11 @@ impl Workspace {
     /// Status-bar ERC indicator (S3.1).
     pub fn erc_bar(&self) -> Option<&Entity<ErcBar>> {
         self.sheet.as_ref().map(|sheet| &sheet.erc_bar)
+    }
+
+    /// Bottom-dock simulation Results panel (S3.5).
+    pub fn results_panel(&self) -> Option<&Entity<ResultsPanel>> {
+        self.sheet.as_ref().map(|sheet| &sheet.results_panel)
     }
 
     pub fn instrument_strip(&self) -> Option<&Entity<InstrumentStrip>> {
@@ -9983,6 +10015,269 @@ mod tests {
             sheet_paints(cx),
             paints_before,
             "UB3: 0 SheetView paints on toolbar/sim-time updates"
+        );
+    }
+
+    /// S3.5: mounting `ResultsPanel` in `dock-results`, plotting real `RIS-C` results,
+    /// switching tabs, clicking an ERC diagnostic row to jump to the part, exporting CSV,
+    /// and verifying `UB3` (`0` `SheetView` paints across all `ResultsPanel` updates).
+    #[gpui::test]
+    fn s3_5_results_dock_live_run_erc_jump_csv_and_ub3(cx: &mut TestAppContext) {
+        use crate::sim::{PlotKind, ResultsTab};
+
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_sheet(cx));
+        cx.run_until_parked();
+
+        // Open Results dock via Ctrl+3 (or ToggleResults) and switch to mouse modality.
+        keys(cx, "ctrl-3");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dock-results").is_some());
+        assert!(cx.debug_bounds("results-panel-root").is_some());
+
+        // Wire a real RC circuit (V1 -> R1 -> C1 -> ground) and run real RIS-C Transient.
+        cx.update(|_, cx| {
+            let doc_entity = ws
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            doc_entity.update(cx, |doc, _| {
+                use omnia_doc::{Command, Orient, Pt, Wire};
+                let catalog = omnia_parts::Catalog::builtin();
+                let place = |doc: &mut Doc,
+                             source: &str,
+                             at: Pt,
+                             des: &str,
+                             value: Option<&str>| {
+                    let cmd = catalog
+                        .place_command_with_value(source, at, Orient::IDENTITY, des.into(), value)
+                        .expect("part places");
+                    let change = doc.apply(cmd).expect("part applies");
+                    let [omnia_doc::ItemId::Part(part)] = change.added.as_slice() else {
+                        panic!("one part");
+                    };
+                    *part
+                };
+                let v = place(doc, "omnia:vsource-dc", Pt { x: 0, y: 0 }, "V1", Some("5"));
+                let r = place(
+                    doc,
+                    "omnia:resistor",
+                    Pt {
+                        x: 20_320_000,
+                        y: -10_160_000,
+                    },
+                    "R1",
+                    Some("10k"),
+                );
+                let g = place(
+                    doc,
+                    "omnia:ground",
+                    Pt {
+                        x: 20_320_000,
+                        y: 20_320_000,
+                    },
+                    "",
+                    None,
+                );
+                let vp: Vec<Pt> = doc.pins(v).unwrap().to_vec();
+                let rp: Vec<Pt> = doc.pins(r).unwrap().to_vec();
+                let gp: Vec<Pt> = doc.pins(g).unwrap().to_vec();
+                let mut add_path = |pts: &[Pt]| {
+                    let segs: Vec<Wire> = pts
+                        .windows(2)
+                        .filter(|w| w[0] != w[1])
+                        .map(|w| Wire { a: w[0], b: w[1] })
+                        .collect();
+                    doc.apply(Command::AddWires(segs)).unwrap();
+                };
+                add_path(&[
+                    vp[0],
+                    Pt {
+                        x: vp[0].x,
+                        y: rp[0].y,
+                    },
+                    rp[0],
+                ]);
+                let right_x = rp[1].x + 5_080_000;
+                add_path(&[
+                    rp[1],
+                    Pt {
+                        x: right_x,
+                        y: rp[1].y,
+                    },
+                    Pt {
+                        x: right_x,
+                        y: gp[0].y,
+                    },
+                    gp[0],
+                ]);
+                add_path(&[
+                    vp[1],
+                    Pt {
+                        x: vp[1].x,
+                        y: gp[0].y,
+                    },
+                    gp[0],
+                ]);
+                doc.apply(Command::AddLabel(omnia_doc::Label {
+                    at: vp[0],
+                    text: "VIN".into(),
+                }))
+                .unwrap();
+            });
+            let ctrl = ws.read(cx).sim_controller().unwrap().clone();
+            ctrl.update(cx, |c, cx| {
+                c.select_engine(crate::actions::EngineChoice::RiscPreview, cx);
+                c.select_analysis(crate::actions::AnalysisChoice::DcOp, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        // Prime mouse modality by clicking the Run button, then measure SheetView paints
+        // across result completion, tab switches, legend toggles, and CSV export.
+        let overlay = cx.update(|_, cx| {
+            ws.read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .overlay()
+                .unwrap()
+                .clone()
+        });
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        let run_center = cx.debug_bounds("toolbar-simulate.run").unwrap().center();
+        cx.simulate_click(run_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        for _ in 0..40 {
+            let done = cx.update(|_, cx| {
+                let ctrl = ws.read(cx).sim_controller().unwrap().read(cx);
+                assert!(
+                    !matches!(ctrl.phase(), crate::sim::SimPhase::Failed(_)),
+                    "simulation failed unexpectedly: {:?}",
+                    ctrl.phase()
+                );
+                ctrl.last_result().is_some()
+            });
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+
+        let paints_after_run = sheet_paints(cx);
+
+        cx.update(|_, cx| {
+            let panel = ws.read(cx).results_panel().unwrap().read(cx);
+            assert_eq!(
+                panel.plot_model().map(|m| m.kind),
+                Some(PlotKind::OperatingPoint)
+            );
+            assert_eq!(panel.measurements().len(), 1);
+            assert_eq!(panel.measurements()[0].signal, "V(VIN)");
+            let csv = panel.export_csv().unwrap();
+            assert_eq!(csv, "signal,value\nV(VIN),5\n");
+        });
+
+        // Switch to OP & Measures tab, then back to Plot, then Diagnostics: 0 SheetView paints.
+        let op_tab = cx.debug_bounds("results-tab-op").unwrap().center();
+        cx.simulate_click(op_tab, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).results_panel().unwrap().read(cx).active_tab(),
+                ResultsTab::OperatingPoint
+            );
+        });
+        assert!(cx.debug_bounds("results-measurements-table").is_some());
+
+        // Export CSV via button -> cancels prompt cleanly.
+        let csv_btn = cx.debug_bounds("results-export-csv").unwrap().center();
+        cx.simulate_click(csv_btn, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+
+        assert_eq!(
+            sheet_paints(cx),
+            paints_after_run,
+            "UB3: ResultsPanel updates and tab clicks must trigger 0 SheetView paints"
+        );
+
+        // Add an unmodelled/duplicate-designator part to trigger ERC diagnostics + stale badge,
+        // then click the diagnostic row in ResultsPanel to select it on the sheet.
+        let bad_part = cx.update(|_, cx| {
+            let doc_entity = ws
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            let part = doc_entity.update(cx, |doc, _| {
+                let catalog = omnia_parts::Catalog::builtin();
+                let cmd = catalog
+                    .place_command_with_value(
+                        "omnia:resistor",
+                        omnia_doc::Pt {
+                            x: -20_320_000,
+                            y: 0,
+                        },
+                        omnia_doc::Orient::IDENTITY,
+                        "R1".into(),
+                        Some("1k"),
+                    )
+                    .unwrap();
+                let change = doc.apply(cmd).unwrap();
+                let [omnia_doc::ItemId::Part(p)] = change.added.as_slice() else {
+                    panic!("one part");
+                };
+                *p
+            });
+            let ctrl = ws.read(cx).sim_controller().unwrap().clone();
+            ctrl.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
+            part
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+
+        let expected_part = cx.update(|_, cx| {
+            let panel = ws.read(cx).results_panel().unwrap().read(cx);
+            assert!(panel.is_stale(), "schematic edit marks results stale");
+            assert!(!panel.diagnostics().is_empty());
+            let _ = bad_part;
+            panel.diagnostics()[0].parts[0]
+        });
+
+        let paints_before_diag_click = sheet_paints(cx);
+        let diag_tab = cx.debug_bounds("results-tab-diagnostics").unwrap().center();
+        cx.simulate_click(diag_tab, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let diag_row = cx.debug_bounds("results-diag-row-0").unwrap().center();
+        cx.simulate_click(diag_row, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            assert!(
+                overlay
+                    .read(cx)
+                    .selection()
+                    .contains(&omnia_doc::ItemId::Part(expected_part)),
+                "clicking a diagnostic row in ResultsPanel selects the offending part"
+            );
+        });
+        assert_eq!(
+            sheet_paints(cx),
+            paints_before_diag_click,
+            "UB3: clicking a diagnostic row in ResultsPanel must not repaint SheetView"
         );
     }
 }

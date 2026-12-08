@@ -10,8 +10,14 @@
 
 pub mod controller;
 pub mod erc_bar;
+pub mod results_panel;
 pub mod selftest;
 
 pub use controller::{SimController, SimEvent, SimFailure, SimPhase};
 pub use erc_bar::{ErcBar, ErcBarEvent, ErcSummary};
+pub use results_panel::{
+    AcSeries, MeasurementKind, MeasurementRow, OpLevel, PlotKind, PlotModel, RealSeries,
+    ResultsPanel, ResultsPanelEvent, ResultsSyncPatch, ResultsTab, compute_measurements,
+    export_csv,
+};
 pub use selftest::{SelfTestOverride, SelfTestStatus, run_selftest, run_selftest_with_engine};

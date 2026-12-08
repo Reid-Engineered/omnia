@@ -214,6 +214,7 @@ impl DockLayout {
 /// view (UD4), notified by nothing.
 pub struct StubPanel {
     panel: Panel,
+    content: Option<gpui::AnyView>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -222,9 +223,17 @@ impl StubPanel {
     pub fn new(panel: Panel) -> Self {
         Self {
             panel,
+            content: None,
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
+    }
+
+    /// Replaces the stub placeholder inside this dock with a live view (`S3.5`),
+    /// preserving the outer `dock-*` selector, focus context, and `PANEL_RADIUS` frame.
+    pub fn set_content(&mut self, content: impl Into<gpui::AnyView>, cx: &mut Context<Self>) {
+        self.content = Some(content.into());
+        cx.notify();
     }
 
     pub fn panel(&self) -> Panel {
@@ -243,7 +252,7 @@ impl Render for StubPanel {
         let active = self.theme_observer.theme(cx);
         let selector = self.panel.selector();
         let title: SharedString = self.panel.label().into();
-        div()
+        let base = div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
             .key_context(KeyContext::Panel.as_str())
@@ -252,10 +261,13 @@ impl Render for StubPanel {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(6.0))
-            .p(px(12.0))
             .rounded(px(PANEL_RADIUS))
-            .bg(theme::color(active.bg_panel))
+            .bg(theme::color(active.bg_panel));
+        if let Some(content) = &self.content {
+            return base.overflow_hidden().child(content.clone());
+        }
+        base.gap(px(6.0))
+            .p(px(12.0))
             .child(
                 div()
                     .font_family("Inter")

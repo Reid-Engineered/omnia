@@ -65,6 +65,18 @@ impl SimResult {
         self.stored_bytes
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.traces.is_empty()
+    }
+
+    pub fn trace_names(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.traces.iter().map(|entry| &*entry.name)
+    }
+
+    pub fn traces(&self) -> impl ExactSizeIterator<Item = (&str, &Trace)> {
+        self.traces.iter().map(|entry| (&*entry.name, &entry.trace))
+    }
+
     pub fn trace(&self, name: &str) -> Result<&Trace, SimError> {
         self.traces
             .iter()
