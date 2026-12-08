@@ -27,7 +27,7 @@ use super::{
 
 /// Fixed worst-case CK9+JSON byte ceiling per non-live `since` token under bounded budgets
 /// (`CK15`). Keeps every `E`/`+` line `<= 512` bytes and request-budget-independent.
-const SINCE_LINES_TOKEN_CAP: usize = 320;
+pub(crate) const SINCE_LINES_TOKEN_CAP: usize = 320;
 /// JSON-encoded chunk ceiling per string field when fragmenting a `since` row (`CK15`).
 /// Bounded so any single fragment fits well below `MIN_VIEW_SHARE_BYTES` (`2,048` B).
 const JSON_SINCE_CHUNK_CAP: usize = 480;
@@ -360,11 +360,98 @@ pub(crate) fn query_since_with<'s>(
             doc_revision: journal.revision(),
         }));
     }
-    match journal.since_with(from_rev, scratch) {
+    match journal.since_events_with(from_rev, scratch) {
         SinceView::UnknownRevision { requested, current } => {
             Err(ViewError::UnknownRevision { requested, current })
         }
         other => Ok(other),
+    }
+}
+
+#[inline]
+fn endpoint_strings_within(ep: &NetEndpoint, max_len: usize) -> bool {
+    ep.name.len() <= max_len
+        && match &ep.key {
+            CircuitKey::Label(text) => text.len() <= max_len,
+            CircuitKey::Pin { .. } | CircuitKey::Wire(_) => true,
+        }
+}
+
+/// Returns `true` when every variable-length string payload on `event` is at most `max_len` bytes.
+pub(crate) fn event_all_strings_within(event: &JournalEvent, max_len: usize) -> bool {
+    match event {
+        JournalEvent::Split { from, to } => {
+            endpoint_strings_within(from, max_len)
+                && to.iter().all(|ep| endpoint_strings_within(ep, max_len))
+        }
+        JournalEvent::Merge { from, to } => {
+            from.iter().all(|ep| endpoint_strings_within(ep, max_len))
+                && endpoint_strings_within(to, max_len)
+        }
+        JournalEvent::Rename { from, to } => {
+            endpoint_strings_within(from, max_len) && endpoint_strings_within(to, max_len)
+        }
+        JournalEvent::Move { member, from, to } => {
+            let member_ok = match member {
+                MemberDisplay::Pin {
+                    designator,
+                    pin_number,
+                    ..
+                } => {
+                    designator.len() <= max_len
+                        && pin_number.as_deref().is_none_or(|p| p.len() <= max_len)
+                }
+                MemberDisplay::Label { text, .. } => text.len() <= max_len,
+            };
+            member_ok
+                && endpoint_strings_within(from, max_len)
+                && endpoint_strings_within(to, max_len)
+        }
+        JournalEvent::Value {
+            designator,
+            from,
+            to,
+            ..
+        } => designator.len() <= max_len && from.len() <= max_len && to.len() <= max_len,
+        JournalEvent::Param {
+            designator,
+            name,
+            from,
+            to,
+            ..
+        } => {
+            designator.len() <= max_len
+                && name.len() <= max_len
+                && from.as_deref().is_none_or(|s| s.len() <= max_len)
+                && to.as_deref().is_none_or(|s| s.len() <= max_len)
+        }
+        JournalEvent::Def {
+            designator,
+            from_source_id,
+            to_source_id,
+            ..
+        } => {
+            designator.len() <= max_len
+                && from_source_id.len() <= max_len
+                && to_source_id.len() <= max_len
+        }
+        JournalEvent::Designator { from, to, .. } => from.len() <= max_len && to.len() <= max_len,
+        JournalEvent::Label { from, to, .. } => from.len() <= max_len && to.len() <= max_len,
+        JournalEvent::AddPart {
+            designator, value, ..
+        }
+        | JournalEvent::RemovePart {
+            designator, value, ..
+        } => designator.len() <= max_len && value.len() <= max_len,
+        JournalEvent::AddLabel { text, net, .. } | JournalEvent::RemoveLabel { text, net, .. } => {
+            text.len() <= max_len
+                && net
+                    .as_ref()
+                    .is_none_or(|ep| endpoint_strings_within(ep, max_len))
+        }
+        JournalEvent::Finding { id, handles, .. } => {
+            id.len() <= max_len && handles.iter().all(|h| h.len() <= max_len)
+        }
     }
 }
 
