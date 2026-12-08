@@ -1,19 +1,24 @@
-//! Modal Preferences dialog (`UD5`, `UD14`, `UD16`, `WD12`, `WK10`, `UQ1`, `UQ5`, `UQ12`,
-//! `UINV1`, `UINV13`).
+//! Modal Preferences dialog (`UD5`, `UD14`, `UD16`, `WD12`, `WK10`, `SQ6`, `SK2`, `UQ1`,
+//! `UQ5`, `UQ12`, `UINV1`, `UINV13`).
 //!
 //! Covers every section of `UD14`:
 //! - Appearance (`Graphite`, `Gray`, `Match system`)
 //! - Schematic symbols (`IEEE`, `IEC`; stored for new sheets, `UQ12`)
 //! - Wiring (the four `WK10` preferences, validated through [`omnia_doc::prefs::WiringPrefs::new`])
 //! - Files (autosave recovery copies, `UQ5`)
+//! - Simulator (default engine `ngspice` / `RIS-C preview` per `SQ6`, and `SK2` solver
+//!   tolerances `RELTOL`, `ABSTOL`, `VNTOL`, `ITL1` validated through
+//!   [`omnia_sim::SolverOptions::validate`])
 //!
 //! Valid changes emit [`PreferencesDialogEvent::Changed`] at once so `Shell` updates the global
-//! [`Prefs`] and writes `prefs.ron` atomically. Invalid threshold inputs (empty, non-numeric, `0`,
-//! or overflow) are rejected inline without mutating [`Prefs`] or writing to disk.
+//! [`Prefs`] and writes `prefs.ron` atomically. Invalid threshold or solver inputs are rejected
+//! inline without mutating [`Prefs`] or writing to disk.
 
 use super::{attach_dialog_nav, dialog_card};
 use crate::{
-    persist::{Prefs, SelectModeFile, SymbolStyle, WiringPrefsFile},
+    persist::{
+        Prefs, SelectModeFile, SimEngineFile, SimulatorPrefsFile, SymbolStyle, WiringPrefsFile,
+    },
     theme::{self, ThemeChoice, ThemeObserver},
     widgets::{
         ButtonGroup, ButtonVariant, Icon, TextButton,
@@ -26,12 +31,13 @@ use gpui::{
     prelude::*, px,
 };
 use omnia_doc::prefs::WiringPrefs;
+use omnia_sim::{SolverOptions, format_spice_number};
 
 /// Wider modal width for Preferences so controls and descriptions stay on single rows (`UD14`).
 pub const PREFS_DIALOG_WIDTH: f32 = 500.0;
 
 /// Events emitted by [`PreferencesDialog`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PreferencesDialogEvent {
     /// A valid preference change that should be persisted to `prefs.ron` at once (`UD14`).
     Changed(Prefs),
@@ -48,6 +54,11 @@ enum PrefControl {
     SelectMode(SelectModeFile),
     DeleteWiresWithPart,
     Autosave,
+    SimEngine(SimEngineFile),
+    SimReltolField,
+    SimAbstolField,
+    SimVntolField,
+    SimItl1Field,
     Close,
 }
 
@@ -57,6 +68,12 @@ pub struct PreferencesDialog {
     threshold_field: Entity<TextField>,
     threshold_error: Option<SharedString>,
     _threshold_sub: Subscription,
+    reltol_field: Entity<TextField>,
+    abstol_field: Entity<TextField>,
+    vntol_field: Entity<TextField>,
+    itl1_field: Entity<TextField>,
+    simulator_error: Option<SharedString>,
+    _sim_field_subs: Vec<Subscription>,
     scroll_handle: ScrollHandle,
     controls: Vec<(PrefControl, FocusHandle)>,
     close_index: usize,
@@ -66,15 +83,30 @@ pub struct PreferencesDialog {
 
 impl EventEmitter<PreferencesDialogEvent> for PreferencesDialog {}
 
+fn make_pref_field(
+    label: &'static str,
+    placeholder: &'static str,
+    initial: &str,
+    window: &Window,
+    cx: &mut Context<PreferencesDialog>,
+) -> Entity<TextField> {
+    cx.new(|cx| {
+        let mut field = TextField::new(label, placeholder, cx);
+        field.set_text(initial, window, cx);
+        field
+    })
+}
+
+fn format_tolerance(value: f64) -> String {
+    format_spice_number(value).unwrap_or_else(|| value.to_string())
+}
+
 impl PreferencesDialog {
     /// Builds a Preferences dialog initialized from `prefs`.
     pub fn new(prefs: Prefs, window: &Window, cx: &mut Context<Self>) -> Self {
         let initial_threshold = prefs.wiring.follow_pin_threshold.to_string();
-        let threshold_field = cx.new(|cx| {
-            let mut field = TextField::new("Follow pin threshold", "8", cx);
-            field.set_text(&initial_threshold, window, cx);
-            field
-        });
+        let threshold_field =
+            make_pref_field("Follow pin threshold", "8", &initial_threshold, window, cx);
         let threshold_focus = threshold_field.focus_handle(cx);
         let threshold_sub = cx.subscribe(
             &threshold_field,
@@ -85,6 +117,33 @@ impl PreferencesDialog {
                 TextFieldEvent::Cancel => dialog.close(cx),
             },
         );
+
+        let initial_reltol = format_tolerance(prefs.simulator.reltol);
+        let initial_abstol = format_tolerance(prefs.simulator.abstol);
+        let initial_vntol = format_tolerance(prefs.simulator.vntol);
+        let initial_itl1 = prefs.simulator.itl1.to_string();
+
+        let reltol_field = make_pref_field("RELTOL", "0.001", &initial_reltol, window, cx);
+        let abstol_field = make_pref_field("ABSTOL", "1e-12", &initial_abstol, window, cx);
+        let vntol_field = make_pref_field("VNTOL", "1e-6", &initial_vntol, window, cx);
+        let itl1_field = make_pref_field("ITL1", "100", &initial_itl1, window, cx);
+
+        let reltol_focus = reltol_field.focus_handle(cx);
+        let abstol_focus = abstol_field.focus_handle(cx);
+        let vntol_focus = vntol_field.focus_handle(cx);
+        let itl1_focus = itl1_field.focus_handle(cx);
+
+        let sim_field_subs = [&reltol_field, &abstol_field, &vntol_field, &itl1_field]
+            .into_iter()
+            .map(|field| {
+                cx.subscribe(field, |dialog, _, event: &TextFieldEvent, cx| match event {
+                    TextFieldEvent::Changed | TextFieldEvent::Submit => {
+                        dialog.on_sim_tolerances_changed(cx);
+                    }
+                    TextFieldEvent::Cancel => dialog.close(cx),
+                })
+            })
+            .collect();
 
         let controls = vec![
             (PrefControl::Theme(ThemeChoice::Graphite), cx.focus_handle()),
@@ -104,6 +163,18 @@ impl PreferencesDialog {
             ),
             (PrefControl::DeleteWiresWithPart, cx.focus_handle()),
             (PrefControl::Autosave, cx.focus_handle()),
+            (
+                PrefControl::SimEngine(SimEngineFile::Ngspice),
+                cx.focus_handle(),
+            ),
+            (
+                PrefControl::SimEngine(SimEngineFile::RiscPreview),
+                cx.focus_handle(),
+            ),
+            (PrefControl::SimReltolField, reltol_focus),
+            (PrefControl::SimAbstolField, abstol_focus),
+            (PrefControl::SimVntolField, vntol_focus),
+            (PrefControl::SimItl1Field, itl1_focus),
             (PrefControl::Close, cx.focus_handle()),
         ];
         let close_index = controls.len() - 1;
@@ -114,6 +185,12 @@ impl PreferencesDialog {
             threshold_field,
             threshold_error: None,
             _threshold_sub: threshold_sub,
+            reltol_field,
+            abstol_field,
+            vntol_field,
+            itl1_field,
+            simulator_error: None,
+            _sim_field_subs: sim_field_subs,
             scroll_handle: ScrollHandle::new(),
             controls,
             close_index,
@@ -134,6 +211,36 @@ impl PreferencesDialog {
     /// Current inline validation error for the threshold input, if any.
     pub fn threshold_error(&self) -> Option<&str> {
         self.threshold_error.as_deref()
+    }
+
+    /// The `TextField` entity for solver `RELTOL` (`SK2`).
+    pub fn reltol_field(&self) -> &Entity<TextField> {
+        &self.reltol_field
+    }
+
+    /// The `TextField` entity for solver `ABSTOL` (`SK2`).
+    pub fn abstol_field(&self) -> &Entity<TextField> {
+        &self.abstol_field
+    }
+
+    /// The `TextField` entity for solver `VNTOL` (`SK2`).
+    pub fn vntol_field(&self) -> &Entity<TextField> {
+        &self.vntol_field
+    }
+
+    /// The `TextField` entity for solver `ITL1` (`SK2`).
+    pub fn itl1_field(&self) -> &Entity<TextField> {
+        &self.itl1_field
+    }
+
+    /// Current inline validation error for the simulator solver inputs, if any.
+    pub fn simulator_error(&self) -> Option<&str> {
+        self.simulator_error.as_deref()
+    }
+
+    /// Scroll handle for the Preferences body.
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll_handle
     }
 
     /// Safe default focus handle (`Close`).
@@ -205,6 +312,12 @@ impl PreferencesDialog {
         self.emit_change(next, cx);
     }
 
+    fn set_sim_engine(&mut self, engine: SimEngineFile, cx: &mut Context<Self>) {
+        let mut next = self.prefs.clone();
+        next.simulator.engine = engine;
+        self.emit_change(next, cx);
+    }
+
     fn on_threshold_changed(&mut self, cx: &mut Context<Self>) {
         let raw = self.threshold_field.read(cx).text().trim().to_owned();
         match parse_and_validate_threshold(&raw, &self.prefs.wiring) {
@@ -230,6 +343,35 @@ impl PreferencesDialog {
         }
     }
 
+    fn on_sim_tolerances_changed(&mut self, cx: &mut Context<Self>) {
+        let reltol = self.reltol_field.read(cx).text().to_owned();
+        let abstol = self.abstol_field.read(cx).text().to_owned();
+        let vntol = self.vntol_field.read(cx).text().to_owned();
+        let itl1 = self.itl1_field.read(cx).text().to_owned();
+        match parse_and_validate_solver_options(&reltol, &abstol, &vntol, &itl1) {
+            Ok(options) => {
+                let had_error = self.simulator_error.take().is_some();
+                let mut next = self.prefs.clone();
+                next.simulator =
+                    SimulatorPrefsFile::from_solver_options(self.prefs.simulator.engine, options);
+                if self.prefs != next {
+                    self.prefs = next.clone();
+                    cx.emit(PreferencesDialogEvent::Changed(next));
+                    cx.notify();
+                } else if had_error {
+                    cx.notify();
+                }
+            }
+            Err(message) => {
+                let next_err = Some(SharedString::from(message));
+                if self.simulator_error != next_err {
+                    self.simulator_error = next_err;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     fn activate_control(&mut self, control: PrefControl, cx: &mut Context<Self>) {
         match control {
             PrefControl::Theme(choice) => self.set_theme(choice, cx),
@@ -239,6 +381,11 @@ impl PreferencesDialog {
             PrefControl::SelectMode(mode) => self.set_select_mode(mode, cx),
             PrefControl::DeleteWiresWithPart => self.toggle_delete_wires_with_part(cx),
             PrefControl::Autosave => self.toggle_autosave(cx),
+            PrefControl::SimEngine(engine) => self.set_sim_engine(engine, cx),
+            PrefControl::SimReltolField
+            | PrefControl::SimAbstolField
+            | PrefControl::SimVntolField
+            | PrefControl::SimItl1Field => self.on_sim_tolerances_changed(cx),
             PrefControl::Close => self.close(cx),
         }
     }
@@ -305,6 +452,111 @@ pub(crate) fn parse_and_validate_threshold(
         current.delete_wires_with_part,
     )
     .map_err(|_| THRESHOLD_ERROR_MSG)
+}
+
+/// Parses and validates `SK2` solver tolerance inputs through [`SolverOptions::validate`].
+pub(crate) fn parse_and_validate_solver_options(
+    reltol_raw: &str,
+    abstol_raw: &str,
+    vntol_raw: &str,
+    itl1_raw: &str,
+) -> Result<SolverOptions, String> {
+    let parse_real = |name: &str, raw: &str| -> Result<f64, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(format!("{name} must not be empty."));
+        }
+        trimmed
+            .parse::<f64>()
+            .map_err(|_| format!("Invalid {name}: enter a finite positive number."))
+    };
+    let reltol = parse_real("reltol", reltol_raw)?;
+    let abstol = parse_real("abstol", abstol_raw)?;
+    let vntol = parse_real("vntol", vntol_raw)?;
+    let itl1_trimmed = itl1_raw.trim();
+    if itl1_trimmed.is_empty() || !itl1_trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Invalid itl1: enter a whole number >= 1.".to_owned());
+    }
+    let itl1: u32 = itl1_trimmed
+        .parse()
+        .map_err(|_| "Invalid itl1: enter a whole number >= 1.".to_owned())?;
+    let options = SolverOptions {
+        reltol,
+        abstol,
+        vntol,
+        itl1,
+        ..SolverOptions::INTERACTIVE
+    };
+    options.validate().map_err(|err| err.to_string())?;
+    Ok(options)
+}
+
+fn inline_error_banner(
+    id: &'static str,
+    message: SharedString,
+    active: &omnia_theme::Theme,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(theme::color(active.bg_inset))
+        .border_1()
+        .border_color(theme::color(active.mark_conflict))
+        .child(
+            Icon::new("alert-triangle")
+                .size(px(14.0))
+                .color(active.mark_conflict),
+        )
+        .child(
+            div()
+                .font_family("Inter")
+                .text_size(px(12.0))
+                .text_color(theme::color(active.text_primary))
+                .child(message),
+        )
+}
+
+fn tolerance_cell(
+    wrap_id: &'static str,
+    aria: &'static str,
+    label: &'static str,
+    field: Entity<TextField>,
+    active: &omnia_theme::Theme,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .font_family("Source Code Pro")
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(12.0))
+                .text_color(theme::color(active.text_primary))
+                .child(label),
+        )
+        .child(
+            div()
+                .id(wrap_id)
+                .debug_selector(move || wrap_id.to_owned())
+                .role(Role::Group)
+                .aria_label(aria)
+                .w(px(96.0))
+                .child(field),
+        )
 }
 
 fn section_heading(title: &'static str, active: &omnia_theme::Theme) -> impl IntoElement {
@@ -447,35 +699,32 @@ impl Render for PreferencesDialog {
             .w(px(96.0))
             .child(self.threshold_field.clone());
 
-        let error_banner = self.threshold_error.clone().map(|message| {
-            div()
-                .id("dialog-prefs-threshold-error")
-                .debug_selector(|| "dialog-prefs-threshold-error".to_owned())
-                .role(Role::Alert)
-                .aria_label(message.clone())
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(6.0))
-                .bg(theme::color(active.bg_inset))
-                .border_1()
-                .border_color(theme::color(active.mark_conflict))
-                .child(
-                    Icon::new("alert-triangle")
-                        .size(px(14.0))
-                        .color(active.mark_conflict),
-                )
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .text_size(px(12.0))
-                        .text_color(theme::color(active.text_primary))
-                        .child(message),
-                )
-        });
+        let error_banner = self
+            .threshold_error
+            .clone()
+            .map(|message| inline_error_banner("dialog-prefs-threshold-error", message, active));
+
+        let sim_engine_group = ButtonGroup::new("dialog-prefs-sim-engine-group")
+            .aria_label("Default simulator engine")
+            .child(self.segment_button(
+                "dialog-prefs-sim-engine-ngspice",
+                "ngspice",
+                self.prefs.simulator.engine == SimEngineFile::Ngspice,
+                PrefControl::SimEngine(SimEngineFile::Ngspice),
+                cx,
+            ))
+            .child(self.segment_button(
+                "dialog-prefs-sim-engine-risc",
+                "RIS-C preview",
+                self.prefs.simulator.engine == SimEngineFile::RiscPreview,
+                PrefControl::SimEngine(SimEngineFile::RiscPreview),
+                cx,
+            ));
+
+        let sim_error_banner = self
+            .simulator_error
+            .clone()
+            .map(|message| inline_error_banner("dialog-prefs-sim-error", message, active));
 
         let body = div()
             .id("dialog-prefs-body")
@@ -483,7 +732,7 @@ impl Render for PreferencesDialog {
             .role(Role::Group)
             .aria_label("Preferences settings")
             .track_scroll(&self.scroll_handle)
-            .max_h(px(476.0))
+            .max_h(px(460.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -556,6 +805,61 @@ impl Render for PreferencesDialog {
                         autosave_toggle,
                         active,
                     )),
+            )
+            .child(div().h(px(1.0)).w_full().bg(theme::color(active.rule)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(section_heading("Simulator", active))
+                    .child(pref_row(
+                        "Default engine",
+                        Some("Applied to new sheets"),
+                        sim_engine_group,
+                        active,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(16.0))
+                            .child(tolerance_cell(
+                                "dialog-prefs-sim-reltol-wrap",
+                                "RELTOL",
+                                "RELTOL",
+                                self.reltol_field.clone(),
+                                active,
+                            ))
+                            .child(tolerance_cell(
+                                "dialog-prefs-sim-abstol-wrap",
+                                "ABSTOL",
+                                "ABSTOL",
+                                self.abstol_field.clone(),
+                                active,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(16.0))
+                            .child(tolerance_cell(
+                                "dialog-prefs-sim-vntol-wrap",
+                                "VNTOL",
+                                "VNTOL",
+                                self.vntol_field.clone(),
+                                active,
+                            ))
+                            .child(tolerance_cell(
+                                "dialog-prefs-sim-itl1-wrap",
+                                "ITL1",
+                                "ITL1",
+                                self.itl1_field.clone(),
+                                active,
+                            )),
+                    )
+                    .when_some(sim_error_banner, |col, banner| col.child(banner)),
             );
 
         let close_btn = TextButton::new("dialog-prefs-close", "Close")
@@ -643,5 +947,37 @@ mod tests {
         assert!(parse_and_validate_threshold("+5", &current).is_err());
         assert!(parse_and_validate_threshold("abc", &current).is_err());
         assert!(parse_and_validate_threshold("70000", &current).is_err());
+    }
+
+    #[test]
+    fn s4_3_solver_options_validation_accepts_sk2_and_rejects_invalid() {
+        let ok = parse_and_validate_solver_options("1e-3", "1e-12", "1e-6", "100")
+            .expect("SK2 defaults are valid");
+        assert_eq!(ok, SolverOptions::INTERACTIVE);
+
+        let custom = parse_and_validate_solver_options("1e-4", "1e-13", "1e-7", "250")
+            .expect("tighter tolerances are valid");
+        assert_eq!(custom.reltol, 1e-4);
+        assert_eq!(custom.abstol, 1e-13);
+        assert_eq!(custom.vntol, 1e-7);
+        assert_eq!(custom.itl1, 250);
+
+        for (r, a, v, i) in [
+            ("0", "1e-12", "1e-6", "100"),
+            ("-1e-3", "1e-12", "1e-6", "100"),
+            ("NaN", "1e-12", "1e-6", "100"),
+            ("inf", "1e-12", "1e-6", "100"),
+            ("", "1e-12", "1e-6", "100"),
+            ("1e-3", "0", "1e-6", "100"),
+            ("1e-3", "1e-12", "-1", "100"),
+            ("1e-3", "1e-12", "1e-6", "0"),
+            ("1e-3", "1e-12", "1e-6", "abc"),
+            ("1e-3", "1e-12", "1e-6", "+10"),
+        ] {
+            assert!(
+                parse_and_validate_solver_options(r, a, v, i).is_err(),
+                "expected ({r}, {a}, {v}, {i}) to be rejected"
+            );
+        }
     }
 }
