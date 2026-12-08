@@ -1336,6 +1336,67 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::ProbeA,
         ThemeToken::InstrumentScreen,
     ),
+    // ---- approval.rs ----
+    ContrastPair::text(
+        "approval",
+        "dialog heading, tab name, checkbox label, and primary text",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "approval",
+        "doc id and base revision subtitle",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "approval",
+        "summary panel, path, digest, and badge text",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::text(
+        "approval",
+        "operation breakdown, history label, and digest label",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "approval",
+        "tier 1 and tier 2 dialog header icon",
+        ThemeToken::StageSelect,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::icon(
+        "approval",
+        "tier 3 destructive dialog header icon",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::icon(
+        "approval",
+        "tier 3 warning icon inside summary panel",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "approval",
+        "session auto-approve checkbox checkmark",
+        ThemeToken::ButtonOnPrimary,
+        ThemeToken::ButtonPrimary,
+    ),
+    ContrastPair::text(
+        "approval",
+        "tier 3 destructive approve button label",
+        ThemeToken::ButtonOnPrimary,
+        ThemeToken::MarkConflict,
+    ),
+    ContrastPair::icon(
+        "approval",
+        "tier 3 destructive approve button icon",
+        ThemeToken::ButtonOnPrimary,
+        ThemeToken::MarkConflict,
+    ),
 ];
 
 /// Failure record returned by [`check_contrast_pairs`].
@@ -1700,6 +1761,7 @@ mod tests {
             "home::sidebar",
             "home::cards",
             "first_boot",
+            "approval",
         ];
         for view in expected_views {
             assert!(

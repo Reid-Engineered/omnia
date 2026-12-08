@@ -1171,12 +1171,14 @@ in-app approval enforced by `AgentHost` so the agent can never approve itself (`
 **Two-phase non-blocking flow.** Because `AgentService` is synchronous (`AD1`, `AINV8`) while the
 GPUI UI thread must remain responsive to paint ghosts and handle modal input:
 
-1. **Prepare & validate first:** `apply` (and `undo`/`redo`) runs its fork preview and diff
-   off-thread before any dialog opens; `apply_job` returns `JobStarted` immediately (`A3.3`), runs
-   `BatchJob` steps on `cx.background_executor()`, and enters the approval gate once validation
-   succeeds (progress message `"awaiting approval"` while pending). Any invalid command,
-   `stale_revision`, `preview_mismatch`, `nothing_to_undo`/`nothing_to_redo`, `path_outside_root`,
-   or `user_gesture_in_progress` fails immediately without opening a dialog.
+1. **Prepare & validate first:** `apply` runs its fork preview and diff off-thread before any
+   dialog opens (`undo`/`redo` verify live `can_undo`/`can_redo` and open without preview ghosts
+   because `Doc::fork()` resets undo/redo history); `apply_job` returns `JobStarted` immediately
+   (`A3.3`), runs batch command/preview steps off-thread on `cx.background_executor()`, and
+   enters the approval gate once validation succeeds (progress message `"awaiting approval"` while
+   pending). Any invalid command, `stale_revision`, `preview_mismatch`,
+   `nothing_to_undo`/`nothing_to_redo`, `path_outside_root`, or `user_gesture_in_progress` fails
+   immediately without opening a dialog.
 2. **Present & await:** `AgentHost` issues a deterministic `(approval_id, effect_digest)` (`AQ10`)
    and opens `AgentApprovalDialog` (`crates/omnia-app/src/approval.rs`) in `Shell`'s `ModalLayer`
    (`ModalKind::AgentApproval`, `MODAL_PRIORITY = 100`), mounting `AgentPreviewGhost` for Tier-1

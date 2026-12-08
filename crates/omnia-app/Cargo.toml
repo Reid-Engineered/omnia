@@ -31,11 +31,19 @@ omnia-golden = { path = "../../tests/golden" }
 proptest = "1"
 
 [[test]]
+name = "agent_approval_golden"
+harness = false
+
+[[test]]
 name = "fonts"
 harness = false
 
 [[test]]
 name = "golden_shell"
+harness = false
+
+[[test]]
+name = "home_firstboot_golden"
 harness = false
 
 [[test]]

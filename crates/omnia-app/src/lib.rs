@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod agent_host;
+pub mod approval;
 pub mod assets;
 pub mod chrome;
 pub mod dialogs;
@@ -23,6 +24,7 @@ pub mod toast;
 pub mod widgets;
 pub mod workspace;
 
+pub use agent_host::AgentHost;
 pub use files::{ErrorAction, FileError, FileErrorReport};
 pub use first_boot::FirstBootScreen;
 pub use home::HomeScreen;
