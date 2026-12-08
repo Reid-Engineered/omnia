@@ -1933,16 +1933,26 @@ impl OscilloscopeView {
         cx.notify();
     }
 
-    /// Detaches live ring consumers and stops the `SK8` frame loop (`SB8`).
-    pub fn detach_channels(&mut self, cx: &mut Context<Self>) {
-        {
+    /// Detaches and returns live ring consumers, stopping the `SK8` frame loop (`SB8`).
+    /// Returning the consumers lets [`Workspace`] restore an interrupted live stream if the
+    /// floating frame is reopened mid-run (`S3.6`).
+    pub fn take_channels(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (Option<SampleRingConsumer>, Option<SampleRingConsumer>) {
+        let (ch_a, ch_b) = {
             let mut st = self.state.borrow_mut();
-            st.consumer_a = None;
-            st.consumer_b = None;
             st.streaming = false;
-        }
+            (st.consumer_a.take(), st.consumer_b.take())
+        };
         self.reset_scheduler();
         cx.notify();
+        (ch_a, ch_b)
+    }
+
+    /// Detaches live ring consumers and stops the `SK8` frame loop (`SB8`).
+    pub fn detach_channels(&mut self, cx: &mut Context<Self>) {
+        let _ = self.take_channels(cx);
     }
 
     /// Starts or stops `SK8` (`60 Hz`) frame polling (`SB8` idle zero cost when false).

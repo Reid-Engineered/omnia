@@ -13,7 +13,10 @@ pub mod erc_bar;
 pub mod results_panel;
 pub mod selftest;
 
-pub use controller::{SimController, SimEvent, SimFailure, SimPhase};
+pub use controller::{
+    InstrumentBindings, InstrumentPort, ScopeStreamChannels, SimController, SimEvent, SimFailure,
+    SimPhase,
+};
 pub use erc_bar::{ErcBar, ErcBarEvent, ErcSummary};
 pub use results_panel::{
     AcSeries, MeasurementKind, MeasurementRow, OpLevel, PlotKind, PlotModel, RealSeries,

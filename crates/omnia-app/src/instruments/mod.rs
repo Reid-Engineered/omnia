@@ -6,8 +6,14 @@ pub mod multimeter;
 pub mod scope;
 pub mod strip;
 
-pub use bode::{AcResult, BodeCursorReadout, BodeMarkers, BodePlotterView, BodePoint};
-pub use layer::InstrumentLayer;
-pub use multimeter::{FormattedReading, MultimeterMode, MultimeterReading, MultimeterView};
+pub use bode::{
+    AcResult, BodeCursorReadout, BodeMarkers, BodePlotterView, BodePoint,
+    compute_ac_samples_from_result, compute_transfer_from_result,
+};
+pub use layer::{InstrumentLayer, InstrumentLayerEvent};
+pub use multimeter::{
+    FormattedReading, MultimeterMode, MultimeterReading, MultimeterView,
+    compute_diff_reading_from_result, compute_reading_from_result,
+};
 pub use scope::OscilloscopeView;
 pub use strip::InstrumentStrip;

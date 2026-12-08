@@ -68,6 +68,10 @@ name = "scope_golden"
 harness = false
 
 [[test]]
+name = "sim_workspace_golden"
+harness = false
+
+[[test]]
 name = "small_sizes_golden"
 harness = false
 
