@@ -40,6 +40,13 @@ use crate::{
     snap_px::snap_logical,
 };
 
+/// View geometry for [`TextCache::paint_agent_ghost_labels`].
+pub(crate) struct GhostLabelView<'a> {
+    pub(crate) camera: &'a Camera,
+    pub(crate) viewport: Bounds<Pixels>,
+    pub(crate) scale_factor: f32,
+}
+
 /// Target parameters for [`TextCache::paint_follow_net_labels`] (`W3.6`, `K9`, `B10`).
 pub(crate) struct FollowLabelPaint<'a> {
     pub(crate) doc: &'a Doc,
@@ -327,6 +334,8 @@ pub(crate) struct TextCache {
     /// Reusable buffer for combined sheet runner-up + follow-label selection under K9's shared
     /// 700-label cap (`W3.6`, `K9`, `B10`).
     overlay_candidates: Vec<OverlayCandidate>,
+    /// Reusable buffer for agent-preview ghost labels so warm overlay paints allocate nothing (`A4.3`, `B10`).
+    agent_ghost_lines: Vec<CachedLine>,
     /// Count of labels emitted by `SheetView` on its most recent paint (`K9` shared cap, `W3.6`).
     sheet_painted_labels: usize,
     query_buf: Vec<ItemId>,
@@ -369,6 +378,7 @@ impl TextCache {
             candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
             sheet_displaced: Vec::with_capacity(MAX_VISIBLE_LABELS),
             overlay_candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
+            agent_ghost_lines: Vec::new(),
             sheet_painted_labels: 0,
             query_buf: Vec::new(),
             rail_pills: Vec::new(),
@@ -896,34 +906,116 @@ impl TextCache {
                     else {
                         continue;
                     };
-                    let bucket_px = bucket.pixels();
-                    let anchor = target.camera.world_to_screen(at);
-                    let origin_x = snap_logical(anchor.x + 2.0 * zoom, target.scale_factor) as f32;
-                    let baseline_y = snap_logical(anchor.y, target.scale_factor) as f32;
-                    let scale = font_scale_f32(line, bucket);
-                    for run in &line.runs {
-                        for glyph in &run.glyphs {
-                            let pos = point(
-                                px(origin_x + f32::from(glyph.position.x) * scale),
-                                px(baseline_y + f32::from(glyph.position.y) * scale),
-                            );
-                            scope.gpui(|| {
-                                let result = if glyph.is_emoji {
-                                    window.paint_emoji(pos, run.font_id, glyph.id, bucket_px)
-                                } else {
-                                    window.paint_glyph(pos, run.font_id, glyph.id, bucket_px, color)
-                                };
-                                if let Err(error) = result {
-                                    eprintln!("follow label glyph: {error}");
-                                }
-                            });
-                        }
-                    }
+                    emit_shaped_net_label(
+                        line,
+                        NetLabelStyle {
+                            at,
+                            color,
+                            bucket,
+                            camera: target.camera,
+                            scale_factor: target.scale_factor,
+                        },
+                        window,
+                        &scope,
+                    );
                     emitted += 1;
                 }
             }
         }
         emitted
+    }
+
+    /// View geometry for [`Self::paint_agent_ghost_labels`].
+    pub(crate) fn paint_agent_ghost_labels<'a>(
+        &mut self,
+        count: usize,
+        labels: impl Iterator<Item = (&'a omnia_doc::Label, Hsla)>,
+        view: GhostLabelView<'_>,
+        window: &mut Window,
+        mut gpui_call: impl FnMut(&mut dyn FnMut()),
+    ) {
+        let GhostLabelView {
+            camera,
+            viewport,
+            scale_factor,
+        } = view;
+        struct ScopeAdapter<'a, F: FnMut(&mut dyn FnMut())>(&'a std::cell::RefCell<F>);
+        impl<F: FnMut(&mut dyn FnMut())> SheetPaintScope for ScopeAdapter<'_, F> {
+            fn gpui(&self, paint: impl FnOnce()) {
+                let mut paint = Some(paint);
+                (self.0.borrow_mut())(&mut || {
+                    if let Some(work) = paint.take() {
+                        work();
+                    }
+                });
+            }
+        }
+
+        if count == 0 {
+            return;
+        }
+        let Some(bucket) = FontBucket::from_logical(NET_LABEL_PX * camera.zoom()) else {
+            return;
+        };
+        if self.agent_ghost_lines.len() < count {
+            self.agent_ghost_lines
+                .resize_with(count, CachedLine::default);
+        }
+        let gpui_cell = std::cell::RefCell::new(&mut gpui_call);
+        let scope = ScopeAdapter(&gpui_cell);
+        let zoom = camera.zoom();
+        let v_left = f32::from(viewport.left());
+        let v_right = f32::from(viewport.right());
+        let v_top = f32::from(viewport.top());
+        let v_bottom = f32::from(viewport.bottom());
+
+        for (idx, (label, color)) in labels.enumerate() {
+            let slot = &mut self.agent_ghost_lines[idx];
+            slot.sync_text(&label.text);
+            if slot.display.is_empty() {
+                continue;
+            }
+            if slot.line.is_none() {
+                let shaped = shape_display_line(
+                    &slot.display,
+                    px(NET_LABEL_PX as f32),
+                    &self.medium,
+                    color,
+                    window,
+                    &scope,
+                );
+                slot.line = Some(shaped);
+                #[cfg(test)]
+                {
+                    self.shape_count += 1;
+                }
+            }
+            let Some(line) = slot.line.as_ref() else {
+                continue;
+            };
+            let anchor = camera.world_to_screen(label.at);
+            let origin_x = snap_logical(anchor.x + 2.0 * zoom, scale_factor) as f32;
+            let baseline_y = snap_logical(anchor.y, scale_factor) as f32;
+            let scale = font_scale_f32(line, bucket);
+            let top_y = baseline_y - f32::from(line.ascent) * scale;
+            let bottom_y = baseline_y + f32::from(line.descent).max(0.0) * scale;
+            let right_x = origin_x + f32::from(line.width) * scale;
+            if right_x < v_left || origin_x > v_right || bottom_y < v_top || top_y > v_bottom {
+                continue;
+            }
+            emit_shaped_net_label(
+                line,
+                NetLabelStyle {
+                    at: label.at,
+                    color,
+                    bucket,
+                    camera,
+                    scale_factor,
+                },
+                window,
+                &scope,
+            );
+        }
     }
 
     #[cfg(test)]
@@ -1922,6 +2014,45 @@ fn shape_display_line(
         );
     });
     out.expect("scope.gpui runs closure")
+}
+
+struct NetLabelStyle<'a> {
+    at: Pt,
+    color: Hsla,
+    bucket: FontBucket,
+    camera: &'a Camera,
+    scale_factor: f32,
+}
+
+fn emit_shaped_net_label(
+    line: &ShapedLine,
+    style: NetLabelStyle<'_>,
+    window: &mut Window,
+    scope: &impl SheetPaintScope,
+) {
+    let bucket_px = style.bucket.pixels();
+    let anchor = style.camera.world_to_screen(style.at);
+    let origin_x = snap_logical(anchor.x + 2.0 * style.camera.zoom(), style.scale_factor) as f32;
+    let baseline_y = snap_logical(anchor.y, style.scale_factor) as f32;
+    let scale = font_scale_f32(line, style.bucket);
+    for run in &line.runs {
+        for glyph in &run.glyphs {
+            let pos = point(
+                px(origin_x + f32::from(glyph.position.x) * scale),
+                px(baseline_y + f32::from(glyph.position.y) * scale),
+            );
+            scope.gpui(|| {
+                let result = if glyph.is_emoji {
+                    window.paint_emoji(pos, run.font_id, glyph.id, bucket_px)
+                } else {
+                    window.paint_glyph(pos, run.font_id, glyph.id, bucket_px, style.color)
+                };
+                if let Err(error) = result {
+                    eprintln!("overlay label glyph: {error}");
+                }
+            });
+        }
+    }
 }
 
 fn oriented_part_bounds_nm(part: &Part, def: &SymbolDef) -> (i32, i32, i32, i32) {
