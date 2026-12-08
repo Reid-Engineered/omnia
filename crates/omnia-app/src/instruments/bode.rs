@@ -160,49 +160,75 @@ fn sanitize_samples(samples: &[AcSample]) -> Vec<AcSample> {
     clean
 }
 
-/// Log-frequency interpolation at `hz`, clamped to the sweep bounds.
-pub fn interpolate_at(samples: &[AcSample], hz: f64) -> Option<BodeCursorReadout> {
-    let first = samples.first()?;
-    let last = samples.last()?;
+enum SampleSpan {
+    Exact(AcSample),
+    Between { a: AcSample, b: AcSample, w: f64 },
+}
+
+fn find_sample_span(samples: &[AcSample], hz: f64) -> Option<SampleSpan> {
+    let first = *samples.first()?;
+    let last = *samples.last()?;
     if !hz.is_finite() || hz <= 0.0 {
         return None;
     }
     if samples.len() == 1 || hz <= first.hz {
-        return Some(BodeCursorReadout {
-            hz: first.hz,
-            mag_db: mag_to_db(first.magnitude),
-            phase_deg: first.phase_deg,
-        });
+        return Some(SampleSpan::Exact(first));
     }
     if hz >= last.hz {
-        return Some(BodeCursorReadout {
-            hz: last.hz,
-            mag_db: mag_to_db(last.magnitude),
-            phase_deg: last.phase_deg,
-        });
+        return Some(SampleSpan::Exact(last));
     }
     let idx = samples.partition_point(|s| s.hz < hz);
     let a = samples[idx.saturating_sub(1)];
     let b = samples[idx.min(samples.len() - 1)];
-    if (b.hz - a.hz).abs() <= EPS_LOG {
-        return Some(BodeCursorReadout {
-            hz: a.hz,
-            mag_db: mag_to_db(a.magnitude),
-            phase_deg: a.phase_deg,
-        });
+    if b.hz == hz {
+        return Some(SampleSpan::Exact(b));
     }
-    let w = ((hz.ln() - a.hz.ln()) / (b.hz.ln() - a.hz.ln())).clamp(0.0, 1.0);
-    let mag_db = if a.magnitude > 0.0 && b.magnitude > 0.0 {
-        mag_to_db(a.magnitude) * (1.0 - w) + mag_to_db(b.magnitude) * w
-    } else {
-        mag_to_db(a.magnitude * (1.0 - w) + b.magnitude * w)
-    };
-    let phase_deg = a.phase_deg * (1.0 - w) + b.phase_deg * w;
-    Some(BodeCursorReadout {
-        hz,
-        mag_db,
-        phase_deg,
-    })
+    let d_ln = b.hz.ln() - a.hz.ln();
+    if !d_ln.is_finite() || d_ln <= EPS_LOG {
+        return Some(SampleSpan::Exact(a));
+    }
+    let w = ((hz.ln() - a.hz.ln()) / d_ln).clamp(0.0, 1.0);
+    Some(SampleSpan::Between { a, b, w })
+}
+
+/// Log-frequency interpolation returning raw `(magnitude, phase_deg)` without `-120 dB` clamping.
+fn interpolate_raw_ac(samples: &[AcSample], hz: f64) -> Option<(f64, f64)> {
+    match find_sample_span(samples, hz)? {
+        SampleSpan::Exact(s) => Some((s.magnitude, s.phase_deg)),
+        SampleSpan::Between { a, b, w } => {
+            let mag = if a.magnitude > 0.0 && b.magnitude > 0.0 {
+                (a.magnitude.ln() * (1.0 - w) + b.magnitude.ln() * w).exp()
+            } else {
+                a.magnitude * (1.0 - w) + b.magnitude * w
+            };
+            let phase_deg = a.phase_deg * (1.0 - w) + b.phase_deg * w;
+            Some((mag, phase_deg))
+        }
+    }
+}
+
+/// Log-frequency interpolation at `hz`, clamped to the sweep bounds.
+pub fn interpolate_at(samples: &[AcSample], hz: f64) -> Option<BodeCursorReadout> {
+    match find_sample_span(samples, hz)? {
+        SampleSpan::Exact(s) => Some(BodeCursorReadout {
+            hz: s.hz,
+            mag_db: mag_to_db(s.magnitude),
+            phase_deg: s.phase_deg,
+        }),
+        SampleSpan::Between { a, b, w } => {
+            let mag_db = if a.magnitude > 0.0 && b.magnitude > 0.0 {
+                mag_to_db(a.magnitude) * (1.0 - w) + mag_to_db(b.magnitude) * w
+            } else {
+                mag_to_db(a.magnitude * (1.0 - w) + b.magnitude * w)
+            };
+            let phase_deg = a.phase_deg * (1.0 - w) + b.phase_deg * w;
+            Some(BodeCursorReadout {
+                hz,
+                mag_db,
+                phase_deg,
+            })
+        }
+    }
 }
 
 /// First descending unity-gain (`|H| == 1.0`, `0 dB`) crossing frequency and interpolated phase.
@@ -443,18 +469,32 @@ impl BodePlotterView {
                 "Bode plotter OUT signal requires an AC sweep trace",
             ));
         };
-        let transfer: Vec<AcSample> = out_samples
+        let clean_in = sanitize_samples(in_samples);
+        let clean_out = sanitize_samples(out_samples);
+        let transfer: Vec<AcSample> = clean_out
             .iter()
             .filter_map(|out_s| {
-                let in_s = interpolate_at(in_samples, out_s.hz)?;
-                let in_mag = 10_f64.powf(in_s.mag_db / 20.0);
-                if in_mag <= 0.0 {
+                let (in_mag, in_phase_deg) = interpolate_raw_ac(&clean_in, out_s.hz)?;
+                if !in_mag.is_finite()
+                    || in_mag <= 0.0
+                    || !in_phase_deg.is_finite()
+                    || !out_s.hz.is_finite()
+                    || out_s.hz <= 0.0
+                    || !out_s.magnitude.is_finite()
+                    || out_s.magnitude < 0.0
+                    || !out_s.phase_deg.is_finite()
+                {
+                    return None;
+                }
+                let magnitude = out_s.magnitude / in_mag;
+                let phase_deg = out_s.phase_deg - in_phase_deg;
+                if !magnitude.is_finite() || !phase_deg.is_finite() {
                     return None;
                 }
                 Some(AcSample {
                     hz: out_s.hz,
-                    magnitude: out_s.magnitude / in_mag,
-                    phase_deg: out_s.phase_deg - in_s.phase_deg,
+                    magnitude,
+                    phase_deg,
                 })
             })
             .collect();
@@ -1467,5 +1507,165 @@ mod tests {
         assert_eq!(readout.hz, 1000.0);
         assert_eq!(readout.mag_db, MIN_DB_FLOOR);
         assert_eq!(readout.phase_deg, -90.0);
+
+        let sub_floor = [
+            AcSample {
+                hz: 10.0,
+                magnitude: 1e-8,
+                phase_deg: -10.0,
+            },
+            AcSample {
+                hz: 1000.0,
+                magnitude: 1e-10,
+                phase_deg: -50.0,
+            },
+        ];
+        let (mag_mid, phase_mid) = interpolate_raw_ac(&sub_floor, 100.0).unwrap();
+        assert!((mag_mid - 1e-9).abs() < 1e-18);
+        assert!((phase_mid + 30.0).abs() < 1e-9);
+        assert_eq!(interpolate_raw_ac(&single, 1000.0), Some((0.0, -90.0)));
+    }
+
+    fn make_ac_sim_result(in_samples: &[AcSample], out_samples: &[AcSample]) -> SimResult {
+        let mut fx = AcFixture::new();
+        fx.part("omnia:vsource-ac", "V1", None, &["vin", GROUND]);
+        fx.part("omnia:resistor", "R1", Some("1k"), &["vin", GROUND]);
+        let circuit = Circuit::build(&fx.doc, &fx.symbols);
+        let bindings = circuit.bindings(&fx.doc).unwrap();
+        let (ir, _) = CircuitIr::lower(&fx.doc, &bindings, &Analysis::Op, &[]).unwrap();
+        let mut res = SimResult::new(&ir);
+        res.store_ac("vin", in_samples).unwrap();
+        res.store_ac("vout", out_samples).unwrap();
+        res
+    }
+
+    #[gpui::test]
+    fn set_transfer_from_result_skips_zero_input_and_handles_unsorted_inputs(
+        cx: &mut TestAppContext,
+    ) {
+        let bode = cx.new(|_| BodePlotterView::new());
+
+        // Zero-magnitude input samples must be skipped rather than clamped to -120 dB (+120 dB spike),
+        // and sub--120 dB positive magnitudes must preserve their exact ratio.
+        let res_zero = make_ac_sim_result(
+            &[
+                AcSample {
+                    hz: 10.0,
+                    magnitude: 0.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 100.0,
+                    magnitude: 0.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 1000.0,
+                    magnitude: 2.0,
+                    phase_deg: 10.0,
+                },
+                AcSample {
+                    hz: 10_000.0,
+                    magnitude: 1e-8,
+                    phase_deg: -5.0,
+                },
+            ],
+            &[
+                AcSample {
+                    hz: 10.0,
+                    magnitude: 1.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 100.0,
+                    magnitude: 0.5,
+                    phase_deg: -20.0,
+                },
+                AcSample {
+                    hz: 1000.0,
+                    magnitude: 1.0,
+                    phase_deg: -35.0,
+                },
+                AcSample {
+                    hz: 10_000.0,
+                    magnitude: 1e-8,
+                    phase_deg: -50.0,
+                },
+            ],
+        );
+        cx.update(|cx| {
+            bode.update(cx, |view, cx| {
+                view.set_transfer_from_result(&res_zero, "vin", "vout", cx)
+                    .unwrap();
+                let samples = view.samples();
+                assert_eq!(samples.len(), 2, "zero-magnitude inputs must be skipped");
+                assert_eq!(samples[0].hz, 1000.0);
+                assert!((samples[0].magnitude - 0.5).abs() < 1e-12);
+                assert!((samples[0].phase_deg + 45.0).abs() < 1e-12);
+                assert_eq!(samples[1].hz, 10_000.0);
+                assert!((samples[1].magnitude - 1.0).abs() < 1e-12);
+                assert!((samples[1].phase_deg + 45.0).abs() < 1e-12);
+            });
+        });
+
+        // Unsorted and invalid samples in `in_samples` and `out_samples` must be sanitized/sorted
+        // before binary search interpolation.
+        let res_unsorted = make_ac_sim_result(
+            &[
+                AcSample {
+                    hz: 10_000.0,
+                    magnitude: 4.0,
+                    phase_deg: 20.0,
+                },
+                AcSample {
+                    hz: f64::NAN,
+                    magnitude: 1.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 10.0,
+                    magnitude: 1.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 100.0,
+                    magnitude: 2.0,
+                    phase_deg: 10.0,
+                },
+            ],
+            &[
+                AcSample {
+                    hz: 1000.0,
+                    magnitude: 2.0_f64.sqrt(),
+                    phase_deg: -30.0,
+                },
+                AcSample {
+                    hz: 10.0,
+                    magnitude: 1.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: -5.0,
+                    magnitude: 1.0,
+                    phase_deg: 0.0,
+                },
+            ],
+        );
+        cx.update(|cx| {
+            bode.update(cx, |view, cx| {
+                view.set_transfer_from_result(&res_unsorted, "vin", "vout", cx)
+                    .unwrap();
+                let samples = view.samples();
+                assert_eq!(samples.len(), 2);
+                assert_eq!(samples[0].hz, 10.0);
+                assert!((samples[0].magnitude - 1.0).abs() < 1e-12);
+                assert!((samples[0].phase_deg - 0.0).abs() < 1e-12);
+                assert_eq!(samples[1].hz, 1000.0);
+                // At 1000 Hz (log midpoint of 100 Hz @ mag 2 / 10° and 10 kHz @ mag 4 / 20°),
+                // interpolated in_mag = sqrt(8) and in_phase = 15°.
+                assert!((samples[1].magnitude - 0.5).abs() < 1e-12);
+                assert!((samples[1].phase_deg + 45.0).abs() < 1e-12);
+            });
+        });
     }
 }
