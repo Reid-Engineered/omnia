@@ -240,6 +240,9 @@ pub struct ScopeStreamChannels {
     pub ch_a: Option<SampleRingConsumer>,
     pub ch_b: Option<SampleRingConsumer>,
     pub subtitle: SharedString,
+    /// `true` when returned after closing `OscilloscopeView` mid-run (`S3.6`), signalling
+    /// that completed static traces must backfill history dropped during close.
+    pub resumed_after_close: bool,
 }
 
 /// Collects deterministic voltage probes for connected non-ground nets (`SD4`, `SD7`, `SK12`),
@@ -595,13 +598,14 @@ impl SimController {
 
     /// Restores live oscilloscope `SampleRingConsumer` endpoints when an open floating frame is
     /// closed mid-run (`S3.6`) so reopening the frame before the run finishes continues streaming.
-    pub fn return_scope_streams(&mut self, run_gen: u64, streams: ScopeStreamChannels) {
+    pub fn return_scope_streams(&mut self, run_gen: u64, mut streams: ScopeStreamChannels) {
         if self.run_gen == run_gen
             && matches!(
                 self.phase,
                 SimPhase::Running { .. } | SimPhase::Paused { .. }
             )
         {
+            streams.resumed_after_close = true;
             self.pending_scope_streams = Some(streams);
             self.stream_version += 1;
         }
@@ -761,6 +765,7 @@ impl SimController {
                         ch_a: ch_a_consumer,
                         ch_b: ch_b_consumer,
                         subtitle: instrument_bindings.scope_subtitle(),
+                        resumed_after_close: false,
                     }
                 });
                 (producers, streams)
@@ -782,7 +787,7 @@ impl SimController {
             Ok(RunOutcome::Started {
                 handle,
                 erc: diagnostics,
-                instrument_bindings,
+                instrument_bindings: Box::new(instrument_bindings),
                 scope_streams,
             })
         });
@@ -813,7 +818,7 @@ impl SimController {
                         this.erc = erc;
                         this.erc_pair = Some(pair);
                         this.erc_version += 1;
-                        this.instrument_bindings = instrument_bindings;
+                        this.instrument_bindings = *instrument_bindings;
                         this.pending_scope_streams = scope_streams;
                         if this.pending_scope_streams.is_some() {
                             this.stream_version += 1;
@@ -965,7 +970,7 @@ impl SimController {
         cx.spawn(async move |this, cx| {
             let result = wait.await;
             let _ = this.update(cx, |this, cx| {
-                if this.run_gen != generation {
+                if this.run_gen != generation || !matches!(this.phase, SimPhase::Completed { .. }) {
                     return;
                 }
                 match result {
@@ -1137,11 +1142,10 @@ impl SimController {
             );
             if was_running {
                 self.cancel_active_handle(cx);
-                self.pending_scope_streams = None;
-                self.run_gen += 1;
             }
             if was_running || matches!(self.phase, SimPhase::Completed { .. }) {
                 self.pending_scope_streams = None;
+                self.run_gen += 1;
                 if self.last_result.take().is_some() {
                     self.result_version += 1;
                 }
@@ -1234,7 +1238,7 @@ enum RunOutcome {
     Started {
         handle: Box<dyn SimRunHandle>,
         erc: Vec<ErcDiagnostic>,
-        instrument_bindings: InstrumentBindings,
+        instrument_bindings: Box<InstrumentBindings>,
         scope_streams: Option<ScopeStreamChannels>,
     },
     Cancelled,
@@ -1995,5 +1999,45 @@ mod tests {
             inst.bode_out,
             Some(InstrumentPort::Signal("V(VOUT)".to_owned()))
         );
+    }
+
+    /// Editing or switching documents after `poll_run` enters `Completed` but before
+    /// `reap_completed` returns must increment `run_gen` and discard the late result.
+    #[gpui::test]
+    fn s3_6_note_live_doc_during_reap_completed_discards_stale_result(cx: &mut TestAppContext) {
+        let (controller, inner, cx) = fake_controller(cx);
+        let doc = empty_doc(cx);
+        let replacement = empty_doc(cx);
+        run_until_running(&controller, &doc, cx);
+
+        let triggered = Arc::new(AtomicBool::new(false));
+        let triggered_obs = triggered.clone();
+        let replacement_obs = replacement.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.observe(&controller, move |ctrl, cx| {
+                if !triggered_obs.load(Ordering::SeqCst)
+                    && matches!(ctrl.read(cx).phase(), SimPhase::Completed { .. })
+                    && ctrl.read(cx).last_result().is_none()
+                {
+                    triggered_obs.store(true, Ordering::SeqCst);
+                    ctrl.update(cx, |c, cx| c.note_live_doc(&replacement_obs, cx));
+                }
+            })
+        });
+
+        inner.completed.store(true, Ordering::SeqCst);
+        cx.executor().advance_clock(POLL_INTERVAL * 2);
+        cx.run_until_parked();
+
+        assert!(
+            triggered.load(Ordering::SeqCst),
+            "observer must intercept Completed before reap_completed lands"
+        );
+        assert_eq!(inner.waits.load(Ordering::SeqCst), 1);
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert_eq!(c.phase(), &SimPhase::Stale);
+            assert!(c.last_result().is_none());
+        });
     }
 }
