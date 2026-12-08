@@ -1956,9 +1956,8 @@ mod tests {
         use windows_sys::Win32::Security::{
             ACL, ACL_REVISION, AddAccessAllowedAce, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
             InitializeAcl, InitializeSecurityDescriptor, PROTECTED_DACL_SECURITY_INFORMATION, PSID,
-            SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
-            SECURITY_DESCRIPTOR_REVISION, SECURITY_MAX_SID_SIZE, SetSecurityDescriptorControl,
-            SetSecurityDescriptorDacl, WinWorldSid,
+            SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
+            SetSecurityDescriptorControl, SetSecurityDescriptorDacl, WinWorldSid,
         };
         use windows_sys::Win32::Storage::FileSystem::{
             CreateFileW, FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -1969,6 +1968,7 @@ mod tests {
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
         };
+        use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
 
         fn build_dacl(allow_world: bool) -> (Vec<u8>, Vec<u32>, SECURITY_DESCRIPTOR) {
             let user_sid = super::super::platform_windows::current_user_sid().expect("user sid");
@@ -2123,8 +2123,6 @@ mod tests {
 
         #[test]
         fn windows_named_pipe_round_trip_and_endpoint_validation() {
-            use std::os::windows::ffi::OsStrExt;
-
             // Validate suffix rejection against path traversal / extra separators.
             assert!(!super::super::platform_windows::is_valid_pipe_suffix(
                 r"..\other"

@@ -634,14 +634,14 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
                 writer_tx: writer_tx.clone(),
             },
         );
+        // Remove while still holding `clients` (matching `shutdown()`'s lock order) so
+        // `shutdown()` cannot observe `conn_id` in both maps and close its pipe prematurely.
+        state
+            .conn_shutdowns
+            .lock()
+            .expect("conn_shutdowns mutex")
+            .remove(&conn_id);
     }
-    // Handshake is complete and `clients` owns shutdown via `WriterMsg::Shutdown` so
-    // `{"type":"shutdown"}` flushes cleanly before `shutdown_handle.shutdown()` tears down I/O.
-    state
-        .conn_shutdowns
-        .lock()
-        .expect("conn_shutdowns mutex")
-        .remove(&conn_id);
 
     let writer_handle = thread::Builder::new()
         .name(format!("omnia-agent-ipc-write-{conn_id}"))
@@ -1397,8 +1397,8 @@ mod platform_windows {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError,
-        HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        ERROR_ALREADY_EXISTS, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Security::Authorization::{
         GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
@@ -1408,8 +1408,8 @@ mod platform_windows {
         GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
         OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
         PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
-        SECURITY_DESCRIPTOR_REVISION, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
-        TOKEN_QUERY, TOKEN_USER, TokenUser,
+        SetSecurityDescriptorControl, SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER,
+        TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
@@ -1424,6 +1424,7 @@ mod platform_windows {
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_TYPE_BYTE, PIPE_WAIT,
     };
+    use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
     use windows_sys::Win32::System::Threading::{
         CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
         WaitForMultipleObjects,
@@ -1704,12 +1705,17 @@ mod platform_windows {
         }
 
         fn is_stopped(&self) -> bool {
-            let checks = [
-                self.conn_stop_event.as_raw_handle(),
-                self.stop_event.as_raw_handle(),
-            ];
+            let checks = [self.conn_stop_event.as_raw_handle()];
             unsafe {
-                WaitForMultipleObjects(2, checks.as_ptr(), 0, 0)
+                WaitForMultipleObjects(1, checks.as_ptr(), 0, 0)
+                    != windows_sys::Win32::Foundation::WAIT_TIMEOUT
+            }
+        }
+
+        fn is_server_shutting_down(&self) -> bool {
+            let checks = [self.stop_event.as_raw_handle()];
+            unsafe {
+                WaitForMultipleObjects(1, checks.as_ptr(), 0, 0)
                     != windows_sys::Win32::Foundation::WAIT_TIMEOUT
             }
         }
@@ -1772,13 +1778,9 @@ mod platform_windows {
             let timeout_ms = self.read_timeout.map_or(INFINITE, |d| {
                 u32::try_from(d.as_millis()).unwrap_or(u32::MAX)
             });
-            let handles = [
-                ev.as_raw_handle(),
-                self.conn_stop_event.as_raw_handle(),
-                self.stop_event.as_raw_handle(),
-            ];
-            // SAFETY: all 3 event handles are live.
-            let wait = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, timeout_ms) };
+            let handles = [ev.as_raw_handle(), self.conn_stop_event.as_raw_handle()];
+            // SAFETY: both event handles are live.
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
             if wait != WAIT_OBJECT_0 {
                 let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
                 let mut unused: u32 = 0;
@@ -1840,13 +1842,14 @@ mod platform_windows {
             if err != ERROR_IO_PENDING {
                 return Err(io::Error::from_raw_os_error(err as i32));
             }
-            let handles = [
-                ev.as_raw_handle(),
-                self.conn_stop_event.as_raw_handle(),
-                self.stop_event.as_raw_handle(),
-            ];
-            // SAFETY: all 3 event handles are live.
-            let wait = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
+            let handles = [ev.as_raw_handle(), self.conn_stop_event.as_raw_handle()];
+            let timeout_ms = if self.is_server_shutting_down() {
+                250
+            } else {
+                INFINITE
+            };
+            // SAFETY: both event handles are live.
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
             if wait != WAIT_OBJECT_0 {
                 let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
                 let mut unused: u32 = 0;
