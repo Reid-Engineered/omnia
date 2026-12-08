@@ -1413,8 +1413,8 @@ mod platform_windows {
         GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
         OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
         PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
-        SetSecurityDescriptorControl, SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
+        SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner,
+        TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
@@ -1479,6 +1479,10 @@ mod platform_windows {
             if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: `sd_ptr` is valid and `user_sid` is a valid SID.
+            if unsafe { SetSecurityDescriptorOwner(sd_ptr, user_sid.as_ptr() as PSID, 0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
             // SAFETY: `sd_ptr` and `acl_ptr` are valid.
             if unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, acl_ptr, 0) } == 0 {
                 return Err(io::Error::last_os_error());
@@ -1519,7 +1523,9 @@ mod platform_windows {
         }
     }
 
-    fn current_user_sid() -> io::Result<Vec<u8>> {
+    fn query_token_info(
+        class: windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS,
+    ) -> io::Result<Vec<u8>> {
         let mut token_raw: HANDLE = null_mut();
         // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `token_raw` receives handle.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_raw) } == 0 {
@@ -1529,9 +1535,7 @@ mod platform_windows {
         let token = unsafe { OwnedHandle::from_raw_handle(token_raw) };
         let mut needed: u32 = 0;
         // SAFETY: query required buffer length.
-        unsafe {
-            GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut needed)
-        };
+        unsafe { GetTokenInformation(token.as_raw_handle(), class, null_mut(), 0, &mut needed) };
         if needed == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -1540,7 +1544,7 @@ mod platform_windows {
         if unsafe {
             GetTokenInformation(
                 token.as_raw_handle(),
-                TokenUser,
+                class,
                 buf.as_mut_ptr().cast(),
                 needed,
                 &mut needed,
@@ -1549,16 +1553,31 @@ mod platform_windows {
         {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: `TokenUser` starts with `TOKEN_USER`.
-        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
-        let sid_len = unsafe { GetLengthSid(user.User.Sid) };
+        Ok(buf)
+    }
+
+    fn copy_sid(sid: PSID) -> io::Result<Vec<u8>> {
+        let sid_len = unsafe { GetLengthSid(sid) };
         if sid_len == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: `user.User.Sid` points to `sid_len` bytes inside `buf`.
-        let sid_slice =
-            unsafe { std::slice::from_raw_parts(user.User.Sid.cast::<u8>(), sid_len as usize) };
+        // SAFETY: `sid` points to `sid_len` readable bytes.
+        let sid_slice = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), sid_len as usize) };
         Ok(sid_slice.to_vec())
+    }
+
+    fn current_user_sid() -> io::Result<Vec<u8>> {
+        let buf = query_token_info(TokenUser)?;
+        // SAFETY: `TokenUser` starts with `TOKEN_USER`.
+        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+        copy_sid(user.User.Sid)
+    }
+
+    fn current_token_owner_sid() -> io::Result<Vec<u8>> {
+        let buf = query_token_info(TokenOwner)?;
+        // SAFETY: `TokenOwner` starts with `TOKEN_OWNER`.
+        let owner = unsafe { &*(buf.as_ptr().cast::<TOKEN_OWNER>()) };
+        copy_sid(owner.Owner)
     }
 
     fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
@@ -1958,8 +1977,12 @@ mod platform_windows {
         if rc != 0 {
             return Err(io::Error::from_raw_os_error(rc as i32));
         }
+        let token_owner_sid = current_token_owner_sid()?;
+        // For standard sessions `TokenOwner == TokenUser`; for elevated sessions `TokenOwner`
+        // defaults to `BUILTIN\Administrators` on newly created objects.
         if owner_sid.is_null()
-            || unsafe { EqualSid(owner_sid, sec._user_sid.as_ptr() as PSID) } == 0
+            || (unsafe { EqualSid(owner_sid, sec._user_sid.as_ptr() as PSID) } == 0
+                && unsafe { EqualSid(owner_sid, token_owner_sid.as_ptr() as PSID) } == 0)
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
