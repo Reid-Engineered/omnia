@@ -1,21 +1,39 @@
 #!/usr/bin/env bash
-# Checksum-pinned SD12 libngspice build & dynamic-library audit script for Linux and macOS
-# (sim-plan.md SD12, SINV11, SQ9; verified configure flags from docs/measurements/S0.3.md).
+# Checksum-pinned SD12 libngspice build, linked-library audit and release-bundle packaging for
+# Linux (release target) and macOS (developer convenience; not an SD12 release target).
+# See sim-plan.md SD12, SINV11, SQ9 and sim-roadmap.md S1.6 / S4.2; the verified configure flags
+# come from docs/measurements/S0.3.md.
 #
 # Usage:
 #   bash scripts/build-ngspice.sh [--out <dir>] [--work-dir <dir>]
+#   bash scripts/build-ngspice.sh --bundle <dir> [--worker <path>] [--out <dir>] [--work-dir <dir>]
+#   bash scripts/build-ngspice.sh --audit <file>...
 #
-# Outputs:
+# Build mode (default, what CI and the S2.3 harness call) outputs:
 #   <out>/libngspice.so     (Linux) or <out>/libngspice.dylib (macOS)
 #   <out>/libngspice.sha256
 #   <out>/audit.txt
 #   <out>/build.stamp
+#
+# --bundle <dir> additionally assembles the SD12 release bundle (S4.2) in
+# <dir>/omnia-ngspice-<ver>-<os>-<arch>/ plus a .tar.gz of it: the replaceable libngspice, the
+# omnia-ngspice-worker (default <repo>/target/release/omnia-ngspice-worker; build it with
+# `cargo build --release --locked -p omnia-ngspice-worker`), the unmodified source tarball, this
+# recipe, licence texts, the LGPLv2.1 s.6 replacement notice, AUDIT.txt and MANIFEST.sha256.
+# The linked-library audit runs on every binary in the bundle and the script exits non-zero on any
+# disallowed dependency.
+#
+# --audit <file>... runs only the linked-library audit on existing binaries.
 set -euo pipefail
 unset CDPATH
 
 NGSPICE_VER="47"
 NGSPICE_URL="https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/${NGSPICE_VER}/ngspice-${NGSPICE_VER}.tar.gz"
 NGSPICE_SHA256="894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f"
+
+# Fixed so ngspice's embedded build date (configure honours SOURCE_DATE_EPOCH) and the bundle
+# archive timestamps do not depend on when the build ran. 1735689600 = 2025-01-01T00:00:00Z.
+BUILD_EPOCH="1735689600"
 
 CONFIGURE_FLAGS=(
   --disable-dependency-tracking
@@ -48,6 +66,25 @@ BUILD_SUBDIRS=(
 )
 BUILD_CFLAGS="-O2"
 
+# Linux: only the kernel vDSO, the dynamic loader, glibc and the GCC C/C++ runtimes (SD12).
+ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|libc\.so\.[0-9]+|libm\.so\.[0-9]+|libpthread\.so\.[0-9]+|libdl\.so\.[0-9]+|librt\.so\.[0-9]+|libgcc_s\.so\.[0-9]+|libstdc\+\+\.so\.[0-9]+)$'
+# Dynamic symbols that would mean an optional GPL/LGPL module (KLU, FFTW, readline/editline, OpenMP,
+# libsndfile, libsamplerate, Tcl, X11) leaked into the build. NEEDED/ldd already catch the
+# libraries; this catches a mis-detected module whose library was resolved some other way.
+FORBIDDEN_SYMBOL_REGEX='^_?(klu_|fftw_|fftwf_|GOMP_|omp_|readline$|rl_|add_history$|sf_open$|sf_command$|src_process$|src_new$|Tcl_|XOpenDisplay$)'
+# macOS (developer builds only): system C/C++ runtime plus the library's own install name.
+ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
+# macOS worker: any Apple system library; anything else (Homebrew, MacPorts, ...) fails.
+ALLOWED_MACOS_WORKER_REGEX='^(/usr/lib/[^ ]+\.dylib|/System/Library/[^ ]+)$'
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -61,6 +98,15 @@ sha256_stdin() {
     sha256sum | awk '{print $1}'
   else
     shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+# Verifies "<hash>  <path>" lines (relative to the current directory) read from $1.
+sha256_check() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c --quiet "$1"
+  else
+    shasum -a 256 -c --quiet "$1"
   fi
 }
 
@@ -78,8 +124,129 @@ file_size() {
   stat -L -c '%s' "$1" 2>/dev/null || stat -L -f '%z' "$1"
 }
 
+# ---------------------------------------------------------------------------------------------
+# Linked-library audit (SD12 / SINV11). Prints a report on stdout; returns non-zero on any
+# disallowed dependency. `kind` is "lib" (libngspice) or "worker" (omnia-ngspice-worker).
+# ---------------------------------------------------------------------------------------------
+audit_linux_binary() {
+  local file="$1" kind="$2" status=0
+  command -v readelf >/dev/null 2>&1 || die "readelf (binutils) is required for the Linux linked-library audit"
+  command -v ldd >/dev/null 2>&1 || die "ldd is required for the Linux linked-library audit"
+  echo "=== $(basename "$file") ($kind) ==="
+  printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
+
+  echo "--- readelf -d (NEEDED, SONAME, RPATH, RUNPATH) ---"
+  local dyn
+  dyn="$(readelf -d "$file" 2>&1)" || {
+    printf '%s\n' "$dyn"
+    echo "FAIL: readelf -d failed for $(basename "$file")"
+    return 1
+  }
+  printf '%s\n' "$dyn" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
+
+  # Authoritative direct dependency list: independent of what the audit host has installed.
+  local needed bad
+  needed="$(printf '%s\n' "$dyn" | sed -nE 's/.*\(NEEDED\).*\[(.*)\].*/\1/p')"
+  if [ -z "$needed" ]; then
+    echo "FAIL: $(basename "$file") has no NEEDED entries (not a dynamically linked ELF object)"
+    return 1
+  fi
+  bad="$(printf '%s\n' "$needed" | grep -vE "$ALLOWED_LINUX_REGEX" || true)"
+  if [ -n "$bad" ]; then
+    echo "FAIL: non-allowlisted NEEDED entries in $(basename "$file") (SD12/SINV11):"
+    printf '  %s\n' $bad
+    status=1
+  fi
+
+  # A build-directory rpath would make the bundle depend on the build host.
+  local rpaths
+  rpaths="$(printf '%s\n' "$dyn" | sed -nE 's/.*\((RPATH|RUNPATH)\).*\[(.*)\].*/\2/p')"
+  if [ -n "$rpaths" ] && [ "$rpaths" != '$ORIGIN' ]; then
+    echo "FAIL: $(basename "$file") has an RPATH/RUNPATH other than \$ORIGIN: $rpaths"
+    status=1
+  fi
+
+  echo "--- ldd (resolved, transitive) ---"
+  local ldd_out
+  ldd_out="$(ldd "$file" 2>&1 || true)"
+  printf '%s\n' "$ldd_out"
+  bad="$(
+    printf '%s\n' "$ldd_out" | awk '{
+      token = $1
+      sub(/^.*\//, "", token)
+      if (token != "" && token != "statically") print token
+    }' | grep -vE "$ALLOWED_LINUX_REGEX" || true
+  )"
+  if [ -n "$bad" ]; then
+    echo "FAIL: non-allowlisted resolved libraries for $(basename "$file") (SD12/SINV11):"
+    printf '  %s\n' $bad
+    status=1
+  fi
+
+  if command -v nm >/dev/null 2>&1; then
+    local syms
+    syms="$(nm -D --undefined-only "$file" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    if [ -n "$syms" ]; then
+      echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
+      printf '  %s\n' $syms
+      status=1
+    fi
+  fi
+
+  if [ "$status" -eq 0 ]; then
+    echo "PASS: $(basename "$file") links only allowlisted system/compiler runtime libraries."
+  fi
+  return "$status"
+}
+
+audit_macos_binary() {
+  local file="$1" kind="$2" status=0 regex bad
+  echo "=== $(basename "$file") ($kind; macOS developer build, not an SD12 release target) ==="
+  printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
+  echo "--- otool -L ---"
+  otool -L "$file"
+  if [ "$kind" = "worker" ]; then
+    regex="$ALLOWED_MACOS_WORKER_REGEX"
+  else
+    regex="$ALLOWED_MACOS_LIB_REGEX"
+  fi
+  bad="$(otool -L "$file" | tail -n +2 | awk '{ print $1 }' | grep -vE "$regex" || true)"
+  if [ -n "$bad" ]; then
+    echo "FAIL: non-allowlisted dynamic libraries in $(basename "$file") (SD12/SINV11):"
+    printf '  %s\n' $bad
+    status=1
+  fi
+  if command -v nm >/dev/null 2>&1; then
+    local syms
+    syms="$(nm -u "$file" 2>/dev/null | awk '{print $NF}' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    if [ -n "$syms" ]; then
+      echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
+      printf '  %s\n' $syms
+      status=1
+    fi
+  fi
+  if [ "$status" -eq 0 ]; then
+    echo "PASS: $(basename "$file") links only allowlisted system libraries."
+  fi
+  return "$status"
+}
+
+audit_binary() {
+  case "$(uname -s)" in
+    Linux) audit_linux_binary "$@" ;;
+    Darwin) audit_macos_binary "$@" ;;
+    *) die "unsupported OS for the linked-library audit: $(uname -s)" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------------------------
 out_dir=""
 work_dir="/tmp/omnia-ngspice-build"
+bundle_root=""
+worker_bin=""
+audit_files=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -91,8 +258,24 @@ while [ $# -gt 0 ]; do
       work_dir="$2"
       shift 2
       ;;
+    --bundle)
+      bundle_root="$2"
+      shift 2
+      ;;
+    --worker)
+      worker_bin="$2"
+      shift 2
+      ;;
+    --audit)
+      shift
+      while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do
+        audit_files+=("$1")
+        shift
+      done
+      [ "${#audit_files[@]}" -gt 0 ] || die "--audit requires at least one file"
+      ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,26p' "$0"
       exit 0
       ;;
     *)
@@ -101,6 +284,19 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ "${#audit_files[@]}" -gt 0 ]; then
+  rc=0
+  for f in "${audit_files[@]}"; do
+    [ -f "$f" ] || die "audit target not found: $f"
+    case "$(basename "$f")" in
+      libngspice*) kind="lib" ;;
+      *) kind="worker" ;;
+    esac
+    audit_binary "$f" "$kind" || rc=1
+  done
+  exit "$rc"
+fi
 
 os_name="$(uname -s)"
 case "$os_name" in
@@ -126,131 +322,245 @@ mkdir -p "$work_dir" "$out_dir"
 work_dir="$(CDPATH='' cd -- "$work_dir" && pwd)"
 out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
 
+if [ -n "$bundle_root" ]; then
+  if [ -z "$worker_bin" ]; then
+    worker_bin="$REPO_ROOT/target/release/omnia-ngspice-worker"
+  fi
+  [ -f "$worker_bin" ] || die "omnia-ngspice-worker not found at $worker_bin (run: cargo build --release --locked -p omnia-ngspice-worker, or pass --worker <path>)"
+  mkdir -p "$bundle_root"
+  bundle_root="$(CDPATH='' cd -- "$bundle_root" && pwd)"
+fi
+
 BUILD_STAMP="$(
-  printf 'os=%s\nver=%s\nsha256=%s\ncflags=%s\nflags=%s\nsubdirs=%s\n' \
+  printf 'os=%s\nver=%s\nsha256=%s\ncflags=%s\nflags=%s\nsubdirs=%s\nepoch=%s\n' \
     "$target_tag" "$NGSPICE_VER" "$NGSPICE_SHA256" "$BUILD_CFLAGS" \
-    "${CONFIGURE_FLAGS[*]}" "${BUILD_SUBDIRS[*]}" \
+    "${CONFIGURE_FLAGS[*]}" "${BUILD_SUBDIRS[*]}" "$BUILD_EPOCH" \
   | sha256_stdin
 )"
 
 out_lib="$out_dir/libngspice.${lib_ext}"
 out_stamp="$out_dir/build.stamp"
 
-if [ -f "$out_lib" ] && [ -f "$out_stamp" ] && [ "$(cat "$out_stamp")" = "$BUILD_STAMP" ]; then
-  echo "==> Reusing cached ${out_lib} (stamp=${BUILD_STAMP:0:12})"
-  exit 0
-fi
-
 tarball="$work_dir/ngspice-${NGSPICE_VER}.tar.gz"
-if [ ! -f "$tarball" ]; then
-  echo "==> Downloading ngspice-${NGSPICE_VER}.tar.gz..."
-  curl -fL --retry 3 -o "$tarball" "$NGSPICE_URL"
-fi
-
-echo "==> Verifying tarball SHA-256..."
-actual_sha="$(sha256_file "$tarball")"
-if [ "$actual_sha" != "$NGSPICE_SHA256" ]; then
-  echo "ERROR: tarball SHA-256 mismatch: got $actual_sha, expected $NGSPICE_SHA256" >&2
-  rm -f "$tarball"
-  exit 1
-fi
-
-src_dir="$work_dir/ngspice-${NGSPICE_VER}"
-src_stamp="$src_dir/.omnia-src.stamp"
-if [ ! -f "$src_stamp" ] || [ "$(cat "$src_stamp")" != "$NGSPICE_SHA256" ]; then
-  echo "==> Extracting verified ngspice-${NGSPICE_VER}..."
-  rm -rf "$src_dir"
-  tar -xzf "$tarball" -C "$work_dir"
-  printf '%s\n' "$NGSPICE_SHA256" > "$src_stamp"
-fi
-
-build_dir="$work_dir/build-${target_tag}"
-install_dir="$work_dir/install-${target_tag}"
-jobs="$(cpu_count)"
-
-echo "==> Configuring and building libngspice.${lib_ext} (jobs=${jobs}, stamp=${BUILD_STAMP:0:12})..."
-rm -rf "$build_dir" "$install_dir"
-mkdir -p "$build_dir" "$install_dir"
-
-(
-  cd "$build_dir"
-  "$src_dir/configure" \
-    --prefix="$install_dir" \
-    "${CONFIGURE_FLAGS[@]}" \
-    CFLAGS="$BUILD_CFLAGS"
-  # Skip src/xspice/icm (external .cm codemodels, including GPLv2+ table.cm).
-  for sub in "${BUILD_SUBDIRS[@]}"; do
-    make -C "$sub" -j"$jobs"
-  done
-  make -C src -j"$jobs" libngspice.la
-  make -C src install-libLTLIBRARIES
-)
-
-built_lib="$install_dir/lib/libngspice.${lib_ext}"
-if [ ! -f "$built_lib" ]; then
-  built_lib="$(find "$install_dir/lib" -maxdepth 2 -name "libngspice*.${lib_ext}*" -type f | awk 'NR == 1 { print }')"
-fi
-if [ -z "$built_lib" ] || [ ! -f "$built_lib" ]; then
-  echo "ERROR: built libngspice.${lib_ext} not found under $install_dir/lib" >&2
-  exit 1
-fi
-
-cp -L "$built_lib" "$out_lib"
-chmod 755 "$out_lib"
-
-echo "==> Auditing dynamic dependencies of $out_lib (strict SD12/SINV11 allowlist)..."
-if [ "$target_tag" = "linux" ]; then
-  {
-    echo "=== library ==="
-    printf '%s bytes  %s\n' "$(file_size "$out_lib")" "$(basename "$out_lib")"
-    echo "=== build stamp ==="
-    printf '%s\n' "$BUILD_STAMP"
-    echo "=== ldd ==="
-    ldd "$out_lib"
-    if command -v readelf >/dev/null 2>&1; then
-      echo "=== readelf -d ==="
-      readelf -d "$out_lib" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
-    fi
-  } | tee "$out_dir/audit.txt"
-  # Strict allowlist: only Linux kernel vDSO, dynamic loader, glibc, and GCC/C++ runtimes.
-  ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|libc\.so\.[0-9]+|libm\.so\.[0-9]+|libpthread\.so\.[0-9]+|libdl\.so\.[0-9]+|librt\.so\.[0-9]+|libgcc_s\.so\.[0-9]+|libstdc\+\+\.so\.[0-9]+)$'
-  bad_libs="$(
-    ldd "$out_lib" | awk '{
-      token = $1
-      sub(/^.*\//, "", token)
-      if (token != "" && token != "statically") print token
-    }' | grep -vE "$ALLOWED_LINUX_REGEX" || true
-  )"
-  if [ -n "$bad_libs" ]; then
-    echo "ERROR: non-allowlisted dynamic libraries linked into $out_lib (SD12/SINV11):" >&2
-    printf '%s\n' "$bad_libs" >&2
-    rm -f "$out_lib"
+fetch_and_verify_tarball() {
+  if [ ! -f "$tarball" ]; then
+    echo "==> Downloading ngspice-${NGSPICE_VER}.tar.gz..."
+    curl -fL --retry 3 -o "$tarball" "$NGSPICE_URL"
+  fi
+  echo "==> Verifying tarball SHA-256..."
+  local actual_sha
+  actual_sha="$(sha256_file "$tarball")"
+  if [ "$actual_sha" != "$NGSPICE_SHA256" ]; then
+    echo "ERROR: tarball SHA-256 mismatch: got $actual_sha, expected $NGSPICE_SHA256" >&2
+    rm -f "$tarball"
     exit 1
   fi
+}
+
+# The stamp only describes the recipe: also require the library to match its recorded SHA-256, so a
+# modified or truncated cached library is rebuilt instead of reused or bundled.
+cached_ok=0
+if [ -f "$out_lib" ] && [ -f "$out_stamp" ] && [ "$(cat "$out_stamp")" = "$BUILD_STAMP" ]; then
+  recorded_sha="$(awk 'NR == 1 { print $1 }' "$out_dir/libngspice.sha256" 2>/dev/null || true)"
+  if [ -n "$recorded_sha" ] && [ "$recorded_sha" = "$(sha256_file "$out_lib")" ]; then
+    cached_ok=1
+  else
+    echo "==> Cached ${out_lib} does not match libngspice.sha256; rebuilding."
+  fi
+fi
+
+if [ "$cached_ok" -eq 1 ]; then
+  echo "==> Reusing cached ${out_lib} (stamp=${BUILD_STAMP:0:12})"
+  if [ -z "$bundle_root" ]; then
+    exit 0
+  fi
+  fetch_and_verify_tarball
 else
-  {
-    echo "=== library ==="
-    printf '%s bytes  %s\n' "$(file_size "$out_lib")" "$(basename "$out_lib")"
-    echo "=== build stamp ==="
-    printf '%s\n' "$BUILD_STAMP"
-    echo "=== otool -L ==="
-    otool -L "$out_lib"
-  } | tee "$out_dir/audit.txt"
-  # Strict allowlist: only macOS system C/C++ runtime libraries plus the library's own install name.
-  ALLOWED_MACOS_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
-  bad_libs="$(
-    otool -L "$out_lib" | tail -n +2 | awk '{ print $1 }' | grep -vE "$ALLOWED_MACOS_REGEX" || true
-  )"
-  if [ -n "$bad_libs" ]; then
-    echo "ERROR: non-allowlisted dynamic libraries linked into $out_lib (SD12/SINV11):" >&2
-    printf '%s\n' "$bad_libs" >&2
-    rm -f "$out_lib"
+  fetch_and_verify_tarball
+
+  src_dir="$work_dir/ngspice-${NGSPICE_VER}"
+  src_stamp="$src_dir/.omnia-src.stamp"
+  if [ ! -f "$src_stamp" ] || [ "$(cat "$src_stamp")" != "$NGSPICE_SHA256" ]; then
+    echo "==> Extracting verified ngspice-${NGSPICE_VER}..."
+    rm -rf "$src_dir"
+    tar -xzf "$tarball" -C "$work_dir"
+    printf '%s\n' "$NGSPICE_SHA256" > "$src_stamp"
+  fi
+
+  build_dir="$work_dir/build-${target_tag}"
+  install_dir="$work_dir/install-${target_tag}"
+  jobs="$(cpu_count)"
+
+  echo "==> Configuring and building libngspice.${lib_ext} (jobs=${jobs}, stamp=${BUILD_STAMP:0:12})..."
+  rm -rf "$build_dir" "$install_dir"
+  mkdir -p "$build_dir" "$install_dir"
+
+  (
+    cd "$build_dir"
+    export SOURCE_DATE_EPOCH="$BUILD_EPOCH" TZ=UTC LC_ALL=C
+    "$src_dir/configure" \
+      --prefix="$install_dir" \
+      "${CONFIGURE_FLAGS[@]}" \
+      CFLAGS="$BUILD_CFLAGS"
+    # Skip src/xspice/icm (external .cm codemodels, including GPLv2+ table.cm).
+    for sub in "${BUILD_SUBDIRS[@]}"; do
+      make -C "$sub" -j"$jobs"
+    done
+    make -C src -j"$jobs" libngspice.la
+    make -C src install-libLTLIBRARIES
+  )
+
+  built_lib="$install_dir/lib/libngspice.${lib_ext}"
+  if [ ! -f "$built_lib" ]; then
+    built_lib="$(find "$install_dir/lib" -maxdepth 2 -name "libngspice*.${lib_ext}*" -type f | awk 'NR == 1 { print }')"
+  fi
+  if [ -z "$built_lib" ] || [ ! -f "$built_lib" ]; then
+    echo "ERROR: built libngspice.${lib_ext} not found under $install_dir/lib" >&2
     exit 1
   fi
+
+  cp -L "$built_lib" "$out_lib"
+  chmod 755 "$out_lib"
+
+  echo "==> Auditing dynamic dependencies of $out_lib (strict SD12/SINV11 allowlist)..."
+  {
+    echo "=== build stamp ==="
+    printf '%s\n' "$BUILD_STAMP"
+    audit_binary "$out_lib" lib
+  } > "$out_dir/audit.txt" 2>&1 || {
+    cat "$out_dir/audit.txt" >&2
+    echo "ERROR: linked-library audit failed for $out_lib (SD12/SINV11)" >&2
+    rm -f "$out_lib"
+    exit 1
+  }
+  cat "$out_dir/audit.txt"
+
+  printf '%s  %s\n' "$(sha256_file "$out_lib")" "$(basename "$out_lib")" > "$out_dir/libngspice.sha256"
+  printf '%s\n' "$BUILD_STAMP" > "$out_stamp"
+
+  echo "==> Built and verified: $out_lib"
+  cat "$out_dir/libngspice.sha256"
 fi
 
-printf '%s  %s\n' "$(sha256_file "$out_lib")" "$(basename "$out_lib")" > "$out_dir/libngspice.sha256"
-printf '%s\n' "$BUILD_STAMP" > "$out_stamp"
+[ -n "$bundle_root" ] || exit 0
 
-echo "==> Built and verified: $out_lib"
-cat "$out_dir/libngspice.sha256"
+# ---------------------------------------------------------------------------------------------
+# Release bundle (S4.2): replaceable libngspice + omnia-ngspice-worker + licence/source material.
+# ---------------------------------------------------------------------------------------------
+arch="$(uname -m)"
+bundle_name="omnia-ngspice-${NGSPICE_VER}-${target_tag}-${arch}"
+bundle_dir="$bundle_root/$bundle_name"
+echo "==> Assembling bundle $bundle_dir"
+
+# Re-audit both binaries from their final locations; a cached library is audited again here.
+audit_report="$(mktemp)"
+trap 'rm -f "$audit_report"' EXIT
+audit_rc=0
+{
+  echo "Omnia ngspice bundle linked-library audit (SD12 / SINV11)"
+  echo "ngspice ${NGSPICE_VER}  build stamp ${BUILD_STAMP}"
+  echo
+  audit_binary "$out_lib" lib || audit_rc=1
+  echo
+  audit_binary "$worker_bin" worker || audit_rc=1
+} > "$audit_report" 2>&1 || audit_rc=1
+cat "$audit_report"
+[ "$audit_rc" -eq 0 ] || die "bundle linked-library audit failed (SD12/SINV11); no bundle written"
+
+src_extract="$work_dir/ngspice-${NGSPICE_VER}"
+if [ ! -f "$src_extract/COPYING" ]; then
+  rm -rf "$src_extract"
+  tar -xzf "$tarball" -C "$work_dir"
+  printf '%s\n' "$NGSPICE_SHA256" > "$src_extract/.omnia-src.stamp"
+fi
+[ -f "$src_extract/COPYING" ] || die "extracted ngspice source has no COPYING"
+[ -f "$src_extract/src/frontend/numparam/readme.txt" ] || die "extracted ngspice source has no numparam readme"
+
+rm -rf "$bundle_dir"
+mkdir -p "$bundle_dir/licenses" "$bundle_dir/source"
+install -m 755 "$worker_bin" "$bundle_dir/omnia-ngspice-worker"
+install -m 755 "$out_lib" "$bundle_dir/$(basename "$out_lib")"
+cp "$audit_report" "$bundle_dir/AUDIT.txt"
+
+# Unmodified upstream source (the LGPLv2.1 s.6 source offer is satisfied by shipping it) + recipe.
+install -m 644 "$tarball" "$bundle_dir/source/ngspice-${NGSPICE_VER}.tar.gz"
+install -m 644 "$SCRIPT_DIR/build-ngspice.sh" "$bundle_dir/source/build-ngspice.sh"
+
+# Licence texts. ngspice COPYING holds the Modified BSD text, the Georgia Tech (XSPICE) public
+# domain notice and the LGPL v2.1 text that applies to src/frontend/numparam.
+install -m 644 "$src_extract/COPYING" "$bundle_dir/licenses/ngspice-COPYING.txt"
+install -m 644 "$src_extract/src/frontend/numparam/readme.txt" "$bundle_dir/licenses/ngspice-numparam-readme.txt"
+for f in LICENSE NOTICE THIRD_PARTY.md; do
+  if [ -f "$REPO_ROOT/$f" ]; then
+    install -m 644 "$REPO_ROOT/$f" "$bundle_dir/licenses/Omnia-$f"
+  fi
+done
+
+toolchain_cc="$(${CC:-cc} --version 2>/dev/null | awk 'NR == 1 { print }' || true)"
+cat > "$bundle_dir/BUILD-INFO.txt" <<EOF
+Omnia ngspice bundle (sim-plan.md SD12, SINV11; sim-roadmap.md S4.2)
+
+platform         : ${target_tag} ${arch}
+ngspice version  : ${NGSPICE_VER} (unmodified upstream release)
+source tarball   : ${NGSPICE_URL}
+source sha256    : ${NGSPICE_SHA256}
+build stamp      : ${BUILD_STAMP}
+SOURCE_DATE_EPOCH: ${BUILD_EPOCH}
+CFLAGS           : ${BUILD_CFLAGS}
+configure flags  : ${CONFIGURE_FLAGS[*]}
+build subdirs    : ${BUILD_SUBDIRS[*]}
+                   (src/xspice/icm is skipped: it holds the GPLv2+ table.cm codemodel)
+compiler         : ${toolchain_cc}
+build host       : $(uname -sr)
+
+Rebuild: bash source/build-ngspice.sh --out <dir> --work-dir <dir>
+(build prerequisites: a C/C++ toolchain, GNU make, bison, flex)
+EOF
+
+cat > "$bundle_dir/REPLACING-LIBNGSPICE.txt" <<EOF
+Replacing libngspice (LGPLv2.1 section 6)
+
+This bundle ships ngspice ${NGSPICE_VER}. ngspice is released under the Modified BSD licence, but
+its src/frontend/numparam component is licensed LGPL v2 or later (see licenses/ngspice-COPYING.txt
+and licenses/ngspice-numparam-readme.txt) and is compiled into $(basename "$out_lib").
+
+Omnia does not link against libngspice. The Omnia executables contain no LGPL code: the
+omnia-ngspice-worker process loads $(basename "$out_lib") at run time from the path it is given
+with --lib (or the OMNIA_NGSPICE_LIB / NGSPICE_LIB environment variable). The Omnia simulation
+host (omnia-sim-ngspice) looks for $(basename "$out_lib") in the directory of
+omnia-ngspice-worker, unless OMNIA_NGSPICE_LIB / NGSPICE_LIB names a file, and passes that path
+with --lib. $(basename "$out_lib") is an ordinary shared library that you may replace.
+
+To use your own build:
+  1. Obtain the source: source/ngspice-${NGSPICE_VER}.tar.gz in this bundle is the exact
+     unmodified upstream tarball ($NGSPICE_SHA256). Apply your changes, or use another release.
+  2. Build a shared library with the recipe in BUILD-INFO.txt and source/build-ngspice.sh.
+  3. Replace $(basename "$out_lib") in this directory with your build (same file name), or
+     point OMNIA_NGSPICE_LIB at it. No relinking of any Omnia program is needed.
+
+The replacement must export the ngspice shared-library API (sharedspice.h of ngspice ${NGSPICE_VER}).
+Omnia verifies nothing about a replacement beyond loading it; a library built with other flags
+is outside the audited SD12 configuration.
+EOF
+
+# MANIFEST.sha256: every other file in the bundle, sorted by path, in sha256sum format.
+(
+  cd "$bundle_dir"
+  find . -type f ! -name MANIFEST.sha256 | LC_ALL=C sort | sed 's|^\./||' | while IFS= read -r rel; do
+    printf '%s  %s\n' "$(sha256_file "$rel")" "$rel"
+  done > MANIFEST.sha256
+  sha256_check MANIFEST.sha256
+)
+echo "==> Manifest verified: $bundle_dir/MANIFEST.sha256"
+
+archive="$bundle_root/${bundle_name}.tar.gz"
+if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  (cd "$bundle_root" && tar --sort=name --mtime="@${BUILD_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - "$bundle_name" | gzip -n > "$archive")
+else
+  (cd "$bundle_root" && tar -cf - "$bundle_name" | gzip -n > "$archive")
+fi
+printf '%s  %s\n' "$(sha256_file "$archive")" "$(basename "$archive")" > "$archive.sha256"
+
+echo "==> Bundle ready: $bundle_dir"
+echo "==> Archive: $archive"
+cat "$archive.sha256"
