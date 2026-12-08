@@ -9,10 +9,12 @@
 
 use crate::{
     actions::{
-        self, CanvasEdits, CloseTab, CommandState, Cut, Delete, InstrumentKind, NewDocument,
-        NextTab, Open, OpenRecent, Paste, PlacePart, PreviousTab, Redo, Save, SaveAs, ScreenKind,
-        SelectAll, ShowHome, ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox,
-        Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
+        self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
+        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, InstrumentKind, NewDocument,
+        NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart, PreviousTab, Redo,
+        RunSimulation, Save, SaveAs, ScreenKind, SelectAll, ShowHome, StopSimulation,
+        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, TransientAnalysis, Undo,
+        ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar, tab_order,
@@ -30,6 +32,7 @@ use crate::{
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
+    sim::{ErcBar, ErcBarEvent, SimController, SimEvent},
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme::{self, ActiveTheme, ThemeObserver},
     toast::{ToastKind, ToastLayer},
@@ -212,6 +215,9 @@ struct Sheet {
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
     status_bar: Entity<StatusBar>,
+    /// Live simulation controller and its ERC indicator (S3.1).
+    sim_controller: Entity<SimController>,
+    erc_bar: Entity<ErcBar>,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
     docks: DockLayout,
@@ -223,6 +229,8 @@ struct Sheet {
     active_counts: (usize, usize),
     focus_handle: FocusHandle,
     doc_subscriptions: Vec<Subscription>,
+    _sim_subscription: Subscription,
+    _erc_subscription: Subscription,
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -342,6 +350,18 @@ impl Workspace {
         let tab_strip = cx.new(|_| TabStrip::with_doc_tabs(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
         let status_bar = cx.new(|_| StatusBar::new(theme));
+        // S3.1: live simulation controller + ERC indicator for the status bar.
+        let sim_controller = cx.new(|_| SimController::new());
+        let erc_bar = cx.new(|_| ErcBar::new(theme));
+        status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
+        let sim_subscription = cx.subscribe(
+            &sim_controller,
+            |this, _controller, _event: &SimEvent, cx| this.sync_sim_state(cx),
+        );
+        let erc_subscription = cx.subscribe(&erc_bar, |this, _bar, event: &ErcBarEvent, cx| {
+            let ErcBarEvent::JumpTo(part) = event;
+            this.jump_to_part(*part, cx);
+        });
         let readouts = cx.new(|cx| Readouts::new(&readout_canvas, theme, cx));
         let toast_layer = cx.new(|_| ToastLayer::new());
         let doc_subscriptions = documents
@@ -380,6 +400,8 @@ impl Workspace {
             tab_strip,
             panels,
             status_bar,
+            sim_controller,
+            erc_bar,
             readouts,
             toast_layer,
             docks: DockLayout::default(),
@@ -387,6 +409,8 @@ impl Workspace {
             active_counts: counts,
             focus_handle: cx.focus_handle(),
             doc_subscriptions,
+            _sim_subscription: sim_subscription,
+            _erc_subscription: erc_subscription,
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
@@ -398,6 +422,17 @@ impl Workspace {
             window_subscriptions_bound: false,
             splitter_dragging: false,
         });
+        // S3.1: the controller makes sim available (Idle) and starts debounced ERC.
+        self.sync_sim_state(cx);
+        if let Some(doc) = self.active_doc_entity(cx) {
+            let controller = self
+                .sheet
+                .as_ref()
+                .map(|sheet| sheet.sim_controller.clone());
+            if let Some(controller) = controller {
+                controller.update(cx, |c, cx| c.schedule_erc(&doc, cx));
+            }
+        }
         self
     }
 
@@ -653,6 +688,22 @@ impl Workspace {
         // U1.8: the status views follow the incoming canvas instead of being rebuilt
         // (StatusBar resets message/hint; Readouts replaces its status subscription).
         sheet.status_bar.update(cx, |bar, cx| bar.follow(cx));
+        // S3.1: switching tabs replaces the live document for sim purposes.
+        {
+            let controller = sheet.sim_controller.clone();
+            let doc_entity = sheet
+                .active
+                .and_then(|index| sheet.documents.get(index))
+                .and_then(|doc| {
+                    let d = doc.read(cx);
+                    (d.state() != DocState::Loading).then(|| d.doc().clone())
+                });
+            if let Some(doc_entity) = doc_entity {
+                controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
+            } else {
+                controller.update(cx, |c, cx| c.clear_live_doc(cx));
+            }
+        }
         if let Some(new_canvas) = &new_canvas {
             sheet
                 .readouts
@@ -1941,6 +1992,17 @@ impl Workspace {
                 | DocumentEvent::Renamed
         );
         self.sync_active_metadata(window, follow_parts, cx);
+        // S3.1: an edit, load or replacement stales sim results and re-runs ERC.
+        if matches!(event, DocumentEvent::Changed | DocumentEvent::Loaded) {
+            let controller = self
+                .sheet
+                .as_ref()
+                .map(|sheet| sheet.sim_controller.clone());
+            let doc_entity = emitter.read(cx).doc().clone();
+            if let Some(controller) = controller {
+                controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
+            }
+        }
     }
 
     pub(crate) fn sync_active_ui(
@@ -2080,6 +2142,139 @@ impl Workspace {
         {
             canvas.update(cx, |canvas, cx| canvas.redo(window, cx));
         }
+    }
+
+    /// Mirrors the `SimController` into `CommandState` and the ERC bar (S3.1).
+    /// Updates only those views; the sheet is never notified (`UB3`).
+    fn sync_sim_state(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let controller = sheet.sim_controller.clone();
+        let erc_bar = sheet.erc_bar.clone();
+        let (phase, analysis, engine) = {
+            let c = controller.read(cx);
+            (c.phase().clone(), c.analysis(), c.engine())
+        };
+        let sim_time_ms = phase
+            .sim_time_s()
+            .map(|t| (t * 1_000.0).round().max(0.0) as u64);
+        sheet.state.update(cx, |state, cx| {
+            let mut next = *state;
+            next.sim = phase.command_state();
+            next.analysis = analysis;
+            next.engine = engine;
+            next.sim_time_ms = sim_time_ms;
+            if next != *state {
+                *state = next;
+                cx.notify();
+            }
+        });
+        let active_doc = self.active_document().and_then(|doc| {
+            let d = doc.read(cx);
+            (d.state() != DocState::Loading).then(|| d.doc().clone())
+        });
+        if let Some(doc_entity) = active_doc {
+            let live_pair = {
+                let doc = doc_entity.read(cx);
+                (doc.lineage(), doc.revision())
+            };
+            let controller_ref = controller.read(cx);
+            let erc_pair = controller_ref.erc_pair();
+            let stale = controller_ref.results_stale(live_pair)
+                || matches!(phase, crate::sim::SimPhase::Stale);
+            if erc_pair == Some(live_pair) {
+                let diagnostics = controller_ref.erc().to_vec();
+                erc_bar.update(cx, |bar, cx| bar.set_diagnostics(&diagnostics, stale, cx));
+            } else if erc_pair.is_some_and(|(lineage, _)| lineage == live_pair.0) {
+                erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
+            } else {
+                erc_bar.update(cx, |bar, cx| bar.set_not_run(stale, cx));
+            }
+        } else {
+            erc_bar.update(cx, |bar, cx| bar.set_not_run(false, cx));
+        }
+    }
+
+    /// Selects `part` on the active sheet (ERC click-to-jump, S3.1).
+    fn jump_to_part(&mut self, part: omnia_doc::PartId, cx: &mut Context<Self>) {
+        let Some(doc) = self.active_document().cloned() else {
+            return;
+        };
+        let canvas = doc.read(cx).canvas().clone();
+        if let Some(overlay) = canvas.read(cx).overlay() {
+            overlay.update(cx, |overlay, cx| {
+                overlay.set_selection([omnia_doc::ItemId::Part(part)], cx);
+            });
+        }
+    }
+
+    /// The active document's `Doc` entity, for the sim controller.
+    fn active_doc_entity(&self, cx: &App) -> Option<Entity<Doc>> {
+        self.active_document().map(|doc| doc.read(cx).doc().clone())
+    }
+
+    fn sim_run(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("simulate.run", cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else { return };
+        let controller = sheet.sim_controller.clone();
+        if let Some(doc) = self.active_doc_entity(cx) {
+            controller.update(cx, |c, cx| {
+                // Run while paused resumes (the registry enables Run when Paused).
+                if matches!(c.phase(), crate::sim::SimPhase::Paused { .. }) {
+                    c.resume(cx);
+                } else {
+                    c.run(&doc, cx);
+                }
+            });
+        }
+    }
+
+    fn sim_pause(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("simulate.pause", cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else { return };
+        let controller = sheet.sim_controller.clone();
+        controller.update(cx, |c, cx| c.pause(cx));
+    }
+
+    fn sim_stop(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("simulate.stop", cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else { return };
+        let controller = sheet.sim_controller.clone();
+        controller.update(cx, |c, cx| c.stop(cx));
+    }
+
+    fn sim_select_analysis(&mut self, analysis: AnalysisChoice, cx: &mut Context<Self>) {
+        let id = match analysis {
+            AnalysisChoice::Transient => "simulate.transient",
+            AnalysisChoice::AcSweep => "simulate.ac_sweep",
+            AnalysisChoice::DcSweep => "simulate.dc_sweep",
+            AnalysisChoice::DcOp => "simulate.dc_op",
+        };
+        if !self.action_enabled(id, cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else { return };
+        let controller = sheet.sim_controller.clone();
+        controller.update(cx, |c, cx| c.select_analysis(analysis, cx));
+    }
+
+    fn sim_cycle_engine(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("simulate.engine", cx) {
+            return;
+        }
+        let Some(sheet) = &self.sheet else { return };
+        let controller = sheet.sim_controller.clone();
+        controller.update(cx, |c, cx| {
+            let next = c.engine().toggled();
+            c.select_engine(next, cx);
+        });
     }
 
     fn sync_clipboard_state(&self, cx: &mut Context<Self>) {
@@ -2409,6 +2604,16 @@ impl Workspace {
 
     pub fn toolbar(&self) -> Option<&Entity<Toolbar>> {
         self.sheet.as_ref().map(|sheet| &sheet.toolbar)
+    }
+
+    /// Live simulation controller (S3.1).
+    pub fn sim_controller(&self) -> Option<&Entity<SimController>> {
+        self.sheet.as_ref().map(|sheet| &sheet.sim_controller)
+    }
+
+    /// Status-bar ERC indicator (S3.1).
+    pub fn erc_bar(&self) -> Option<&Entity<ErcBar>> {
+        self.sheet.as_ref().map(|sheet| &sheet.erc_bar)
     }
 
     pub fn instrument_strip(&self) -> Option<&Entity<InstrumentStrip>> {
@@ -3746,6 +3951,30 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
                 this.select_all(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RunSimulation, _, cx| {
+                this.sim_run(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PauseSimulation, _, cx| {
+                this.sim_pause(cx);
+            }))
+            .on_action(cx.listener(|this, _: &StopSimulation, _, cx| {
+                this.sim_stop(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TransientAnalysis, _, cx| {
+                this.sim_select_analysis(AnalysisChoice::Transient, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AcSweepAnalysis, _, cx| {
+                this.sim_select_analysis(AnalysisChoice::AcSweep, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DcSweepAnalysis, _, cx| {
+                this.sim_select_analysis(AnalysisChoice::DcSweep, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DcOpAnalysis, _, cx| {
+                this.sim_select_analysis(AnalysisChoice::DcOp, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CycleSimEngine, _, cx| {
+                this.sim_cycle_engine(cx);
             }))
             .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
                 this.place_part(action.symbol, window, cx);
@@ -9257,5 +9486,441 @@ mod tests {
             assert!(toasts[0].title.contains("Preferences file unreadable"));
         });
         assert_eq!(std::fs::read_to_string(&prefs_path).unwrap(), zero_ron);
+    }
+
+    /// S3.1: simulated toolbar input drives Run/Pause/Stop and the analysis and
+    /// engine pickers, and none of it repaints the sheet (`UB3`).
+    #[gpui::test]
+    fn s3_1_toolbar_run_controls_and_ub3(cx: &mut TestAppContext) {
+        use crate::actions::{AnalysisChoice, EngineChoice, SimState as UiSimState};
+        use crate::sim::SimPhase;
+
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_sheet(cx));
+        cx.run_until_parked();
+        // Sim is available once the controller binds.
+        cx.update(|_, cx| {
+            let state = *ws.read(cx).command_state().unwrap().read(cx);
+            assert_eq!(state.sim, UiSimState::Idle);
+        });
+        let overlay = cx.update(|_, cx| {
+            ws.read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .overlay()
+                .unwrap()
+                .clone()
+        });
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let before = sheet_paints(cx);
+
+        // Choose RIS-C (in-process) and DC OP through the real toolbar popover.
+        let analysis_center = cx.debug_bounds("toolbar-analysis").unwrap().center();
+        cx.simulate_click(analysis_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let engine_center = cx.debug_bounds("toolbar-engine-risc").unwrap().center();
+        cx.simulate_click(engine_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).command_state().unwrap().read(cx).engine,
+                EngineChoice::RiscPreview
+            );
+        });
+        cx.simulate_click(analysis_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let op_center = cx.debug_bounds("toolbar-analysis-dc-op").unwrap().center();
+        cx.simulate_click(op_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).command_state().unwrap().read(cx).analysis,
+                AnalysisChoice::DcOp
+            );
+        });
+
+        // Build a real loop (V1 -> R1 -> ground) on the live sheet, then Run.
+        cx.update(|_, cx| {
+            let doc_entity = ws
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            doc_entity.update(cx, |doc, _| {
+                use omnia_doc::{Command, Orient, Pt, Wire};
+                let catalog = omnia_parts::Catalog::builtin();
+                let place = |doc: &mut Doc,
+                             source: &str,
+                             at: Pt,
+                             des: &str,
+                             value: Option<&str>| {
+                    let cmd = catalog
+                        .place_command_with_value(source, at, Orient::IDENTITY, des.into(), value)
+                        .expect("part places");
+                    let change = doc.apply(cmd).expect("part applies");
+                    let [omnia_doc::ItemId::Part(part)] = change.added.as_slice() else {
+                        panic!("one part");
+                    };
+                    *part
+                };
+                let v = place(doc, "omnia:vsource-dc", Pt { x: 0, y: 0 }, "V1", Some("5"));
+                let r = place(
+                    doc,
+                    "omnia:resistor",
+                    Pt {
+                        x: 20_320_000,
+                        y: -10_160_000,
+                    },
+                    "R1",
+                    Some("10k"),
+                );
+                let g = place(
+                    doc,
+                    "omnia:ground",
+                    Pt {
+                        x: 20_320_000,
+                        y: 20_320_000,
+                    },
+                    "",
+                    None,
+                );
+                let vp: Vec<Pt> = doc.pins(v).unwrap().to_vec();
+                let rp: Vec<Pt> = doc.pins(r).unwrap().to_vec();
+                let gp: Vec<Pt> = doc.pins(g).unwrap().to_vec();
+                // Clean non-crossing loop: V1+ -> R1.0, R1.1 -> GND, V1- -> GND.
+                let mut add_path = |pts: &[Pt]| {
+                    let segs: Vec<Wire> = pts
+                        .windows(2)
+                        .filter(|w| w[0] != w[1])
+                        .map(|w| Wire { a: w[0], b: w[1] })
+                        .collect();
+                    doc.apply(Command::AddWires(segs)).unwrap();
+                };
+                add_path(&[
+                    vp[0],
+                    Pt {
+                        x: vp[0].x,
+                        y: rp[0].y,
+                    },
+                    rp[0],
+                ]);
+                let right_x = rp[1].x + 5_080_000;
+                add_path(&[
+                    rp[1],
+                    Pt {
+                        x: right_x,
+                        y: rp[1].y,
+                    },
+                    Pt {
+                        x: right_x,
+                        y: gp[0].y,
+                    },
+                    gp[0],
+                ]);
+                add_path(&[
+                    vp[1],
+                    Pt {
+                        x: vp[1].x,
+                        y: gp[0].y,
+                    },
+                    gp[0],
+                ]);
+            });
+        });
+        cx.run_until_parked();
+        let before_run = sheet_paints(cx);
+        let run_center = cx.debug_bounds("toolbar-simulate.run").unwrap().center();
+        cx.simulate_click(run_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ctrl = ws.read(cx).sim_controller().unwrap().read(cx);
+            let phase = ctrl.phase().clone();
+            let erc = ctrl.erc().to_vec();
+            assert!(
+                matches!(phase, SimPhase::Completed { .. } | SimPhase::Running { .. }),
+                "DC OP run on the wired loop completes or runs, got {phase:?} (erc: {erc:?})"
+            );
+            assert_ne!(
+                ws.read(cx).command_state().unwrap().read(cx).sim,
+                UiSimState::Unavailable
+            );
+        });
+        // Toolbar/sim-time updates never repaint the sheet (UB3).
+        assert_eq!(sheet_paints(cx), before_run, "UB3: 0 SheetView paints");
+        assert_eq!(before_run, before, "UB3: picker clicks painted 0 times");
+    }
+
+    /// S3.1: simulated toolbar clicks drive Run -> Pause -> Resume -> Stop, update
+    /// the live sim-time pill, click-to-jump on `ErcBar` selects the offending part,
+    /// and none of it repaints the static `SheetView` (`UB3`, `UQ14`, `SD8`, `SQ7`).
+    #[gpui::test]
+    fn s3_1_toolbar_lifecycle_erc_jump_and_ub3(cx: &mut TestAppContext) {
+        use crate::actions::SimState as UiSimState;
+        use crate::sim::{ErcSummary, SimPhase};
+        use omnia_sim::{
+            Analysis, CircuitIr, EngineKind, ProbeSpec, SampleRingProducer, SimEngine, SimError,
+            SimResult, SimRunHandle, SimState as EngineState,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        struct StepInner {
+            paused: AtomicBool,
+            cancelled: AtomicBool,
+            time_ms: AtomicU64,
+        }
+        struct StepHandle {
+            inner: Arc<StepInner>,
+            ir: Arc<CircuitIr>,
+        }
+        impl SimRunHandle for StepHandle {
+            fn state(&self) -> EngineState {
+                let sim_time_s = self.inner.time_ms.load(Ordering::SeqCst) as f64 / 1_000.0;
+                if self.inner.paused.load(Ordering::SeqCst) {
+                    EngineState::Paused { sim_time_s }
+                } else {
+                    EngineState::Running {
+                        sim_time_s,
+                        progress: None,
+                    }
+                }
+            }
+            fn pause(&self) -> Result<(), SimError> {
+                self.inner.paused.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            fn resume(&self) -> Result<(), SimError> {
+                self.inner.paused.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            fn cancel(&self) {
+                self.inner.cancelled.store(true, Ordering::SeqCst);
+            }
+            fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
+                Ok(SimResult::new(&self.ir))
+            }
+        }
+        struct StepEngine {
+            inner: Arc<StepInner>,
+        }
+        impl SimEngine for StepEngine {
+            fn kind(&self) -> EngineKind {
+                EngineKind::RisC
+            }
+            fn start(
+                &self,
+                ir: Arc<CircuitIr>,
+                _analysis: Analysis,
+                _probes: Vec<ProbeSpec>,
+                _rings: Vec<SampleRingProducer>,
+            ) -> Result<Box<dyn SimRunHandle>, SimError> {
+                self.inner.paused.store(false, Ordering::SeqCst);
+                self.inner.cancelled.store(false, Ordering::SeqCst);
+                Ok(Box::new(StepHandle {
+                    inner: self.inner.clone(),
+                    ir,
+                }))
+            }
+        }
+
+        let inner = Arc::new(StepInner {
+            paused: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            time_ms: AtomicU64::new(12),
+        });
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_sheet(cx));
+        cx.run_until_parked();
+        let factory_inner = inner.clone();
+        cx.update(|_, cx| {
+            let controller = ws.read(cx).sim_controller().unwrap().clone();
+            controller.update(cx, |c, _| {
+                c.set_factory(Arc::new(move |_| {
+                    Box::new(StepEngine {
+                        inner: factory_inner.clone(),
+                    }) as Box<dyn SimEngine>
+                }));
+            });
+        });
+
+        let overlay = cx.update(|_, cx| {
+            ws.read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .overlay()
+                .unwrap()
+                .clone()
+        });
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        // 1. Place two resistors with a duplicate designator ("R1", ERC002 error) and
+        //    verify debounced ERC + click-to-jump selects the offending part with 0 SheetView paints.
+        let bad_part = cx.update(|_, cx| {
+            let doc_entity = ws
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            let part = doc_entity.update(cx, |doc, _| {
+                let catalog = omnia_parts::Catalog::builtin();
+                let place_r1 = |doc: &mut Doc, at: Pt| {
+                    let cmd = catalog
+                        .place_command_with_value(
+                            "omnia:resistor",
+                            at,
+                            omnia_doc::Orient::IDENTITY,
+                            "R1".into(),
+                            Some("10k"),
+                        )
+                        .expect("resistor places");
+                    let change = doc.apply(cmd).expect("applies");
+                    let [omnia_doc::ItemId::Part(part)] = change.added.as_slice() else {
+                        panic!("one part");
+                    };
+                    *part
+                };
+                let first = place_r1(doc, Pt { x: 0, y: 0 });
+                let _dup = place_r1(
+                    doc,
+                    Pt {
+                        x: 20_320_000,
+                        y: 0,
+                    },
+                );
+                first
+            });
+            let controller = ws.read(cx).sim_controller().unwrap().clone();
+            controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
+            part
+        });
+        // Advance past SK9 (150 ms) debounce.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(matches!(
+                ws.read(cx).erc_bar().unwrap().read(cx).summary(),
+                ErcSummary::Fresh { errors, .. } if *errors >= 1
+            ));
+        });
+        let paints_before_erc_click = sheet_paints(cx);
+        let erc_center = cx.debug_bounds("status-erc").unwrap().center();
+        cx.simulate_click(erc_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                overlay
+                    .read(cx)
+                    .selection()
+                    .contains(&omnia_doc::ItemId::Part(bad_part)),
+                "clicking status-erc must jump to / select the attributed part"
+            );
+        });
+        assert_eq!(
+            sheet_paints(cx),
+            paints_before_erc_click,
+            "UB3/UQ14: clicking status-erc must not repaint SheetView"
+        );
+
+        // 2. Replace with a clean empty doc (no ERC errors), then drive Run -> Pause ->
+        //    Resume -> Stop through real toolbar clicks with 0 SheetView paints.
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.new_document(window, cx).expect("new clean tab");
+            });
+        });
+        cx.run_until_parked();
+        let overlay = cx.update(|_, cx| {
+            ws.read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .overlay()
+                .unwrap()
+                .clone()
+        });
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let paints_before = sheet_paints(cx);
+
+        let run_center = cx.debug_bounds("toolbar-simulate.run").unwrap().center();
+        let pause_center = cx.debug_bounds("toolbar-simulate.pause").unwrap().center();
+        let stop_center = cx.debug_bounds("toolbar-simulate.stop").unwrap().center();
+
+        // Run
+        cx.simulate_click(run_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let state = *ws.read(cx).command_state().unwrap().read(cx);
+            assert_eq!(state.sim, UiSimState::Running);
+            assert_eq!(state.sim_time_ms, Some(12));
+        });
+
+        // Live sim-time pill update while running
+        inner.time_ms.store(45, Ordering::SeqCst);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).command_state().unwrap().read(cx).sim_time_ms,
+                Some(45)
+            );
+        });
+
+        // Pause
+        cx.simulate_click(pause_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).command_state().unwrap().read(cx).sim,
+                UiSimState::Paused
+            );
+        });
+
+        // Resume (via Run button while paused)
+        cx.simulate_click(run_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                ws.read(cx).command_state().unwrap().read(cx).sim,
+                UiSimState::Running
+            );
+        });
+
+        // Stop
+        cx.simulate_click(stop_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(inner.cancelled.load(Ordering::SeqCst));
+        cx.update(|_, cx| {
+            let state = *ws.read(cx).command_state().unwrap().read(cx);
+            assert_eq!(state.sim, UiSimState::Idle);
+            assert_eq!(state.sim_time_ms, None);
+            assert_eq!(
+                ws.read(cx).sim_controller().unwrap().read(cx).phase(),
+                &SimPhase::Idle
+            );
+        });
+
+        // UB3: 0 SheetView paints across the entire Run -> sim-time -> Pause -> Resume -> Stop sequence.
+        assert_eq!(
+            sheet_paints(cx),
+            paints_before,
+            "UB3: 0 SheetView paints on toolbar/sim-time updates"
+        );
     }
 }

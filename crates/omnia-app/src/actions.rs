@@ -37,6 +37,10 @@ gpui::actions!(
         ToggleResults,
         PlaceNetLabel,
         TransientAnalysis,
+        AcSweepAnalysis,
+        DcSweepAnalysis,
+        DcOpAnalysis,
+        CycleSimEngine,
         RunSimulation,
         PauseSimulation,
         StopSimulation,
@@ -258,7 +262,7 @@ impl CanvasEdits {
     }
 }
 
-/// Simulation lifecycle state (UD19). Stage 2 stays [`SimState::Unavailable`].
+/// Simulation lifecycle state (UD19). `Unavailable` until a `SimController` binds (S3.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SimState {
     #[default]
@@ -267,6 +271,57 @@ pub enum SimState {
     Running,
     Paused,
     Failed,
+}
+
+/// Analysis chosen in the toolbar picker (S3.1, `SD2`): the four v1 analyses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnalysisChoice {
+    #[default]
+    Transient,
+    AcSweep,
+    DcSweep,
+    DcOp,
+}
+
+impl AnalysisChoice {
+    /// Toolbar picker label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Transient => "Transient",
+            Self::AcSweep => "AC Sweep",
+            Self::DcSweep => "DC Sweep",
+            Self::DcOp => "DC OP",
+        }
+    }
+
+    /// Every choice in picker order.
+    pub const ALL: [Self; 4] = [Self::Transient, Self::AcSweep, Self::DcSweep, Self::DcOp];
+}
+
+/// Engine chosen in the toolbar switcher (S3.1, `SD1`): bundled `ngspice` by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EngineChoice {
+    #[default]
+    Ngspice,
+    RiscPreview,
+}
+
+impl EngineChoice {
+    /// Toolbar switcher label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ngspice => "ngspice",
+            Self::RiscPreview => "RIS-C preview",
+        }
+    }
+
+    /// The other engine (the switcher toggles between the two).
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Ngspice => Self::RiscPreview,
+            Self::RiscPreview => Self::Ngspice,
+        }
+    }
 }
 
 /// Per-window enabled/checked state folded from document and canvas events (UD3).
@@ -288,6 +343,12 @@ pub struct CommandState {
     pub results: bool,
     pub full_screen: bool,
     pub sim: SimState,
+    /// Analysis shown in the toolbar picker (S3.1); driven by `SimController`.
+    pub analysis: AnalysisChoice,
+    /// Engine shown in the toolbar switcher (S3.1); driven by `SimController`.
+    pub engine: EngineChoice,
+    /// Live simulation time for the toolbar pill, in milliseconds (S3.1).
+    pub sim_time_ms: Option<u64>,
     pub theme: ThemeChoice,
 }
 
@@ -934,6 +995,69 @@ pub static ACTIONS: &[ActionSpec] = &[
         bindings: &[],
         action: TransientAnalysis,
         enabled: |s| s.is_ready_doc() && s.sim != SimState::Unavailable,
+        checked: never,
+    },
+    action_spec! {
+        id: "simulate.ac_sweep",
+        label: "AC Sweep",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::Simulate,
+            group: 0,
+            order: 1,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[],
+        action: AcSweepAnalysis,
+        enabled: |s| s.is_ready_doc() && s.sim != SimState::Unavailable,
+        checked: never,
+    },
+    action_spec! {
+        id: "simulate.dc_sweep",
+        label: "DC Sweep",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::Simulate,
+            group: 0,
+            order: 2,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[],
+        action: DcSweepAnalysis,
+        enabled: |s| s.is_ready_doc() && s.sim != SimState::Unavailable,
+        checked: never,
+    },
+    action_spec! {
+        id: "simulate.dc_op",
+        label: "DC OP",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::Simulate,
+            group: 0,
+            order: 3,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[],
+        action: DcOpAnalysis,
+        enabled: |s| s.is_ready_doc() && s.sim != SimState::Unavailable,
+        checked: never,
+    },
+    action_spec! {
+        id: "simulate.engine",
+        label: "Switch engine",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::Simulate,
+            group: 0,
+            order: 4,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[],
+        action: CycleSimEngine,
+        enabled: |s| {
+            s.is_ready_doc()
+                && matches!(s.sim, SimState::Idle | SimState::Failed)
+        },
         checked: never,
     },
     action_spec! {
@@ -1856,6 +1980,22 @@ mod tests {
             (
                 "simulate.transient",
                 [false, false, false, false, false, false, false, true, true],
+            ),
+            (
+                "simulate.ac_sweep",
+                [false, false, false, false, false, false, false, true, true],
+            ),
+            (
+                "simulate.dc_sweep",
+                [false, false, false, false, false, false, false, true, true],
+            ),
+            (
+                "simulate.dc_op",
+                [false, false, false, false, false, false, false, true, true],
+            ),
+            (
+                "simulate.engine",
+                [false, false, false, false, false, false, false, false, true],
             ),
             (
                 "simulate.run",

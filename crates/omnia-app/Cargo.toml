@@ -11,7 +11,11 @@ gpui.workspace = true
 gpui_platform.workspace = true
 omnia-agent = { path = "../omnia-agent" }
 omnia-canvas = { path = "../omnia-canvas" }
+omnia-circuit = { path = "../omnia-circuit" }
 omnia-doc = { path = "../omnia-doc" }
+omnia-sim = { path = "../omnia-sim" }
+omnia-sim-ngspice = { path = "../omnia-sim-ngspice" }
+omnia-sim-risc = { path = "../omnia-sim-risc" }
 omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
 omnia-theme = { path = "../omnia-theme" }
