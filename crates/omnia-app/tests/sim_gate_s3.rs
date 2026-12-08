@@ -466,6 +466,7 @@ struct ControllableInner {
     cancelled: bool,
     completed: bool,
     sim_time_s: f64,
+    analysis: Option<Analysis>,
     ir: Option<Arc<CircuitIr>>,
     rings: Vec<SampleRingProducer>,
 }
@@ -524,7 +525,7 @@ impl SimEngine for ControllableEngine {
     fn start(
         &self,
         ir: Arc<CircuitIr>,
-        _analysis: Analysis,
+        analysis: Analysis,
         _probes: Vec<ProbeSpec>,
         rings: Vec<SampleRingProducer>,
     ) -> Result<Box<dyn SimRunHandle>, SimError> {
@@ -533,6 +534,7 @@ impl SimEngine for ControllableEngine {
         guard.cancelled = false;
         guard.completed = false;
         guard.sim_time_s = 0.0;
+        guard.analysis = Some(analysis);
         guard.ir = Some(ir);
         guard.rings = rings;
         Ok(Box::new(ControllableHandle {
@@ -592,12 +594,16 @@ impl SimRunHandle for ControllableHandle {
         }
         let ir = guard.ir.as_ref().expect("ir present");
         let mut result = SimResult::new(ir);
+        let trace_kind = match guard.analysis {
+            Some(Analysis::Op) => TraceKind::OperatingPoint,
+            _ => TraceKind::Transient,
+        };
+        let samples = match trace_kind {
+            TraceKind::OperatingPoint => &[Sample { t: 0.0, y: 0.5 }][..],
+            _ => &[Sample { t: 0.0, y: 0.0 }, Sample { t: 1e-3, y: 1.0 }][..],
+        };
         for probe in ir.probes() {
-            let _ = result.store_real(
-                &probe.name,
-                TraceKind::Transient,
-                &[Sample { t: 0.0, y: 0.0 }, Sample { t: 1e-3, y: 1.0 }],
-            );
+            let _ = result.store_real(&probe.name, trace_kind, samples);
         }
         Ok(result)
     }
@@ -857,13 +863,107 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
     let ran_resumed = cx.update(|window, cx| window.simulate_next_frame(cx));
     assert_eq!(ran_resumed, 1, "resumed run restarts XSC1 60 Hz polling");
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| scope.read(cx).consumed_counts().0 > after_stream));
+    let after_resume = cx.update(|_, cx| scope.read(cx).consumed_counts().0);
+    assert!(after_resume > after_stream);
 
-    // Stop cancels cleanly with 0 idle callbacks and 0 SheetView repaints.
+    // Closing and reopening XSC1 mid-run reattaches the same SampleRing consumers (P2-1).
+    click_selector(cx, "instrument-frame-oscilloscope-close");
+    cx.update(|_, cx| {
+        assert!(ws.read(cx).oscilloscope_view().is_none());
+    });
+    assert_zero_idle_frames(cx, "closed mid-run");
+    assert_eq!(stream_ctrl.push_wave(400, 800, 723.4), 400);
+    click_selector(cx, &item_selector(InstrumentKind::Oscilloscope));
+    let reopened_scope = cx.update(|_, cx| {
+        ws.read(cx)
+            .oscilloscope_view()
+            .expect("reopened scope mid-run")
+            .clone()
+    });
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let ran_reopened = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(
+        ran_reopened, 1,
+        "reopened scope resumes 60 Hz frame polling"
+    );
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| reopened_scope.read(cx).consumed_counts().0 >= 400));
+
+    // Stop cancels cleanly with cleared waveforms (P1-2), 0 idle callbacks, and 0 SheetView repaints.
     click_selector(cx, "toolbar-simulate.stop");
     assert!(cx.update(|_, cx| controller.read(cx).phase() == &SimPhase::Idle));
+    cx.update(|_, cx| {
+        let meas = reopened_scope.read(cx).measurements();
+        assert!(
+            meas.ch_a.vpp.is_none() && meas.ch_b.vpp.is_none(),
+            "Stop must clear live scope waveforms (P1-2)"
+        );
+    });
     assert_zero_idle_frames(cx, "after Stop");
     assert_zero_sheet_overlay_paints(&ws, baseline, cx, "after Stop");
+
+    // Non-transient completed run clears prior transient waveforms instead of looking current (P2-2).
+    // First run a full Transient to Completed so Workspace owns live/static scope data, then run DcOp.
+    stream_ctrl.finish_now();
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..50 {
+        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. })) {
+            assert_eq!(stream_ctrl.push_wave(400, 0, 723.4), 400);
+            stream_ctrl.finish_now();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    for _ in 0..100 {
+        if cx.update(|_, cx| {
+            let c = controller.read(cx);
+            matches!(c.phase(), SimPhase::Completed { .. }) && c.last_result().is_some()
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(25));
+        cx.run_until_parked();
+    }
+    cx.update(|_, cx| {
+        let meas = reopened_scope.read(cx).measurements();
+        assert!(
+            meas.ch_a.vpp.is_some(),
+            "completed Transient run must populate reopened scope"
+        );
+    });
+    cx.update(|_, cx| {
+        controller.update(cx, |c, cx| c.select_analysis(AnalysisChoice::DcOp, cx));
+    });
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..50 {
+        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. })) {
+            stream_ctrl.finish_now();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    for _ in 0..100 {
+        if cx.update(|_, cx| {
+            let c = controller.read(cx);
+            matches!(c.phase(), SimPhase::Completed { .. }) && c.last_result().is_some()
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(25));
+        cx.run_until_parked();
+    }
+    cx.update(|_, cx| {
+        let meas = reopened_scope.read(cx).measurements();
+        assert!(
+            meas.ch_a.vpp.is_none() && meas.ch_b.vpp.is_none(),
+            "completed OP run must clear previous transient scope traces (P2-2)"
+        );
+    });
 
     // Closing XSC1 detaches and clears scope_view with 0 idle callbacks.
     click_selector(cx, "instrument-frame-oscilloscope-close");
@@ -1003,6 +1103,146 @@ fn s3_6_multimeter_and_bode_live_wiring_on_stc_lin_01_and_stc_ac_01(cx: &mut Tes
     });
     assert_zero_sheet_overlay_paints(&ws, baseline, cx, "XMM1 STC-lin-01 DC OP");
 
+    // Editing the doc clears XMM1 so stale bias values cannot linger (P1-3).
+    cx.update(|_, cx| {
+        let doc_entity = ws
+            .read(cx)
+            .active_document()
+            .unwrap()
+            .read(cx)
+            .doc()
+            .clone();
+        doc_entity.update(cx, |doc, cx| {
+            let r1 = doc
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, _)| id)
+                .unwrap();
+            let val = parse_value("3k", Some("Ω")).unwrap();
+            doc.apply(Command::SetParam {
+                part: r1,
+                name: "resistance".into(),
+                value: Some(ParamValue::Real {
+                    raw: "3k".into(),
+                    value: val,
+                }),
+            })
+            .unwrap();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| mm.read(cx).reading().dc_v.is_none()));
+
+    // 1b. Inverted XMM1 (+ on Ground, - on VDIV) displays negated voltage (~-4.0 V on 3k/2k, P2-3).
+    let inv_doc = {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let g = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:ground",
+                    pt(0, 20_320_000),
+                    Orient::IDENTITY,
+                    "".into(),
+                )
+                .unwrap(),
+        );
+        let v1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:vsource-dc",
+                    pt(-20_320_000, 0),
+                    Orient::IDENTITY,
+                    "V1".into(),
+                    Some("10"),
+                )
+                .unwrap(),
+        );
+        let r1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(0, -10_160_000),
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    Some("3k"),
+                )
+                .unwrap(),
+        );
+        let r2 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(20_320_000, 0),
+                    Orient::ROT_90,
+                    "R2".into(),
+                    Some("2k"),
+                )
+                .unwrap(),
+        );
+        let xmm = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:multimeter",
+                    pt(40_640_000, 0),
+                    Orient::IDENTITY,
+                    "XMM1".into(),
+                )
+                .unwrap(),
+        );
+        let label_pin = |doc: &mut Doc, part: PartId, idx: usize, name: &str| {
+            let at = doc.pins(part).unwrap()[idx];
+            doc.apply(Command::AddLabel(Label {
+                at,
+                text: name.into(),
+            }))
+            .unwrap();
+        };
+        label_pin(&mut doc, g, 0, "0");
+        label_pin(&mut doc, v1, 0, "VIN");
+        label_pin(&mut doc, v1, 1, "0");
+        label_pin(&mut doc, r1, 0, "VIN");
+        label_pin(&mut doc, r1, 1, "VDIV");
+        label_pin(&mut doc, r2, 0, "VDIV");
+        label_pin(&mut doc, r2, 1, "0");
+        label_pin(&mut doc, xmm, 0, "0");
+        label_pin(&mut doc, xmm, 1, "VDIV");
+        doc
+    };
+    cx.update(|window, cx| {
+        let doc_entity = cx.new(|_| inv_doc);
+        ws.update(cx, |ws, cx| {
+            ws.open_doc(doc_entity, None, "stc-lin-inv".into(), window, cx)
+                .unwrap();
+        });
+    });
+    cx.run_until_parked();
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..400 {
+        if cx.update(|_, cx| {
+            let c = controller.read(cx);
+            matches!(c.phase(), SimPhase::Completed { .. }) && c.last_result().is_some()
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(25));
+        cx.run_until_parked();
+    }
+    cx.update(|_, cx| {
+        let dc_v = mm.read(cx).reading().dc_v.expect("inverted XMM1 DC V");
+        assert!(
+            (dc_v + 4.0).abs() < 0.01,
+            "inverted XMM1 expected ~-4.0 V, got {dc_v} V"
+        );
+    });
+
     // 2. Live XBP1 on STC-ac-01 RC low-pass (10k, 10n -> fc ≈ 1591.55 Hz).
     let ac_doc = {
         let catalog = Catalog::builtin();
@@ -1139,6 +1379,149 @@ fn s3_6_multimeter_and_bode_live_wiring_on_stc_lin_01_and_stc_ac_01(cx: &mut Tes
         );
     });
     assert_zero_sheet_overlay_paints(&ws, baseline_ac, cx, "XBP1 STC-ac-01 AC Sweep");
+
+    // Editing clears XBP1 immediately without leaving stale curves (P1-3).
+    cx.update(|_, cx| {
+        let doc_entity = ws
+            .read(cx)
+            .active_document()
+            .unwrap()
+            .read(cx)
+            .doc()
+            .clone();
+        doc_entity.update(cx, |doc, cx| {
+            let r1 = doc
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, _)| id)
+                .unwrap();
+            let val = parse_value("20k", Some("Ω")).unwrap();
+            doc.apply(Command::SetParam {
+                part: r1,
+                name: "resistance".into(),
+                value: Some(ParamValue::Real {
+                    raw: "20k".into(),
+                    value: val,
+                }),
+            })
+            .unwrap();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| bode.read(cx).samples().is_empty()));
+
+    // Grounded IN port on XBP1 never displays OUT's raw AC trace as transfer (P2-3).
+    let gnd_in_doc = {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let g = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:ground",
+                    pt(0, 20_320_000),
+                    Orient::IDENTITY,
+                    "".into(),
+                )
+                .unwrap(),
+        );
+        let v1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:vsource-ac",
+                    pt(-20_320_000, 0),
+                    Orient::IDENTITY,
+                    "V1".into(),
+                )
+                .unwrap(),
+        );
+        let ac_mag = parse_value("1", Some("V")).unwrap();
+        doc.apply(Command::SetParam {
+            part: v1,
+            name: "ac_mag".into(),
+            value: Some(ParamValue::Real {
+                raw: "1".into(),
+                value: ac_mag,
+            }),
+        })
+        .unwrap();
+        let r1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(0, -10_160_000),
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    Some("10k"),
+                )
+                .unwrap(),
+        );
+        let c1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:capacitor",
+                    pt(20_320_000, 0),
+                    Orient::ROT_90,
+                    "C1".into(),
+                    Some("10n"),
+                )
+                .unwrap(),
+        );
+        let xbp = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:bode-plotter",
+                    pt(40_640_000, 0),
+                    Orient::IDENTITY,
+                    "XBP1".into(),
+                )
+                .unwrap(),
+        );
+        let label_pin = |doc: &mut Doc, part: PartId, idx: usize, name: &str| {
+            let at = doc.pins(part).unwrap()[idx];
+            doc.apply(Command::AddLabel(Label {
+                at,
+                text: name.into(),
+            }))
+            .unwrap();
+        };
+        label_pin(&mut doc, g, 0, "0");
+        label_pin(&mut doc, v1, 0, "VIN");
+        label_pin(&mut doc, v1, 1, "0");
+        label_pin(&mut doc, r1, 0, "VIN");
+        label_pin(&mut doc, r1, 1, "VOUT");
+        label_pin(&mut doc, c1, 0, "VOUT");
+        label_pin(&mut doc, c1, 1, "0");
+        label_pin(&mut doc, xbp, 0, "0");
+        label_pin(&mut doc, xbp, 1, "VOUT");
+        doc
+    };
+    cx.update(|window, cx| {
+        let doc_entity = cx.new(|_| gnd_in_doc);
+        ws.update(cx, |ws, cx| {
+            ws.open_doc(doc_entity, None, "stc-ac-gnd".into(), window, cx)
+                .unwrap();
+        });
+    });
+    cx.run_until_parked();
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..400 {
+        if cx.update(|_, cx| {
+            let c = controller.read(cx);
+            matches!(c.phase(), SimPhase::Completed { .. }) && c.last_result().is_some()
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(25));
+        cx.run_until_parked();
+    }
+    assert!(cx.update(|_, cx| bode.read(cx).samples().is_empty()));
 }
 
 fn slice_window(samples: &[Sample], start_s: f64, stop_s: f64) -> Vec<Sample> {
@@ -1181,6 +1564,8 @@ fn find_ngspice_worker() -> Option<PathBuf> {
 
 #[test]
 fn s3_6_live_wien_ngspice_parity_if_available() {
+    let required =
+        std::env::var_os("CI").is_some() || std::env::var_os("OMNIA_NGSPICE_REQUIRED").is_some();
     let worker_bin = find_ngspice_worker();
     let ngspice = match NgspiceEngine::with_config(NgspiceConfig {
         worker_bin,
@@ -1189,13 +1574,10 @@ fn s3_6_live_wien_ngspice_parity_if_available() {
     }) {
         Ok(engine) if engine.resolve_paths().is_ok() => engine,
         _ => {
-            if std::env::var_os("CI").is_some()
-                || std::env::var_os("OMNIA_NGSPICE_REQUIRED").is_some()
-            {
-                panic!(
-                    "CI / OMNIA_NGSPICE_REQUIRED set but ngspice worker or libngspice not found"
-                );
-            }
+            assert!(
+                !required,
+                "CI / OMNIA_NGSPICE_REQUIRED set but ngspice worker or libngspice not found"
+            );
             eprintln!("skipping s3_6_live_wien_ngspice_parity_if_available: libngspice not found");
             return;
         }
@@ -1229,12 +1611,12 @@ fn s3_6_live_wien_ngspice_parity_if_available() {
         Vec::new(),
     ) {
         Ok(h) => h,
-        Err(SimError::EngineUnavailable) => return,
+        Err(SimError::EngineUnavailable) if !required => return,
         Err(err) => panic!("ngspice start failed: {err:?}"),
     };
     let ng_res = match ng_handle.wait() {
         Ok(res) => res,
-        Err(SimError::EngineUnavailable) => return,
+        Err(SimError::EngineUnavailable) if !required => return,
         Err(err) => panic!("ngspice wait failed: {err:?}"),
     };
 

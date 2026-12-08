@@ -38,8 +38,8 @@ use crate::{
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     sim::{
-        ErcBar, ErcBarEvent, InstrumentBindings, ResultsPanel, ResultsPanelEvent, SimController,
-        SimEvent, SimPhase,
+        ErcBar, ErcBarEvent, InstrumentBindings, InstrumentPort, ResultsPanel, ResultsPanelEvent,
+        ScopeStreamChannels, SimController, SimEvent, SimPhase,
     },
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme::{self, ActiveTheme, ThemeObserver},
@@ -241,6 +241,8 @@ struct Sheet {
     scope_streamed_run_gen: Option<u64>,
     /// `true` while `scope_view` currently holds live ring consumers.
     scope_streaming_attached: bool,
+    /// `true` while `scope_view` displays traces or attached stream data from a run.
+    scope_has_data: bool,
     /// Last `SimController::result_version()` mirrored into `scope_view`.
     last_scope_result_version: u64,
     /// Last `SimController::result_version()` mirrored into `multimeter_view` / `bode_view`.
@@ -415,11 +417,29 @@ impl Workspace {
                 };
                 match kind {
                     InstrumentKind::Oscilloscope => {
-                        if let Some(scope) = sheet.scope_view.take() {
-                            scope.update(cx, |s, cx| s.detach_channels(cx));
-                        }
+                        let controller = sheet.sim_controller.clone();
+                        let taken = sheet
+                            .scope_view
+                            .take()
+                            .map(|scope| scope.update(cx, |s, cx| s.take_channels(cx)));
+                        let streamed_gen = sheet.scope_streamed_run_gen.take();
                         sheet.scope_streaming_attached = false;
-                        sheet.scope_streamed_run_gen = None;
+                        sheet.scope_has_data = false;
+                        if let (Some((ch_a, ch_b)), Some(run_gen)) = (taken, streamed_gen)
+                            && (ch_a.is_some() || ch_b.is_some())
+                        {
+                            controller.update(cx, |c, _| {
+                                let subtitle = c.instrument_bindings().scope_subtitle();
+                                c.return_scope_streams(
+                                    run_gen,
+                                    ScopeStreamChannels {
+                                        ch_a,
+                                        ch_b,
+                                        subtitle,
+                                    },
+                                );
+                            });
+                        }
                     }
                     InstrumentKind::Multimeter => {
                         sheet.multimeter_view = None;
@@ -479,6 +499,7 @@ impl Workspace {
             bode_view: None,
             scope_streamed_run_gen: None,
             scope_streaming_attached: false,
+            scope_has_data: false,
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
             _instruments_subscription: instruments_subscription,
@@ -2362,11 +2383,15 @@ impl Workspace {
             let pending_streams = if take_streams {
                 controller.update(cx, |c, _| c.take_scope_streams())
             } else {
+                if force_scope && matches!(phase, SimPhase::Completed { .. }) {
+                    let _ = controller.update(cx, |c, _| c.take_scope_streams());
+                }
                 None
             };
 
             let mut attached_now = sheet.scope_streaming_attached;
             let mut streamed_gen = sheet.scope_streamed_run_gen;
+            let mut scope_has_data = sheet.scope_has_data;
             let mut next_scope_result_ver = sheet.last_scope_result_version;
 
             if let Some(streams) = pending_streams {
@@ -2378,6 +2403,7 @@ impl Workspace {
                     }
                 });
                 streamed_gen = Some(run_gen);
+                scope_has_data = true;
                 attached_now = !matches!(phase, SimPhase::Completed { .. });
                 if matches!(phase, SimPhase::Completed { .. }) {
                     scope.update(cx, |s, cx| {
@@ -2432,25 +2458,36 @@ impl Workspace {
                         }
                     }
                     SimPhase::Idle | SimPhase::Failed(_) => {
-                        let was_stale = scope.read(cx).is_stale();
-                        if attached_now || was_stale {
+                        if matches!(phase, SimPhase::Idle)
+                            && controller.read(cx).last_result().is_none()
+                            && (attached_now
+                                || scope_has_data
+                                || next_scope_result_ver != result_ver
+                                || force_scope)
+                        {
                             scope.update(cx, |s, cx| {
                                 if attached_now {
                                     s.detach_channels(cx);
                                 }
+                                s.clear(cx);
+                                s.set_subtitle(SharedString::new_static("Ready"), cx);
                                 s.set_stale(false, cx);
                             });
                             attached_now = false;
-                        }
-                        if matches!(phase, SimPhase::Idle)
-                            && (next_scope_result_ver != result_ver || force_scope)
-                            && controller.read(cx).last_result().is_none()
-                        {
-                            scope.update(cx, |s, cx| {
-                                s.clear(cx);
-                                s.set_subtitle(SharedString::new_static("Ready"), cx);
-                            });
+                            streamed_gen = None;
+                            scope_has_data = false;
                             next_scope_result_ver = result_ver;
+                        } else {
+                            let was_stale = scope.read(cx).is_stale();
+                            if attached_now || was_stale {
+                                scope.update(cx, |s, cx| {
+                                    if attached_now {
+                                        s.detach_channels(cx);
+                                    }
+                                    s.set_stale(false, cx);
+                                });
+                                attached_now = false;
+                            }
                         }
                     }
                 }
@@ -2478,6 +2515,14 @@ impl Workspace {
                                 s.set_subtitle(subtitle, cx);
                                 s.set_stale(false, cx);
                             });
+                            scope_has_data = true;
+                        } else if scope_has_data {
+                            scope.update(cx, |s, cx| {
+                                s.clear(cx);
+                                s.set_subtitle(SharedString::new_static("Ready"), cx);
+                                s.set_stale(false, cx);
+                            });
+                            scope_has_data = false;
                         }
                         next_scope_result_ver = result_ver;
                     }
@@ -2489,6 +2534,7 @@ impl Workspace {
             if let Some(sheet) = &mut self.sheet {
                 sheet.scope_streaming_attached = attached_now;
                 sheet.scope_streamed_run_gen = streamed_gen;
+                sheet.scope_has_data = scope_has_data;
                 sheet.last_scope_result_version = next_scope_result_ver;
             }
         }
@@ -2508,45 +2554,63 @@ impl Workspace {
                         mm: Option<Option<MultimeterReading>>,
                         bode: Option<Option<Vec<AcSample>>>,
                     },
-                    IdleClear,
-                    Keep,
+                    Clear,
                 }
                 let extracted = {
                     let ctrl = controller.read(cx);
                     if let Some(result) = ctrl.last_result() {
                         let mm = update_mm.is_some().then(|| {
                             match (
-                                inst_bindings.multimeter_pos.as_deref(),
-                                inst_bindings.multimeter_neg.as_deref(),
+                                inst_bindings.multimeter_pos.as_ref(),
+                                inst_bindings.multimeter_neg.as_ref(),
                             ) {
-                                (Some(pos), Some(neg)) => {
-                                    compute_diff_reading_from_result(result, pos, neg, None).ok()
-                                }
-                                (Some(pos), None) => {
-                                    compute_reading_from_result(result, Some(pos), None).ok()
+                                (
+                                    Some(InstrumentPort::Signal(pos)),
+                                    Some(InstrumentPort::Signal(neg)),
+                                ) => compute_diff_reading_from_result(result, pos, neg, None).ok(),
+                                (
+                                    Some(InstrumentPort::Signal(pos)),
+                                    Some(InstrumentPort::Ground) | None,
+                                ) => compute_reading_from_result(result, Some(pos), None).ok(),
+                                (
+                                    Some(InstrumentPort::Ground),
+                                    Some(InstrumentPort::Signal(neg)),
+                                ) => compute_reading_from_result(result, Some(neg), None)
+                                    .ok()
+                                    .map(|mut r| {
+                                        r.dc_v = r.dc_v.map(|v| if v == 0.0 { 0.0 } else { -v });
+                                        r
+                                    }),
+                                (Some(InstrumentPort::Ground), Some(InstrumentPort::Ground)) => {
+                                    Some(MultimeterReading {
+                                        dc_v: Some(0.0),
+                                        ac_v_rms: Some(0.0),
+                                        dc_i: None,
+                                        ac_i_rms: None,
+                                        resistance_ohm: None,
+                                    })
                                 }
                                 _ => None,
                             }
                         });
                         let bode = update_bode.is_some().then(|| {
                             match (
-                                inst_bindings.bode_in.as_deref(),
-                                inst_bindings.bode_out.as_deref(),
+                                inst_bindings.bode_in.as_ref(),
+                                inst_bindings.bode_out.as_ref(),
                             ) {
-                                (Some(in_sig), Some(out_sig)) => {
-                                    compute_transfer_from_result(result, in_sig, out_sig).ok()
-                                }
-                                (None, Some(out_sig)) | (Some(out_sig), None) => {
+                                (
+                                    Some(InstrumentPort::Signal(in_sig)),
+                                    Some(InstrumentPort::Signal(out_sig)),
+                                ) => compute_transfer_from_result(result, in_sig, out_sig).ok(),
+                                (None, Some(InstrumentPort::Signal(out_sig))) => {
                                     compute_ac_samples_from_result(result, out_sig).ok()
                                 }
-                                (None, None) => None,
+                                _ => None,
                             }
                         });
                         ExtractedInstruments::Result { mm, bode }
-                    } else if matches!(phase, SimPhase::Idle) {
-                        ExtractedInstruments::IdleClear
                     } else {
-                        ExtractedInstruments::Keep
+                        ExtractedInstruments::Clear
                     }
                 };
                 match extracted {
@@ -2567,7 +2631,7 @@ impl Workspace {
                             });
                         }
                     }
-                    ExtractedInstruments::IdleClear => {
+                    ExtractedInstruments::Clear => {
                         if let Some(mm) = update_mm {
                             mm.update(cx, |view, cx| view.clear(cx));
                         }
@@ -2575,7 +2639,6 @@ impl Workspace {
                             bode.update(cx, |view, cx| view.clear(cx));
                         }
                     }
-                    ExtractedInstruments::Keep => {}
                 }
             }
 

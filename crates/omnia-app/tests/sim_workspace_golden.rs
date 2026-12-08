@@ -122,9 +122,6 @@ fn build_shell(
 fn main() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixture = manifest_dir.join("../../tests/golden/sim/wien-oscillator-live.ron");
-    let doc_bytes = fs::read(&fixture).expect("read tests/golden/sim/wien-oscillator-live.ron");
-    let doc = Doc::load(doc_bytes.as_slice()).expect("load wien-oscillator-live.ron");
-    let sim_result = solve_wien_live_tran(&doc);
 
     let suite = Suite::new(
         manifest_dir.join("../../tests/golden/sim"),
@@ -148,6 +145,10 @@ fn main() {
     }
 
     let build = move |window: &mut Window, cx: &mut App| -> Entity<Probe> {
+        let doc_bytes = fs::read(&fixture).expect("read tests/golden/sim/wien-oscillator-live.ron");
+        let doc = Doc::load(doc_bytes.as_slice()).expect("load wien-oscillator-live.ron");
+        let sim_result = solve_wien_live_tran(&doc);
+
         omnia_app::load_fonts(cx).expect("register bundled Omnia fonts");
         cx.set_global(Prefs::default());
         cx.set_global(RecentFiles::default());
