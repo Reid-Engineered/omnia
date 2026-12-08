@@ -465,6 +465,7 @@ fn assert_zero_idle_frames(cx: &mut VisualTestContext, context: &str) {
 
 #[derive(Default)]
 struct ControllableInner {
+    starts: usize,
     paused: bool,
     cancelled: bool,
     completed: bool,
@@ -533,6 +534,7 @@ impl SimEngine for ControllableEngine {
         rings: Vec<SampleRingProducer>,
     ) -> Result<Box<dyn SimRunHandle>, SimError> {
         let mut guard = self.ctrl.inner.lock().unwrap();
+        guard.starts += 1;
         guard.paused = false;
         guard.cancelled = false;
         guard.completed = false;
@@ -908,20 +910,33 @@ fn s3_6_live_wien_workspace_streams_to_xsc1_results_and_preserves_sinv9_ub3_ub4(
 
     // Closing and reopening XSC1 mid-run with 0 tail samples pushed must still populate the full
     // waveform on completion (`P2-1`), and a subsequent non-transient completed run clears it (`P2-2`).
+    let prev_starts = stream_ctrl.inner.lock().unwrap().starts;
+    let before_consume = cx.update(|_, cx| reopened_scope.read(cx).consumed_counts().0);
     click_selector(cx, "toolbar-simulate.run");
+    let mut started = false;
     for _ in 0..50 {
-        if cx.update(|_, cx| {
-            matches!(controller.read(cx).phase(), SimPhase::Running { .. })
-                && !stream_ctrl.inner.lock().unwrap().rings.is_empty()
-        }) {
-            assert_eq!(stream_ctrl.push_wave(400, 0, 723.4), 400);
-            let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
-            cx.run_until_parked();
+        if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Running { .. }))
+            && stream_ctrl.inner.lock().unwrap().starts > prev_starts
+        {
+            started = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
         cx.run_until_parked();
     }
+    assert!(
+        started,
+        "Transient run must start on ControllableEngine before close/reopen test"
+    );
+    assert_eq!(stream_ctrl.push_wave(400, 0, 723.4), 400);
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.run_until_parked();
+    let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| reopened_scope.read(cx).consumed_counts().0 > before_consume),
+        "new run must stream samples into reopened_scope before close/reopen test"
+    );
     click_selector(cx, "instrument-frame-oscilloscope-close");
     click_selector(cx, &item_selector(InstrumentKind::Oscilloscope));
     let reopened_scope = cx.update(|_, cx| {
