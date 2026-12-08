@@ -2,9 +2,9 @@
 //! `SD8`, `SD11`, `SK9`, `SQ7`).
 //!
 //! It owns one run at a time for the active document: analysis and engine selection,
-//! the ERC gate, Pause/Resume/Stop over a [`SimRunHandle`], the live sim time, and
-//! stale invalidation. A result is stale exactly when the live document's
-//! `(lineage, revision)` pair no longer equals the pair captured when its fork was
+//! the ERC gate, off-thread Pause/Stop and Resume over a [`SimRunHandle`], the live sim
+//! time, and stale invalidation. A result is stale exactly when the live document's
+//! `(lineage, revision)` pair no longer equals the pair captured when its snapshot was
 //! taken (`XD7`) — so replacing the document at the same revision, a `SetParam`-only
 //! edit, and an `UpdatePartDef` that changes neither topology nor text all stale it.
 //! Editing while `Running` stops the run cleanly and marks the results stale (`SQ7`).
@@ -14,13 +14,14 @@ use gpui::{Context, Entity, EventEmitter};
 use omnia_circuit::Circuit;
 use omnia_doc::{Doc, DocLineage};
 use omnia_sim::{
-    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, SimEngine, SimResult, SimRunHandle,
-    SimState as EngineState, blocks_run, run_erc,
+    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, SimEngine, SimError,
+    SimResult, SimRunHandle, SimState as EngineState, StaleBindings, blocks_run, run_erc,
 };
 use omnia_symbols::SymbolLibrary;
 use std::{
+    fmt,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -30,6 +31,31 @@ use std::{
 pub const ERC_DEBOUNCE: Duration = Duration::from_millis(150);
 /// How often the controller mirrors a running handle's sim time into the UI.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Typed failure from simulation preparation or execution (`SD13`).
+/// Displayed only at the UI edge rather than stringified inside the worker boundary.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SimFailure {
+    /// Snapshot bindings did not match the document `(lineage, revision)` (`CD18`).
+    BindingsStale,
+    /// ERC rejected stale bindings (`CD18`, `SD8`).
+    Erc(StaleBindings),
+    /// Deterministic circuit lowering failed (`SD7`).
+    Lower(LowerError),
+    /// Engine startup, execution, or worker error (`SD13`).
+    Engine(SimError),
+}
+
+impl fmt::Display for SimFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BindingsStale => f.write_str("circuit bindings stale"),
+            Self::Erc(err) => write!(f, "{err}"),
+            Self::Lower(err) => write!(f, "{err}"),
+            Self::Engine(err) => write!(f, "{err}"),
+        }
+    }
+}
 
 /// Lifecycle of the controller's one run (mirrors [`omnia_sim::SimState`] plus `Stale`).
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +70,7 @@ pub enum SimPhase {
     Completed {
         sim_time_s: f64,
     },
-    Failed(String),
+    Failed(SimFailure),
     /// Results (or a stopped run) whose document has since changed (`SD11`, `SQ7`).
     Stale,
 }
@@ -92,18 +118,71 @@ fn real_engine(kind: EngineKind) -> Box<dyn SimEngine> {
 
 type SharedHandle = Arc<Mutex<Option<Box<dyn SimRunHandle>>>>;
 
+/// Builds the `omnia_sim::Analysis` for `choice` against `doc` (`SD2` defaults).
+/// Runs off the UI thread during run preparation so the DC-sweep part scan never
+/// stalls UI frames.
+fn analysis_spec_for(choice: AnalysisChoice, doc: &Doc) -> Analysis {
+    match choice {
+        AnalysisChoice::Transient => Analysis::Tran {
+            step_s: 1e-5,
+            stop_s: 1e-2,
+            start_s: 0.0,
+            max_step_s: None,
+            uic: false,
+        },
+        AnalysisChoice::AcSweep => Analysis::Ac {
+            sweep: AcSweep::Dec,
+            points: 10,
+            f_start_hz: 10.0,
+            f_stop_hz: 100_000.0,
+        },
+        AnalysisChoice::DcSweep => {
+            // Deterministic single-source sweep over the lowest-named independent voltage
+            // source, breaking ties by lowest `PartId`; lowering refuses the run with a
+            // typed error when there is none.
+            let source = doc
+                .parts()
+                .filter(|(_, part)| part.designator.starts_with('V'))
+                .min_by(|(id_a, part_a), (id_b, part_b)| {
+                    part_a
+                        .designator
+                        .cmp(&part_b.designator)
+                        .then_with(|| id_a.cmp(id_b))
+                })
+                .map_or(omnia_doc::PartId(0), |(id, _)| id);
+            Analysis::Dc {
+                source,
+                start: 0.0,
+                stop: 5.0,
+                step: 0.05,
+            }
+        }
+        AnalysisChoice::DcOp => Analysis::Op,
+    }
+}
+
 pub struct SimController {
     analysis: AnalysisChoice,
     engine: EngineChoice,
     phase: SimPhase,
     /// Live `(lineage, revision)` the current ERC diagnostics describe, if any.
     erc_pair: Option<(DocLineage, u64)>,
+    /// Monotonic counter bumped whenever `erc` or `erc_pair` changes (avoids cloning
+    /// diagnostics on 100 ms sim-time ticks).
+    erc_version: u64,
     erc: Vec<ErcDiagnostic>,
-    /// Pair captured with the fork the current/last run was lowered from (`XD7`).
+    /// Pair captured with the snapshot the current/last run was lowered from (`XD7`).
     run_pair: Option<(DocLineage, u64)>,
     /// Completed result from the last run, cleared on new run or stale invalidation.
     last_result: Option<SimResult>,
+    /// Handle slot for the current run. Replaced on stop/clear so off-thread teardown
+    /// never contends with a subsequent run's slot.
     handle: SharedHandle,
+    /// `true` once `prepare` installed a live handle into `self.handle`.
+    handle_installed: bool,
+    /// Latched when `pause()` is requested while `prepare` is still running off-thread;
+    /// applied as soon as the handle starts.
+    pending_pause: bool,
     /// Cooperative cancel signal for an in-flight `prepare` background task.
     prepare_cancelled: Arc<AtomicBool>,
     factory: EngineFactory,
@@ -135,10 +214,13 @@ impl SimController {
             engine: EngineChoice::default(),
             phase: SimPhase::Idle,
             erc_pair: None,
+            erc_version: 0,
             erc: Vec::new(),
             run_pair: None,
             last_result: None,
             handle: Arc::new(Mutex::new(None)),
+            handle_installed: false,
+            pending_pause: false,
             prepare_cancelled: Arc::new(AtomicBool::new(false)),
             factory,
             erc_gen: 0,
@@ -165,6 +247,11 @@ impl SimController {
 
     pub fn erc(&self) -> &[ErcDiagnostic] {
         &self.erc
+    }
+
+    /// Monotonic version of the stored ERC diagnostics and pair.
+    pub fn erc_version(&self) -> u64 {
+        self.erc_version
     }
 
     /// The `(lineage, revision)` pair the stored ERC diagnostics describe, if ERC has run.
@@ -213,43 +300,7 @@ impl SimController {
 
     /// The `omnia_sim::Analysis` for the current selection (`SD2` defaults).
     pub fn analysis_spec(&self, doc: &Doc) -> Analysis {
-        match self.analysis {
-            AnalysisChoice::Transient => Analysis::Tran {
-                step_s: 1e-5,
-                stop_s: 1e-2,
-                start_s: 0.0,
-                max_step_s: None,
-                uic: false,
-            },
-            AnalysisChoice::AcSweep => Analysis::Ac {
-                sweep: AcSweep::Dec,
-                points: 10,
-                f_start_hz: 10.0,
-                f_stop_hz: 100_000.0,
-            },
-            AnalysisChoice::DcSweep => {
-                // Deterministic single-source sweep over the lowest-named independent voltage
-                // source, breaking ties by lowest `PartId`; lowering refuses the run with a
-                // typed error when there is none.
-                let source = doc
-                    .parts()
-                    .filter(|(_, part)| part.designator.starts_with('V'))
-                    .min_by(|(id_a, part_a), (id_b, part_b)| {
-                        part_a
-                            .designator
-                            .cmp(&part_b.designator)
-                            .then_with(|| id_a.cmp(id_b))
-                    })
-                    .map_or(omnia_doc::PartId(0), |(id, _)| id);
-                Analysis::Dc {
-                    source,
-                    start: 0.0,
-                    stop: 5.0,
-                    step: 0.05,
-                }
-            }
-            AnalysisChoice::DcOp => Analysis::Op,
-        }
+        analysis_spec_for(self.analysis, doc)
     }
 
     fn engine_kind(&self) -> EngineKind {
@@ -259,16 +310,52 @@ impl SimController {
         }
     }
 
-    fn cancel_active_handle(&mut self) {
+    /// Cancels and drops any active handle off the UI thread (`SD11`, `D8`):
+    /// replaces `self.handle` with a fresh slot and moves any join-on-drop work
+    /// onto `cx.background_executor()`, never blocking on a mutex held by an
+    /// in-flight `pause()`.
+    fn cancel_active_handle(&mut self, cx: &mut Context<Self>) {
         self.prepare_cancelled.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.handle.lock().unwrap().take() {
-            handle.cancel();
+        self.handle_installed = false;
+        self.pending_pause = false;
+        let old_slot = std::mem::replace(&mut self.handle, Arc::new(Mutex::new(None)));
+        let taken = match old_slot.try_lock() {
+            Ok(mut guard) => Ok(guard.take()),
+            Err(TryLockError::WouldBlock) => Err(()),
+            Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner().take()),
+        };
+        match taken {
+            Ok(Some(handle)) => {
+                handle.cancel();
+                // Drop (which joins worker/monitor threads) runs off the UI thread.
+                cx.background_executor()
+                    .spawn(async move {
+                        drop(handle);
+                    })
+                    .detach();
+            }
+            Ok(None) => {}
+            Err(()) => {
+                // Background `pause()` holds the slot; wait for it off the UI thread,
+                // then cancel and drop the handle there.
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Some(handle) =
+                            old_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            handle.cancel();
+                            drop(handle);
+                        }
+                    })
+                    .detach();
+            }
         }
     }
 
-    /// Starts a run on `doc` (the live document entity). Fork, ERC, lowering and
-    /// engine start all happen off the UI thread (`SD11`); an ERC `Error` blocks
-    /// the run before any engine starts (`SD8` Run gate).
+    /// Starts a run on `doc` (the live document entity). Takes a read-only `Doc::fork()`
+    /// snapshot on the UI thread, then runs analysis resolution, circuit build, ERC,
+    /// lowering, and engine start on the background executor (`SD11`, `D8`); an ERC
+    /// `Error` blocks the run before any engine starts (`SD8` Run gate).
     pub fn run(&mut self, doc: &Entity<Doc>, cx: &mut Context<Self>) {
         if matches!(
             self.phase,
@@ -280,10 +367,10 @@ impl SimController {
             let live = doc.read(cx);
             (live.fork(), (live.lineage(), live.revision()))
         };
-        let analysis = self.analysis_spec(&snapshot);
+        let analysis_choice = self.analysis;
         let factory = self.factory.clone();
         let kind = self.engine_kind();
-        self.cancel_active_handle();
+        self.cancel_active_handle(cx);
         let cancelled = Arc::new(AtomicBool::new(false));
         self.prepare_cancelled = cancelled.clone();
         self.last_result = None;
@@ -294,29 +381,31 @@ impl SimController {
         cx.emit(SimEvent::StateChanged);
         cx.notify();
         let prepare = cx.background_executor().spawn(async move {
+            let analysis = analysis_spec_for(analysis_choice, &snapshot);
             let symbols = SymbolLibrary::builtin();
             let circuit = Circuit::build(&snapshot, &symbols);
             let bindings = circuit
                 .bindings(&snapshot)
-                .map_err(|_| "circuit bindings stale".to_owned())?;
-            let diagnostics = run_erc(&snapshot, &bindings).map_err(|e| e.to_string())?;
+                .map_err(|_| SimFailure::BindingsStale)?;
+            let diagnostics = run_erc(&snapshot, &bindings).map_err(SimFailure::Erc)?;
             if blocks_run(&diagnostics) {
-                return Ok::<_, String>(RunOutcome::ErcBlocked(diagnostics));
+                return Ok::<_, SimFailure>(RunOutcome::ErcBlocked(diagnostics));
             }
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
             let (ir, _map) = omnia_sim::CircuitIr::lower(&snapshot, &bindings, &analysis, &[])
-                .map_err(|e| format!("{e:?}"))?;
+                .map_err(SimFailure::Lower)?;
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
             let engine = factory(kind);
             let handle = engine
                 .start(Arc::new(ir), analysis, Vec::new(), Vec::new())
-                .map_err(|e| format!("{e}"))?;
+                .map_err(SimFailure::Engine)?;
             if cancelled.load(Ordering::SeqCst) {
                 handle.cancel();
+                drop(handle);
                 return Ok(RunOutcome::Cancelled);
             }
             Ok(RunOutcome::Started {
@@ -331,46 +420,66 @@ impl SimController {
                 if this.run_gen != generation {
                     if let Ok(RunOutcome::Started { handle, .. }) = outcome {
                         handle.cancel();
+                        cx.background_executor()
+                            .spawn(async move {
+                                drop(handle);
+                            })
+                            .detach();
                     }
                     return;
                 }
                 match outcome {
                     Ok(RunOutcome::Started { handle, erc }) => {
-                        *this.handle.lock().unwrap() = Some(handle);
+                        *this.handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+                        this.handle_installed = true;
                         this.erc = erc;
                         this.erc_pair = Some(pair);
+                        this.erc_version += 1;
                         cx.emit(SimEvent::ErcChanged);
                         this.poll_run(cx);
+                        if std::mem::take(&mut this.pending_pause) {
+                            this.pause(cx);
+                        }
                     }
                     Ok(RunOutcome::Cancelled) => {}
                     Ok(RunOutcome::ErcBlocked(diagnostics)) => {
                         this.erc = diagnostics;
                         this.erc_pair = Some(pair);
+                        this.erc_version += 1;
                         this.run_pair = None;
+                        this.pending_pause = false;
                         this.phase = SimPhase::Idle;
                         cx.emit(SimEvent::ErcChanged);
                         cx.emit(SimEvent::StateChanged);
                         cx.notify();
                     }
-                    Err(message) => {
+                    Err(failure) => {
                         this.run_pair = None;
-                        this.phase = SimPhase::Failed(message);
+                        this.pending_pause = false;
+                        this.phase = SimPhase::Failed(failure);
                         cx.emit(SimEvent::StateChanged);
                         cx.notify();
                     }
                 }
             });
-            // Controller was dropped while `prepare` was in flight: cancel any started handle.
+            // Controller was dropped while `prepare` was in flight: cancel and drop off-thread.
             if let Some(Ok(RunOutcome::Started { handle, .. })) = outcome {
-                handle.cancel();
+                cx.background_executor()
+                    .spawn(async move {
+                        handle.cancel();
+                        drop(handle);
+                    })
+                    .detach();
             }
         })
         .detach();
     }
 
     /// Mirrors the live handle's state until it completes, fails or is stopped.
+    /// Uses `try_lock()` so an in-flight background `pause()` never blocks the UI thread.
     fn poll_run(&mut self, cx: &mut Context<Self>) {
         let generation = self.run_gen;
+        let handle_slot = self.handle.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL_INTERVAL).await;
@@ -381,12 +490,15 @@ impl SimController {
                             keep_polling = false;
                             return false;
                         }
-                        let state = this
-                            .handle
-                            .lock()
-                            .unwrap()
-                            .as_ref()
-                            .map(|handle| handle.state());
+                        let state = match handle_slot.try_lock() {
+                            Ok(guard) => guard.as_ref().map(|handle| handle.state()),
+                            // Background `pause()` / `resume()` is currently using the handle;
+                            // retry on the next tick without blocking the UI thread (`SD11`/`D8`).
+                            Err(TryLockError::WouldBlock) => return true,
+                            Err(TryLockError::Poisoned(p)) => {
+                                p.into_inner().as_ref().map(|handle| handle.state())
+                            }
+                        };
                         match state {
                             Some(EngineState::Running { sim_time_s, .. }) => {
                                 let next = SimPhase::Running { sim_time_s };
@@ -409,7 +521,10 @@ impl SimController {
                             Some(EngineState::Completed) => {
                                 let time = this.phase.sim_time_s().unwrap_or(0.0);
                                 this.phase = SimPhase::Completed { sim_time_s: time };
-                                let finished = this.handle.lock().unwrap().take();
+                                this.handle_installed = false;
+                                this.pending_pause = false;
+                                let finished =
+                                    handle_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
                                 if let Some(handle) = finished {
                                     this.reap_completed(handle, generation, cx);
                                 }
@@ -419,9 +534,19 @@ impl SimController {
                                 false
                             }
                             Some(EngineState::Failed(error)) => {
-                                this.phase = SimPhase::Failed(format!("{error}"));
+                                this.phase = SimPhase::Failed(SimFailure::Engine(error));
                                 this.run_pair = None;
-                                *this.handle.lock().unwrap() = None;
+                                this.handle_installed = false;
+                                this.pending_pause = false;
+                                if let Some(handle) =
+                                    handle_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                                {
+                                    cx.background_executor()
+                                        .spawn(async move {
+                                            drop(handle);
+                                        })
+                                        .detach();
+                                }
                                 cx.emit(SimEvent::StateChanged);
                                 cx.notify();
                                 keep_polling = false;
@@ -462,7 +587,7 @@ impl SimController {
                     }
                     Err(error) => {
                         this.run_pair = None;
-                        this.phase = SimPhase::Failed(format!("{error}"));
+                        this.phase = SimPhase::Failed(SimFailure::Engine(error));
                         cx.emit(SimEvent::StateChanged);
                         cx.notify();
                     }
@@ -472,34 +597,106 @@ impl SimController {
         .detach();
     }
 
+    /// Requests a pause off the UI thread (`SD11`, `D8`): `NgspiceRunHandle::pause`
+    /// waits on a condvar (up to 2 s) for worker acknowledgement, so `handle.pause()`
+    /// never runs on the GPUI UI thread. If the run is still preparing, latches a
+    /// pending pause that fires as soon as the handle starts.
     pub fn pause(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.handle.lock().unwrap().as_ref()
-            && handle.pause().is_ok()
-        {
-            if let SimPhase::Running { sim_time_s } = self.phase {
-                self.phase = SimPhase::Paused { sim_time_s };
-            }
-            cx.emit(SimEvent::StateChanged);
-            cx.notify();
+        if !matches!(self.phase, SimPhase::Running { .. }) {
+            return;
         }
+        if !self.handle_installed {
+            self.pending_pause = true;
+            return;
+        }
+        let handle_slot = self.handle.clone();
+        let generation = self.run_gen;
+        let pause_task = cx.background_executor().spawn(async move {
+            let guard = handle_slot.lock().unwrap_or_else(|e| e.into_inner());
+            let handle = guard.as_ref()?;
+            handle.pause().ok()?;
+            Some(handle.state())
+        });
+        cx.spawn(async move |this, cx| {
+            let paused_state = pause_task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.run_gen != generation {
+                    return;
+                }
+                if let Some(state) = paused_state {
+                    let sim_time_s = match state {
+                        EngineState::Paused { sim_time_s }
+                        | EngineState::Running { sim_time_s, .. } => sim_time_s,
+                        _ => this.phase.sim_time_s().unwrap_or(0.0),
+                    };
+                    let next = SimPhase::Paused { sim_time_s };
+                    if this.phase != next {
+                        this.phase = next;
+                        cx.emit(SimEvent::StateChanged);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
+    /// Resumes a paused run without blocking the UI thread (`SD11`, `D8`).
     pub fn resume(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.handle.lock().unwrap().as_ref()
-            && handle.resume().is_ok()
-        {
-            if let SimPhase::Paused { sim_time_s } = self.phase {
-                self.phase = SimPhase::Running { sim_time_s };
+        self.pending_pause = false;
+        let handle_slot = self.handle.clone();
+        let resumed_now = match handle_slot.try_lock() {
+            Ok(guard) => Some(guard.as_ref().is_some_and(|handle| handle.resume().is_ok())),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(_)) => Some(false),
+        };
+        match resumed_now {
+            Some(true) => {
+                if let SimPhase::Paused { sim_time_s } = self.phase {
+                    self.phase = SimPhase::Running { sim_time_s };
+                }
+                cx.emit(SimEvent::StateChanged);
+                cx.notify();
             }
-            cx.emit(SimEvent::StateChanged);
-            cx.notify();
+            Some(false) => {}
+            None => {
+                let generation = self.run_gen;
+                let resume_task = cx.background_executor().spawn(async move {
+                    let guard = handle_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    let handle = guard.as_ref()?;
+                    handle.resume().ok()?;
+                    Some(handle.state())
+                });
+                cx.spawn(async move |this, cx| {
+                    let resumed = resume_task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.run_gen != generation {
+                            return;
+                        }
+                        if let Some(state) = resumed {
+                            let sim_time_s = match state {
+                                EngineState::Running { sim_time_s, .. }
+                                | EngineState::Paused { sim_time_s } => sim_time_s,
+                                _ => this.phase.sim_time_s().unwrap_or(0.0),
+                            };
+                            let next = SimPhase::Running { sim_time_s };
+                            if this.phase != next {
+                                this.phase = next;
+                                cx.emit(SimEvent::StateChanged);
+                                cx.notify();
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
         }
     }
 
     /// Stops the run (`SK11`): cancels the handle and returns to `Idle` (or `Stale`
     /// when the document already moved on, per `SQ7`).
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.cancel_active_handle();
+        self.cancel_active_handle(cx);
         self.run_gen += 1;
         if !matches!(self.phase, SimPhase::Stale) {
             self.run_pair = None;
@@ -513,13 +710,14 @@ impl SimController {
     /// Clears the live document context (e.g. when the last tab closes or switches
     /// to a loading tab): cancels any active run and pending ERC.
     pub fn clear_live_doc(&mut self, cx: &mut Context<Self>) {
-        self.cancel_active_handle();
+        self.cancel_active_handle(cx);
         self.run_gen += 1;
         self.erc_gen += 1;
         self.run_pair = None;
         self.last_result = None;
         self.erc.clear();
         self.erc_pair = None;
+        self.erc_version += 1;
         self.phase = SimPhase::Idle;
         cx.emit(SimEvent::ErcChanged);
         cx.emit(SimEvent::StateChanged);
@@ -541,7 +739,7 @@ impl SimController {
                 SimPhase::Running { .. } | SimPhase::Paused { .. }
             );
             if was_running {
-                self.cancel_active_handle();
+                self.cancel_active_handle(cx);
                 self.run_gen += 1;
             }
             if was_running || matches!(self.phase, SimPhase::Completed { .. }) {
@@ -562,16 +760,17 @@ impl SimController {
 
     /// Schedules debounced background ERC for the live document (`SK9`, `D8`).
     /// Forks the document only after the debounce window settles so rapid edits do
-    /// zero redundant forks.
+    /// zero redundant forks. Always advances `erc_gen` — even on a fresh early return —
+    /// so a rapid tab switch A -> B -> A cancels B's pending debounce.
     pub fn schedule_erc(&mut self, doc: &Entity<Doc>, cx: &mut Context<Self>) {
         let pair = {
             let live = doc.read(cx);
             (live.lineage(), live.revision())
         };
+        self.erc_gen += 1;
         if self.erc_is_fresh(pair) {
             return;
         }
-        self.erc_gen += 1;
         let generation = self.erc_gen;
         let doc = doc.downgrade();
         cx.spawn(async move |this, cx| {
@@ -604,6 +803,7 @@ impl SimController {
                 if let Some(diagnostics) = diagnostics {
                     this.erc = diagnostics;
                     this.erc_pair = Some(pair);
+                    this.erc_version += 1;
                     cx.emit(SimEvent::ErcChanged);
                     cx.notify();
                 }
@@ -660,7 +860,10 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use omnia_doc::{Command, ItemId, Orient, Pt};
     use omnia_sim::{CircuitIr, ProbeSpec, SampleRingProducer, SimError, SimResult};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{
+        Condvar,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
 
     #[derive(Default)]
     struct FakeInner {
@@ -796,6 +999,7 @@ mod tests {
             ));
         });
         cx.update(|_, cx| controller.update(cx, |c, cx| c.pause(cx)));
+        cx.run_until_parked();
         cx.update(|_, cx| {
             assert!(matches!(
                 controller.read(cx).phase(),
@@ -803,6 +1007,7 @@ mod tests {
             ));
         });
         cx.update(|_, cx| controller.update(cx, |c, cx| c.resume(cx)));
+        cx.run_until_parked();
         cx.update(|_, cx| {
             assert!(matches!(
                 controller.read(cx).phase(),
@@ -810,10 +1015,152 @@ mod tests {
             ));
         });
         cx.update(|_, cx| controller.update(cx, |c, cx| c.stop(cx)));
+        cx.run_until_parked();
         assert!(inner.cancelled.load(Ordering::SeqCst));
         cx.update(|_, cx| {
             assert_eq!(controller.read(cx).phase(), &SimPhase::Idle);
         });
+    }
+
+    /// `pause()` runs off the UI thread (`SD11`/`D8`): a blocking `handle.pause()`
+    /// never stalls `controller.pause(cx)`, and once it returns the phase mirrors
+    /// `SimPhase::Paused`.
+    #[gpui::test]
+    fn pause_runs_off_ui_thread_without_blocking(cx: &mut TestAppContext) {
+        struct Gate {
+            entered: Mutex<bool>,
+            release: Mutex<bool>,
+            cv: Condvar,
+            paused: AtomicBool,
+        }
+        struct BlockingPauseHandle {
+            gate: Arc<Gate>,
+            ir: Arc<CircuitIr>,
+        }
+        impl SimRunHandle for BlockingPauseHandle {
+            fn state(&self) -> EngineState {
+                if self.gate.paused.load(Ordering::SeqCst) {
+                    EngineState::Paused { sim_time_s: 0.005 }
+                } else {
+                    EngineState::Running {
+                        sim_time_s: 0.005,
+                        progress: None,
+                    }
+                }
+            }
+            fn pause(&self) -> Result<(), SimError> {
+                {
+                    let mut entered = self.gate.entered.lock().unwrap();
+                    *entered = true;
+                    self.gate.cv.notify_all();
+                }
+                let mut rel = self.gate.release.lock().unwrap();
+                while !*rel {
+                    rel = self.gate.cv.wait(rel).unwrap();
+                }
+                self.gate.paused.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            fn resume(&self) -> Result<(), SimError> {
+                self.gate.paused.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            fn cancel(&self) {
+                *self.gate.release.lock().unwrap() = true;
+                self.gate.cv.notify_all();
+            }
+            fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
+                Ok(SimResult::new(&self.ir))
+            }
+        }
+        struct BlockingPauseEngine {
+            gate: Arc<Gate>,
+        }
+        impl SimEngine for BlockingPauseEngine {
+            fn kind(&self) -> EngineKind {
+                EngineKind::Ngspice
+            }
+            fn start(
+                &self,
+                ir: Arc<CircuitIr>,
+                _analysis: Analysis,
+                _probes: Vec<ProbeSpec>,
+                _rings: Vec<SampleRingProducer>,
+            ) -> Result<Box<dyn SimRunHandle>, SimError> {
+                Ok(Box::new(BlockingPauseHandle {
+                    gate: self.gate.clone(),
+                    ir,
+                }))
+            }
+        }
+
+        let gate = Arc::new(Gate {
+            entered: Mutex::new(false),
+            release: Mutex::new(false),
+            cv: Condvar::new(),
+            paused: AtomicBool::new(false),
+        });
+        let factory_gate = gate.clone();
+        let (controller, cx) = cx.add_window_view(|_, _| {
+            SimController::with_factory(Arc::new(move |_| {
+                Box::new(BlockingPauseEngine {
+                    gate: factory_gate.clone(),
+                }) as Box<dyn SimEngine>
+            }))
+        });
+        let doc = empty_doc(cx);
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.run(&doc, cx)));
+        cx.run_until_parked();
+
+        // Trigger pause on the UI thread: must return immediately without blocking,
+        // even though `release` is still false!
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.pause(cx)));
+        // Verify we returned on the UI thread while `pause()` has not completed yet.
+        assert!(!gate.paused.load(Ordering::SeqCst));
+
+        // Release the gate on another thread once `pause()` runs (or immediately so the
+        // GPUI test executor finishes it cleanly when parked).
+        {
+            let mut rel = gate.release.lock().unwrap();
+            *rel = true;
+            gate.cv.notify_all();
+        }
+        cx.run_until_parked();
+        assert!(*gate.entered.lock().unwrap());
+        cx.update(|_, cx| {
+            assert_eq!(
+                controller.read(cx).phase(),
+                &SimPhase::Paused { sim_time_s: 0.005 }
+            );
+        });
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.stop(cx)));
+        cx.run_until_parked();
+    }
+
+    /// Calling `pause()` while run preparation is still in flight latches a pending
+    /// pause that triggers once the handle starts.
+    #[gpui::test]
+    fn pause_during_prepare_latches_until_handle_starts(cx: &mut TestAppContext) {
+        let (controller, inner, cx) = fake_controller(cx);
+        let doc = empty_doc(cx);
+        // Call `run` then immediately `pause` before the background prepare task runs.
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.run(&doc, cx);
+                c.pause(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(inner.starts.load(Ordering::SeqCst), 1);
+        assert!(inner.paused.load(Ordering::SeqCst));
+        cx.update(|_, cx| {
+            assert!(matches!(
+                controller.read(cx).phase(),
+                SimPhase::Paused { .. }
+            ));
+        });
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.stop(cx)));
+        cx.run_until_parked();
     }
 
     /// An ERC `Error` (unmodelled/ungrounded sheet) blocks Run before the engine
@@ -865,6 +1212,43 @@ mod tests {
                 c.erc_counts().0 >= 1,
                 "expected ERC error on ungrounded resistor"
             );
+        });
+    }
+
+    /// Switching A -> B -> A within the 150 ms debounce cancels B's pending debounce so
+    /// A's fresh ERC is never overwritten by B.
+    #[gpui::test]
+    fn schedule_erc_fresh_return_cancels_pending_other_doc(cx: &mut TestAppContext) {
+        let (controller, _inner, cx) = fake_controller(cx);
+        let doc_a = empty_doc(cx);
+        let (doc_b, _) = modelled_resistor_doc(cx);
+        let pair_a = cx.update(|_, cx| {
+            let live = doc_a.read(cx);
+            (live.lineage(), live.revision())
+        });
+
+        // Settle ERC for doc A (0 errors).
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.schedule_erc(&doc_a, cx)));
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(controller.read(cx).erc_is_fresh(pair_a)));
+
+        // Switch to doc B, then switch right back to doc A before B's 150 ms timer fires.
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.schedule_erc(&doc_b, cx);
+                c.schedule_erc(&doc_a, cx);
+            });
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert!(
+                c.erc_is_fresh(pair_a),
+                "B's cancelled debounce must not overwrite A's fresh ERC"
+            );
+            assert_eq!(c.erc_counts(), (0, 0));
         });
     }
 
@@ -959,6 +1343,7 @@ mod tests {
             });
             controller.update(cx, |c, cx| c.note_live_doc(&doc, cx));
         });
+        cx.run_until_parked();
         assert!(
             inner.cancelled.load(Ordering::SeqCst),
             "edit while running stops the run (SQ7)"

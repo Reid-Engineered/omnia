@@ -1913,6 +1913,12 @@ mod tests {
         assert!(shown(&|s| s.has_clip = false), "has_clip");
         assert!(shown(&|s| s.full_screen = true), "full_screen");
         assert!(shown(&|s| s.sim = SimState::Idle), "sim");
+        assert!(shown(&|s| s.analysis = AnalysisChoice::AcSweep), "analysis");
+        assert!(
+            shown(&|s| s.engine = crate::actions::EngineChoice::RiscPreview),
+            "engine"
+        );
+        assert!(shown(&|s| s.sim_time_ms = Some(42)), "sim_time_ms");
         assert!(shown(&|s| s.canvas_edits.undo = false), "canvas_edits.undo");
         assert!(
             shown(&|s| s.canvas_edits.clipboard = false),
@@ -1951,6 +1957,16 @@ mod tests {
             "untitled enables Save when unmodified"
         );
         assert_eq!(PLACE_CATEGORIES.len(), 12);
+    }
+
+    #[test]
+    fn format_sim_time_formats_none_ms_and_seconds() {
+        assert_eq!(format_sim_time(None), SIM_TIME_PLACEHOLDER);
+        assert_eq!(format_sim_time(Some(0)), "0 ms");
+        assert_eq!(format_sim_time(Some(12)), "12 ms");
+        assert_eq!(format_sim_time(Some(999)), "999 ms");
+        assert_eq!(format_sim_time(Some(1_000)), "1.00 s");
+        assert_eq!(format_sim_time(Some(1_250)), "1.25 s");
     }
 
     #[gpui::test]
