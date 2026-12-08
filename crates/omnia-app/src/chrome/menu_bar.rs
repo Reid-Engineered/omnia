@@ -1900,66 +1900,102 @@ mod tests {
 
     #[gpui::test]
     fn utc_small_title_bar_keeps_title_clear_of_menus_at_960x600(cx: &mut TestAppContext) {
-        use crate::chrome::title_bar::{MIN_WINDOW_SIZE, TITLE_GAP};
+        use crate::chrome::title_bar::{MIN_WINDOW_SIZE, TITLE_GAP, draws_window_controls};
+        use gpui::{Decorations, Tiling};
 
         let (h, cx) = setup(cx);
         cx.simulate_resize(MIN_WINDOW_SIZE);
         cx.run_until_parked();
+        let handle = cx.update(|window, _| window.window_handle());
+        let title_bar = cx.update(|_, cx| h.shell.read(cx).title_bar.clone());
 
-        let bar = cx.debug_bounds("title-bar").expect("title bar");
-        assert_eq!(bar.size.width, MIN_WINDOW_SIZE.width);
-        let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
-        let right_limit = if cfg!(target_os = "macos") {
-            bar.right() - px(TITLE_GAP)
+        // Linux draws controls only under client decorations (US1 `Decorations::Server`
+        // fallback guard), so exercise both modes there; other platforms have one mode.
+        let modes: &[Option<Decorations>] = if cfg!(target_os = "linux") {
+            &[
+                Some(Decorations::Server),
+                Some(Decorations::Client {
+                    tiling: Tiling::default(),
+                }),
+            ]
         } else {
-            let min_btn = cx
-                .debug_bounds(WindowControl::Minimize.selector())
-                .expect("minimize control");
-            min_btn.origin.x - px(TITLE_GAP)
+            &[None]
         };
 
-        // Home title ("Omnia") must stay clear of menu labels and right controls at 960x600.
-        let home_title = cx.debug_bounds("window-title").expect("home title");
-        assert!(
-            home_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
-            "home title {:?} overlaps menu labels {:?}",
-            home_title,
-            labels
-        );
-        assert!(
-            home_title.right() <= right_limit + px(0.5),
-            "home title {:?} exceeds right limit {:?}",
-            home_title,
-            right_limit
-        );
+        for mode in modes {
+            if let Some(mode) = mode {
+                cx.simulate_window_decorations_change(handle, *mode);
+            }
+            cx.update(|window, cx| {
+                title_bar.update(cx, |bar, cx| bar.set_document(None, false, window, cx))
+            });
+            cx.run_until_parked();
 
-        // A long document title must also stay clamped inside the remaining band.
-        let title_bar = cx.update(|_, cx| h.shell.read(cx).title_bar.clone());
-        cx.update(|window, cx| {
-            title_bar.update(cx, |bar, cx| {
-                bar.set_document(
-                    Some("wien-bridge-oscillator-differential-parity-reference-schematic"),
-                    true,
-                    window,
-                    cx,
-                )
-            })
-        });
-        cx.run_until_parked();
+            let draws = cx.update(|window, _| draws_window_controls(window));
+            if let Some(mode) = mode {
+                assert_eq!(
+                    draws,
+                    matches!(mode, Decorations::Client { .. }),
+                    "US1: controls are drawn exactly under client decorations ({mode:?})"
+                );
+            }
 
-        let long_title = cx.debug_bounds("window-title").expect("long title");
-        assert!(
-            long_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
-            "long title {:?} overlaps menu labels {:?}",
-            long_title,
-            labels
-        );
-        assert!(
-            long_title.right() <= right_limit + px(0.5),
-            "long title {:?} exceeds right limit {:?}",
-            long_title,
-            right_limit
-        );
+            let bar = cx.debug_bounds("title-bar").expect("title bar");
+            assert_eq!(bar.size.width, MIN_WINDOW_SIZE.width);
+            let labels = cx.debug_bounds("menu-bar-labels").expect("menu labels");
+            let min_btn = cx.debug_bounds(WindowControl::Minimize.selector());
+            assert_eq!(
+                min_btn.is_some(),
+                draws,
+                "minimize control presence must match draws_window_controls ({mode:?})"
+            );
+            let right_limit = match min_btn {
+                Some(min_btn) => min_btn.origin.x - px(TITLE_GAP),
+                None => bar.right() - px(TITLE_GAP),
+            };
+
+            // Home title ("Omnia") must stay clear of menu labels and right controls at 960x600.
+            let home_title = cx.debug_bounds("window-title").expect("home title");
+            assert!(
+                home_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+                "home title {:?} overlaps menu labels {:?} ({mode:?})",
+                home_title,
+                labels
+            );
+            assert!(
+                home_title.right() <= right_limit + px(0.5),
+                "home title {:?} exceeds right limit {:?} ({mode:?})",
+                home_title,
+                right_limit
+            );
+
+            // A long document title must also stay clamped inside the remaining band.
+            cx.update(|window, cx| {
+                title_bar.update(cx, |bar, cx| {
+                    bar.set_document(
+                        Some("wien-bridge-oscillator-differential-parity-reference-schematic"),
+                        true,
+                        window,
+                        cx,
+                    )
+                })
+            });
+            cx.run_until_parked();
+
+            let long_title = cx.debug_bounds("window-title").expect("long title");
+            assert!(
+                long_title.origin.x >= labels.right() + px(TITLE_GAP) - px(0.5),
+                "long title {:?} overlaps menu labels {:?} ({mode:?})",
+                long_title,
+                labels
+            );
+            assert!(
+                long_title.right() <= right_limit + px(0.5),
+                "long title {:?} exceeds right limit {:?} ({mode:?})",
+                long_title,
+                right_limit
+            );
+        }
     }
 
     #[gpui::test]
