@@ -1,0 +1,28 @@
+PASS  UTC-instrument and UTC-small lib tests: 13 passed, 0 failed (need >= 13 passed, 0 failed)
+PASS  UINV12 focus tests (tests/focus.rs): 11 passed, 0 failed (need >= 11 passed, 0 failed)
+PASS  UTC-scale (tests/scale.rs): 3 ok, 0 failed, 1 skipped (need >= 3 ok, 0 failed; the window half is skipped where render_to_image is unsupported, as on Linux)
+== s100
+PASS  UB2 popovers dirty-to-present p99 <= 16.664 ms: median 3.326 (range 3.166-7.717)
+PASS  UB2 popovers frame p99 < 16.7 ms (B3): median 2.617 (range 2.421-6.799)
+INFO  popovers shell-caused sheet paints per run: max 86 over 240 steps
+FAIL  UB2 dialogs dirty-to-present p99 <= 16.664 ms: median 17.170 (range 17.023-17.465)
+PASS  UB2 dialogs frame p99 < 16.7 ms (B3): median 16.499 (range 16.335-16.794)
+INFO  dialogs shell-caused sheet paints per run: max 120 over 120 steps
+PASS  UB3 instrument-drag shell-caused sheet paints 0: max 0
+PASS  UB3 instrument-drag modality paints <= modality switches (UQ15)
+PASS  UTC-instrument the dragged frame moved 200 px in every rep: min travel 200.0
+INFO  instrument-drag dirty-to-present p99: median 2.738 (range 2.714-2.845)
+PASS  UB3 resize sheet paints per frame <= 1: max 1
+== s125
+PASS  UB2 popovers dirty-to-present p99 <= 16.664 ms: median 2.984 (range 2.857-3.006)
+PASS  UB2 popovers frame p99 < 16.7 ms (B3): median 2.273 (range 2.218-2.314)
+INFO  popovers shell-caused sheet paints per run: max 0 over 240 steps
+PASS  UB2 dialogs dirty-to-present p99 <= 16.664 ms: median 16.581 (range 16.491-16.794)
+PASS  UB2 dialogs frame p99 < 16.7 ms (B3): median 15.983 (range 15.893-16.171)
+INFO  dialogs shell-caused sheet paints per run: max 120 over 120 steps
+PASS  UB3 instrument-drag shell-caused sheet paints 0: max 0
+PASS  UB3 instrument-drag modality paints <= modality switches (UQ15)
+PASS  UTC-instrument the dragged frame moved 200 px in every rep: min travel 200.0
+INFO  instrument-drag dirty-to-present p99: median 2.545 (range 2.296-2.576)
+PASS  UB3 resize sheet paints per frame <= 1: max 1
+U4.7 gate: FAIL
