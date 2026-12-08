@@ -815,7 +815,7 @@ impl Render for PreferencesDialog {
                     .child(section_heading("Simulator", active))
                     .child(pref_row(
                         "Default engine",
-                        Some("Applied to new sheets"),
+                        Some("Applied to future runs"),
                         sim_engine_group,
                         active,
                     ))

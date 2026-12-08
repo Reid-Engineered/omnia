@@ -24,7 +24,7 @@ use crate::{
     },
     keymap::{NavConfirm, NavLeft, NavRight},
     persist::{Prefs, SimEngineFile, SymbolStyle},
-    sim::selftest::{self, SelfTestStatus},
+    sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton, button::no_pointer_focus},
 };
@@ -96,27 +96,33 @@ impl FirstBootScreen {
     /// [`Prefs::default`]) and launches off-UI-thread `STC-lin-01` self-tests (`D8`).
     pub fn new(initial: Prefs, cx: &mut Context<Self>) -> Self {
         let builtin_symbol_count = SymbolLibrary::builtin().len();
-        for kind in [EngineKind::Ngspice, EngineKind::RisC] {
-            let job = cx
-                .background_executor()
-                .spawn(async move { selftest::run_selftest(kind) });
-            cx.spawn(async move |this, cx| {
-                let status = job.await;
-                let _ = this.update(cx, |this, cx| {
-                    match kind {
-                        EngineKind::Ngspice => this.ngspice_status = status,
-                        EngineKind::RisC => this.risc_status = status,
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        let (ngspice_status, risc_status) =
+            if let Some(overridden) = cx.try_global::<SelfTestOverride>().cloned() {
+                (overridden.ngspice, overridden.risc)
+            } else {
+                for kind in [EngineKind::Ngspice, EngineKind::RisC] {
+                    let job = cx
+                        .background_executor()
+                        .spawn(async move { selftest::run_selftest(kind) });
+                    cx.spawn(async move |this, cx| {
+                        let status = job.await;
+                        let _ = this.update(cx, |this, cx| {
+                            match kind {
+                                EngineKind::Ngspice => this.ngspice_status = status,
+                                EngineKind::RisC => this.risc_status = status,
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                (SelfTestStatus::Running, SelfTestStatus::Running)
+            };
         Self {
             prefs: initial,
             builtin_symbol_count,
-            ngspice_status: SelfTestStatus::Running,
-            risc_status: SelfTestStatus::Running,
+            ngspice_status,
+            risc_status,
             focus_handle: cx.focus_handle().tab_stop(false),
             theme_focus: [
                 cx.focus_handle().tab_stop(true),
@@ -2309,5 +2315,34 @@ mod tests {
             fs::read_to_string(&corrupt_path).unwrap(),
             "not valid ron ((("
         );
+    }
+
+    /// `S4.3`, `D8`: without `SelfTestOverride`, `FirstBootScreen::new` initializes both engine
+    /// statuses to `SelfTestStatus::Running` synchronously before background work parks.
+    #[gpui::test]
+    fn s4_3_d8_initial_selftest_status_is_running_before_parked(cx: &mut TestAppContext) {
+        let dir = TestDir::new("d8_running_before_parked");
+        isolate_dirs(cx, &dir);
+        let (win, shell) = cx.update(|cx| {
+            assert!(cx.try_global::<SelfTestOverride>().is_none());
+            let win = crate::open_app(cx, None, false, Vec::new()).expect("open_app");
+            let shell = win.entity(cx).expect("shell entity");
+            (win, shell)
+        });
+        cx.update(|cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert_eq!(fb.ngspice_status(), &SelfTestStatus::Running);
+            assert_eq!(fb.risc_status(), &SelfTestStatus::Running);
+        });
+        let mut vcx = VisualTestContext::from_window(win.into(), cx);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(matches!(fb.risc_status(), SelfTestStatus::Passed { .. }));
+            assert!(matches!(
+                fb.ngspice_status(),
+                SelfTestStatus::Passed { .. } | SelfTestStatus::Unavailable
+            ));
+        });
     }
 }

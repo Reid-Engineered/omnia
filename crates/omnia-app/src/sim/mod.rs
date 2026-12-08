@@ -14,4 +14,4 @@ pub mod selftest;
 
 pub use controller::{SimController, SimEvent, SimFailure, SimPhase};
 pub use erc_bar::{ErcBar, ErcBarEvent, ErcSummary};
-pub use selftest::{SelfTestStatus, run_selftest, run_selftest_with_engine};
+pub use selftest::{SelfTestOverride, SelfTestStatus, run_selftest, run_selftest_with_engine};

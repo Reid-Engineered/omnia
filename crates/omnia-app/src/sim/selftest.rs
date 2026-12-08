@@ -498,6 +498,15 @@ pub enum SelfTestStatus {
     Failed(String),
 }
 
+/// Deterministic self-test status override for scale and golden tests (`S4.3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfTestOverride {
+    pub ngspice: SelfTestStatus,
+    pub risc: SelfTestStatus,
+}
+
+impl gpui::Global for SelfTestOverride {}
+
 impl SelfTestStatus {
     /// Formats `elapsed` concisely for First-boot status text.
     pub fn format_elapsed(elapsed: Duration) -> String {
@@ -715,6 +724,8 @@ mod tests {
 
     #[test]
     fn s4_3_selftest_reports_unavailable_and_sk4_mismatch_cleanly() {
+        use omnia_sim::{Sample, TraceKind};
+
         struct UnavailableEngine;
         impl SimEngine for UnavailableEngine {
             fn kind(&self) -> EngineKind {
@@ -735,10 +746,11 @@ mod tests {
             SelfTestStatus::Unavailable
         );
 
-        struct BadHandle {
+        struct StaticHandle {
             ir: Arc<CircuitIr>,
+            traces: Vec<(&'static str, f64)>,
         }
-        impl SimRunHandle for BadHandle {
+        impl SimRunHandle for StaticHandle {
             fn state(&self) -> SimState {
                 SimState::Completed
             }
@@ -750,11 +762,21 @@ mod tests {
             }
             fn cancel(&self) {}
             fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
-                Ok(SimResult::new(&self.ir))
+                let mut result = SimResult::new(&self.ir);
+                for (name, value) in self.traces {
+                    result.store_real(
+                        name,
+                        TraceKind::OperatingPoint,
+                        &[Sample { t: 0.0, y: value }],
+                    )?;
+                }
+                Ok(result)
             }
         }
-        struct EmptyResultEngine;
-        impl SimEngine for EmptyResultEngine {
+        struct StaticEngine {
+            traces: Vec<(&'static str, f64)>,
+        }
+        impl SimEngine for StaticEngine {
             fn kind(&self) -> EngineKind {
                 EngineKind::RisC
             }
@@ -765,12 +787,48 @@ mod tests {
                 _probes: Vec<ProbeSpec>,
                 _rings: Vec<SampleRingProducer>,
             ) -> Result<Box<dyn SimRunHandle>, SimError> {
-                Ok(Box::new(BadHandle { ir }))
+                Ok(Box::new(StaticHandle {
+                    ir,
+                    traces: self.traces.clone(),
+                }))
             }
         }
+
+        // Empty SimResult fails cleanly on the missing trace.
+        let empty_engine = StaticEngine { traces: Vec::new() };
+        match run_selftest_with_engine(&empty_engine) {
+            SelfTestStatus::Failed(msg) => {
+                assert!(
+                    msg.contains("missing trace `vin`"),
+                    "unexpected missing-trace error: {msg}"
+                );
+            }
+            other => panic!("expected Failed on empty SimResult, got {other:?}"),
+        }
+
+        // All 6 traces present with one value perturbed outside SK4 fails in sk4_within_tolerance.
+        let mut outside_sk4 = EXPECTED_OP.to_vec();
+        outside_sk4[1].1 += 1e-4;
+        let outside_engine = StaticEngine {
+            traces: outside_sk4,
+        };
+        match run_selftest_with_engine(&outside_engine) {
+            SelfTestStatus::Failed(msg) => {
+                assert!(
+                    msg.contains("outside SK4"),
+                    "expected SK4 mismatch failure, got: {msg}"
+                );
+            }
+            other => panic!("expected Failed outside SK4, got {other:?}"),
+        }
+
+        // All 6 traces present within SK4 tolerance (non-zero perturbation) passes.
+        let mut within_sk4 = EXPECTED_OP.to_vec();
+        within_sk4[1].1 += 5e-8 * within_sk4[1].1.abs();
+        let within_engine = StaticEngine { traces: within_sk4 };
         assert!(matches!(
-            run_selftest_with_engine(&EmptyResultEngine),
-            SelfTestStatus::Failed(_)
+            run_selftest_with_engine(&within_engine),
+            SelfTestStatus::Passed { .. }
         ));
     }
 }
