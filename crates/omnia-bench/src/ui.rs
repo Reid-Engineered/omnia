@@ -1,4 +1,5 @@
-//! Shell benchmark scripts (`bench ui` and `bench idle --shell`; U2.8, UB2, UB4, UB6, UB9, UB10).
+//! Shell benchmark scripts (`bench ui`, `bench idle --shell` and `bench start --home`; U2.8, U3.8,
+//! UB1, UB2, UB4, UB6, UB7, UB9, UB10).
 //!
 //! Uses `omnia-app` and `omnia-canvas` public APIs only: mounts the real [`Shell`] + [`Workspace`]
 //! window with isolated temporary persistence/recovery paths, drives file lifecycle and tab-switch
@@ -19,21 +20,22 @@ use gpui::{
 };
 use hdrhistogram::Histogram;
 use omnia_app::actions::TopMenu;
-use omnia_app::actions::{ToggleResults, ToggleSpreadsheet, ToggleToolbox};
+use omnia_app::actions::{SetTheme, ToggleResults, ToggleSpreadsheet, ToggleToolbox};
 use omnia_app::chrome::menu_bar::MenuBarMode;
 use omnia_app::chrome::tab_strip::TAB_ROW_HEIGHT;
 use omnia_app::chrome::title_bar::TITLE_BAR_HEIGHT;
 use omnia_app::chrome::toolbar::TOOLBAR_HEIGHT;
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
+use omnia_app::home::preview::PreviewSummary;
 use omnia_app::panels::Panel;
-use omnia_app::persist::{Prefs, RecentFiles};
+use omnia_app::persist::{Prefs, RecentEntry, RecentFiles};
 use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
     delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
 };
 use omnia_app::status_bar::STATUS_BAR_HEIGHT;
-use omnia_app::theme::ActiveTheme;
+use omnia_app::theme::{ActiveTheme, ThemeChoice};
 use omnia_app::widgets::splitter::SPLITTER_HIT_SIZE;
 use omnia_app::workspace::{EDGE_INSET, TAB_ROW_GAP};
 use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
@@ -64,10 +66,12 @@ pub enum UiScript {
     Panels,
     ChromeHover,
     Resize,
+    /// `U3.8` (UB7): switches Graphite and Gray every 30 frames and times the frames around each.
+    Theme,
 }
 
 impl UiScript {
-    pub const NAMES: [&str; 8] = [
+    pub const NAMES: [&str; 9] = [
         "open",
         "save",
         "autosave",
@@ -76,6 +80,7 @@ impl UiScript {
         "panels",
         "chrome-hover",
         "resize",
+        "theme",
     ];
 
     pub fn parse(name: &str) -> Result<Self, String> {
@@ -88,6 +93,7 @@ impl UiScript {
             "panels" => Ok(Self::Panels),
             "chrome-hover" => Ok(Self::ChromeHover),
             "resize" => Ok(Self::Resize),
+            "theme" => Ok(Self::Theme),
             _ => Err(format!(
                 "unknown ui script `{name}` (available: {})",
                 Self::NAMES.join(", ")
@@ -105,6 +111,7 @@ impl UiScript {
             Self::Panels => "panels",
             Self::ChromeHover => "chrome-hover",
             Self::Resize => "resize",
+            Self::Theme => "theme",
         }
     }
 
@@ -133,6 +140,8 @@ impl UiScript {
             // Ten passes over the three docks, each opened then closed.
             Self::Panels => 60,
             Self::ChromeHover | Self::Resize => 600,
+            // Twenty switches, 30 frames apart.
+            Self::Theme => 600,
         }
     }
 
@@ -143,7 +152,7 @@ impl UiScript {
             Self::Tabs => 10,
             Self::Menus => 18,
             Self::Panels => 6,
-            Self::ChromeHover | Self::Resize => 60,
+            Self::ChromeHover | Self::Resize | Self::Theme => 60,
         }
     }
 }
@@ -175,6 +184,11 @@ impl UiConfig {
         }
         if self.docs == 0 {
             return Err("--docs must be at least 1".into());
+        }
+        if self.script == UiScript::Theme && self.iterations < THEME_SWITCH_PERIOD {
+            return Err(format!(
+                "--script theme requires --iterations >= {THEME_SWITCH_PERIOD} (one switch)"
+            ));
         }
         Ok(self)
     }
@@ -242,6 +256,11 @@ impl TempStateDir {
         std::fs::create_dir_all(root.join("recovery"))
             .map_err(|e| format!("create temp state dir {}: {e}", root.display()))?;
         Ok(Self { root })
+    }
+
+    /// Takes over a state directory another process materialized; it is removed on drop.
+    fn adopt(root: PathBuf) -> Self {
+        Self { root }
     }
 
     fn root(&self) -> &Path {
@@ -957,7 +976,7 @@ async fn measure_idle_shell(
 
 // ---- bench ui (UB2 tabs, UB6 tabs, UB9 memory, UB10 open/save/autosave) --------------------
 
-/// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize`.
+/// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme`.
 pub fn run_ui(config: UiConfig) -> Result<Value, String> {
     let config = config.validate()?;
     let timeout_secs = match config.script {
@@ -969,6 +988,7 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
             60 + u64::from(config.iterations + config.warmup) / 10
         }
+        UiScript::Theme => 120 + u64::from(config.iterations + config.warmup) / 10,
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
     match config.script {
@@ -979,6 +999,7 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
             run_chrome(config)
         }
+        UiScript::Theme => run_theme(config),
     }
 }
 
@@ -3004,6 +3025,307 @@ fn run_chrome(config: UiConfig) -> Result<Value, String> {
     )
 }
 
+// ---- Theme script (U3.8: UB7) --------------------------------------------------------------
+
+/// Frames between theme switches in the `theme` script.
+pub const THEME_SWITCH_PERIOD: u32 = 30;
+/// Frames before and after a switch inside its measured window: ten around the switch (UB7).
+const THEME_WINDOW_BEFORE: u32 = 5;
+const THEME_WINDOW_AFTER: u32 = 5;
+/// The measured step, within a period, where the switch is dispatched.
+const THEME_SWITCH_AT: u32 = THEME_SWITCH_PERIOD / 2;
+
+/// The theme the `n`th switch (from 0) selects: Gray first, then back, from the default Graphite.
+fn theme_switch_target(n: u32) -> ThemeChoice {
+    if n.is_multiple_of(2) {
+        ThemeChoice::Gray
+    } else {
+        ThemeChoice::Graphite
+    }
+}
+
+enum ThemePhase {
+    Startup(u32),
+    Measuring(u32),
+    Done,
+}
+
+/// One switch's measured window.
+struct ThemeWindow {
+    max_present_interval_ns: u64,
+    sheet_paints: u64,
+}
+
+struct ThemeDriver {
+    config: UiConfig,
+    shell: Entity<Shell>,
+    ws: Entity<Workspace>,
+    docs: Vec<Entity<Document>>,
+    recovery_dir: PathBuf,
+    phase: ThemePhase,
+    acc: FrameAccumulator,
+    window_start: Option<Box<FrameDurationSnapshot>>,
+    windows: Vec<ThemeWindow>,
+    switches: u32,
+    /// The theme the last switch must have produced, checked one frame later.
+    expected: Option<ThemeChoice>,
+    paints_at_switch: u64,
+    mismatches: u32,
+    renders_start: ShellRenderSnapshot,
+    draws_start: u64,
+    started: Instant,
+    outcome: Outcome,
+}
+
+impl ThemeDriver {
+    fn total_sheet_paints(&self, cx: &App) -> u64 {
+        self.docs
+            .iter()
+            .filter_map(|d| d.read(cx).canvas().read(cx).overlay())
+            .map(|o| o.read(cx).sheet_paint_count(cx))
+            .sum()
+    }
+
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, ThemePhase::Done) {
+            ThemePhase::Startup(remaining) => {
+                self.phase = if remaining > 0 {
+                    ThemePhase::Startup(remaining - 1)
+                } else {
+                    ThemePhase::Measuring(0)
+                };
+                self.ws.update(cx, |_, cx| cx.notify());
+                true
+            }
+            ThemePhase::Measuring(step) => {
+                let warmup = self.config.warmup;
+                let last = warmup + self.config.iterations;
+                if step == warmup {
+                    let snapshot = window.frame_duration_snapshot();
+                    self.draws_start = snapshot.draw_duration_histogram.len();
+                    self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
+                    self.started = Instant::now();
+                }
+                // Actions dispatch through GPUI's effect queue, so a switch is checked one frame
+                // later.
+                if let Some(expected) = self.expected.take()
+                    && cx.global::<ActiveTheme>().choice != expected
+                {
+                    self.mismatches += 1;
+                }
+                if step == last {
+                    let report = self.build_report(window, cx);
+                    *self.outcome.borrow_mut() = Some(report);
+                    window.on_next_frame(|_, cx| cx.quit());
+                    return false;
+                }
+                if step >= warmup {
+                    let m = (step - warmup) % THEME_SWITCH_PERIOD;
+                    if m == THEME_SWITCH_AT - THEME_WINDOW_BEFORE {
+                        self.window_start = Some(Box::new(window.frame_duration_snapshot()));
+                    }
+                    if m == THEME_SWITCH_AT {
+                        let choice = theme_switch_target(self.switches);
+                        self.switches += 1;
+                        self.paints_at_switch = self.total_sheet_paints(cx);
+                        self.expected = Some(choice);
+                        window.dispatch_action(Box::new(SetTheme { choice }), cx);
+                    }
+                    if m == THEME_SWITCH_AT + THEME_WINDOW_AFTER
+                        && let Some(start) = self.window_start.take()
+                    {
+                        let end = window.frame_duration_snapshot();
+                        let spanned = self.acc.record_span(&start, &end);
+                        let present = stats::delta(
+                            &end.present_interval_histogram,
+                            &start.present_interval_histogram,
+                        );
+                        match (spanned, present) {
+                            (Ok(_), Some(present)) => {
+                                let sheet_paints = self
+                                    .total_sheet_paints(cx)
+                                    .saturating_sub(self.paints_at_switch);
+                                self.windows.push(ThemeWindow {
+                                    max_present_interval_ns: if present.is_empty() {
+                                        0
+                                    } else {
+                                        present.max()
+                                    },
+                                    sheet_paints,
+                                });
+                            }
+                            (Err(error), _) => return self.fail(error, window),
+                            (_, None) => {
+                                return self.fail(
+                                    "present-interval histogram subtraction failed".into(),
+                                    window,
+                                );
+                            }
+                        }
+                    }
+                }
+                // Every step draws a frame, so the present intervals around a switch are the
+                // refresh cadence plus whatever the switch costs.
+                self.ws.update(cx, |_, cx| cx.notify());
+                self.phase = ThemePhase::Measuring(step + 1);
+                true
+            }
+            ThemePhase::Done => false,
+        }
+    }
+
+    fn fail(&mut self, error: String, window: &Window) -> bool {
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn build_report(&mut self, window: &Window, cx: &App) -> Result<Value, String> {
+        let end = window.frame_duration_snapshot();
+        let draws = end
+            .draw_duration_histogram
+            .len()
+            .saturating_sub(self.draws_start);
+        let refresh_nanos = window
+            .refresh_interval(cx)
+            .map(|interval| interval.as_nanos() as u64);
+        let renders = ShellRenderSnapshot::capture(&self.shell, cx).delta(&self.renders_start);
+
+        let mut metrics = Map::new();
+        let mut warnings = self.acc.write_metrics(&mut metrics, window, cx, 0.0);
+        if let Some(refresh) = refresh_nanos {
+            metrics.insert(
+                "present_intervals_over_2_refreshes".into(),
+                json!(stats::count_over_refreshes(
+                    &self.acc.present_interval,
+                    refresh,
+                    2.0
+                )),
+            );
+            let worst = self
+                .windows
+                .iter()
+                .map(|w| w.max_present_interval_ns)
+                .max()
+                .unwrap_or(0);
+            metrics.insert(
+                "switch_max_present_interval_refreshes".into(),
+                json!(round(worst as f64 / refresh as f64)),
+            );
+        }
+        metrics.insert("theme_switches".into(), json!(self.switches));
+        metrics.insert("switch_windows".into(), json!(self.windows.len()));
+        metrics.insert("theme_mismatches".into(), json!(self.mismatches));
+        let paints: Vec<u64> = self.windows.iter().map(|w| w.sheet_paints).collect();
+        metrics.insert(
+            "sheet_paints_per_switch".into(),
+            json!({
+                "min": paints.iter().min().copied().unwrap_or(0),
+                "max": paints.iter().max().copied().unwrap_or(0),
+            }),
+        );
+        memory_metrics(&mut metrics);
+
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during the theme script".into());
+        }
+        if self.acc.present_interval.is_empty() {
+            warnings.push("no present intervals were recorded in the switch windows".into());
+        }
+        let expected_switches = self.config.iterations / THEME_SWITCH_PERIOD;
+        if self.windows.len() as u32 != expected_switches {
+            warnings.push(format!(
+                "measured {} switch windows, expected {expected_switches}",
+                self.windows.len()
+            ));
+        }
+        if self.mismatches > 0 {
+            warnings.push(format!(
+                "{} switches did not leave the expected theme active",
+                self.mismatches
+            ));
+        }
+        if paints.iter().any(|&p| p != 1) {
+            warnings.push(format!(
+                "a switch did not repaint the open sheet exactly once (per-switch sheet paints {}..={})",
+                paints.iter().min().copied().unwrap_or(0),
+                paints.iter().max().copied().unwrap_or(0)
+            ));
+        }
+        let mut details = Map::new();
+        details.insert(
+            "refresh_interval_ms".into(),
+            json!(refresh_nanos.map(|r| round(r as f64 / 1e6))),
+        );
+        details.insert("switch_period_frames".into(), json!(THEME_SWITCH_PERIOD));
+        details.insert(
+            "window_frames_around_switch".into(),
+            json!(THEME_WINDOW_BEFORE + THEME_WINDOW_AFTER),
+        );
+        details.insert(
+            "per_switch_max_present_interval_ms".into(),
+            json!(
+                self.windows
+                    .iter()
+                    .map(|w| round(w.max_present_interval_ns as f64 / 1e6))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        details.insert("view_renders".into(), renders.to_json());
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": self.config.to_json(),
+            "environment": environment(window, cx),
+            "frames": {
+                "drawn": draws,
+                "on_time": self.acc.on_time,
+                "late": self.acc.late,
+                "unmeasured": self.acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "details": details,
+            "warnings": warnings,
+            "metrics": metrics,
+        }))
+    }
+}
+
+fn run_theme(config: UiConfig) -> Result<Value, String> {
+    mount_shell(
+        "ui-theme",
+        config.sheet,
+        config.docs,
+        config.size,
+        move |mounted, outcome| {
+            let driver = Rc::new(RefCell::new(ThemeDriver {
+                config,
+                shell: mounted.shell,
+                ws: mounted.ws,
+                docs: mounted.docs,
+                recovery_dir: mounted.recovery_dir,
+                phase: ThemePhase::Startup(3),
+                acc: FrameAccumulator::new(),
+                window_start: None,
+                windows: Vec::new(),
+                switches: 0,
+                expected: None,
+                paints_at_switch: 0,
+                mismatches: 0,
+                renders_start: ShellRenderSnapshot::default(),
+                draws_start: 0,
+                started: Instant::now(),
+                outcome,
+            }));
+            (
+                driver,
+                ThemeDriver::step as fn(&mut ThemeDriver, &mut Window, &mut App) -> bool,
+            )
+        },
+    )
+}
+
 // ---- bench run --shell (UB5) ---------------------------------------------------------------
 
 /// Configuration for `bench run --shell` (UB5): the full shell around a real `SheetCanvas`.
@@ -3345,6 +3667,136 @@ fn report_ready_after_first_frame(window: &Window, outcome: Outcome) {
     });
 }
 
+// ---- bench start --home --recent N (U3.8: UB1 Home) ------------------------------------------
+
+/// The recent-files state `bench start --home --recent N` launches over. The preview is built
+/// once, from a `10k` document, so each card carries the capped worst case (`MAX_PREVIEW_PRIMITIVES`,
+/// `U4.6`). [`HomeSeed::materialize`] writes a fresh state directory for every run, before the
+/// timed spawn, because the child deletes its state directory on quit.
+pub struct HomeSeed {
+    recent: usize,
+    preview: Option<PreviewSummary>,
+    parts: u32,
+    doc_bytes: Vec<u8>,
+}
+
+impl HomeSeed {
+    pub fn new(recent: usize) -> Result<Self, String> {
+        if recent == 0 || recent > omnia_app::persist::RECENT_FILES_MAX {
+            return Err(format!(
+                "--recent must be 1..={} (UK13)",
+                omnia_app::persist::RECENT_FILES_MAX
+            ));
+        }
+        let big = build_doc(Sheet::Stress(StressSheet::Parts10k), 0)?;
+        let preview = PreviewSummary::from_doc(&big);
+        let parts = u32::try_from(big.part_count()).map_err(|_| "part count overflows u32")?;
+        let (doc_bytes, _) = files::serialize_doc(&Doc::new()).map_err(|e| format!("{e:?}"))?;
+        Ok(Self {
+            recent,
+            preview,
+            parts,
+            doc_bytes,
+        })
+    }
+
+    /// Primitives (boxes plus wire runs) in each card's preview.
+    pub fn preview_primitives(&self) -> usize {
+        self.preview.as_ref().map_or(0, PreviewSummary::len)
+    }
+
+    pub fn recent(&self) -> usize {
+        self.recent
+    }
+
+    /// Writes a fresh isolated state directory holding `recent` existing `.omnia` files and a
+    /// `recent.ron` naming them, newest first, and returns its root. The child owns the directory.
+    pub fn materialize(&self) -> Result<PathBuf, String> {
+        let state = TempStateDir::new("start-home")?;
+        let designs = state.root().join("designs");
+        std::fs::create_dir_all(&designs).map_err(|e| format!("create designs dir: {e}"))?;
+        let now = SystemTime::now();
+        let mut recent = RecentFiles::default();
+        // `record` puts the entry first, so record the oldest first.
+        for i in (0..self.recent).rev() {
+            let path = designs.join(format!("design-{i:02}.omnia"));
+            files::save_bytes(&path, &self.doc_bytes)
+                .map_err(|e| format!("write {}: {e:?}", path.display()))?;
+            recent.record(RecentEntry {
+                path,
+                opened: now - Duration::from_secs(60 * (i as u64 + 1)),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: self.parts,
+                preview: self.preview.clone(),
+            });
+        }
+        recent
+            .save(&state.root().join("recent.ron"))
+            .map_err(|e| format!("write recent.ron: {e:?}"))?;
+        let root = state.root().to_path_buf();
+        // The child adopts the directory; do not clean it up here.
+        std::mem::forget(state);
+        Ok(root)
+    }
+}
+
+/// Removes a state directory the parent materialized, in case the child died before cleaning it.
+pub fn remove_home_state(root: &Path) {
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The child of `bench start --home --recent N`: mounts `Shell` on Home over the seeded state in
+/// `state_root`, loading `recent.ron` the way app startup does, prints [`READY_LINE`] once its
+/// first frame has been drawn and presented, and quits.
+pub fn start_child_home(
+    window_size: (f32, f32),
+    state_root: PathBuf,
+    recent: usize,
+) -> Result<(), String> {
+    watchdog("start child --home", Duration::from_secs(30));
+    let state = Rc::new(TempStateDir::adopt(state_root));
+    let state_for_app = state.clone();
+    let result = run_shell_app("start --home", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        // The real startup read of `recent.ron` (`install_recent_files`), inside the timed span.
+        let loaded = RecentFiles::load_or_default(&state_for_app.root().join("recent.ron"));
+        if let Some(error) = loaded.error() {
+            return Err(format!("recent.ron is unreadable: {error:?}"));
+        }
+        let recent_files = loaded.into_value();
+        if recent_files.len() != recent {
+            return Err(format!(
+                "recent.ron holds {} entries, expected {recent}",
+                recent_files.len()
+            ));
+        }
+        cx.set_global(recent_files);
+        let options = shell_window_options(window_size, cx, false);
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(window_size.0), px(window_size.1)));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new_on_home(ws, None, window, cx));
+            let cards = shell.read(cx).home().read(cx).recent_entries().len();
+            if cards != recent {
+                *outcome.borrow_mut() = Some(Err(format!(
+                    "Home shows {cards} recent cards, expected {recent}"
+                )));
+                cx.quit();
+                return shell;
+            }
+            report_ready_after_first_frame(window, outcome);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+    drop(state);
+    result.map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3360,6 +3812,63 @@ mod tests {
         assert_eq!(UiScript::Open.default_docs(), 1);
         assert_eq!(UiScript::Save.default_docs(), 1);
         assert_eq!(UiScript::Autosave.default_docs(), 1);
+    }
+
+    #[test]
+    fn u3_8_theme_script_defaults_validation_and_switch_schedule() {
+        let script = UiScript::parse("theme").expect("theme script");
+        assert!(!script.is_chrome());
+        assert_eq!(script.default_docs(), 1);
+        assert_eq!(script.default_iterations(), 600);
+        assert_eq!(script.default_warmup(), 60);
+        // Twenty switches fit in the default span, and their windows never overlap.
+        assert_eq!(script.default_iterations() / THEME_SWITCH_PERIOD, 20);
+        const {
+            assert!(THEME_SWITCH_AT >= THEME_WINDOW_BEFORE);
+            assert!(THEME_SWITCH_AT + THEME_WINDOW_AFTER < THEME_SWITCH_PERIOD);
+        }
+        assert_eq!(theme_switch_target(0), ThemeChoice::Gray);
+        assert_eq!(theme_switch_target(1), ThemeChoice::Graphite);
+        let base = UiConfig {
+            sheet: Sheet::Stress(StressSheet::Parts1k),
+            script,
+            docs: 1,
+            iterations: 600,
+            warmup: 60,
+            size: SHELL_WINDOW,
+        };
+        assert!(base.validate().is_ok());
+        assert!(
+            UiConfig {
+                iterations: THEME_SWITCH_PERIOD - 1,
+                ..base
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn u3_8_home_seed_writes_recent_entries_that_load_back_as_existing_files() {
+        assert!(HomeSeed::new(0).is_err());
+        assert!(HomeSeed::new(omnia_app::persist::RECENT_FILES_MAX + 1).is_err());
+        let seed = HomeSeed::new(20).expect("seed");
+        assert_eq!(seed.recent(), 20);
+        assert!(seed.preview_primitives() > 0);
+        let root = seed.materialize().expect("materialize");
+        let loaded = RecentFiles::load(&root.join("recent.ron")).expect("recent.ron loads");
+        assert_eq!(loaded.len(), 20);
+        assert!(loaded.entries().iter().all(|e| e.path.is_file()));
+        assert!(loaded.entries().iter().all(|e| e.preview.is_some()));
+        // Newest first, strictly.
+        assert!(
+            loaded
+                .entries()
+                .windows(2)
+                .all(|pair| pair[0].opened > pair[1].opened)
+        );
+        remove_home_state(&root);
+        assert!(!root.exists());
     }
 
     #[test]
@@ -3992,6 +4501,69 @@ mod tests {
             assert!(recovery_dir_is_empty(&state.recovery_dir()));
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("tabs report is compare-compatible");
+            assert!(cmp.passed());
+        }
+
+        #[test]
+        fn headless_theme_driver_switches_graphite_and_gray_and_reports_ub7() {
+            let state = TempStateDir::new("headless-theme").expect("temp dir");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let docs = cx.update(|window, cx| {
+                let entity = cx.new(|_| doc);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                    })
+                    .expect("open tab");
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                vec![handle]
+            });
+            cx.run_until_parked();
+
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::Theme,
+                docs: 1,
+                iterations: 2 * THEME_SWITCH_PERIOD,
+                warmup: 4,
+                size: SHELL_WINDOW,
+            };
+            let driver = Rc::new(RefCell::new(ThemeDriver {
+                config,
+                shell,
+                ws,
+                docs,
+                recovery_dir: state.recovery_dir(),
+                phase: ThemePhase::Startup(2),
+                acc: FrameAccumulator::new(),
+                window_start: None,
+                windows: Vec::new(),
+                switches: 0,
+                expected: None,
+                paints_at_switch: 0,
+                mismatches: 0,
+                renders_start: ShellRenderSnapshot::default(),
+                draws_start: 0,
+                started: Instant::now(),
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver, ThemeDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert_eq!(report["config"]["script"], json!("theme"));
+            assert_eq!(report["metrics"]["theme_switches"], json!(2));
+            assert_eq!(report["metrics"]["switch_windows"], json!(2));
+            // UTC-theme: both switches took effect (Graphite -> Gray -> Graphite).
+            assert_eq!(report["metrics"]["theme_mismatches"], json!(0));
+            assert_eq!(report["details"]["window_frames_around_switch"], json!(10));
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                .expect("theme report is compare-compatible");
             assert!(cmp.passed());
         }
 

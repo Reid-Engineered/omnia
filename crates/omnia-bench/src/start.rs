@@ -9,6 +9,7 @@ use crate::compare::SCHEMA;
 use crate::harness::READY_LINE;
 use crate::scene::Sheet;
 use crate::stats::round;
+use crate::ui;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -24,11 +25,14 @@ pub struct StartConfig {
     pub runs: u32,
     /// UB1: the child mounts the full shell (`Shell` + `Workspace`) on an empty sheet.
     pub shell: bool,
+    /// U3.8 (UB1): the child opens Home over this many seeded recent files.
+    pub home_recent: Option<usize>,
 }
 
 pub fn start(config: StartConfig) -> Result<Value, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let mut samples_ms = Vec::with_capacity(config.runs as usize);
+    let seed = config.home_recent.map(ui::HomeSeed::new).transpose()?;
     for run in 0..config.runs {
         let size = format!("{}x{}", config.size.0, config.size.1);
         let mut args = vec![
@@ -40,6 +44,13 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         ];
         if config.shell {
             args.push("--shell");
+        }
+        // A fresh state directory per run, written before the timed spawn.
+        let state_dir = seed.as_ref().map(ui::HomeSeed::materialize).transpose()?;
+        let recent_text = config.home_recent.map(|n| n.to_string());
+        if let (Some(dir), Some(recent)) = (&state_dir, &recent_text) {
+            args.extend(["--home", "--recent", recent, "--state"]);
+            args.push(dir.to_str().ok_or("state directory is not UTF-8")?);
         }
         let begin = Instant::now();
         let mut child = Command::new(&exe)
@@ -63,13 +74,20 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
             Ok(at) => at,
             Err(_) => {
                 let _ = child.kill();
+                if let Some(dir) = &state_dir {
+                    ui::remove_home_state(dir);
+                }
                 return Err(format!(
                     "run {run}: no first frame within {CHILD_TIMEOUT:?}"
                 ));
             }
         };
         samples_ms.push(ready.duration_since(begin).as_secs_f64() * 1000.0);
-        wait_for_exit(&mut child, run)?;
+        let exited = wait_for_exit(&mut child, run);
+        if let Some(dir) = &state_dir {
+            ui::remove_home_state(dir);
+        }
+        exited?;
     }
 
     let mut sorted = samples_ms.clone();
@@ -81,6 +99,9 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         "config": {
             "sheet": config.sheet.name(),
             "shell": config.shell,
+            "home": config.home_recent.is_some(),
+            "recent": config.home_recent,
+            "preview_primitives": seed.as_ref().map(ui::HomeSeed::preview_primitives),
             "runs": config.runs,
             "window_logical": [config.size.0, config.size.1],
         },
