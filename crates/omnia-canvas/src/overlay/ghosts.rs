@@ -138,6 +138,14 @@ pub(super) struct GhostPaintParams<'a> {
     pub masks: &'a Masks,
     pub text_cache: Option<&'a std::cell::RefCell<crate::sheet::text::TextCache>>,
     pub scope: Option<&'a dyn OverlayPaintScope>,
+    pub always_draw_sprites: bool,
+}
+
+impl GhostPaintParams<'_> {
+    #[inline]
+    pub(super) fn use_lod_boxes(&self) -> bool {
+        lod::use_symbol_boxes(self.doc.part_count(), self.always_draw_sprites)
+    }
 }
 
 /// Result of transforming a world point by an [`Isometry`] or offset without overflowing `i32`.
@@ -506,12 +514,13 @@ impl GhostPalette {
 pub(super) fn paint_symbol_shape(
     shape: Shape<'_>,
     color: Hsla,
+    use_lod_boxes: bool,
     sf: f32,
     scope: Option<&dyn OverlayPaintScope>,
     window: &mut Window,
     cx: &App,
 ) {
-    if lod::symbol_box(shape.logical_side) {
+    if use_lod_boxes && lod::symbol_box(shape.logical_side) {
         let side = stroke_device_px(shape.logical_side, sf);
         let scale = f64::from(sf);
         paint_quad_scoped(
@@ -724,6 +733,7 @@ fn paint_ghost_part_fg(
         paint_symbol_shape(
             shape,
             palette.ink_for(ghost.in_bounds),
+            params.use_lod_boxes(),
             params.sf,
             params.scope,
             window,
@@ -953,9 +963,10 @@ pub(super) fn paint_ghosts(
                         params
                             .masks
                             .symbol_at(symbol, at, orient, params.camera, params.sf);
+                    let use_lod_boxes = params.use_lod_boxes();
                     let show_pins = shape
                         .as_ref()
-                        .is_some_and(|s| !lod::symbol_box(s.logical_side));
+                        .is_some_and(|s| !use_lod_boxes || !lod::symbol_box(s.logical_side));
                     if show_pins {
                         for (idx, pin) in def.pins.iter().enumerate() {
                             let world_pin = part_world_pin(at, orient, pin.at);
@@ -986,6 +997,7 @@ pub(super) fn paint_ghosts(
                         paint_symbol_shape(
                             shape,
                             palette.ink_for(in_bounds),
+                            use_lod_boxes,
                             params.sf,
                             params.scope,
                             window,
@@ -1598,6 +1610,7 @@ mod tests {
                 masks: &self.masks,
                 text_cache: None,
                 scope: Some(self.scope.as_ref()),
+                always_draw_sprites: false,
             };
             let preview = match &self.preview {
                 OwnedPreview::None => GhostPreview::None,
@@ -1855,6 +1868,7 @@ mod tests {
                             masks: &self.masks,
                             text_cache: None,
                             scope: Some(self.scope.as_ref()),
+                            always_draw_sprites: false,
                         };
                         let preview = match &self.preview {
                             OwnedPreview::None => GhostPreview::None,
@@ -2374,6 +2388,7 @@ mod tests {
                             masks: &self.masks,
                             text_cache: None,
                             scope: Some(self.scope.as_ref()),
+                            always_draw_sprites: false,
                         };
                         let preview = match &self.preview {
                             OwnedPreview::Paste { clip, at, orient } => GhostPreview::Paste {

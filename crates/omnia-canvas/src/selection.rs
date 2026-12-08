@@ -301,6 +301,12 @@ impl SelectionState {
         self.hovered
     }
 
+    /// Nearest item hit at `world` under K14 tolerance, reusing `self.scratch`.
+    pub fn hit_test_at(&mut self, doc: &Doc, camera: &Camera, world: Pt) -> Option<ItemId> {
+        let tol = hit_tolerance_nm(camera);
+        hit_test(doc, world, tol, &mut self.scratch).map(|hit| hit.item)
+    }
+
     pub fn rubber_band(&self) -> Option<RubberBand> {
         self.rubber_band
     }

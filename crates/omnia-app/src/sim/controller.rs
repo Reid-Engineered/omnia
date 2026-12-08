@@ -16,7 +16,7 @@ use omnia_doc::{Doc, DocLineage, EmbeddedSimBinding, ParamValue, PartId, Primiti
 use omnia_sim::{
     AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, MAX_PROBES, ProbeSpec,
     SampleRing, SampleRingConsumer, SimEngine, SimError, SimResult, SimRunHandle,
-    SimState as EngineState, SolverOptions, StaleBindings, blocks_run, run_erc,
+    SimState as EngineState, SolverOptions, StaleBindings, Trace, TraceKind, blocks_run, run_erc,
 };
 use omnia_symbols::{SymbolClass, SymbolLibrary};
 use std::{
@@ -959,6 +959,18 @@ impl SimController {
         .detach();
     }
 
+    /// Returns the final sample timestamp across transient traces in `result`, if any.
+    fn final_transient_time_s(result: &SimResult) -> Option<f64> {
+        result
+            .traces()
+            .filter_map(|(_, trace)| match trace {
+                Trace::Real(TraceKind::Transient, samples) => samples.last().map(|s| s.t),
+                _ => None,
+            })
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .reduce(f64::max)
+    }
+
     /// Joins a completed handle off the UI thread and stores its [`SimResult`].
     fn reap_completed(
         &self,
@@ -975,6 +987,11 @@ impl SimController {
                 }
                 match result {
                     Ok(sim_result) => {
+                        if let (SimPhase::Completed { sim_time_s }, Some(final_t)) =
+                            (&mut this.phase, Self::final_transient_time_s(&sim_result))
+                        {
+                            *sim_time_s = sim_time_s.max(final_t);
+                        }
                         this.last_result = Some(sim_result);
                         this.result_version += 1;
                         cx.emit(SimEvent::StateChanged);
@@ -2038,6 +2055,135 @@ mod tests {
             let c = controller.read(cx);
             assert_eq!(c.phase(), &SimPhase::Stale);
             assert!(c.last_result().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn s3_6_reap_completed_sets_final_transient_sim_time_and_leaves_op_none(
+        cx: &mut TestAppContext,
+    ) {
+        use omnia_sim::Sample;
+
+        struct TraceHandle {
+            inner: Arc<FakeInner>,
+            ir: Arc<CircuitIr>,
+            analysis: Analysis,
+        }
+        impl SimRunHandle for TraceHandle {
+            fn state(&self) -> EngineState {
+                if self.inner.completed.load(Ordering::SeqCst) {
+                    EngineState::Completed
+                } else {
+                    match self.analysis {
+                        Analysis::Tran { .. } => EngineState::Running {
+                            sim_time_s: 0.030,
+                            progress: None,
+                        },
+                        _ => EngineState::Running {
+                            sim_time_s: 0.0,
+                            progress: None,
+                        },
+                    }
+                }
+            }
+            fn pause(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+            fn resume(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+            fn cancel(&self) {}
+            fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
+                let mut res = SimResult::new(&self.ir);
+                match self.analysis {
+                    Analysis::Tran { .. } => {
+                        res.store_real(
+                            "V(N1)",
+                            TraceKind::Transient,
+                            &[Sample { t: 0.0, y: 0.0 }, Sample { t: 0.040, y: 1.0 }],
+                        )
+                        .unwrap();
+                    }
+                    _ => {
+                        res.store_real(
+                            "V(N1)",
+                            TraceKind::OperatingPoint,
+                            &[Sample { t: 0.0, y: 1.0 }],
+                        )
+                        .unwrap();
+                    }
+                }
+                Ok(res)
+            }
+        }
+        struct TraceEngine {
+            inner: Arc<FakeInner>,
+        }
+        impl SimEngine for TraceEngine {
+            fn kind(&self) -> EngineKind {
+                EngineKind::RisC
+            }
+            fn start(
+                &self,
+                ir: Arc<CircuitIr>,
+                analysis: Analysis,
+                _probes: Vec<ProbeSpec>,
+                _rings: Vec<SampleRingProducer>,
+            ) -> Result<Box<dyn SimRunHandle>, SimError> {
+                Ok(Box::new(TraceHandle {
+                    inner: self.inner.clone(),
+                    ir,
+                    analysis,
+                }))
+            }
+        }
+
+        let inner = Arc::new(FakeInner::default());
+        let factory_inner = inner.clone();
+        let (controller, cx) = cx.add_window_view(|_, _| {
+            SimController::with_factory(Arc::new(move |_| {
+                Box::new(TraceEngine {
+                    inner: factory_inner.clone(),
+                }) as Box<dyn SimEngine>
+            }))
+        });
+        let doc = empty_doc(cx);
+
+        // 1. Transient run finishes at t = 0.040 s even though last Running poll showed 0.030 s.
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_analysis(AnalysisChoice::Transient, cx);
+                c.run(&doc, cx);
+            });
+        });
+        cx.run_until_parked();
+        inner.completed.store(true, Ordering::SeqCst);
+        cx.executor().advance_clock(POLL_INTERVAL * 2);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                controller.read(cx).phase(),
+                &SimPhase::Completed { sim_time_s: 0.040 }
+            );
+        });
+
+        // 2. OperatingPoint leaves Completed { sim_time_s: 0.0 }.
+        inner.completed.store(false, Ordering::SeqCst);
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_analysis(AnalysisChoice::DcOp, cx);
+                c.run(&doc, cx);
+            });
+        });
+        cx.run_until_parked();
+        inner.completed.store(true, Ordering::SeqCst);
+        cx.executor().advance_clock(POLL_INTERVAL * 2);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                controller.read(cx).phase(),
+                &SimPhase::Completed { sim_time_s: 0.0 }
+            );
         });
     }
 }
