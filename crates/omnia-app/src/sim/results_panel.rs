@@ -31,6 +31,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     path::PathBuf,
+    rc::Rc,
 };
 
 const MAX_PLOT_BUCKETS: usize = 512;
@@ -306,7 +307,11 @@ pub fn compute_measurements(result: &SimResult) -> Vec<MeasurementRow> {
                 }
             }
             Trace::Ac(samples) => {
-                let dc_gain_db = samples.first().and_then(|s| mag_to_db(s.magnitude));
+                let dc_gain_db = samples
+                    .iter()
+                    .filter(|s| s.hz.is_finite() && s.hz > 0.0)
+                    .min_by(|a, b| a.hz.total_cmp(&b.hz))
+                    .and_then(|s| mag_to_db(s.magnitude));
                 let peak_db = samples
                     .iter()
                     .filter_map(|s| mag_to_db(s.magnitude))
@@ -405,11 +410,20 @@ fn write_real_csv(out: &mut String, x_header: &str, traces: &[(&str, &[Sample])]
     axes.sort_by(f64::total_cmp);
     axes.dedup_by(|a, b| a.to_bits() == b.to_bits());
 
-    let mut cursors = vec![0usize; traces.len()];
+    let sorted_traces: Vec<Vec<Sample>> = traces
+        .iter()
+        .map(|(_, samples)| {
+            let mut copy = samples.to_vec();
+            copy.sort_by(|a, b| normalize_zero(a.t).total_cmp(&normalize_zero(b.t)));
+            copy
+        })
+        .collect();
+
+    let mut cursors = vec![0usize; sorted_traces.len()];
     for x in axes {
         push_csv_number(out, x);
         let x_bits = x.to_bits();
-        for (idx, (_, samples)) in traces.iter().enumerate() {
+        for (idx, samples) in sorted_traces.iter().enumerate() {
             out.push(',');
             while cursors[idx] < samples.len()
                 && normalize_zero(samples[cursors[idx]].t).total_cmp(&x) == std::cmp::Ordering::Less
@@ -459,11 +473,20 @@ fn write_ac_csv(out: &mut String, traces: &[(&str, &[AcSample])]) {
     axes.sort_by(f64::total_cmp);
     axes.dedup_by(|a, b| a.to_bits() == b.to_bits());
 
-    let mut cursors = vec![0usize; traces.len()];
+    let sorted_traces: Vec<Vec<AcSample>> = traces
+        .iter()
+        .map(|(_, samples)| {
+            let mut copy = samples.to_vec();
+            copy.sort_by(|a, b| normalize_zero(a.hz).total_cmp(&normalize_zero(b.hz)));
+            copy
+        })
+        .collect();
+
+    let mut cursors = vec![0usize; sorted_traces.len()];
     for hz in axes {
         push_csv_number(out, hz);
         let hz_bits = hz.to_bits();
-        for (idx, (_, samples)) in traces.iter().enumerate() {
+        for (idx, samples) in sorted_traces.iter().enumerate() {
             while cursors[idx] < samples.len()
                 && normalize_zero(samples[cursors[idx]].hz).total_cmp(&hz)
                     == std::cmp::Ordering::Less
@@ -564,7 +587,7 @@ struct DiagnosticEntry {
 
 enum ResultPayload {
     Replace {
-        plot: Option<PlotModel>,
+        plot: Option<Rc<PlotModel>>,
         measurements: Vec<MeasurementRow>,
         csv_cache: Option<String>,
     },
@@ -584,10 +607,10 @@ pub struct ResultsSyncPatch {
 /// Bottom-dock Results view (`S3.5`; `SD4`, `SD13`, `UK11`, `UB3`).
 pub struct ResultsPanel {
     active_tab: ResultsTab,
-    plot: Option<PlotModel>,
+    plot: Option<Rc<PlotModel>>,
     measurements: Vec<MeasurementRow>,
     csv_cache: Option<String>,
-    hidden_traces: BTreeSet<String>,
+    hidden_traces: Rc<BTreeSet<String>>,
     diagnostics: Vec<ErcDiagnostic>,
     failure: Option<SimFailure>,
     stale: bool,
@@ -616,7 +639,7 @@ impl ResultsPanel {
             plot: None,
             measurements: Vec::new(),
             csv_cache: None,
-            hidden_traces: BTreeSet::new(),
+            hidden_traces: Rc::new(BTreeSet::new()),
             diagnostics: Vec::new(),
             failure: None,
             stale: false,
@@ -637,7 +660,7 @@ impl ResultsPanel {
     }
 
     pub fn plot_model(&self) -> Option<&PlotModel> {
-        self.plot.as_ref()
+        self.plot.as_deref()
     }
 
     pub fn measurements(&self) -> &[MeasurementRow] {
@@ -678,8 +701,9 @@ impl ResultsPanel {
 
     /// Toggles visibility of trace `name` in the waveform plot.
     pub fn toggle_trace(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !self.hidden_traces.remove(name) {
-            self.hidden_traces.insert(name.to_owned());
+        let hidden = Rc::make_mut(&mut self.hidden_traces);
+        if !hidden.remove(name) {
+            hidden.insert(name.to_owned());
         }
         cx.notify();
     }
@@ -689,11 +713,11 @@ impl ResultsPanel {
     pub fn set_result(&mut self, result: Option<&SimResult>, stale: bool, cx: &mut Context<Self>) {
         match result {
             Some(res) => {
-                self.plot = PlotModel::from_result(res);
+                self.plot = PlotModel::from_result(res).map(Rc::new);
                 self.measurements = compute_measurements(res);
                 let csv = export_csv(res);
                 self.csv_cache = (!csv.is_empty()).then_some(csv);
-                self.hidden_traces.clear();
+                Rc::make_mut(&mut self.hidden_traces).clear();
                 self.failure = None;
                 self.stale = stale;
                 self.export_status = None;
@@ -702,7 +726,7 @@ impl ResultsPanel {
                 self.plot = None;
                 self.measurements.clear();
                 self.csv_cache = None;
-                self.hidden_traces.clear();
+                Rc::make_mut(&mut self.hidden_traces).clear();
                 self.stale = stale;
                 self.export_status = None;
             }
@@ -751,13 +775,12 @@ impl ResultsPanel {
         }
     }
 
-    /// Emits [`ResultsPanelEvent::ExportCsv`] and prompts for a destination file path (`UG4`),
-    /// writing the CSV payload off the UI thread (`D8`).
+    /// Prompts for a destination file path (`UG4`), writes the CSV payload off the UI thread
+    /// (`D8`), and emits [`ResultsPanelEvent::ExportCsv`] on a successful write.
     pub fn export_csv_with_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(csv) = self.csv_cache.clone() else {
             return;
         };
-        cx.emit(ResultsPanelEvent::ExportCsv(csv.clone()));
         let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let rx = cx.prompt_for_new_path(&dir, Some("results.csv"));
         cx.spawn_in(window, async move |this, cx| {
@@ -771,9 +794,12 @@ impl ResultsPanel {
             {
                 chosen
             } else {
-                chosen.with_extension("csv")
+                let mut os = chosen.into_os_string();
+                os.push(".csv");
+                PathBuf::from(os)
             };
             let write_path = target.clone();
+            let csv_for_event = csv.clone();
             let write_res = cx
                 .background_executor()
                 .spawn(async move { std::fs::write(&write_path, csv.as_bytes()) })
@@ -783,10 +809,15 @@ impl ResultsPanel {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("results.csv");
-                panel.export_status = Some(match write_res {
-                    Ok(()) => format!("Exported {name}"),
-                    Err(err) => format!("Export failed: {err}"),
-                });
+                match write_res {
+                    Ok(()) => {
+                        panel.export_status = Some(format!("Exported {name}"));
+                        cx.emit(ResultsPanelEvent::ExportCsv(csv_for_event));
+                    }
+                    Err(err) => {
+                        panel.export_status = Some(format!("Export failed: {err}"));
+                    }
+                }
                 cx.notify();
             });
         })
@@ -832,7 +863,7 @@ impl ResultsPanel {
         let result_ver = controller.result_version();
         let next_result = (self.synced_result_version != Some(result_ver)).then(|| {
             if let Some(res) = controller.last_result() {
-                let plot = PlotModel::from_result(res);
+                let plot = PlotModel::from_result(res).map(Rc::new);
                 let measurements = compute_measurements(res);
                 let csv = export_csv(res);
                 let csv_cache = (!csv.is_empty()).then_some(csv);
@@ -901,7 +932,7 @@ impl ResultsPanel {
                     self.plot = plot;
                     self.measurements = measurements;
                     self.csv_cache = csv_cache;
-                    self.hidden_traces.clear();
+                    Rc::make_mut(&mut self.hidden_traces).clear();
                     self.export_status = None;
                     changed = true;
                 }
@@ -913,7 +944,7 @@ impl ResultsPanel {
                         self.plot = None;
                         self.measurements.clear();
                         self.csv_cache = None;
-                        self.hidden_traces.clear();
+                        Rc::make_mut(&mut self.hidden_traces).clear();
                         self.export_status = None;
                         changed = true;
                     }
@@ -1217,11 +1248,8 @@ impl ResultsPanel {
                                 div()
                                     .font_family("Source Code Pro")
                                     .text_size(px(10.5))
-                                    .text_color(theme::color(if visible {
-                                        active.text_primary
-                                    } else {
-                                        active.text_secondary
-                                    }))
+                                    // UQ1/UD20: Gray `text/secondary` on `bg/inset` is 4.43:1 (< 4.5:1); use `text/primary`.
+                                    .text_color(theme::color(active.text_primary))
                                     .child(name),
                             )
                     })),
@@ -1465,7 +1493,8 @@ impl ResultsPanel {
                                 .flex_none()
                                 .font_family("Source Code Pro")
                                 .text_size(px(10.5))
-                                .text_color(theme::color(active.text_secondary))
+                                // UQ1/UD20: Gray `text/secondary` on `bg/inset` is 4.43:1 (< 4.5:1); use `text/primary`.
+                                .text_color(theme::color(active.text_primary))
                                 .child(target_note),
                         )
                     })
@@ -1533,11 +1562,8 @@ fn action_button(
         .font_family("Inter")
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(11.5))
-        .text_color(theme::color(if disabled {
-            active.text_secondary
-        } else {
-            active.text_primary
-        }))
+        // UQ1/UD20: Gray `text/secondary` on `bg/inset` (disabled background) is 4.43:1 (< 4.5:1); use `text/primary`.
+        .text_color(theme::color(active.text_primary))
         .child(label);
     if disabled {
         base
@@ -2056,7 +2082,37 @@ mod tests {
     use omnia_sim::{Analysis, CircuitIr, ErcCode, ProbeSpec, SimEngine};
     use omnia_sim_risc::RiscEngine;
     use omnia_symbols::SymbolLibrary;
-    use std::{cell::RefCell, f64::consts::TAU, rc::Rc, sync::Arc};
+    use std::{
+        cell::RefCell,
+        f64::consts::TAU,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("omnia-s3-5-{label}-{}-{seq}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn empty_ir() -> CircuitIr {
         let doc = Doc::new();
@@ -2427,11 +2483,190 @@ mod tests {
         cx.simulate_click(csv_btn, gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(cx.did_prompt_for_new_path());
+        // Cancelling the Save dialog must emit no `ExportCsv` event or export status.
         cx.simulate_new_path_selection(|_| None);
         cx.run_until_parked();
-        assert!(matches!(
+        assert!(
+            !events
+                .borrow()
+                .iter()
+                .any(|e| matches!(e, ResultsPanelEvent::ExportCsv(_))),
+            "cancelling Save dialog must not emit ExportCsv"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(panel.read(cx).export_status(), None);
+        });
+
+        // Confirming a dotted filename without `.csv` appends `.csv` without dropping `.sweep`,
+        // writes the file, updates `export_status`, and emits `ExportCsv`.
+        let dir = TempDir::new("export");
+        let chosen = dir.path().join("rc.sweep");
+        let expected_path = dir.path().join("rc.sweep.csv");
+        cx.simulate_click(csv_btn, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(move |_| Some(chosen.clone()));
+        cx.run_until_parked();
+
+        let written = std::fs::read_to_string(&expected_path).expect("rc.sweep.csv written");
+        assert!(written.starts_with("time_s,"));
+        cx.update(|_, cx| {
+            let p = panel.read(cx);
+            assert_eq!(p.export_status(), Some("Exported rc.sweep.csv"));
+            assert_eq!(p.export_csv().as_deref(), Some(written.as_str()));
+        });
+        assert_eq!(
             events.borrow().last(),
-            Some(ResultsPanelEvent::ExportCsv(csv)) if csv.starts_with("time_s,")
-        ));
+            Some(&ResultsPanelEvent::ExportCsv(written))
+        );
+
+        // A write error sets `export_status` to `"Export failed: ..."` and emits no `ExportCsv`.
+        let event_count_before_err = events.borrow().len();
+        let bad_target = dir.path().join("missing-subdir").join("out.csv");
+        cx.simulate_click(csv_btn, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(move |_| Some(bad_target.clone()));
+        cx.run_until_parked();
+        assert_eq!(events.borrow().len(), event_count_before_err);
+        cx.update(|_, cx| {
+            assert!(
+                panel
+                    .read(cx)
+                    .export_status()
+                    .is_some_and(|s| s.starts_with("Export failed:"))
+            );
+        });
+    }
+
+    #[test]
+    fn s3_5_csv_fallback_merge_handles_unsorted_real_and_ac_traces() {
+        let ir = empty_ir();
+        let mut real_res = SimResult::new(&ir);
+        real_res
+            .store_real(
+                "V(A)",
+                TraceKind::Transient,
+                &[Sample { t: 2e-3, y: 2.0 }, Sample { t: 0.0, y: 0.0 }],
+            )
+            .unwrap();
+        real_res
+            .store_real(
+                "V(B)",
+                TraceKind::Transient,
+                &[
+                    Sample { t: 3e-3, y: 3.0 },
+                    Sample { t: 1e-3, y: 1.0 },
+                    Sample { t: 0.0, y: 0.5 },
+                ],
+            )
+            .unwrap();
+        let real_csv = export_csv(&real_res);
+        assert_eq!(
+            real_csv,
+            "time_s,V(A),V(B)\n0,0,0.5\n0.001,,1\n0.002,2,\n0.003,,3\n"
+        );
+
+        let mut ac_res = SimResult::new(&ir);
+        ac_res
+            .store_ac(
+                "V(A)",
+                &[
+                    AcSample {
+                        hz: 1000.0,
+                        magnitude: 0.1,
+                        phase_deg: -80.0,
+                    },
+                    AcSample {
+                        hz: 10.0,
+                        magnitude: 1.0,
+                        phase_deg: -5.0,
+                    },
+                ],
+            )
+            .unwrap();
+        ac_res
+            .store_ac(
+                "V(B)",
+                &[
+                    AcSample {
+                        hz: 100.0,
+                        magnitude: 0.5,
+                        phase_deg: -45.0,
+                    },
+                    AcSample {
+                        hz: 10.0,
+                        magnitude: 0.9,
+                        phase_deg: -2.0,
+                    },
+                ],
+            )
+            .unwrap();
+        let ac_csv = export_csv(&ac_res);
+        assert_eq!(
+            ac_csv,
+            "hz,V(A)_mag,V(A)_phase_deg,V(B)_mag,V(B)_phase_deg\n\
+             10,1,-5,0.9,-2\n\
+             100,,,0.5,-45\n\
+             1000,0.1,-80,,\n"
+        );
+    }
+
+    #[test]
+    fn s3_5_compute_measurements_ac_dc_gain_picks_lowest_positive_finite_hz() {
+        let ir = empty_ir();
+        let mut res = SimResult::new(&ir);
+        res.store_ac(
+            "V(OUT)",
+            &[
+                AcSample {
+                    hz: f64::NAN,
+                    magnitude: 10.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 0.0,
+                    magnitude: 5.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: -10.0,
+                    magnitude: 4.0,
+                    phase_deg: 0.0,
+                },
+                AcSample {
+                    hz: 1000.0,
+                    magnitude: 0.1,
+                    phase_deg: -85.0,
+                },
+                AcSample {
+                    hz: 10.0,
+                    magnitude: 2.0,
+                    phase_deg: -1.0,
+                },
+                AcSample {
+                    hz: 100.0,
+                    magnitude: 1.0,
+                    phase_deg: -45.0,
+                },
+            ],
+        )
+        .unwrap();
+
+        let rows = compute_measurements(&res);
+        assert_eq!(rows.len(), 1);
+        match rows[0].kind {
+            MeasurementKind::Ac {
+                dc_gain_db: Some(dc),
+                ..
+            } => {
+                let expected = 20.0 * 2.0_f64.log10();
+                assert!(
+                    (dc - expected).abs() < 1e-12,
+                    "expected dc_gain_db {expected}, got {dc}"
+                );
+            }
+            ref other => panic!("expected AC measurement, got {other:?}"),
+        }
     }
 }
