@@ -1110,7 +1110,8 @@ mod platform_windows {
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
         CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
         GetLengthSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalSystemSid,
+        SECURITY_MAX_SID_SIZE, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
+        WinLocalSystemSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
@@ -1345,16 +1346,16 @@ mod platform_windows {
         Ok(wide)
     }
 
-    pub(super) fn current_user_sid() -> io::Result<Vec<u8>> {
+    fn query_token_info(
+        class: windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS,
+    ) -> io::Result<Vec<u8>> {
         let mut token_raw: HANDLE = null_mut();
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_raw) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let token = unsafe { OwnedHandle::from_raw_handle(token_raw) };
         let mut needed: u32 = 0;
-        unsafe {
-            GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut needed)
-        };
+        unsafe { GetTokenInformation(token.as_raw_handle(), class, null_mut(), 0, &mut needed) };
         if needed == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -1362,7 +1363,7 @@ mod platform_windows {
         if unsafe {
             GetTokenInformation(
                 token.as_raw_handle(),
-                TokenUser,
+                class,
                 buf.as_mut_ptr().cast(),
                 needed,
                 &mut needed,
@@ -1371,14 +1372,28 @@ mod platform_windows {
         {
             return Err(io::Error::last_os_error());
         }
-        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
-        let sid_len = unsafe { GetLengthSid(user.User.Sid) };
+        Ok(buf)
+    }
+
+    fn copy_sid(sid: PSID) -> io::Result<Vec<u8>> {
+        let sid_len = unsafe { GetLengthSid(sid) };
         if sid_len == 0 {
             return Err(io::Error::last_os_error());
         }
-        let sid_slice =
-            unsafe { std::slice::from_raw_parts(user.User.Sid.cast::<u8>(), sid_len as usize) };
+        let sid_slice = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), sid_len as usize) };
         Ok(sid_slice.to_vec())
+    }
+
+    pub(super) fn current_user_sid() -> io::Result<Vec<u8>> {
+        let buf = query_token_info(TokenUser)?;
+        let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+        copy_sid(user.User.Sid)
+    }
+
+    fn current_token_owner_sid() -> io::Result<Vec<u8>> {
+        let buf = query_token_info(TokenOwner)?;
+        let owner = unsafe { &*(buf.as_ptr().cast::<TOKEN_OWNER>()) };
+        copy_sid(owner.Owner)
     }
 
     fn local_system_sid() -> io::Result<Vec<u8>> {
@@ -1404,6 +1419,7 @@ mod platform_windows {
         obj_type: SE_OBJECT_TYPE,
         label: &str,
         user_sid: &[u8],
+        token_owner_sid: &[u8],
         system_sid: &[u8],
     ) -> io::Result<()> {
         let mut owner_sid: PSID = null_mut();
@@ -1425,7 +1441,12 @@ mod platform_windows {
         if rc != 0 {
             return Err(io::Error::from_raw_os_error(rc as i32));
         }
-        if owner_sid.is_null() || unsafe { EqualSid(owner_sid, user_sid.as_ptr() as PSID) } == 0 {
+        // Standard sessions have `TokenOwner == TokenUser`; elevated sessions assign
+        // `TokenOwner` (e.g. `BUILTIN\Administrators`) as the default owner of created objects.
+        if owner_sid.is_null()
+            || (unsafe { EqualSid(owner_sid, user_sid.as_ptr() as PSID) } == 0
+                && unsafe { EqualSid(owner_sid, token_owner_sid.as_ptr() as PSID) } == 0)
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{label} is not owned by current user"),
@@ -1486,6 +1507,7 @@ mod platform_windows {
             )
         })?;
         let user_sid = current_user_sid()?;
+        let token_owner_sid = current_token_owner_sid()?;
         let system_sid = local_system_sid()?;
 
         // 1. Inspect parent directory via `symlink_metadata` + handle opened with
@@ -1548,6 +1570,7 @@ mod platform_windows {
             SE_FILE_OBJECT,
             "runtime directory",
             &user_sid,
+            &token_owner_sid,
             &system_sid,
         )?;
 
@@ -1614,6 +1637,7 @@ mod platform_windows {
             SE_FILE_OBJECT,
             "token file",
             &user_sid,
+            &token_owner_sid,
             &system_sid,
         )?;
         read_bounded_file(File::from(file_handle), token_path)
@@ -1647,6 +1671,7 @@ mod platform_windows {
             ));
         }
         let user_sid = current_user_sid()?;
+        let token_owner_sid = current_token_owner_sid()?;
         let system_sid = local_system_sid()?;
         let wide: Vec<u16> = endpoint.encode_utf16().chain(std::iter::once(0)).collect();
         for _ in 0..10 {
@@ -1674,6 +1699,7 @@ mod platform_windows {
                     SE_KERNEL_OBJECT,
                     "named pipe endpoint",
                     &user_sid,
+                    &token_owner_sid,
                     &system_sid,
                 )?;
                 return PlatformStream::new(handle);
