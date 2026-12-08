@@ -20,7 +20,10 @@ use gpui::{
 };
 use hdrhistogram::Histogram;
 use omnia_app::actions::TopMenu;
-use omnia_app::actions::{SetTheme, ToggleResults, ToggleSpreadsheet, ToggleToolbox};
+use omnia_app::actions::{
+    About, InstrumentKind, Preferences, SetTheme, ShowShortcuts, ToggleInstrument, ToggleResults,
+    ToggleSpreadsheet, ToggleToolbox,
+};
 use omnia_app::chrome::menu_bar::MenuBarMode;
 use omnia_app::chrome::tab_strip::TAB_ROW_HEIGHT;
 use omnia_app::chrome::title_bar::TITLE_BAR_HEIGHT;
@@ -28,7 +31,9 @@ use omnia_app::chrome::toolbar::TOOLBAR_HEIGHT;
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
 use omnia_app::home::preview::PreviewSummary;
+use omnia_app::instruments::layer::InstrumentLayer;
 use omnia_app::panels::Panel;
+use omnia_app::parts::picker::{PartPicker, PickerPopover};
 use omnia_app::persist::{Prefs, RecentEntry, RecentFiles};
 use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
@@ -68,10 +73,16 @@ pub enum UiScript {
     Resize,
     /// `U3.8` (UB7): switches Graphite and Gray every 30 frames and times the frames around each.
     Theme,
+    /// `U4.7` (UB2): opens and closes the part picker's popover from the keyboard.
+    Popovers,
+    /// `U4.7` (UB2): opens and closes the Shortcuts, About and Preferences dialogs.
+    Dialogs,
+    /// `U4.7` (UB3): drags a floating instrument frame by its header.
+    InstrumentDrag,
 }
 
 impl UiScript {
-    pub const NAMES: [&str; 9] = [
+    pub const NAMES: [&str; 12] = [
         "open",
         "save",
         "autosave",
@@ -81,6 +92,9 @@ impl UiScript {
         "chrome-hover",
         "resize",
         "theme",
+        "popovers",
+        "dialogs",
+        "instrument-drag",
     ];
 
     pub fn parse(name: &str) -> Result<Self, String> {
@@ -94,6 +108,9 @@ impl UiScript {
             "chrome-hover" => Ok(Self::ChromeHover),
             "resize" => Ok(Self::Resize),
             "theme" => Ok(Self::Theme),
+            "popovers" => Ok(Self::Popovers),
+            "dialogs" => Ok(Self::Dialogs),
+            "instrument-drag" => Ok(Self::InstrumentDrag),
             _ => Err(format!(
                 "unknown ui script `{name}` (available: {})",
                 Self::NAMES.join(", ")
@@ -112,6 +129,9 @@ impl UiScript {
             Self::ChromeHover => "chrome-hover",
             Self::Resize => "resize",
             Self::Theme => "theme",
+            Self::Popovers => "popovers",
+            Self::Dialogs => "dialogs",
+            Self::InstrumentDrag => "instrument-drag",
         }
     }
 
@@ -119,7 +139,13 @@ impl UiScript {
     pub fn is_chrome(self) -> bool {
         matches!(
             self,
-            Self::Menus | Self::Panels | Self::ChromeHover | Self::Resize
+            Self::Menus
+                | Self::Panels
+                | Self::ChromeHover
+                | Self::Resize
+                | Self::Popovers
+                | Self::Dialogs
+                | Self::InstrumentDrag
         )
     }
 
@@ -142,6 +168,12 @@ impl UiScript {
             Self::ChromeHover | Self::Resize => 600,
             // Twenty switches, 30 frames apart.
             Self::Theme => 600,
+            // 120 open and close pairs of the part picker popover.
+            Self::Popovers => 240,
+            // Twenty passes over the three dialogs, each opened then closed.
+            Self::Dialogs => 120,
+            // Ten 60-frame there-and-back drags of 200 px.
+            Self::InstrumentDrag => 600,
         }
     }
 
@@ -151,8 +183,9 @@ impl UiScript {
             Self::Save | Self::Autosave => 2,
             Self::Tabs => 10,
             Self::Menus => 18,
-            Self::Panels => 6,
-            Self::ChromeHover | Self::Resize | Self::Theme => 60,
+            Self::Panels | Self::Dialogs => 6,
+            Self::Popovers => 12,
+            Self::ChromeHover | Self::Resize | Self::Theme | Self::InstrumentDrag => 60,
         }
     }
 }
@@ -976,7 +1009,8 @@ async fn measure_idle_shell(
 
 // ---- bench ui (UB2 tabs, UB6 tabs, UB9 memory, UB10 open/save/autosave) --------------------
 
-/// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme`.
+/// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|
+/// popovers|dialogs|instrument-drag`.
 pub fn run_ui(config: UiConfig) -> Result<Value, String> {
     let config = config.validate()?;
     let timeout_secs = match config.script {
@@ -985,9 +1019,13 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
             120 + u64::from(config.iterations + config.warmup) * 10
         }
         UiScript::Tabs => 120 + u64::from(config.iterations + config.warmup) * 2,
-        UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
-            60 + u64::from(config.iterations + config.warmup) / 10
-        }
+        UiScript::Menus
+        | UiScript::Panels
+        | UiScript::ChromeHover
+        | UiScript::Resize
+        | UiScript::Popovers
+        | UiScript::Dialogs
+        | UiScript::InstrumentDrag => 60 + u64::from(config.iterations + config.warmup) / 10,
         UiScript::Theme => 120 + u64::from(config.iterations + config.warmup) / 10,
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
@@ -996,9 +1034,13 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         UiScript::Save => run_save(config),
         UiScript::Autosave => run_autosave(config),
         UiScript::Tabs => run_tabs(config),
-        UiScript::Menus | UiScript::Panels | UiScript::ChromeHover | UiScript::Resize => {
-            run_chrome(config)
-        }
+        UiScript::Menus
+        | UiScript::Panels
+        | UiScript::ChromeHover
+        | UiScript::Resize
+        | UiScript::Popovers
+        | UiScript::Dialogs
+        | UiScript::InstrumentDrag => run_chrome(config),
         UiScript::Theme => run_theme(config),
     }
 }
@@ -2443,7 +2485,8 @@ fn run_tabs(config: UiConfig) -> Result<Value, String> {
     result
 }
 
-// ---- Chrome scripts: menus, panels, chrome-hover, resize (U1.10: UB2, UB3) ---------------
+// ---- Chrome scripts: menus, panels, chrome-hover, resize (U1.10), popovers, dialogs and
+// instrument-drag (U4.7): UB2, UB3 -----------------------------------------------------
 
 /// The nine top menus in `TopMenu::ALL` order, by their Alt+letter binding (UD2).
 const MENU_KEYS: [&str; 9] = [
@@ -2459,6 +2502,43 @@ const RESIZE_STEP_PX: f32 = 4.0;
 /// The resize script's triangle wave: the splitter travels this far right of its start and back.
 /// The Toolbox opens at 260 px (UK11), so it stays inside 200..=480 and moves on every frame.
 const RESIZE_AMPLITUDE_PX: f32 = 160.0;
+
+/// The `instrument-drag` script drags a frame this far (logical pixels) over one leg (`U4.7`,
+/// UTC-instrument: "drag one 200 px over 30 frames") and back over the next.
+const INSTRUMENT_DRAG_PX: f32 = 200.0;
+
+/// Frames per leg of the `instrument-drag` triangle wave.
+const INSTRUMENT_DRAG_LEG: u32 = 30;
+
+/// Where the script grabs a frame's header, from the frame origin: inside the header's exposed
+/// top edge even with the second frame above it (the UTC-instrument test grabs the same point).
+const INSTRUMENT_GRAB: (f32, f32) = (16.0, 12.0);
+
+/// The two frames `instrument-drag` opens, first the one that is dragged, then the one above it
+/// (UTC-instrument opens two and drags the first).
+const INSTRUMENT_FRAMES: [InstrumentKind; 2] =
+    [InstrumentKind::FunctionGenerator, InstrumentKind::Wattmeter];
+
+/// The pointer's x offset from the grab point at `step` of `instrument-drag`: a triangle wave
+/// from 0 to `INSTRUMENT_DRAG_PX` in `INSTRUMENT_DRAG_LEG` equal steps and back.
+fn instrument_drag_offset(step: u32) -> f32 {
+    let t = step % (2 * INSTRUMENT_DRAG_LEG);
+    let units = if t <= INSTRUMENT_DRAG_LEG {
+        t
+    } else {
+        2 * INSTRUMENT_DRAG_LEG - t
+    };
+    INSTRUMENT_DRAG_PX * units as f32 / INSTRUMENT_DRAG_LEG as f32
+}
+
+/// The dialog `dialogs` opens at open step `n`: Shortcuts, About, Preferences, repeating.
+fn dialog_action(n: u32) -> Box<dyn gpui::Action> {
+    match n % 3 {
+        0 => Box::new(ShowShortcuts),
+        1 => Box::new(About),
+        _ => Box::new(Preferences),
+    }
+}
 
 /// The x offset of the Toolbox splitter at `step` of the resize script: a triangle wave from 0 to
 /// `+RESIZE_AMPLITUDE_PX` and back to 0, `RESIZE_STEP_PX` per step.
@@ -2515,6 +2595,9 @@ struct ChromeCounts {
     modality_switches: u64,
     menu_mismatches: u64,
     dock_mismatches: u64,
+    popover_mismatches: u64,
+    dialog_mismatches: u64,
+    drag_mismatches: u64,
     draws_start: u64,
 }
 
@@ -2526,7 +2609,14 @@ struct ChromeDriver {
     recovery_dir: PathBuf,
     phase: ChromePhase,
     hover_points: Vec<gpui::Point<Pixels>>,
-    splitter_start: Option<gpui::Point<Pixels>>,
+    /// Where the held mouse button went down: the Toolbox splitter (`resize`) or the dragged
+    /// frame's header (`instrument-drag`).
+    drag_from: Option<gpui::Point<Pixels>>,
+    /// The picker popover whose trigger holds focus in the `popovers` script.
+    picker_popover: Option<PickerPopover>,
+    /// The dragged frame's origin x, smallest and largest seen (`instrument-drag`).
+    frame_x_min: f32,
+    frame_x_max: f32,
     toolbox_width_start: f32,
     toolbox_width_min: f32,
     toolbox_width_max: f32,
@@ -2538,6 +2628,30 @@ struct ChromeDriver {
 }
 
 impl ChromeDriver {
+    fn new(config: UiConfig, mounted: MountedShell, outcome: Outcome) -> Self {
+        Self {
+            config,
+            shell: mounted.shell,
+            ws: mounted.ws,
+            docs: mounted.docs,
+            recovery_dir: mounted.recovery_dir,
+            phase: ChromePhase::Startup(3),
+            hover_points: Vec::new(),
+            drag_from: None,
+            picker_popover: None,
+            frame_x_min: 0.0,
+            frame_x_max: 0.0,
+            toolbox_width_start: 0.0,
+            toolbox_width_min: 0.0,
+            toolbox_width_max: 0.0,
+            counts: ChromeCounts::default(),
+            dispatch_ms: Vec::with_capacity(config.iterations as usize),
+            renders_start: ShellRenderSnapshot::default(),
+            started: Instant::now(),
+            outcome,
+        }
+    }
+
     fn total_sheet_paints(&self, cx: &App) -> u64 {
         self.docs
             .iter()
@@ -2558,6 +2672,29 @@ impl ChromeDriver {
             .read(cx)
             .docks()
             .map_or(0.0, |docks| docks.toolbox_width)
+    }
+
+    fn picker(&self, cx: &App) -> Option<Entity<PartPicker>> {
+        let ws = self.ws.read(cx);
+        ws.toolbar()
+            .map(|toolbar| toolbar.read(cx).picker().clone())
+    }
+
+    fn instrument_layer(&self, cx: &App) -> Option<Entity<InstrumentLayer>> {
+        self.ws.read(cx).instrument_layer().cloned()
+    }
+
+    fn modal_is_open(&self, cx: &App) -> bool {
+        self.shell.read(cx).modal_layer().read(cx).is_open()
+    }
+
+    /// Where the held pointer is at `step` of a dragging script, from `at` (the press point).
+    fn drag_pointer(&self, at: gpui::Point<Pixels>, step: u32) -> gpui::Point<Pixels> {
+        let dx = match self.config.script {
+            UiScript::InstrumentDrag => instrument_drag_offset(step),
+            _ => resize_offset(step),
+        };
+        point(at.x + px(dx), at.y)
     }
 
     fn menu_mode(&self, cx: &App) -> Option<MenuBarMode> {
@@ -2609,6 +2746,36 @@ impl ChromeDriver {
                             window.dispatch_action(Box::new(ToggleToolbox), cx);
                         }
                     }
+                    // Keyboard modality, then the "In use" trigger holds focus (keyboard traversal
+                    // is the one way focus moves, UQ14). Enter opens the popover and Esc closes
+                    // it, with no focus change inside the measured span.
+                    UiScript::Popovers => {
+                        window.dispatch_keystroke(parse_keystroke("f19"), cx);
+                        let Some(picker) = self.picker(cx) else {
+                            return self.fail("the toolbar has no part picker".into(), window);
+                        };
+                        if picker.read(cx).in_use_total() == 0 {
+                            return self.fail(
+                                "the \"In use\" popover needs a sheet with parts (use --sheet 1k)"
+                                    .into(),
+                                window,
+                            );
+                        }
+                        let handle = picker.read(cx).trigger_focus(PickerPopover::InUse).clone();
+                        window.focus(&handle, cx);
+                        self.picker_popover = Some(PickerPopover::InUse);
+                    }
+                    // Keyboard modality: Esc after the first open is then no modality switch.
+                    UiScript::Dialogs => {
+                        window.dispatch_keystroke(parse_keystroke("f19"), cx);
+                    }
+                    // Mouse modality for the whole run: the drag is pointer input only.
+                    UiScript::InstrumentDrag => {
+                        window.dispatch_event(mouse_move(centre, None), cx);
+                        for kind in INSTRUMENT_FRAMES {
+                            window.dispatch_action(Box::new(ToggleInstrument { kind }), cx);
+                        }
+                    }
                     _ => return self.fail("not a chrome script".into(), window),
                 }
                 self.ws.update(cx, |_, cx| cx.notify());
@@ -2628,10 +2795,44 @@ impl ChromeDriver {
                         sheet.origin.x - px(SPLITTER_HIT_SIZE * 0.5),
                         sheet.origin.y + sheet.size.height * 0.5,
                     );
-                    self.splitter_start = Some(at);
+                    self.drag_from = Some(at);
                     self.toolbox_width_start = self.toolbox_width(cx);
                     self.toolbox_width_min = self.toolbox_width_start;
                     self.toolbox_width_max = self.toolbox_width_start;
+                    window.dispatch_event(mouse_move(at, None), cx);
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: at,
+                            modifiers: Modifiers::none(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                }
+                if self.config.script == UiScript::InstrumentDrag {
+                    let Some(layer) = self.instrument_layer(cx) else {
+                        return self.fail("the workspace has no instrument layer".into(), window);
+                    };
+                    let Some(sheet) = self.sheet_bounds(cx) else {
+                        return self.fail("the sheet area was not laid out".into(), window);
+                    };
+                    let layer = layer.read(cx);
+                    let origin = INSTRUMENT_FRAMES
+                        .first()
+                        .and_then(|kind| layer.frame_origin(*kind));
+                    let Some(origin) = origin.filter(|_| layer.open_count() == 2) else {
+                        return self.fail("the two instrument frames did not open".into(), window);
+                    };
+                    // The layer fills the sheet area; frame origins are relative to it (UD5).
+                    let at = point(
+                        sheet.origin.x + origin.x + px(INSTRUMENT_GRAB.0),
+                        sheet.origin.y + origin.y + px(INSTRUMENT_GRAB.1),
+                    );
+                    self.drag_from = Some(at);
+                    self.frame_x_min = f32::from(origin.x);
+                    self.frame_x_max = f32::from(origin.x);
                     window.dispatch_event(mouse_move(at, None), cx);
                     window.dispatch_event(
                         PlatformInput::MouseDown(MouseDownEvent {
@@ -2678,11 +2879,11 @@ impl ChromeDriver {
                 }
 
                 if step == last {
-                    if let Some(at) = self.splitter_start {
+                    if let Some(at) = self.drag_from {
                         window.dispatch_event(
                             PlatformInput::MouseUp(MouseUpEvent {
                                 button: MouseButton::Left,
-                                position: point(at.x + px(resize_offset(step)), at.y),
+                                position: self.drag_pointer(at, step),
                                 modifiers: Modifiers::none(),
                                 click_count: 1,
                             }),
@@ -2741,10 +2942,27 @@ impl ChromeDriver {
                 let at = self.hover_points[step as usize % self.hover_points.len()];
                 window.dispatch_event(mouse_move(at, None), cx);
             }
-            UiScript::Resize => {
-                if let Some(at) = self.splitter_start {
-                    let to = point(at.x + px(resize_offset(step + 1)), at.y);
+            UiScript::Resize | UiScript::InstrumentDrag => {
+                if let Some(at) = self.drag_from {
+                    let to = self.drag_pointer(at, step + 1);
                     window.dispatch_event(mouse_move(to, Some(MouseButton::Left)), cx);
+                }
+            }
+            // Even steps open, odd steps close. The "In use" trigger opens on Enter's key-down. A
+            // place category's icon button is a click, which GPUI completes on the key-up, and
+            // dispatching that key-up leaves the open step's frame unmeasured (finding 1).
+            UiScript::Popovers => {
+                if step.is_multiple_of(2) {
+                    window.dispatch_keystroke(parse_keystroke("enter"), cx);
+                } else {
+                    window.dispatch_keystroke(parse_keystroke("escape"), cx);
+                }
+            }
+            UiScript::Dialogs => {
+                if step.is_multiple_of(2) {
+                    window.dispatch_action(dialog_action(step / 2), cx);
+                } else {
+                    window.dispatch_keystroke(parse_keystroke("escape"), cx);
                 }
             }
             _ => {}
@@ -2786,6 +3004,29 @@ impl ChromeDriver {
                 let width = self.toolbox_width(cx);
                 self.toolbox_width_min = self.toolbox_width_min.min(width);
                 self.toolbox_width_max = self.toolbox_width_max.max(width);
+            }
+            UiScript::Popovers => {
+                let expected = self.picker_popover.filter(|_| step.is_multiple_of(2));
+                let open = self.picker(cx).and_then(|p| p.read(cx).open_popover());
+                if open != expected {
+                    self.counts.popover_mismatches += 1;
+                }
+            }
+            UiScript::Dialogs => {
+                if self.modal_is_open(cx) != step.is_multiple_of(2) {
+                    self.counts.dialog_mismatches += 1;
+                }
+            }
+            UiScript::InstrumentDrag => {
+                let layer = self.instrument_layer(cx);
+                let layer = layer.as_ref().map(|l| l.read(cx));
+                if !layer.is_some_and(|l| l.is_dragging()) {
+                    self.counts.drag_mismatches += 1;
+                }
+                if let Some(origin) = layer.and_then(|l| l.frame_origin(INSTRUMENT_FRAMES[0])) {
+                    self.frame_x_min = self.frame_x_min.min(f32::from(origin.x));
+                    self.frame_x_max = self.frame_x_max.max(f32::from(origin.x));
+                }
             }
             _ => {}
         }
@@ -2850,6 +3091,24 @@ impl ChromeDriver {
                 self.counts.dock_mismatches
             ));
         }
+        if self.counts.popover_mismatches > 0 {
+            warnings.push(format!(
+                "{} popover steps did not leave the picker popover open or closed",
+                self.counts.popover_mismatches
+            ));
+        }
+        if self.counts.dialog_mismatches > 0 {
+            warnings.push(format!(
+                "{} dialog steps did not leave the modal layer open or closed",
+                self.counts.dialog_mismatches
+            ));
+        }
+        if self.counts.drag_mismatches > 0 {
+            warnings.push(format!(
+                "{} instrument-drag steps found no frame header drag in progress",
+                self.counts.drag_mismatches
+            ));
+        }
         let mut details = Map::new();
         details.insert(
             "modality_switches".into(),
@@ -2884,11 +3143,38 @@ impl ChromeDriver {
                     ));
                 }
             }
+            UiScript::Popovers => {
+                details.insert(
+                    "picker_popover".into(),
+                    json!(self.picker_popover.map(|p| format!("{p:?}"))),
+                );
+            }
+            UiScript::InstrumentDrag => {
+                let travel = self.frame_x_max - self.frame_x_min;
+                details.insert(
+                    "frame_x".into(),
+                    json!({
+                        "min": round(f64::from(self.frame_x_min)),
+                        "max": round(f64::from(self.frame_x_max)),
+                        "travel": round(f64::from(travel)),
+                    }),
+                );
+                // The frame is clamped inside the sheet area, so a full 200 px travel needs
+                // room; anything short of it means the drag did not do what UB3 measures.
+                if travel < INSTRUMENT_DRAG_PX - 1.0 {
+                    warnings.push(format!(
+                        "the instrument frame moved {travel} px, short of {INSTRUMENT_DRAG_PX} px"
+                    ));
+                }
+            }
             _ => {}
         }
-        // Menus and panels change the chrome on every step; hover and resize draw only when a
-        // hovered control or the clamped width changes.
-        let every_step = matches!(self.config.script, UiScript::Menus | UiScript::Panels);
+        // Menus, panels, popovers and dialogs change the chrome on every step; hover, resize
+        // and the drag draw only when a hovered control, the clamped width or a frame moves.
+        let every_step = matches!(
+            self.config.script,
+            UiScript::Menus | UiScript::Panels | UiScript::Popovers | UiScript::Dialogs
+        );
         if every_step && draws < u64::from(self.config.iterations) {
             warnings.push(format!(
                 "GPUI drew {draws} frames during {} steps",
@@ -2999,24 +3285,7 @@ fn run_chrome(config: UiConfig) -> Result<Value, String> {
         config.docs,
         config.size,
         move |mounted, outcome| {
-            let driver = Rc::new(RefCell::new(ChromeDriver {
-                config,
-                shell: mounted.shell,
-                ws: mounted.ws,
-                docs: mounted.docs,
-                recovery_dir: mounted.recovery_dir,
-                phase: ChromePhase::Startup(3),
-                hover_points: Vec::new(),
-                splitter_start: None,
-                toolbox_width_start: 0.0,
-                toolbox_width_min: 0.0,
-                toolbox_width_max: 0.0,
-                counts: ChromeCounts::default(),
-                dispatch_ms: Vec::with_capacity(config.iterations as usize),
-                renders_start: ShellRenderSnapshot::default(),
-                started: Instant::now(),
-                outcome,
-            }));
+            let driver = Rc::new(RefCell::new(ChromeDriver::new(config, mounted, outcome)));
             (
                 driver,
                 ChromeDriver::step as fn(&mut ChromeDriver, &mut Window, &mut App) -> bool,
@@ -3949,6 +4218,71 @@ mod tests {
     }
 
     #[test]
+    fn u4_7_new_scripts_parse_with_their_defaults() {
+        for (name, script, iterations, warmup) in [
+            ("popovers", UiScript::Popovers, 240, 12),
+            ("dialogs", UiScript::Dialogs, 120, 6),
+            ("instrument-drag", UiScript::InstrumentDrag, 600, 60),
+        ] {
+            assert_eq!(UiScript::parse(name), Ok(script));
+            assert_eq!(script.name(), name);
+            assert!(script.is_chrome(), "{name} runs on the chrome driver");
+            assert_eq!(script.default_docs(), 1);
+            assert_eq!(script.default_iterations(), iterations);
+            assert_eq!(script.default_warmup(), warmup);
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script,
+                docs: 1,
+                iterations,
+                warmup,
+                size: SHELL_WINDOW,
+            };
+            assert!(config.validate().is_ok());
+        }
+        // Whole open and close pairs: popovers open then close, dialogs cycle three, and the
+        // drag covers whole there-and-back legs.
+        assert_eq!(UiScript::Popovers.default_iterations() % 2, 0);
+        assert_eq!(UiScript::Dialogs.default_iterations() % 6, 0);
+        assert_eq!(
+            UiScript::InstrumentDrag.default_iterations() % (2 * INSTRUMENT_DRAG_LEG),
+            0
+        );
+    }
+
+    #[test]
+    fn u4_7_instrument_drag_wave_travels_200_px_in_30_frames_and_back() {
+        // UTC-instrument: "drag one 200 px over 30 frames".
+        assert_eq!(instrument_drag_offset(0), 0.0);
+        assert_eq!(
+            instrument_drag_offset(INSTRUMENT_DRAG_LEG),
+            INSTRUMENT_DRAG_PX
+        );
+        assert_eq!(instrument_drag_offset(2 * INSTRUMENT_DRAG_LEG), 0.0);
+        let step = INSTRUMENT_DRAG_PX / INSTRUMENT_DRAG_LEG as f32;
+        let mut previous = instrument_drag_offset(0);
+        for n in 1..300 {
+            let offset = instrument_drag_offset(n);
+            assert!(((offset - previous).abs() - step).abs() < 1e-3, "step {n}");
+            assert!((0.0..=INSTRUMENT_DRAG_PX).contains(&offset));
+            previous = offset;
+        }
+    }
+
+    #[test]
+    fn u4_7_dialog_cycle_opens_each_of_the_three_dialogs_in_turn() {
+        let names: Vec<&str> = (0..6).map(|n| dialog_action(n).name()).collect();
+        assert_eq!(names[0..3], names[3..6]);
+        assert_eq!(
+            names
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
     fn u1_10_resize_wave_moves_every_step_within_the_toolbox_limits() {
         // UB3 resize: the splitter moves on every frame and the width stays in 200..=480 (UK11).
         let start = omnia_app::panels::TOOLBOX_DEFAULT_WIDTH;
@@ -4565,6 +4899,98 @@ mod tests {
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("theme report is compare-compatible");
             assert!(cmp.passed());
+        }
+
+        /// The headless window is never active, so its report may carry only the two warnings
+        /// that say present intervals were not recorded; a mismatch warning is a failure.
+        fn assert_only_headless_warnings(report: &Value) {
+            let warnings = report["warnings"].as_array().expect("warnings");
+            assert!(
+                warnings.iter().all(|w| w.as_str().is_some_and(|w| {
+                    w.contains("window was not active") || w.contains("refresh interval unknown")
+                })),
+                "report: {report}"
+            );
+        }
+
+        /// Runs one `U4.7` chrome script on the headless shell and returns its report.
+        fn run_headless_chrome(what: &'static str, script: UiScript, iterations: u32) -> Value {
+            let state = TempStateDir::new(what).expect("temp dir");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let docs = cx.update(|window, cx| {
+                let entity = cx.new(|_| doc);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                    })
+                    .expect("open tab");
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                vec![handle]
+            });
+            cx.run_until_parked();
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script,
+                docs: 1,
+                iterations,
+                warmup: 2,
+                size: SHELL_WINDOW,
+            };
+            let mounted = MountedShell {
+                shell,
+                ws,
+                docs,
+                recovery_dir: state.recovery_dir(),
+            };
+            let driver = Rc::new(RefCell::new(ChromeDriver::new(
+                config,
+                mounted,
+                outcome.clone(),
+            )));
+            cx.update(|window, _| schedule_driver(window, driver, ChromeDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            report
+        }
+
+        #[test]
+        fn headless_popovers_driver_opens_and_closes_the_picker_popover_every_step() {
+            // UB2 popovers: Enter on the focused trigger opens, Esc closes, checked a frame later.
+            let report = run_headless_chrome("headless-popovers", UiScript::Popovers, 12);
+            assert_eq!(report["config"]["script"], json!("popovers"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["details"]["picker_popover"], json!("InUse"));
+            assert_eq!(report["metrics"]["shell_sheet_paints"], json!(0));
+            assert!(report["metrics"]["sheet_paints"].is_u64());
+        }
+
+        #[test]
+        fn headless_dialogs_driver_opens_and_closes_each_dialog_every_step() {
+            // UB2 dialogs: ShowShortcuts, About and Preferences each open, then Esc closes.
+            let report = run_headless_chrome("headless-dialogs", UiScript::Dialogs, 12);
+            assert_eq!(report["config"]["script"], json!("dialogs"));
+            assert_only_headless_warnings(&report);
+        }
+
+        #[test]
+        fn headless_instrument_drag_driver_drags_a_frame_200_px_with_zero_shell_sheet_paints() {
+            // UB3 instrument-drag, UTC-instrument: 200 px over 30 frames, sheet paints 0.
+            let iterations = 2 * INSTRUMENT_DRAG_LEG;
+            let report = run_headless_chrome(
+                "headless-instrument-drag",
+                UiScript::InstrumentDrag,
+                iterations,
+            );
+            assert_eq!(report["config"]["script"], json!("instrument-drag"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["details"]["frame_x"]["travel"], json!(200.0));
+            assert_eq!(report["metrics"]["shell_sheet_paints"], json!(0));
+            assert_eq!(report["metrics"]["modality_paints"], json!(0));
         }
 
         #[test]
