@@ -5,6 +5,7 @@
 //! Every report is JSON with `schema`, `kind`, `config`, `environment` and `metrics`; every
 //! number under `metrics` is a cost (lower is better) and is what `bench compare` checks.
 
+pub mod agent_load;
 pub mod alloc;
 pub mod compare;
 pub mod drag_part;

@@ -20,6 +20,7 @@ agent-mem-probe = []
 circuit-mem-probe = []
 
 [dependencies]
+omnia-agent = { path = "../omnia-agent" }
 omnia-app = { path = "../omnia-app" }
 omnia-circuit = { path = "../omnia-circuit" }
 omnia-doc = { path = "../omnia-doc" }
@@ -55,7 +56,6 @@ gpui_platform = { workspace = true, features = ["font-kit"] }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
-omnia-agent = { path = "../omnia-agent" }
 omnia-plugin = { path = "../omnia-plugin" }
 
 [[bench]]

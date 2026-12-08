@@ -212,6 +212,7 @@ pub fn run_scene(
         warmup,
         size,
         instrument: None,
+        agent_load: false,
     })?;
     report["kind"] = json!("spike");
     report["config"]["spike"] = config.json();
