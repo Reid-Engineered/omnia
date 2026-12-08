@@ -443,7 +443,7 @@ pub(super) fn paint_agent_ghosts(
                     paint_symbol_shape(
                         shape,
                         palette.ghost_ink,
-                        params.use_lod_boxes(),
+                        params.use_lod_boxes,
                         params.sf,
                         params.scope,
                         window,
@@ -553,7 +553,7 @@ pub(super) fn paint_agent_ghosts(
                     paint_symbol_shape(
                         shape,
                         palette.ghost_ink,
-                        params.use_lod_boxes(),
+                        params.use_lod_boxes,
                         params.sf,
                         params.scope,
                         window,

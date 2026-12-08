@@ -358,7 +358,7 @@ impl DocumentCache {
             segments,
             junctions,
         } = &mut *scratch;
-        let use_lod_boxes = lod::use_symbol_boxes(doc.part_count(), always_draw_sprites);
+        let use_lod_boxes = lod::use_symbol_boxes_for_doc(doc, always_draw_sprites);
         let diameter = lod::junction_diameter(camera);
         let wire_width = wires::width(camera, sf);
         // Include ink whose centreline is just outside the viewport, including the one-device
