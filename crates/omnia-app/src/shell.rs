@@ -3730,4 +3730,256 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.update(|_, cx| h.shell.read(cx).modal_layer().read(cx).is_open()));
     }
+
+    #[gpui::test]
+    fn s4_3_prefs_simulator_validation_persistence_and_ub3(cx: &mut TestAppContext) {
+        use crate::{
+            actions::EngineChoice,
+            dialogs::PreferencesDialog,
+            persist::{Prefs, SimEngineFile},
+            workspace::PrefsPath,
+        };
+        use omnia_sim::SolverOptions;
+
+        let dir = TempDir::new("s4_3_sim_prefs");
+        let prefs_path = dir.file("prefs.ron");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(Prefs::default());
+        });
+        cx.run_until_parked();
+
+        let overlay =
+            cx.update(|_, cx| h.canvas.read(cx).overlay().expect("sheet overlay").clone());
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        // Open Preferences with Ctrl+, and scroll to the Simulator section.
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+
+        // Scroll Preferences body down so the Simulator section is inside the viewport clip.
+        cx.update(|_, cx| {
+            dialog.update(cx, |d, cx| {
+                let max_y = d.scroll_handle().max_offset().y;
+                d.scroll_handle()
+                    .set_offset(gpui::point(gpui::px(0.0), -max_y));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        // Settle mouse modality before measuring UB3 paints on pointer engine switch.
+        click_on(cx, "dialog-prefs-sim-engine-ngspice");
+        let paints_before_engine_click = sheet_paints(cx);
+
+        // Select RIS-C preview via the dialog button (`UB3`: 0 SheetView paints).
+        click_on(cx, "dialog-prefs-sim-engine-risc");
+        assert_eq!(
+            sheet_paints(cx),
+            paints_before_engine_click,
+            "UB3: switching default engine in Preferences must not repaint SheetView"
+        );
+        cx.update(|_, cx| {
+            assert_eq!(
+                dialog.read(cx).prefs().simulator.engine,
+                SimEngineFile::RiscPreview
+            );
+            assert_eq!(
+                cx.global::<Prefs>().simulator.engine,
+                SimEngineFile::RiscPreview
+            );
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .sim_controller()
+                    .unwrap()
+                    .read(cx)
+                    .engine(),
+                EngineChoice::RiscPreview
+            );
+        });
+
+        // Edit RELTOL, ABSTOL, VNTOL, ITL1 with valid values and verify persistence + SimController sync.
+        // Note: `Window::focus` refreshes GPUI (`UQ14`), and switching from mouse to keyboard
+        // modality triggers at most 1 `UQ15` paint on the first keystroke; all subsequent edits
+        // cause 0 `SheetView` paints (`UB3`).
+        let edit_field = |cx: &mut VisualTestContext,
+                          field: gpui::Entity<crate::widgets::text_field::TextField>,
+                          text: &str| {
+            cx.update(|window, cx| {
+                let focus = field.focus_handle(cx);
+                window.focus(&focus, cx);
+            });
+            cx.run_until_parked();
+            let modality_switches =
+                u64::from(!cx.update(|window, _| window.last_input_was_keyboard()));
+            let before = sheet_paints(cx);
+            keys(cx, "ctrl-a");
+            keys(cx, text);
+            let paints = sheet_paints(cx) - before;
+            assert!(
+                paints <= modality_switches,
+                "UB3/UQ15: editing solver tolerance `{text}` caused {paints} SheetView paints \
+                 for {modality_switches} modality switches"
+            );
+        };
+
+        let (reltol_f, abstol_f, vntol_f, itl1_f) = cx.update(|_, cx| {
+            let d = dialog.read(cx);
+            (
+                d.reltol_field().clone(),
+                d.abstol_field().clone(),
+                d.vntol_field().clone(),
+                d.itl1_field().clone(),
+            )
+        });
+
+        edit_field(cx, reltol_f.clone(), "1 e - 4");
+        edit_field(cx, abstol_f.clone(), "1 e - 1 3");
+        edit_field(cx, vntol_f.clone(), "1 e - 7");
+        edit_field(cx, itl1_f.clone(), "2 5 0");
+
+        let expected_opts = SolverOptions {
+            reltol: 1e-4,
+            abstol: 1e-13,
+            vntol: 1e-7,
+            itl1: 250,
+            ..SolverOptions::INTERACTIVE
+        };
+        cx.update(|_, cx| {
+            assert_eq!(dialog.read(cx).simulator_error(), None);
+            assert_eq!(
+                cx.global::<Prefs>()
+                    .simulator
+                    .to_solver_options()
+                    .expect("valid opts"),
+                expected_opts
+            );
+            assert_eq!(
+                h.workspace
+                    .read(cx)
+                    .sim_controller()
+                    .unwrap()
+                    .read(cx)
+                    .solver_options(),
+                expected_opts
+            );
+        });
+        let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
+        assert_eq!(saved.simulator.engine, SimEngineFile::RiscPreview);
+        assert_eq!(saved.simulator.to_solver_options().unwrap(), expected_opts);
+
+        // Invalid inputs (0, NaN, negative, itl1=0) show inline error and do NOT mutate Prefs or disk.
+        edit_field(cx, reltol_f.clone(), "0");
+        assert!(cx.debug_bounds("dialog-prefs-sim-error").is_some());
+        cx.update(|_, cx| {
+            assert!(dialog.read(cx).simulator_error().is_some());
+            assert_eq!(
+                cx.global::<Prefs>().simulator.to_solver_options().unwrap(),
+                expected_opts
+            );
+        });
+        assert_eq!(
+            Prefs::load(&prefs_path)
+                .unwrap()
+                .simulator
+                .to_solver_options()
+                .unwrap(),
+            expected_opts
+        );
+
+        edit_field(cx, reltol_f.clone(), "n a n");
+        assert!(cx.debug_bounds("dialog-prefs-sim-error").is_some());
+        edit_field(cx, reltol_f.clone(), "1 e - 4");
+        assert!(cx.debug_bounds("dialog-prefs-sim-error").is_none());
+
+        edit_field(cx, itl1_f.clone(), "0");
+        assert!(cx.debug_bounds("dialog-prefs-sim-error").is_some());
+        edit_field(cx, itl1_f.clone(), "2 5 0");
+        assert!(cx.debug_bounds("dialog-prefs-sim-error").is_none());
+
+        // Direct Prefs global updates also trigger 0 SheetView paints (UB3).
+        let paints_before_global = sheet_paints(cx);
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.simulator.engine = SimEngineFile::Ngspice;
+            next.simulator.itl1 = 150;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            sheet_paints(cx),
+            paints_before_global,
+            "UB3: 0 SheetView paints on simulator global Prefs update"
+        );
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.simulator.engine = SimEngineFile::RiscPreview;
+            next.simulator.itl1 = 250;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        assert_eq!(sheet_paints(cx), paints_before_global);
+
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+
+        // Simulated restart with saved prefs.ron picks up RIS-C preview and custom tolerances.
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(dir.file("recent.ron")));
+            cx.set_global(crate::workspace::WindowStatePath(dir.file("window.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(crate::persist::RecentFiles::default());
+        });
+        let win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let mut restart_v = VisualTestContext::from_window(win.into(), &restart_cx);
+        restart_v.run_until_parked();
+        restart_cx.update(|cx| {
+            let shell = win.read(cx).expect("restart shell");
+            let ctrl = shell
+                .workspace_entity()
+                .read(cx)
+                .sim_controller()
+                .unwrap()
+                .read(cx);
+            assert_eq!(ctrl.engine(), EngineChoice::RiscPreview);
+            assert_eq!(ctrl.solver_options(), expected_opts);
+        });
+        keys(&mut restart_v, "ctrl-,");
+        restart_cx.update(|cx| {
+            let shell = win.read(cx).expect("restart shell");
+            let reopened = shell
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("reopened prefs")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog");
+            let d = reopened.read(cx);
+            assert_eq!(d.reltol_field().read(cx).text(), "1e-4");
+            assert_eq!(d.abstol_field().read(cx).text(), "1e-13");
+            assert_eq!(d.vntol_field().read(cx).text(), "1e-7");
+            assert_eq!(d.itl1_field().read(cx).text(), "250");
+        });
+    }
 }

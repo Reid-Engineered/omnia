@@ -15,8 +15,8 @@ use omnia_circuit::{Bindings, Circuit};
 use omnia_doc::{Doc, DocLineage};
 use omnia_sim::{
     AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, MAX_PROBES, ProbeSpec,
-    SimEngine, SimError, SimResult, SimRunHandle, SimState as EngineState, StaleBindings,
-    blocks_run, run_erc,
+    SimEngine, SimError, SimResult, SimRunHandle, SimState as EngineState, SolverOptions,
+    StaleBindings, blocks_run, run_erc,
 };
 use omnia_symbols::SymbolLibrary;
 use std::{
@@ -111,10 +111,17 @@ pub enum SimEvent {
 /// Builds the engine for a run. Injected so tests can substitute a fake engine.
 pub type EngineFactory = Arc<dyn Fn(EngineKind) -> Box<dyn SimEngine> + Send + Sync>;
 
-fn real_engine(kind: EngineKind) -> Box<dyn SimEngine> {
+fn build_real_engine(
+    kind: EngineKind,
+    options: SolverOptions,
+) -> Result<Box<dyn SimEngine>, SimError> {
     match kind {
-        EngineKind::Ngspice => Box::new(omnia_sim_ngspice::NgspiceEngine::new()),
-        EngineKind::RisC => Box::new(omnia_sim_risc::RiscEngine::new()),
+        EngineKind::Ngspice => {
+            omnia_sim_ngspice::NgspiceEngine::with_options(options).map(|e| Box::new(e) as _)
+        }
+        EngineKind::RisC => {
+            omnia_sim_risc::RiscEngine::with_options(options).map(|e| Box::new(e) as _)
+        }
     }
 }
 
@@ -218,6 +225,7 @@ fn collect_default_probes(doc: &Doc, bindings: &Bindings<'_>) -> Vec<ProbeSpec> 
 pub struct SimController {
     analysis: AnalysisChoice,
     engine: EngineChoice,
+    solver_options: SolverOptions,
     phase: SimPhase,
     /// Live `(lineage, revision)` the current ERC diagnostics describe, if any.
     erc_pair: Option<(DocLineage, u64)>,
@@ -241,7 +249,7 @@ pub struct SimController {
     pending_pause: bool,
     /// Cooperative cancel signal for an in-flight `prepare` background task.
     prepare_cancelled: Arc<AtomicBool>,
-    factory: EngineFactory,
+    custom_factory: Option<EngineFactory>,
     erc_gen: u64,
     run_gen: u64,
 }
@@ -261,13 +269,21 @@ impl Drop for SimController {
 
 impl SimController {
     pub fn new() -> Self {
-        Self::with_factory(Arc::new(real_engine))
+        Self::with_defaults(EngineChoice::default(), SolverOptions::INTERACTIVE)
     }
 
-    pub fn with_factory(factory: EngineFactory) -> Self {
+    /// Creates a `SimController` initialized with `engine` and `solver_options` from `Prefs`
+    /// (`SQ6`, `SK2`, `S4.3`).
+    pub fn with_defaults(engine: EngineChoice, solver_options: SolverOptions) -> Self {
+        let solver_options = if solver_options.validate().is_ok() {
+            solver_options
+        } else {
+            SolverOptions::INTERACTIVE
+        };
         Self {
             analysis: AnalysisChoice::default(),
-            engine: EngineChoice::default(),
+            engine,
+            solver_options,
             phase: SimPhase::Idle,
             erc_pair: None,
             erc_version: 0,
@@ -279,15 +295,21 @@ impl SimController {
             handle_installed: false,
             pending_pause: false,
             prepare_cancelled: Arc::new(AtomicBool::new(false)),
-            factory,
+            custom_factory: None,
             erc_gen: 0,
             run_gen: 0,
         }
     }
 
+    pub fn with_factory(factory: EngineFactory) -> Self {
+        let mut controller = Self::new();
+        controller.custom_factory = Some(factory);
+        controller
+    }
+
     /// Replaces the engine factory (used by tests to inject a deterministic fake engine).
     pub fn set_factory(&mut self, factory: EngineFactory) {
-        self.factory = factory;
+        self.custom_factory = Some(factory);
     }
 
     pub fn analysis(&self) -> AnalysisChoice {
@@ -296,6 +318,18 @@ impl SimController {
 
     pub fn engine(&self) -> EngineChoice {
         self.engine
+    }
+
+    /// Current solver tolerances passed to new runs (`SK2`, `S4.3`).
+    pub fn solver_options(&self) -> SolverOptions {
+        self.solver_options
+    }
+
+    /// Updates solver tolerances for subsequent runs without repainting `SheetView` (`UB3`).
+    pub fn set_solver_options(&mut self, options: SolverOptions) {
+        if options.validate().is_ok() {
+            self.solver_options = options;
+        }
     }
 
     pub fn phase(&self) -> &SimPhase {
@@ -430,7 +464,8 @@ impl SimController {
             (live.fork(), (live.lineage(), live.revision()))
         };
         let analysis_choice = self.analysis;
-        let factory = self.factory.clone();
+        let custom_factory = self.custom_factory.clone();
+        let solver_options = self.solver_options;
         let kind = self.engine_kind();
         self.cancel_active_handle(cx);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -464,7 +499,10 @@ impl SimController {
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
-            let engine = factory(kind);
+            let engine = match custom_factory {
+                Some(factory) => factory(kind),
+                None => build_real_engine(kind, solver_options).map_err(SimFailure::Engine)?,
+            };
             let handle = engine
                 .start(Arc::new(ir), analysis, Vec::new(), Vec::new())
                 .map_err(SimFailure::Engine)?;
