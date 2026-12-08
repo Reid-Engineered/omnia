@@ -361,6 +361,40 @@ impl ChannelHistory {
         count
     }
 
+    /// Drains all currently queued samples from `consumer` without allocating, freezing writes
+    /// into `self` once history reaches `freeze_right` while continuing to drain `consumer` into
+    /// `scratch` so the upstream ring never backpressures.
+    pub fn drain_with_freeze(
+        &mut self,
+        consumer: &mut SampleRingConsumer,
+        scratch: &mut [Sample],
+        freeze_right: Option<f64>,
+    ) -> u64 {
+        let Some(right) = freeze_right else {
+            return self.drain(consumer);
+        };
+        let mut count = 0u64;
+        let mut scratch_idx = 0usize;
+        let mut frozen = self.last().is_some_and(|s| s.t >= right);
+        while let Some(sample) = consumer.pop() {
+            if !frozen {
+                self.push(sample);
+                if sample.t.is_finite() && sample.y.is_finite() && sample.t >= right {
+                    frozen = true;
+                }
+            } else {
+                if !scratch.is_empty() {
+                    scratch[scratch_idx] = sample;
+                    scratch_idx = (scratch_idx + 1) % scratch.len();
+                }
+                self.total_consumed = self.total_consumed.saturating_add(1);
+            }
+            count += 1;
+        }
+        self.dropped = consumer.dropped_count();
+        count
+    }
+
     /// Binary searches for the smallest index `i` such that `get(i).t >= t`.
     pub fn lower_bound_t(&self, t: f64) -> usize {
         let mut lo = 0usize;
@@ -498,7 +532,7 @@ fn window_dc_mean(history: &ChannelHistory, t_left: f64, t_right: f64) -> f64 {
     weighted / span
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct ColumnBucket {
     has_data: bool,
     min_y: f64,
@@ -707,6 +741,8 @@ struct ScopeState {
 
     /// Locked `[t_left, t_right]` window when `Normal`/`Single` holds a frame.
     held_window: Option<(f64, f64)>,
+    /// Trigger timestamp for `held_window`, preserved across held-window recomputes.
+    held_trigger_time_s: Option<f64>,
     window_t_left: f64,
     window_t_right: f64,
     measurements: ScopeMeasurements,
@@ -735,6 +771,7 @@ impl ScopeState {
             trigger: TriggerSettings::default(),
             cursors: CursorPositions::default(),
             held_window: None,
+            held_trigger_time_s: None,
             window_t_left: 0.0,
             window_t_right: TimebaseSettings::default().window_span_s(),
             measurements: ScopeMeasurements::default(),
@@ -746,12 +783,20 @@ impl ScopeState {
     }
 
     fn drain_rings(&mut self) -> u64 {
+        let freeze_right = (self.trigger.mode == TriggerMode::Single && !self.trigger.single_armed)
+            .then_some(self.held_window)
+            .flatten()
+            .map(|(_left, right)| right);
         let mut drained = 0u64;
         if let Some(rx) = &mut self.consumer_a {
-            drained += self.history_a.drain(rx);
+            drained += self
+                .history_a
+                .drain_with_freeze(rx, &mut self.scratch_a, freeze_right);
         }
         if let Some(rx) = &mut self.consumer_b {
-            drained += self.history_b.drain(rx);
+            drained += self
+                .history_b
+                .drain_with_freeze(rx, &mut self.scratch_b, freeze_right);
         }
         drained
     }
@@ -817,8 +862,10 @@ impl ScopeState {
                     let right = t_trig + post_trigger;
                     let win = (right - span, right);
                     self.held_window = Some(win);
+                    self.held_trigger_time_s = Some(t_trig);
                     win
                 } else if let Some(win) = self.held_window {
+                    trigger_time_s = self.held_trigger_time_s;
                     win
                 } else {
                     (0.0, span)
@@ -832,15 +879,18 @@ impl ScopeState {
                         let right = t_trig + post_trigger;
                         let win = (right - span, right);
                         self.held_window = Some(win);
+                        self.held_trigger_time_s = Some(t_trig);
                         self.trigger.single_armed = false;
                         win
                     } else if let Some(win) = self.held_window {
+                        trigger_time_s = self.held_trigger_time_s;
                         win
                     } else {
                         (0.0, span)
                     }
                 } else if let Some(win) = self.held_window {
                     triggered = true;
+                    trigger_time_s = self.held_trigger_time_s;
                     win
                 } else {
                     (0.0, span)
@@ -1100,7 +1150,7 @@ impl ScopeGlyphCache {
 
 // ---- Stack-only formatting helpers (zero heap allocations) --------------------------------
 
-fn format_si_time(buf: &mut FixedText<32>, seconds: Option<f64>) {
+fn format_si_time<const N: usize>(buf: &mut FixedText<N>, seconds: Option<f64>) {
     let Some(s) = seconds.filter(|v| v.is_finite()) else {
         let _ = buf.write_str("—");
         return;
@@ -1118,7 +1168,7 @@ fn format_si_time(buf: &mut FixedText<32>, seconds: Option<f64>) {
     }
 }
 
-fn format_si_freq(buf: &mut FixedText<32>, hz: Option<f64>) {
+fn format_si_freq<const N: usize>(buf: &mut FixedText<N>, hz: Option<f64>) {
     let Some(f) = hz.filter(|v| v.is_finite() && *v > 0.0) else {
         let _ = buf.write_str("—");
         return;
@@ -1132,7 +1182,7 @@ fn format_si_freq(buf: &mut FixedText<32>, hz: Option<f64>) {
     }
 }
 
-fn format_voltage(buf: &mut FixedText<32>, volts: Option<f64>) {
+fn format_voltage<const N: usize>(buf: &mut FixedText<N>, volts: Option<f64>) {
     let Some(v) = volts.filter(|v| v.is_finite()) else {
         let _ = buf.write_str("—");
         return;
@@ -1148,7 +1198,7 @@ fn format_voltage(buf: &mut FixedText<32>, volts: Option<f64>) {
     }
 }
 
-fn format_vpp(buf: &mut FixedText<32>, volts: Option<f64>) {
+fn format_vpp<const N: usize>(buf: &mut FixedText<N>, volts: Option<f64>) {
     let Some(v) = volts.filter(|v| v.is_finite()) else {
         let _ = buf.write_str("—");
         return;
@@ -1260,7 +1310,7 @@ impl Element for ScopeHeaderStripElement {
                     theme::color(self.theme.probe_a),
                 ));
                 x += px(11.0);
-                let mut buf = FixedText::<32>::new();
+                let mut buf = FixedText::<48>::new();
                 let _ = write!(buf, "A ");
                 format_vpp(&mut buf, m.ch_a.vpp);
                 let _ = write!(buf, " · ");
@@ -1279,7 +1329,7 @@ impl Element for ScopeHeaderStripElement {
                     theme::color(self.theme.probe_b),
                 ));
                 x += px(11.0);
-                let mut buf_b = FixedText::<32>::new();
+                let mut buf_b = FixedText::<48>::new();
                 let _ = write!(buf_b, "B ");
                 format_vpp(&mut buf_b, m.ch_b.vpp);
                 let _ = write!(buf_b, " · ");
@@ -1722,13 +1772,34 @@ impl Element for ScopeCursorTableElement {
             let top_y = bounds.origin.y + px(5.0) + self.cache.ascent;
 
             window.paint_layer(|window| {
+                let swatch_size = px(6.0);
+                let swatch_y = top_y - self.cache.ascent
+                    + (self.cache.ascent + self.cache.descent - swatch_size) * 0.5;
+                let swatch_offset = px(10.0);
+
                 // Header row (note: `text/primary` on `bg/inset` satisfies 4.5:1 in both themes).
                 self.cache
                     .paint_str(point(cols[1], top_y), "Time", primary, window);
-                self.cache
-                    .paint_str(point(cols[2], top_y), "Channel A", ch_a_col, window);
-                self.cache
-                    .paint_str(point(cols[3], top_y), "Channel B", ch_b_col, window);
+                window.paint_quad(fill(
+                    Bounds::new(point(cols[2], swatch_y), size(swatch_size, swatch_size)),
+                    ch_a_col,
+                ));
+                self.cache.paint_str(
+                    point(cols[2] + swatch_offset, top_y),
+                    "Channel A",
+                    primary,
+                    window,
+                );
+                window.paint_quad(fill(
+                    Bounds::new(point(cols[3], swatch_y), size(swatch_size, swatch_size)),
+                    ch_b_col,
+                ));
+                self.cache.paint_str(
+                    point(cols[3] + swatch_offset, top_y),
+                    "Channel B",
+                    primary,
+                    window,
+                );
 
                 let paint_row = |row_idx: usize,
                                  label: &str,
@@ -1851,6 +1922,7 @@ impl OscilloscopeView {
             st.history_a.clear();
             st.history_b.clear();
             st.held_window = None;
+            st.held_trigger_time_s = None;
             st.consumer_a = ch_a;
             st.consumer_b = ch_b;
             st.stale = false;
@@ -1946,6 +2018,7 @@ impl OscilloscopeView {
             st.history_a.clear();
             st.history_b.clear();
             st.held_window = None;
+            st.held_trigger_time_s = None;
             st.consumer_a = None;
             st.consumer_b = None;
             st.streaming = false;
@@ -1968,6 +2041,7 @@ impl OscilloscopeView {
             st.history_a.clear();
             st.history_b.clear();
             st.held_window = None;
+            st.held_trigger_time_s = None;
             st.recompute_display();
         }
         cx.notify();
@@ -2209,6 +2283,8 @@ impl OscilloscopeView {
             if mode == TriggerMode::Single {
                 st.trigger.single_armed = true;
             }
+            st.held_window = None;
+            st.held_trigger_time_s = None;
             st.recompute_display();
             drop(st);
             cx.notify();
@@ -2220,6 +2296,7 @@ impl OscilloscopeView {
         st.trigger.mode = TriggerMode::Single;
         st.trigger.single_armed = true;
         st.held_window = None;
+        st.held_trigger_time_s = None;
         st.recompute_display();
         drop(st);
         cx.notify();
@@ -2586,6 +2663,12 @@ impl Render for OscilloscopeView {
                 );
             }))
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.dragging_cursor = None;
+                }),
+            )
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| {
                     this.dragging_cursor = None;
@@ -3231,6 +3314,110 @@ mod tests {
         }
         state.recompute_display();
         assert_eq!(state.held_window, frozen_win);
+        assert!(state.measurements.trigger_time_s.is_some());
+        assert_eq!(state.measurements.trigger_time_s, state.held_trigger_time_s);
+    }
+
+    #[test]
+    fn single_trigger_freezes_history_past_65k_post_trigger_samples_without_backpressure() {
+        let mut state = ScopeState::new();
+        let (mut tx_a, rx_a) = SampleRing::split();
+        let (mut tx_b, rx_b) = SampleRing::split();
+        state.consumer_a = Some(rx_a);
+        state.consumer_b = Some(rx_b);
+        state.trigger.mode = TriggerMode::Single;
+        state.trigger.single_armed = true;
+
+        // Initial capture: 40 ms of 723.4 Hz waveforms at 100 kS/s (4,000 samples).
+        let init_a = sine_samples(723.4, 1.5, 0.0, 100_000.0, 4_000);
+        let init_b = sine_samples(723.4, 0.5, 0.0, 100_000.0, 4_000);
+        for (&sa, &sb) in init_a.iter().zip(init_b.iter()) {
+            assert!(tx_a.push(sa));
+            assert!(tx_b.push(sb));
+        }
+        assert_eq!(state.drain_rings(), 8_000);
+        state.recompute_display();
+
+        assert!(state.measurements.triggered);
+        assert!(!state.trigger.single_armed);
+        let captured_window = state.held_window.expect("Single held window");
+        let captured_trig_time = state
+            .measurements
+            .trigger_time_s
+            .expect("Single trigger_time_s");
+        assert_eq!(state.held_trigger_time_s, Some(captured_trig_time));
+        let captured_measurements = state.measurements;
+        let captured_vpp_a = captured_measurements.ch_a.vpp.expect("Ch A Vpp");
+        let captured_freq_a = captured_measurements.ch_a.freq_hz.expect("Ch A freq");
+        assert!(
+            (captured_vpp_a - 3.0).abs() < 1e-3,
+            "vpp_a={captured_vpp_a}"
+        );
+        assert!(
+            (captured_freq_a - 723.4).abs() < 0.5,
+            "freq_a={captured_freq_a}"
+        );
+        let captured_cols_a = state.columns_a.to_vec();
+        let captured_cols_b = state.columns_b.to_vec();
+        let captured_hist_a_len = state.history_a.len();
+        let captured_hist_b_len = state.history_b.len();
+        let captured_hist_a_last = state.history_a.last();
+
+        // Stream > 65,536 post-trigger samples (70,000/ch) with a completely different amplitude
+        // and frequency. Upstream rings must drain cleanly (0 drops) while the held trace stays
+        // intact.
+        const POST_SAMPLES: usize = 70_000;
+        const BATCH: usize = 2_000;
+        let mut idx = 4_000usize;
+        for _ in 0..(POST_SAMPLES / BATCH) {
+            for _ in 0..BATCH {
+                let t = idx as f64 / 100_000.0;
+                assert!(tx_a.push(Sample {
+                    t,
+                    y: 5.0 * (TAU * 100.0 * t).sin(),
+                }));
+                assert!(tx_b.push(Sample { t, y: -4.0 }));
+                idx += 1;
+            }
+            assert_eq!(state.drain_rings(), (BATCH * 2) as u64);
+            state.recompute_display();
+        }
+
+        assert_eq!(tx_a.dropped_count(), 0);
+        assert_eq!(tx_b.dropped_count(), 0);
+        assert_eq!(state.history_a.dropped_count(), 0);
+        assert_eq!(state.history_b.dropped_count(), 0);
+        assert_eq!(state.history_a.len(), captured_hist_a_len);
+        assert_eq!(state.history_b.len(), captured_hist_b_len);
+        assert_eq!(state.history_a.last(), captured_hist_a_last);
+        assert_eq!(state.held_window, Some(captured_window));
+        assert_eq!(state.held_trigger_time_s, Some(captured_trig_time));
+        assert_eq!(state.measurements, captured_measurements);
+        assert_eq!(&state.columns_a[..], &captured_cols_a[..]);
+        assert_eq!(&state.columns_b[..], &captured_cols_b[..]);
+
+        // Normal mode also preserves trigger_time_s across held-window recomputes without a trigger.
+        let mut normal = ScopeState::new();
+        normal.trigger.mode = TriggerMode::Normal;
+        for s in sine_samples(500.0, 2.0, 0.0, 100_000.0, 2_000) {
+            normal.history_a.push(s);
+        }
+        normal.recompute_display();
+        let normal_trig = normal
+            .measurements
+            .trigger_time_s
+            .expect("Normal trigger_time_s");
+        assert_eq!(normal.held_trigger_time_s, Some(normal_trig));
+        normal.history_a.clear();
+        for i in 2_000..2_500 {
+            normal.history_a.push(Sample {
+                t: i as f64 * 1e-5,
+                y: -3.0,
+            });
+        }
+        normal.recompute_display();
+        assert!(!normal.measurements.triggered);
+        assert_eq!(normal.measurements.trigger_time_s, Some(normal_trig));
     }
 
     struct OverlayScopeHost {
@@ -3646,6 +3833,135 @@ mod tests {
         click(cx, "scope-cursors-reset");
         cx.update(|_, cx| {
             assert_eq!(scope.read(cx).cursors(), CursorPositions::default());
+        });
+
+        // Pressing inside `scope-screen` and releasing outside clears `dragging_cursor` via
+        // `.on_mouse_up_out` so subsequent moves do not continue dragging.
+        let outside = gpui::point(screen_bounds.origin.x - px(40.0), screen_bounds.center().y);
+        cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let t1_after_out = cx.update(|_, cx| {
+            assert_eq!(scope.read(cx).dragging_cursor, None);
+            scope.read(cx).cursors().t1_div
+        });
+        cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!((scope.read(cx).cursors().t1_div - t1_after_out).abs() < 1e-12);
+        });
+    }
+
+    #[gpui::test]
+    fn single_trigger_view_clears_held_trigger_time_on_rearm_mode_change_and_clear(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut tx_a, rx_a) = SampleRing::split();
+        let (mut tx_b, rx_b) = SampleRing::split();
+        let (scope, cx) = cx.add_window_view(|_, _| {
+            OscilloscopeView::with_channels(&GRAPHITE, Some(rx_a), Some(rx_b))
+        });
+        cx.simulate_resize(size(px(SCOPE_WIDTH), px(SCOPE_HEIGHT)));
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            scope.update(cx, |s, cx| s.set_trigger_mode(TriggerMode::Single, cx));
+        });
+
+        for (sa, sb) in sine_samples(723.4, 1.5, 0.0, 100_000.0, 4_000)
+            .into_iter()
+            .zip(sine_samples(723.4, 0.5, 0.0, 100_000.0, 4_000))
+        {
+            assert!(tx_a.push(sa));
+            assert!(tx_b.push(sb));
+        }
+
+        cx.update(|_, cx| {
+            scope.update(cx, |s, _| {
+                assert_eq!(s.drain_now(), 8_000);
+            });
+            let s = scope.read(cx);
+            assert!(s.measurements().triggered);
+            assert!(s.measurements().trigger_time_s.is_some());
+            assert!(s.state.borrow().held_trigger_time_s.is_some());
+        });
+
+        // Push > 65,536 post-trigger samples through `drain_now` and verify preserved hold.
+        let mut idx = 4_000usize;
+        let expected_m = cx.update(|_, cx| scope.read(cx).measurements());
+        for _ in 0..35 {
+            for _ in 0..2_000 {
+                let t = idx as f64 / 100_000.0;
+                assert!(tx_a.push(Sample { t, y: -4.5 }));
+                assert!(tx_b.push(Sample { t, y: 4.5 }));
+                idx += 1;
+            }
+            cx.update(|_, cx| {
+                scope.update(cx, |s, _| {
+                    assert_eq!(s.drain_now(), 4_000);
+                });
+            });
+        }
+        cx.update(|_, cx| {
+            let s = scope.read(cx);
+            assert_eq!(s.dropped_counts(), (0, 0));
+            assert_eq!(s.measurements(), expected_m);
+        });
+
+        // Raise trigger level above signal before re-arming so `recompute_display()` does not
+        // immediately re-trigger on the retained sine wave in `history_a`, and verify
+        // `rearm_single_trigger` clears `held_trigger_time_s` and `held_window`.
+        cx.update(|_, cx| {
+            scope.update(cx, |s, cx| {
+                s.set_trigger_level(10.0, cx);
+                s.rearm_single_trigger(cx);
+            });
+            let s = scope.read(cx);
+            assert!(s.trigger().single_armed);
+            assert_eq!(s.state.borrow().held_window, None);
+            assert_eq!(s.state.borrow().held_trigger_time_s, None);
+            assert_eq!(s.measurements().trigger_time_s, None);
+        });
+
+        // Capture in Normal mode, keep holding while trigger level is raised above signal, then
+        // verify `set_trigger_mode` clears `held_trigger_time_s` and `held_window`.
+        cx.update(|_, cx| {
+            scope.update(cx, |s, cx| {
+                s.set_trigger_level(0.0, cx);
+                s.set_trigger_mode(TriggerMode::Normal, cx);
+            });
+            let trig_t = scope
+                .read(cx)
+                .measurements()
+                .trigger_time_s
+                .expect("Normal trigger_time_s");
+            assert_eq!(
+                scope.read(cx).state.borrow().held_trigger_time_s,
+                Some(trig_t)
+            );
+
+            scope.update(cx, |s, cx| s.set_trigger_level(10.0, cx));
+            assert_eq!(scope.read(cx).measurements().trigger_time_s, Some(trig_t));
+
+            scope.update(cx, |s, cx| s.set_trigger_mode(TriggerMode::Single, cx));
+            let s = scope.read(cx);
+            assert_eq!(s.state.borrow().held_window, None);
+            assert_eq!(s.state.borrow().held_trigger_time_s, None);
+            assert_eq!(s.measurements().trigger_time_s, None);
+        });
+
+        // Re-capture on Single, then verify `clear()` clears `held_trigger_time_s`.
+        cx.update(|_, cx| {
+            scope.update(cx, |s, cx| {
+                s.set_trigger_level(0.0, cx);
+                s.rearm_single_trigger(cx);
+            });
+            assert!(scope.read(cx).state.borrow().held_trigger_time_s.is_some());
+            scope.update(cx, |s, cx| s.clear(cx));
+            let s = scope.read(cx);
+            assert_eq!(s.state.borrow().held_window, None);
+            assert_eq!(s.state.borrow().held_trigger_time_s, None);
+            assert_eq!(s.measurements().trigger_time_s, None);
         });
     }
 }
