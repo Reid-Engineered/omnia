@@ -199,15 +199,23 @@ fn analysis_spec_for(choice: AnalysisChoice, doc: &Doc) -> Analysis {
     }
 }
 
+/// Terminal binding for one 2-port instrument input (`XMM` / `XBP`), distinguishing a
+/// lowered non-ground probe signal from declared reference ground (`SD10`, `SK10`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstrumentPort {
+    Signal(String),
+    Ground,
+}
+
 /// Deterministic probe signal names routed to floating instruments (`SD4`, `SD10`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstrumentBindings {
     pub scope_ch_a: Option<String>,
     pub scope_ch_b: Option<String>,
-    pub multimeter_pos: Option<String>,
-    pub multimeter_neg: Option<String>,
-    pub bode_in: Option<String>,
-    pub bode_out: Option<String>,
+    pub multimeter_pos: Option<InstrumentPort>,
+    pub multimeter_neg: Option<InstrumentPort>,
+    pub bode_in: Option<InstrumentPort>,
+    pub bode_out: Option<InstrumentPort>,
 }
 
 impl InstrumentBindings {
@@ -346,6 +354,19 @@ fn collect_run_probes(
         ensure_probe(net);
     }
 
+    let pin_port = |part_opt: Option<PartId>, pin_idx: u32| -> Option<InstrumentPort> {
+        let part_id = part_opt?;
+        let bnet = bindings.net_of_pin(part_id, pin_idx)?;
+        if bnet.is_ground_reference() {
+            Some(InstrumentPort::Ground)
+        } else {
+            net_to_probe
+                .get(&bnet.net)
+                .cloned()
+                .map(InstrumentPort::Signal)
+        }
+    };
+
     let (scope_ch_a, scope_ch_b) = if first_xsc.is_some() {
         (
             xsc_a.and_then(|net| net_to_probe.get(&net).cloned()),
@@ -358,22 +379,29 @@ fn collect_run_probes(
         )
     };
     let (multimeter_pos, multimeter_neg) = if first_xmm.is_some() {
-        (
-            xmm_pos.and_then(|net| net_to_probe.get(&net).cloned()),
-            xmm_neg.and_then(|net| net_to_probe.get(&net).cloned()),
-        )
+        (pin_port(first_xmm, 0), pin_port(first_xmm, 1))
     } else {
-        (probes.first().map(|p| p.name.clone()), None)
+        (
+            probes
+                .first()
+                .map(|p| InstrumentPort::Signal(p.name.clone())),
+            Some(InstrumentPort::Ground),
+        )
     };
     let (bode_in, bode_out) = if first_xbp.is_some() {
-        (
-            xbp_in.and_then(|net| net_to_probe.get(&net).cloned()),
-            xbp_out.and_then(|net| net_to_probe.get(&net).cloned()),
-        )
+        (pin_port(first_xbp, 0), pin_port(first_xbp, 1))
     } else if probes.len() >= 2 {
-        (Some(probes[0].name.clone()), Some(probes[1].name.clone()))
+        (
+            Some(InstrumentPort::Signal(probes[0].name.clone())),
+            Some(InstrumentPort::Signal(probes[1].name.clone())),
+        )
     } else {
-        (None, probes.first().map(|p| p.name.clone()))
+        (
+            None,
+            probes
+                .first()
+                .map(|p| InstrumentPort::Signal(p.name.clone())),
+        )
     };
 
     let instrument_bindings = InstrumentBindings {
@@ -563,6 +591,20 @@ impl SimController {
     /// Claims the pending live oscilloscope `SampleRingConsumer` endpoints for the active run.
     pub fn take_scope_streams(&mut self) -> Option<ScopeStreamChannels> {
         self.pending_scope_streams.take()
+    }
+
+    /// Restores live oscilloscope `SampleRingConsumer` endpoints when an open floating frame is
+    /// closed mid-run (`S3.6`) so reopening the frame before the run finishes continues streaming.
+    pub fn return_scope_streams(&mut self, run_gen: u64, streams: ScopeStreamChannels) {
+        if self.run_gen == run_gen
+            && matches!(
+                self.phase,
+                SimPhase::Running { .. } | SimPhase::Paused { .. }
+            )
+        {
+            self.pending_scope_streams = Some(streams);
+            self.stream_version += 1;
+        }
     }
 
     pub fn select_analysis(&mut self, analysis: AnalysisChoice, cx: &mut Context<Self>) {
@@ -1885,7 +1927,73 @@ mod tests {
         assert_eq!(probes[1].name, "V(MID)");
         assert_eq!(inst.scope_ch_a.as_deref(), Some("V(ZZZ_OUT)"));
         assert_eq!(inst.scope_ch_b.as_deref(), Some("V(MID)"));
-        assert_eq!(inst.multimeter_pos.as_deref(), Some("V(ZZZ_OUT)"));
-        assert_eq!(inst.multimeter_neg, None);
+        assert_eq!(
+            inst.multimeter_pos,
+            Some(InstrumentPort::Signal("V(ZZZ_OUT)".to_owned()))
+        );
+        assert_eq!(inst.multimeter_neg, Some(InstrumentPort::Ground));
+    }
+
+    #[test]
+    fn s3_6_collect_run_probes_preserves_grounded_port_semantics() {
+        let catalog = omnia_parts::Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let place = |doc: &mut Doc, source: &str, x: i32, y: i32, des: &str| -> PartId {
+            let cmd = catalog
+                .place_command(source, Pt { x, y }, Orient::IDENTITY, des.into())
+                .unwrap();
+            let change = doc.apply(cmd).unwrap();
+            let [ItemId::Part(pid)] = change.added.as_slice() else {
+                panic!("one part");
+            };
+            *pid
+        };
+        let label_pin = |doc: &mut Doc, part: PartId, idx: usize, name: &str| {
+            let at = doc.pins(part).unwrap()[idx];
+            doc.apply(Command::AddLabel(omnia_doc::Label {
+                at,
+                text: name.into(),
+            }))
+            .unwrap();
+        };
+
+        let gnd = place(&mut doc, "omnia:ground", 0, 20_320_000, "");
+        let v1 = place(&mut doc, "omnia:vsource-dc", -20_320_000, 0, "V1");
+        let xmm = place(&mut doc, "omnia:multimeter", 40_640_000, 0, "XMM1");
+        let xbp = place(
+            &mut doc,
+            "omnia:bode-plotter",
+            40_640_000,
+            30_480_000,
+            "XBP1",
+        );
+
+        label_pin(&mut doc, gnd, 0, "0");
+        label_pin(&mut doc, v1, 0, "VIN");
+        label_pin(&mut doc, v1, 1, "0");
+        // Inverted XMM1 (+ on Ground, - on VIN) and grounded XBP1 IN.
+        label_pin(&mut doc, xmm, 0, "0");
+        label_pin(&mut doc, xmm, 1, "VIN");
+        label_pin(&mut doc, xbp, 0, "0");
+        label_pin(&mut doc, xbp, 1, "VOUT");
+        let r1 = place(&mut doc, "omnia:resistor", 0, 0, "R1");
+        label_pin(&mut doc, r1, 0, "VIN");
+        label_pin(&mut doc, r1, 1, "VOUT");
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let (_probes, inst) = collect_run_probes(&doc, &bindings, &symbols);
+
+        assert_eq!(inst.multimeter_pos, Some(InstrumentPort::Ground));
+        assert_eq!(
+            inst.multimeter_neg,
+            Some(InstrumentPort::Signal("V(VIN)".to_owned()))
+        );
+        assert_eq!(inst.bode_in, Some(InstrumentPort::Ground));
+        assert_eq!(
+            inst.bode_out,
+            Some(InstrumentPort::Signal("V(VOUT)".to_owned()))
+        );
     }
 }
