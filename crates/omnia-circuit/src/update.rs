@@ -25,6 +25,13 @@ pub(crate) enum UpdateOutcome {
     Rebuilt,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnchorOrder {
+    Unchanged,
+    CheckInPlace,
+    Reorder,
+}
+
 impl Circuit {
     /// Updates the derived [`Circuit`] from `change` produced by `doc`'s `apply`, `undo`, or
     /// `redo` (`CD5`, `CD18`, `C1.3`).
@@ -148,6 +155,8 @@ impl Circuit {
             self.scratch.pin_incoming_gen.fill(0);
             self.scratch.label_incoming_gen.fill(0);
             self.scratch.order_pin_hint.fill((0, 0));
+            self.scratch.net_reordered_gen.fill(0);
+            self.scratch.part_des_changed_gen.fill(0);
             stamp = 1;
         }
         self.scratch.mark_gen = stamp;
@@ -157,6 +166,13 @@ impl Circuit {
             self.scratch.net_stale.resize(net_cap, 0);
             self.scratch.net_created.resize(net_cap, 0);
             self.scratch.net_displaced.resize(net_cap, 0);
+        }
+        if self.scratch.net_reordered_gen.len() < net_cap {
+            self.scratch.net_reordered_gen.resize(net_cap, 0);
+        }
+        let part_cap = self.part_ids.len();
+        if self.scratch.part_des_changed_gen.len() < part_cap {
+            self.scratch.part_des_changed_gen.resize(part_cap, 0);
         }
         let pin_cap = self.pin_part_rows.len();
         if self.scratch.pin_incoming_gen.len() < pin_cap {
@@ -170,12 +186,15 @@ impl Circuit {
         self.scratch.refresh_nets.clear();
         self.scratch.order.clear();
         self.scratch.order_insert.clear();
+        self.scratch.order_check_in_place.clear();
         self.scratch.renamed.clear();
         self.scratch.wire_sources.clear();
         self.scratch.wire_candidates.clear();
         self.scratch.fresh_wires.clear();
         self.derived_nets.clear();
         self.derived_freed_parts.clear();
+        self.derived_has_moved_pin = false;
+        self.derived_has_moved_pin_or_label = false;
         self.derived_revision = None;
         self.scratch.moved_resolved.clear();
         self.scratch.renumbered_resolved.clear();
@@ -262,7 +281,7 @@ impl Circuit {
                 let Some(from_row) = self.net_id_to_row.get(moved.from) else {
                     return false;
                 };
-                let anchor = self.island_key_wire(from_row);
+                let anchor = self.island_anchors.get(&from_row.0).copied();
                 self.scratch.wire_sources.push((moved.to, anchor));
                 self.mark_net(from_row, false);
                 continue;
@@ -279,6 +298,8 @@ impl Circuit {
                         return false;
                     }
                     self.pin_nets[pin_row.index()] = NetRow(ROW_NONE);
+                    self.derived_has_moved_pin = true;
+                    self.derived_has_moved_pin_or_label = true;
                 }
                 NetMember::Label(label_id) => {
                     let cur = self
@@ -290,6 +311,7 @@ impl Circuit {
                         return false;
                     }
                     self.label_id_to_net[label_id.0 as usize] = ROW_NONE;
+                    self.derived_has_moved_pin_or_label = true;
                 }
                 NetMember::Wire(_) => {}
             }
@@ -317,6 +339,10 @@ impl Circuit {
     /// Stages removal of `row` from the CD18 net order, remembering where its anchor pin sorted.
     fn unorder_net(&mut self, row: NetRow) {
         let r = row.index();
+        if r >= self.scratch.net_reordered_gen.len() {
+            self.scratch.net_reordered_gen.resize(self.net_ids.len(), 0);
+        }
+        self.scratch.net_reordered_gen[r] = self.scratch.mark_gen;
         let at = self.net_order_pos[r];
         self.scratch.order.remove(at as usize);
         if let Some(&pin) = self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()].first() {
@@ -335,6 +361,7 @@ impl Circuit {
             };
             let r = row.index();
             self.unorder_net(row);
+            let _ = self.island_anchors.remove(&row.0);
             self.key_to_net.remove(row, &self.net_keys);
             self.name_to_nets.remove(self.net_display_names[r], row);
             let cand_range = self.net_candidate_ranges[r].as_usize_range();
@@ -625,8 +652,18 @@ impl Circuit {
                 return false;
             };
             let pr = part_row.index();
-            self.part_designators[pr] = self.interner.intern(&part.designator);
-            self.part_values[pr] = self.interner.intern(&part.value);
+            if pr >= self.scratch.part_des_changed_gen.len() {
+                self.scratch
+                    .part_des_changed_gen
+                    .resize(self.part_ids.len(), 0);
+            }
+            if self.interner.resolve(self.part_designators[pr]) != part.designator.as_ref() {
+                self.part_designators[pr] = self.interner.intern(&part.designator);
+                self.scratch.part_des_changed_gen[pr] = self.scratch.mark_gen;
+            }
+            if self.interner.resolve(self.part_values[pr]) != part.value.as_ref() {
+                self.part_values[pr] = self.interner.intern(&part.value);
+            }
             self.part_bodies[pr] = doc.part_body(part_id).unwrap_or(omnia_doc::Rect {
                 min: part.at,
                 max: part.at,
@@ -653,7 +690,9 @@ impl Circuit {
                 return false;
             };
             let pr = part_row.index();
-            self.part_values[pr] = self.interner.intern(&part.value);
+            if self.interner.resolve(self.part_values[pr]) != part.value.as_ref() {
+                self.part_values[pr] = self.interner.intern(&part.value);
+            }
             self.part_symbols[pr] = part.symbol;
             self.part_symbol_classes[pr] = classify_symbol(symbols, part.symbol);
             self.part_bodies[pr] = doc.part_body(part_id).unwrap_or(omnia_doc::Rect {
@@ -819,11 +858,17 @@ impl Circuit {
             }
 
             // Find anchor wire only for wire-only islands.
-            let anchor_wire = if self.scratch.pins.is_empty() && self.scratch.labels.is_empty() {
+            let island_anchor = if self.scratch.pins.is_empty() && self.scratch.labels.is_empty() {
                 self.island_anchor(doc, change, net_row, is_created)
             } else {
                 None
             };
+            if let Some(anchor) = island_anchor {
+                self.island_anchors.insert(net_row.0, anchor);
+            } else if !is_created {
+                let _ = self.island_anchors.remove(&net_row.0);
+            }
+            let anchor_wire = island_anchor.map(|(w, _)| w);
 
             let derived = compute_net_derived(
                 NetComputeInputs {
@@ -854,7 +899,12 @@ impl Circuit {
                     != &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()];
 
             // The net keeps its CD18 place unless what it sorts by changed.
-            let reorder = is_created || self.sort_anchor_changed(change, net_row, anchor_wire);
+            let anchor_order = if is_created {
+                AnchorOrder::Reorder
+            } else {
+                self.classify_sort_anchor(change, net_row, anchor_wire)
+            };
+            let reorder = anchor_order == AnchorOrder::Reorder;
             if reorder {
                 let hint = self
                     .scratch
@@ -873,6 +923,8 @@ impl Circuit {
                 self.scratch
                     .order_insert
                     .push((net_row, hint.unwrap_or(ROW_NONE)));
+            } else if anchor_order == AnchorOrder::CheckInPlace {
+                self.scratch.order_check_in_place.push(net_row);
             }
 
             if is_created {
@@ -1039,22 +1091,46 @@ impl Circuit {
         }
     }
 
-    /// Whether the member `row` sorts by under CD18 differs from before this update. Compares the
+    /// How the member `row` sorts by under CD18 compares with before this update. Compares the
     /// still-unwritten CSR slices with the newly merged members.
-    fn sort_anchor_changed(&self, change: &Change, row: NetRow, anchor: Option<WireId>) -> bool {
+    fn classify_sort_anchor(
+        &self,
+        change: &Change,
+        row: NetRow,
+        anchor: Option<WireId>,
+    ) -> AnchorOrder {
         let stamp = self.scratch.mark_gen;
         let r = row.index();
         let old_pins = &self.csr_pin_rows[self.net_pin_ranges[r].as_usize_range()];
         let old_labels = &self.csr_labels[self.net_label_ranges[r].as_usize_range()];
         if let Some(&pin) = self.scratch.pins.first() {
-            old_pins.first() != Some(&pin) || self.scratch.pin_incoming_gen[pin.index()] == stamp
+            if old_pins.first() != Some(&pin) {
+                AnchorOrder::Reorder
+            } else if self.scratch.pin_incoming_gen[pin.index()] == stamp {
+                let part_row = self.pin_part_rows[pin.index()].index();
+                if self.scratch.part_des_changed_gen.get(part_row).copied() == Some(stamp) {
+                    AnchorOrder::Reorder
+                } else {
+                    AnchorOrder::CheckInPlace
+                }
+            } else {
+                AnchorOrder::Unchanged
+            }
         } else if let Some(&label) = self.scratch.labels.first() {
-            !old_pins.is_empty()
+            if !old_pins.is_empty()
                 || old_labels.first() != Some(&label)
                 || self.scratch.label_incoming_gen[label.0 as usize] == stamp
+            {
+                AnchorOrder::Reorder
+            } else {
+                AnchorOrder::Unchanged
+            }
+        } else if self.island_key_wire(row) != anchor
+            || anchor.is_none_or(|wire| self.wire_geometry_changed(change, wire))
+        {
+            AnchorOrder::Reorder
         } else {
-            self.island_key_wire(row) != anchor
-                || anchor.is_none_or(|wire| self.wire_geometry_changed(change, wire))
+            AnchorOrder::Unchanged
         }
     }
 
@@ -1071,47 +1147,64 @@ impl Circuit {
                 .is_ok()
     }
 
-    /// The CK1 anchor of the bare wire island `row`.
+    /// The CK1 anchor `(wire, key)` of the bare wire island `row`.
     ///
     /// Its wires are those it kept, those that moved in, and those added. While the previous
-    /// anchor of every contributing net is still here unchanged, the new anchor is the lowest of
-    /// those anchors and the added or edited wires; otherwise the island is scanned.
+    /// anchor of every contributing net is still here unchanged, or any dropped/modified source's
+    /// previous minimum key still dominates a live survivor candidate, the new anchor is resolved
+    /// without scanning `doc.net_wires`.
     fn island_anchor(
         &mut self,
         doc: &Doc,
         change: &Change,
         row: NetRow,
         is_created: bool,
-    ) -> Option<WireId> {
+    ) -> Option<(WireId, WireSortKey)> {
         let net_id = self.net_ids[row.index()];
         let mut best: Option<(WireSortKey, WireId)> = None;
+        let mut min_missing_key: Option<WireSortKey> = None;
+        let mut unbounded = false;
 
         let first = self
             .scratch
             .wire_sources
             .partition_point(|&(to, _)| to < net_id);
-        let kept = (!is_created).then(|| self.island_key_wire(row));
+        let kept = if is_created {
+            None
+        } else {
+            let anchor = self.island_anchors.get(&row.0).copied();
+            if anchor.is_none() {
+                unbounded = true;
+            }
+            Some(anchor)
+        };
         let moved_in = self.scratch.wire_sources[first..]
             .iter()
             .take_while(|&&(to, _)| to == net_id)
             .map(|&(_, anchor)| anchor);
-        let mut carried = true;
-        for anchor in kept.into_iter().chain(moved_in) {
-            match anchor {
-                Some(wire)
-                    if doc.net_of(wire) == Some(net_id)
-                        && !self.wire_geometry_changed(change, wire) =>
-                {
-                    offer_anchor(doc, &mut best, wire);
-                }
-                _ => {
-                    carried = false;
-                    break;
+        if !unbounded {
+            for anchor in kept.into_iter().chain(moved_in) {
+                match anchor {
+                    Some((wire, key)) => {
+                        if doc.net_of(wire) == Some(net_id)
+                            && !self.wire_geometry_changed(change, wire)
+                        {
+                            if best.is_none_or(|(current, _)| key < current) {
+                                best = Some((key, wire));
+                            }
+                        } else if min_missing_key.is_none_or(|m| key < m) {
+                            min_missing_key = Some(key);
+                        }
+                    }
+                    None => {
+                        unbounded = true;
+                        break;
+                    }
                 }
             }
         }
 
-        if carried {
+        if !unbounded {
             let first = self
                 .scratch
                 .wire_candidates
@@ -1122,8 +1215,10 @@ impl Circuit {
             {
                 offer_anchor(doc, &mut best, wire);
             }
-            if let Some((_, wire)) = best {
-                return Some(wire);
+            if let Some((key, wire)) = best
+                && min_missing_key.is_none_or(|missing| key < missing)
+            {
+                return Some((wire, key));
             }
         }
 
@@ -1133,10 +1228,70 @@ impl Circuit {
         for &wire in &self.scratch.wires {
             offer_anchor(doc, &mut best, wire);
         }
-        best.map(|(_, wire)| wire)
+        best.map(|(key, wire)| (wire, key))
+    }
+
+    fn prev_kept_net(&self, pos: usize, stamp: u32) -> Option<NetRow> {
+        let mut i = pos;
+        while i > 0 {
+            i -= 1;
+            let row = self.net_rows_ordered[i];
+            let r = row.index();
+            if self.net_live[r] && self.scratch.net_reordered_gen[r] != stamp {
+                return Some(row);
+            }
+        }
+        None
+    }
+
+    fn next_kept_net(&self, pos: usize, stamp: u32) -> Option<NetRow> {
+        let mut i = pos + 1;
+        while i < self.net_rows_ordered.len() {
+            let row = self.net_rows_ordered[i];
+            let r = row.index();
+            if self.net_live[r] && self.scratch.net_reordered_gen[r] != stamp {
+                return Some(row);
+            }
+            i += 1;
+        }
+        None
     }
 
     fn update_cd18_net_order(&mut self, doc: &Doc) {
+        if !self.scratch.order_check_in_place.is_empty() {
+            let stamp = self.scratch.mark_gen;
+            let mut check = std::mem::take(&mut self.scratch.order_check_in_place);
+            loop {
+                let mut removed_any = false;
+                let mut i = 0usize;
+                while i < check.len() {
+                    let row = check[i];
+                    let pos = self.net_order_pos[row.index()] as usize;
+                    let prev_ok = self.prev_kept_net(pos, stamp).is_none_or(|prev| {
+                        self.cmp_cd18_net_rows(doc, prev, row) == Ordering::Less
+                    });
+                    let next_ok = prev_ok
+                        && self.next_kept_net(pos, stamp).is_none_or(|next| {
+                            self.cmp_cd18_net_rows(doc, row, next) == Ordering::Less
+                        });
+                    if next_ok {
+                        i += 1;
+                    } else {
+                        let old = self.net_order_pos[row.index()];
+                        self.unorder_net(row);
+                        self.scratch.order_insert.push((row, old));
+                        self.scratch.renamed.push(row);
+                        check.swap_remove(i);
+                        removed_any = true;
+                    }
+                }
+                if !removed_any {
+                    break;
+                }
+            }
+            check.clear();
+            self.scratch.order_check_in_place = check;
+        }
         let mut splice = std::mem::take(&mut self.scratch.order);
         let mut inserts = std::mem::take(&mut self.scratch.order_insert);
         if splice.has_removals() || !inserts.is_empty() {
@@ -1222,8 +1377,22 @@ impl Circuit {
 }
 
 /// Keeps `best` at the lowest CK1 wire offered so far.
+#[inline]
 fn offer_anchor(doc: &Doc, best: &mut Option<(WireSortKey, WireId)>, wire: WireId) {
-    let key = WireSortKey::from_wire(wire, *doc.wire(wire).expect("live wire exists"));
+    let w = *doc.wire(wire).expect("live wire exists");
+    let a = (w.a.x, w.a.y);
+    let b = (w.b.x, w.b.y);
+    let (lower, upper) = if a <= b { (a, b) } else { (b, a) };
+    if let Some((current, _)) = best
+        && lower > current.lower
+    {
+        return;
+    }
+    let key = WireSortKey {
+        lower,
+        upper,
+        id: wire.0,
+    };
     if best.is_none_or(|(current, _)| key < current) {
         *best = Some((key, wire));
     }

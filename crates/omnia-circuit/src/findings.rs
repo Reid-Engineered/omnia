@@ -6,7 +6,7 @@
 
 use std::{cmp::Ordering, fmt::Write as _, ops::Deref, sync::OnceLock};
 
-use omnia_doc::{Doc, ItemId, LabelId, PartId, Rect, parse_value};
+use omnia_doc::{Doc, ItemId, LabelId, PartDefId, PartId, Rect, SymbolId, parse_value};
 use omnia_symbols::SymbolLibrary;
 use smallvec::SmallVec;
 
@@ -345,6 +345,8 @@ fn set_position(positions: &mut [Vec<u32>; RULE_COUNT], key: FindingSlotKey, at:
     column[entity] = at;
 }
 
+type LegacyUnitsCacheEntry = Option<Option<(u8, &'static [Option<&'static str>])>>;
+
 impl Circuit {
     /// Returns all currently active Tier 0 findings in canonical order (`CD11`, `CINV8`, §9.1).
     #[inline]
@@ -519,11 +521,12 @@ impl Circuit {
         };
 
         // 1. Parts: non-ground count, designator.blank, value.unparsed, designator.duplicate groups.
+        let mut sym_legacy_cache: Vec<LegacyUnitsCacheEntry> = vec![None; symbols.len()];
+        let mut last_def_unmodelled: Option<(PartDefId, bool)> = None;
         let mut min_ng_key: Option<(u64, bool)> = None;
         for i in 0..self.part_rows_ordered.len() {
             let part_row = self.part_rows_ordered[i];
             let pr = part_row.index();
-            let part_id = self.part_ids[pr];
             let sym_class = self.part_symbol_classes[pr];
             let des_id = self.part_designators[pr];
             let des = self.interner.resolve(des_id);
@@ -580,8 +583,13 @@ impl Circuit {
                 self.tier0.dup_groups[slot as usize].members.push(part_row);
             }
 
-            let val_id = self.part_values[pr];
-            if self.tier0_is_value_unparsed_cached(doc, symbols, part_id, sym_class, val_id) {
+            if self.tier0_is_value_unparsed_build(
+                doc,
+                symbols,
+                part_row,
+                &mut sym_legacy_cache,
+                &mut last_def_unmodelled,
+            ) {
                 self.tier0.part_unparsed_active[pr] = true;
                 stage(Tier0Rule::ValueUnparsed, part_row.0);
             }
@@ -1101,6 +1109,7 @@ impl Circuit {
         }
         if let Some(folded) = self.tier0.part_folded_des[pr]
             && let Some(&slot) = self.tier0.dup_map.get(&folded)
+            && self.tier0.dup_groups[slot as usize].active
         {
             self.tier0.dirty_dup_slots.push(slot);
         }
@@ -1235,16 +1244,19 @@ impl Circuit {
                 self.tier0.min_non_ground_part = Some(part_row);
             }
 
-            let des = self.interner.resolve(self.part_designators[pr]);
+            let des_id = self.part_designators[pr];
+            let des = self.interner.resolve(des_id);
             let new_folded = if is_blank_designator(des) {
                 if !matches!(sym_class, SymbolClass::Ground | SymbolClass::PowerRail) {
                     self.tier0.part_blank_active[pr] = true;
                     self.tier0_insert_finding(Tier0Rule::DesignatorBlank, part_row.0);
                 }
                 None
-            } else {
+            } else if des.bytes().any(|b| b.is_ascii_uppercase()) {
                 fold_ascii_into(des, &mut self.tier0.fold_buf);
                 Some(self.interner.intern(&self.tier0.fold_buf))
+            } else {
+                Some(des_id)
             };
 
             let old_folded = self.tier0.part_folded_des[pr];
@@ -1275,7 +1287,9 @@ impl Circuit {
             }
 
             let val_id = self.part_values[pr];
-            if self.tier0_is_value_unparsed_cached(doc, symbols, part_id, sym_class, val_id) {
+            let symbol = self.part_symbols[pr];
+            if self.tier0_is_value_unparsed_cached(doc, symbols, part_id, sym_class, symbol, val_id)
+            {
                 self.tier0.part_unparsed_active[pr] = true;
                 self.tier0_insert_finding(Tier0Rule::ValueUnparsed, part_row.0);
             }
@@ -1761,6 +1775,61 @@ fn legacy_numeric_units_tagged(symbol_name: &str) -> Option<(u8, &'static [Optio
 }
 
 impl Circuit {
+    fn tier0_is_value_unparsed_build(
+        &mut self,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        part_row: PartRow,
+        sym_legacy_cache: &mut [LegacyUnitsCacheEntry],
+        last_def_unmodelled: &mut Option<(PartDefId, bool)>,
+    ) -> bool {
+        let pr = part_row.index();
+        if self.part_symbol_classes[pr] != SymbolClass::Component {
+            return false;
+        }
+        let part_id = self.part_ids[pr];
+        let symbol = self.part_symbols[pr];
+        let val_id = self.part_values[pr];
+        let Some(def_id) = doc.part_def_id(part_id) else {
+            return false;
+        };
+        let is_unmodelled = if let Some((cached_id, unmodelled)) = *last_def_unmodelled
+            && cached_id == def_id
+        {
+            unmodelled
+        } else {
+            let Some(def) = doc.part_def(def_id) else {
+                return false;
+            };
+            let unmodelled = def.is_unmodelled();
+            *last_def_unmodelled = Some((def_id, unmodelled));
+            unmodelled
+        };
+        if !is_unmodelled {
+            return false;
+        }
+        let legacy = if let Some(slot) = sym_legacy_cache.get_mut(symbol.index()) {
+            match *slot {
+                Some(cached) => cached,
+                None => {
+                    let computed = symbols
+                        .try_get(symbol)
+                        .and_then(|sym| legacy_numeric_units_tagged(sym.name));
+                    *slot = Some(computed);
+                    computed
+                }
+            }
+        } else {
+            symbols
+                .try_get(symbol)
+                .and_then(|sym| legacy_numeric_units_tagged(sym.name))
+        };
+        let Some((tag, units)) = legacy else {
+            return false;
+        };
+        self.tier0_is_value_unparsed_for_units(val_id, tag, units)
+    }
+
     /// `value.unparsed` predicate (`§9.4`, `XD2`, `XD6`), cached per `(StrId, unit_tag)` (`CINV6`).
     pub(crate) fn tier0_is_value_unparsed_cached(
         &mut self,
@@ -1768,6 +1837,7 @@ impl Circuit {
         symbols: &SymbolLibrary,
         part_id: PartId,
         sym_class: SymbolClass,
+        symbol: SymbolId,
         val_id: StrId,
     ) -> bool {
         if sym_class != SymbolClass::Component {
@@ -1779,15 +1849,21 @@ impl Circuit {
         if !def.is_unmodelled() {
             return false;
         }
-        let Some(part) = doc.part(part_id) else {
-            return false;
-        };
-        let Some(sym) = symbols.try_get(part.symbol) else {
+        let Some(sym) = symbols.try_get(symbol) else {
             return false;
         };
         let Some((tag, units)) = legacy_numeric_units_tagged(sym.name) else {
             return false;
         };
+        self.tier0_is_value_unparsed_for_units(val_id, tag, units)
+    }
+
+    fn tier0_is_value_unparsed_for_units(
+        &mut self,
+        val_id: StrId,
+        tag: u8,
+        units: &[Option<&str>],
+    ) -> bool {
         let cache_key = (val_id, tag);
         if let Some(&cached) = self.tier0.value_unparsed_cache.get(&cache_key) {
             return cached;
