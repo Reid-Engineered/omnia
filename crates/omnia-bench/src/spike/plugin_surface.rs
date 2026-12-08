@@ -525,6 +525,7 @@ fn read_host_msg(r: &mut impl Read) -> io::Result<HostMsg> {
     }
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
 fn constant_time_eq(a: &[u8; TOKEN_LEN], b: &[u8; TOKEN_LEN]) -> bool {
     a.iter()
         .zip(b.iter())
@@ -2464,6 +2465,7 @@ impl Drop for SidecarClient {
     }
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
 fn authenticate_host_handshake(
     reader: &mut impl Read,
     writer: &mut impl Write,
@@ -3753,6 +3755,76 @@ mod tests {
     }
 
     #[test]
+    fn ek10_ring_layout_bounds() {
+        // Reject oversized dimensions (> EK10 8192x8192) or zero.
+        assert!(ring_layout(0, 800).is_err());
+        assert!(ring_layout(8193, 800).is_err());
+        let (px, stride, total) = ring_layout(1280, 800).unwrap();
+        assert_eq!(px, 1280 * 800 * 4);
+        assert_eq!(stride % PAGE_SIZE, 0);
+        assert_eq!(total, HEADER_SIZE + 3 * stride);
+    }
+
+    #[test]
+    fn ek10_handshake_auth_in_memory() {
+        let token = [0x42; TOKEN_LEN];
+        let mut wrong = token;
+        wrong[0] ^= 0xff;
+        assert!(constant_time_eq(&token, &token));
+        assert!(!constant_time_eq(&token, &wrong));
+
+        // Valid bearer token returns Ok and sends HelloAck { accepted: true }.
+        let mut hello_ok = Vec::new();
+        write_sidecar_msg(&mut hello_ok, &SidecarMsg::Hello { token }).unwrap();
+        let mut reply_ok = Vec::new();
+        authenticate_host_handshake(&mut Cursor::new(&hello_ok), &mut reply_ok, &token).unwrap();
+        assert_eq!(
+            read_host_msg(&mut Cursor::new(&reply_ok)).unwrap(),
+            HostMsg::HelloAck { accepted: true }
+        );
+
+        // Wrong bearer token fails and sends HelloAck { accepted: false } (EINV8, EINV14).
+        let mut hello_bad = Vec::new();
+        write_sidecar_msg(&mut hello_bad, &SidecarMsg::Hello { token: wrong }).unwrap();
+        let mut reply_bad = Vec::new();
+        assert!(
+            authenticate_host_handshake(&mut Cursor::new(&hello_bad), &mut reply_bad, &token)
+                .is_err()
+        );
+        assert_eq!(
+            read_host_msg(&mut Cursor::new(&reply_bad)).unwrap(),
+            HostMsg::HelloAck { accepted: false }
+        );
+
+        // Non-Hello first message fails and sends HelloAck { accepted: false }.
+        let mut not_hello = Vec::new();
+        write_sidecar_msg(&mut not_hello, &SidecarMsg::Heartbeat { seq: 1 }).unwrap();
+        let mut reply_unexpected = Vec::new();
+        assert!(
+            authenticate_host_handshake(
+                &mut Cursor::new(&not_hello),
+                &mut reply_unexpected,
+                &token,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            read_host_msg(&mut Cursor::new(&reply_unexpected)).unwrap(),
+            HostMsg::HelloAck { accepted: false }
+        );
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    #[test]
+    fn ek10_unsupported_os_stubs_fail_cleanly() {
+        assert!(random_token().is_err());
+        assert!(random_suffix_hex().is_err());
+        assert!(ShmRing::create("omnia-es2-unsupported", 64, 32).is_err());
+        assert!(os::IpcServer::bind("omnia-es2-unsupported").is_err());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
     fn ek10_shm_ring_slot_layout_and_bounds() {
         // Reject oversized dimensions (> EK10 8192x8192) or zero.
         assert!(ring_layout(0, 800).is_err());
@@ -3784,6 +3856,7 @@ mod tests {
         assert!(host.read_slot_to_vec(RING_SLOTS).is_err());
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn ek10_ipc_token_auth_accepts_valid_and_rejects_wrong_token() {
         let token = random_token().unwrap();
@@ -3884,6 +3957,7 @@ mod tests {
         sidecar.join().unwrap();
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn ek10_handshake_times_out_when_peer_stalls_without_hello() {
         let token = random_token().unwrap();
