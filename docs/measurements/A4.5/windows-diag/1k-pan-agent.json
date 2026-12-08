@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "kind": "run",
+  "config": {
+    "sheet": "1k",
+    "script": "pan",
+    "frames": 600,
+    "warmup": 600,
+    "window_logical": [
+      1536.0,
+      864.0
+    ],
+    "scene_counts": false,
+    "agent_load": true
+  },
+  "scene_details": {
+    "seed": 42,
+    "parts": 1000,
+    "wires": 2000
+  },
+  "spike": null,
+  "environment": {
+    "gpu": {
+      "is_software_emulated": false,
+      "device_name": "Intel(R) UHD Graphics",
+      "driver_name": "Intel Corporation",
+      "driver_info": "32.0.101.7088"
+    },
+    "fullscreen": false,
+    "os": "windows",
+    "arch": "x86_64",
+    "logical_cpus": 24,
+    "scale_factor": 1.25,
+    "viewport_logical": [
+      1536.0,
+      864.0
+    ],
+    "viewport_device": [
+      1920.0,
+      1080.0
+    ],
+    "refresh_hz": 165.0
+  },
+  "frames": {
+    "drawn": 600,
+    "on_time": 600,
+    "late": 0,
+    "unmeasured": 0,
+    "startup_draws": 5,
+    "wall_s": 3.6363
+  },
+  "warnings": [],
+  "metrics": {
+    "frame_ms": {
+      "mean": 0.9157,
+      "p50": 0.7726,
+      "p95": 1.5811,
+      "p99": 2.1791,
+      "max": 3.3321
+    },
+    "draw_ms": {
+      "mean": 0.9034,
+      "p50": 0.7634,
+      "p95": 1.5636,
+      "p99": 2.1627,
+      "max": 2.9901
+    },
+    "dirty_to_present_ms": {
+      "mean": 1.2706,
+      "p50": 1.067,
+      "p95": 2.2323,
+      "p99": 3.4406,
+      "max": 6.1932
+    },
+    "present_interval_ms": {
+      "mean": 6.0586,
+      "p50": 6.058,
+      "p95": 6.8854,
+      "p99": 8.0282,
+      "max": 8.5934
+    },
+    "paint_samples": 600,
+    "paint_sampling": "shell-canvas",
+    "allocs_per_frame": {
+      "ours": {
+        "mean": 1.0,
+        "p50": 1.0,
+        "p95": 1.0,
+        "p99": 1.0,
+        "max": 1.0
+      },
+      "total": {
+        "mean": 543.6367,
+        "p50": 339.0,
+        "p95": 339.0,
+        "p99": 4218.0,
+        "max": 27189.0
+      }
+    },
+    "alloc_bytes_per_frame": {
+      "ours": {
+        "mean": 52.0,
+        "p50": 52.0,
+        "p95": 52.0,
+        "p99": 52.0,
+        "max": 52.0
+      },
+      "total": {
+        "mean": 139222.83,
+        "p50": 92524.0,
+        "p95": 93820.0,
+        "p99": 2301983.0,
+        "max": 4807851.0
+      }
+    },
+    "late_frames": 0,
+    "missed_refreshes": 0,
+    "present_intervals_over_2_5_refreshes": 0,
+    "max_present_interval_ms": 8.5934,
+    "work_missed_refreshes": 0,
+    "memory_mb": 106.6289,
+    "working_set_mb": 115.8477,
+    "heap_peak_mb": 28.5911,
+    "sheet_paints": 600
+  },
+  "diagnostic_trace": null,
+  "agent_load": {
+    "interval_ms": 1000,
+    "moved_parts": 4,
+    "warmup_submitted": 4,
+    "warmup_succeeded": 4,
+    "warmup_failed": 0,
+    "measured_submitted": 4,
+    "measured_succeeded": 4,
+    "measured_failed": 0,
+    "revision_start": 3004,
+    "revision_end": 3008,
+    "revision_delta": 4,
+    "batch_latency_ms": {
+      "mean": 1.7535,
+      "p50": 1.1456,
+      "p95": 3.2384,
+      "p99": 3.2384,
+      "max": 3.2384
+    },
+    "last_error": null
+  }
+}

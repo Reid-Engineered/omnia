@@ -159,6 +159,8 @@ pub struct RunConfig {
     pub size: (f32, f32),
     /// T7.3: optional animated instrument stub hosted above the sheet (`--instrument`).
     pub instrument: Option<InstrumentRate>,
+    /// A4.5 / AB3: app-mode sheet with an attached agent applying one batch per second (`--agent-load`).
+    pub agent_load: bool,
 }
 
 impl RunConfig {
@@ -175,6 +177,9 @@ impl RunConfig {
         if let Some(rate) = self.instrument {
             cfg["instrument"] = json!(true);
             cfg["instrument_hz"] = json!(rate.hz());
+        }
+        if self.agent_load {
+            cfg["agent_load"] = json!(true);
         }
         cfg
     }
@@ -658,6 +663,9 @@ pub(crate) fn register_sheet_fonts(sheet: Sheet, cx: &App) -> Result<(), String>
 }
 
 pub fn run(config: RunConfig) -> Result<Value, String> {
+    if config.agent_load {
+        return crate::agent_load::run_agent_load(config);
+    }
     if config.script == Script::Hover {
         return crate::hover::run_hover(config);
     }
@@ -1002,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn run_config_json_omits_instrument_unless_enabled() {
+    fn run_config_json_omits_instrument_and_agent_load_unless_enabled() {
         let base = RunConfig {
             sheet: Sheet::Empty,
             script: Script::Pan,
@@ -1010,10 +1018,12 @@ mod tests {
             warmup: 600,
             size: (1920.0, 1080.0),
             instrument: None,
+            agent_load: false,
         }
         .to_json();
         assert!(base.get("instrument").is_none());
         assert!(base.get("instrument_hz").is_none());
+        assert!(base.get("agent_load").is_none());
 
         let inst = RunConfig {
             sheet: Sheet::Empty,
@@ -1022,9 +1032,24 @@ mod tests {
             warmup: 600,
             size: (1920.0, 1080.0),
             instrument: Some(InstrumentRate::Hz30),
+            agent_load: false,
         }
         .to_json();
         assert_eq!(inst["instrument"], json!(true));
         assert_eq!(inst["instrument_hz"], json!(30));
+        assert!(inst.get("agent_load").is_none());
+
+        let agent = RunConfig {
+            sheet: Sheet::Stress(crate::generate::StressSheet::Parts1k),
+            script: Script::Pan,
+            frames: 600,
+            warmup: 600,
+            size: (1920.0, 1080.0),
+            instrument: None,
+            agent_load: true,
+        }
+        .to_json();
+        assert_eq!(agent["agent_load"], json!(true));
+        assert!(agent.get("instrument").is_none());
     }
 }
