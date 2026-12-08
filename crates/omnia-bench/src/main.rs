@@ -29,7 +29,7 @@ usage: bench <command> [options]
 
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
           [--docs N] [--modified] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
-  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme
+  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|popovers|dialogs|instrument-drag
           [--sheet 1k|10k|embedded-10k|empty|...]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
