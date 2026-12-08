@@ -1044,6 +1044,7 @@ mod tests {
             warmup: 10,
             size: (1280.0, 800.0),
             instrument: None,
+            agent_load: false,
         };
         let base = run_headless(base_cfg).expect("headless base pan");
         assert!(base["config"].get("instrument").is_none());

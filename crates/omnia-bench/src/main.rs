@@ -22,7 +22,7 @@ const USAGE: &str = "\
 usage: bench <command> [options]
 
   run     [--sheet S] [--script pan|zoom|hover|drag-part|drag-segment|drag-wire] [--frames 600] [--warmup 60]
-          [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--wired] [--headless] [--json FILE]
+          [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--agent-load] [--wired] [--headless] [--json FILE]
   run     --shell [--sheet empty|1k|...] [--script pan|zoom] [--frames 600] [--warmup 60]
           [--size 1440x900] [--json FILE]
   spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell] [--runs 10] [--size 960x640] [--json FILE]
@@ -192,13 +192,18 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "instrument-hz",
             "json",
         ],
-        &["headless", "instrument", "shell", "wired"],
+        &["headless", "instrument", "agent-load", "shell", "wired"],
     ))?;
     usage(args.no_positionals())?;
+    let agent_load = args.flag("agent-load");
     if args.flag("shell") {
-        if args.flag("headless") || args.flag("instrument") || args.get("instrument-hz").is_some() {
+        if args.flag("headless")
+            || args.flag("instrument")
+            || args.get("instrument-hz").is_some()
+            || agent_load
+        {
             return Err(Failure::Usage(
-                "--shell cannot be combined with --headless or --instrument".into(),
+                "--shell cannot be combined with --headless, --instrument, or --agent-load".into(),
             ));
         }
         let size = match args.get("size") {
@@ -238,7 +243,25 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         warmup: positive("warmup", usage(args.number("warmup", 60))?)?,
         size,
         instrument,
+        agent_load,
     };
+    if config.agent_load {
+        if config.instrument.is_some() || wired || args.flag("headless") {
+            return Err(Failure::Usage(
+                "--agent-load cannot be combined with --instrument, --wired, or --headless".into(),
+            ));
+        }
+        if !matches!(config.script, Script::Pan | Script::Zoom) {
+            return Err(Failure::Usage(
+                "--agent-load supports --script pan or --script zoom".into(),
+            ));
+        }
+        if !matches!(config.sheet, Sheet::Stress(_)) {
+            return Err(Failure::Usage(
+                "--agent-load needs a generated document (100, 1k, 10k, dense, or text)".into(),
+            ));
+        }
+    }
     if config.instrument.is_some() && config.script != Script::Pan {
         return Err(Failure::Usage("--instrument requires --script pan".into()));
     }
