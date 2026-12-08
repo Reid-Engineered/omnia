@@ -1,0 +1,2 @@
+case,parts,wires,nets,pins,circuit_bytes,journal_bytes,outline_cache_bytes,total_resident_bytes,build_peak_extra_bytes,limit_bytes
+cb10_circuit_10k,10000,20000,24650,25130,8276768,15384864,1887456,25549088,25549088,41943040
