@@ -679,14 +679,19 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save(&mut bytes).unwrap();
         let built = String::from_utf8(bytes).unwrap();
-        let mismatch = built
+        let built_lf = built.replace("\r\n", "\n");
+        let mismatch = built_lf
             .lines()
             .zip(STC_LIN_01_RON.lines())
             .enumerate()
             .find(|(_, (a, b))| a != b);
         assert_eq!(
-            (built.len(), mismatch),
+            (built_lf.len(), mismatch),
             (STC_LIN_01_RON.len(), None),
+            "STC_LIN_01_RON must match Catalog-built STC-lin-01"
+        );
+        assert_eq!(
+            built_lf, STC_LIN_01_RON,
             "STC_LIN_01_RON must match Catalog-built STC-lin-01"
         );
     }
