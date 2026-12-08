@@ -357,7 +357,19 @@ fetch_and_verify_tarball() {
   fi
 }
 
+# The stamp only describes the recipe: also require the library to match its recorded SHA-256, so a
+# modified or truncated cached library is rebuilt instead of reused or bundled.
+cached_ok=0
 if [ -f "$out_lib" ] && [ -f "$out_stamp" ] && [ "$(cat "$out_stamp")" = "$BUILD_STAMP" ]; then
+  recorded_sha="$(awk 'NR == 1 { print $1 }' "$out_dir/libngspice.sha256" 2>/dev/null || true)"
+  if [ -n "$recorded_sha" ] && [ "$recorded_sha" = "$(sha256_file "$out_lib")" ]; then
+    cached_ok=1
+  else
+    echo "==> Cached ${out_lib} does not match libngspice.sha256; rebuilding."
+  fi
+fi
+
+if [ "$cached_ok" -eq 1 ]; then
   echo "==> Reusing cached ${out_lib} (stamp=${BUILD_STAMP:0:12})"
   if [ -z "$bundle_root" ]; then
     exit 0
@@ -513,9 +525,11 @@ its src/frontend/numparam component is licensed LGPL v2 or later (see licenses/n
 and licenses/ngspice-numparam-readme.txt) and is compiled into $(basename "$out_lib").
 
 Omnia does not link against libngspice. The Omnia executables contain no LGPL code: the
-omnia-ngspice-worker process loads $(basename "$out_lib") at run time from the directory it
-sits in (or from the path given with --lib, or the OMNIA_NGSPICE_LIB environment variable).
-$(basename "$out_lib") is an ordinary shared library that you may replace.
+omnia-ngspice-worker process loads $(basename "$out_lib") at run time from the path it is given
+with --lib (or the OMNIA_NGSPICE_LIB / NGSPICE_LIB environment variable). The Omnia simulation
+host (omnia-sim-ngspice) looks for $(basename "$out_lib") in the directory of
+omnia-ngspice-worker, unless OMNIA_NGSPICE_LIB / NGSPICE_LIB names a file, and passes that path
+with --lib. $(basename "$out_lib") is an ordinary shared library that you may replace.
 
 To use your own build:
   1. Obtain the source: source/ngspice-${NGSPICE_VER}.tar.gz in this bundle is the exact

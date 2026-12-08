@@ -1099,6 +1099,7 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
 2026-12-05 S4.1 pass-3 review fixes (independent review of #250 at `827d389e`) — Addressed all three remaining findings within `S4.1`'s agent/CLI/schema integration scope without modifying engine-lane crates (`omnia-sim-ngspice`, `omnia-sim-risc`): (1) eliminated thread creation on dispatch during `RIS-C` cancellation in `crates/omnia-agent/src/sim.rs` by pre-establishing a per-run `mpsc::channel::<Box<dyn SimRunHandle>>()` when spawning `EngineName::Risc` `sim-start` and reusing that same `sim-start` thread as the off-dispatch reaper (`JobPhaseState::Starting { slot, risc_reaper }`, `JobPhaseState::Running { handle, risc_reaper }`); late-cancelled handles drop directly on `sim-start`, normal completion drops `risc_reaper` before `handle.wait()` so `sim-start` exits promptly with zero leaked threads, and `NgspiceStartupTracker` continues tracking only `EngineName::Ngspice` startup threads; (2) replaced wall-clock timing in `s4_1_service_drop_waits_for_inflight_ngspice_startup_cleanup` with deterministic `Arc::downgrade(&result_slot)` + `dropper`-thread channel synchronization proving `AgentService::drop` clears sessions and drops `SimRunJob`, blocks in `join_all()` while startup is stalled, and completes handle cancel+drop before returning; (3) expanded `S4.1`'s `Owns` line in `sim-roadmap.md` to list all integration files required by `S4.1`'s `Do`/`Done when` and aligned the pass-1/pass-2 log phrasing. Verified on pinned Rust `1.98.1` (non-reference macOS, no local `libngspice`; `windows-latest` CI repeats full workspace checks and `OMNIA_NGSPICE_REQUIRED=1`): `cargo fmt --all --check`, `cargo clippy -p omnia-agent -p omnia-cli --all-targets -- -D warnings`, `cargo test -p omnia-agent -p omnia-cli` (169 unit + 3 `render_svg` + 30 CLI + 4 contract + 2 `sim_mcp`), `cargo deny check`, `python3 -m unittest discover -s .github/wiki` (35), `git diff --check`, and zero new `#[allow]`/`#[expect]` in Rust files.
 
 2026-12-07 S2.3 done (SB1, SB2, SB3, SB4, SB7, XD9, S2.1, S2.2, STC-erc-01, STC-erc-03, PD11) — Certified `S2.3` on the Orion reference laptop (`i5-7300U`, DMI `20HES0Y906`, Arch Linux `7.2.7-arch1-1`, AC mains online, `performance` governor on all 4 online CPUs, pinned Rust `1.98.1`, `--locked --release`, SD12 `libngspice.so`) at clean `main` commit `9199f0cba75fac08bc3e7596e31559d6b09e33fd` (following cold `10k` context/ERC/lowering optimizations in PRs #275 and #278) under `canvas-plan.md` §2.1 (10 rotating passes across all 20 cases). Archived full evidence in `docs/measurements/S2.3/orion-2026-12-07/` (`raw.tar.gz`, `summary.txt`, `status.txt`, `machine.txt`, `preserved.txt`, `planned-order.txt`, `order.txt`, `invariants-release.txt.gz`) and updated `docs/measurements/S2.3.md`. All `16/16` budgeted cases pass on Orion (`Med p99` `[min..max]`): `sb1_erc_cold_1k` `2.335 ms` `[2.066..2.642]`, `sb1_erc_inc_1k` `1.700 ms` `[1.577..2.088]`, `sb1_erc_cached_1k` `0.000 ms`, `sb1_erc_cold_10k` `37.684 ms` `[29.795..75.761]` (`< 40 ms`), `sb1_erc_inc_10k` `21.129 ms` `[17.614..22.579]`, `sb1_erc_cached_10k` `0.000 ms`, `sb2_lower_cold_1k` `2.441 ms` `[1.827..3.431]`, `sb2_lower_inc_1k` `1.635 ms` `[1.385..4.541]`, `sb2_lower_cached_1k` `0.000 ms`, `sb2_lower_cold_10k` `36.804 ms` `[26.637..45.807]` (`< 40 ms`), `sb2_lower_inc_10k` `16.501 ms` `[15.490..19.122]`, `sb2_lower_cached_10k` `0.000 ms`, `sb3_wien_ngspice` `5.003 ms` `[4.509..20.349]` (`< 150 ms`), `sb3_wien_risc` `1.773 ms` `[1.577..2.299]` (`< 50 ms`), `sb4_cancel_ngspice` `0.896 ms` `[0.695..1.072]` (`< 100 ms`, `0` orphans), `sb4_cancel_risc` `4.126 ms` `[3.527..6.655]` (`< 100 ms`); `XD9` bindings recorded at `0.030`/`0.031 ms` (`1k`) and `0.246`/`0.259 ms` (`10k`). Post-timing `--release --locked` Orion checks all pass (`omnia-sim-tests` `22/22` with `OMNIA_NGSPICE_REQUIRED=1`, `omnia-sim` `72/72`, `omnia-bench --lib generate::tests` `4/4` + 1 ignored `measure_10k`, `omnia-bench --lib sim::tests` `4/4`). Verified locally: `python3 docs/measurements/S2.3/summarize.py --self-test`, `python3 docs/measurements/S2.3/summarize.py docs/measurements/S2.3/orion-2026-12-07/raw.tar.gz`, `python3 -m unittest discover -s .github/wiki`, and `git diff --check`. No budget, threshold, tolerance, or lint weakened. `S3.1` and `S4.2` are now unblocked.
+
 2026-12-07 S4.2 needs-human (SD12, SINV11, SQ9; HS2) — Finalised the `SD12` release-bundle packaging and
                        linked-library audit in `scripts/build-ngspice.{sh,ps1}` and recorded the
                        ngspice and `RIS-C` attribution in `THIRD_PARTY.md`. Scripts: both build
@@ -1106,11 +1107,17 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
                        `build.stamp`, `audit.txt`; CI and `docs/measurements/S2.3/run.sh` call
                        them unchanged), fix `SOURCE_DATE_EPOCH`/`TZ`/`LC_ALL` for the build, and
                        add `--bundle <dir> [--worker <path>]` / `-BundleDir <dir> [-WorkerExe
-                       <path>]`, which assembles `omnia-ngspice-47-<os>-<arch>/` (replaceable
-                       libngspice, `omnia-ngspice-worker`, Windows exempt MinGW runtime DLLs,
+                       <path>]` (a cached library is reused only if it matches its recorded
+                       `libngspice.sha256`, otherwise it is rebuilt), which assembles `omnia-ngspice-47-<os>-<arch>/` (replaceable
+                       libngspice, `omnia-ngspice-worker`, the Windows exempt MinGW runtime DLLs
+                       (collected transitively: `libstdc++-6.dll` pulls in `libgcc_s_seh-1.dll`
+                       and `libwinpthread-1.dll`; a missing one or any non-system, non-exempt
+                       import fails),
                        unmodified pinned source tarball, the recipe script, `licenses/` with
                        ngspice `COPYING` + numparam readme, `BUILD-INFO.txt`,
-                       `REPLACING-LIBNGSPICE.txt` (LGPLv2.1 §6 replace/source-offer notice),
+                       `REPLACING-LIBNGSPICE.txt` (LGPLv2.1 §6 replace/source-offer notice: the
+                       worker takes `--lib`/`OMNIA_NGSPICE_LIB`; `omnia-sim-ngspice` finds the
+                       library beside the worker),
                        `AUDIT.txt`, `MANIFEST.sha256`) plus a `.tar.gz` (Linux, sorted names,
                        fixed mtime/owner) or `.zip` (Windows) and its SHA-256. The audit now
                        covers both binaries and throws/exits non-zero without writing a bundle on
@@ -1140,8 +1147,10 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
                        written. The Linux branch was exercised only with stubbed `readelf`/
                        `ldd`/`nm` output (good and bad cases), never on a real ELF. The Windows
                        bundle logic was exercised with PowerShell 7.6.10 on macOS against a
-                       fake MSYS2 root and fake `objdump` (cached-library bundle path, manifest,
-                       licence extraction, allowlist and forbidden-DLL failures, 0 parse errors);
+                       fake MSYS2 root and fake `objdump` (cached-library bundle path, a libngspice
+                       importing only `libstdc++-6.dll` yielding all three runtime DLLs, manifest,
+                       licence extraction, allowlist, forbidden-DLL, runtime-DLL-import, missing-
+                       runtime-DLL and cache-checksum-mismatch failures, 0 parse errors);
                        it has not run on Windows. `cargo fmt --all --check`, `cargo deny check`
                        and `python3 -m unittest discover -s .github/wiki` pass locally; no Rust
                        source changed, so clippy and `cargo test --workspace` are left to CI. Not
@@ -1156,9 +1165,12 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
                        decision); (2) on Windows run the same with `build-ngspice.ps1
                        -BundleDir` (needs MSYS2 UCRT64 and an MSVC-target worker) and check the
                        MinGW licence directories were found (the script warns if not); (3) confirm
-                       Windows CI is green; (4) sign `HS2`. Follow-ups for other owners: no
-                       workflow step builds or publishes the bundles (`.github/workflows` belongs
-                       to another task), and the worker's Rust-crate licence notices are not
-                       generated by these scripts. No budget, threshold, tolerance, or lint
+                       Windows CI is green; (4) sign `HS2`. (5) HS2 decision for the owner: the
+                       bundle ships `omnia-ngspice-worker` without the MIT/BSD/Apache notices of
+                       the Rust crates compiled into it, which those licences require on binary
+                       redistribution; these scripts do not generate them and S4.2 owns no file
+                       for them; the owner decides who adds them (e.g. a generated notices
+                       file) before release. Follow-up for another owner: no workflow step builds or
+                       publishes the bundles (`.github/workflows` belongs to another task). No budget, threshold, tolerance, or lint
                        weakened.
 ```
