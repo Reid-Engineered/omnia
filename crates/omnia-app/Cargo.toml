@@ -60,6 +60,10 @@ name = "scale"
 harness = false
 
 [[test]]
+name = "scope_golden"
+harness = false
+
+[[test]]
 name = "small_sizes_golden"
 harness = false
 
