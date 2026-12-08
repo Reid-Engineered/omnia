@@ -372,6 +372,66 @@ pub struct BodePlotterView {
     paints: Rc<Cell<u64>>,
 }
 
+/// Extracts clean AC sweep samples for `signal` from a [`SimResult`].
+pub fn compute_ac_samples_from_result(
+    result: &SimResult,
+    signal: &str,
+) -> Result<Vec<AcSample>, SimError> {
+    match result.trace(signal)? {
+        Trace::Ac(samples) => Ok(sanitize_samples(samples)),
+        Trace::Real(..) => Err(SimError::InvalidRequest(
+            "Bode plotter requires an AC sweep trace",
+        )),
+    }
+}
+
+/// Computes a 2-port transfer response `H(f) = V(out_signal) / V(in_signal)` from a [`SimResult`].
+pub fn compute_transfer_from_result(
+    result: &SimResult,
+    in_signal: &str,
+    out_signal: &str,
+) -> Result<Vec<AcSample>, SimError> {
+    let Trace::Ac(in_samples) = result.trace(in_signal)? else {
+        return Err(SimError::InvalidRequest(
+            "Bode plotter IN signal requires an AC sweep trace",
+        ));
+    };
+    let Trace::Ac(out_samples) = result.trace(out_signal)? else {
+        return Err(SimError::InvalidRequest(
+            "Bode plotter OUT signal requires an AC sweep trace",
+        ));
+    };
+    let clean_in = sanitize_samples(in_samples);
+    let clean_out = sanitize_samples(out_samples);
+    Ok(clean_out
+        .iter()
+        .filter_map(|out_s| {
+            let (in_mag, in_phase_deg) = interpolate_raw_ac(&clean_in, out_s.hz)?;
+            if !in_mag.is_finite()
+                || in_mag <= 0.0
+                || !in_phase_deg.is_finite()
+                || !out_s.hz.is_finite()
+                || out_s.hz <= 0.0
+                || !out_s.magnitude.is_finite()
+                || out_s.magnitude < 0.0
+                || !out_s.phase_deg.is_finite()
+            {
+                return None;
+            }
+            let magnitude = out_s.magnitude / in_mag;
+            let phase_deg = out_s.phase_deg - in_phase_deg;
+            if !magnitude.is_finite() || !phase_deg.is_finite() {
+                return None;
+            }
+            Some(AcSample {
+                hz: out_s.hz,
+                magnitude,
+                phase_deg,
+            })
+        })
+        .collect())
+}
+
 impl Default for BodePlotterView {
     fn default() -> Self {
         Self::new()
@@ -440,15 +500,9 @@ impl BodePlotterView {
         signal: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), SimError> {
-        match result.trace(signal)? {
-            Trace::Ac(samples) => {
-                self.set_ac_samples(samples, cx);
-                Ok(())
-            }
-            Trace::Real(..) => Err(SimError::InvalidRequest(
-                "Bode plotter requires an AC sweep trace",
-            )),
-        }
+        let samples = compute_ac_samples_from_result(result, signal)?;
+        self.set_ac_samples(&samples, cx);
+        Ok(())
     }
 
     /// Loads a 2-port transfer response `H(f) = V(out_signal) / V(in_signal)` from a [`SimResult`].
@@ -459,45 +513,7 @@ impl BodePlotterView {
         out_signal: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), SimError> {
-        let Trace::Ac(in_samples) = result.trace(in_signal)? else {
-            return Err(SimError::InvalidRequest(
-                "Bode plotter IN signal requires an AC sweep trace",
-            ));
-        };
-        let Trace::Ac(out_samples) = result.trace(out_signal)? else {
-            return Err(SimError::InvalidRequest(
-                "Bode plotter OUT signal requires an AC sweep trace",
-            ));
-        };
-        let clean_in = sanitize_samples(in_samples);
-        let clean_out = sanitize_samples(out_samples);
-        let transfer: Vec<AcSample> = clean_out
-            .iter()
-            .filter_map(|out_s| {
-                let (in_mag, in_phase_deg) = interpolate_raw_ac(&clean_in, out_s.hz)?;
-                if !in_mag.is_finite()
-                    || in_mag <= 0.0
-                    || !in_phase_deg.is_finite()
-                    || !out_s.hz.is_finite()
-                    || out_s.hz <= 0.0
-                    || !out_s.magnitude.is_finite()
-                    || out_s.magnitude < 0.0
-                    || !out_s.phase_deg.is_finite()
-                {
-                    return None;
-                }
-                let magnitude = out_s.magnitude / in_mag;
-                let phase_deg = out_s.phase_deg - in_phase_deg;
-                if !magnitude.is_finite() || !phase_deg.is_finite() {
-                    return None;
-                }
-                Some(AcSample {
-                    hz: out_s.hz,
-                    magnitude,
-                    phase_deg,
-                })
-            })
-            .collect();
+        let transfer = compute_transfer_from_result(result, in_signal, out_signal)?;
         self.set_ac_samples(&transfer, cx);
         Ok(())
     }
