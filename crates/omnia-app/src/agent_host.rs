@@ -494,7 +494,59 @@ impl AgentHost {
     }
 
     /// Answers one request in one bounded UI-thread turn (D8).
+    ///
+    /// Under app-mode policy (`Tier::Edit != Allow`), approval-gated mutations cannot bypass the
+    /// asynchronous approval dialog synchronously (`AD7`) and fail immediately with
+    /// `unsupported_in_mode`; use [`Self::submit`] or [`Self::submit_with_cancel`].
     pub fn handle(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let app_mode = self.service.policy().decision(omnia_agent::Tier::Edit)
+            != omnia_agent::approval::TierDecision::Allow;
+        let gated_mutation = app_mode
+            && match req.op() {
+                Operation::Apply(_)
+                | Operation::ApplyJob(_)
+                | Operation::Undo(_)
+                | Operation::Redo(_) => true,
+                Operation::Save(_) => {
+                    self.service.policy().decision(omnia_agent::Tier::WriteFile)
+                        != omnia_agent::approval::TierDecision::Allow
+                        || self
+                            .service
+                            .policy()
+                            .decision(omnia_agent::Tier::Destructive)
+                            != omnia_agent::approval::TierDecision::Allow
+                }
+                Operation::Close(args) => {
+                    args.discard_unsaved
+                        && self
+                            .service
+                            .policy()
+                            .decision(omnia_agent::Tier::Destructive)
+                            != omnia_agent::approval::TierDecision::Allow
+                }
+                _ => false,
+            };
+        if gated_mutation {
+            return Response::new(
+                None,
+                None,
+                Err(AgentError::with_message(
+                    ErrorKind::UnsupportedInMode,
+                    "synchronous handle() cannot approve mutations in app mode; use submit()",
+                )),
+            )
+            .expect("valid error response");
+        }
+        self.handle_internal(session, req, cx)
+    }
+
+    /// Executes an already-authorized or non-gated request synchronously on the UI thread (D8).
+    pub(crate) fn handle_internal(
         &mut self,
         session: SessionId,
         req: &Request,
@@ -577,7 +629,7 @@ impl AgentHost {
                 return Response::new(None, None, Err(AgentError::new(ErrorKind::Cancelled)))
                     .expect("valid cancel response");
             }
-            this.update(cx, |host, cx| host.handle(session, &req, cx))
+            this.update(cx, |host, cx| host.handle_internal(session, &req, cx))
                 .unwrap_or_else(|_| closed_window())
         })
     }

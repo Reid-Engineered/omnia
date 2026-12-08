@@ -599,7 +599,6 @@ impl AgentApprovalDialog {
                                 .border_1()
                                 .border_color(theme::color(active.rule))
                                 .font_family("Inter")
-                                .font_size_label()
                                 .text_size(px(11.0))
                                 .text_color(theme::color(active.text_primary))
                                 .child("nets changed"),
@@ -809,9 +808,22 @@ impl AgentApprovalDialog {
     fn render_session_checkbox(
         &self,
         active: &omnia_theme::Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let checked = self.session_auto_approve;
+        let id = SharedString::from("agent-approval-session-toggle");
+        let pressed = window.use_keyed_state(
+            gpui::ElementId::NamedChild(
+                Arc::new(gpui::ElementId::Name(id.clone())),
+                "press".into(),
+            ),
+            cx,
+            |_, _| None::<MouseDownEvent>,
+        );
+        let down = pressed.clone();
+        let up = pressed.clone();
+        let out = pressed;
         let weak_click = cx.weak_entity();
         let weak_key = cx.weak_entity();
         let ring = theme::color(active.focus_ring);
@@ -828,7 +840,7 @@ impl AgentApprovalDialog {
 
         no_pointer_focus(
             div()
-                .id("agent-approval-session-toggle")
+                .id(id)
                 .debug_selector(|| "agent-approval-session-toggle".to_owned())
                 .role(Role::CheckBox)
                 .aria_label("Approve undoable edits for this session")
@@ -844,10 +856,18 @@ impl AgentApprovalDialog {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    let _ = weak_click.update(cx, |dialog, cx| {
-                        dialog.toggle_session_auto_approve(cx);
-                    });
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    down.update(cx, |state, _| *state = Some(event.clone()));
+                })
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                    if up.update(cx, |state, _| state.take()).is_some() {
+                        let _ = weak_click.update(cx, |dialog, cx| {
+                            dialog.toggle_session_auto_approve(cx);
+                        });
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    out.update(cx, |state, _| *state = None);
                 })
                 .on_key_down(move |event: &KeyDownEvent, _, cx| {
                     let s = &event.keystroke;
@@ -889,16 +909,6 @@ impl AgentApprovalDialog {
                         .child("Approve undoable edits for this session"),
                 ),
         )
-    }
-}
-
-trait DivLabelSizeExt {
-    fn font_size_label(self) -> Self;
-}
-
-impl DivLabelSizeExt for gpui::Stateful<gpui::Div> {
-    fn font_size_label(self) -> Self {
-        self
     }
 }
 
@@ -1069,7 +1079,7 @@ impl Render for AgentApprovalDialog {
 
         let has_toggle = self.prompt.tier == Tier::Edit;
         if has_toggle {
-            card = card.child(self.render_session_checkbox(active, cx));
+            card = card.child(self.render_session_checkbox(active, window, cx));
         }
         card = card.child(buttons);
 
@@ -1120,6 +1130,7 @@ impl Render for AgentApprovalDialog {
 
 struct OneshotInner<T> {
     value: Option<T>,
+    closed: bool,
     waker: Option<Waker>,
 }
 
@@ -1138,6 +1149,17 @@ impl<T> OneshotSender<T> {
     }
 }
 
+impl<T> Drop for OneshotSender<T> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.closed = true;
+            if let Some(waker) = guard.waker.take() {
+                waker.wake();
+            }
+        }
+    }
+}
+
 struct OneshotReceiver<T> {
     inner: Arc<Mutex<OneshotInner<T>>>,
 }
@@ -1149,6 +1171,8 @@ impl<T> Future for OneshotReceiver<T> {
         let mut guard = self.inner.lock().expect("oneshot mutex poisoned");
         if let Some(value) = guard.value.take() {
             Poll::Ready(Some(value))
+        } else if guard.closed {
+            Poll::Ready(None)
         } else {
             guard.waker = Some(cx.waker().clone());
             Poll::Pending
@@ -1159,6 +1183,7 @@ impl<T> Future for OneshotReceiver<T> {
 fn oneshot<T>() -> (OneshotSender<T>, OneshotReceiver<T>) {
     let inner = Arc::new(Mutex::new(OneshotInner {
         value: None,
+        closed: false,
         waker: None,
     }));
     (
@@ -1640,6 +1665,45 @@ impl ApprovalCoordinator {
         Ok(())
     }
 
+    pub(crate) fn drop_tier1_challenge(&mut self, session: SessionId, approval_id: &str) {
+        let still_referenced =
+            self.active.as_ref().is_some_and(|act| {
+                act.item.session == session && act.item.approval_id == approval_id
+            }) || self
+                .queue
+                .iter()
+                .any(|queued| queued.session == session && queued.approval_id == approval_id);
+        if still_referenced {
+            return;
+        }
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.tier1_store.consume(Some(approval_id.to_owned()));
+        }
+    }
+
+    pub(crate) fn record_terminal_response(
+        &mut self,
+        session: SessionId,
+        wire_key: Option<&(String, String, OpName)>,
+        response: &Response,
+    ) {
+        let Some((key, canonical, op)) = wire_key else {
+            return;
+        };
+        let store = match response.outcome() {
+            Ok(_) => true,
+            Err(err) => !err.retryable(),
+        };
+        if !store {
+            return;
+        }
+        self.sessions
+            .entry(session)
+            .or_default()
+            .terminal_cache
+            .record(key.clone(), canonical.clone(), *op, response);
+    }
+
     fn dismiss_active_ui(
         target_doc: WeakEntity<Document>,
         shell: Option<&WeakEntity<Shell>>,
@@ -1778,6 +1842,15 @@ impl crate::AgentHost {
         cancel_reason: CancelReason,
         cx: &mut App,
     ) {
+        if item.is_tier1() {
+            self.approval
+                .drop_tier1_challenge(item.session, &item.approval_id);
+        }
+        if item.wire_key.is_some() {
+            let resp = err_response(Some(item.doc_id), Some(item.base_revision), error.clone());
+            self.approval
+                .record_terminal_response(item.session, item.wire_key.as_ref(), &resp);
+        }
         let workspace = self.workspace().upgrade();
         let window = self.window();
         let (service, names, _) = self.split_approval_parts();
@@ -2028,7 +2101,7 @@ impl crate::AgentHost {
     ) -> Task<Response> {
         let op_name = req.op().name();
         if let Operation::RequestStatus(args) = req.op().clone() {
-            let mut resp = self.handle(session, &req, cx);
+            let mut resp = self.handle_internal(session, &req, cx);
             if let Ok(Output::RequestStatus(RequestStatus::NotRun)) = resp.outcome()
                 && let Some(cached) = self
                     .approval
@@ -2042,7 +2115,7 @@ impl crate::AgentHost {
             && let Operation::JobCancel(args) = req.op().clone()
         {
             self.cancel_job_approval(session, args.job_id, CancelReason::Client, cx);
-            let resp = self.handle(session, &req, cx);
+            let resp = self.handle_internal(session, &req, cx);
             return Task::ready(resp);
         }
 
@@ -2057,7 +2130,7 @@ impl crate::AgentHost {
         );
         if !requires_approval_gate {
             return cx.spawn(async move |this, cx| {
-                this.update(cx, |host, cx| host.handle(session, &req, cx))
+                this.update(cx, |host, cx| host.handle_internal(session, &req, cx))
                     .unwrap_or_else(|_| closed_window())
             });
         }
@@ -2088,13 +2161,15 @@ impl crate::AgentHost {
                 None,
             )
             .expect("valid request_status");
-            let status_resp = self.handle(session, &status_req, cx);
+            let status_resp = self.handle_internal(session, &status_req, cx);
             if let Ok(Output::RequestStatus(status)) = status_resp.outcome()
                 && !matches!(status, RequestStatus::NotRun)
             {
                 return cx.spawn(async move |this, cx| {
-                    this.update(cx, |host, cx| host.handle(session, &sanitized_req, cx))
-                        .unwrap_or_else(|_| closed_window())
+                    this.update(cx, |host, cx| {
+                        host.handle_internal(session, &sanitized_req, cx)
+                    })
+                    .unwrap_or_else(|_| closed_window())
                 });
             }
         }
@@ -2117,7 +2192,9 @@ impl crate::AgentHost {
             Operation::Apply(args) => {
                 self.spawn_apply_approval(session, sanitized_req, args, wire_key, cancel, cx)
             }
-            Operation::ApplyJob(args) => self.spawn_apply_job_approval(session, args, cancel, cx),
+            Operation::ApplyJob(args) => {
+                self.spawn_apply_job_approval(session, args, wire_key, cancel, cx)
+            }
             Operation::Undo(args) => self.spawn_history_approval(
                 HistoryApprovalReq {
                     session,
@@ -2179,6 +2256,13 @@ impl crate::AgentHost {
             };
             let live_rev = doc.revision();
             let live_lineage = doc.lineage();
+            if service.host().gesture_active(handle) {
+                return Err(Box::new(err_response(
+                    Some(doc_id),
+                    Some(live_rev),
+                    AgentError::new(ErrorKind::UserGestureInProgress),
+                )));
+            }
             if live_rev != args.expected_revision {
                 return Err(Box::new(err_response(
                     Some(doc_id),
@@ -2217,7 +2301,11 @@ impl crate::AgentHost {
 
         let prep = match prep {
             Some(Ok(data)) => data,
-            Some(Err(resp)) => return Task::ready(*resp),
+            Some(Err(resp)) => {
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
+                return Task::ready(*resp);
+            }
             None => return Task::ready(closed_window()),
         };
 
@@ -2260,28 +2348,41 @@ impl crate::AgentHost {
                 Ok(v) => v,
                 Err(e) => {
                     guard.completed = true;
-                    return err_response(Some(doc_id), Some(live_rev), e);
+                    let resp = err_response(Some(doc_id), Some(live_rev), e);
+                    let _ = this.update(cx, |host, _| {
+                        host.approval
+                            .record_terminal_response(session, wire_key.as_ref(), &resp);
+                    });
+                    return resp;
                 }
             };
 
             if cancel.is_cancelled() {
                 guard.completed = true;
-                return err_response(
+                let resp = err_response(
                     Some(doc_id),
                     Some(live_rev),
                     AgentError::new(ErrorKind::Cancelled),
                 );
+                let _ = this.update(cx, |host, _| {
+                    host.approval
+                        .record_terminal_response(session, wire_key.as_ref(), &resp);
+                });
+                return resp;
             }
 
             let op_count = operations.len();
             let op_breakdown = summarize_edit_ops(&operations);
             let enqueue_ok = this.update(cx, |host, cx| {
                 let Some(doc_entity) = doc_entity else {
-                    tx.send(err_response(
+                    let resp = err_response(
                         Some(doc_id),
                         Some(live_rev),
                         AgentError::new(ErrorKind::DocumentNotFound),
-                    ));
+                    );
+                    host.approval
+                        .record_terminal_response(session, wire_key.as_ref(), &resp);
+                    tx.send(resp);
                     return;
                 };
                 if host.approval.pending_count(session) >= MAX_PENDING_APPROVALS {
@@ -2310,7 +2411,10 @@ impl crate::AgentHost {
                 {
                     Ok(pair) => pair,
                     Err(e) => {
-                        tx.send(err_response(Some(doc_id), Some(live_rev), e));
+                        let resp = err_response(Some(doc_id), Some(live_rev), e);
+                        host.approval
+                            .record_terminal_response(session, wire_key.as_ref(), &resp);
+                        tx.send(resp);
                         return;
                     }
                 };
@@ -2357,6 +2461,7 @@ impl crate::AgentHost {
         &mut self,
         session: SessionId,
         args: EditArgs,
+        wire_key: Option<(String, String, OpName)>,
         call_cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
@@ -2380,6 +2485,13 @@ impl crate::AgentHost {
             };
             let live_rev = doc.revision();
             let live_lineage = doc.lineage();
+            if service.host().gesture_active(handle) {
+                return Err(Box::new(err_response(
+                    Some(doc_id),
+                    Some(live_rev),
+                    AgentError::new(ErrorKind::UserGestureInProgress),
+                )));
+            }
             if live_rev != args.expected_revision {
                 return Err(Box::new(err_response(
                     Some(doc_id),
@@ -2431,7 +2543,11 @@ impl crate::AgentHost {
             job_state,
         ) = match started {
             Some(Ok(data)) => data,
-            Some(Err(resp)) => return Task::ready(*resp),
+            Some(Err(resp)) => {
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
+                return Task::ready(*resp);
+            }
             None => return Task::ready(closed_window()),
         };
 
@@ -2593,11 +2709,21 @@ impl crate::AgentHost {
                             preview_id,
                         };
                         let policy = host.service.policy().clone();
-                        let Ok((approval_id, effect_digest)) = host
+                        let (approval_id, effect_digest) = match host
                             .approval
                             .issue_tier1_challenge(session, &policy, &effect)
-                        else {
-                            return;
+                        {
+                            Ok(pair) => pair,
+                            Err(err) => {
+                                host.finish_detached_job_in_turn(
+                                    session,
+                                    job_id,
+                                    ExecutionStop::Failed(err),
+                                    None,
+                                    cx,
+                                );
+                                return;
+                            }
                         };
                         let op_count = operations.len();
                         let op_breakdown = summarize_edit_ops(&operations);
@@ -2634,7 +2760,10 @@ impl crate::AgentHost {
         })
         .detach();
 
-        Task::ready(ok_response(doc_id, live_rev, Output::JobStarted(job_state)))
+        let resp = ok_response(doc_id, live_rev, Output::JobStarted(job_state));
+        self.approval
+            .record_terminal_response(session, wire_key.as_ref(), &resp);
+        Task::ready(resp)
     }
 
     fn spawn_history_approval(
@@ -2666,6 +2795,13 @@ impl crate::AgentHost {
             };
             let live_rev = doc.revision();
             let live_lineage = doc.lineage();
+            if service.host().gesture_active(handle) {
+                return Err(Box::new(err_response(
+                    Some(doc_id),
+                    Some(live_rev),
+                    AgentError::new(ErrorKind::UserGestureInProgress),
+                )));
+            }
             if live_rev != expected_revision {
                 return Err(Box::new(err_response(
                     Some(doc_id),
@@ -2703,16 +2839,23 @@ impl crate::AgentHost {
 
         let (doc_entity, live_rev, live_lineage, action_label) = match prep {
             Some(Ok(data)) => data,
-            Some(Err(resp)) => return Task::ready(*resp),
+            Some(Err(resp)) => {
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
+                return Task::ready(*resp);
+            }
             None => return Task::ready(closed_window()),
         };
 
         let Some(doc_entity) = doc_entity else {
-            return Task::ready(err_response(
+            let resp = err_response(
                 Some(doc_id),
                 Some(live_rev),
                 AgentError::new(ErrorKind::DocumentNotFound),
-            ));
+            );
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &resp);
+            return Task::ready(resp);
         };
 
         let tab_name = doc_entity.read(cx).name().clone();
@@ -2728,7 +2871,12 @@ impl crate::AgentHost {
             .issue_tier1_challenge(session, &policy, &effect)
         {
             Ok(pair) => pair,
-            Err(e) => return Task::ready(err_response(Some(doc_id), Some(live_rev), e)),
+            Err(e) => {
+                let resp = err_response(Some(doc_id), Some(live_rev), e);
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
+                return Task::ready(resp);
+            }
         };
 
         let (tx, rx) = oneshot();
@@ -2819,6 +2967,8 @@ impl crate::AgentHost {
         };
 
         let Err(err) = probe_resp.outcome() else {
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &probe_resp);
             return Task::ready(probe_resp);
         };
         let ErrorKind::ApprovalRequired {
@@ -2828,24 +2978,32 @@ impl crate::AgentHost {
             effect_digest,
         } = err.kind.clone()
         else {
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &probe_resp);
             return Task::ready(probe_resp);
         };
 
         let Some(doc_entity) = doc_entity else {
-            return Task::ready(err_response(
+            let resp = err_response(
                 Some(args.doc_id),
                 None,
                 AgentError::new(ErrorKind::DocumentNotFound),
-            ));
+            );
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &resp);
+            return Task::ready(resp);
         };
         let (live_rev, live_lineage) = match identity {
             Some(pair) => pair,
             None => {
-                return Task::ready(err_response(
+                let resp = err_response(
                     Some(args.doc_id),
                     None,
                     AgentError::new(ErrorKind::DocumentNotFound),
-                ));
+                );
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
+                return Task::ready(resp);
             }
         };
 
@@ -2944,10 +3102,14 @@ impl crate::AgentHost {
         // Clean close succeeded immediately; dirty close with discard_unsaved == false refuses
         // immediately without opening any approval dialog.
         if !args.discard_unsaved || probe_resp.outcome().is_ok() {
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &probe_resp);
             return Task::ready(probe_resp);
         }
 
         let Err(err) = probe_resp.outcome() else {
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &probe_resp);
             return Task::ready(probe_resp);
         };
         let ErrorKind::ApprovalRequired {
@@ -2957,15 +3119,20 @@ impl crate::AgentHost {
             ..
         } = err.kind.clone()
         else {
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &probe_resp);
             return Task::ready(probe_resp);
         };
 
         let (Some(doc_entity), Some((live_rev, live_lineage))) = (doc_entity, identity) else {
-            return Task::ready(err_response(
+            let resp = err_response(
                 Some(args.doc_id),
                 None,
                 AgentError::new(ErrorKind::DocumentNotFound),
-            ));
+            );
+            self.approval
+                .record_terminal_response(session, wire_key.as_ref(), &resp);
+            return Task::ready(resp);
         };
 
         let tab_name = doc_entity.read(cx).name().clone();
@@ -3058,8 +3225,9 @@ impl crate::AgentHost {
 
             // Present interactive `AgentApprovalDialog` + `AgentPreviewGhost`.
             let total = 1 + self.approval.queue.len();
-            self.present_approval_item(item, 1, total, &ws, &shell, cx);
-            break;
+            if self.present_approval_item(item, 1, total, &ws, &shell, cx) {
+                break;
+            }
         }
     }
 
@@ -3118,9 +3286,15 @@ impl crate::AgentHost {
         ws: &Entity<Workspace>,
         shell: &Entity<Shell>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(doc_entity) = item.target_document.upgrade() else {
-            return;
+            self.settle_error_item(
+                item,
+                AgentError::new(ErrorKind::DocumentNotFound),
+                CancelReason::System,
+                cx,
+            );
+            return false;
         };
         let window_handle = self.window();
         let doc_idx = ws
@@ -3145,15 +3319,8 @@ impl crate::AgentHost {
                 } => {
                     host.on_dialog_decision(pending_id, *decision, *session_auto_approve, cx);
                 }
-                AgentApprovalDialogEvent::SessionAutoApproveChanged(enabled) => {
-                    if let Some(act) = &host.approval.active
-                        && act.item.pending_id == pending_id
-                        && act.item.tier == Tier::Edit
-                    {
-                        let session = act.item.session;
-                        host.approval
-                            .set_session_tier1_auto_approve(session, *enabled);
-                    }
+                AgentApprovalDialogEvent::SessionAutoApproveChanged(_) => {
+                    // Only apply `session_auto_approve` when the user clicks Approve (`AQ7`).
                 }
             },
         );
@@ -3242,16 +3409,18 @@ impl crate::AgentHost {
             });
         });
 
-        if open_res.is_err()
-            && let Some(act) = self.approval.active.take()
-        {
-            self.settle_error_item(
-                act.item,
-                AgentError::with_message(ErrorKind::Internal, "the app window is closed"),
-                CancelReason::System,
-                cx,
-            );
+        if open_res.is_err() {
+            if let Some(act) = self.approval.active.take() {
+                self.settle_error_item(
+                    act.item,
+                    AgentError::with_message(ErrorKind::Internal, "the app window is closed"),
+                    CancelReason::System,
+                    cx,
+                );
+            }
+            return false;
         }
+        true
     }
 
     fn dismiss_active_stale_or_closed(&mut self, error: AgentError, cx: &mut Context<Self>) {
@@ -3298,14 +3467,12 @@ impl crate::AgentHost {
 
         let item = act.item;
         if decision == ApprovalDecision::Reject {
-            let denied = AgentError::new(ErrorKind::ApprovalDenied);
-            let resp = err_response(Some(item.doc_id), Some(item.base_revision), denied.clone());
-            if let Some((key, canonical, op)) = item.wire_key.clone()
-                && let Some(state) = self.approval.sessions.get_mut(&item.session)
-            {
-                state.terminal_cache.record(key, canonical, op, &resp);
-            }
-            self.settle_error_item(item, denied, CancelReason::Client, cx);
+            self.settle_error_item(
+                item,
+                AgentError::new(ErrorKind::ApprovalDenied),
+                CancelReason::Client,
+                cx,
+            );
             self.pump_approvals(cx);
             return;
         }
@@ -3381,7 +3548,7 @@ impl crate::AgentHost {
                 reply,
                 ..
             } => {
-                let response = self.handle(session, &request, cx);
+                let response = self.handle_internal(session, &request, cx);
                 if response.outcome().is_ok() {
                     let effect = GuardedEffect::Edit {
                         doc_id,
@@ -3395,7 +3562,11 @@ impl crate::AgentHost {
                         &approval_id,
                         &effect_digest,
                     );
+                } else {
+                    self.approval.drop_tier1_challenge(session, &approval_id);
                 }
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &response);
                 reply.send(response);
             }
             PendingWork::ApplyJobCommit {
@@ -3427,11 +3598,13 @@ impl crate::AgentHost {
                         &approval_id,
                         &effect_digest,
                     );
+                } else {
+                    self.approval.drop_tier1_challenge(session, &approval_id);
                 }
             }
             PendingWork::Undo { request, reply, .. } | PendingWork::Redo { request, reply, .. } => {
                 let is_undo = matches!(request.op(), Operation::Undo(_));
-                let response = self.handle(session, &request, cx);
+                let response = self.handle_internal(session, &request, cx);
                 if response.outcome().is_ok() {
                     let effect = GuardedEffect::Edit {
                         doc_id,
@@ -3445,7 +3618,11 @@ impl crate::AgentHost {
                         &approval_id,
                         &effect_digest,
                     );
+                } else {
+                    self.approval.drop_tier1_challenge(session, &approval_id);
                 }
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &response);
                 reply.send(response);
             }
             PendingWork::Save {
@@ -3471,11 +3648,8 @@ impl crate::AgentHost {
                 match resolved {
                     Err(err) => {
                         let resp = err_response(Some(doc_id), Some(base_revision), err);
-                        if let Some((key, canonical, op)) = wire_key
-                            && let Some(state) = self.approval.sessions.get_mut(&session)
-                        {
-                            state.terminal_cache.record(key, canonical, op, &resp);
-                        }
+                        self.approval
+                            .record_terminal_response(session, wire_key.as_ref(), &resp);
                         reply.send(resp);
                     }
                     Ok(target) if !overwrite && target.exists => {
@@ -3484,11 +3658,8 @@ impl crate::AgentHost {
                             Some(base_revision),
                             AgentError::new(ErrorKind::FileExists),
                         );
-                        if let Some((key, canonical, op)) = wire_key
-                            && let Some(state) = self.approval.sessions.get_mut(&session)
-                        {
-                            state.terminal_cache.record(key, canonical, op, &resp);
-                        }
+                        self.approval
+                            .record_terminal_response(session, wire_key.as_ref(), &resp);
                         reply.send(resp);
                     }
                     Ok(_) => {
@@ -3497,12 +3668,9 @@ impl crate::AgentHost {
                             effect_digest,
                         });
                         let internal_req = sanitize_without_key(Operation::Save(args));
-                        let resp = self.handle(session, &internal_req, cx);
-                        if let Some((key, canonical, op)) = wire_key
-                            && let Some(state) = self.approval.sessions.get_mut(&session)
-                        {
-                            state.terminal_cache.record(key, canonical, op, &resp);
-                        }
+                        let resp = self.handle_internal(session, &internal_req, cx);
+                        self.approval
+                            .record_terminal_response(session, wire_key.as_ref(), &resp);
                         reply.send(resp);
                     }
                 }
@@ -3515,12 +3683,9 @@ impl crate::AgentHost {
                     effect_digest,
                 });
                 let internal_req = sanitize_without_key(Operation::Close(args));
-                let resp = self.handle(session, &internal_req, cx);
-                if let Some((key, canonical, op)) = wire_key
-                    && let Some(state) = self.approval.sessions.get_mut(&session)
-                {
-                    state.terminal_cache.record(key, canonical, op, &resp);
-                }
+                let resp = self.handle_internal(session, &internal_req, cx);
+                self.approval
+                    .record_terminal_response(session, wire_key.as_ref(), &resp);
                 reply.send(resp);
             }
         }
@@ -4999,5 +5164,672 @@ mod tests {
         for s in hold_slots {
             assert_eq!(code_of(&finish_started(&s, cx)), Some(ErrorCode::Cancelled));
         }
+    }
+
+    fn shift_pt(p: gpui::Point<gpui::Pixels>, dx: f32, dy: f32) -> gpui::Point<gpui::Pixels> {
+        gpui::Point::new(p.x + px(dx), p.y + px(dy))
+    }
+
+    fn submit_and_resolve(agent: &AppAgent, req: Request, cx: &mut VisualTestContext) -> Response {
+        let task = agent
+            .host
+            .update(cx, |h, cx| h.submit(agent.session, req, cx));
+        resolve_task(task, cx)
+    }
+
+    #[gpui::test]
+    fn phase1_refuses_active_gesture_immediately_and_preserves_crosstab_deferral(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("phase1-gesture");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc_a = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        let doc_b = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        let tab_a = agent
+            .host
+            .read_with(cx, |h, _| h.document(agent.session, doc_a))
+            .unwrap();
+
+        // Activate tab_a and start an anchored wire gesture on it.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                let idx = ws
+                    .documents()
+                    .iter()
+                    .position(|d| d == &tab_a)
+                    .expect("tab_a index");
+                ws.activate(idx, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let canvas_center = cx.update(|_, cx| {
+            let p = tab_a
+                .read(cx)
+                .canvas()
+                .read(cx)
+                .camera()
+                .world_to_screen(Pt::ZERO);
+            gpui::Point::new(px(p.x as f32), px(p.y as f32))
+        });
+        cx.simulate_keystrokes("w");
+        cx.simulate_mouse_move(canvas_center, None, Modifiers::none());
+        cx.simulate_mouse_down(canvas_center, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(canvas_center, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        // Active gesture on tab_a refuses Apply, ApplyJob, Undo immediately (`AINV13`).
+        for req in [
+            apply_req(doc_a, 0, vec![place("R1", Pt::ZERO)], Some("g-apply")),
+            Request::new(
+                Operation::ApplyJob(EditArgs {
+                    doc_id: doc_a,
+                    expected_revision: 0,
+                    operations: vec![place("R1", Pt::ZERO)],
+                }),
+                Some("g-job".into()),
+            )
+            .unwrap(),
+            Request::new(
+                Operation::Undo(RevArgs {
+                    doc_id: doc_a,
+                    expected_revision: 0,
+                }),
+                None,
+            )
+            .unwrap(),
+        ] {
+            let resp = submit_and_resolve(&agent, req, cx);
+            assert_eq!(code_of(&resp), Some(ErrorCode::UserGestureInProgress));
+            assert!(resp.outcome().as_ref().unwrap_err().retryable());
+        }
+        assert!(!agent.host.read_with(cx, |h, _| h.has_pending_approvals()));
+
+        // Cross-tab approval on tab_b still queues and defers dialog until tab_a gesture ends.
+        let held_b = start_task(
+            agent.host.update(cx, |h, cx| {
+                h.submit(
+                    agent.session,
+                    apply_req(doc_b, 0, vec![place("R2", Pt::ZERO)], Some("g-b-defer")),
+                    cx,
+                )
+            }),
+            cx,
+        );
+        assert!(
+            agent
+                .host
+                .read_with(cx, |h, _| h.active_approval_dialog().is_none())
+        );
+        assert_eq!(
+            agent
+                .host
+                .read_with(cx, |h, _| h.pending_approval_count(agent.session)),
+            1
+        );
+
+        // End anchored wire on tab_a; deferred dialog for tab_b presents.
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+        assert!(
+            agent
+                .host
+                .read_with(cx, |h, _| h.active_approval_dialog().is_some())
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(
+            code_of(&finish_started(&held_b, cx)),
+            Some(ErrorCode::ApprovalDenied)
+        );
+
+        // Retry with same key succeeds past retryable UserGestureInProgress once idle.
+        let retry_a = start_task(
+            agent.host.update(cx, |h, cx| {
+                h.submit(
+                    agent.session,
+                    apply_req(doc_a, 0, vec![place("R1", Pt::ZERO)], Some("g-apply")),
+                    cx,
+                )
+            }),
+            cx,
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(
+            code_of(&finish_started(&retry_a, cx)),
+            Some(ErrorCode::ApprovalDenied)
+        );
+
+        // WorkspaceDrag refuses every tab immediately.
+        cx.simulate_keystrokes("ctrl-2");
+        let splitter = bounds(cx, "splitter-bottom").center();
+        cx.simulate_mouse_move(splitter, None, Modifiers::none());
+        cx.simulate_mouse_down(splitter, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            shift_pt(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        let drag_refused = submit_and_resolve(
+            &agent,
+            apply_req(doc_b, 0, vec![place("R3", Pt::ZERO)], None),
+            cx,
+        );
+        assert_eq!(
+            code_of(&drag_refused),
+            Some(ErrorCode::UserGestureInProgress)
+        );
+        cx.simulate_mouse_up(
+            shift_pt(splitter, 0.0, -20.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn session_checkbox_click_bounds_and_reject_does_not_enable_auto_approve(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("checkbox-reject");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc_id = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+
+        let s1 = start_task(
+            agent.host.update(cx, |h, cx| {
+                h.submit(
+                    agent.session,
+                    apply_req(doc_id, 0, vec![place("R1", Pt::ZERO)], Some("cb-1")),
+                    cx,
+                )
+            }),
+            cx,
+        );
+        let s2 = start_task(
+            agent.host.update(cx, |h, cx| {
+                h.submit(
+                    agent.session,
+                    apply_req(
+                        doc_id,
+                        0,
+                        vec![place(
+                            "R2",
+                            Pt {
+                                x: 4 * GRID_NM,
+                                y: 0,
+                            },
+                        )],
+                        Some("cb-2"),
+                    ),
+                    cx,
+                )
+            }),
+            cx,
+        );
+
+        let dialog = agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog())
+            .expect("dialog open");
+        let toggle_pt = bounds(cx, "agent-approval-session-toggle").center();
+
+        // Press inside checkbox and release outside -> must NOT toggle (Minor 3).
+        cx.simulate_mouse_down(toggle_pt, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(
+            shift_pt(toggle_pt, 400.0, 400.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(!dialog.read_with(cx, |d, _| d.session_auto_approve()));
+
+        // Click inside checkbox -> toggles dialog visual state, NOT host session policy yet (AQ7).
+        cx.simulate_mouse_down(toggle_pt, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(toggle_pt, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(dialog.read_with(cx, |d, _| d.session_auto_approve()));
+        assert!(
+            !agent
+                .host
+                .read_with(cx, |h, _| h.is_session_tier1_auto_approve(agent.session)),
+            "AQ7: session_tier1_auto_approve must stay false until Approve"
+        );
+
+        // Rejecting or Escaping leaves tier1_auto_approve false and drops challenge (Minor 1).
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(
+            code_of(&finish_started(&s1, cx)),
+            Some(ErrorCode::ApprovalDenied)
+        );
+        assert!(
+            !agent
+                .host
+                .read_with(cx, |h, _| h.is_session_tier1_auto_approve(agent.session))
+        );
+        let dialog2 = agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog())
+            .expect("second Tier-1 edit must still open interactive dialog");
+        assert!(!dialog2.read_with(cx, |d, _| d.session_auto_approve()));
+        dialog2.update(cx, |d, cx| d.decide(ApprovalDecision::Reject, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            code_of(&finish_started(&s2, cx)),
+            Some(ErrorCode::ApprovalDenied)
+        );
+    }
+
+    #[gpui::test]
+    fn oneshot_drop_wakes_and_dropped_document_settles_without_stalling_queue(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("oneshot-dead-doc");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc1 = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+
+        // Part A: dropping OneshotSender without .send() wakes OneshotReceiver -> None.
+        let (tx, rx) = oneshot::<u32>();
+        let got: Arc<Mutex<Option<Option<u32>>>> = Arc::new(Mutex::new(None));
+        let got_w = Arc::clone(&got);
+        cx.spawn(async move |_| {
+            *got_w.lock().expect("slot") = Some(rx.await);
+        })
+        .detach();
+        cx.run_until_parked();
+        assert!(got.lock().expect("slot").is_none());
+        drop(tx);
+        cx.run_until_parked();
+        assert_eq!(*got.lock().expect("slot"), Some(None));
+
+        // Part B: queued item whose WeakEntity<Document> upgrades to None settles DocumentNotFound
+        // in present_approval_item and advances the queue to subsequent live items.
+        let (dead_tx, dead_rx) = oneshot::<Response>();
+        let (dead_weak, dead_lineage) = {
+            let doc_ent = agent
+                .host
+                .read_with(cx, |h, _| h.document(agent.session, doc1))
+                .unwrap();
+            let clone_raw = doc_ent.read_with(cx, |d, cx| d.doc().read(cx).fork());
+            let dead_lineage = clone_raw.lineage();
+            let raw_entity = cx.new(|_| clone_raw);
+            let detached_entity = cx.update(|_, cx| {
+                let th = theme::theme(cx);
+                cx.new(|cx| Document::from_doc(raw_entity, None, "Dead".into(), th, cx))
+            });
+            (detached_entity.downgrade(), dead_lineage)
+        };
+        cx.run_until_parked();
+        let dead_resp = start_task(
+            cx.spawn(async move |_| dead_rx.await.unwrap_or_else(closed_window)),
+            cx,
+        );
+        let dead_req = apply_req(doc1, 0, vec![place("DEAD", Pt::ZERO)], None);
+        let dead_item = QueuedApproval {
+            pending_id: 9_999,
+            session: agent.session,
+            doc_id: doc1,
+            target_document: dead_weak,
+            tab_name: "Dead".into(),
+            base_revision: 0,
+            base_lineage: dead_lineage,
+            approval_id: "ap-dead".into(),
+            effect: Effect::Edit,
+            effect_digest: "ed-dead".into(),
+            tier: Tier::Edit,
+            ghost: None,
+            cancel: CancelToken::new(),
+            wire_key: None,
+            work: PendingWork::Apply {
+                request: dead_req,
+                op_count: 1,
+                op_breakdown: Vec::new(),
+                diff_summary: DiffSummary {
+                    added: 1,
+                    modified: 0,
+                    removed: 0,
+                    nets_changed: false,
+                    truncated: false,
+                },
+                preview_id: preview::preview_id(doc1, 0, &[], &WiringPrefs::default()),
+                reply: dead_tx,
+            },
+        };
+
+        let live_slot = start_task(
+            agent.host.update(cx, |host, cx| {
+                let live_req = apply_req(doc1, 0, vec![place("R1", Pt::ZERO)], None);
+                let live_task = host.submit(agent.session, live_req, cx);
+                // Reorder or test present_approval_item directly before pumping live item.
+                let ws = host.workspace().upgrade().unwrap();
+                let sh = host.approval.shell.as_ref().unwrap().upgrade().unwrap();
+                assert!(!host.present_approval_item(dead_item, 1, 2, &ws, &sh, cx));
+                live_task
+            }),
+            cx,
+        );
+        assert_eq!(
+            code_of(&finish_started(&dead_resp, cx)),
+            Some(ErrorCode::DocumentNotFound)
+        );
+        let dialog = agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog())
+            .expect("live queued item still opens dialog");
+        dialog.update(cx, |d, cx| d.decide(ApprovalDecision::Approve, cx));
+        cx.run_until_parked();
+        assert!(finish_started(&live_slot, cx).outcome().is_ok());
+    }
+
+    #[gpui::test]
+    fn apply_job_challenge_failure_settles_detached_job_failed(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("job-challenge-fail");
+        let window = cx.update(|window, _| window.window_handle());
+        let policy = Policy::custom(
+            dir.roots(),
+            omnia_agent::approval::TierDecision::Deny,
+            omnia_agent::approval::TierDecision::RequireEcho,
+            omnia_agent::approval::TierDecision::RequireEcho,
+        );
+        let host = cx.new(|cx| {
+            let mut host = AgentHost::new(window, h.workspace.downgrade(), policy);
+            host.set_shell(h.shell.downgrade(), cx);
+            host
+        });
+        let session = host.update(cx, |host, _| host.open_session());
+        let agent = AppAgent { host, session };
+
+        let doc_id = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        let started = submit_and_resolve(
+            &agent,
+            Request::new(
+                Operation::ApplyJob(EditArgs {
+                    doc_id,
+                    expected_revision: 0,
+                    operations: vec![place("R1", Pt::ZERO)],
+                }),
+                None,
+            )
+            .unwrap(),
+            cx,
+        );
+        let Output::JobStarted(job) = started.outcome().as_ref().unwrap() else {
+            panic!("expected JobStarted, got {started:?}");
+        };
+        let status = sync_call(
+            &agent,
+            Operation::JobStatus(JobArgs { job_id: job.job_id }),
+            cx,
+        );
+        let Output::Job(state) = status.outcome().as_ref().unwrap() else {
+            panic!("expected Job, got {status:?}");
+        };
+        assert_eq!(state.state, JobPhase::Failed);
+        assert_eq!(
+            state.error.as_ref().map(AgentError::code),
+            Some(ErrorCode::ApprovalDenied)
+        );
+    }
+
+    #[gpui::test]
+    fn keyed_apply_job_and_phase1_non_retryable_errors_preserve_idempotency(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("phase1-idempotency");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc_id = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+
+        // 1. Keyed apply_job returns cached JobStarted on same replay and IdempotencyConflict on mismatch.
+        let job_req = Request::new(
+            Operation::ApplyJob(EditArgs {
+                doc_id,
+                expected_revision: 0,
+                operations: vec![place("R1", Pt::ZERO)],
+            }),
+            Some("k-job".into()),
+        )
+        .unwrap();
+        let job_first = resolve_task(
+            agent
+                .host
+                .update(cx, |h, cx| h.submit(agent.session, job_req.clone(), cx)),
+            cx,
+        );
+        let Output::JobStarted(s1) = job_first.outcome().as_ref().unwrap() else {
+            panic!("expected JobStarted");
+        };
+        let job_replay = resolve_task(
+            agent
+                .host
+                .update(cx, |h, cx| h.submit(agent.session, job_req, cx)),
+            cx,
+        );
+        let Output::JobStarted(s2) = job_replay.outcome().as_ref().unwrap() else {
+            panic!("expected cached JobStarted");
+        };
+        assert_eq!(s1.job_id, s2.job_id);
+        let job_conflict = submit_and_resolve(
+            &agent,
+            Request::new(
+                Operation::ApplyJob(EditArgs {
+                    doc_id,
+                    expected_revision: 0,
+                    operations: vec![place("R2", Pt::ZERO)],
+                }),
+                Some("k-job".into()),
+            )
+            .unwrap(),
+            cx,
+        );
+        assert_eq!(code_of(&job_conflict), Some(ErrorCode::IdempotencyConflict));
+
+        // 2. Phase-1 non-retryable apply failure (`UnknownSymbol`) caches for same-key replay.
+        let bad_sym = EditOp::PlacePart {
+            symbol: "NoSuchSymbol".into(),
+            at: WirePoint(Pt::ZERO),
+            orient: OrientName(Orient::IDENTITY),
+            designator: "X1".into(),
+            value: "1".into(),
+        };
+        let apply_bad = apply_req(doc_id, 0, vec![bad_sym], Some("k-apply-err"));
+        let r1 = submit_and_resolve(&agent, apply_bad.clone(), cx);
+        assert_eq!(code_of(&r1), Some(ErrorCode::UnknownSymbol));
+        let r2 = submit_and_resolve(&agent, apply_bad, cx);
+        assert_eq!(code_of(&r2), Some(ErrorCode::UnknownSymbol));
+        let apply_conflict = submit_and_resolve(
+            &agent,
+            apply_req(doc_id, 0, vec![place("R3", Pt::ZERO)], Some("k-apply-err")),
+            cx,
+        );
+        assert_eq!(
+            code_of(&apply_conflict),
+            Some(ErrorCode::IdempotencyConflict)
+        );
+        let st_apply = sync_call(
+            &agent,
+            Operation::RequestStatus(KeyArgs {
+                idempotency_key: "k-apply-err".into(),
+            }),
+            cx,
+        );
+        assert!(matches!(
+            st_apply.outcome(),
+            Ok(Output::RequestStatus(RequestStatus::Failed { .. }))
+        ));
+
+        // 3. Phase-1 non-retryable undo failure (`NothingToUndo`) caches for same-key replay.
+        let undo_bad = Request::new(
+            Operation::Undo(RevArgs {
+                doc_id,
+                expected_revision: 0,
+            }),
+            Some("k-undo-err".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            code_of(&submit_and_resolve(&agent, undo_bad.clone(), cx)),
+            Some(ErrorCode::NothingToUndo)
+        );
+        assert_eq!(
+            code_of(&submit_and_resolve(&agent, undo_bad, cx)),
+            Some(ErrorCode::NothingToUndo)
+        );
+        let undo_conflict = submit_and_resolve(
+            &agent,
+            Request::new(
+                Operation::Redo(RevArgs {
+                    doc_id,
+                    expected_revision: 0,
+                }),
+                Some("k-undo-err".into()),
+            )
+            .unwrap(),
+            cx,
+        );
+        assert_eq!(
+            code_of(&undo_conflict),
+            Some(ErrorCode::IdempotencyConflict)
+        );
+
+        // Drain the queued job approval cleanly.
+        agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog())
+            .expect("pending job dialog")
+            .update(cx, |d, cx| d.decide(ApprovalDecision::Reject, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn direct_handle_refuses_mutations_under_app_policy_and_drops_stale_challenge(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("handle-ad7");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc_id = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        let tab = agent
+            .host
+            .read_with(cx, |h, _| h.document(agent.session, doc_id))
+            .unwrap();
+
+        // Direct AgentHost::handle must refuse gated mutations synchronously (`AD7`).
+        let gated_ops = [
+            Operation::Apply(ApplyArgs {
+                doc_id,
+                expected_revision: 0,
+                operations: vec![place("R1", Pt::ZERO)],
+                preview_id: None,
+            }),
+            Operation::ApplyJob(EditArgs {
+                doc_id,
+                expected_revision: 0,
+                operations: vec![place("R1", Pt::ZERO)],
+            }),
+            Operation::Undo(RevArgs {
+                doc_id,
+                expected_revision: 0,
+            }),
+            Operation::Redo(RevArgs {
+                doc_id,
+                expected_revision: 0,
+            }),
+            Operation::Save(SaveArgs {
+                doc_id,
+                path: Some("out.omni".into()),
+                approval: None,
+            }),
+            Operation::Close(CloseArgs {
+                doc_id,
+                discard_unsaved: true,
+                approval: None,
+            }),
+        ];
+        for op in gated_ops {
+            let resp = sync_call(&agent, op, cx);
+            assert_eq!(code_of(&resp), Some(ErrorCode::UnsupportedInMode));
+        }
+        assert_eq!(tab.read_with(cx, |d, cx| d.doc().read(cx).revision()), 0);
+
+        // Submitting through `submit` opens a Tier-1 challenge; live staleness drops it (Minor 1).
+        let pending = start_task(
+            agent.host.update(cx, |h, cx| {
+                h.submit(
+                    agent.session,
+                    apply_req(doc_id, 0, vec![place("R1", Pt::ZERO)], None),
+                    cx,
+                )
+            }),
+            cx,
+        );
+        let (old_approval_id, effect, echo) = agent.host.read_with(cx, |h, _| {
+            let act = h.approval.active.as_ref().expect("active dialog item");
+            (
+                act.item.approval_id.clone(),
+                GuardedEffect::Edit {
+                    doc_id,
+                    revision: 0,
+                    preview_id: match &act.item.work {
+                        PendingWork::Apply { preview_id, .. } => *preview_id,
+                        _ => panic!("expected Apply"),
+                    },
+                },
+                ApprovalEcho {
+                    approval_id: act.item.approval_id.clone(),
+                    effect_digest: act.item.effect_digest.clone(),
+                },
+            )
+        });
+        // Trigger stale revision on live doc.
+        cx.update(|_, cx| {
+            let raw = tab.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(Command::AddLabel(Label {
+                    at: Pt::ZERO,
+                    text: "USER".into(),
+                }))
+                .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            code_of(&finish_started(&pending, cx)),
+            Some(ErrorCode::StaleRevision)
+        );
+        agent.host.update(cx, |h, _| {
+            let policy = h.service.policy().clone();
+            let err = h
+                .approval
+                .sessions
+                .get_mut(&agent.session)
+                .unwrap()
+                .tier1_store
+                .verify(&policy, &effect, Some(&echo))
+                .expect_err("stale challenge must have been dropped");
+            if let ErrorKind::ApprovalRequired { approval_id, .. } = err.kind {
+                assert_ne!(approval_id, old_approval_id);
+            }
+        });
     }
 }
