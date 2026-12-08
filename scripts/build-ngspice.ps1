@@ -76,6 +76,8 @@ $BuildSubdirs = @(
 $AllowedSystemRegex = '^(advapi32|kernel32|shell32|shlwapi|user32|msvcrt|ucrtbase|ws2_32|bcrypt|ole32|api-ms-win-crt-[a-z0-9-]+)\.dll$'
 # Compiler / C++ / pthread runtimes, exempt under SD12/SINV11 and shipped beside the library.
 $ExemptMinGw = @("libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")
+# Allowed system imports of the exempt MinGW runtime DLLs (they additionally import each other).
+$AllowedRuntimeSystemRegex = '^(advapi32|kernel32|ntdll|user32|shell32|shlwapi|msvcrt|ucrtbase|ws2_32|bcrypt|ole32|api-ms-win-[a-z0-9-]+)\.dll$'
 # Allowed imports of omnia-ngspice-worker.exe (a Rust MSVC-target binary): Windows system DLLs,
 # the UCRT / API sets, and the Microsoft C/C++ runtime. Anything named lib*.dll (MinGW, GPL/LGPL
 # ports) is refused outright.
@@ -134,7 +136,20 @@ $WorkDirAbs = (Resolve-Path $WorkDir).Path
 
 $OutDll = Join-Path $OutDirAbs "libngspice-0.dll"
 $OutStamp = Join-Path $OutDirAbs "build.stamp"
+$OutShaFile = Join-Path $OutDirAbs "libngspice.sha256"
 $Cached = (Test-Path $OutDll) -and (Test-Path $OutStamp) -and ((Get-Content -Raw $OutStamp).Trim() -eq $BuildStamp)
+if ($Cached) {
+    # The stamp only describes the recipe: also require the library to match its recorded SHA-256,
+    # so a modified or truncated cached library is rebuilt instead of reused or bundled.
+    $RecordedSha = ""
+    if (Test-Path $OutShaFile) {
+        $RecordedSha = ((Get-Content -Raw $OutShaFile).Trim() -split '\s+')[0].ToLowerInvariant()
+    }
+    if ($RecordedSha -ne (Get-Sha256Hex $OutDll)) {
+        Write-Host "==> Cached $OutDll does not match $OutShaFile; rebuilding."
+        $Cached = $false
+    }
+}
 $Bundling = $BundleDir -ne ""
 
 if ($Cached -and -not $Bundling) {
@@ -255,27 +270,46 @@ Write-Host "==> Auditing DLL imports (SD12/SINV11)..."
 $ImportedDlls = @(Get-PeImports $OutDll)
 $AuditLines = @("=== libngspice-0.dll ($((Get-Item $OutDll).Length) bytes, sha256 $(Get-Sha256Hex $OutDll)) ===")
 $RuntimeDlls = @()
-foreach ($dll in $ImportedDlls) {
+# Breadth-first over libngspice's imports and then each exempt runtime DLL's own imports (for
+# example libstdc++-6.dll imports libgcc_s_seh-1.dll and libwinpthread-1.dll). Every runtime DLL
+# found is copied beside the library; a missing one or any other import is fatal.
+$Pending = @(@($ImportedDlls | ForEach-Object { , @("libngspice-0.dll", $_) }))
+$Seen = @{}
+while ($Pending.Count -gt 0) {
+    $item = $Pending[0]
+    $Pending = @($Pending | Select-Object -Skip 1)
+    $importer = $item[0]
+    $dll = $item[1]
     $lower = $dll.ToLowerInvariant()
-    if ($lower -match $AllowedSystemRegex) {
-        $AuditLines += "DLL Name: $dll  [windows system / UCRT]"
+    $isRoot = ($importer -eq "libngspice-0.dll")
+    if ($isRoot) { $systemRegex = $AllowedSystemRegex } else { $systemRegex = $AllowedRuntimeSystemRegex }
+    if ($lower -match $systemRegex) {
+        $AuditLines += "DLL Name: $dll  [windows system / UCRT; imported by $importer]"
         continue
     }
     if ($ExemptMinGw -contains $lower) {
+        if ($Seen.ContainsKey($lower)) {
+            continue
+        }
+        $Seen[$lower] = $true
         $srcRuntime = Join-Path $MsysRoot "ucrt64\bin\$dll"
         if (-not (Test-Path $srcRuntime)) {
             Remove-Item -Force -ErrorAction SilentlyContinue $OutDll
-            throw "Required exempt MinGW runtime DLL '$dll' imported by libngspice-0.dll was not found at $srcRuntime"
+            throw "Required exempt MinGW runtime DLL '$dll' imported by $importer was not found at $srcRuntime"
         }
-        Copy-Item -Force $srcRuntime (Join-Path $OutDirAbs $dll)
+        $dest = Join-Path $OutDirAbs $dll
+        Copy-Item -Force $srcRuntime $dest
         $RuntimeDlls += $dll
-        $AuditLines += "DLL Name: $dll  [exempt compiler/pthread runtime, shipped beside the library]"
+        $AuditLines += "DLL Name: $dll  [exempt compiler/pthread runtime, shipped beside the library; imported by $importer]"
+        foreach ($sub in @(Get-PeImports $dest)) {
+            $Pending += , @($dll, $sub)
+        }
         continue
     }
     Remove-Item -Force -ErrorAction SilentlyContinue $OutDll
-    throw "Forbidden non-system DLL imported by libngspice-0.dll (SD12/SINV11): $dll"
+    throw "Forbidden non-system DLL imported by $importer (SD12/SINV11): $dll"
 }
-$AuditLines += "PASS: libngspice-0.dll imports only allowlisted system DLLs and exempt runtimes."
+$AuditLines += "PASS: libngspice-0.dll and its runtime DLLs import only allowlisted system DLLs and exempt runtimes."
 Write-Utf8Lf (Join-Path $OutDirAbs "audit.txt") (($AuditLines -join "`n") + "`n")
 
 $DllSha = Get-Sha256Hex $OutDll
@@ -435,8 +469,10 @@ its src/frontend/numparam component is licensed LGPL v2 or later (see licenses\n
 and licenses\ngspice-numparam-readme.txt) and is compiled into libngspice-0.dll.
 
 Omnia does not link against libngspice. The Omnia executables contain no LGPL code: the
-omnia-ngspice-worker process loads libngspice-0.dll at run time from the directory it sits in
-(or from the path given with --lib, or the OMNIA_NGSPICE_LIB environment variable).
+omnia-ngspice-worker process loads libngspice-0.dll at run time from the path it is given with
+--lib (or the OMNIA_NGSPICE_LIB / NGSPICE_LIB environment variable). The Omnia simulation host
+(omnia-sim-ngspice) looks for libngspice-0.dll in the directory of omnia-ngspice-worker.exe,
+unless OMNIA_NGSPICE_LIB / NGSPICE_LIB names a file, and passes that path with --lib.
 libngspice-0.dll is an ordinary shared library that you may replace.
 
 To use your own build:

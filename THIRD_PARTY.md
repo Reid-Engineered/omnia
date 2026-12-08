@@ -142,8 +142,8 @@ for it:
 - The bundle contains the complete, unmodified ngspice source (`source/ngspice-47.tar.gz`), the
   build recipe, the ngspice `COPYING` (LGPL v2.1 text included) and `numparam` readme under
   `licenses/`, and `REPLACING-LIBNGSPICE.txt` with the replacement steps.
-- Windows bundles also carry the MinGW runtime DLLs the library imports (`libstdc++-6.dll`,
-  `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`): system compiler runtimes, exempt under `SD12`.
+- Windows bundles also carry the MinGW runtime DLLs the library imports, directly or through
+  each other (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`): system compiler runtimes, exempt under `SD12`.
   `libstdc++` and `libgcc_s` are GPL with the GCC Runtime Library Exception.
 
 The Modified BSD licence text of ngspice (verbatim from `COPYING`, whitespace aside):
