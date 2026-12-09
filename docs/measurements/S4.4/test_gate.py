@@ -579,6 +579,19 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.summarize(root)
 
+        # Phase A conditions must reject `panel.scale: True` (scale=None on Phase A).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            runs_path = root / "phase-a" / "runs.jsonl"
+            lines = runs_path.read_text(encoding="utf-8").splitlines()
+            first = json.loads(lines[0])
+            first["conditions"]["panel"]["scale"] = True
+            lines[0] = json.dumps(first)
+            runs_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
         # Phase B environment/metrics/trace checks must reject `True`/`False`.
         def corrupt_s100(case_name, mutator, msg):
             with tempfile.TemporaryDirectory() as tmp:

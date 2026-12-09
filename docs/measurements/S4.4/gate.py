@@ -488,32 +488,43 @@ def capture(scale=None):
 def validate_conditions(conditions, scale):
     screen = conditions["panel"]
     size = screen.get("size")
+    panel_scale = screen.get("scale")
     if (
         not isinstance(size, dict)
         or size.keys() != {"width", "height"}
         or not number_equal(size.get("width"), 1920)
         or not number_equal(size.get("height"), 1080)
+        or not is_number(panel_scale)
+        or panel_scale <= 0
         or not is_number(screen.get("refreshRate"))
         or not 59.9 <= screen["refreshRate"] <= 60.1
     ):
         raise ValueError(f"expected 1920x1080 60 Hz panel: {screen}")
     if scale is not None:
-        if not number_equal(screen.get("scale"), scale):
-            raise ValueError(f"panel scale mismatch: expected {scale!r}, got {screen.get('scale')!r}")
+        if not number_equal(panel_scale, scale):
+            raise ValueError(f"panel scale mismatch: expected {scale!r}, got {panel_scale!r}")
         check_conditions(conditions, scale)
     else:
         if "1" not in conditions["mains_online"].values():
             raise ValueError("reference runs require AC power")
     governors = conditions["governor"]
-    if len(governors) != 4 or not conditions["processes"] or not conditions["time_utc"]:
+    if (
+        not isinstance(governors, dict)
+        or len(governors) != 4
+        or not isinstance(conditions.get("processes"), list)
+        or not conditions["processes"]
+        or not isinstance(conditions.get("time_utc"), str)
+        or not conditions["time_utc"]
+    ):
         raise ValueError("expected all four CPU governors and a timestamped process snapshot")
     if set(governors.values()) != {"performance"}:
         raise ValueError(f"expected performance CPU governor on all four CPUs: {governors}")
-    if not any(
+    dpms = conditions.get("dpms")
+    if not isinstance(dpms, str) or not any(
         line.strip().lower() == "dpms mode for screen edp-1: on"
-        for line in conditions["dpms"].splitlines()
+        for line in dpms.splitlines()
     ):
-        raise ValueError(f"expected active eDP-1 panel: {conditions['dpms']}")
+        raise ValueError(f"expected active eDP-1 panel: {dpms!r}")
 
 
 def write_record(journal, case, phase, conditions, exit_code):
