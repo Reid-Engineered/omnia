@@ -306,3 +306,6 @@ Newest last.
   macOS release job runs it; against the previous audit it reports the `..` case as failing.
   `check-mingw-licences.ps1` uses `-LiteralPath` for every lookup, so a directory name such as
   `[candidate]` cannot hide runtime DLLs.
+- **2026-12-08 · sixth review round:** No blocking findings. The macOS audit also fails a
+  dependency name ending in `/` (an empty final component), with a `/System/Library` fixture in
+  `scripts/test-build-ngspice-audit.sh` that the previous audit passed.

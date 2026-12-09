@@ -251,12 +251,13 @@ audit_macos_binary() {
   else
     regex="$ALLOWED_MACOS_LIB_REGEX"
   fi
-  # A "." or ".." path component (or an empty one) could leave the allowlisted system
-  # directories (for example /usr/lib/../../private/tmp/x.dylib), so such a name always fails.
+  # A "." or ".." path component, or an empty one (including a trailing "/"), could leave the
+  # allowlisted system directories (for example /usr/lib/../../private/tmp/x.dylib) or name no
+  # library at all, so such a name always fails.
   local dotted
-  dotted="$(printf '%s\n' "$deps" | grep -E '(^|/)\.\.?(/|$)|//' || true)"
+  dotted="$(printf '%s\n' "$deps" | grep -E '(^|/)\.\.?(/|$)|//|/$' || true)"
   if [ -n "$dotted" ]; then
-    echo "FAIL: dependency names with '.', '..' or empty path components in $(basename "$file") (SD12/SINV11):"
+    echo "FAIL: dependency names with '.', '..', empty or trailing-slash path components in $(basename "$file") (SD12/SINV11):"
     printf '%s\n' "$dotted" | sed 's/^/  /'
     status=1
   fi
