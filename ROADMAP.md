@@ -66,7 +66,7 @@ Choose supported platforms, package the app and simulation dependencies, validat
 
 **Planning needed:** a release checklist with concrete platform, packaging, and validation ownership.
 
-**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the archive layout and packaging scripts, the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. Its owner decisions (`RQ1`–`RQ6`: platforms, Rust crate licence notices, signing, distribution and updates, versioning and file compatibility, ownership) are open apart from part of `RQ1`, so this stage is not complete.
+**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC2`–`RC12`) close with evidence.
 
 ## 6. Grow from a reliable baseline
 
@@ -76,13 +76,14 @@ The [plugin plan](plugin-plan.md) and [plugin roadmap](plugin-roadmap.md) define
 
 ## Decisions still open
 
+*(All initial product decisions below have now been answered and recorded with dates.)*
+
 - Which operating systems are supported at launch?
-  *(Partly answered by the owner on 2026-12-08: macOS must be included as a supported platform, beside Windows and Linux. Minimum OS versions, Intel Macs and Linux X11 remain open in [docs/release-plan.md](docs/release-plan.md) `RQ1`.)*
+  *(Answered by the owner on 2026-12-08 and 2026-12-09 in [docs/release-plan.md](docs/release-plan.md) `RQ1`: Windows 10/11 x86_64, Linux x86_64 Wayland + Vulkan (Wayland-only in v1), and macOS 13.0+ on both Apple silicon `arm64` and Intel `x86_64`.)*
 - Does the initial file experience use standalone documents or a project container?
   *(Default kept at UH0, 2026-11-23, in [ui-plan.md](ui-plan.md) `UQ3`: standalone `.omnia` files, one sheet each; Home's "Projects" are folders.)*
 - What autosave, crash recovery, and file compatibility guarantees are required?
-  *(Default kept at UH0, 2026-11-23, in [ui-plan.md](ui-plan.md) `UQ5`, `UD8`, `UD9`: autosave recovery copies are on by default every 60 s, and there is no file compatibility promise before stage 5.)*
-  *(Stage 5 file compatibility and versioning: open, proposal in [docs/release-plan.md](docs/release-plan.md) `RQ5`.)*
+  *(Default kept at UH0, 2026-11-23, in [ui-plan.md](ui-plan.md) `UQ5`, `UD8`, `UD9`: autosave recovery copies are on by default every 60 s. Stage 5 versioning and file compatibility answered 2026-12-09 in [docs/release-plan.md](docs/release-plan.md) `RQ5`: initial release `0.1.0`; every release opens `.omnia` files saved by earlier releases, currently format versions 2, 3 and 4, with format changes called out in release notes.)*
 
 *(Answered 2026-11-23 in [sim-plan.md](sim-plan.md) `SD1`–`SD4`: both `ngspice` and `RIS-C` build in parallel from S1; v1 covers `OP`, `TRAN`, `AC`, `DC`, analog core passives/sources/semiconductors/op-amp, and Oscilloscope, Multimeter, Bode Plotter, and Results panel; finer defaults `SQ1`–`SQ10` await `HS1`.)*
 

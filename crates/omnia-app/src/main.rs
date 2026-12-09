@@ -44,6 +44,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String>
             parsed.help = true;
             continue;
         }
+        #[cfg(target_os = "macos")]
+        if !after_double_dash && arg.starts_with("-psn_") {
+            // macOS LaunchServices may pass a Process Serial Number flag when opening Omnia.app.
+            continue;
+        }
         if !after_double_dash && arg.starts_with('-') {
             return Err(USAGE.into());
         }
@@ -159,5 +164,18 @@ mod tests {
             })
         );
         assert_eq!(parse(&["--unknown"]), Err(USAGE.to_owned()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ignores_macos_launchservices_psn_flag() {
+        assert_eq!(parse(&["-psn_0_123456"]), Ok(CliArgs::default()));
+        assert_eq!(
+            parse(&["-psn_0_123456", "circuit.omnia"]),
+            Ok(CliArgs {
+                paths: vec![PathBuf::from("circuit.omnia")],
+                ..CliArgs::default()
+            })
+        );
     }
 }
