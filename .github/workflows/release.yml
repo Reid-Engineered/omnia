@@ -208,6 +208,10 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
+      # Fixtures for the cases the macOS linked-library audit must refuse (scripts/build-ngspice.sh).
+      - name: Run the macOS audit regression checks
+        run: bash scripts/test-build-ngspice-audit.sh
+
       - name: Build, package and smoke-test the macOS archive
         id: package
         run: |

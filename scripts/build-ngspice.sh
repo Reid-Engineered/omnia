@@ -251,6 +251,15 @@ audit_macos_binary() {
   else
     regex="$ALLOWED_MACOS_LIB_REGEX"
   fi
+  # A "." or ".." path component (or an empty one) could leave the allowlisted system
+  # directories (for example /usr/lib/../../private/tmp/x.dylib), so such a name always fails.
+  local dotted
+  dotted="$(printf '%s\n' "$deps" | grep -E '(^|/)\.\.?(/|$)|//' || true)"
+  if [ -n "$dotted" ]; then
+    echo "FAIL: dependency names with '.', '..' or empty path components in $(basename "$file") (SD12/SINV11):"
+    printf '%s\n' "$dotted" | sed 's/^/  /'
+    status=1
+  fi
   bad="$(printf '%s\n' "$deps" | grep -vE "$regex" || true)"
   if [ -n "$bad" ]; then
     echo "FAIL: non-allowlisted dynamic libraries in $(basename "$file") (SD12/SINV11):"

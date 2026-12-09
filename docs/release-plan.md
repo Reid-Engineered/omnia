@@ -298,3 +298,11 @@ Newest last.
   allowlisted prefix. `check-mingw-licences.ps1` accepts only MSYS2 package-name characters and
   reads the licence directory it derives from the package with `-LiteralPath`, so a notice cannot
   point the check at another directory.
+- **2026-12-08 · fifth review round:** The macOS audit fails any dependency name with a `.`,
+  `..` or empty path component (a worker loading a library through `/usr/lib/../../…` had
+  passed the worker allowlist). `scripts/test-build-ngspice-audit.sh` now builds fixtures for
+  every case the reviews found (non-object file, external `@rpath/libngspice.0.dylib`, an install
+  name with a space after an allowlisted prefix, a `..` path) plus two clean binaries, and the
+  macOS release job runs it; against the previous audit it reports the `..` case as failing.
+  `check-mingw-licences.ps1` uses `-LiteralPath` for every lookup, so a directory name such as
+  `[candidate]` cannot hide runtime DLLs.

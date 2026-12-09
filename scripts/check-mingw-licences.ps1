@@ -26,15 +26,20 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $NoticePath = Join-Path $NgspiceDir "licenses\MinGW-RUNTIME-NOTICE.txt"
-$RuntimeDlls = @(Get-ChildItem -Path $NgspiceDir -Filter "*.dll" | Where-Object { $_.Name -notlike "libngspice*" })
+# -LiteralPath throughout: a directory name with wildcard characters ([, ], *, ?) must not change
+# what is enumerated.
+if (-not (Test-Path -LiteralPath $NgspiceDir -PathType Container)) {
+    throw "ngspice directory not found: $NgspiceDir"
+}
+$RuntimeDlls = @(Get-ChildItem -LiteralPath $NgspiceDir -File | Where-Object { $_.Extension -eq ".dll" -and $_.Name -notlike "libngspice*" })
 if ($RuntimeDlls.Count -eq 0) {
     Write-Host "PASS  no MinGW runtime DLLs beside libngspice"
     exit 0
 }
-if (-not (Test-Path -PathType Leaf $NoticePath)) {
+if (-not (Test-Path -LiteralPath $NoticePath -PathType Leaf)) {
     throw "missing $NoticePath"
 }
-$Notice = @(Get-Content $NoticePath)
+$Notice = @(Get-Content -LiteralPath $NoticePath)
 foreach ($dll in $RuntimeDlls) {
     # Package names are MSYS2 package names: letters, digits and @ . _ + - only (no separators),
     # so the directory derived from one cannot point anywhere else.
