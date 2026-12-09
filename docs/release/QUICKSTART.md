@@ -24,9 +24,16 @@ Before installing, unpacking or removing macOS quarantine, verify the downloaded
 package-specific `<package>.sha256` file from a workflow artifact — in the download folder:
 
 ```sh
-# Combined release checksums (SHA256SUMS.txt):
-sha256sum -c --ignore-missing SHA256SUMS.txt        # Linux
-shasum -a 256 -c --ignore-missing SHA256SUMS.txt    # macOS (.dmg or .tar.gz)
+# Combined release checksums (SHA256SUMS.txt) — select and verify one package:
+# Linux:
+pkg="omnia-<ver>-linux-x86_64.tar.gz"
+line=$(awk -v p="$pkg" 'NF == 2 && $2 == p { print }' SHA256SUMS.txt)
+[ -n "$line" ] && printf '%s\n' "$line" | sha256sum -c -
+
+# macOS (.dmg or .tar.gz):
+pkg="omnia-<ver>-macos-arm64.dmg"   # or omnia-<ver>-macos-x86_64.dmg / .tar.gz
+line=$(awk -v p="$pkg" 'NF == 2 && $2 == p { print }' SHA256SUMS.txt)
+[ -n "$line" ] && printf '%s\n' "$line" | shasum -a 256 -c -
 
 # Single-package workflow artifact (.sha256):
 sha256sum -c omnia-<ver>-linux-x86_64.tar.gz.sha256 # Linux

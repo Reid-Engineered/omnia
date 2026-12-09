@@ -10,8 +10,8 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Icon Id="OmniaIcon" SourceFile="$(var.IconPath)" />
-    <Property Id="ARPPRODUCTICON" Value="OmniaIcon" />
+    <Icon Id="OmniaIcon.exe" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="OmniaIcon.exe" />
     <Property Id="ARPHELPLINK" Value="https://github.com/Reid-Engineered/omnia" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
@@ -29,7 +29,7 @@
                     Directory="ApplicationProgramsFolder"
                     Name="Omnia"
                     Description="Omnia schematic capture and circuit simulator"
-                    Icon="OmniaIcon"
+                    Icon="OmniaIcon.exe"
                     WorkingDirectory="INSTALLFOLDER"
                     Advertise="yes" />
         </File>

@@ -9,10 +9,12 @@ Covers every non-workspace crate reachable as a normal dependency of `omnia-app`
   - x86_64-apple-darwin
 
 Zero external Python dependencies (standard library only). Reads crate metadata
-from `cargo metadata --format-version 1 --locked --filter-platform <target>`
-and collects verbatim LICENSE/COPYING/NOTICE/THIRD_PARTY texts from the fetched
-Cargo crate sources. Fails closed if any crate lacks license metadata or cannot
-be linked to a full license text.
+from `cargo metadata --format-version 1 --locked --filter-platform <target>`,
+collects verbatim LICENSE/COPYING/NOTICE/THIRD_PARTY texts from the fetched
+Cargo crate sources, applies reviewed upstream MIT notice files from
+`scripts/rust-notice-overrides/` for MIT crates whose archive omitted a
+licence file, and fails closed if any MIT crate lacks an upstream notice or
+any crate cannot be linked to a full licence text.
 
 Usage:
   python3 scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
@@ -234,11 +236,12 @@ def find_crate_notice_files(pkg: dict) -> list[Path]:
 
 
 def find_canonical_spdx_texts(repo_root: Path, crates: list[dict]) -> dict[str, tuple[str, str]]:
-    """Build canonical fallback texts for crates whose .crate archive omitted LICENSE*.
+    """Build canonical fallback texts for non-MIT crates whose .crate archive omitted LICENSE*.
 
-    Reads Apache-2.0 from the repository's own LICENSE file, and reads clean MIT / Zlib
-    texts from fetched crates in the resolved graph so zero license boilerplate is
-    hardcoded in this script.
+    Reads Apache-2.0 from the repository's own LICENSE file and Zlib text from fetched crates in
+    the resolved graph. MIT crates without a crate-local licence file never use a
+    copyright-stripped fallback; they must resolve through reviewed upstream notices in
+    `scripts/rust-notice-overrides/` or fail closed.
     """
     canonical: dict[str, tuple[str, str]] = {}
 
@@ -250,24 +253,9 @@ def find_canonical_spdx_texts(repo_root: Path, crates: list[dict]) -> dict[str, 
         die(f"{repo_apache} does not appear to be the Apache-2.0 text")
     canonical["Apache-2.0"] = ("Apache-2.0 (canonical text)", apache_text)
 
-    # Locate canonical MIT and Zlib license texts from crates that ship them cleanly.
     for pkg in crates:
         lic = (pkg.get("license") or "").strip()
         mdir = Path(pkg["manifest_path"]).parent
-        if "MIT" not in canonical and lic == "MIT":
-            for name in ("LICENSE-MIT", "LICENSE", "LICENSE.md", "LICENSE.txt"):
-                p = mdir / name
-                if p.is_file():
-                    txt = normalize_text(p.read_text(encoding="utf-8", errors="replace"))
-                    if "Permission is hereby granted, free of charge" in txt:
-                        # Strip crate-specific copyright line(s) for the generic SPDX fallback
-                        # so no unrelated copyright holder is attributed to another crate.
-                        idx = txt.find("Permission is hereby granted, free of charge")
-                        canonical["MIT"] = (
-                            "MIT License (standard terms; see crate summary for authors)",
-                            txt[idx:].strip(),
-                        )
-                        break
         if "Zlib" not in canonical and "Zlib" in lic:
             for name in ("LICENSE-ZLIB", "LICENSE-ZLIB.md", "LICENSE-ZLIB.txt", "LICENSE"):
                 p = mdir / name
@@ -282,6 +270,72 @@ def find_canonical_spdx_texts(repo_root: Path, crates: list[dict]) -> dict[str, 
                         break
 
     return canonical
+
+
+def load_mit_overrides(repo_root: Path) -> dict[str, dict]:
+    """Load reviewed upstream MIT notice mappings from `scripts/rust-notice-overrides/`."""
+    overrides_dir = repo_root / "scripts" / "rust-notice-overrides"
+    manifest_path = overrides_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return {}
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        die(f"invalid JSON in {manifest_path}: {exc}")
+    if not isinstance(data, dict):
+        die(f"{manifest_path} must map '<crate> <version>' to override objects")
+    for crate_key, entry in data.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str):
+            die(f"invalid override entry for {crate_key!r} in {manifest_path}")
+        target = (overrides_dir / entry["file"]).resolve()
+        if overrides_dir.resolve() not in target.parents or not target.is_file():
+            die(f"missing override file {entry['file']!r} for {crate_key} in {overrides_dir}")
+    return data
+
+
+def resolve_mit_override(
+    repo_root: Path, pkg: dict, overrides: dict[str, dict]
+) -> tuple[Path, str]:
+    """Fail-closed lookup of a reviewed upstream MIT licence (including copyright line)."""
+    overrides_dir = repo_root / "scripts" / "rust-notice-overrides"
+    name = pkg["name"]
+    version = pkg["version"]
+    crate_key = f"{name} {version}"
+    entry = overrides.get(crate_key)
+
+    if entry is not None:
+        override_path = (overrides_dir / entry["file"]).resolve()
+        expected_sha = entry.get("vcs_commit")
+        if expected_sha:
+            vcs_path = Path(pkg["manifest_path"]).parent / ".cargo_vcs_info.json"
+            if vcs_path.is_file():
+                try:
+                    vcs = json.loads(vcs_path.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as exc:
+                    die(f"invalid JSON in {vcs_path}: {exc}")
+                actual_sha = (vcs.get("git") or {}).get("sha1")
+                if actual_sha and actual_sha != expected_sha:
+                    die(
+                        f"MIT override for {crate_key} expects vcs_commit {expected_sha}, "
+                        f"but crate has {actual_sha}; re-verify upstream notice in {override_path}"
+                    )
+    else:
+        direct_path = (overrides_dir / f"{name}-{version}.txt").resolve()
+        if not direct_path.is_file():
+            die(
+                f"{crate_key} is MIT-licensed ({pkg.get('license')!r}) and ships no qualifying "
+                f"licence file; add its reviewed upstream notice (with copyright holder) under "
+                f"{overrides_dir}"
+            )
+        override_path = direct_path
+
+    txt = normalize_text(override_path.read_text(encoding="utf-8", errors="replace"))
+    if not looks_like_notice_text(override_path, txt) or "copyright" not in txt.lower():
+        die(
+            f"MIT override {override_path} for {crate_key} must contain a full MIT licence "
+            "including its copyright holder line"
+        )
+    return override_path, txt
 
 
 def select_fallback_spdx(license_expr: str) -> list[str]:
@@ -317,6 +371,7 @@ def select_fallback_spdx(license_expr: str) -> list[str]:
 def generate_notices(repo_root: Path) -> str:
     crates = collect_release_crates(repo_root)
     canonical = find_canonical_spdx_texts(repo_root, crates)
+    mit_overrides = load_mit_overrides(repo_root)
 
     # Map normalized text hash -> {"text": str, "labels": set[str], "crates": list[str]}
     text_buckets: dict[str, dict] = {}
@@ -333,6 +388,7 @@ def generate_notices(repo_root: Path) -> str:
 
         hashes: list[str] = []
         used_fallback = False
+        used_override = False
         if files:
             for path in files:
                 raw = path.read_text(encoding="utf-8", errors="replace")
@@ -350,14 +406,19 @@ def generate_notices(repo_root: Path) -> str:
                     hashes.append(h)
 
         if not hashes:
-            used_fallback = True
             for spdx_id in select_fallback_spdx(lic):
-                if spdx_id not in canonical:
-                    die(
-                        f"canonical SPDX text for {spdx_id!r} not available "
-                        f"(needed by {crate_key})"
-                    )
-                label, txt = canonical[spdx_id]
+                if spdx_id == "MIT":
+                    override_path, txt = resolve_mit_override(repo_root, pkg, mit_overrides)
+                    label = f"upstream MIT notice ({override_path.name})"
+                    used_override = True
+                else:
+                    used_fallback = True
+                    if spdx_id not in canonical:
+                        die(
+                            f"canonical SPDX text for {spdx_id!r} not available "
+                            f"(needed by {crate_key})"
+                        )
+                    label, txt = canonical[spdx_id]
                 h = sha256_text(txt)
                 bucket = text_buckets.setdefault(
                     h, {"text": txt, "labels": set(), "crates": []}
@@ -379,6 +440,7 @@ def generate_notices(repo_root: Path) -> str:
                 "repo": repo,
                 "hashes": hashes,
                 "fallback": used_fallback,
+                "override": used_override,
             }
         )
 
@@ -429,7 +491,12 @@ def generate_notices(repo_root: Path) -> str:
 
     for rec in crate_records:
         refs = ", ".join(f"[{section_num[h]}]" for h in rec["hashes"])
-        note = " (SPDX fallback; crate archive omitted LICENSE file)" if rec["fallback"] else ""
+        notes: list[str] = []
+        if rec["override"]:
+            notes.append("reviewed upstream MIT notice; crate archive omitted LICENSE file")
+        if rec["fallback"]:
+            notes.append("SPDX fallback; crate archive omitted LICENSE file")
+        note = f" ({'; '.join(notes)})" if notes else ""
         out.append(f"- {rec['name']} {rec['version']} | {rec['license']} | Notices: {refs}{note}")
         if rec["authors"]:
             out.append(f"  Authors: {', '.join(rec['authors'])}")
