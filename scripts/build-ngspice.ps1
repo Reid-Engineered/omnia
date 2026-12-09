@@ -19,16 +19,28 @@ dependency.
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 -OutDir ngspice-artifact
 
+-Audit <file>... runs only the import audit on existing binaries (the counterpart of
+build-ngspice.sh --audit), for example on the files of an unpacked release archive: a
+libngspice*.dll may import only Windows system / UCRT DLLs and the exempt MinGW runtime DLLs,
+which must sit beside it; any other file is audited as omnia-ngspice-worker.exe.
+
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 -OutDir ngspice-artifact -BundleDir bundles
+
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 -Audit ngspice\libngspice-0.dll ngspice\omnia-ngspice-worker.exe
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$OutDir = "ngspice-artifact",
     [string]$WorkDir = (Join-Path ([System.IO.Path]::GetTempPath()) "omnia-ngspice-build"),
     [string]$MsysRoot = "C:\msys64",
     [string]$BundleDir = "",
-    [string]$WorkerExe = ""
+    [string]$WorkerExe = "",
+    [string[]]$Audit = @(),
+    # Further files after `-Audit <file>` (`-Audit a.dll b.exe`, as build-ngspice.sh --audit takes).
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$AuditRest = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -127,6 +139,102 @@ function Convert-ToMsysPath([string]$WinPath) {
         return "/$($Matches[1].ToLowerInvariant())/$($Matches[2])"
     }
     return $resolved
+}
+
+# Worker audit: omnia-ngspice-worker.exe must import only Windows system DLLs and the Microsoft
+# C/C++ runtime. Returns the report lines; throws on any other import.
+function Get-WorkerAuditLines([string]$Path) {
+    $name = [System.IO.Path]::GetFileName($Path)
+    $lines = @("=== $name ($((Get-Item $Path).Length) bytes, sha256 $(Get-Sha256Hex $Path)) ===")
+    $systemDir = Join-Path $env:SystemRoot "System32"
+    foreach ($dll in @(Get-PeImports $Path)) {
+        $lower = $dll.ToLowerInvariant()
+        if ($lower -match $ForbiddenWorkerRegex) {
+            throw "Forbidden non-system DLL imported by $name (SD12/SINV11): $dll"
+        }
+        if ($lower -match $AllowedWorkerRegex) {
+            $lines += "DLL Name: $dll  [windows system / UCRT / MSVC runtime]"
+        } elseif (Test-Path (Join-Path $systemDir $dll)) {
+            $lines += "DLL Name: $dll  [present in System32]"
+        } else {
+            throw "Non-allowlisted DLL imported by $name (SD12/SINV11): $dll"
+        }
+    }
+    $lines += "PASS: $name imports only Windows system DLLs and the MSVC runtime."
+    return $lines
+}
+
+# Audit of an existing libngspice DLL whose exempt MinGW runtime DLLs sit beside it (a bundle or
+# an unpacked release archive). Same allowlists as the build audit below; throws on any other
+# import or on a runtime DLL that is imported but missing.
+function Get-ShippedLibAuditLines([string]$Path) {
+    $name = [System.IO.Path]::GetFileName($Path)
+    $dir = Split-Path -Parent $Path
+    $lines = @("=== $name ($((Get-Item $Path).Length) bytes, sha256 $(Get-Sha256Hex $Path)) ===")
+    $pending = @(@(Get-PeImports $Path) | ForEach-Object { , @($name, $_) })
+    $seen = @{}
+    while ($pending.Count -gt 0) {
+        $item = $pending[0]
+        $pending = @($pending | Select-Object -Skip 1)
+        $importer = $item[0]
+        $dll = $item[1]
+        $lower = $dll.ToLowerInvariant()
+        if ($importer -eq $name) { $systemRegex = $AllowedSystemRegex } else { $systemRegex = $AllowedRuntimeSystemRegex }
+        if ($lower -match $systemRegex) {
+            $lines += "DLL Name: $dll  [windows system / UCRT; imported by $importer]"
+            continue
+        }
+        if ($ExemptMinGw -contains $lower) {
+            if ($seen.ContainsKey($lower)) {
+                continue
+            }
+            $seen[$lower] = $true
+            $beside = Join-Path $dir $dll
+            if (-not (Test-Path -PathType Leaf $beside)) {
+                throw "Exempt MinGW runtime DLL '$dll' imported by $importer is not beside $name"
+            }
+            $lines += "DLL Name: $dll  [exempt compiler/pthread runtime, beside the library; imported by $importer]"
+            foreach ($sub in @(Get-PeImports $beside)) {
+                $pending += , @($dll, $sub)
+            }
+            continue
+        }
+        throw "Forbidden non-system DLL imported by $importer (SD12/SINV11): $dll"
+    }
+    $lines += "PASS: $name and its runtime DLLs import only allowlisted system DLLs and exempt runtimes."
+    return $lines
+}
+
+if (($AuditRest.Count -gt 0) -and ($Audit.Count -eq 0)) {
+    throw "Unexpected arguments: $($AuditRest -join ' ') (only -Audit takes more than one file)"
+}
+# `-File` passes `-Audit a,b` as one string; accept commas as well as separate arguments.
+$Audit = @(@($Audit) + @($AuditRest) | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
+if ($Audit.Count -gt 0) {
+    $AuditFailed = $false
+    foreach ($file in $Audit) {
+        if (-not (Test-Path -PathType Leaf $file)) {
+            throw "audit target not found: $file"
+        }
+        $abs = (Resolve-Path $file).Path
+        try {
+            if ([System.IO.Path]::GetFileName($abs) -like 'libngspice*') {
+                $lines = Get-ShippedLibAuditLines $abs
+            } else {
+                $lines = Get-WorkerAuditLines $abs
+            }
+            foreach ($line in $lines) {
+                Write-Host $line
+            }
+        } catch {
+            Write-Host "FAIL: $($_.Exception.Message)"
+            $AuditFailed = $true
+        }
+    }
+    if ($AuditFailed) {
+        exit 1
+    }
+    exit 0
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -348,23 +456,7 @@ $BundleOut = Join-Path $BundleRoot $BundleName
 Write-Host "==> Assembling bundle $BundleOut"
 
 # Worker audit: it must import only Windows system DLLs and the Microsoft C/C++ runtime.
-$WorkerImports = @(Get-PeImports $WorkerExe)
-$WorkerLines = @("=== omnia-ngspice-worker.exe ($((Get-Item $WorkerExe).Length) bytes, sha256 $(Get-Sha256Hex $WorkerExe)) ===")
-$SystemDir = Join-Path $env:SystemRoot "System32"
-foreach ($dll in $WorkerImports) {
-    $lower = $dll.ToLowerInvariant()
-    if ($lower -match $ForbiddenWorkerRegex) {
-        throw "Forbidden non-system DLL imported by omnia-ngspice-worker.exe (SD12/SINV11): $dll"
-    }
-    if ($lower -match $AllowedWorkerRegex) {
-        $WorkerLines += "DLL Name: $dll  [windows system / UCRT / MSVC runtime]"
-    } elseif (Test-Path (Join-Path $SystemDir $dll)) {
-        $WorkerLines += "DLL Name: $dll  [present in System32]"
-    } else {
-        throw "Non-allowlisted DLL imported by omnia-ngspice-worker.exe (SD12/SINV11): $dll"
-    }
-}
-$WorkerLines += "PASS: omnia-ngspice-worker.exe imports only Windows system DLLs and the MSVC runtime."
+$WorkerLines = @(Get-WorkerAuditLines $WorkerExe)
 
 if (Test-Path $BundleOut) {
     Remove-Item -Recurse -Force $BundleOut

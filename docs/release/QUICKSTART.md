@@ -1,0 +1,79 @@
+# Omnia quick start
+
+This archive holds Omnia, a schematic capture and circuit simulation application, built for one
+platform. [`BUILD-INFO.txt`](BUILD-INFO.txt) names the version, the source commit and whether
+this platform is a release target. The release plan (`docs/release-plan.md` in the source
+repository) lists the supported platforms, the known limitations and the open release items.
+
+## Check the download
+
+From the unpacked directory:
+
+```sh
+sha256sum -c SHA256SUMS.txt            # Linux
+shasum -a 256 -c SHA256SUMS.txt        # macOS
+```
+
+```powershell
+# Windows PowerShell: every line must print True
+Get-Content SHA256SUMS.txt | ForEach-Object {
+  $hash, $file = $_ -split '  ', 2
+  (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() -eq $hash
+}
+```
+
+## What is in the archive
+
+| Path | What it is |
+| --- | --- |
+| `omnia-app` (`omnia-app.exe`) | The desktop application |
+| `omnia` (`omnia.exe`) | The command-line tool: agent and scripting access to the same document commands (`omnia help`) |
+| `ngspice/` | The bundled ngspice engine: `omnia-ngspice-worker`, the replaceable `libngspice` shared library, its build audit, licences and unmodified source |
+| `examples/` | Example circuits (see `examples/README.md`) |
+| `LICENSE`, `NOTICE`, `BRAND.md`, `THIRD_PARTY.md` | Omnia's licence, attribution, brand policy and third-party licences |
+| `SHA256SUMS.txt` | SHA-256 of every other file |
+
+Keep the files together: `omnia-app` and `omnia` find the ngspice engine in `ngspice/` beside
+them. There is no installer: unpack the archive anywhere you can run programs from. Omnia keeps
+its preferences, recent files, window state and autosave recovery copies in per-user folders
+(Windows `%APPDATA%\Omnia` and `%LOCALAPPDATA%\Omnia`; Linux `$XDG_CONFIG_HOME/omnia` and
+`$XDG_STATE_HOME/omnia`, by default under `~/.config` and `~/.local/state`).
+
+## First run
+
+1. Start `omnia-app` (Windows: `omnia-app.exe`). On the first start the first-boot screen
+   offers a simulator choice and runs a short self-test on each engine.
+2. Open an example: `omnia-app examples/rc-lowpass.omnia`, or use the application's file actions.
+3. Pick an analysis in the toolbar (`DC OP`, `Transient`, `AC Sweep` or `DC Sweep`) and press
+   `Run`. Results appear in the Results dock; place the Oscilloscope, Multimeter or Bode Plotter
+   from the instruments strip to see them on an instrument.
+4. Edit, save and reopen your own circuit as an `.omnia` file.
+
+The two engines are `ngspice` (the default) and `RIS-C` (a preview engine written in Rust). The
+simulator preference chooses between them.
+
+## Command line
+
+```sh
+./omnia version
+./omnia help
+printf '%s\n' \
+  '{"id":1,"op":"open","params":{"path":"rc-lowpass.omnia"}}' \
+  '{"id":2,"op":"sim_erc","params":{"doc_id":"d1"}}' \
+  | ./omnia serve --root examples
+```
+
+## Replacing libngspice
+
+`libngspice` is a replaceable shared library under the LGPL v2.1, section 6. Read
+[`ngspice/REPLACING-LIBNGSPICE.txt`](ngspice/REPLACING-LIBNGSPICE.txt): you can replace the file
+in `ngspice/` with your own build, or point the `OMNIA_NGSPICE_LIB` environment variable at it.
+`OMNIA_NGSPICE_WORKER` likewise overrides the worker program. Neither variable is needed for the
+bundled engine.
+
+## Reporting a problem
+
+Open an issue with the bug report form at
+<https://github.com/Reid-Engineered/omnia/issues/new/choose> and include the output of
+`omnia version`, your operating system, GPU and display session, the engine (`ngspice` or
+`RIS-C`), the analysis, and the steps or `.omnia` file that reproduce it.

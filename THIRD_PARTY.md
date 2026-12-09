@@ -200,3 +200,14 @@ authors Gordon Jacobs and Jon Engelbert), and lists its Rust dependencies Peroxi
 Apache-2.0), faer (MIT), num-complex (MIT OR Apache-2.0) and thiserror (MIT OR Apache-2.0).
 `cargo deny check` rejects any dependency whose licence is outside the allow-list in `deny.toml`
 (no GPL or LGPL), which covers `risc-c` and its transitive crates (`SINV11`).
+
+## Release archives
+
+A release archive (`scripts/package-release.{sh,ps1}`, [docs/release-plan.md](docs/release-plan.md))
+carries this file, `LICENSE`, `NOTICE` and `BRAND.md` at its top level. The ngspice material
+described above sits unchanged in its `ngspice/` directory: `licenses/` (ngspice `COPYING`, the
+`numparam` readme and, on Windows, the MinGW runtime notice and licence texts), `source/` (the
+unmodified `ngspice-47.tar.gz` and the build recipe) and `REPLACING-LIBNGSPICE.txt` (LGPLv2.1
+section 6). The licence notices of the Rust crates compiled into `omnia-app`, `omnia` and
+`omnia-ngspice-worker` are an open release item (`RQ2` in the release plan); an archive that
+includes them carries them as `THIRD_PARTY-RUST.txt`.

@@ -1585,6 +1585,7 @@ Command line:
 | `omnia call --root DIR '<request>'` | One request, one response; exit 0 success, 1 tool error, 2 usage error |
 | `omnia serve --root DIR` | JSON-lines session on stdin and stdout |
 | `omnia mcp --root DIR` | MCP server on stdio |
+| `omnia version` | Prints `omnia <version>` (also `--version`, `-V`; added for release archives, `docs/release-plan.md`) |
 
 As built at A1.7: `--root DIR` (or `--root=DIR`) is repeatable, and a root that does not exist
 or is not a directory is a usage error; with no root every path is `path_outside_root`.

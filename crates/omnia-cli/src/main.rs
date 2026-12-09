@@ -12,6 +12,8 @@
 //!   (`jsonl.rs`).
 //! - `omnia mcp [--root DIR]...` is an MCP server over standard input and output (`mcp.rs`).
 //! - `omnia plugin <subcommand> ...` manages `.oplugin` bundles/plugins (`plugin.rs`).
+//! - `omnia version` prints `omnia <version>` from the workspace package version, which release
+//!   archives and bug reports quote (`docs/release-plan.md`).
 //!
 //! Exit codes (section 14): 0 success; 1 a tool error (the response on stdout is an error), or
 //! an I/O failure reading the input or writing the output; 2 a usage error. `serve` and `mcp`
@@ -43,6 +45,9 @@ const EXIT_FAILURE: u8 = 1;
 /// A usage error: bad arguments or a root that cannot be used.
 const EXIT_USAGE: u8 = 2;
 
+/// What `omnia version` prints: the program name and the workspace package version.
+const VERSION_LINE: &str = concat!("omnia ", env!("CARGO_PKG_VERSION"), "\n");
+
 const USAGE: &str = "\
 usage: omnia <command>
 
@@ -58,6 +63,7 @@ commands:
   mcp [--root DIR]... [--attach] [--app-token-file PATH]
                                   MCP server on standard input and output
   plugin <subcommand> [options]   verify, pack, install, list, enable, disable, or remove plugins
+  version                         print the Omnia version
   help                            print this text
 
 exit codes: 0 success, 1 tool error, 2 usage error
@@ -78,6 +84,7 @@ fn main() -> ExitCode {
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Help,
+    Version,
     Capabilities,
     Schema(Option<String>),
     Call {
@@ -123,6 +130,7 @@ fn run(
     };
     let outcome = match command {
         Command::Help => stdout.write_all(USAGE.as_bytes()).map(|()| EXIT_OK),
+        Command::Version => stdout.write_all(VERSION_LINE.as_bytes()).map(|()| EXIT_OK),
         Command::Capabilities => capabilities(stdout),
         Command::Schema(name) => match name {
             None => list_schemas(stdout),
@@ -226,6 +234,7 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
     let command = command.to_str().unwrap_or("");
     match command {
         "help" | "--help" | "-h" => no_more(rest, Command::Help),
+        "version" | "--version" | "-V" => no_more(rest, Command::Version),
         "capabilities" => no_more(rest, Command::Capabilities),
         "schema" => match rest {
             [] => Ok(Command::Schema(None)),
@@ -1124,6 +1133,7 @@ mod tests {
             args(&["mcp", "--root", m]),
             args(&["capabilities", "extra"]),
             args(&["help", "extra"]),
+            args(&["version", "extra"]),
             args(&["schema", "no.such.schema"]),
             args(&["schema", "request", "response"]),
             args(&["call"]),
@@ -1150,6 +1160,21 @@ mod tests {
         assert_eq!(help.code, EXIT_OK);
         assert_eq!(help.text(), USAGE);
         assert!(help.stderr.is_empty());
+    }
+
+    #[test]
+    fn version_prints_the_workspace_version_on_stdout() {
+        for flag in ["version", "--version", "-V"] {
+            let out = omnia(&args(&[flag]), b"");
+            assert_eq!(out.code, EXIT_OK, "{flag}");
+            assert_eq!(
+                out.text(),
+                format!("omnia {}\n", env!("CARGO_PKG_VERSION")),
+                "{flag}"
+            );
+            assert!(out.stderr.is_empty(), "{flag}");
+        }
+        assert!(USAGE.contains("version"));
     }
 
     #[test]

@@ -1,0 +1,183 @@
+# Release archives for Omnia (ROADMAP.md stage 5, docs/release-plan.md; sim-plan.md SD12 /
+# SINV11; sim-roadmap.md S4.2).
+#
+# Builds, audits and smoke-tests a Windows (.zip) and a Linux (.tar.gz) archive with
+# scripts/package-release.{ps1,sh} --smoke-test and uploads them as workflow artifacts. A pushed
+# `v*` tag additionally checks that the tag matches the workspace version, requires the Rust crate
+# licence notices file (an open release item: until it exists, tagged builds stop at that gate),
+# and attaches the archives and checksums to a *draft* GitHub release for the owner to review and
+# publish. Nothing here publishes a release by itself.
+#
+# Hosted runners have no interactive desktop or GPU, so the smoke tests run with
+# OMNIA_HEADLESS_CI=1: `omnia-app --frames 5` is skipped and reported, while --version/--help,
+# the binary audits and both simulation engines still run. The clean-install check on a desktop
+# session is a manual release-checklist step (docs/release-plan.md).
+#
+# ci.yml stays the per-pull-request gate; this workflow does not replace it.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Package and smoke-test (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      OMNIA_HEADLESS_CI: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      # The smoke test drives `omnia serve` from scripts/release_smoke.py (standard library only).
+      - name: Set up Python for the smoke test
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Same MSYS2 UCRT64 packages as ci.yml's libngspice build, which the SD12 bundle needs.
+      - name: Set up MSYS2 UCRT64 for the libngspice build and audit
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            make
+            bison
+            flex
+            diffutils
+
+      - name: Check the tag matches the workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $m = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $version = $m.Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} does not match workspace version $version"
+          }
+
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
+      - name: Build, package and smoke-test the Windows archive
+        shell: pwsh
+        run: |
+          $extra = @{}
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $extra.RequireRustNotices = $true }
+          & scripts/package-release.ps1 -OutDir dist -MsysRoot "${{ steps.msys2.outputs.msys2-location }}" -SmokeTest @extra
+
+      - name: Upload the Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnia-windows-x86_64
+          path: |
+            dist/omnia-*-windows-*.zip
+            dist/omnia-*-windows-*.zip.sha256
+          if-no-files-found: error
+
+  linux:
+    name: Package and smoke-test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OMNIA_HEADLESS_CI: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      # The smoke test drives `omnia serve` from scripts/release_smoke.py (standard library only).
+      - name: Set up Python for the smoke test
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # GPUI's Linux build dependencies, plus bison/flex for the SD12 libngspice build and
+      # binutils (readelf, nm) for its linked-library audit.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang binutils bison flex \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev libzstd-dev
+
+      - name: Check the tag matches the workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^version/{gsub(/.*= *"|".*/,"");print;exit}' Cargo.toml)"
+          [ "v$version" = "${{ github.ref_name }}" ] || { echo "tag ${{ github.ref_name }} does not match workspace version $version"; exit 1; }
+
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
+      - name: Build, package and smoke-test the Linux archive
+        run: |
+          extra=()
+          case "${{ github.ref }}" in refs/tags/v*) extra+=(--require-rust-notices) ;; esac
+          bash scripts/package-release.sh --out dist --smoke-test "${extra[@]}"
+
+      - name: Upload the Linux archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnia-linux-x86_64
+          path: |
+            dist/omnia-*-linux-*.tar.gz
+            dist/omnia-*-linux-*.tar.gz.sha256
+          if-no-files-found: error
+
+  draft-release:
+    name: Draft GitHub release (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write the combined checksum file
+        working-directory: dist
+        run: |
+          cat omnia-*.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create a draft release with the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft \
+            --title "Omnia ${{ github.ref_name }}" \
+            --notes "Draft created by the release workflow. Complete the checklist in docs/release-plan.md before publishing." \
+            dist/omnia-*.zip dist/omnia-*.tar.gz dist/SHA256SUMS.txt

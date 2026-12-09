@@ -6,5 +6,5 @@ mod engine;
 mod error;
 pub mod protocol;
 
-pub use engine::{NgspiceConfig, NgspiceEngine, pid_is_alive};
+pub use engine::{NgspiceConfig, NgspiceEngine, RELEASE_BUNDLE_SUBDIR, pid_is_alive};
 pub use error::{WorkerErrorContext, map_worker_error};
