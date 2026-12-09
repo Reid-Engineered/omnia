@@ -104,6 +104,19 @@ impl<const N: usize> core::fmt::Write for FixedText<N> {
     }
 }
 
+fn format_sim_time_into(out: &mut FixedText<192>, sim_time_ms: Option<u64>) {
+    use core::fmt::Write as _;
+    match sim_time_ms {
+        None => out.push_str(SIM_TIME_IDLE),
+        Some(ms) if ms < 1_000 => {
+            let _ = write!(out, "Tran: {ms} ms");
+        }
+        Some(ms) => {
+            let _ = write!(out, "Tran: {:.2} s", ms as f64 / 1_000.0);
+        }
+    }
+}
+
 fn format_cursor_into(out: &mut FixedText<192>, cursor: Option<Pt>) {
     use core::fmt::Write as _;
     match cursor {
@@ -142,10 +155,14 @@ struct ReadoutText {
 
 impl ReadoutText {
     /// Formats every slot in UD18's order; allocates nothing.
-    fn new(status: &CanvasStatus, counts: Option<(usize, usize)>) -> Self {
+    fn new(
+        status: &CanvasStatus,
+        counts: Option<(usize, usize)>,
+        sim_time_ms: Option<u64>,
+    ) -> Self {
         use core::fmt::Write as _;
         let mut out = FixedText::<192>::new();
-        out.push_str(SIM_TIME_IDLE);
+        format_sim_time_into(&mut out, sim_time_ms);
         out.push_str(SLOT_GAP);
         let cursor_start = out.len;
         format_cursor_into(&mut out, status.cursor);
@@ -191,7 +208,16 @@ impl ReadoutText {
 /// `(parts, nets)` once the workspace supplies them (U2.2), and the placeholder before
 /// that. Formatted on the stack; allocates nothing.
 pub fn format_readouts(status: &CanvasStatus, counts: Option<(usize, usize)>) -> FixedText<192> {
-    ReadoutText::new(status, counts).all
+    format_readouts_with_sim_time(status, counts, None)
+}
+
+/// Same as [`format_readouts`], overriding the simulation-time slot (`UD18`, `S3.6`).
+pub fn format_readouts_with_sim_time(
+    status: &CanvasStatus,
+    counts: Option<(usize, usize)>,
+    sim_time_ms: Option<u64>,
+) -> FixedText<192> {
+    ReadoutText::new(status, counts, sim_time_ms).all
 }
 
 // ---- Cached glyph lines --------------------------------------------------------------------
@@ -428,6 +454,8 @@ pub struct Readouts {
     /// The active document's `(parts, nets)`, supplied by the workspace (U2.2); `None`
     /// renders the placeholder.
     counts: Option<(usize, usize)>,
+    /// Active or completed transient simulation time in milliseconds (`UD18`, `S3.6`).
+    sim_time_ms: Option<u64>,
     theme: &'static Theme,
     cache: Option<Rc<ReadoutCache>>,
     renders: u64,
@@ -443,6 +471,7 @@ impl Readouts {
         Self {
             status: canvas.read(cx).status(),
             counts: None,
+            sim_time_ms: None,
             theme,
             cache: None,
             renders: 0,
@@ -485,6 +514,19 @@ impl Readouts {
         self.counts
     }
 
+    /// Sets the active/completed transient simulation time in milliseconds (`UD18`, `S3.6`),
+    /// notifying only when it changed. `None` displays `Tran: —`.
+    pub fn set_sim_time_ms(&mut self, sim_time_ms: Option<u64>, cx: &mut Context<Self>) {
+        if self.sim_time_ms != sim_time_ms {
+            self.sim_time_ms = sim_time_ms;
+            cx.notify();
+        }
+    }
+
+    pub fn sim_time_ms(&self) -> Option<u64> {
+        self.sim_time_ms
+    }
+
     pub fn status(&self) -> CanvasStatus {
         self.status
     }
@@ -525,7 +567,7 @@ impl Render for Readouts {
         // would make GPUI box it inside the counting scope, and that box is GPUI's
         // allocation, not ours (UB5 gates our code only, Q5).
         readout_paint(0, || Readout {
-            text: ReadoutText::new(&self.status, self.counts),
+            text: ReadoutText::new(&self.status, self.counts, self.sim_time_ms),
             cache,
             color,
         })
@@ -573,6 +615,14 @@ mod tests {
             text.as_str(),
             "Tran: —     12.70, -5.08 mm     grid 0.079375     zoom 119%     — parts · — nets"
         );
+        assert_eq!(
+            format_readouts_with_sim_time(&status, Some((2, 4)), Some(40)).as_str(),
+            "Tran: 40 ms     —     grid 2.54     zoom 100%     2 parts · 4 nets"
+        );
+        assert_eq!(
+            format_readouts_with_sim_time(&status, Some((2, 4)), Some(1_250)).as_str(),
+            "Tran: 1.25 s     —     grid 2.54     zoom 100%     2 parts · 4 nets"
+        );
     }
 
     /// Large coordinates and counts: 97 characters, more than the 600 px view holds.
@@ -594,7 +644,7 @@ mod tests {
     /// counts go, then the simulation time, and the cursor, grid and zoom always stay.
     #[test]
     fn ud12_readouts_drop_counts_then_simulation_time() {
-        let text = ReadoutText::new(&LONG_STATUS, Some(LONG_COUNTS));
+        let text = ReadoutText::new(&LONG_STATUS, Some(LONG_COUNTS), None);
         assert_eq!(
             format_readouts(&LONG_STATUS, Some(LONG_COUNTS)).as_str(),
             LONG_ALL,
@@ -619,7 +669,7 @@ mod tests {
             grid: GRID_NM,
             zoom: 1.0,
         };
-        let text = ReadoutText::new(&status, None);
+        let text = ReadoutText::new(&status, None, None);
         let all = "Tran: —     —     grid 2.54     zoom 100%     — parts · — nets";
         assert_eq!(
             text.fitting(advance, room(all) - px(1.0)),
@@ -819,5 +869,35 @@ mod tests {
             "UB5: per-phase allocations"
         );
         assert_eq!(alloc_count(), 0, "UB5: allocations from our code");
+    }
+
+    #[gpui::test]
+    fn ub5_warm_sim_time_update_allocates_nothing(cx: &mut TestAppContext) {
+        let (host, cx) = cx.add_window_view(Host::new);
+        let readouts = cx.update(|_, cx| host.read(cx).readouts.clone());
+        cx.update(|_, cx| {
+            readouts.update(cx, |this, cx| {
+                this.set_counts((14, 8), cx);
+                this.set_sim_time_ms(Some(30), cx);
+            });
+        });
+        cx.run_until_parked();
+
+        reset_alloc_count();
+        phase_stats::reset();
+        let visits_before = visit_count();
+        cx.update(|_, cx| {
+            readouts.update(cx, |this, cx| {
+                this.set_sim_time_ms(Some(40), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            painted::last(),
+            "Tran: 40 ms     —     grid 2.54     zoom 100%     14 parts · 8 nets"
+        );
+        assert!(visit_count() >= visits_before + 4);
+        assert_eq!(phase_stats::get(), [0, 0, 0, 0]);
+        assert_eq!(alloc_count(), 0, "UB5: sim time update must not allocate");
     }
 }
