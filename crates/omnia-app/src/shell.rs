@@ -3982,4 +3982,117 @@ mod tests {
             assert_eq!(d.itl1_field().read(cx).text(), "250");
         });
     }
+
+    #[gpui::test]
+    fn k9_rendering_always_draw_sprites_pref_persists_and_syncs_canvas(cx: &mut TestAppContext) {
+        use crate::{dialogs::PreferencesDialog, persist::Prefs, workspace::PrefsPath};
+
+        let dir = TempDir::new("k9_sprites_pref");
+        let prefs_path = dir.file("prefs.ron");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(Prefs::default());
+        });
+        cx.run_until_parked();
+
+        let overlay =
+            cx.update(|_, cx| h.canvas.read(cx).overlay().expect("sheet overlay").clone());
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        cx.update(|_, cx| {
+            assert!(!h.canvas.read(cx).always_draw_sprites());
+            assert!(!overlay.read(cx).always_draw_sprites());
+        });
+
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+
+        // Scroll to the bottom Rendering section and toggle Always draw symbol sprites.
+        cx.update(|_, cx| {
+            dialog.update(cx, |d, cx| {
+                let max_y = d.scroll_handle().max_offset().y;
+                d.scroll_handle()
+                    .set_offset(gpui::point(gpui::px(0.0), -max_y));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let body_bounds = bounds(cx, "dialog-prefs-body");
+        let toggle_bounds = bounds(cx, "dialog-prefs-always-draw-sprites");
+        assert!(
+            toggle_bounds.left() >= body_bounds.left()
+                && toggle_bounds.right() <= body_bounds.right()
+                && toggle_bounds.top() >= body_bounds.top()
+                && toggle_bounds.bottom() <= body_bounds.bottom(),
+            "toggle ({toggle_bounds:?}) must lie inside dialog-prefs-body ({body_bounds:?})"
+        );
+        click_on(cx, "dialog-prefs-always-draw-sprites");
+        cx.update(|_, cx| {
+            assert!(dialog.read(cx).prefs().always_draw_sprites);
+            assert!(cx.global::<Prefs>().always_draw_sprites);
+            assert!(h.canvas.read(cx).always_draw_sprites());
+            assert!(overlay.read(cx).always_draw_sprites());
+        });
+        assert!(Prefs::load(&prefs_path).unwrap().always_draw_sprites);
+
+        // Changing an unrelated preference preserves UB3 (0 SheetView paints).
+        let paints_before = sheet_paints(cx);
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.simulator.itl1 = 150;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        assert_eq!(sheet_paints(cx), paints_before);
+
+        keys(cx, "escape");
+
+        // Restarting with saved prefs.ron restores `always_draw_sprites: true` onto the open canvas.
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(dir.file("recent.ron")));
+            cx.set_global(crate::workspace::WindowStatePath(dir.file("window.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(crate::persist::RecentFiles::default());
+        });
+        let win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let restart_v = VisualTestContext::from_window(win.into(), &restart_cx);
+        restart_v.run_until_parked();
+        restart_cx.update(|cx| {
+            let shell = win.read(cx).expect("restart shell");
+            let canvas = shell
+                .workspace_entity()
+                .read(cx)
+                .canvas()
+                .expect("restart canvas");
+            assert!(cx.global::<Prefs>().always_draw_sprites);
+            assert!(canvas.read(cx).always_draw_sprites());
+            assert!(
+                canvas
+                    .read(cx)
+                    .overlay()
+                    .unwrap()
+                    .read(cx)
+                    .always_draw_sprites()
+            );
+        });
+    }
 }

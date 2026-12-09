@@ -264,6 +264,10 @@ pub struct SheetCanvas {
     /// already carries custom prefs (`OverlayView::with_prefs`) adopts those prefs instead of
     /// clobbering them with defaults.
     has_wiring_prefs: bool,
+    /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
+    always_draw_sprites: bool,
+    /// Tracks whether `set_always_draw_sprites` was called before an overlay attached.
+    has_always_draw_sprites: bool,
     /// W2.3: latest status notice forwarded from the active overlay under C2 (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
     focus: FocusHandle,
@@ -312,6 +316,8 @@ impl SheetCanvas {
             place_provider: None,
             wiring_prefs: WiringPrefs::default(),
             has_wiring_prefs: false,
+            always_draw_sprites: false,
+            has_always_draw_sprites: false,
             last_notice: None,
             focus: cx.focus_handle(),
             pointer: None,
@@ -557,18 +563,26 @@ impl SheetCanvas {
         if let Some(overlay) = self.overlay.clone() {
             let prefs = self.wiring_prefs;
             let push_prefs = self.has_wiring_prefs;
+            let always_draw_sprites = self.always_draw_sprites;
+            let push_always_draw_sprites = self.has_always_draw_sprites;
             let provider = self.place_provider.clone();
-            let adopted = overlay.update(cx, |o, cx| {
+            let (adopted_wiring, adopted_sprites) = overlay.update(cx, |o, cx| {
                 if push_prefs {
                     o.apply_prefs(&prefs, cx);
+                }
+                if push_always_draw_sprites {
+                    o.set_always_draw_sprites(always_draw_sprites, cx);
                 }
                 if provider.is_some() {
                     o.set_place_provider(provider);
                 }
-                o.wiring_prefs()
+                (o.wiring_prefs(), o.always_draw_sprites())
             });
             if !push_prefs {
-                self.wiring_prefs = adopted;
+                self.wiring_prefs = adopted_wiring;
+            }
+            if !push_always_draw_sprites {
+                self.always_draw_sprites = adopted_sprites;
             }
         }
     }
@@ -586,6 +600,27 @@ impl SheetCanvas {
         self.has_wiring_prefs = true;
         if let Some(overlay) = self.overlay.clone() {
             overlay.update(cx, |o, cx| o.apply_prefs(&prefs, cx));
+        }
+    }
+
+    /// Whether far-zoom symbols bypass K9 LOD quad replacement to always draw sprites.
+    pub fn always_draw_sprites(&self) -> bool {
+        self.always_draw_sprites
+    }
+
+    /// Updates whether far-zoom symbols always draw sprites instead of K9 LOD quads, forwarding
+    /// to any attached or future overlay and notifying the sheet only when changed (`INV11`,
+    /// `UB3`).
+    pub fn set_always_draw_sprites(&mut self, always: bool, cx: &mut Context<Self>) {
+        self.has_always_draw_sprites = true;
+        if self.always_draw_sprites == always {
+            return;
+        }
+        self.always_draw_sprites = always;
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.update(cx, |o, cx| o.set_always_draw_sprites(always, cx));
+        } else if !self.mount_overlay {
+            cx.notify();
         }
     }
 
@@ -1034,6 +1069,7 @@ impl Render for SheetCanvas {
         let sheet = match &self.sheet_doc {
             Some(document) => {
                 SheetView::with_document(self.camera.clone(), self.theme, document.clone())
+                    .with_always_draw_sprites(self.always_draw_sprites)
             }
             None => SheetView::new(self.camera.clone(), self.theme),
         };

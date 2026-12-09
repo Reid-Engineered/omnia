@@ -482,7 +482,7 @@ impl Default for SimulatorPrefsFile {
     }
 }
 
-/// Persisted user preferences (`UD10`, `UD14`, `UQ5`, `UQ12`, `SQ6`).
+/// Persisted user preferences (`UD10`, `UD14`, `UQ5`, `UQ12`, `SQ6`, `K9`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(with = "ThemeChoiceSerde")]
@@ -492,6 +492,10 @@ pub struct Prefs {
     pub wiring: WiringPrefsFile,
     #[serde(default)]
     pub simulator: SimulatorPrefsFile,
+    /// When `true`, keeps full symbol sprites at far zoom even on 500+ part sheets (disables K9
+    /// filled LOD quad replacement).
+    #[serde(default)]
+    pub always_draw_sprites: bool,
 }
 
 impl Global for Prefs {}
@@ -504,6 +508,7 @@ impl Default for Prefs {
             autosave: true,
             wiring: WiringPrefsFile::default(),
             simulator: SimulatorPrefsFile::default(),
+            always_draw_sprites: false,
         }
     }
 }
@@ -1131,6 +1136,7 @@ mod tests {
                     vntol: 1e-7,
                     itl1: 200,
                 },
+                always_draw_sprites: true,
             },
             Prefs {
                 theme: ThemeChoice::System,
@@ -1143,6 +1149,7 @@ mod tests {
                     delete_wires_with_part: false,
                 },
                 simulator: SimulatorPrefsFile::default(),
+                always_draw_sprites: false,
             },
         ];
 
@@ -1761,6 +1768,7 @@ mod tests {
         assert_eq!(legacy.theme, ThemeChoice::Gray);
         assert_eq!(legacy.symbols, SymbolStyle::Iec);
         assert!(!legacy.autosave);
+        assert!(!legacy.always_draw_sprites);
         assert_eq!(legacy.simulator, SimulatorPrefsFile::default());
         assert_eq!(legacy.simulator.engine, SimEngineFile::Ngspice);
         assert_eq!(
