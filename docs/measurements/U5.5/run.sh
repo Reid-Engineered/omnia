@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-command U5.5 reference campaign (T7.3 animated InstrumentStub hosted inside U4.1's
-# FloatingFrame / InstrumentLayer inside the full Shell + Workspace over a 1k sheet at 60 Hz)
+# FloatingFrame / InstrumentLayer inside the full Shell + Workspace at 60 Hz: stationary 1k
+# isolation plus 10k sheet pan with live animated instrument)
 # for the Orion reference laptop, following canvas-plan.md section 2.1:
 #   - Orion (Linux, Wayland), AC power, `performance` governor, Baloo idle/suspended/disabled
 #   - native eDP-1 1920x1080 @ 60 Hz at 100% (1920x1080) and 125% (1536x864), fullscreen
@@ -69,13 +70,16 @@ check_baloo() {
     active_extr=$(ps -eo comm= | awk '$1 == "baloo_file_extr" { print $1 }' || true)
     [[ -z $active_extr ]] || fail 'Baloo content extractor (baloo_file_extr) is running'
     if command -v balooctl6 >/dev/null; then
-        local status
-        status=$(LC_ALL=C balooctl6 status 2>&1) || fail "balooctl6 status failed: $status"
+        local status baloo_rc=0
+        status=$(LC_ALL=C balooctl6 status 2>&1) || baloo_rc=$?
         if grep -q -E 'is (currently )?disabled|is not running' <<< "$status"; then
             return 0
         fi
         if grep -q -x 'Indexer state: Suspended' <<< "$status"; then
             return 0
+        fi
+        if (( baloo_rc != 0 )); then
+            fail "balooctl6 status failed (exit $baloo_rc): ${status//$'\n'/; }"
         fi
         if ! grep -q -x 'Baloo File Indexer is running' <<< "$status" \
             || ! grep -q -x 'Indexer state: Idle' <<< "$status" \
@@ -88,10 +92,25 @@ check_baloo() {
 check_power
 check_baloo
 
-[[ ${XDG_SESSION_TYPE:-} == wayland && -n ${WAYLAND_DISPLAY:-} ]] || fail 'requires the local Wayland session'
-original_scale=$(kscreen-doctor --json | python3 -B -c '
+read_edp_scale() {
+    kscreen-doctor --json | python3 -B -c '
 import json, sys
-print(next(o["scale"] for o in json.load(sys.stdin)["outputs"] if o["name"] == "eDP-1"))')
+outputs = json.load(sys.stdin).get("outputs", [])
+edp = next((o for o in outputs if o.get("name") == "eDP-1"), None)
+if edp is None or not edp.get("enabled"):
+    raise SystemExit(1)
+print(edp.get("scale", ""))'
+}
+
+scale_matches() {
+    python3 -B -c '
+import math, sys
+a, b = float(sys.argv[1]), float(sys.argv[2])
+raise SystemExit(0 if math.isfinite(a) and math.isfinite(b) and abs(a - b) < 1e-4 else 1)' "$1" "$2"
+}
+
+[[ ${XDG_SESSION_TYPE:-} == wayland && -n ${WAYLAND_DISPLAY:-} ]] || fail 'requires the local Wayland session'
+original_scale=$(read_edp_scale) || fail 'eDP-1 panel missing or disabled'
 [[ $original_scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail 'invalid eDP-1 panel scale'
 
 check_checkout_clean() {
@@ -146,7 +165,14 @@ export TMPDIR="$attempt/tmp"
 complete=0
 phase=Campaign
 cleanup() {
-    kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
+    local restore_rc=0 restored_scale=""
+    kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || restore_rc=$?
+    sleep 1
+    restored_scale=$(read_edp_scale 2>/dev/null || true)
+    if (( restore_rc != 0 )) || [[ -z $restored_scale ]] || ! scale_matches "$restored_scale" "$original_scale"; then
+        printf 'WARNING: failed to restore eDP-1 scale to %s (exit=%s, observed=%s); reset Display Scale manually\n' \
+            "$original_scale" "$restore_rc" "${restored_scale:-unknown}" >&2
+    fi
     rm -rf "$attempt/tmp" >/dev/null 2>&1 || true
     if (( complete == 0 )); then
         printf 'INCOMPLETE\n' > "$attempt/status.txt"
@@ -185,7 +211,7 @@ conditions() {
         LC_ALL=C balooctl6 status 2>&1 || true
     fi
     cat /proc/loadavg
-    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+    ps -eo pid,ppid,comm,pcpu --sort=-pcpu
 }
 
 sha256sum "$bench_bin" > "$attempt/binary-before.sha256"
@@ -213,9 +239,10 @@ sha256sum "$bench_bin" > "$attempt/binary-before.sha256"
 } > "$attempt/machine.txt" 2>&1
 conditions > "$attempt/conditions-before.txt"
 
-# Frozen case list (fixed before the first timed run): animated 60 Hz InstrumentStub inside
-# U4.1's 576x468 FloatingFrame inside full Shell + Workspace over the 1k sheet.
-cases=(instrument-anim)
+# Frozen case list (fixed before the first timed run):
+#   - instrument-anim: stationary 1k sheet isolation with 60 Hz InstrumentStub inside FloatingFrame
+#   - pan-10k-inst60: full-shell 10k sheet pan with live 60 Hz InstrumentStub inside FloatingFrame
+cases=(instrument-anim pan-10k-inst60)
 for scale in 100 125; do
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do
@@ -235,6 +262,8 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     case $name in
         instrument-anim)
             args=(ui --sheet 1k --script instrument-anim --iterations 600 --warmup 60 --size "$size") ;;
+        pan-10k-inst60)
+            args=(run --shell --sheet 10k --script pan --instrument --instrument-hz 60 --frames 600 --warmup 60 --size "$size") ;;
         *) fail "unknown case: $name" ;;
     esac
     OMNIA_BENCH_TRACE=1 timeout --kill-after=5s 240s "$bench_bin" "${args[@]}" --json "$attempt/$tag.json" \
@@ -259,6 +288,8 @@ for scale in 100 125; do
     fi
     kscreen-doctor "output.eDP-1.scale.$factor"
     sleep 3
+    actual_scale=$(read_edp_scale) || fail "failed to read back eDP-1 scale after setting $factor"
+    scale_matches "$actual_scale" "$factor" || fail "eDP-1 scale did not apply (expected $factor, got $actual_scale)"
     mkdir -p "$attempt/s$scale"
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do

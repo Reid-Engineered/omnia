@@ -12,47 +12,126 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import summarize  # noqa: E402
 
 APP_OK = "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured\n"
-BENCH_OK = "running 4 tests\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured\n"
-
-PASSING_REPORT = {
-    "warnings": [],
-    "frames": {"drawn": 600, "unmeasured": 0},
-    "details": {"refresh_interval_ms": 16.664, "modality_switches": 0},
-    "instrument": {
-        "kind": "FourChannelScope",
-        "hz": 60,
-        "stride": 1,
-        "ticks": 600,
-        "paints": 600,
-        "renders": 600,
-        "layer_renders": 600,
-    },
-    "metrics": {
-        "frame_ms": {"p99": 3.5},
-        "dirty_to_present_ms": {"p99": 5.2},
-        "max_frame_ms": 6.8,
-        "missed_refreshes": 0,
-        "present_intervals_over_2_5_refreshes": 0,
-        "sheet_paints": 0,
-        "overlay_paints": 0,
-        "sibling_chrome_renders": 0,
-        "allocs_per_frame": {"ours": {"max": 0.0}, "total": {"max": 12.0}},
-        "memory_mb": 162.5,
-        "post_close_frames": 0,
-        "post_close_renders": 0,
-    },
-    "post_close": {
-        "frames": 0,
-        "renders": 0,
-        "layer_renders": 0,
-        "open_count": 0,
-        "frame_open": False,
-        "stub_alive": False,
-    },
-}
+BENCH_OK = "running 6 tests\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured\n"
 
 
-def write_attempt(root: Path, overrides=None, logs=None):
+def orion_env(scale: str):
+    factor, logical = summarize.SCALE_SPECS[scale]
+    return {
+        "os": "linux",
+        "arch": "x86_64",
+        "fullscreen": True,
+        "scale_factor": factor,
+        "viewport_device": [1920.0, 1080.0],
+        "viewport_logical": list(logical),
+        "refresh_hz": 60.008,
+        "gpu": {
+            "device_name": "Intel(R) HD Graphics 620 (KBL GT2)",
+            "driver_name": "Intel open-source Mesa driver",
+            "is_software_emulated": False,
+        },
+    }
+
+
+def make_instrument_anim_report(scale: str):
+    _, logical = summarize.SCALE_SPECS[scale]
+    return {
+        "schema": 1,
+        "kind": "ui",
+        "config": {
+            "sheet": "1k",
+            "script": "instrument-anim",
+            "docs": 1,
+            "iterations": 600,
+            "warmup": 60,
+            "window_logical": list(logical),
+            "instrument_hz": 60,
+            "ours_scope": "overlay+stub",
+        },
+        "environment": orion_env(scale),
+        "warnings": [],
+        "frames": {"drawn": 600, "unmeasured": 0},
+        "details": {"refresh_interval_ms": 16.664, "modality_switches": 0},
+        "instrument": {
+            "kind": "FourChannelScope",
+            "hz": 60,
+            "stride": 1,
+            "ticks": 600,
+            "paints": 600,
+            "renders": 600,
+            "layer_renders": 600,
+        },
+        "metrics": {
+            "frame_ms": {"p99": 3.5},
+            "dirty_to_present_ms": {"p99": 5.2},
+            "max_frame_ms": 6.8,
+            "missed_refreshes": 0,
+            "present_intervals_over_2_5_refreshes": 0,
+            "sheet_paints": 0,
+            "overlay_paints": 0,
+            "sibling_chrome_renders": 0,
+            "allocs_per_frame": {"ours": {"max": 0.0}, "total": {"max": 12.0}},
+            "memory_mb": 162.5,
+            "post_close_frames": 0,
+            "post_close_renders": 0,
+        },
+        "post_close": {
+            "frames": 0,
+            "renders": 0,
+            "layer_renders": 0,
+            "open_count": 0,
+            "frame_open": False,
+            "stub_alive": False,
+        },
+    }
+
+
+def make_pan_report(scale: str):
+    _, logical = summarize.SCALE_SPECS[scale]
+    return {
+        "schema": 1,
+        "kind": "run",
+        "config": {
+            "sheet": "10k",
+            "script": "pan",
+            "shell": True,
+            "frames": 600,
+            "warmup": 60,
+            "window_logical": list(logical),
+            "instrument": True,
+            "instrument_hz": 60,
+            "ours_scope": "overlay+stub",
+        },
+        "environment": orion_env(scale),
+        "warnings": [],
+        "frames": {"drawn": 600, "unmeasured": 0},
+        "details": {
+            "refresh_interval_ms": 16.664,
+            "view_renders": {"readouts": 600, "instrument_layer": 600},
+        },
+        "instrument": {
+            "kind": "FourChannelScope",
+            "hz": 60,
+            "stride": 1,
+            "ticks": 600,
+            "paints": 600,
+            "renders": 600,
+            "layer_renders": 600,
+        },
+        "metrics": {
+            "frame_ms": {"p99": 9.8},
+            "dirty_to_present_ms": {"p99": 11.4},
+            "max_frame_ms": 14.2,
+            "missed_refreshes": 0,
+            "present_intervals_over_2_5_refreshes": 0,
+            "sheet_paints": 600,
+            "allocs_per_frame": {"ours": {"max": 0.0}, "total": {"max": 18.0}},
+            "memory_mb": 215.0,
+        },
+    }
+
+
+def write_attempt(root: Path, overrides=None, logs=None, pan_overrides=None):
     texts = {"u55-app-tests.txt": APP_OK, "u55-bench-tests.txt": BENCH_OK}
     texts.update(logs or {})
     for name, text in texts.items():
@@ -61,16 +140,21 @@ def write_attempt(root: Path, overrides=None, logs=None):
     for scale in summarize.SCALES:
         (root / scale).mkdir(parents=True)
         for rep in range(1, summarize.REPS + 1):
-            report = copy.deepcopy(PASSING_REPORT)
+            iso = make_instrument_anim_report(scale)
             if overrides:
-                overrides(scale, rep, report)
-            (root / scale / f"rep{rep:02d}-instrument-anim.json").write_text(json.dumps(report))
+                overrides(scale, rep, iso)
+            (root / scale / f"rep{rep:02d}-instrument-anim.json").write_text(json.dumps(iso))
+
+            pan = make_pan_report(scale)
+            if pan_overrides:
+                pan_overrides(scale, rep, pan)
+            (root / scale / f"rep{rep:02d}-pan-10k-inst60.json").write_text(json.dumps(pan))
 
 
 class Summarize(unittest.TestCase):
-    def run_with(self, overrides=None, logs=None):
+    def run_with(self, overrides=None, logs=None, pan_overrides=None):
         with tempfile.TemporaryDirectory() as tmp:
-            write_attempt(Path(tmp), overrides, logs)
+            write_attempt(Path(tmp), overrides, logs, pan_overrides=pan_overrides)
             return summarize.evaluate(summarize.load(Path(tmp)), Path(tmp))
 
     def test_all_checks_pass(self):
@@ -191,11 +275,77 @@ class Summarize(unittest.TestCase):
             with self.assertRaises(summarize.Incomplete):
                 summarize.load(Path(tmp))
 
+        with tempfile.TemporaryDirectory() as tmp:
+            write_attempt(Path(tmp))
+            (Path(tmp) / "s100" / "rep03-pan-10k-inst60.json").unlink()
+            with self.assertRaises(summarize.Incomplete):
+                summarize.load(Path(tmp))
+            self.assertEqual(summarize.main(["summarize.py", tmp]), 2)
+
         def no_refresh(scale, rep, report):
             if rep == 1:
                 report["details"]["refresh_interval_ms"] = None
         with self.assertRaises(summarize.Incomplete):
             self.run_with(no_refresh)
+
+    def test_pan_10k_inst60_frame_p99_at_or_above_16ms_fails(self):
+        def slow_pan(scale, rep, report):
+            if scale == "s125":
+                report["metrics"]["frame_ms"]["p99"] = 16.0
+        _, passed = self.run_with(pan_overrides=slow_pan)
+        self.assertFalse(passed)
+
+    def test_pan_10k_inst60_without_sheet_paints_fails(self):
+        def stationary(scale, rep, report):
+            if rep == 2:
+                report["metrics"]["sheet_paints"] = 0
+        _, passed = self.run_with(pan_overrides=stationary)
+        self.assertFalse(passed)
+
+    def test_non_reference_gpu_fails(self):
+        def llvmpipe(scale, rep, report):
+            if rep == 1:
+                report["environment"]["gpu"] = {
+                    "device_name": "llvmpipe (LLVM 19.1.0, 256 bits)",
+                    "driver_name": "llvmpipe",
+                    "is_software_emulated": True,
+                }
+        _, passed = self.run_with(pan_overrides=llvmpipe)
+        self.assertFalse(passed)
+
+    def test_windowed_run_fails(self):
+        def not_fullscreen(scale, rep, report):
+            if rep == 1:
+                report["environment"]["fullscreen"] = False
+        _, passed = self.run_with(overrides=not_fullscreen)
+        self.assertFalse(passed)
+
+    def test_wrong_viewport_or_mismatched_scale_fails(self):
+        def wrong_viewport(scale, rep, report):
+            if scale == "s125" and rep == 1:
+                report["environment"]["viewport_logical"] = [1440.0, 900.0]
+        _, passed = self.run_with(pan_overrides=wrong_viewport)
+        self.assertFalse(passed)
+
+        def wrong_scale(scale, rep, report):
+            if scale == "s125" and rep == 1:
+                report["environment"]["scale_factor"] = 1.0
+        _, passed = self.run_with(overrides=wrong_scale)
+        self.assertFalse(passed)
+
+    def test_non_60hz_refresh_fails(self):
+        def refresh_30hz(scale, rep, report):
+            if rep == 1:
+                report["environment"]["refresh_hz"] = 30.0
+                report["details"]["refresh_interval_ms"] = 33.333
+        _, passed = self.run_with(overrides=refresh_30hz)
+        self.assertFalse(passed)
+
+        def pan_30hz(scale, rep, report):
+            if rep == 1:
+                report["environment"]["refresh_hz"] = 30.0
+        _, passed = self.run_with(pan_overrides=pan_30hz)
+        self.assertFalse(passed)
 
 
 if __name__ == "__main__":

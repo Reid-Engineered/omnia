@@ -777,6 +777,35 @@ mod tests {
         assert_eq!(sibling_chrome_renders(&all_siblings, 1, 1), 13);
     }
 
+    #[test]
+    fn u5_5_shell_run_instrument_config_validation() {
+        let ok = crate::ui::ShellRunConfig {
+            sheet: Sheet::Stress(StressSheet::Parts10k),
+            script: crate::driver::Script::Pan,
+            frames: 600,
+            warmup: 60,
+            size: SHELL_WINDOW,
+            instrument: Some(InstrumentRate::Hz60),
+        };
+        assert!(ok.validate().is_ok());
+        assert!(
+            crate::ui::ShellRunConfig {
+                instrument: Some(InstrumentRate::Hz30),
+                ..ok
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            crate::ui::ShellRunConfig {
+                script: crate::driver::Script::Zoom,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
     #[cfg(feature = "headless")]
     mod headless_tests {
         use super::*;
@@ -1013,6 +1042,66 @@ mod tests {
                 0,
                 "B8: default U5.5 frame close must leave 0 scheduled callbacks"
             );
+        }
+
+        #[test]
+        fn headless_shell_pan_with_animated_instrument_60hz_and_30hz_allocates_zero() {
+            let frames = 12u32;
+            let warmup = 3u32;
+            for (rate, expected_stride) in [(InstrumentRate::Hz60, 1u64), (InstrumentRate::Hz30, 2)]
+            {
+                let report = crate::ui::run_headless_shell_pan_instrument(
+                    "headless-shell-pan-instrument",
+                    Sheet::Stress(StressSheet::Parts1k),
+                    rate,
+                    frames,
+                    warmup,
+                )
+                .expect("shell pan+instrument driver succeeded");
+                assert_only_headless_warnings(&report);
+                assert_eq!(report["kind"], json!("run"));
+                assert_eq!(report["config"]["shell"], json!(true));
+                assert_eq!(report["config"]["script"], json!("pan"));
+                assert_eq!(report["config"]["instrument"], json!(true));
+                assert_eq!(report["config"]["instrument_hz"], json!(rate.hz()));
+                assert_eq!(report["config"]["ours_scope"], json!("overlay+stub"));
+                assert_eq!(report["frames"]["drawn"], json!(frames));
+
+                assert!(
+                    report["metrics"]["sheet_paints"].as_u64().unwrap_or(0) >= 6,
+                    "shell pan+instrument ({} Hz) must pan and repaint sheet: {report}",
+                    rate.hz()
+                );
+                assert!(
+                    report["details"]["view_renders"]["readouts"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        >= 6,
+                    "shell pan+instrument ({} Hz) must update readouts: {report}",
+                    rate.hz()
+                );
+
+                let expected_inst = u64::from(frames) / expected_stride;
+                assert_eq!(report["instrument"]["kind"], json!("FourChannelScope"));
+                assert_eq!(report["instrument"]["hz"], json!(rate.hz()));
+                assert_eq!(report["instrument"]["stride"], json!(expected_stride));
+                for key in ["ticks", "paints", "renders", "layer_renders"] {
+                    assert!(
+                        report["instrument"][key].as_u64().unwrap_or(0) >= expected_inst,
+                        "{key} below expected {expected_inst} at {} Hz: {report}",
+                        rate.hz()
+                    );
+                }
+                assert_eq!(
+                    report["metrics"]["allocs_per_frame"]["ours"]["max"],
+                    json!(0.0),
+                    "B10/Q5: shell pan+instrument at {} Hz must allocate 0 in ours: {report}",
+                    rate.hz()
+                );
+                let cmp = crate::compare::compare(&report, &report, 10.0, &[])
+                    .expect("shell pan+instrument report is compare-compatible");
+                assert!(cmp.passed());
+            }
         }
     }
 }

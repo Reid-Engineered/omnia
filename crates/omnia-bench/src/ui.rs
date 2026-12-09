@@ -19,7 +19,7 @@ use crate::trace::FrameTrace;
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, point, px, size,
+    ScrollDelta, ScrollEvent, WeakEntity, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use hdrhistogram::Histogram;
 use omnia_app::actions::TopMenu;
@@ -44,12 +44,12 @@ use omnia_app::recovery::{
 };
 use omnia_app::sim::SimPhase;
 use omnia_app::status_bar::STATUS_BAR_HEIGHT;
-use omnia_app::theme::{ActiveTheme, ThemeChoice};
+use omnia_app::theme::{self, ActiveTheme, ThemeChoice};
 use omnia_app::widgets::splitter::SPLITTER_HIT_SIZE;
 use omnia_app::workspace::{EDGE_INSET, TAB_ROW_GAP};
 use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
 use omnia_canvas::tool::{Tool, ToolState};
-use omnia_canvas::{InstrumentRate, frame_stride};
+use omnia_canvas::{DEFAULT_INSTRUMENT_SIZE, InstrumentRate, InstrumentStub, frame_stride};
 use omnia_circuit::Circuit;
 use omnia_doc::{Command, Doc, ItemId, Label, Pt};
 use omnia_sim::{
@@ -3904,6 +3904,7 @@ pub struct ShellRunConfig {
     pub frames: u32,
     pub warmup: u32,
     pub size: (f32, f32),
+    pub instrument: Option<InstrumentRate>,
 }
 
 impl ShellRunConfig {
@@ -3916,6 +3917,9 @@ impl ShellRunConfig {
         }
         if !matches!(self.script, Script::Pan | Script::Zoom) {
             return Err("bench run --shell supports --script pan|zoom".into());
+        }
+        if self.instrument.is_some() && self.script != Script::Pan {
+            return Err("--instrument requires --script pan".into());
         }
         if self.frames == 0 || self.warmup == 0 {
             return Err("--frames and --warmup must be at least 1".into());
@@ -3933,10 +3937,51 @@ const SHELL_PAN_STEP_PX: f32 = 2.0;
 /// Frames per leg of the pan script's back-and-forth pan.
 const SHELL_PAN_LEG: u32 = 60;
 
+const INSTRUMENT_PAN_CLEARANCE_PX: f32 = 32.0;
+const INSTRUMENT_VIEWPORT_MARGIN_PX: f32 = 16.0;
+
+fn shell_pan_anchor_outside_frame(
+    viewport: Bounds<Pixels>,
+    frame_origin: Option<gpui::Point<Pixels>>,
+) -> Result<gpui::Point<Pixels>, String> {
+    let Some(origin) = frame_origin else {
+        return Err("missing open floating instrument frame origin".into());
+    };
+    let (stub_w, stub_h) = DEFAULT_INSTRUMENT_SIZE;
+    let vp_left = f32::from(viewport.origin.x);
+    let vp_top = f32::from(viewport.origin.y);
+    let vp_right = vp_left + f32::from(viewport.size.width);
+    let vp_bottom = vp_top + f32::from(viewport.size.height);
+    let frame_max_x = vp_left + f32::from(origin.x) + stub_w;
+    let frame_max_y = vp_top + f32::from(origin.y) + stub_h;
+    let right_x = frame_max_x + INSTRUMENT_PAN_CLEARANCE_PX;
+    let center_y = vp_top + f32::from(viewport.size.height) * 0.5;
+    if right_x <= vp_right - INSTRUMENT_VIEWPORT_MARGIN_PX
+        && center_y >= vp_top + INSTRUMENT_VIEWPORT_MARGIN_PX
+        && center_y <= vp_bottom - INSTRUMENT_VIEWPORT_MARGIN_PX
+    {
+        return Ok(point(px(right_x), px(center_y)));
+    }
+    let below_y = frame_max_y + INSTRUMENT_PAN_CLEARANCE_PX;
+    let center_x = vp_left + f32::from(viewport.size.width) * 0.5;
+    if below_y <= vp_bottom - INSTRUMENT_VIEWPORT_MARGIN_PX
+        && center_x >= vp_left + INSTRUMENT_VIEWPORT_MARGIN_PX
+        && center_x <= vp_right - INSTRUMENT_VIEWPORT_MARGIN_PX
+    {
+        return Ok(point(px(center_x), px(below_y)));
+    }
+    Err("no scroll anchor outside floating instrument frame inside sheet viewport".into())
+}
+
 struct ShellRunDriver {
     config: ShellRunConfig,
     shell: Entity<Shell>,
+    ws: Entity<Workspace>,
     docs: Vec<Entity<Document>>,
+    instrument_stub: Option<WeakEntity<InstrumentStub>>,
+    frame_opened: bool,
+    erc_settled: bool,
+    erc_deadline: Option<Instant>,
     step: u32,
     startup: u32,
     anchor: Option<gpui::Point<Pixels>>,
@@ -3944,6 +3989,10 @@ struct ShellRunDriver {
     draws_start: u64,
     sheet_paints_start: u64,
     renders_start: ShellRenderSnapshot,
+    inst_layer_renders_start: u64,
+    stub_ticks_start: u64,
+    stub_paints_start: u64,
+    stub_renders_start: u64,
     previous_counts: AllocCounts,
     allocs: Vec<AllocCounts>,
     started: Instant,
@@ -3959,12 +4008,14 @@ impl ShellRunDriver {
             .sum()
     }
 
+    fn instrument_layer(&self, cx: &App) -> Option<Entity<InstrumentLayer>> {
+        self.ws.read(cx).instrument_layer().cloned()
+    }
+
     fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
         if self.startup > 0 {
             self.startup -= 1;
-            if let Some(ws) = self.shell.read(cx).workspace().cloned() {
-                ws.update(cx, |_, cx| cx.notify());
-            }
+            self.ws.update(cx, |_, cx| cx.notify());
             return true;
         }
         let Some(doc) = self.docs.first().cloned() else {
@@ -3972,8 +4023,102 @@ impl ShellRunDriver {
         };
         if self.anchor.is_none() {
             let viewport = doc.read(cx).canvas().read(cx).viewport();
-            if f32::from(viewport.size.width) <= 0.0 {
+            if f32::from(viewport.size.width) <= 0.0 || f32::from(viewport.size.height) <= 0.0 {
                 return self.fail("the sheet area was not laid out".into(), window);
+            }
+            if let Some(rate) = self.config.instrument {
+                if !self.frame_opened {
+                    // B10 / Q5: attribute overlay paint and hover work to Omnia, GPUI's to GPUI.
+                    if let Some(overlay) = doc.read(cx).canvas().read(cx).overlay() {
+                        overlay.update(cx, |o, _| {
+                            o.set_paint_scope(Some(Rc::new(crate::hover::BenchOverlayScope)));
+                        });
+                    }
+                    window.dispatch_action(
+                        Box::new(ToggleInstrument {
+                            kind: crate::instrument_anim::ANIM_INSTRUMENT_KIND,
+                        }),
+                        cx,
+                    );
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    self.frame_opened = true;
+                    return true;
+                }
+                if self.instrument_stub.is_none() {
+                    let Some(layer) = self.instrument_layer(cx) else {
+                        return self.fail("the workspace has no instrument layer".into(), window);
+                    };
+                    if !layer
+                        .read(cx)
+                        .is_open(crate::instrument_anim::ANIM_INSTRUMENT_KIND)
+                        || layer.read(cx).open_count() != 1
+                    {
+                        return self.fail(
+                            format!(
+                                "{:?} floating frame failed to open",
+                                crate::instrument_anim::ANIM_INSTRUMENT_KIND
+                            ),
+                            window,
+                        );
+                    }
+                    let current_theme = theme::theme(cx);
+                    let stub = cx.new(|_| {
+                        InstrumentStub::new(current_theme)
+                            .with_rate(rate)
+                            .with_paint_scope(Rc::new(BenchInstrumentScope))
+                    });
+                    self.instrument_stub = Some(stub.downgrade());
+                    layer.update(cx, |layer, cx| {
+                        layer.set_content(
+                            crate::instrument_anim::ANIM_INSTRUMENT_KIND,
+                            stub.into(),
+                            cx,
+                        );
+                    });
+                    self.erc_deadline = Some(Instant::now() + Duration::from_secs(10));
+                    return true;
+                }
+                if !self.erc_settled {
+                    if let Some(deadline) = self.erc_deadline
+                        && Instant::now() > deadline
+                    {
+                        return self.fail(
+                            "run --shell --instrument timed out waiting for initial debounced ERC and first stub paint"
+                                .into(),
+                            window,
+                        );
+                    }
+                    let doc_pair = self.ws.read(cx).active_document().map(|d| {
+                        let raw = d.read(cx).doc().read(cx);
+                        (raw.lineage(), raw.revision())
+                    });
+                    let erc_ready = self.ws.read(cx).sim_controller().is_some_and(|sc| {
+                        let pair = sc.read(cx).erc_pair();
+                        pair.is_some() && pair == doc_pair
+                    });
+                    let stub_painted = self
+                        .instrument_stub
+                        .as_ref()
+                        .and_then(WeakEntity::upgrade)
+                        .is_some_and(|stub| stub.read(cx).paint_count() > 0);
+                    if !(erc_ready && stub_painted) {
+                        return true;
+                    }
+                    self.erc_settled = true;
+                }
+                let Some(layer) = self.instrument_layer(cx) else {
+                    return self.fail("the workspace has no instrument layer".into(), window);
+                };
+                let frame_origin = layer
+                    .read(cx)
+                    .frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND);
+                let anchor = match shell_pan_anchor_outside_frame(viewport, frame_origin) {
+                    Ok(anchor) => anchor,
+                    Err(err) => return self.fail(err, window),
+                };
+                self.anchor = Some(anchor);
+                window.dispatch_event(mouse_move(anchor, None), cx);
+                return true;
             }
             // B10 / Q5: attribute overlay paint and hover work to Omnia, GPUI's to GPUI.
             if let Some(overlay) = doc.read(cx).canvas().read(cx).overlay() {
@@ -3999,6 +4144,20 @@ impl ShellRunDriver {
             self.baseline = Some(Box::new(snapshot));
             self.sheet_paints_start = self.total_sheet_paints(cx);
             self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
+            if self.config.instrument.is_some() {
+                let Some(layer) = self.instrument_layer(cx) else {
+                    return self.fail("instrument layer disappeared".into(), window);
+                };
+                let Some(stub_entity) = self.instrument_stub.as_ref().and_then(WeakEntity::upgrade)
+                else {
+                    return self.fail("hosted InstrumentStub disappeared".into(), window);
+                };
+                self.inst_layer_renders_start = layer.read(cx).render_count();
+                let stub = stub_entity.read(cx);
+                self.stub_ticks_start = stub.tick_count();
+                self.stub_paints_start = stub.paint_count();
+                self.stub_renders_start = stub.render_count();
+            }
             self.previous_counts = AllocCounts::now();
             self.started = Instant::now();
         } else if step > warmup && step <= last {
@@ -4105,21 +4264,97 @@ impl ShellRunDriver {
             ));
         }
 
-        Ok(json!({
+        let mut cfg = json!({
+            "sheet": self.config.sheet.name(),
+            "script": self.config.script.name(),
+            "shell": true,
+            "frames": self.config.frames,
+            "warmup": self.config.warmup,
+            "window_logical": [self.config.size.0, self.config.size.1],
+            // Q5 scope of `ours` here: the overlay's paint and hover work through
+            // `OverlayPaintScope`, as drag-part does. `SheetCanvas` and `Readouts` paints
+            // run outside any scope and count in `total` only (see U1.10.md).
+            "ours_scope": "overlay",
+        });
+        let mut view_renders = renders.to_json();
+        let mut details = Map::new();
+        let mut instrument_report = None;
+        if let Some(rate) = self.config.instrument {
+            let layer = self
+                .instrument_layer(cx)
+                .ok_or("missing instrument layer during report")?;
+            let inst_layer_renders = layer
+                .read(cx)
+                .render_count()
+                .saturating_sub(self.inst_layer_renders_start);
+            let frame_origin = layer
+                .read(cx)
+                .frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND)
+                .map(|p| {
+                    [
+                        round(f64::from(f32::from(p.x))),
+                        round(f64::from(f32::from(p.y))),
+                    ]
+                });
+            let stub_entity = self
+                .instrument_stub
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .ok_or("hosted InstrumentStub missing during report")?;
+            let stub = stub_entity.read(cx);
+            let stub_ticks = stub.tick_count().saturating_sub(self.stub_ticks_start);
+            let stub_paints = stub.paint_count().saturating_sub(self.stub_paints_start);
+            let stub_renders = stub.render_count().saturating_sub(self.stub_renders_start);
+            let stride = frame_stride(window.refresh_interval(cx), rate);
+            let expected_inst = draws / u64::from(stride.max(1));
+            if stub_ticks < expected_inst {
+                warnings.push(format!(
+                    "InstrumentStub ticked only {stub_ticks} times in {draws} drawn frames (expected >= {expected_inst})"
+                ));
+            }
+            if stub_paints < expected_inst {
+                warnings.push(format!(
+                    "InstrumentStub painted only {stub_paints} times in {draws} drawn frames (expected >= {expected_inst})"
+                ));
+            }
+            if stub_renders < expected_inst {
+                warnings.push(format!(
+                    "InstrumentStub rendered only {stub_renders} times in {draws} drawn frames (expected >= {expected_inst})"
+                ));
+            }
+            cfg["instrument"] = json!(true);
+            cfg["instrument_hz"] = json!(rate.hz());
+            cfg["ours_scope"] = json!("overlay+stub");
+            if let Some(obj) = view_renders.as_object_mut() {
+                obj.insert("instrument_layer".into(), json!(inst_layer_renders));
+            }
+            details.insert(
+                "refresh_interval_ms".into(),
+                json!(
+                    window
+                        .refresh_interval(cx)
+                        .map(|r| round(r.as_secs_f64() * 1000.0))
+                ),
+            );
+            let (stub_w, stub_h) = DEFAULT_INSTRUMENT_SIZE;
+            instrument_report = Some(json!({
+                "kind": format!("{:?}", crate::instrument_anim::ANIM_INSTRUMENT_KIND),
+                "hz": rate.hz(),
+                "stride": stride,
+                "ticks": stub_ticks,
+                "paints": stub_paints,
+                "renders": stub_renders,
+                "layer_renders": inst_layer_renders,
+                "frame_origin_logical": frame_origin,
+                "size_logical": [stub_w, stub_h],
+            }));
+        }
+        details.insert("view_renders".into(), view_renders);
+
+        let mut report = json!({
             "schema": SCHEMA,
             "kind": "run",
-            "config": {
-                "sheet": self.config.sheet.name(),
-                "script": self.config.script.name(),
-                "shell": true,
-                "frames": self.config.frames,
-                "warmup": self.config.warmup,
-                "window_logical": [self.config.size.0, self.config.size.1],
-                // Q5 scope of `ours` here: the overlay's paint and hover work through
-                // `OverlayPaintScope`, as drag-part does. `SheetCanvas` and `Readouts` paints
-                // run outside any scope and count in `total` only (see U1.10.md).
-                "ours_scope": "overlay",
-            },
+            "config": cfg,
             "environment": environment(window, cx),
             "frames": {
                 "drawn": draws,
@@ -4128,14 +4363,18 @@ impl ShellRunDriver {
                 "unmeasured": acc.unmeasured,
                 "wall_s": round(self.started.elapsed().as_secs_f64()),
             },
-            "details": { "view_renders": renders.to_json() },
+            "details": details,
             "warnings": warnings,
             "metrics": metrics,
-        }))
+        });
+        if let Some(instrument) = instrument_report {
+            report["instrument"] = instrument;
+        }
+        Ok(report)
     }
 }
 
-/// Runs `bench run --shell --sheet S --script pan|zoom` (UB5).
+/// Runs `bench run --shell --sheet S --script pan|zoom` (UB5) or `--script pan --instrument` (U5.5).
 pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
     let config = config.validate()?;
     watchdog(
@@ -4151,7 +4390,12 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
             let driver = Rc::new(RefCell::new(ShellRunDriver {
                 config,
                 shell: mounted.shell,
+                ws: mounted.ws,
                 docs: mounted.docs,
+                instrument_stub: None,
+                frame_opened: false,
+                erc_settled: false,
+                erc_deadline: None,
                 step: 0,
                 startup: 3,
                 anchor: None,
@@ -4159,6 +4403,10 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
                 draws_start: 0,
                 sheet_paints_start: 0,
                 renders_start: ShellRenderSnapshot::default(),
+                inst_layer_renders_start: 0,
+                stub_ticks_start: 0,
+                stub_paints_start: 0,
+                stub_renders_start: 0,
                 previous_counts: AllocCounts::now(),
                 allocs: Vec::with_capacity(config.frames as usize),
                 started: Instant::now(),
@@ -4170,6 +4418,95 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
             )
         },
     )
+}
+
+#[cfg(all(test, feature = "headless"))]
+pub(crate) fn run_headless_shell_pan_instrument(
+    what: &'static str,
+    sheet: Sheet,
+    rate: InstrumentRate,
+    frames: u32,
+    warmup: u32,
+) -> Result<Value, String> {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    let config = ShellRunConfig {
+        sheet,
+        script: Script::Pan,
+        frames,
+        warmup,
+        size: SHELL_WINDOW,
+        instrument: Some(rate),
+    }
+    .validate()?;
+    let state = TempStateDir::new(what)?;
+    let doc = build_doc(sheet, 0)?;
+    let mut app = TestAppContext::single();
+    app.update(|cx| install_shell_globals(&state, false, cx))?;
+    let ws_slot = Rc::new(RefCell::new(None));
+    let w_out = ws_slot.clone();
+    let handle = app.add_window(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+        *w_out.borrow_mut() = Some(ws.clone());
+        Shell::new(ws, window, cx)
+    });
+    let shell = handle.entity(&app).expect("shell entity");
+    let mut cx = VisualTestContext::from_window(handle.into(), &app);
+    cx.run_until_parked();
+    let ws = ws_slot.borrow().clone().expect("workspace created");
+    let doc_handle = cx.update(|window, cx| {
+        let entity = cx.new(|_| doc);
+        let handle = ws
+            .update(cx, |ws, cx| {
+                ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+            })
+            .expect("open doc");
+        ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+        handle
+    });
+    cx.run_until_parked();
+
+    let outcome: Outcome = Rc::new(RefCell::new(None));
+    let driver = Rc::new(RefCell::new(ShellRunDriver {
+        config,
+        shell,
+        ws,
+        docs: vec![doc_handle],
+        instrument_stub: None,
+        frame_opened: false,
+        erc_settled: false,
+        erc_deadline: None,
+        step: 0,
+        startup: 3,
+        anchor: None,
+        baseline: None,
+        draws_start: 0,
+        sheet_paints_start: 0,
+        renders_start: ShellRenderSnapshot::default(),
+        inst_layer_renders_start: 0,
+        stub_ticks_start: 0,
+        stub_paints_start: 0,
+        stub_renders_start: 0,
+        previous_counts: AllocCounts::now(),
+        allocs: Vec::with_capacity(frames as usize),
+        started: Instant::now(),
+        outcome: outcome.clone(),
+    }));
+    cx.update(|window, _| schedule_driver(window, driver, ShellRunDriver::step));
+
+    for _ in 0..400 {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(20));
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+        if let Some(res) = outcome.borrow_mut().take() {
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            return res;
+        }
+    }
+    Err("headless shell pan+instrument driver did not finish within 400 simulated frames".into())
 }
 
 // ---- bench start --shell (UB1) -------------------------------------------------------------
@@ -5580,6 +5917,7 @@ mod tests {
             frames: 600,
             warmup: 60,
             size: SHELL_WINDOW,
+            instrument: None,
         };
         assert!(ok.validate().is_ok());
         assert!(
