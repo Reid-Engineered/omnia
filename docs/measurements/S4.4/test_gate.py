@@ -543,7 +543,8 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.summarize(root)
 
-        # Phase B validators must reject booleans masquerading as integer `schema: 1`.
+        # Phase B validators must reject booleans masquerading as integer `schema: 1`,
+        # non-numeric/bool environment fields, and boolean trace/metric integers (`False == 0`).
         for case in ("sim-live-ngspice", "10k-pan-b4", "sim-idle-10k"):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -554,6 +555,89 @@ class GateTest(unittest.TestCase):
                 path.write_bytes(gzip.compress(json.dumps(obj).encode("utf-8"), mtime=0))
                 with self.assertRaises(ValueError, msg=case):
                     gate.summarize(root)
+
+        # Phase A order.json / runs.jsonl must reject boolean `True` for repetition `1`.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            order_path = root / "phase-a" / "order.json"
+            order = json.loads(order_path.read_text(encoding="utf-8"))
+            order[0][0] = True
+            order_path.write_text(json.dumps(order), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            runs_path = root / "phase-a" / "runs.jsonl"
+            lines = runs_path.read_text(encoding="utf-8").splitlines()
+            first = json.loads(lines[0])
+            first["case"][0] = True
+            lines[0] = json.dumps(first)
+            runs_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+        # Phase B environment/metrics/trace checks must reject `True`/`False`.
+        def corrupt_s100(case_name, mutator, msg):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_passing_campaign(root)
+                path = root / "phase-b" / "s100" / f"{case_name}-1.json.gz"
+                obj = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+                mutator(obj)
+                path.write_bytes(gzip.compress(json.dumps(obj).encode("utf-8"), mtime=0))
+                with self.assertRaises(ValueError, msg=msg):
+                    gate.summarize(root)
+
+        corrupt_s100(
+            "sim-live-ngspice",
+            lambda o: o["environment"].__setitem__("scale_factor", True),
+            "scale_factor=True",
+        )
+        corrupt_s100(
+            "sim-live-ngspice",
+            lambda o: o["metrics"].__setitem__("missed_refreshes", False),
+            "missed_refreshes=False",
+        )
+        corrupt_s100(
+            "10k-pan-b4",
+            lambda o: o["metrics"].__setitem__("present_intervals_over_2_5_refreshes", False),
+            "over_2_5=False",
+        )
+        corrupt_s100(
+            "sim-live-ngspice",
+            lambda o: o["diagnostic_trace"].__setitem__("journal_lost", False),
+            "journal_lost=False",
+        )
+
+        # Phase C provenance must reject `audit_present: 1` (int != bool True).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(
+                root,
+                source_override=lambda p: p.__setitem__("audit_present", 1),
+                invariants_override=lambda inv: inv["ngspice_provenance"].__setitem__("audit_present", 1),
+            )
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+        # Float-serialized viewport/seconds fields from Rust (`f32`/`f64`) must still pass cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            for tag in gate.SCALES:
+                for path in (root / "phase-b" / tag).glob("*.json.gz"):
+                    obj = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+                    obj["config"]["window_logical"] = [float(x) for x in obj["config"]["window_logical"]]
+                    if "seconds" in obj["config"]:
+                        obj["config"]["seconds"] = float(obj["config"]["seconds"])
+                    obj["environment"]["viewport_logical"] = [float(x) for x in obj["environment"]["viewport_logical"]]
+                    obj["environment"]["viewport_device"] = [float(x) for x in obj["environment"]["viewport_device"]]
+                    path.write_bytes(gzip.compress(json.dumps(obj).encode("utf-8"), mtime=0))
+            with redirect_stdout(io.StringIO()):
+                self.assertTrue(gate.summarize(root))
 
         # Phase C headless cargo test invocations must pass `--lib` so integration bins do not overwrite release bench.
         gate_src = (S44_DIR / "gate.py").read_text(encoding="utf-8")

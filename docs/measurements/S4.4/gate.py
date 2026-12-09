@@ -486,15 +486,22 @@ def capture(scale=None):
 
 
 def validate_conditions(conditions, scale):
+    screen = conditions["panel"]
+    size = screen.get("size")
+    if (
+        not isinstance(size, dict)
+        or size.keys() != {"width", "height"}
+        or not number_equal(size.get("width"), 1920)
+        or not number_equal(size.get("height"), 1080)
+        or not is_number(screen.get("refreshRate"))
+        or not 59.9 <= screen["refreshRate"] <= 60.1
+    ):
+        raise ValueError(f"expected 1920x1080 60 Hz panel: {screen}")
     if scale is not None:
+        if not number_equal(screen.get("scale"), scale):
+            raise ValueError(f"panel scale mismatch: expected {scale!r}, got {screen.get('scale')!r}")
         check_conditions(conditions, scale)
     else:
-        screen = conditions["panel"]
-        if (
-            screen["size"] != {"width": 1920, "height": 1080}
-            or not 59.9 <= screen["refreshRate"] <= 60.1
-        ):
-            raise ValueError(f"expected 1920x1080 60 Hz panel: {screen}")
         if "1" not in conditions["mains_online"].values():
             raise ValueError("reference runs require AC power")
     governors = conditions["governor"]
@@ -822,23 +829,79 @@ def is_schema_v1(report):
 
 
 def exact_json_equal(actual, expected):
-    if type(actual) is bool or type(expected) is bool:
-        return type(actual) is type(expected) and actual is expected
+    if type(actual) is not type(expected):
+        return False
     if isinstance(expected, dict):
-        return (
-            isinstance(actual, dict)
-            and actual.keys() == expected.keys()
-            and all(exact_json_equal(actual[k], v) for k, v in expected.items())
+        return actual.keys() == expected.keys() and all(
+            exact_json_equal(actual[k], v) for k, v in expected.items()
         )
     if isinstance(expected, list):
-        return (
-            isinstance(actual, list)
-            and len(actual) == len(expected)
-            and all(exact_json_equal(a, e) for a, e in zip(actual, expected, strict=True))
+        return len(actual) == len(expected) and all(
+            exact_json_equal(a, e) for a, e in zip(actual, expected, strict=True)
         )
-    if type(actual) in (int, float) and type(expected) in (int, float):
-        return actual == expected
-    return type(actual) is type(expected) and actual == expected
+    return actual == expected
+
+
+def is_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def number_equal(actual, expected):
+    return is_number(actual) and is_number(expected) and actual == expected
+
+
+def number_list_equal(actual, expected):
+    return (
+        isinstance(actual, list)
+        and isinstance(expected, list)
+        and len(actual) == len(expected)
+        and all(number_equal(a, e) for a, e in zip(actual, expected, strict=True))
+    )
+
+
+def config_equal(actual, expected):
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
+        return False
+    for key, exp_val in expected.items():
+        act_val = actual[key]
+        if key == "window_logical":
+            if not number_list_equal(act_val, exp_val):
+                return False
+        elif key == "seconds":
+            if not number_equal(act_val, exp_val):
+                return False
+        elif not exact_json_equal(act_val, exp_val):
+            return False
+    return True
+
+
+def validate_trace_types(report, aggregate_key):
+    metrics = report.get("metrics") or {}
+    integer_count(metrics.get(aggregate_key))
+    trace = report.get("diagnostic_trace")
+    if (
+        not isinstance(trace, dict)
+        or not isinstance(trace.get("events"), list)
+        or not isinstance(trace.get("foreground"), list)
+        or integer_count(trace.get("journal_lost")) != 0
+    ):
+        raise ValueError(f"invalid or non-integer diagnostic_trace header: {trace!r}")
+    for event in trace["events"]:
+        if not isinstance(event, dict):
+            raise ValueError(f"invalid trace event: {event!r}")
+        win = event.get("window")
+        if type(win) is bool or not isinstance(win, (int, str)):
+            raise ValueError(f"invalid trace event window: {win!r}")
+        integer_count(event.get("start_ns"))
+        integer_count(event.get("end_ns"))
+        for opt_key in ("signal_ns", "dirty_ns", "animation_interval_ns"):
+            if opt_key in event and event[opt_key] is not None:
+                integer_count(event[opt_key])
+    for span in trace["foreground"]:
+        if not isinstance(span, dict):
+            raise ValueError(f"invalid foreground span: {span!r}")
+        integer_count(span.get("start_ns"))
+        integer_count(span.get("end_ns"))
 
 
 def nearest_rank(sorted_vals, pct):
@@ -866,13 +929,15 @@ def read_ns_csv(raw_bytes, expected_rows, label):
 def check_orion_env(environment, scale, viewport):
     gpu = environment.get("gpu") or {}
     gpu_names = f"{gpu.get('device_name', '')} {gpu.get('driver_name', '')}".lower()
+    refresh_hz = environment.get("refresh_hz")
     if (
         environment.get("os") != "linux"
         or environment.get("fullscreen") is not True
-        or environment.get("scale_factor") != scale
-        or environment.get("viewport_logical") != viewport
-        or environment.get("viewport_device") != [1920, 1080]
-        or not 59.9 <= (environment.get("refresh_hz") or 0) <= 60.1
+        or not number_equal(environment.get("scale_factor"), scale)
+        or not number_list_equal(environment.get("viewport_logical"), viewport)
+        or not number_list_equal(environment.get("viewport_device"), [1920, 1080])
+        or not is_number(refresh_hz)
+        or not 59.9 <= refresh_hz <= 60.1
         or gpu.get("is_software_emulated") is not False
         or not all(word in gpu_names for word in ("intel", "620", "mesa"))
     ):
@@ -896,11 +961,13 @@ def validate_sim_live_report(report, case, scale, viewport):
         "diagnostic_trace": True,
         "ours_scope": "overlay+scope",
     }
-    if not is_schema_v1(report) or report.get("kind") != "ui" or not exact_json_equal(report.get("config"), expected_config):
+    if not is_schema_v1(report) or report.get("kind") != "ui" or not config_equal(report.get("config"), expected_config):
         raise ValueError(f"unexpected sim-live config/schema: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
 
     frames = report["frames"]
+    if "startup_draws" in frames:
+        integer_count(frames["startup_draws"])
     if (
         report["warnings"] != []
         or integer_count(frames.get("drawn")) != FRAMES
@@ -944,6 +1011,7 @@ def validate_sim_live_report(report, case, scale, viewport):
     memory = metric(metrics["memory_mb"])
     if memory == 0:
         raise ValueError("expected positive private memory")
+    validate_trace_types(report, "missed_refreshes")
     traced_b3 = attribute(report, 1.5)
     return (p99, max(work_max, max_frame), sheet_paints, ours_max, memory, traced_b3)
 
@@ -962,7 +1030,7 @@ def validate_b4_report(report, case, scale, viewport):
     if (
         not is_schema_v1(report)
         or report.get("kind") != "run"
-        or not exact_json_equal(report.get("config"), expected_config)
+        or not config_equal(report.get("config"), expected_config)
         or not exact_json_equal(
             report.get("scene_details"),
             {"seed": 42, "parts": SCENE_10K_COUNTS[0], "wires": SCENE_10K_COUNTS[1]},
@@ -972,6 +1040,8 @@ def validate_b4_report(report, case, scale, viewport):
     check_orion_env(report["environment"], scale, viewport)
 
     frames = report["frames"]
+    if "startup_draws" in frames:
+        integer_count(frames["startup_draws"])
     if (
         report["warnings"] != []
         or integer_count(frames.get("drawn")) != FRAMES
@@ -990,6 +1060,7 @@ def validate_b4_report(report, case, scale, viewport):
     memory = metric(metrics["memory_mb"])
     if memory == 0:
         raise ValueError("expected positive private memory")
+    validate_trace_types(report, "present_intervals_over_2_5_refreshes")
     traced_b4 = attribute(report, 2.5)
     return (p99, max(work_max, max_frame), ours_max, memory, traced_b4)
 
@@ -1007,7 +1078,7 @@ def validate_sim_idle_report(report, case, scale, viewport):
         "settle_ms": IDLE_SETTLE_MS,
         "window_logical": viewport,
     }
-    if not is_schema_v1(report) or report.get("kind") != "idle" or not exact_json_equal(report.get("config"), expected_config):
+    if not is_schema_v1(report) or report.get("kind") != "idle" or not config_equal(report.get("config"), expected_config):
         raise ValueError(f"unexpected sim-idle config: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
 
@@ -1024,10 +1095,12 @@ def validate_sim_idle_report(report, case, scale, viewport):
 
     sim_idle = report.get("sim_idle") or {}
     worker_pid = sim_idle.get("worker_pid")
+    fixed_sim_time_ms = sim_idle.get("fixed_sim_time_ms")
     if (
         sim_idle.get("engine") != "ngspice"
         or sim_idle.get("phase") != "idle"
-        or sim_idle.get("fixed_sim_time_ms") != IDLE_FIXED_SIM_TIME_MS
+        or type(fixed_sim_time_ms) is not int
+        or fixed_sim_time_ms != IDLE_FIXED_SIM_TIME_MS
         or sim_idle.get("scope_open") is not True
         or sim_idle.get("results_open") is not True
         or type(worker_pid) is not int
@@ -1057,14 +1130,14 @@ def med_range(values):
 
 def replay_phase_a(phase_a_dir):
     expected_order = schedule_phase_a()
-    if load(phase_a_dir / "order.json") != expected_order:
+    if not exact_json_equal(load(phase_a_dir / "order.json"), expected_order):
         raise ValueError("phase-a/order.json does not match frozen 200-run schedule")
     records = [
         json.loads(line)
         for line in (phase_a_dir / "runs.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    expected_records = [(case, phase) for case in expected_order for phase in ("before", "after")]
-    if [(r["case"], r["phase"]) for r in records] != expected_records:
+    expected_records = [[case, phase] for case in expected_order for phase in ("before", "after")]
+    if not exact_json_equal([[r["case"], r["phase"]] for r in records], expected_records):
         raise ValueError("phase-a/runs.jsonl incomplete or out of order")
 
     case_p99s = defaultdict(list)
@@ -1121,14 +1194,14 @@ def replay_phase_a(phase_a_dir):
 
 def replay_phase_b(phase_b_dir):
     order = schedule_phase_b()
-    if load(phase_b_dir / "order.json") != order:
+    if not exact_json_equal(load(phase_b_dir / "order.json"), order):
         raise ValueError("phase-b/order.json does not match frozen 120-run schedule")
     records = [
         json.loads(line)
         for line in (phase_b_dir / "runs.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    expected_records = [(case, phase) for case in order for phase in ("before", "after")]
-    if [(r["case"], r["phase"]) for r in records] != expected_records:
+    expected_records = [[case, phase] for case in order for phase in ("before", "after")]
+    if not exact_json_equal([[r["case"], r["phase"]] for r in records], expected_records):
         raise ValueError("phase-b/runs.jsonl incomplete or out of order")
 
     sim_live_runs = defaultdict(list)
@@ -1225,14 +1298,16 @@ def replay_phase_b(phase_b_dir):
 def replay_phase_c(output, binary_before):
     source = load(output / "source.json")
     inv = load(output / "invariants.json")
-    if inv.get("binary_after") != binary_before:
+    if not exact_json_equal(inv.get("binary_after"), binary_before):
         raise ValueError("invariants.json binary_after does not match binary-before.json")
     want_prov = {
         "build_stamp": expected_sd12_build_stamp("linux"),
         "recorded_sha256": binary_before["ngspice_lib_sha256"],
         "audit_present": True,
     }
-    if source.get("ngspice_provenance") != want_prov or inv.get("ngspice_provenance") != want_prov:
+    if not exact_json_equal(source.get("ngspice_provenance"), want_prov) or not exact_json_equal(
+        inv.get("ngspice_provenance"), want_prov
+    ):
         raise ValueError(
             f"SD12 ngspice provenance mismatch (source={source.get('ngspice_provenance')}, inv={inv.get('ngspice_provenance')}, want={want_prov})"
         )
@@ -1255,7 +1330,7 @@ def replay_phase_c(output, binary_before):
 def summarize(output):
     before = load(output / "binary-before.json")
     after = load(output / "binary-after.json")
-    if before != after or before.get("tracked_status"):
+    if not exact_json_equal(before, after) or before.get("tracked_status"):
         raise ValueError("binaries or tracked git checkout changed during campaign")
     hardware = load(output / "hardware.json")
     if (
