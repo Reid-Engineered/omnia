@@ -34,16 +34,19 @@ use omnia_app::{
     instruments::strip::item_selector,
     keymap,
     persist::{Prefs, RecentFiles},
-    sim::{ResultsTab, SimPhase},
+    sim::{ResultsTab, SimFailure, SimPhase},
     theme::ActiveTheme,
+    toast::ToastKind,
 };
 use omnia_circuit::Circuit;
-use omnia_doc::{Command, Doc, ItemId, Label, Orient, ParamValue, PartId, Pt, Wire, parse_value};
+use omnia_doc::{
+    Command, Doc, ItemId, Label, Orient, PIN_LATTICE_NM, ParamValue, PartId, Pt, Wire, parse_value,
+};
 use omnia_parts::Catalog;
 use omnia_sim::{
-    Analysis, CircuitIr, ErcDiagnostic, ProbeSpec, Sample, SampleRingProducer, SimEngine, SimError,
-    SimResult, SimRunHandle, SimState as EngineState, SolverOptions, Trace, TraceKind, blocks_run,
-    measure, run_erc, validate_probes,
+    Analysis, CircuitIr, ErcCode, ErcDiagnostic, ProbeSpec, Sample, SampleRingProducer, SimEngine,
+    SimError, SimResult, SimRunHandle, SimState as EngineState, SolverOptions, Trace, TraceKind,
+    blocks_run, measure, run_erc, validate_probes,
 };
 use omnia_sim_ngspice::{NgspiceConfig, NgspiceEngine};
 use omnia_sim_risc::RiscEngine;
@@ -1989,5 +1992,275 @@ fn s3_6_live_wien_ngspice_parity_if_available() {
             "{name}: Vpp diff {:.4}% > 1.0% (RIS-C {r_vpp} vs ngspice {n_vpp})",
             vpp_diff * 100.0
         );
+    }
+}
+
+fn build_place_symbol_dc_xmm_doc(connect_xmm_neg: bool) -> Doc {
+    let catalog = Catalog::builtin();
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let g = PIN_LATTICE_NM;
+
+    let place_sym = |doc: &mut Doc, sym_name: &str, at: Pt, designator: &str| -> PartId {
+        let sym_id = symbols.by_name(sym_name).expect(sym_name);
+        let cmd = catalog
+            .place_symbol(sym_id, at, Orient::IDENTITY, designator.into(), None)
+            .expect("place_symbol");
+        apply_part(doc, cmd)
+    };
+    let wire_l = |doc: &mut Doc, a: Pt, b: Pt| {
+        if a == b {
+            return;
+        }
+        if a.x == b.x || a.y == b.y {
+            doc.apply(Command::AddWires(vec![Wire { a, b }])).unwrap();
+        } else {
+            let corner = Pt { x: b.x, y: a.y };
+            doc.apply(Command::AddWires(vec![
+                Wire { a, b: corner },
+                Wire { a: corner, b },
+            ]))
+            .unwrap();
+        }
+    };
+
+    let v1 = place_sym(&mut doc, "Source-COM-DC", pt(0, 0), "V1");
+    let r1 = place_sym(&mut doc, "Resistor-IEEE-Standard", pt(0, 8 * g), "R1");
+    let xmm = place_sym(&mut doc, "Instrument-Omnia-XMM", pt(0, -10 * g), "XMM1");
+    let v1_pins = doc.pins(v1).unwrap().to_vec();
+    let r1_pins = doc.pins(r1).unwrap().to_vec();
+    let xmm_pins = doc.pins(xmm).unwrap().to_vec();
+    let gnd = place_sym(
+        &mut doc,
+        "Ground-COM-General",
+        pt(r1_pins[0].x, r1_pins[0].y + 8 * g),
+        "",
+    );
+    let gnd_pin = doc.pins(gnd).unwrap()[0];
+
+    wire_l(&mut doc, v1_pins[0], r1_pins[1]);
+    wire_l(&mut doc, xmm_pins[0], v1_pins[0]);
+    wire_l(&mut doc, v1_pins[1], r1_pins[0]);
+    if connect_xmm_neg {
+        wire_l(&mut doc, xmm_pins[1], v1_pins[1]);
+    }
+    wire_l(&mut doc, r1_pins[0], gnd_pin);
+    doc
+}
+
+/// `PD11` / `SD10` / `S3.6`: end-to-end UI `place_symbol` regression test placing
+/// `Source-COM-DC`, `Resistor-IEEE-Standard`, `Ground-COM-General`, and `Instrument-Omnia-XMM`
+/// via `Catalog::builtin().place_symbol`, opening `MultimeterView`, running `DC OP` on `RIS-C`,
+/// and verifying `SimPhase::Completed`, 0 ERC errors, and the expected 5 V reading (`!= "— V"`).
+#[gpui::test]
+fn s3_6_place_symbol_dc_multimeter_end_to_end(cx: &mut TestAppContext) {
+    let doc = build_place_symbol_dc_xmm_doc(true);
+    let (_shell, ws, cx) = open_workspace_with_doc(doc, "place-symbol-xmm", cx);
+    click_selector(cx, &item_selector(InstrumentKind::Multimeter));
+
+    let (mm, controller) = cx.update(|_, cx| {
+        (
+            ws.read(cx).multimeter_view().expect("XMM1 mounted").clone(),
+            ws.read(cx).sim_controller().unwrap().clone(),
+        )
+    });
+    cx.update(|_, cx| {
+        controller.update(cx, |c, cx| {
+            c.select_engine(EngineChoice::RiscPreview, cx);
+            c.select_analysis(AnalysisChoice::DcOp, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let baseline = prime_mouse_and_paints(&ws, cx);
+    click_selector(cx, "toolbar-simulate.run");
+    for _ in 0..400 {
+        if cx.update(|_, cx| {
+            let c = controller.read(cx);
+            matches!(c.phase(), SimPhase::Completed { .. }) && c.last_result().is_some()
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(25));
+        cx.run_until_parked();
+    }
+
+    cx.update(|_, cx| {
+        let c = controller.read(cx);
+        assert!(
+            matches!(c.phase(), SimPhase::Completed { .. }),
+            "expected Completed, got {:?}",
+            c.phase()
+        );
+        assert!(
+            c.erc().is_empty(),
+            "expected 0 ERC errors, got {:?}",
+            c.erc()
+        );
+        let mm_ref = mm.read(cx);
+        let dc_v = mm_ref.reading().dc_v.expect("XMM1 DC V reading");
+        assert!(
+            (dc_v - 5.0).abs() < 0.01,
+            "expected ~5.0 V on default Source-COM-DC, got {dc_v} V"
+        );
+        assert_ne!(mm_ref.formatted().display(), "— V");
+    });
+    assert_zero_sheet_overlay_paints(&ws, baseline, cx, "place_symbol XMM1 DC OP");
+}
+
+/// `UD11` / `UB3` / `UINV2` / `S3.1` / `S3.5`: both `RunBlockedByErc` and `RunFailed` push a
+/// `ToastKind::Warning`, switch `ResultsPanel` to `ResultsTab::Diagnostics` while keeping a
+/// closed `Results` dock closed, and trigger `0` `SheetView`/`OverlayView` repaints.
+#[gpui::test]
+fn s3_6_run_blocked_and_run_failed_surface_toast_and_diagnostics_ub3(cx: &mut TestAppContext) {
+    // (a) RunBlockedByErc: unconnected XMM1 pin triggers ERC005.
+    {
+        let erc_doc = build_place_symbol_dc_xmm_doc(false);
+        let (_shell, ws, cx) = open_workspace_with_doc(erc_doc, "erc-blocked", cx);
+        let (controller, results_panel, toast_layer) = cx.update(|_, cx| {
+            let w = ws.read(cx);
+            (
+                w.sim_controller().unwrap().clone(),
+                w.results_panel().unwrap().clone(),
+                w.toast_layer().unwrap().clone(),
+            )
+        });
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_engine(EngineChoice::RiscPreview, cx);
+                c.select_analysis(AnalysisChoice::DcOp, cx);
+            });
+        });
+
+        // Passive debounced ERC populates diagnostics without pushing a toast or switching tabs.
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                controller
+                    .read(cx)
+                    .erc()
+                    .iter()
+                    .any(|d| d.code == ErcCode::Erc005),
+                "passive ERC should find ERC005: {:?}",
+                controller.read(cx).erc()
+            );
+            assert!(toast_layer.read(cx).toasts().is_empty());
+            assert_eq!(results_panel.read(cx).active_tab(), ResultsTab::Plot);
+            assert!(!ws.read(cx).docks().unwrap().results);
+        });
+
+        let baseline = prime_mouse_and_paints(&ws, cx);
+        click_selector(cx, "toolbar-simulate.run");
+        for _ in 0..200 {
+            if cx.update(|_, cx| {
+                !toast_layer.read(cx).toasts().is_empty()
+                    && matches!(controller.read(cx).phase(), SimPhase::Idle)
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert_eq!(c.phase(), &SimPhase::Idle);
+            assert!(blocks_run(c.erc()));
+            assert!(c.erc().iter().any(|d| d.code == ErcCode::Erc005));
+            assert_eq!(results_panel.read(cx).active_tab(), ResultsTab::Diagnostics);
+            assert!(
+                !ws.read(cx).docks().unwrap().results,
+                "closed Results dock must stay closed"
+            );
+            let layer = toast_layer.read(cx);
+            let toasts = layer.toasts();
+            assert_eq!(toasts.len(), 1, "expected 1 warning toast: {toasts:?}");
+            assert_eq!(toasts[0].kind, ToastKind::Warning);
+            assert_eq!(toasts[0].title.as_ref(), "Simulation blocked by ERC");
+            let detail = toasts[0].detail.as_deref().expect("toast detail");
+            assert!(
+                detail.contains("1 ERC error:") && detail.contains("XMM1"),
+                "unexpected detail: {detail}"
+            );
+        });
+        assert_zero_sheet_overlay_paints(&ws, baseline, cx, "RunBlockedByErc");
+    }
+
+    // (b) RunFailed: failing engine start transitions to SimPhase::Failed and surfaces feedback.
+    {
+        struct FailingStartEngine;
+        impl SimEngine for FailingStartEngine {
+            fn kind(&self) -> omnia_sim::EngineKind {
+                omnia_sim::EngineKind::RisC
+            }
+            fn start(
+                &self,
+                _ir: Arc<CircuitIr>,
+                _analysis: Analysis,
+                _probes: Vec<ProbeSpec>,
+                _rings: Vec<SampleRingProducer>,
+            ) -> Result<Box<dyn SimRunHandle>, SimError> {
+                Err(SimError::WorkerCrashed)
+            }
+        }
+
+        let valid_doc = build_place_symbol_dc_xmm_doc(true);
+        let (_shell, ws, cx) = open_workspace_with_doc(valid_doc, "run-failed", cx);
+        let (controller, results_panel, toast_layer) = cx.update(|_, cx| {
+            let w = ws.read(cx);
+            (
+                w.sim_controller().unwrap().clone(),
+                w.results_panel().unwrap().clone(),
+                w.toast_layer().unwrap().clone(),
+            )
+        });
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.set_factory(Arc::new(|_| Box::new(FailingStartEngine)));
+                c.select_engine(EngineChoice::RiscPreview, cx);
+                c.select_analysis(AnalysisChoice::DcOp, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(results_panel.read(cx).active_tab(), ResultsTab::Plot);
+            assert!(!ws.read(cx).docks().unwrap().results);
+            assert!(toast_layer.read(cx).toasts().is_empty());
+        });
+
+        let baseline = prime_mouse_and_paints(&ws, cx);
+        click_selector(cx, "toolbar-simulate.run");
+        for _ in 0..200 {
+            if cx.update(|_, cx| matches!(controller.read(cx).phase(), SimPhase::Failed(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+
+        let expected_failure = SimFailure::Engine(SimError::WorkerCrashed);
+        cx.update(|_, cx| {
+            assert_eq!(
+                controller.read(cx).phase(),
+                &SimPhase::Failed(expected_failure.clone())
+            );
+            assert_eq!(results_panel.read(cx).active_tab(), ResultsTab::Diagnostics);
+            assert!(
+                !ws.read(cx).docks().unwrap().results,
+                "closed Results dock must stay closed"
+            );
+            let layer = toast_layer.read(cx);
+            let toasts = layer.toasts();
+            assert_eq!(toasts.len(), 1, "expected 1 failure toast: {toasts:?}");
+            assert_eq!(toasts[0].kind, ToastKind::Warning);
+            assert_eq!(toasts[0].title.as_ref(), "Simulation failed");
+            assert_eq!(
+                toasts[0].detail.as_deref(),
+                Some(expected_failure.to_string().as_str())
+            );
+        });
+        assert_zero_sheet_overlay_paints(&ws, baseline, cx, "RunFailed");
     }
 }

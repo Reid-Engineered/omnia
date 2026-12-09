@@ -1216,11 +1216,13 @@ license = "CC0-1.0"
     }
 
     /// `PD11` / `XD3`: `place_symbol` on `IC-COM-OpAmp` embeds `opamp-generic` with its
-    /// `[sim.supply]` declaration (`pins 8/4`, ±15 V implicit fallback); on a symbol without a
-    /// default (`Source-COM-AC`, `Source-COM-DC`) it produces `PlaceDef::Unmodelled`.
+    /// `[sim.supply]` declaration (`pins 8/4`, ±15 V implicit fallback); on `Source-COM-AC`
+    /// it embeds `omnia:vsource-ac`; on a catalog with no symbol default it produces
+    /// `PlaceDef::Unmodelled`.
     #[test]
     fn place_symbol_opamp_default_and_unmodelled_fallback() {
         let catalog = Catalog::builtin();
+        let empty_catalog = Catalog::empty_for_test();
         let symbols = SymbolLibrary::builtin();
         let opamp_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
         let ac_sym = symbols.by_name("Source-COM-AC").unwrap();
@@ -1286,8 +1288,34 @@ license = "CC0-1.0"
         assert_eq!(doc.part_def_id(u2), Some(def_id));
         assert!(doc.part_params(u2).unwrap().is_empty());
 
+        // Built-in Source-COM-AC resolves to omnia:vsource-ac via its symbol default.
+        let ac_builtin_cmd = catalog
+            .place_symbol(
+                ac_sym,
+                Pt {
+                    x: 30 * PIN_LATTICE_NM,
+                    y: 0,
+                },
+                Orient::IDENTITY,
+                "V0".into(),
+                None,
+            )
+            .unwrap();
+        match &ac_builtin_cmd {
+            Command::PlacePart { def, params, .. } => {
+                assert!(params.is_empty());
+                match def {
+                    PlaceDef::Embed(embedded) => {
+                        assert_eq!(&*embedded.source_id, "omnia:vsource-ac");
+                    }
+                    other => panic!("expected PlaceDef::Embed(vsource-ac), got {other:?}"),
+                }
+            }
+            other => panic!("expected PlacePart, got {other:?}"),
+        }
+
         // Symbol without a default produces PlaceDef::Unmodelled and keeps legacy display text.
-        let ac_cmd = catalog
+        let ac_cmd = empty_catalog
             .place_symbol(
                 ac_sym,
                 Pt {

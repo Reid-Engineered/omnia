@@ -7,6 +7,7 @@ designator_prefix = "XSC"
 
 [symbol]
 builtin = "Instrument-Omnia-XSC"
+default = true
 
 [[pins]]
 number = "A"

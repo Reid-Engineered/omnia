@@ -106,6 +106,11 @@ pub enum SimEvent {
     StateChanged,
     /// Fresh ERC diagnostics for the live document pair.
     ErcChanged,
+    /// An explicit Run attempt was blocked by one or more ERC errors (`SD8`).
+    /// Never emitted by passive debounced background ERC.
+    RunBlockedByErc,
+    /// A simulation run entered `SimPhase::Failed` during preparation, execution, or reaping.
+    RunFailed(SimFailure),
 }
 
 /// Builds the engine for a run. Injected so tests can substitute a fake engine.
@@ -856,6 +861,7 @@ impl SimController {
                         this.phase = SimPhase::Idle;
                         cx.emit(SimEvent::ErcChanged);
                         cx.emit(SimEvent::StateChanged);
+                        cx.emit(SimEvent::RunBlockedByErc);
                         cx.notify();
                     }
                     Err(failure) => {
@@ -863,8 +869,9 @@ impl SimController {
                         this.run_analysis = None;
                         this.pending_pause = false;
                         this.pending_scope_streams = None;
-                        this.phase = SimPhase::Failed(failure);
+                        this.phase = SimPhase::Failed(failure.clone());
                         cx.emit(SimEvent::StateChanged);
+                        cx.emit(SimEvent::RunFailed(failure));
                         cx.notify();
                     }
                 }
@@ -941,7 +948,8 @@ impl SimController {
                                 false
                             }
                             Some(EngineState::Failed(error)) => {
-                                this.phase = SimPhase::Failed(SimFailure::Engine(error));
+                                let failure = SimFailure::Engine(error);
+                                this.phase = SimPhase::Failed(failure.clone());
                                 this.run_pair = None;
                                 this.run_analysis = None;
                                 this.handle_installed = false;
@@ -956,6 +964,7 @@ impl SimController {
                                         .detach();
                                 }
                                 cx.emit(SimEvent::StateChanged);
+                                cx.emit(SimEvent::RunFailed(failure));
                                 cx.notify();
                                 keep_polling = false;
                                 false
@@ -1014,10 +1023,12 @@ impl SimController {
                         cx.notify();
                     }
                     Err(error) => {
+                        let failure = SimFailure::Engine(error);
                         this.run_pair = None;
                         this.run_analysis = None;
-                        this.phase = SimPhase::Failed(SimFailure::Engine(error));
+                        this.phase = SimPhase::Failed(failure.clone());
                         cx.emit(SimEvent::StateChanged);
+                        cx.emit(SimEvent::RunFailed(failure));
                         cx.notify();
                     }
                 }
@@ -2246,5 +2257,148 @@ mod tests {
             assert_eq!(c.run_analysis(), Some(AnalysisChoice::AcSweep));
             assert_eq!(c.transient_time_s(), None);
         });
+    }
+
+    #[gpui::test]
+    fn debounced_erc_does_not_emit_run_blocked_but_explicit_run_does(cx: &mut TestAppContext) {
+        let (controller, _inner, cx) = fake_controller(cx);
+        let (doc, _part) = modelled_resistor_doc(cx);
+        let events = Arc::new(Mutex::new(Vec::<SimEvent>::new()));
+        let events_sub = events.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&controller, move |_ctrl, event: &SimEvent, _cx| {
+                events_sub.lock().unwrap().push(event.clone());
+            })
+        });
+
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.schedule_erc(&doc, cx)));
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        {
+            let recorded = events.lock().unwrap();
+            assert!(recorded.contains(&SimEvent::ErcChanged));
+            assert!(
+                !recorded.contains(&SimEvent::RunBlockedByErc),
+                "passive debounced ERC must never emit RunBlockedByErc: {recorded:?}"
+            );
+        }
+
+        events.lock().unwrap().clear();
+        cx.update(|_, cx| controller.update(cx, |c, cx| c.run(&doc, cx)));
+        cx.run_until_parked();
+        {
+            let recorded = events.lock().unwrap();
+            assert!(
+                recorded.contains(&SimEvent::RunBlockedByErc),
+                "explicit Run blocked by ERC must emit RunBlockedByErc: {recorded:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn all_three_failure_paths_emit_run_failed(cx: &mut TestAppContext) {
+        #[derive(Clone, Copy)]
+        enum FailMode {
+            StartErr,
+            PollFailed,
+            WaitErr,
+        }
+        struct FailingHandle {
+            mode: FailMode,
+        }
+        impl SimRunHandle for FailingHandle {
+            fn state(&self) -> EngineState {
+                match self.mode {
+                    FailMode::StartErr => EngineState::Idle,
+                    FailMode::PollFailed => {
+                        EngineState::Failed(SimError::TimestepTooSmall { t: 0.001 })
+                    }
+                    FailMode::WaitErr => EngineState::Completed,
+                }
+            }
+            fn pause(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+            fn resume(&self) -> Result<(), SimError> {
+                Ok(())
+            }
+            fn cancel(&self) {}
+            fn wait(self: Box<Self>) -> Result<SimResult, SimError> {
+                Err(SimError::ResultCapReached)
+            }
+        }
+        struct FailingEngine {
+            mode: FailMode,
+        }
+        impl SimEngine for FailingEngine {
+            fn kind(&self) -> EngineKind {
+                EngineKind::RisC
+            }
+            fn start(
+                &self,
+                _ir: Arc<CircuitIr>,
+                _analysis: Analysis,
+                _probes: Vec<ProbeSpec>,
+                _rings: Vec<SampleRingProducer>,
+            ) -> Result<Box<dyn SimRunHandle>, SimError> {
+                match self.mode {
+                    FailMode::StartErr => Err(SimError::WorkerCrashed),
+                    FailMode::PollFailed | FailMode::WaitErr => {
+                        Ok(Box::new(FailingHandle { mode: self.mode }))
+                    }
+                }
+            }
+        }
+
+        for (mode, expected) in [
+            (FailMode::StartErr, SimError::WorkerCrashed),
+            (
+                FailMode::PollFailed,
+                SimError::TimestepTooSmall { t: 0.001 },
+            ),
+            (FailMode::WaitErr, SimError::ResultCapReached),
+        ] {
+            let (controller, cx) = cx.add_window_view(|_, _| {
+                SimController::with_factory(Arc::new(move |_| {
+                    Box::new(FailingEngine { mode }) as Box<dyn SimEngine>
+                }))
+            });
+            let doc = empty_doc(cx);
+            let events = Arc::new(Mutex::new(Vec::<SimEvent>::new()));
+            let events_sub = events.clone();
+            let _sub = cx.update(|_, cx| {
+                cx.subscribe(&controller, move |_ctrl, event: &SimEvent, _cx| {
+                    events_sub.lock().unwrap().push(event.clone());
+                })
+            });
+
+            cx.update(|_, cx| controller.update(cx, |c, cx| c.run(&doc, cx)));
+            cx.run_until_parked();
+            if !matches!(mode, FailMode::StartErr) {
+                cx.executor().advance_clock(POLL_INTERVAL * 2);
+                cx.run_until_parked();
+            }
+
+            let expected_failure = SimFailure::Engine(expected);
+            cx.update(|_, cx| {
+                assert_eq!(
+                    controller.read(cx).phase(),
+                    &SimPhase::Failed(expected_failure.clone())
+                );
+            });
+            let recorded = events.lock().unwrap();
+            let run_failed: Vec<&SimFailure> = recorded
+                .iter()
+                .filter_map(|event| match event {
+                    SimEvent::RunFailed(failure) => Some(failure),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                run_failed,
+                vec![&expected_failure],
+                "expected exactly one RunFailed({expected_failure:?}) in {recorded:?}"
+            );
+        }
     }
 }
