@@ -4430,10 +4430,55 @@ mod tests {
             }),
             "expected blocking ERC003 for zero input_resistance, got {diags_zero:?}"
         );
+
+        // Wrong-type `input_resistance` (non-real) with `ideal_open = false` emits blocking ERC003.
+        let mut doc_wrong_type = Doc::new();
+        let v1_w = place(
+            &mut doc_wrong_type,
+            &catalog,
+            "omnia:vsource-dc",
+            pt(0, 0),
+            "V1",
+            Some("5"),
+        );
+        let r1_w = place(
+            &mut doc_wrong_type,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 8),
+            "R1",
+            Some("1k"),
+        );
+        let mut wrong_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        wrong_def.source_id = "test:bool-rin-xmm".into();
+        wrong_def.content_hash = None;
+        let wrong_rin = wrong_def
+            .params
+            .iter_mut()
+            .find(|s| s.name.as_ref() == "input_resistance")
+            .unwrap();
+        wrong_rin.kind = ParamKind::Bool;
+        wrong_rin.default = ParamValue::Bool(false);
+        let xmm_w = embed(&mut doc_wrong_type, wrong_def, xmm_sym, pt(0, -10), "XMM1");
+        wire_dc_loop_with_instrument(&mut doc_wrong_type, v1_w, r1_w, xmm_w);
+
+        let diags_wrong = erc_on(&doc_wrong_type);
+        assert!(blocks_run(&diags_wrong));
+        assert!(
+            diags_wrong.iter().any(|d| {
+                d.code == ErcCode::Erc003
+                    && d.severity == ErcSeverity::Error
+                    && d.parts == vec![xmm_w]
+                    && d.message.contains("input_resistance")
+                    && d.message.contains("expected real, got bool")
+            }),
+            "expected blocking ERC003 for non-real input_resistance, got {diags_wrong:?}"
+        );
     }
 
     /// `SD10` / `ERC003`: an instrument with `ideal_open = true` and no `input_resistance`
-    /// parameter passes ERC cleanly and lowers via `CircuitIr::lower`.
+    /// parameter passes ERC cleanly and lowers via `CircuitIr::lower`, while declared parameter
+    /// spec validation (`PD6`/`PD10`) still catches invalid parameters when `ideal_open = true`.
     #[test]
     fn sd10_instrument_ideal_open_without_input_resistance_passes_erc() {
         let catalog = Catalog::builtin();
@@ -4482,6 +4527,56 @@ mod tests {
         assert!(!blocks_run(&diags));
         CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
             .expect("ideal_open instrument lowers cleanly");
+
+        // Declared parameters still undergo `PD6`/`PD10` spec validation when `ideal_open = true`.
+        let mut doc_bad_param = Doc::new();
+        let xmm_b = place(
+            &mut doc_bad_param,
+            &catalog,
+            "omnia:multimeter",
+            pt(0, -10),
+            "XMM1",
+            None,
+        );
+        doc_bad_param
+            .apply(Command::SetParam {
+                part: xmm_b,
+                name: "ideal_open".into(),
+                value: Some(ParamValue::Bool(true)),
+            })
+            .unwrap();
+        let mut strict_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        strict_def
+            .params
+            .iter_mut()
+            .find(|s| s.name.as_ref() == "input_resistance")
+            .unwrap()
+            .kind = ParamKind::Real {
+            unit: Some(Arc::from("Ohm")),
+            min: Some(FiniteF64::new(1e9).unwrap()),
+            max: None,
+        };
+        let mut entries = Vec::new();
+        check_erc003_for_part(
+            &doc_bad_param,
+            xmm_b,
+            doc_bad_param.part(xmm_b).unwrap(),
+            &strict_def,
+            Some("Instrument-Omnia-XMM"),
+            SymbolClass::Instrument,
+            &mut entries,
+        );
+        let bad_diags = finalize_sorted_diags(entries);
+        assert!(blocks_run(&bad_diags));
+        assert_eq!(bad_diags.len(), 1);
+        assert_eq!(bad_diags[0].code, ErcCode::Erc003);
+        assert_eq!(bad_diags[0].severity, ErcSeverity::Error);
+        assert_eq!(bad_diags[0].parts, vec![xmm_b]);
+        assert!(
+            bad_diags[0].message.contains("input_resistance")
+                && bad_diags[0].message.contains("below minimum"),
+            "expected ERC003 below-minimum diagnostic when ideal_open=true, got {bad_diags:?}"
+        );
     }
 
     /// `PD11` / `SD10` / `S3.6`: placing `Source-COM-DC`, `Resistor-IEEE-Standard`,
