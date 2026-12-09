@@ -39,7 +39,7 @@ use crate::{
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     sim::{
         ErcBar, ErcBarEvent, InstrumentBindings, InstrumentPort, ResultsPanel, ResultsPanelEvent,
-        ScopeStreamChannels, SimController, SimEvent, SimPhase,
+        ResultsTab, ScopeStreamChannels, SimController, SimEvent, SimFailure, SimPhase,
     },
     status_bar::{STATUS_BAR_HEIGHT, StatusBar},
     theme::{self, ActiveTheme, ThemeObserver},
@@ -58,7 +58,7 @@ use omnia_canvas::{
     tool::{CanvasHistory, Tool, doc_key},
 };
 use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
-use omnia_sim::{AcSample, Sample, SimResult, SolverOptions, Trace, TraceKind};
+use omnia_sim::{AcSample, ErcSeverity, Sample, SimResult, SolverOptions, Trace, TraceKind};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -396,7 +396,14 @@ impl Workspace {
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
             &sim_controller,
-            |this, _controller, _event: &SimEvent, cx| this.sync_sim_state(cx),
+            |this, _controller, event: &SimEvent, cx| {
+                this.sync_sim_state(cx);
+                match event {
+                    SimEvent::StateChanged | SimEvent::ErcChanged => {}
+                    SimEvent::RunBlockedByErc => this.on_sim_run_blocked_by_erc(cx),
+                    SimEvent::RunFailed(failure) => this.on_sim_run_failed(failure, cx),
+                }
+            },
         );
         let erc_subscription = cx.subscribe(&erc_bar, |this, _bar, event: &ErcBarEvent, cx| {
             let ErcBarEvent::JumpTo(part) = event;
@@ -2350,6 +2357,64 @@ impl Workspace {
             sheet.last_erc_version = next_erc_version;
         }
         self.sync_instruments_from_controller(false, false, false, cx);
+    }
+
+    /// Surfaces an explicit Run attempt blocked by ERC (`UD11`, `UB3`, `UINV2`, `S3.1`, `S3.5`):
+    /// switches `ResultsPanel` to `Diagnostics` and pushes a warning toast without resizing the
+    /// sheet or opening a closed dock.
+    fn on_sim_run_blocked_by_erc(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let results_panel = sheet.results_panel.clone();
+        let toast_layer = sheet.toast_layer.clone();
+        let sim_controller = sheet.sim_controller.clone();
+        results_panel.update(cx, |panel, cx| panel.set_tab(ResultsTab::Diagnostics, cx));
+        let (error_count, first_msg) = {
+            let mut count = 0usize;
+            let mut first = None;
+            for diag in sim_controller.read(cx).erc() {
+                if diag.severity == ErcSeverity::Error {
+                    count += 1;
+                    if first.is_none() {
+                        first = Some(diag.message.clone());
+                    }
+                }
+            }
+            (count, first)
+        };
+        let detail = match (error_count, first_msg) {
+            (1, Some(msg)) => SharedString::from(format!("1 ERC error: {msg}")),
+            (n, Some(msg)) if n > 1 => SharedString::from(format!("{n} ERC errors: {msg}")),
+            _ => SharedString::new_static("Open Results › Diagnostics for details"),
+        };
+        toast_layer.update(cx, |layer, cx| {
+            layer.push(
+                ToastKind::Warning,
+                SharedString::new_static("Simulation blocked by ERC"),
+                Some(detail),
+                cx,
+            );
+        });
+    }
+
+    /// Surfaces a simulation run failure (`UD11`, `UB3`, `UINV2`, `S3.1`, `S3.5`): switches
+    /// `ResultsPanel` to `Diagnostics` and pushes a warning toast without touching `SheetView`.
+    fn on_sim_run_failed(&mut self, failure: &SimFailure, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let results_panel = sheet.results_panel.clone();
+        let toast_layer = sheet.toast_layer.clone();
+        results_panel.update(cx, |panel, cx| panel.set_tab(ResultsTab::Diagnostics, cx));
+        toast_layer.update(cx, |layer, cx| {
+            layer.push(
+                ToastKind::Warning,
+                SharedString::new_static("Simulation failed"),
+                Some(SharedString::from(failure.to_string())),
+                cx,
+            );
+        });
     }
 
     /// Mirrors `SimController` streams, completed results, and stale/idle state into any

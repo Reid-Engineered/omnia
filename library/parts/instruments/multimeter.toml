@@ -7,6 +7,7 @@ designator_prefix = "XMM"
 
 [symbol]
 builtin = "Instrument-Omnia-XMM"
+default = true
 
 [[pins]]
 number = "+"
