@@ -44,6 +44,7 @@ pub enum DocumentEvent {
     HistoryChanged { can_undo: bool, can_redo: bool },
     CountsChanged { parts: usize, nets: usize },
     SelectionChanged(bool),
+    PartActivated(omnia_doc::PartId),
     Changed,
     Renamed,
     Saved,
@@ -310,14 +311,22 @@ impl Document {
         let doc_sub = cx.observe(doc, |this, _doc, cx| {
             this.sync(cx);
         });
-        let selection_sub = cx.subscribe(&overlay, |this, overlay, event: &OverlayEvent, cx| {
-            let OverlayEvent::SelectionChanged = event;
-            let has_selection = !overlay.read(cx).selection().is_empty();
-            if has_selection != this.last_has_selection {
-                this.last_has_selection = has_selection;
-                cx.emit(DocumentEvent::SelectionChanged(has_selection));
-            }
-        });
+        let selection_sub =
+            cx.subscribe(
+                &overlay,
+                |this, overlay, event: &OverlayEvent, cx| match *event {
+                    OverlayEvent::SelectionChanged => {
+                        let has_selection = !overlay.read(cx).selection().is_empty();
+                        if has_selection != this.last_has_selection {
+                            this.last_has_selection = has_selection;
+                            cx.emit(DocumentEvent::SelectionChanged(has_selection));
+                        }
+                    }
+                    OverlayEvent::PartActivated(part_id) => {
+                        cx.emit(DocumentEvent::PartActivated(part_id));
+                    }
+                },
+            );
         MountedCanvas {
             canvas,
             cursor,

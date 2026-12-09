@@ -59,6 +59,7 @@ enum PrefControl {
     SimAbstolField,
     SimVntolField,
     SimItl1Field,
+    AlwaysDrawSprites,
     Close,
 }
 
@@ -175,6 +176,7 @@ impl PreferencesDialog {
             (PrefControl::SimAbstolField, abstol_focus),
             (PrefControl::SimVntolField, vntol_focus),
             (PrefControl::SimItl1Field, itl1_focus),
+            (PrefControl::AlwaysDrawSprites, cx.focus_handle()),
             (PrefControl::Close, cx.focus_handle()),
         ];
         let close_index = controls.len() - 1;
@@ -318,6 +320,12 @@ impl PreferencesDialog {
         self.emit_change(next, cx);
     }
 
+    fn toggle_always_draw_sprites(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.prefs.clone();
+        next.always_draw_sprites = !next.always_draw_sprites;
+        self.emit_change(next, cx);
+    }
+
     fn on_threshold_changed(&mut self, cx: &mut Context<Self>) {
         let raw = self.threshold_field.read(cx).text().trim().to_owned();
         match parse_and_validate_threshold(&raw, &self.prefs.wiring) {
@@ -386,6 +394,7 @@ impl PreferencesDialog {
             | PrefControl::SimAbstolField
             | PrefControl::SimVntolField
             | PrefControl::SimItl1Field => self.on_sim_tolerances_changed(cx),
+            PrefControl::AlwaysDrawSprites => self.toggle_always_draw_sprites(cx),
             PrefControl::Close => self.close(cx),
         }
     }
@@ -690,6 +699,13 @@ impl Render for PreferencesDialog {
             PrefControl::Autosave,
             cx,
         );
+        let always_draw_sprites_toggle = self.toggle_button(
+            "dialog-prefs-always-draw-sprites",
+            "Always draw symbol sprites",
+            self.prefs.always_draw_sprites,
+            PrefControl::AlwaysDrawSprites,
+            cx,
+        );
 
         let threshold_input = div()
             .id("dialog-prefs-threshold-wrap")
@@ -860,6 +876,20 @@ impl Render for PreferencesDialog {
                             )),
                     )
                     .when_some(sim_error_banner, |col, banner| col.child(banner)),
+            )
+            .child(div().h(px(1.0)).w_full().bg(theme::color(active.rule)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(section_heading("Rendering", active))
+                    .child(pref_row(
+                        "Always draw symbol sprites",
+                        Some("May slow 500+ part sheets when zoomed out"),
+                        always_draw_sprites_toggle,
+                        active,
+                    )),
             );
 
         let close_btn = TextButton::new("dialog-prefs-close", "Close")

@@ -15,7 +15,7 @@ pub mod selftest;
 
 pub use controller::{
     InstrumentBindings, InstrumentPort, ScopeStreamChannels, SimController, SimEvent, SimFailure,
-    SimPhase,
+    SimPhase, primary_instrument_part,
 };
 pub use erc_bar::{ErcBar, ErcBarEvent, ErcSummary};
 pub use results_panel::{
