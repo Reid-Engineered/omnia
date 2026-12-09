@@ -7,9 +7,9 @@
 #   - macOS arm64:    .dmg disk image (Omnia.app) and portable .tar.gz archive (macos-latest)
 #   - macOS x86_64:   .dmg disk image (Omnia.app) and portable .tar.gz archive (macos-15-intel)
 #
-# Rust crate licence notices (release plan RQ2, answered 2026-12-09): every job checks that the
-# committed THIRD_PARTY-RUST.txt matches Cargo.lock (`scripts/generate-rust-notices.py --check`)
-# and ships it inside every package. A pushed `v*` tag verifies that the tag matches the
+# Rust crate licence notices (release plan RQ2, answered 2026-12-09): every job generates
+# THIRD_PARTY-RUST.txt from Cargo.lock (`scripts/generate-rust-notices.py --out`) at package
+# time and ships it inside every package. A pushed `v*` tag verifies that the tag matches the
 # workspace version and attaches all packages and a combined SHA256SUMS.txt to a *draft* GitHub
 # release for the owner to review and publish. Nothing here publishes a release by itself.
 #
@@ -102,8 +102,11 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
-        run: python scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+      - name: Generate THIRD_PARTY-RUST.txt from Cargo.lock (RQ2)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          python scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
 
       - name: Build, package (.msi + .zip) and smoke-test Windows release
         shell: pwsh
@@ -113,7 +116,7 @@ jobs:
           & scripts/package-release.ps1 `
             -OutDir dist `
             -MsysRoot $env:MSYS_ROOT `
-            -RustNotices THIRD_PARTY-RUST.txt `
+            -RustNotices dist\THIRD_PARTY-RUST.txt `
             -RequireRustNotices `
             -RequireMsi `
             -SmokeTest
@@ -166,14 +169,16 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
-        run: python3 scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+      - name: Generate THIRD_PARTY-RUST.txt from Cargo.lock (RQ2)
+        run: |
+          mkdir -p dist
+          python3 scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
 
       - name: Build, package and smoke-test the Linux archive
         run: |
           bash scripts/package-release.sh \
             --out dist \
-            --rust-notices THIRD_PARTY-RUST.txt \
+            --rust-notices dist/THIRD_PARTY-RUST.txt \
             --require-rust-notices \
             --smoke-test
 
@@ -226,8 +231,10 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
-        run: python3 scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+      - name: Generate THIRD_PARTY-RUST.txt from Cargo.lock (RQ2)
+        run: |
+          mkdir -p dist
+          python3 scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
 
       # Fixtures for the cases the macOS linked-library audit must refuse (scripts/build-ngspice.sh).
       - name: Run the macOS audit regression checks
@@ -237,7 +244,7 @@ jobs:
         run: |
           bash scripts/package-release.sh \
             --out dist \
-            --rust-notices THIRD_PARTY-RUST.txt \
+            --rust-notices dist/THIRD_PARTY-RUST.txt \
             --require-rust-notices \
             --smoke-test
 

@@ -15,8 +15,9 @@ Cargo crate sources. Fails closed if any crate lacks license metadata or cannot
 be linked to a full license text.
 
 Usage:
-  python3 scripts/generate-rust-notices.py --out THIRD_PARTY-RUST.txt
-  python3 scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+  python3 scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
+  python3 scripts/generate-rust-notices.py --check dist/THIRD_PARTY-RUST.txt
+  python3 scripts/generate-rust-notices.py --verify
 """
 
 from __future__ import annotations
@@ -74,7 +75,14 @@ def run_cargo_metadata(repo_root: Path, target: str) -> dict:
         "--filter-platform",
         target,
     ]
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if proc.returncode != 0:
         die(f"`{' '.join(cmd)}` failed:\n{proc.stderr}")
     return json.loads(proc.stdout)
@@ -436,17 +444,31 @@ def main() -> None:
         type=Path,
         help="Verify that this file matches the generated notices byte-for-byte.",
     )
+    group.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify Rust crate notice generation from Cargo.lock without writing a file.",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
     content = generate_notices(repo_root)
+    encoded = content.encode("utf-8")
+    if not content.strip():
+        die("generated Rust notices output was unexpectedly empty")
 
     if args.out is not None:
         out_path = args.out if args.out.is_absolute() else (repo_root / args.out)
-        out_path.write_bytes(content.encode("utf-8"))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(encoded)
         print(
-            f"Wrote {out_path} ({len(content.encode('utf-8'))} bytes, "
+            f"Wrote {out_path} ({len(encoded)} bytes, "
             f"sha256={sha256_text(content)[:16]})"
+        )
+    elif args.verify:
+        print(
+            f"PASS  verified Rust crate notices from Cargo.lock "
+            f"({len(encoded)} bytes, sha256={sha256_text(content)[:16]})"
         )
     else:
         check_path = args.check if args.check.is_absolute() else (repo_root / args.check)
@@ -460,7 +482,7 @@ def main() -> None:
             )
         print(
             f"PASS  {check_path} matches Cargo.lock "
-            f"({len(content.encode('utf-8'))} bytes, sha256={sha256_text(content)[:16]})"
+            f"({len(encoded)} bytes, sha256={sha256_text(content)[:16]})"
         )
 
 

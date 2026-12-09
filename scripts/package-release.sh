@@ -16,9 +16,10 @@
 #                            `scripts/build-ngspice.sh --bundle` (omnia-ngspice-<ver>-<os>-<arch>/);
 #                            by default this script runs build-ngspice.sh --bundle itself
 #   --ngspice-work-dir <dir> work directory passed to build-ngspice.sh (download/build cache)
-#   --rust-notices <file>    licence notices of the Rust crates compiled into the binaries,
-#                            shipped as THIRD_PARTY-RUST.txt (open item: docs/release-plan.md)
-#   --require-rust-notices   fail when --rust-notices is not given (tagged release builds)
+#   --rust-notices <file>    pre-generated licence notices of the Rust crates compiled into the
+#                            binaries, shipped as THIRD_PARTY-RUST.txt; when omitted, generated
+#                            from Cargo.lock via scripts/generate-rust-notices.py
+#   --require-rust-notices   fail when Rust crate licence notices cannot be included
 #   --smoke-test             run scripts/smoke-test-release.sh on the finished archive
 #
 # Output: <out>/omnia-<version>-<os>-<arch>/ and <out>/omnia-<version>-<os>-<arch>.tar.gz plus its
@@ -120,8 +121,18 @@ case "$(uname -s)" in
 esac
 arch="$(uname -m)"
 
+mkdir -p "$out_dir"
+out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
+
+if [ -z "$rust_notices" ] && [ -f "$SCRIPT_DIR/generate-rust-notices.py" ]; then
+  command -v python3 >/dev/null 2>&1 || die "python3 is required to generate THIRD_PARTY-RUST.txt (pass --rust-notices <file> to supply a pre-generated file)"
+  echo "==> Generating THIRD_PARTY-RUST.txt from Cargo.lock"
+  python3 "$SCRIPT_DIR/generate-rust-notices.py" --out "$out_dir/THIRD_PARTY-RUST.txt"
+  rust_notices="$out_dir/THIRD_PARTY-RUST.txt"
+fi
+
 if [ "$require_rust_notices" -eq 1 ] && [ -z "$rust_notices" ]; then
-  die "--require-rust-notices is set but no --rust-notices file was given; the Rust crate licence notices for the shipped binaries are an open release item (docs/release-plan.md, HS2 follow-up)"
+  die "--require-rust-notices is set but no --rust-notices file was given or generated"
 fi
 if [ -n "$rust_notices" ] && [ ! -s "$rust_notices" ]; then
   die "--rust-notices file is missing or empty: $rust_notices"
@@ -161,9 +172,6 @@ fi
 for bin in omnia-app omnia omnia-ngspice-worker; do
   [ -f "$bin_dir/$bin" ] || die "$bin_dir/$bin not found (build it, or drop --no-build)"
 done
-
-mkdir -p "$out_dir"
-out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
 
 if [ -z "$ngspice_bundle" ]; then
   echo "==> Building the SD12 ngspice bundle (scripts/build-ngspice.sh --bundle)"

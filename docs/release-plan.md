@@ -26,7 +26,7 @@ ROADMAP.md's "Decisions still open" is updated to match.
 | Id | Question | Decision (dated) | Blocks |
 | --- | --- | --- | --- |
 | `RQ1` | Which operating systems and versions are supported at launch? (ROADMAP.md "Decisions still open") | **Decided (owner, 2026-12-08 & 2026-12-09):** Windows 10 or 11 x86_64; Linux x86_64 at the glibc baseline of `ubuntu-latest` with Wayland and a Vulkan driver (Wayland-only in v1; no X11); macOS 13.0 (Ventura) or later on **both Apple silicon (`arm64`) and Intel (`x86_64`)** (`MACOSX_DEPLOYMENT_TARGET=13.0`). | `RC1` (done), `RC9`, `RC10` |
-| `RQ2` | Who provides the licence notices of the Rust crates compiled into `omnia-app`, `omnia` and `omnia-ngspice-worker` (MIT, BSD and Apache-2.0 require them on binary redistribution), and with which tool? (`HS2` follow-up 5, `sim-roadmap.md` 2026-12-07 `S4.2` log) | **Decided (owner, 2026-12-09):** `THIRD_PARTY-RUST.txt` at the repository root, generated from `Cargo.lock` by the in-repo standard-library Python script `scripts/generate-rust-notices.py` (zero new crates or external tools) covering the union of normal transitive Rust dependencies across all four release targets (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`), checked by `--check` in `release.yml`, and shipped in every package. | `RC6` |
+| `RQ2` | Who provides the licence notices of the Rust crates compiled into `omnia-app`, `omnia` and `omnia-ngspice-worker` (MIT, BSD and Apache-2.0 require them on binary redistribution), and with which tool? (`HS2` follow-up 5, `sim-roadmap.md` 2026-12-07 `S4.2` log) | **Decided (owner, 2026-12-09):** `THIRD_PARTY-RUST.txt` is generated deterministically at package/release time from `Cargo.lock` by the in-repo standard-library Python script `scripts/generate-rust-notices.py` (zero new crates or external tools) covering the union of normal transitive Rust dependencies across all four release targets (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`), verified on every PR by `--verify` in `ci.yml`, and shipped inside every package. | `RC6` |
 | `RQ3` | Are the binaries code-signed (Windows Authenticode; macOS Developer ID signing and notarisation), and are the archives signed? | **Decided (owner, 2026-12-09):** `0.1.0` ships unsigned `.msi` / `.dmg` / `.zip` / `.tar.gz` packages with SHA-256 checksums only (macOS binaries and `Omnia.app` carry ad-hoc signatures required by Apple silicon, without Developer ID signing or notarisation). Windows shows an unknown-publisher prompt, and macOS Gatekeeper refuses quarantined, unnotarised apps until the user clears the quarantine (`QUICKSTART.md`). Code signing can be added later once certificates are provisioned. | `RC11`, `RC12` |
 | `RQ4` | How is Omnia distributed and updated? | **Decided (owner, 2026-12-09):** Native **Windows `.msi` installer** (built with WiX Toolset v5 `5.0.2`, MS-RL build-time CI tool only, not linked or distributed) and **macOS `.dmg` disk images** containing `Omnia.app` (for both `arm64` and `x86_64`), plus portable `.zip` (Windows) and `.tar.gz` (Linux, macOS) archives, attached to a GitHub release that the owner publishes by hand from the workflow's draft. No automatic update in `0.1.0`. | `RC11`, `RC12` |
 | `RQ5` | What versioning and file-compatibility promise does v1 make? (`UD9` defers any file compatibility promise to stage 5; ROADMAP.md "Decisions still open") | **Decided (owner, 2026-12-09):** Initial release version **`0.1.0`** (semantic versioning `0.x` until `1.0.0`). Files: every release opens `.omnia` files saved by earlier releases (the loader reads format versions 2, 3 and 4 and refuses others with a typed error); any format version change is called out in the release notes. | `RC7`, `RC11` |
@@ -105,15 +105,18 @@ overrides, the fallback and the explicit paths.
 
 | Where | Command | Result |
 | --- | --- | --- |
-| Notices | `python3 scripts/generate-rust-notices.py --out THIRD_PARTY-RUST.txt` | Generates `THIRD_PARTY-RUST.txt` from `Cargo.lock` (`--check` verifies no drift) |
-| Linux, macOS | `bash scripts/package-release.sh --out dist --rust-notices THIRD_PARTY-RUST.txt --require-rust-notices --smoke-test` | Builds the three binaries, the `SD12` bundle, the `.tar.gz` (and `.dmg` on macOS) with `.sha256` files, then runs the smoke tests |
-| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir dist -MsysRoot C:\msys64 -RustNotices THIRD_PARTY-RUST.txt -RequireRustNotices -RequireMsi -SmokeTest` | Same, with MSYS2 UCRT64 for `libngspice` and WiX v5 for the `.msi` installer |
-| GitHub Actions | `.github/workflows/release.yml`, run by hand (`workflow_dispatch`) or by pushing a `v*` tag | Verifies `THIRD_PARTY-RUST.txt --check`, builds and smoke-tests Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`), uploads workflow artifacts, and on a tag creates a **draft** release with combined `SHA256SUMS.txt` |
+| Notices | `python3 scripts/generate-rust-notices.py --verify` (or `--out dist/THIRD_PARTY-RUST.txt`) | Verifies (or generates) `THIRD_PARTY-RUST.txt` deterministically from `Cargo.lock` (`ci.yml` runs `--verify` on every PR) |
+| Linux, macOS | `bash scripts/package-release.sh --out dist --require-rust-notices --smoke-test` | Builds the three binaries, generates `THIRD_PARTY-RUST.txt` from `Cargo.lock`, builds the `SD12` bundle, the `.tar.gz` (and `.dmg` on macOS) with `.sha256` files, then runs the smoke tests |
+| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir dist -MsysRoot C:\msys64 -RequireRustNotices -RequireMsi -SmokeTest` | Same, with MSYS2 UCRT64 for `libngspice` and WiX v5 for the `.msi` installer |
+| GitHub Actions | `.github/workflows/release.yml`, run by hand (`workflow_dispatch`) or by pushing a `v*` tag | Generates `THIRD_PARTY-RUST.txt` (`--out`), builds and smoke-tests Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`), uploads workflow artifacts, and on a tag creates a **draft** release with combined `SHA256SUMS.txt` |
 
 `--no-build` / `-NoBuild` reuses existing release binaries; `--ngspice-bundle` / `-NgspiceBundle`
 reuses an existing bundle directory; otherwise each run builds the bundle into a fresh
-`ngspice-bundle/` directory and requires exactly one result there. `--require-rust-notices` / `-RequireRustNotices` fails when
-no notices file is supplied; `-RequireMsi` fails when `wix` is not on `PATH` (`-SkipMsi` skips `.msi` for local builds without WiX).
+`ngspice-bundle/` directory and requires exactly one result there. By default the packaging scripts
+generate `THIRD_PARTY-RUST.txt` into `<out>/THIRD_PARTY-RUST.txt`; `--rust-notices <file>` /
+`-RustNotices <file>` supplies an existing file instead. `--require-rust-notices` /
+`-RequireRustNotices` fails when notices cannot be included; `-RequireMsi` fails when `wix` is
+not on `PATH` (`-SkipMsi` skips `.msi` for local builds without WiX).
 
 Reproducibility: the inputs are pinned (Rust toolchain, `Cargo.lock` with `--locked`, the
 checksum-pinned ngspice tarball and flags), archive entries are ordered by path and stamped with
@@ -177,7 +180,7 @@ closes.
 | `RC3` | Windows golden baselines captured | Owner (Windows desktop) | **Open:** The `S3.6` desktop baselines waived on 2026-12-08 to pre-release (PR #299, `docs/measurements/S3.6.md`) are captured and committed |
 | `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | **Open:** `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`, and so do macOS `arm64` and `x86_64`; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
 | `RC5` | Release workflow green | Agent / CI | **Open:** A `workflow_dispatch` run of `release.yml` on the release commit passes the Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`) jobs; logs and artifacts linked |
-| `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--check` in `release.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
+| `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated deterministically from `Cargo.lock` by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--verify` in `ci.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
 | `RC7` | File compatibility checked | Agent, owner (`RQ5`) | **Open (`RQ5` decided 2026-12-09):** Files saved by earlier releases and committed v2, v3 and v4 fixtures open in `0.1.0`; compatibility promise written into the release notes |
 | `RC8` | Reference circuits validated | CI | **Open:** `crates/omnia-cli/tests/release_examples.rs` and the simulation gates pass in `ci.yml` with `OMNIA_NGSPICE_REQUIRED=1`; the smoke test passes on every `.msi`, `.dmg`, `.zip` and `.tar.gz` |
 | `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`) and on macOS (`.dmg`), from the candidate packages, with notes recorded |
@@ -342,10 +345,12 @@ Newest last.
 - **2026-12-09 · owner decisions (`RQ1`–`RQ6`), `THIRD_PARTY-RUST.txt`, `.msi`/`.dmg`, Intel macOS:**
   Recorded dated owner answers for all six open decisions (`RQ1`–`RQ6`) and updated `RC2` for
   today's `S4.4`/`HS4` sign-off (PR #310). Added `scripts/generate-rust-notices.py` (standard
-  library Python 3 + `cargo metadata --locked`) and generated `THIRD_PARTY-RUST.txt` covering all
-  630 third-party Rust crates across all four release targets (`x86_64-pc-windows-msvc`,
-  `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`), checked by `--check`
-  in `release.yml`. Added `brand/omnia.icns` and `brand/omnia.ico` (rendered from
+  library Python 3 + `cargo metadata --locked`) to generate `THIRD_PARTY-RUST.txt` at
+  package/release time covering all 630 third-party Rust crates across all four release targets
+  (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`,
+  `x86_64-apple-darwin`), verified by `--verify` in `ci.yml` and generated by
+  `package-release.{sh,ps1}` and `release.yml` (rather than committing a ~1 MB generated file into
+  git). Added `brand/omnia.icns` and `brand/omnia.ico` (rendered from
   `brand/omnia-app-icon.svg`), `RC12` macOS `libngspice.dylib` install name
   (`@loader_path/libngspice.dylib`) + `MACOSX_DEPLOYMENT_TARGET=13.0`, LaunchServices `-psn_*`
   handling in `crates/omnia-app/src/main.rs`, macOS `Omnia.app` + `.dmg` packaging and smoke

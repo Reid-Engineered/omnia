@@ -22,9 +22,9 @@ omnia-sim-ngspice finds ngspice\omnia-ngspice-worker.exe beside the executables 
 beside the worker, so the unpacked archive runs both engines with no environment variables;
 OMNIA_NGSPICE_WORKER / OMNIA_NGSPICE_LIB still override them.
 
--RustNotices <file> ships the licence notices of the Rust crates compiled into the binaries as
-THIRD_PARTY-RUST.txt; -RequireRustNotices fails without it (tagged release builds). Generating
-that file is an open release item (docs/release-plan.md).
+-RustNotices <file> ships a pre-generated licence notices file for the Rust crates compiled into
+the binaries as THIRD_PARTY-RUST.txt; when omitted, generated from Cargo.lock via
+scripts/generate-rust-notices.py. -RequireRustNotices fails if notices cannot be included.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir dist -MsysRoot C:\msys64 -SmokeTest
@@ -72,8 +72,34 @@ function Test-Manifest([string]$Root, [string]$Manifest) {
     }
 }
 
+if ($OutDir -eq "") {
+    $OutDir = Join-Path $RepoRoot "target\release-package"
+}
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$OutDirAbs = (Resolve-Path $OutDir).Path
+
+$GenNoticesScript = Join-Path $PSScriptRoot "generate-rust-notices.py"
+if ($RustNotices -eq "" -and (Test-Path -PathType Leaf $GenNoticesScript)) {
+    $Python = $null
+    foreach ($candidate in @("python3", "python")) {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if ($cmd) {
+            & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+            if ($LASTEXITCODE -eq 0) { $Python = $cmd.Source; break }
+        }
+    }
+    if (-not $Python) {
+        throw "Python 3.8+ (python3 or python) is required to generate THIRD_PARTY-RUST.txt (or pass -RustNotices <file>)"
+    }
+    $GeneratedNotices = Join-Path $OutDirAbs "THIRD_PARTY-RUST.txt"
+    Write-Host "==> Generating THIRD_PARTY-RUST.txt from Cargo.lock"
+    & $Python $GenNoticesScript --out $GeneratedNotices
+    if ($LASTEXITCODE -ne 0) { throw "generate-rust-notices.py failed (exit code $LASTEXITCODE)" }
+    $RustNotices = $GeneratedNotices
+}
+
 if ($RequireRustNotices -and $RustNotices -eq "") {
-    throw "-RequireRustNotices is set but no -RustNotices file was given; the Rust crate licence notices for the shipped binaries are an open release item (docs/release-plan.md, HS2 follow-up)"
+    throw "-RequireRustNotices is set but no -RustNotices file was given or generated"
 }
 if ($RustNotices -ne "" -and -not ((Test-Path -PathType Leaf $RustNotices) -and ((Get-Item $RustNotices).Length -gt 0))) {
     throw "-RustNotices file is missing or empty: $RustNotices"
@@ -97,12 +123,6 @@ if ($Version -eq "") {
     throw "could not read [workspace.package] version from Cargo.toml"
 }
 $PackageName = "omnia-$Version-windows-$Arch"
-
-if ($OutDir -eq "") {
-    $OutDir = Join-Path $RepoRoot "target\release-package"
-}
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$OutDirAbs = (Resolve-Path $OutDir).Path
 
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
 if (-not [System.IO.Path]::IsPathRooted($TargetDir)) {

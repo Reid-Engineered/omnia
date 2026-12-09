@@ -94,5 +94,7 @@ brand assets are trademarks of Reid-Engineered and are **not** covered by that l
 [BRAND.md](BRAND.md).
 
 Third-party assets keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic
-symbols, icons, fonts, ngspice, `RIS-C`, the adapted GPUI input example and bundled SPICE models)
-and [THIRD_PARTY-RUST.txt](THIRD_PARTY-RUST.txt) (compiled Rust crate licence notices).
+symbols, icons, fonts, ngspice, `RIS-C`, the adapted GPUI input example and bundled SPICE models);
+compiled Rust crate licence notices are generated from `Cargo.lock` by
+[scripts/generate-rust-notices.py](scripts/generate-rust-notices.py) and shipped in every release
+package as `THIRD_PARTY-RUST.txt`.
