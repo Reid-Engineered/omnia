@@ -19,7 +19,7 @@ use crate::ui::{
     build_doc, install_shell_globals, mouse_move, recovery_dir_is_empty, run_shell_app,
     schedule_driver, shell_window_options,
 };
-use gpui::{App, AppContext, Entity, FrameDurationSnapshot, WeakEntity, Window, point, px, size};
+use gpui::{App, AppContext, Entity, FrameDurationSnapshot, WeakEntity, Window, point};
 use omnia_app::actions::{InstrumentKind, ToggleInstrument};
 use omnia_app::document::Document;
 use omnia_app::instruments::layer::InstrumentLayer;
@@ -85,7 +85,7 @@ struct InstrumentAnimDriver {
     stub: Option<WeakEntity<InstrumentStub>>,
     phase: InstrumentAnimPhase,
     draws_before_warmup: u64,
-    prev_draws: u64,
+    prev_stub_paints: u64,
     step: u32,
     draws_start: u64,
     baseline: Option<Box<FrameDurationSnapshot>>,
@@ -128,7 +128,7 @@ impl InstrumentAnimDriver {
             stub: None,
             phase: InstrumentAnimPhase::Startup(3),
             draws_before_warmup: 0,
-            prev_draws: 0,
+            prev_stub_paints: 0,
             step: 0,
             draws_start: 0,
             baseline: None,
@@ -264,21 +264,20 @@ impl InstrumentAnimDriver {
                     let pair = sc.read(cx).erc_pair();
                     pair.is_some() && pair == doc_pair
                 });
-                let stub_painted = self
+                let stub_paints = self
                     .stub
                     .as_ref()
                     .and_then(WeakEntity::upgrade)
-                    .is_some_and(|stub| stub.read(cx).paint_count() > 0);
-                if !(erc_ready && stub_painted) {
+                    .map_or(0, |stub| stub.read(cx).paint_count());
+                if !(erc_ready && stub_paints > 0) {
                     self.phase = InstrumentAnimPhase::WaitErc { deadline };
                     return true;
                 }
-                let draws = window
+                self.draws_before_warmup = window
                     .frame_duration_snapshot()
                     .draw_duration_histogram
                     .len();
-                self.draws_before_warmup = draws;
-                self.prev_draws = draws;
+                self.prev_stub_paints = stub_paints;
                 self.step = 0;
                 self.phase = InstrumentAnimPhase::Measuring;
                 true
@@ -287,24 +286,34 @@ impl InstrumentAnimDriver {
                 let Some(layer) = self.instrument_layer(cx) else {
                     return self.fail("instrument layer disappeared".into(), window);
                 };
+                let (open_count, is_open) = {
+                    let layer_ref = layer.read(cx);
+                    (layer_ref.open_count(), layer_ref.is_open(self.kind))
+                };
+                if open_count != 1 || !is_open {
+                    return self.fail(
+                        format!(
+                            "expected only {:?} open during measurement (open_count={open_count}, is_open={is_open})",
+                            self.kind
+                        ),
+                        window,
+                    );
+                }
                 let Some(stub_entity) = self.stub.as_ref().and_then(WeakEntity::upgrade) else {
                     return self.fail("hosted InstrumentStub disappeared".into(), window);
                 };
-                let draws_now = window
-                    .frame_duration_snapshot()
-                    .draw_duration_histogram
-                    .len();
-                if draws_now > self.prev_draws {
-                    let delta = (draws_now - self.prev_draws) as u32;
+                let paints_now = stub_entity.read(cx).paint_count();
+                if paints_now > self.prev_stub_paints {
+                    let delta = (paints_now - self.prev_stub_paints) as u32;
                     if delta > 1 {
                         self.multi_draw_steps += 1;
                     }
-                    self.prev_draws = draws_now;
+                    self.prev_stub_paints = paints_now;
                     if self.step < self.config.warmup {
                         self.step += delta;
                         if self.step >= self.config.warmup {
                             let snapshot = window.frame_duration_snapshot();
-                            self.draws_start = draws_now;
+                            self.draws_start = snapshot.draw_duration_histogram.len();
                             self.baseline = Some(Box::new(snapshot));
                             self.sheet_paints_start = self.total_sheet_paints(cx);
                             self.overlay_paints_start = self.total_overlay_paints(cx);
@@ -697,7 +706,7 @@ pub(crate) fn run_instrument_anim(config: UiConfig) -> Result<Value, String> {
         let options = shell_window_options(config.size, cx, true);
         cx.open_window(options, move |window, cx| {
             #[cfg(not(target_os = "linux"))]
-            window.resize(size(px(config.size.0), px(config.size.1)));
+            window.resize(gpui::size(gpui::px(config.size.0), gpui::px(config.size.1)));
             let trace = tracing.then(|| FrameTrace::new(cx));
             let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
             let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
@@ -741,6 +750,7 @@ mod tests {
     use crate::generate::StressSheet;
     use crate::scene::Sheet;
     use crate::ui::{SHELL_WINDOW, shell_pan_anchor_outside_frame, shell_pan_anchor_valid};
+    use gpui::{px, size};
 
     #[test]
     fn u5_5_instrument_anim_script_parses_and_validates() {
@@ -845,25 +855,33 @@ mod tests {
         let anchor = shell_pan_anchor_outside_frame(viewport, Some(point(px(24.0), px(24.0))))
             .expect("initial anchor outside default frame");
         assert!(
-            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(24.0)))).is_ok(),
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(24.0))), 1).is_ok(),
             "unchanged frame must keep initial anchor valid"
         );
         // Dragging the 576 px wide frame 120 px right places [144..720] over anchor x=632.
         assert!(
-            shell_pan_anchor_valid(anchor, viewport, Some(point(px(144.0), px(24.0)))).is_err(),
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(144.0), px(24.0))), 1).is_err(),
             "moving frame over the pan anchor must fail validation"
         );
         assert!(
-            shell_pan_anchor_valid(anchor, viewport, None).is_err(),
+            shell_pan_anchor_valid(anchor, viewport, None, 1).is_err(),
             "closing the frame must fail anchor validation"
+        );
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(24.0))), 2).is_err(),
+            "opening an extra floating frame must fail validation even if scope origin is unchanged"
+        );
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(24.0))), 0).is_err(),
+            "open_count == 0 must fail validation"
         );
         let small = gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(600.0), px(400.0)));
         assert!(
-            shell_pan_anchor_valid(anchor, small, Some(point(px(24.0), px(24.0)))).is_err(),
+            shell_pan_anchor_valid(anchor, small, Some(point(px(24.0), px(24.0))), 1).is_err(),
             "shrinking the viewport past anchor bounds must fail validation"
         );
         assert!(
-            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(40.0)))).is_ok(),
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(40.0))), 1).is_ok(),
             "moving frame vertically while x stays outside frame remains valid"
         );
     }

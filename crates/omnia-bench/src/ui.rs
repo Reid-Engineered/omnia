@@ -3986,10 +3986,17 @@ pub(crate) fn shell_pan_anchor_valid(
     anchor: gpui::Point<Pixels>,
     viewport: Bounds<Pixels>,
     frame_origin: Option<gpui::Point<Pixels>>,
+    open_count: usize,
 ) -> Result<(), String> {
     let Some(origin) = frame_origin else {
         return Err("floating instrument frame disappeared during pan".into());
     };
+    if open_count != 1 {
+        return Err(format!(
+            "expected only {:?} open during instrumented pan (open_count={open_count})",
+            crate::instrument_anim::ANIM_INSTRUMENT_KIND
+        ));
+    }
     let (stub_w, stub_h) = DEFAULT_INSTRUMENT_SIZE;
     let vp_left = f32::from(viewport.origin.x);
     let vp_top = f32::from(viewport.origin.y);
@@ -4196,9 +4203,22 @@ impl ShellRunDriver {
                 let Some(layer) = self.instrument_layer(cx) else {
                     return self.fail("the workspace has no instrument layer".into(), window);
                 };
-                let frame_origin = layer
-                    .read(cx)
-                    .frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND);
+                let (open_count, frame_origin) = {
+                    let layer_ref = layer.read(cx);
+                    (
+                        layer_ref.open_count(),
+                        layer_ref.frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND),
+                    )
+                };
+                if open_count != 1 {
+                    return self.fail(
+                        format!(
+                            "expected only {:?} open before instrumented pan (open_count={open_count})",
+                            crate::instrument_anim::ANIM_INSTRUMENT_KIND
+                        ),
+                        window,
+                    );
+                }
                 let anchor = match shell_pan_anchor_outside_frame(viewport, frame_origin) {
                     Ok(anchor) => anchor,
                     Err(err) => return self.fail(err, window),
@@ -4269,14 +4289,20 @@ impl ShellRunDriver {
         let anchor = self.anchor.unwrap_or_default();
         if self.config.instrument.is_some() {
             let viewport = doc.read(cx).canvas().read(cx).viewport();
-            let frame_origin = self.instrument_layer(cx).and_then(|layer| {
-                layer
-                    .read(cx)
-                    .frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND)
-            });
+            let Some(layer) = self.instrument_layer(cx) else {
+                return self.fail("instrument layer disappeared".into(), window);
+            };
+            let (open_count, frame_origin) = {
+                let layer_ref = layer.read(cx);
+                (
+                    layer_ref.open_count(),
+                    layer_ref.frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND),
+                )
+            };
             let current_geometry = frame_origin.map(|origin| (viewport, origin));
-            if current_geometry != self.anchor_geometry {
-                if let Err(err) = shell_pan_anchor_valid(anchor, viewport, frame_origin) {
+            if open_count != 1 || current_geometry != self.anchor_geometry {
+                if let Err(err) = shell_pan_anchor_valid(anchor, viewport, frame_origin, open_count)
+                {
                     return self.fail(err, window);
                 }
                 self.anchor_geometry = current_geometry;
