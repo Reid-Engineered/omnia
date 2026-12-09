@@ -26,7 +26,7 @@ use crate::{
     persist::{Prefs, SimEngineFile, SymbolStyle},
     sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
-    widgets::{ButtonVariant, Icon, TextButton, button::no_pointer_focus},
+    widgets::{ButtonVariant, Icon, OmniaMark, TextButton, button::no_pointer_focus},
 };
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
@@ -684,16 +684,8 @@ impl FirstBootScreen {
                                     .items_center()
                                     .justify_center()
                                     .size(px(38.0))
-                                    .rounded(px(10.0))
-                                    .bg(theme::color(active.brand_tile))
-                                    .child(
-                                        div()
-                                            .font_family("Inter")
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(21.0))
-                                            .text_color(theme::color(active.brand_mark))
-                                            .child("O"),
-                                    ),
+                                    // UK9/UQ6: the bare globe mark, no tile.
+                                    .child(OmniaMark::new(px(38.0))),
                             )
                             .child(
                                 div()

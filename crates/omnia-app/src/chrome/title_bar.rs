@@ -20,13 +20,13 @@
 
 use super::menu_bar::MenuBar;
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::Icon;
+use crate::widgets::{Icon, OmniaMark};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Decorations, Div, Element, ElementId, Entity,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    Pixels, Point, Position, Render, ResizeEdge, Role, SharedString, Size, Stateful, Style,
-    StyleRefinement, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations,
-    WindowOptions, div, point, prelude::*, px, relative, size,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point,
+    Position, Render, ResizeEdge, Role, SharedString, Size, Stateful, Style, StyleRefinement,
+    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
+    div, point, prelude::*, px, relative, size,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -43,8 +43,6 @@ pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
 pub const MACOS_TRAFFIC_LIGHT_Y: f32 = 11.0;
 /// Left inset reserved for native macOS traffic lights when the window is not full screen.
 pub const MACOS_TRAFFIC_LIGHT_INSET: f32 = 78.0;
-/// Logo tile corner radius (UK2).
-pub const LOGO_RADIUS: f32 = 6.0;
 /// Where the menu bar's first hit box starts: the first label's text sits at x = 48 (UK2),
 /// inside a box padded by half the 20 px label spacing.
 pub const MENU_BAR_X: f32 = 38.0;
@@ -373,16 +371,8 @@ impl Render for TitleBar {
                     .items_center()
                     .justify_center()
                     .size(px(LOGO_SIZE))
-                    .rounded(px(LOGO_RADIUS))
-                    .bg(theme::color(active.brand_tile))
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.0))
-                            .text_color(theme::color(active.brand_mark))
-                            .child("O"),
-                    ),
+                    // UK2/UQ6 (`Screens · 0.1`): the bare globe mark, no tile.
+                    .child(OmniaMark::new(px(LOGO_SIZE))),
             )
             .child(div().w(px(MENU_BAR_X - LOGO_X - LOGO_SIZE)).flex_none())
             // The menu bar fills the middle; its space after the labels is the drag area.

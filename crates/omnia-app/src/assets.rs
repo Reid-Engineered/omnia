@@ -1,4 +1,5 @@
-//! Embedded Tabler icon assets served through GPUI's [`AssetSource`] (UD17, UG14).
+//! Embedded Tabler icon assets and the Omnia globe mark served through GPUI's [`AssetSource`]
+//! (UD17, UG14, UK2).
 
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
@@ -90,6 +91,12 @@ tabler_icons!(
     "zoom-out",
 );
 
+/// Asset path of the bare Omnia globe mark (UK2, UQ6; `Screens · 0.1`, "Omnia mark").
+pub const OMNIA_MARK_PATH: &str = "brand/omnia-mark.svg";
+
+/// The mark's SVG: a 20x19.42 outline at (1, 1.29) in a 22x22 box, stroke 1.35.
+const OMNIA_MARK_SVG: &[u8] = include_bytes!("../assets/brand/omnia-mark.svg");
+
 fn find_icon(name: &str) -> Option<&'static IconAsset> {
     ICON_ASSETS
         .binary_search_by_key(&name, |entry| entry.name)
@@ -119,6 +126,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == OMNIA_MARK_PATH {
+            return Ok(Some(Cow::Borrowed(OMNIA_MARK_SVG)));
+        }
         let Some(name) = path
             .strip_prefix("icons/")
             .and_then(|rest| rest.strip_suffix(".svg"))
@@ -130,14 +140,18 @@ impl AssetSource for Assets {
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let prefix = path.trim_end_matches('/');
-        if prefix.is_empty() || prefix == "icons" {
-            Ok(ICON_ASSETS
+        let icons = || {
+            ICON_ASSETS
                 .iter()
                 .map(|entry| SharedString::new_static(entry.path))
-                .collect())
-        } else {
-            Ok(Vec::new())
-        }
+        };
+        let brand = || std::iter::once(SharedString::new_static(OMNIA_MARK_PATH));
+        Ok(match prefix {
+            "" => icons().chain(brand()).collect(),
+            "icons" => icons().collect(),
+            "brand" => brand().collect(),
+            _ => Vec::new(),
+        })
     }
 }
 
@@ -258,9 +272,36 @@ mod tests {
 
         let listed_root = assets.list("").unwrap();
         let listed_icons = assets.list("icons").unwrap();
-        assert_eq!(listed_root.len(), ICON_NAMES.len());
-        assert_eq!(listed_icons, listed_root);
+        assert_eq!(listed_icons.len(), ICON_NAMES.len());
+        assert_eq!(
+            listed_root.len(),
+            ICON_NAMES.len() + 1,
+            "icons plus the mark"
+        );
+        assert_eq!(listed_root[..ICON_NAMES.len()], listed_icons[..]);
+        assert_eq!(assets.list("brand").unwrap(), [OMNIA_MARK_PATH]);
         assert!(assets.list("other").unwrap().is_empty());
+        let mark = assets
+            .load(OMNIA_MARK_PATH)
+            .unwrap()
+            .expect("embedded mark");
+        assert!(std::str::from_utf8(&mark).unwrap().contains("<svg"));
+    }
+
+    /// UK2/UK8/UK9: the globe mark rasterizes to a non-empty image at the title-bar, sidebar
+    /// and first-boot sizes.
+    #[test]
+    fn svg_renderer_rasterizes_the_omnia_mark() {
+        let renderer = SvgRenderer::new(Arc::new(Assets));
+        let parsed = renderer.parse_svg(OMNIA_MARK_SVG).expect("parse the mark");
+        for px_size in [22, 26, 38] {
+            let target = Size::new(DevicePixels(px_size * 2), DevicePixels(px_size * 2));
+            let image = renderer
+                .render_parsed(&parsed, SvgSize::ExactSize(target))
+                .expect("render the mark");
+            let raw = image.as_bytes(0).expect("frame 0 bytes");
+            assert!(raw.as_chunks::<4>().0.iter().any(|bgra| bgra[3] > 0));
+        }
     }
 
     #[test]

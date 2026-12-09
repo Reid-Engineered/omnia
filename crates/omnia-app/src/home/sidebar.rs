@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     theme,
-    widgets::{ButtonVariant, Icon, TextButton, Tooltip, tooltip::TOOLTIP_DELAY},
+    widgets::{ButtonVariant, Icon, OmniaMark, TextButton, Tooltip, tooltip::TOOLTIP_DELAY},
 };
 use gpui::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Role, SharedString,
@@ -38,16 +38,8 @@ pub(super) fn render_sidebar(
                 .items_center()
                 .justify_center()
                 .size(px(26.0))
-                .rounded(px(7.0))
-                .bg(theme::color(active.brand_tile))
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(15.0))
-                        .text_color(theme::color(active.brand_mark))
-                        .child("O"),
-                ),
+                // UK8/UQ6: the bare globe mark, no tile.
+                .child(OmniaMark::new(px(26.0))),
         )
         .child(
             div()
