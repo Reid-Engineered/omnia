@@ -172,6 +172,14 @@ jobs:
       - name: Check licences, advisories, bans and sources with cargo-deny
         run: cargo deny check
 
+      - name: Set up Python for Rust notices verification
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Rust crate licence notices generation (RQ2)
+        run: python scripts/generate-rust-notices.py --verify
+
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
 

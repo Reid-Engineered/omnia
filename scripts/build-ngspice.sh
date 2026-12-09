@@ -386,10 +386,19 @@ if [ -n "$bundle_root" ]; then
   bundle_root="$(CDPATH='' cd -- "$bundle_root" && pwd)"
 fi
 
+arch="$(uname -m)"
+macos_install_id=""
+macos_deploy_target=""
+if [ "$target_tag" = "macos" ]; then
+  macos_install_id="@loader_path/libngspice.dylib"
+  macos_deploy_target="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+  export MACOSX_DEPLOYMENT_TARGET="$macos_deploy_target"
+fi
+
 BUILD_STAMP="$(
-  printf 'os=%s\nver=%s\nsha256=%s\ncflags=%s\nflags=%s\nsubdirs=%s\nepoch=%s\n' \
-    "$target_tag" "$NGSPICE_VER" "$NGSPICE_SHA256" "$BUILD_CFLAGS" \
-    "${CONFIGURE_FLAGS[*]}" "${BUILD_SUBDIRS[*]}" "$BUILD_EPOCH" \
+  printf 'os=%s\narch=%s\nver=%s\nsha256=%s\ncflags=%s\nflags=%s\nsubdirs=%s\nepoch=%s\nid=%s\ndeploy=%s\n' \
+    "$target_tag" "$arch" "$NGSPICE_VER" "$NGSPICE_SHA256" "$BUILD_CFLAGS" \
+    "${CONFIGURE_FLAGS[*]}" "${BUILD_SUBDIRS[*]}" "$BUILD_EPOCH" "$macos_install_id" "$macos_deploy_target" \
   | sha256_stdin
 )"
 
@@ -476,6 +485,12 @@ else
 
   cp -L "$built_lib" "$out_lib"
   chmod 755 "$out_lib"
+  if [ "$target_tag" = "macos" ]; then
+    # RC12: replace libtool's temporary build-directory install name with a relocatable ID,
+    # then re-apply an ad-hoc signature so macOS arm64/x86_64 executes the modified Mach-O.
+    install_name_tool -id "$macos_install_id" "$out_lib"
+    codesign --force --sign - "$out_lib"
+  fi
 
   echo "==> Auditing dynamic dependencies of $out_lib (strict SD12/SINV11 allowlist)..."
   {

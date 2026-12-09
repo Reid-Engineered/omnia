@@ -29,8 +29,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test-release.p
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Archive,
+    [string]$Archive = "",
+    [string]$Msi = "",
     [string]$MsysRoot = "C:\msys64"
 )
 
@@ -71,16 +71,27 @@ function Get-PeImportNames([string]$Path) {
     return $names
 }
 
-if (-not (Test-Path -PathType Leaf $Archive)) { throw "archive not found: $Archive" }
-$Archive = (Resolve-Path $Archive).Path
-$PackageName = [System.IO.Path]::GetFileNameWithoutExtension($Archive)
+if (($Archive -eq "" -and $Msi -eq "") -or ($Archive -ne "" -and $Msi -ne "")) {
+    throw "pass exactly one of -Archive <zip> or -Msi <msi>"
+}
+$IsMsi = ($Msi -ne "")
+$TargetPkg = if ($IsMsi) { $Msi } else { $Archive }
+if (-not (Test-Path -PathType Leaf $TargetPkg)) { throw "package not found: $TargetPkg" }
+$TargetPkg = (Resolve-Path $TargetPkg).Path
+$PackageName = [System.IO.Path]::GetFileNameWithoutExtension($TargetPkg)
 $Version = ($PackageName -replace '^omnia-', '') -replace '-.*$', ''
 
 $Python = $null
 foreach ($candidate in @("python3", "python")) {
     $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
     if ($cmd) {
-        & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = "SilentlyContinue"
+        try {
+            & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+        } finally {
+            $ErrorActionPreference = $savedPreference
+        }
         if ($LASTEXITCODE -eq 0) { $Python = $cmd.Source; break }
     }
 }
@@ -90,10 +101,30 @@ $SmokePy = Join-Path $PSScriptRoot "release_smoke.py"
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("omnia-release-smoke-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 try {
-    Write-Host "==> Unpacking $(Split-Path -Leaf $Archive) into $Work"
-    Expand-Archive -Path $Archive -DestinationPath $Work
-    $Pkg = Join-Path $Work $PackageName
-    if (-not (Test-Path -PathType Container $Pkg)) { throw "archive does not contain top-level directory $PackageName\" }
+    if ($IsMsi) {
+        $AdminDir = Join-Path $Work "msi-admin"
+        New-Item -ItemType Directory -Force -Path $AdminDir | Out-Null
+        $MsiLog = Join-Path $Work "msiexec-admin.log"
+        Write-Host "==> Administrative extract of $(Split-Path -Leaf $TargetPkg) into $AdminDir"
+        $proc = Start-Process -FilePath "msiexec.exe" `
+            -ArgumentList @("/a", "`"$TargetPkg`"", "/qn", "TARGETDIR=`"$AdminDir`"", "/l*v", "`"$MsiLog`"") `
+            -Wait -PassThru -NoNewWindow
+        if ($proc.ExitCode -ne 0) {
+            if (Test-Path $MsiLog) { Get-Content $MsiLog -Tail 40 | Write-Host }
+            throw "msiexec /a failed with exit code $($proc.ExitCode)"
+        }
+        $AppExe = @(Get-ChildItem -Path $AdminDir -Recurse -File -Filter "omnia-app.exe")
+        if ($AppExe.Count -ne 1) {
+            throw "expected exactly one omnia-app.exe after MSI extract, found $($AppExe.Count)"
+        }
+        $Pkg = $AppExe[0].DirectoryName
+        Pass "MSI administrative extract succeeded ($Pkg)"
+    } else {
+        Write-Host "==> Unpacking $(Split-Path -Leaf $TargetPkg) into $Work"
+        Expand-Archive -Path $TargetPkg -DestinationPath $Work
+        $Pkg = Join-Path $Work $PackageName
+        if (-not (Test-Path -PathType Container $Pkg)) { throw "archive does not contain top-level directory $PackageName\" }
+    }
     Push-Location $Pkg
     try {
         # 1. Checksums.
@@ -126,10 +157,11 @@ try {
         # Every MinGW runtime DLL beside the library has its own package/version line in the
         # notice and exactly the recorded licence files (shared with package-release.ps1).
         & (Join-Path $PSScriptRoot "check-mingw-licences.ps1") -NgspiceDir (Join-Path $Pkg "ngspice")
-        if (-not (Test-Path -PathType Leaf "THIRD_PARTY-RUST.txt")) {
-            Write-Host "WARN  THIRD_PARTY-RUST.txt is absent: Rust crate licence notices are an open release item (docs/release-plan.md)"
+        $rustNotices = Join-Path $Pkg "THIRD_PARTY-RUST.txt"
+        if (-not ((Test-Path -PathType Leaf $rustNotices) -and ((Get-Item $rustNotices).Length -gt 0))) {
+            throw "missing or empty: THIRD_PARTY-RUST.txt"
         }
-        Pass "licence, notice and source material present"
+        Pass "licence, notice and source material present (including THIRD_PARTY-RUST.txt)"
 
         # 3. Version and help.
         $v = (& .\omnia.exe version | Out-String).Trim()
@@ -208,7 +240,7 @@ try {
     } finally {
         Pop-Location
     }
-    Write-Host "release smoke test passed: $(Split-Path -Leaf $Archive)"
+    Write-Host "release smoke test passed: $(Split-Path -Leaf $TargetPkg)"
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Work
 }

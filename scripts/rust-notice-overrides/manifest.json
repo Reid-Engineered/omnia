@@ -1,0 +1,158 @@
+{
+  "block2 0.5.1": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+    "vcs_commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2"
+  },
+  "block2 0.6.2": {
+    "file": "objc2-modern.txt",
+    "note": "Crate LICENSE.md omits holders; preserves Steven Sheldon (earlier objc2 LICENSE.txt) and Mads Marquart (upstream HEAD LICENSE-MIT.txt).",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "b4167b582b2f75f9a1be75495c41b765344fd03c"
+  },
+  "equator 0.2.2": {
+    "file": "equator.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/equator/9d4107bdd6a75598aed4a60fe46200c9e9f4e653/LICENSE",
+    "vcs_commit": "9d4107bdd6a75598aed4a60fe46200c9e9f4e653"
+  },
+  "equator-macro 0.2.1": {
+    "file": "equator.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/equator/c9061f3da9a7cc53b0d388f26ab6bb95422823c3/LICENSE",
+    "vcs_commit": "c9061f3da9a7cc53b0d388f26ab6bb95422823c3"
+  },
+  "faer-traits 0.24.0": {
+    "file": "faer-traits.txt",
+    "source_url": "https://codeberg.org/sarah-quinones/faer/raw/commit/8dfcceee8eb3d81231366acc9d3f157ac5e7057a/LICENSE",
+    "vcs_commit": "8dfcceee8eb3d81231366acc9d3f157ac5e7057a"
+  },
+  "harfrust 0.5.2": {
+    "file": "harfrust.txt",
+    "source_url": "https://raw.githubusercontent.com/harfbuzz/harfrust/efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca/LICENSE",
+    "vcs_commit": "efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca"
+  },
+  "nano-gemm 0.2.2": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/806b012a6f5ee0615042bf64675180fb97ff2ccc/LICENSE",
+    "vcs_commit": "806b012a6f5ee0615042bf64675180fb97ff2ccc"
+  },
+  "nano-gemm-c32 0.2.1": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE",
+    "vcs_commit": "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7"
+  },
+  "nano-gemm-c64 0.2.1": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE",
+    "vcs_commit": "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7"
+  },
+  "nano-gemm-core 0.2.1": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE",
+    "vcs_commit": "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7"
+  },
+  "nano-gemm-f32 0.2.1": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE",
+    "vcs_commit": "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7"
+  },
+  "nano-gemm-f64 0.2.1": {
+    "file": "nano-gemm.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-ek/nano-gemm/d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7/LICENSE",
+    "vcs_commit": "d5f1cd77f0af31fb90aa0d128a76e2366c5dabc7"
+  },
+  "objc-sys 0.3.5": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+    "vcs_commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2"
+  },
+  "objc2 0.5.3": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt",
+    "vcs_commit": "5237cbf081d04ef75a1f6a207b4018e7c1ae7438"
+  },
+  "objc2 0.6.5": {
+    "file": "objc2-modern.txt",
+    "note": "Crate LICENSE.md omits holders; preserves Steven Sheldon (earlier objc2 LICENSE.txt) and Mads Marquart (upstream HEAD LICENSE-MIT.txt).",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df"
+  },
+  "objc2-app-kit 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "objc2-core-data 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "objc2-core-image 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "objc2-encode 4.1.0": {
+    "file": "objc2-modern.txt",
+    "note": "Crate LICENSE.md omits holders; preserves Steven Sheldon (earlier objc2 LICENSE.txt) and Mads Marquart (upstream HEAD LICENSE-MIT.txt).",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "8d214f5477365ffcbcbb7de058c86ed9a518efb7"
+  },
+  "objc2-foundation 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "objc2-foundation 0.3.2": {
+    "file": "objc2-modern.txt",
+    "note": "Crate LICENSE.md omits holders; preserves Steven Sheldon (earlier objc2 LICENSE.txt) and Mads Marquart (upstream HEAD LICENSE-MIT.txt).",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+  },
+  "objc2-metal 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "objc2-quartz-core 0.2.2": {
+    "file": "objc2-legacy.txt",
+    "source_url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+    "vcs_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8"
+  },
+  "plotters 0.3.7": {
+    "file": "plotters.txt",
+    "source_url": "https://raw.githubusercontent.com/plotters-rs/plotters/cb7791f6814024d85aa6f9968e73051a4b295bf0/LICENSE",
+    "vcs_commit": "cb7791f6814024d85aa6f9968e73051a4b295bf0"
+  },
+  "plotters-backend 0.3.7": {
+    "file": "plotters.txt",
+    "source_url": "https://raw.githubusercontent.com/plotters-rs/plotters/cb7791f6814024d85aa6f9968e73051a4b295bf0/LICENSE",
+    "vcs_commit": "cb7791f6814024d85aa6f9968e73051a4b295bf0"
+  },
+  "plotters-svg 0.3.7": {
+    "file": "plotters.txt",
+    "source_url": "https://raw.githubusercontent.com/plotters-rs/plotters/cb7791f6814024d85aa6f9968e73051a4b295bf0/LICENSE",
+    "vcs_commit": "cb7791f6814024d85aa6f9968e73051a4b295bf0"
+  },
+  "pulp-wasm-simd-flag 0.1.1": {
+    "file": "pulp.txt",
+    "source_url": "https://raw.githubusercontent.com/sarah-quinones/pulp/5eb07fd7b68edf0a5e19f71737d315f72a510295/LICENSE",
+    "vcs_commit": "5eb07fd7b68edf0a5e19f71737d315f72a510295"
+  },
+  "seahash 4.1.0": {
+    "file": "seahash.txt",
+    "note": "Authors ticki and Tom Almeida from Cargo.toml paired with upstream HEAD LICENSE text (commit 94b632ae omitted LICENSE).",
+    "source_url": "https://gitlab.redox-os.org/redox-os/seahash/-/raw/HEAD/LICENSE",
+    "vcs_commit": "94b632aeac099031c373599313d5b5f0acbbaec0"
+  },
+  "simd_helpers 0.1.0": {
+    "file": "simd_helpers.txt",
+    "note": "Upstream LICENSE (Copyright (c) 2019 Luca Barbato) added after commit ca1a2f84; matches Cargo.toml authors.",
+    "source_url": "https://raw.githubusercontent.com/lu-zero/simd_helpers/HEAD/LICENSE",
+    "vcs_commit": "ca1a2f84aa386d758e98f8a609d990263932fb85"
+  },
+  "taffy 0.15.0": {
+    "file": "taffy.txt",
+    "source_url": "https://raw.githubusercontent.com/DioxusLabs/taffy/eb6450694f33e2b7413e40677f230ff63f0fc194/LICENSE",
+    "vcs_commit": "eb6450694f33e2b7413e40677f230ff63f0fc194"
+  }
+}
