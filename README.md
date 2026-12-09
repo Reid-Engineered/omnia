@@ -31,14 +31,13 @@ See the [project roadmap](ROADMAP.md) for the overall path from the technical fo
 
 ## Installing and running
 
-Release archives are built by [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml)
-for Windows x86_64 (`.zip`), Linux x86_64 (`.tar.gz`) and macOS on Apple silicon (`.tar.gz`). No
-release has been published yet: the exact OS versions, signing, distribution and the Rust crate
-licence notices are still open owner decisions, tracked with the checklist in the
-[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). An archive needs no installer: unpack it and run
-`omnia-app` (the desktop application) or `omnia` (the command-line tool). Its `QUICKSTART.md`
-covers checksums, first run, the bundled ngspice engine and how to replace `libngspice` under the
-LGPL v2.1, section 6.
+Release packages (`0.1.0`) are built by [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml)
+for Windows 10/11 x86_64 (`.msi` installer and portable `.zip`), Linux x86_64 Wayland + Vulkan
+(`.tar.gz`), and macOS 13.0+ on both Apple silicon (`arm64`) and Intel (`x86_64`) (`.dmg` with
+`Omnia.app` and portable `.tar.gz`). Release validation status is tracked in the
+[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). Each
+package carries `QUICKSTART.md`, `THIRD_PARTY-RUST.txt`, the bundled ngspice engine and
+instructions for replacing `libngspice` under the LGPL v2.1, section 6.
 
 To build and run from source with the pinned toolchain (`rust-toolchain.toml`):
 
@@ -50,13 +49,13 @@ target/release/omnia-app examples/circuits/rc-lowpass.omnia
 The `ngspice` engine also needs a `libngspice` built by `scripts/build-ngspice.sh` (Linux, macOS)
 or `scripts/build-ngspice.ps1` (Windows), found beside `omnia-ngspice-worker` or named by
 `OMNIA_NGSPICE_LIB`; the `RIS-C` engine needs nothing else. `scripts/package-release.sh` and
-`scripts/package-release.ps1` build a release archive and, with `--smoke-test` / `-SmokeTest`,
-check it in a clean directory.
+`scripts/package-release.ps1` build the release packages (`.msi`, `.dmg`, `.zip`, `.tar.gz`) and,
+with `--smoke-test` / `-SmokeTest`, verify them in a clean temporary directory.
 
 ## Example circuits
 
 [`examples/circuits/`](https://github.com/Reid-Engineered/omnia/blob/main/examples/circuits/README.md) holds the circuits shipped in release
-archives (as `examples/` there): a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`,
+packages (as `examples/` there): a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`,
 −3 dB at 1 kHz) and a Wien bridge oscillator (`Transient`, about 720 Hz). Each is checked on every
 pull request on both engines.
 
@@ -64,8 +63,8 @@ pull request on both engines.
 
 The [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md#9-known-v1-limitations) lists them. Among them: the
 Multimeter's current and resistance modes are not populated yet, the Linux build opens windows on
-Wayland only, the archives are unsigned (macOS Gatekeeper and Windows show warnings), and there is
-no file compatibility promise yet.
+Wayland only, and `0.1.0` packages are unsigned (macOS Gatekeeper and Windows SmartScreen show
+warnings).
 
 Report problems with the [bug report form](https://github.com/Reid-Engineered/omnia/issues/new/choose).
 
@@ -94,5 +93,6 @@ The code in this repository is licensed under the [Apache License, Version 2.0](
 brand assets are trademarks of Reid-Engineered and are **not** covered by that licence — see
 [BRAND.md](BRAND.md).
 
-Third-party assets keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md): schematic symbols,
-icons, fonts, the adapted GPUI input example and the bundled SPICE models.
+Third-party assets keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic
+symbols, icons, fonts, ngspice, `RIS-C`, the adapted GPUI input example and bundled SPICE models)
+and [THIRD_PARTY-RUST.txt](THIRD_PARTY-RUST.txt) (compiled Rust crate licence notices).

@@ -1,22 +1,22 @@
-# Release archives for Omnia (ROADMAP.md stage 5, docs/release-plan.md; sim-plan.md SD12 /
+# Release packages for Omnia (ROADMAP.md stage 5, docs/release-plan.md; sim-plan.md SD12 /
 # SINV11; sim-roadmap.md S4.2).
 #
-# Builds, audits and smoke-tests a Windows (.zip), a Linux (.tar.gz) and a macOS (.tar.gz)
-# archive with scripts/package-release.{ps1,sh} --smoke-test.
+# Builds, audits and smoke-tests:
+#   - Windows x86_64: .msi installer (WiX v5) and portable .zip archive
+#   - Linux x86_64:   .tar.gz archive
+#   - macOS arm64:    .dmg disk image (Omnia.app) and portable .tar.gz archive (macos-latest)
+#   - macOS x86_64:   .dmg disk image (Omnia.app) and portable .tar.gz archive (macos-15-intel)
 #
-# Rust crate licence notices (release plan RQ2): the MIT, BSD and Apache-2.0 crates compiled into
-# the binaries require their notices whenever the binaries are redistributed, and a workflow
-# artifact is a redistribution. Until the owner's chosen mechanism commits THIRD_PARTY-RUST.txt
-# at the repository root, every job still builds and smoke-tests its archive but uploads nothing.
-# Once that file exists, the jobs ship it in the archives and upload them. A pushed `v*` tag also
-# checks that the tag matches the workspace version, requires the notices, and attaches the
-# archives and a combined checksum file to a *draft* GitHub release for the owner to review and
-# publish. Nothing here publishes a release by itself.
+# Rust crate licence notices (release plan RQ2, answered 2026-12-09): every job checks that the
+# committed THIRD_PARTY-RUST.txt matches Cargo.lock (`scripts/generate-rust-notices.py --check`)
+# and ships it inside every package. A pushed `v*` tag verifies that the tag matches the
+# workspace version and attaches all packages and a combined SHA256SUMS.txt to a *draft* GitHub
+# release for the owner to review and publish. Nothing here publishes a release by itself.
 #
 # Hosted runners have no interactive desktop GPU session, so the smoke tests run with
 # OMNIA_HEADLESS_CI=1: `omnia-app --frames 5` is skipped and reported, while --version/--help,
-# the binary audits and both simulation engines still run. The clean-install check on a desktop
-# session is a manual release-checklist step (docs/release-plan.md RC9).
+# the binary audits, MSI/DMG layout verification and both simulation engines still run. The
+# clean-install check on a desktop session is a manual release-checklist step (RC9).
 #
 # Git refs are read from the environment (GITHUB_REF, GITHUB_REF_NAME), never substituted into
 # script text.
@@ -52,10 +52,21 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
       # The smoke test drives `omnia serve` from scripts/release_smoke.py (standard library only).
-      - name: Set up Python for the smoke test
+      - name: Set up Python for notices check and smoke test
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Set up .NET and install WiX Toolset v5 for .msi packaging
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x"
+
+      - name: Install WiX CLI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$HOME\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -91,29 +102,29 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Build, package and smoke-test the Windows archive
-        id: package
+      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
+        run: python scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+
+      - name: Build, package (.msi + .zip) and smoke-test Windows release
         shell: pwsh
         env:
           MSYS_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          $extra = @{}
-          $notices = Test-Path -PathType Leaf THIRD_PARTY-RUST.txt
-          if ($notices) { $extra.RustNotices = "THIRD_PARTY-RUST.txt" }
-          if ($env:GITHUB_REF.StartsWith("refs/tags/v")) { $extra.RequireRustNotices = $true }
-          & scripts/package-release.ps1 -OutDir dist -MsysRoot $env:MSYS_ROOT -SmokeTest @extra
-          "notices=$($notices.ToString().ToLowerInvariant())" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          & scripts/package-release.ps1 `
+            -OutDir dist `
+            -MsysRoot $env:MSYS_ROOT `
+            -RustNotices THIRD_PARTY-RUST.txt `
+            -RequireRustNotices `
+            -RequireMsi `
+            -SmokeTest
 
-      - name: Report that the archive was not uploaded (no Rust crate notices yet, RQ2)
-        if: steps.package.outputs.notices != 'true'
-        run: echo "::notice::The Windows archive was built and smoke-tested but not uploaded; THIRD_PARTY-RUST.txt (release plan RQ2) is missing."
-
-      - name: Upload the Windows archive
-        if: steps.package.outputs.notices == 'true'
+      - name: Upload the Windows installer and archive
         uses: actions/upload-artifact@v4
         with:
           name: omnia-windows-x86_64
           path: |
+            dist/omnia-*-windows-*.msi
+            dist/omnia-*-windows-*.msi.sha256
             dist/omnia-*-windows-*.zip
             dist/omnia-*-windows-*.zip.sha256
           if-no-files-found: error
@@ -131,7 +142,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
-      - name: Set up Python for the smoke test
+      - name: Set up Python for notices check and smoke test
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -155,22 +166,18 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Build, package and smoke-test the Linux archive
-        id: package
-        run: |
-          extra=()
-          notices=false
-          if [ -f THIRD_PARTY-RUST.txt ]; then extra+=(--rust-notices THIRD_PARTY-RUST.txt); notices=true; fi
-          case "$GITHUB_REF" in refs/tags/v*) extra+=(--require-rust-notices) ;; esac
-          bash scripts/package-release.sh --out dist --smoke-test "${extra[@]}"
-          echo "notices=$notices" >> "$GITHUB_OUTPUT"
+      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
+        run: python3 scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
 
-      - name: Report that the archive was not uploaded (no Rust crate notices yet, RQ2)
-        if: steps.package.outputs.notices != 'true'
-        run: echo "::notice::The Linux archive was built and smoke-tested but not uploaded; THIRD_PARTY-RUST.txt (release plan RQ2) is missing."
+      - name: Build, package and smoke-test the Linux archive
+        run: |
+          bash scripts/package-release.sh \
+            --out dist \
+            --rust-notices THIRD_PARTY-RUST.txt \
+            --require-rust-notices \
+            --smoke-test
 
       - name: Upload the Linux archive
-        if: steps.package.outputs.notices == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: omnia-linux-x86_64
@@ -180,11 +187,22 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: Package and smoke-test (macos-latest)
-    runs-on: macos-latest
+    name: Package and smoke-test (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            runner: macos-latest
+            arch: arm64
+          - label: macos-x86_64
+            runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
       OMNIA_HEADLESS_CI: "1"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -192,7 +210,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
-      - name: Set up Python for the smoke test
+      - name: Set up Python for notices check and smoke test
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -208,30 +226,28 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch --locked
 
+      - name: Verify THIRD_PARTY-RUST.txt matches Cargo.lock (RQ2)
+        run: python3 scripts/generate-rust-notices.py --check THIRD_PARTY-RUST.txt
+
       # Fixtures for the cases the macOS linked-library audit must refuse (scripts/build-ngspice.sh).
       - name: Run the macOS audit regression checks
         run: bash scripts/test-build-ngspice-audit.sh
 
-      - name: Build, package and smoke-test the macOS archive
-        id: package
+      - name: Build, package (.dmg + .tar.gz) and smoke-test macOS release
         run: |
-          extra=()
-          notices=false
-          if [ -f THIRD_PARTY-RUST.txt ]; then extra+=(--rust-notices THIRD_PARTY-RUST.txt); notices=true; fi
-          case "$GITHUB_REF" in refs/tags/v*) extra+=(--require-rust-notices) ;; esac
-          bash scripts/package-release.sh --out dist --smoke-test "${extra[@]}"
-          echo "notices=$notices" >> "$GITHUB_OUTPUT"
+          bash scripts/package-release.sh \
+            --out dist \
+            --rust-notices THIRD_PARTY-RUST.txt \
+            --require-rust-notices \
+            --smoke-test
 
-      - name: Report that the archive was not uploaded (no Rust crate notices yet, RQ2)
-        if: steps.package.outputs.notices != 'true'
-        run: echo "::notice::The macOS archive was built and smoke-tested but not uploaded; THIRD_PARTY-RUST.txt (release plan RQ2) is missing."
-
-      - name: Upload the macOS archive
-        if: steps.package.outputs.notices == 'true'
+      - name: Upload the macOS disk image and archive
         uses: actions/upload-artifact@v4
         with:
-          name: omnia-macos-arm64
+          name: omnia-macos-${{ matrix.arch }}
           path: |
+            dist/omnia-*-macos-*.dmg
+            dist/omnia-*-macos-*.dmg.sha256
             dist/omnia-*-macos-*.tar.gz
             dist/omnia-*-macos-*.tar.gz.sha256
           if-no-files-found: error
@@ -245,7 +261,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download the archives
+      - name: Download the release packages
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -257,11 +273,11 @@ jobs:
           cat omnia-*.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      - name: Create a draft release with the archives
+      - name: Create a draft release with the packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
             --title "Omnia $GITHUB_REF_NAME" \
             --notes "Draft created by the release workflow. Complete the checklist in docs/release-plan.md before publishing." \
-            dist/omnia-*.zip dist/omnia-*.tar.gz dist/SHA256SUMS.txt
+            dist/omnia-*.msi dist/omnia-*.dmg dist/omnia-*.zip dist/omnia-*.tar.gz dist/SHA256SUMS.txt

@@ -1454,7 +1454,8 @@ fn resolve_lib_path(explicit: Option<&Path>, worker_bin: &Path) -> Option<PathBu
 
 /// Worker search order: an explicit path (no fallback when it is missing), then
 /// `OMNIA_NGSPICE_WORKER` when it names a file, then beside the executable, then the release
-/// bundle subdirectory beside the executable, then the executable's parent directory (Cargo's
+/// bundle subdirectory beside the executable, then the macOS `.app` bundle's
+/// `../Resources/ngspice` directory, then the executable's parent directory (Cargo's
 /// `target/<profile>/deps` test layout).
 fn find_worker_bin(explicit: Option<&Path>, env: &DiscoveryEnv) -> Option<PathBuf> {
     if let Some(p) = explicit {
@@ -1469,6 +1470,12 @@ fn find_worker_bin(explicit: Option<&Path>, env: &DiscoveryEnv) -> Option<PathBu
     let dir = env.exe_dir.as_deref()?;
     let mut candidates = vec![dir.join(name), dir.join(RELEASE_BUNDLE_SUBDIR).join(name)];
     if let Some(parent) = dir.parent() {
+        candidates.push(
+            parent
+                .join("Resources")
+                .join(RELEASE_BUNDLE_SUBDIR)
+                .join(name),
+        );
         candidates.push(parent.join(name));
     }
     candidates.into_iter().find(|c| c.is_file())
@@ -1805,6 +1812,25 @@ mod discovery_tests {
         let lib = root.touch(&format!("{RELEASE_BUNDLE_SUBDIR}/{}", lib_name()));
         let env = env_in(&root.0);
         let found_worker = find_worker_bin(None, &env).expect("worker found");
+        assert_eq!(found_worker, worker);
+        assert_eq!(find_lib_path(None, &found_worker, &env), Some(lib));
+    }
+
+    #[test]
+    fn app_bundle_layout_finds_resources_ngspice_worker_and_lib_without_env() {
+        let root = TempDir::new("app-bundle");
+        let macos_dir = root.0.join("Omnia.app/Contents/MacOS");
+        fs::create_dir_all(&macos_dir).expect("create MacOS dir");
+        let worker = root.touch(&format!(
+            "Omnia.app/Contents/Resources/{RELEASE_BUNDLE_SUBDIR}/{}",
+            worker_binary_name()
+        ));
+        let lib = root.touch(&format!(
+            "Omnia.app/Contents/Resources/{RELEASE_BUNDLE_SUBDIR}/{}",
+            lib_name()
+        ));
+        let env = env_in(&macos_dir);
+        let found_worker = find_worker_bin(None, &env).expect("worker found in Resources/ngspice");
         assert_eq!(found_worker, worker);
         assert_eq!(find_lib_path(None, &found_worker, &env), Some(lib));
     }

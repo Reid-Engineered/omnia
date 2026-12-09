@@ -39,6 +39,8 @@ param(
     [string]$MsysRoot = "C:\msys64",
     [string]$RustNotices = "",
     [switch]$RequireRustNotices,
+    [switch]$RequireMsi,
+    [switch]$SkipMsi,
     [switch]$SmokeTest
 )
 
@@ -260,6 +262,42 @@ $ArchiveSha = Get-Sha256Hex $Archive
 Write-Utf8Lf "$Archive.sha256" "$ArchiveSha  $PackageName.zip`n"
 Write-Host "==> Archive: $Archive ($ArchiveSha)"
 
+$Msi = ""
+if (-not $SkipMsi) {
+    $WixCmd = Get-Command wix -ErrorAction SilentlyContinue
+    if ($WixCmd) {
+        Write-Host "==> Building Windows installer (.msi) with WiX ($($WixCmd.Source))"
+        $WxsPath = Join-Path $RepoRoot "scripts\packaging\windows\Omnia.wxs"
+        $IconPath = Join-Path $RepoRoot "brand\omnia.ico"
+        if (-not (Test-Path -PathType Leaf $WxsPath)) { throw "WiX source not found: $WxsPath" }
+        if (-not (Test-Path -PathType Leaf $IconPath)) { throw "Windows icon not found: $IconPath" }
+        $WixArch = switch ($Arch) {
+            "x86_64" { "x64" }
+            "aarch64" { "arm64" }
+            default { throw "Unsupported WiX architecture: $Arch" }
+        }
+        $MsiVersion = ($Version -replace '-.*$', '')
+        $Msi = Join-Path $OutDirAbs "$PackageName.msi"
+        if (Test-Path $Msi) { Remove-Item -Force $Msi }
+        & $WixCmd.Source build -arch $WixArch `
+            -d "ProductVersion=$MsiVersion" `
+            -d "StageDir=$Stage" `
+            -d "IconPath=$IconPath" `
+            -o $Msi $WxsPath
+        if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit code $LASTEXITCODE)" }
+        $MsiSha = Get-Sha256Hex $Msi
+        Write-Utf8Lf "$Msi.sha256" "$MsiSha  $PackageName.msi`n"
+        Write-Host "==> Installer: $Msi ($MsiSha)"
+    } elseif ($RequireMsi) {
+        throw "-RequireMsi is set but 'wix' (WiX Toolset v5) is not on PATH (install with: dotnet tool install --global wix --version 5.0.2)"
+    } else {
+        Write-Warning "wix not found on PATH; skipping .msi build (pass -RequireMsi to fail when missing)"
+    }
+}
+
 if ($SmokeTest) {
     & (Join-Path $PSScriptRoot "smoke-test-release.ps1") -Archive $Archive -MsysRoot $MsysRoot
+    if ($Msi -ne "") {
+        & (Join-Path $PSScriptRoot "smoke-test-release.ps1") -Msi $Msi -MsysRoot $MsysRoot
+    }
 }

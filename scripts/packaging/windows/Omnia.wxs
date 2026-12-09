@@ -1,0 +1,71 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Omnia"
+           Manufacturer="Reid-Engineered"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="7B9E4C5E-8A3F-4D2B-9C1A-6E5F4D3C2B1A"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="OmniaIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="OmniaIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Reid-Engineered/omnia" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Omnia" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Omnia" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="OmniaCore" Directory="INSTALLFOLDER">
+      <Component Id="OmniaAppExe" Guid="9A8F6C2B-3D4E-4B5A-8F1C-2E3D4C5B6A7F">
+        <File Id="OmniaAppExeFile" Source="$(var.StageDir)\omnia-app.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuOmnia"
+                    Directory="ApplicationProgramsFolder"
+                    Name="Omnia"
+                    Description="Omnia schematic capture and circuit simulator"
+                    Icon="OmniaIcon"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Advertise="yes" />
+        </File>
+        <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                      Directory="ApplicationProgramsFolder"
+                      On="uninstall" />
+        <ProgId Id="Omnia.Schematic" Description="Omnia Schematic" Icon="OmniaIcon">
+          <Extension Id="omnia" ContentType="application/x-omnia-schematic">
+            <Verb Id="open" Command="Open" TargetFile="OmniaAppExeFile" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+      </Component>
+
+      <Component Id="OmniaPathEnv" Guid="4E2C8A1D-6F7B-49E3-A1C5-8B2D9E4F7A6C">
+        <RegistryValue Root="HKLM"
+                       Key="Software\Reid-Engineered\Omnia"
+                       Name="InstallFolder"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+        <Environment Id="OmniaPath"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Permanent="no"
+                     Part="last"
+                     Action="set"
+                     System="yes" />
+      </Component>
+
+      <Files Include="$(var.StageDir)\**">
+        <Exclude Files="$(var.StageDir)\omnia-app.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Omnia" Level="1">
+      <ComponentGroupRef Id="OmniaCore" />
+    </Feature>
+  </Package>
+</Wix>
