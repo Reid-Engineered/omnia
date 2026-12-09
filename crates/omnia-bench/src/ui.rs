@@ -5786,15 +5786,7 @@ mod tests {
         }
 
         fn drive_until_outcome(cx: &mut VisualTestContext, outcome: &Outcome) -> Value {
-            drive_until_outcome_within(cx, outcome, 450)
-        }
-
-        fn drive_until_outcome_within(
-            cx: &mut VisualTestContext,
-            outcome: &Outcome,
-            max_frames: usize,
-        ) -> Value {
-            for _ in 0..max_frames {
+            for _ in 0..400 {
                 cx.update(|window, cx| {
                     window.simulate_next_frame(cx);
                 });
@@ -5803,7 +5795,7 @@ mod tests {
                     return res.expect("driver succeeded");
                 }
             }
-            panic!("driver did not finish within {max_frames} simulated frames");
+            panic!("driver did not finish within 400 simulated frames");
         }
 
         #[test]

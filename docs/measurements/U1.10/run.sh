@@ -70,7 +70,7 @@ check_baloo() {
     if ps -eo comm= | grep -qE '^baloo_file_extr'; then
         fail "Baloo file indexer (baloo_file_extractor) is active; wait until idle or run 'balooctl6 suspend'"
     fi
-    local baloo_cmd="" status
+    local baloo_cmd="" status baloo_rc=0
     if command -v balooctl6 >/dev/null; then
         baloo_cmd=balooctl6
     elif command -v balooctl >/dev/null; then
@@ -78,10 +78,13 @@ check_baloo() {
     else
         return 0
     fi
-    status=$(LC_ALL=C "$baloo_cmd" status 2>&1) || fail "failed to query $baloo_cmd status"
+    status=$(LC_ALL=C "$baloo_cmd" status 2>&1) || baloo_rc=$?
     if grep -qE 'is (currently )?disabled|is not running|Indexer state: Suspended' <<< "$status"; then
         baloo_state=inactive
         return 0
+    fi
+    if (( baloo_rc != 0 )); then
+        fail "failed to query $baloo_cmd status (exit $baloo_rc): ${status//$'\n'/; }"
     fi
     if grep -qx 'Baloo File Indexer is running' <<< "$status" &&
        grep -qx 'Indexer state: Idle' <<< "$status" &&
