@@ -4580,12 +4580,13 @@ impl SimLiveWorker {
                                 let t = t_offset + s.t;
                                 if t > last_emitted_a {
                                     last_emitted_a = t;
-                                    let _ = scope_tx_a.push(Sample { t, y: s.y });
-                                    seen_a = true;
-                                    worker_shared
-                                        .samples_forwarded
-                                        .fetch_add(1, Ordering::Relaxed);
-                                    any = true;
+                                    if scope_tx_a.push(Sample { t, y: s.y }) {
+                                        seen_a = true;
+                                        worker_shared
+                                            .samples_forwarded
+                                            .fetch_add(1, Ordering::Relaxed);
+                                        any = true;
+                                    }
                                 }
                             }
                         }
@@ -4594,12 +4595,13 @@ impl SimLiveWorker {
                                 let t = t_offset + s.t;
                                 if t > last_emitted_b {
                                     last_emitted_b = t;
-                                    let _ = scope_tx_b.push(Sample { t, y: s.y });
-                                    seen_b = true;
-                                    worker_shared
-                                        .samples_forwarded
-                                        .fetch_add(1, Ordering::Relaxed);
-                                    any = true;
+                                    if scope_tx_b.push(Sample { t, y: s.y }) {
+                                        seen_b = true;
+                                        worker_shared
+                                            .samples_forwarded
+                                            .fetch_add(1, Ordering::Relaxed);
+                                        any = true;
+                                    }
                                 }
                             }
                         }
@@ -5160,7 +5162,7 @@ impl SimLiveDriver {
 
         let diagnostic_trace = self.trace.as_mut().map(FrameTrace::collect);
         let mut cfg = self.config.to_json();
-        cfg["ours_scope"] = json!("overlay+scope+driver");
+        cfg["ours_scope"] = json!("overlay+scope");
         if diagnostic_trace.is_some() {
             cfg["diagnostic_trace"] = json!(true);
         }
@@ -6441,10 +6443,7 @@ mod tests {
             let report = report.expect("sim-live driver finished within 400 frames");
             assert_eq!(report["config"]["script"], json!("sim-live"));
             assert_eq!(report["config"]["engine"], json!("risc"));
-            assert_eq!(
-                report["config"]["ours_scope"],
-                json!("overlay+scope+driver")
-            );
+            assert_eq!(report["config"]["ours_scope"], json!("overlay+scope"));
             assert_only_headless_warnings(&report);
             assert_eq!(report["metrics"]["sheet_paints"], json!(0));
             assert_eq!(

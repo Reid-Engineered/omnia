@@ -117,7 +117,7 @@ def make_sim_live_report(
     measured_consumed=(600, 600),
     measured_forwarded=5000,
     include_solver_error=True,
-    ours_scope="overlay+scope+driver",
+    ours_scope="overlay+scope",
 ):
     max_ms = max(max_ms, p99)
     engine = "ngspice" if case == "sim-live-ngspice" else "risc"
@@ -493,7 +493,7 @@ class GateTest(unittest.TestCase):
             ("sim-live-ngspice", {"measured_consumed": (0, 100)}),
             ("sim-live-ngspice", {"measured_forwarded": 0}),
             ("sim-live-ngspice", {"include_solver_error": False}),
-            ("sim-live-ngspice", {"ours_scope": "overlay+driver"}),
+            ("sim-live-ngspice", {"ours_scope": "overlay+scope+driver"}),
             ("sim-idle-ub4", {"modified_docs": 0}),
             ("sim-idle-ub4", {"fixed_sim_time_ms": None}),
             ("sim-idle-ub4", {"worker_pid": None}),
@@ -504,6 +504,63 @@ class GateTest(unittest.TestCase):
                 write_passing_campaign(root, phase_b_overrides={("s100", 1, case): ovr})
                 with self.assertRaises(ValueError, msg=f"{case} {ovr}"):
                     gate.summarize(root)
+
+    def test_boolean_schema_config_and_phase_c_lib_flag(self):
+        # Phase A JSON validator must reject booleans in schema or integer config fields (`True == 1`).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            pa_tar = root / "phase-a" / "raw.tar.gz"
+            with tarfile.open(pa_tar, "r:gz") as src:
+                entries = [(m.name, src.extractfile(m).read()) for m in src.getmembers() if m.isfile()]
+            with tarfile.open(pa_tar, "w:gz") as dst:
+                for name, data in entries:
+                    if name == "raw/01-sb3_wien_ngspice.json":
+                        obj = json.loads(data.decode("utf-8"))
+                        obj["schema"] = True
+                        data = json.dumps(obj).encode("utf-8")
+                    ti = tarfile.TarInfo(name)
+                    ti.size = len(data)
+                    dst.addfile(ti, io.BytesIO(data))
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root)
+            pa_tar = root / "phase-a" / "raw.tar.gz"
+            with tarfile.open(pa_tar, "r:gz") as src:
+                entries = [(m.name, src.extractfile(m).read()) for m in src.getmembers() if m.isfile()]
+            with tarfile.open(pa_tar, "w:gz") as dst:
+                for name, data in entries:
+                    if name == "raw/01-sb3_wien_ngspice.json":
+                        obj = json.loads(data.decode("utf-8"))
+                        obj["config"]["warmup"] = True
+                        data = json.dumps(obj).encode("utf-8")
+                    ti = tarfile.TarInfo(name)
+                    ti.size = len(data)
+                    dst.addfile(ti, io.BytesIO(data))
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+        # Phase B validators must reject booleans masquerading as integer `schema: 1`.
+        for case in ("sim-live-ngspice", "10k-pan-b4", "sim-idle-10k"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_passing_campaign(root)
+                path = root / "phase-b" / "s100" / f"{case}-1.json.gz"
+                obj = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+                obj["schema"] = True
+                path.write_bytes(gzip.compress(json.dumps(obj).encode("utf-8"), mtime=0))
+                with self.assertRaises(ValueError, msg=case):
+                    gate.summarize(root)
+
+        # Phase C headless cargo test invocations must pass `--lib` so integration bins do not overwrite release bench.
+        gate_src = (S44_DIR / "gate.py").read_text(encoding="utf-8")
+        headless_lines = [line for line in gate_src.splitlines() if "--features headless" in line]
+        self.assertGreaterEqual(len(headless_lines), 2)
+        for line in headless_lines:
+            self.assertIn("--lib", line)
 
     def test_phase_c_provenance_cargo_deny_and_integrity_reject(self):
         for check_name in ("sim_tests_sb7_sinv8", "cargo_deny", "sd12_ngspice_audit"):

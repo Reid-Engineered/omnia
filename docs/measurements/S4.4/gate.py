@@ -749,8 +749,8 @@ def run_invariants(bench, sim_bench, worker, ngspice_lib, output):
             [
                 "bash",
                 "-c",
-                '"$1" test --release --locked -p omnia-bench --features headless -- ui::tests::s4_4 && '
-                '"$1" test --release --locked -p omnia-bench --features headless -- headless_sim_ && '
+                '"$1" test --release --locked -p omnia-bench --lib --features headless -- ui::tests::s4_4 && '
+                '"$1" test --release --locked -p omnia-bench --lib --features headless -- headless_sim_ && '
                 '"$1" test --release --locked -p omnia-bench --lib -- sim::tests',
                 "bench_sim_and_s44",
                 cargo,
@@ -817,6 +817,30 @@ def integer_count(value):
     return value
 
 
+def is_schema_v1(report):
+    return isinstance(report, dict) and type(report.get("schema")) is int and report["schema"] == 1
+
+
+def exact_json_equal(actual, expected):
+    if type(actual) is bool or type(expected) is bool:
+        return type(actual) is type(expected) and actual is expected
+    if isinstance(expected, dict):
+        return (
+            isinstance(actual, dict)
+            and actual.keys() == expected.keys()
+            and all(exact_json_equal(actual[k], v) for k, v in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(exact_json_equal(a, e) for a, e in zip(actual, expected, strict=True))
+        )
+    if type(actual) in (int, float) and type(expected) in (int, float):
+        return actual == expected
+    return type(actual) is type(expected) and actual == expected
+
+
 def nearest_rank(sorted_vals, pct):
     idx = (len(sorted_vals) * pct + 99) // 100 - 1
     return sorted_vals[idx]
@@ -870,18 +894,18 @@ def validate_sim_live_report(report, case, scale, viewport):
         "window_logical": viewport,
         "scene_counts": False,
         "diagnostic_trace": True,
-        "ours_scope": "overlay+scope+driver",
+        "ours_scope": "overlay+scope",
     }
-    if report.get("kind") != "ui" or report.get("schema") != 1 or report.get("config") != expected_config:
+    if not is_schema_v1(report) or report.get("kind") != "ui" or not exact_json_equal(report.get("config"), expected_config):
         raise ValueError(f"unexpected sim-live config/schema: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
 
     frames = report["frames"]
     if (
         report["warnings"] != []
-        or frames["drawn"] != FRAMES
-        or frames["unmeasured"] != 0
-        or frames["on_time"] + frames["late"] != FRAMES
+        or integer_count(frames.get("drawn")) != FRAMES
+        or integer_count(frames.get("unmeasured")) != 0
+        or integer_count(frames.get("on_time")) + integer_count(frames.get("late")) != FRAMES
     ):
         raise ValueError(f"incomplete frame sampling or warnings: {frames}, {report['warnings']}")
 
@@ -936,11 +960,13 @@ def validate_b4_report(report, case, scale, viewport):
         "diagnostic_trace": True,
     }
     if (
-        report.get("kind") != "run"
-        or report.get("schema") != 1
-        or report.get("config") != expected_config
-        or report.get("scene_details")
-        != {"seed": 42, "parts": SCENE_10K_COUNTS[0], "wires": SCENE_10K_COUNTS[1]}
+        not is_schema_v1(report)
+        or report.get("kind") != "run"
+        or not exact_json_equal(report.get("config"), expected_config)
+        or not exact_json_equal(
+            report.get("scene_details"),
+            {"seed": 42, "parts": SCENE_10K_COUNTS[0], "wires": SCENE_10K_COUNTS[1]},
+        )
     ):
         raise ValueError(f"unexpected B4 config or scene_details: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
@@ -948,9 +974,9 @@ def validate_b4_report(report, case, scale, viewport):
     frames = report["frames"]
     if (
         report["warnings"] != []
-        or frames["drawn"] != FRAMES
-        or frames["unmeasured"] != 0
-        or frames["on_time"] + frames["late"] != FRAMES
+        or integer_count(frames.get("drawn")) != FRAMES
+        or integer_count(frames.get("unmeasured")) != 0
+        or integer_count(frames.get("on_time")) + integer_count(frames.get("late")) != FRAMES
     ):
         raise ValueError(f"incomplete frame sampling or warnings: {frames}, {report['warnings']}")
 
@@ -981,7 +1007,7 @@ def validate_sim_idle_report(report, case, scale, viewport):
         "settle_ms": IDLE_SETTLE_MS,
         "window_logical": viewport,
     }
-    if report.get("kind") != "idle" or report.get("schema") != 1 or report.get("config") != expected_config:
+    if not is_schema_v1(report) or report.get("kind") != "idle" or not exact_json_equal(report.get("config"), expected_config):
         raise ValueError(f"unexpected sim-idle config: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
 
@@ -1046,7 +1072,7 @@ def replay_phase_a(phase_a_dir):
     with tarfile.open(phase_a_dir / "raw.tar.gz", "r:gz") as tar:
         members = {m.name: m for m in tar.getmembers() if m.isfile()}
         for (pre, post), (rep, case) in zip(zip(records[::2], records[1::2], strict=True), expected_order, strict=True):
-            if pre["exit"] is not None or post["exit"] != 0:
+            if pre["exit"] is not None or type(post["exit"]) is not int or post["exit"] != 0:
                 raise ValueError(f"phase-a {rep:02d}-{case}: bad exit records {pre['exit']}, {post['exit']}")
             validate_conditions(pre["conditions"], None)
             validate_conditions(post["conditions"], None)
@@ -1064,9 +1090,9 @@ def replay_phase_a(phase_a_dir):
                 report = json.loads(tar.extractfile(members[json_name]).read().decode("utf-8"))
                 expected_cfg = CPU_JSON_CONFIGS[case]
                 if (
-                    report.get("schema") != 1
+                    not is_schema_v1(report)
                     or report.get("kind") != "sim"
-                    or report.get("config") != expected_cfg
+                    or not exact_json_equal(report.get("config"), expected_cfg)
                 ):
                     raise ValueError(
                         f"{json_name}: config/schema mismatch ({report.get('config')} != {expected_cfg})"
@@ -1115,7 +1141,7 @@ def replay_phase_b(phase_b_dir):
     for (pre, post), (tag, rep, case) in zip(zip(records[::2], records[1::2], strict=True), order, strict=True):
         scale, viewport = SCALES[tag]
         stem = phase_b_dir / tag / f"{case}-{rep}"
-        if pre["exit"] is not None or post["exit"] != 0:
+        if pre["exit"] is not None or type(post["exit"]) is not int or post["exit"] != 0:
             raise ValueError(f"{stem}: unexpected exit records {pre['exit']}, {post['exit']}")
         for rec in (pre, post):
             state = rec["conditions"]
@@ -1215,7 +1241,12 @@ def replay_phase_c(output, binary_before):
     ok = True
     for name in REQUIRED_INVARIANT_CHECKS:
         entry = checks.get(name)
-        entry_ok = bool(entry and entry.get("passed") is True and entry.get("exit_code") == 0)
+        entry_ok = bool(
+            entry
+            and entry.get("passed") is True
+            and type(entry.get("exit_code")) is int
+            and entry.get("exit_code") == 0
+        )
         ok &= entry_ok
         print(f"{'PASS' if entry_ok else 'FAIL'} {name}: {entry}")
     return ok
