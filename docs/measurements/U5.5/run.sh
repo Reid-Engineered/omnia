@@ -42,6 +42,9 @@ with open(sys.argv[1], "rb") as f:
     print(tomllib.load(f)["toolchain"]["channel"])
 ' rust-toolchain.toml 2>/dev/null || true)
 rustc_v=$(rustc --version 2>/dev/null || true)
+if [[ -n ${RUSTC-} || -n ${CARGO_BUILD_RUSTC-} ]]; then
+    fail 'unset RUSTC and CARGO_BUILD_RUSTC so Cargo uses the pinned rustc'
+fi
 if [[ -n $pinned_channel && $rustc_v != "rustc $pinned_channel "* ]]; then
     fail "expected rustc $pinned_channel from rust-toolchain.toml, got '$rustc_v'"
 fi
@@ -268,8 +271,9 @@ if not isinstance(events, list) or len(events) == 0:
     raise SystemExit(f"{tag}: empty or missing diagnostic_trace.events in {path}")
 if not isinstance(fg, list):
     raise SystemExit(f"{tag}: missing diagnostic_trace.foreground in {path}")
-if trace.get("journal_lost") != 0:
-    raise SystemExit(f"{tag}: diagnostic_trace.journal_lost={trace.get(\"journal_lost\")!r} in {path}")
+journal_lost = trace.get("journal_lost")
+if journal_lost != 0:
+    raise SystemExit(f"{tag}: diagnostic_trace.journal_lost={journal_lost!r} in {path}")
 ' "$1" "$2" || fail "diagnostic trace missing or incomplete for $2"
 }
 

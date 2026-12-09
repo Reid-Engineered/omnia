@@ -87,6 +87,7 @@ struct InstrumentAnimDriver {
     draws_before_warmup: u64,
     prev_stub_paints: u64,
     step: u32,
+    total_steps: u32,
     draws_start: u64,
     baseline: Option<Box<FrameDurationSnapshot>>,
     sheet_paints_start: u64,
@@ -115,6 +116,7 @@ impl InstrumentAnimDriver {
         trace: Option<FrameTrace>,
         outcome: Outcome,
     ) -> Self {
+        let total_steps = config.warmup.saturating_add(config.iterations);
         Self {
             config,
             kind: ANIM_INSTRUMENT_KIND,
@@ -130,6 +132,7 @@ impl InstrumentAnimDriver {
             draws_before_warmup: 0,
             prev_stub_paints: 0,
             step: 0,
+            total_steps,
             draws_start: 0,
             baseline: None,
             sheet_paints_start: 0,
@@ -310,7 +313,7 @@ impl InstrumentAnimDriver {
                     }
                     self.prev_stub_paints = paints_now;
                     if self.step < self.config.warmup {
-                        self.step += delta;
+                        self.step = self.step.saturating_add(delta);
                         if self.step >= self.config.warmup {
                             let snapshot = window.frame_duration_snapshot();
                             self.draws_start = snapshot.draw_duration_histogram.len();
@@ -333,8 +336,8 @@ impl InstrumentAnimDriver {
                         let counts = AllocCounts::now();
                         self.allocs.push(counts.since(self.previous_counts));
                         self.previous_counts = counts;
-                        self.step += delta;
-                        if self.step >= self.config.warmup + self.config.iterations {
+                        self.step = self.step.saturating_add(delta);
+                        if self.step >= self.total_steps {
                             let report = match self.build_measured_report(window, cx) {
                                 Ok(report) => report,
                                 Err(err) => return self.fail(err, window),
@@ -689,17 +692,21 @@ pub(crate) fn run_instrument_anim(config: UiConfig) -> Result<Value, String> {
         ));
     }
     let config = config.validate()?;
-    let tracing = std::env::var_os("OMNIA_BENCH_TRACE").is_some();
-    let enabled_trace = tracing && gpui::set_trace_enabled(true);
-
+    let total_steps = config
+        .iterations
+        .checked_add(config.warmup)
+        .ok_or_else(|| "--iterations + --warmup exceeds u32::MAX".to_string())?;
     let state = Rc::new(TempStateDir::new("ui-instrument-anim")?);
     let doc_value = build_doc(config.sheet, 0)?;
     let recovery_dir = state.recovery_dir();
     let state_for_app = state.clone();
 
+    let tracing = std::env::var_os("OMNIA_BENCH_TRACE").is_some();
+    let enabled_trace = tracing && gpui::set_trace_enabled(true);
+
     watchdog(
         "ui-instrument-anim",
-        Duration::from_secs(120 + u64::from(config.iterations + config.warmup) / 5),
+        Duration::from_secs(120 + u64::from(total_steps) / 5),
     );
     let result = run_shell_app("ui-instrument-anim", state.clone(), move |cx, outcome| {
         install_shell_globals(&state_for_app, false, cx)?;
@@ -776,6 +783,15 @@ mod tests {
         assert!(UiConfig { warmup: 0, ..ok }.validate().is_err());
         assert!(
             UiConfig {
+                iterations: 8,
+                warmup: u32::MAX - 5,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiConfig {
                 engine: Some(omnia_sim::EngineKind::RisC),
                 ..ok
             }
@@ -842,6 +858,15 @@ mod tests {
         assert!(
             crate::ui::ShellRunConfig {
                 script: crate::driver::Script::Zoom,
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            crate::ui::ShellRunConfig {
+                frames: 8,
+                warmup: u32::MAX - 5,
                 ..ok
             }
             .validate()

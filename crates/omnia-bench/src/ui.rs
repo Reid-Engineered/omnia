@@ -262,6 +262,9 @@ impl UiConfig {
             if self.warmup == 0 {
                 return Err("--script instrument-anim requires --warmup >= 1".into());
             }
+            if self.iterations.checked_add(self.warmup).is_none() {
+                return Err("--iterations + --warmup exceeds u32::MAX".into());
+            }
         }
         if self.script == UiScript::SimLive {
             if self.docs != 1 {
@@ -1327,7 +1330,9 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         | UiScript::Dialogs
         | UiScript::InstrumentDrag => 60 + u64::from(config.iterations + config.warmup) / 10,
         UiScript::Theme => 120 + u64::from(config.iterations + config.warmup) / 10,
-        UiScript::InstrumentAnim => 120 + u64::from(config.iterations + config.warmup) / 5,
+        UiScript::InstrumentAnim => {
+            120 + (u64::from(config.iterations) + u64::from(config.warmup)) / 5
+        }
         UiScript::SimLive => 120 + u64::from(config.iterations + config.warmup) / 5,
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
@@ -3933,6 +3938,9 @@ impl ShellRunConfig {
         if self.frames == 0 || self.warmup == 0 {
             return Err("--frames and --warmup must be at least 1".into());
         }
+        if self.frames.checked_add(self.warmup).is_none() {
+            return Err("--frames + --warmup exceeds u32::MAX".into());
+        }
         Ok(self)
     }
 }
@@ -4313,6 +4321,13 @@ impl ShellRunDriver {
                 // A touchpad pan under a still pointer, back and forth along a diagonal: the
                 // world point under the pointer, and so the cursor readout, moves every frame
                 // (a middle-button drag keeps it fixed).
+                let before_camera = self.config.instrument.map(|_| {
+                    doc.read(cx)
+                        .canvas()
+                        .read(cx)
+                        .camera()
+                        .world_to_screen(omnia_doc::Pt::ZERO)
+                });
                 let sign = if (step / SHELL_PAN_LEG).is_multiple_of(2) {
                     1.0
                 } else {
@@ -4327,6 +4342,22 @@ impl ShellRunDriver {
                     }),
                     cx,
                 );
+                if let Some(before) = before_camera {
+                    let after = doc
+                        .read(cx)
+                        .canvas()
+                        .read(cx)
+                        .camera()
+                        .world_to_screen(omnia_doc::Pt::ZERO);
+                    if (after.x - before.x).abs() < 1e-6 && (after.y - before.y).abs() < 1e-6 {
+                        return self.fail(
+                            format!(
+                                "instrumented pan scroll at step {step} did not move sheet camera"
+                            ),
+                            window,
+                        );
+                    }
+                }
             }
             Script::Zoom => {
                 let inward = (step / SHELL_ZOOM_HALF_PERIOD).is_multiple_of(2);
@@ -4533,7 +4564,10 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
     let enabled_trace = tracing && gpui::set_trace_enabled(true);
     watchdog(
         "run --shell",
-        Duration::from_secs(60) + Duration::from_millis(100) * (config.frames + config.warmup),
+        Duration::from_secs(60)
+            + Duration::from_millis(
+                100u64.saturating_mul(u64::from(config.frames) + u64::from(config.warmup)),
+            ),
     );
     let result = mount_shell(
         "run-shell",
