@@ -380,6 +380,10 @@ pub struct OverlayView {
     external_sheet: bool,
     /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
     always_draw_sprites: bool,
+    /// A `Tool::Select` double-press on a regular (non-instrument) part, waiting for its
+    /// release: [`OverlayEvent::PartActivated`] is emitted only when that press ends as a click,
+    /// never when it lifts into a drag or is cancelled (`t7_2_quick_select_then_drag...`).
+    pending_activation: Option<omnia_doc::PartId>,
 }
 
 impl EventEmitter<OverlayEvent> for OverlayView {}
@@ -430,6 +434,7 @@ impl OverlayView {
             navigation: None,
             external_sheet: false,
             always_draw_sprites: false,
+            pending_activation: None,
         }
     }
 
@@ -1225,6 +1230,31 @@ impl OverlayView {
         cx.notify();
     }
 
+    /// Applies `command` to this overlay's document as one undoable step, the way a tool
+    /// commits: a live gesture's preview is dropped first (C4), and an applied change goes
+    /// through [`ToolHost::doc_changed`] so the sheet repaints only its dirty region (D7) and
+    /// [`tool::CanvasHistoryEvent`] reaches the document's history subscribers (UD6). A refused
+    /// command changes nothing and is returned as the error; a validated no-op returns
+    /// `Ok(None)` and emits nothing.
+    pub fn apply_command(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Change>, omnia_doc::CommandError> {
+        if self.tools.holds_capture() || self.state.is_rubber_banding() || self.is_editing_label() {
+            self.end_gesture(GestureEndReason::HistoryStep, None, Some(cx));
+        }
+        let result = self.doc.update(cx, |doc, _| {
+            let before = doc.revision();
+            doc.apply(command)
+                .map(|change| (doc.revision() != before).then_some(change))
+        });
+        if let Ok(Some(change)) = &result {
+            self.doc_changed(change, cx);
+        }
+        result
+    }
+
     /// Applies D7's dirty-rectangle invalidation after a document command:
     /// notifies `SheetView` only when `change.dirty` intersects the visible viewport, prunes
     /// any removed items from hover/selection, and re-resolves net highlights (T4.4).
@@ -1323,6 +1353,15 @@ impl OverlayView {
         window: Option<&mut Window>,
         mut cx: Option<&mut Context<Self>>,
     ) -> bool {
+        // A pending double-click activation survives only a release that ends as a click: any
+        // other end, or a drag that lifted off its press point, drops it.
+        let lifted = matches!(
+            self.tools.state(),
+            tool::ToolState::Dragging(drag) if drag.is_lifted()
+        );
+        if lifted || !matches!(reason, GestureEndReason::Release { .. }) {
+            self.pending_activation = None;
+        }
         let handled = match reason {
             GestureEndReason::Release {
                 event,
@@ -1546,12 +1585,11 @@ impl OverlayView {
         handled
     }
 
-    fn is_primary_instrument_part(&self, id: omnia_doc::PartId, cx: &App) -> bool {
-        let doc = self.doc.read(cx);
-        let Some(part) = doc.part(id) else {
+    fn is_instrument_part(&self, id: omnia_doc::PartId, cx: &App) -> bool {
+        let Some(part) = self.doc.read(cx).part(id) else {
             return false;
         };
-        let is_instrument = if let Some(masks) = self.sheet.read(cx).masks() {
+        if let Some(masks) = self.sheet.read(cx).masks() {
             masks
                 .symbol_def(part.symbol)
                 .is_some_and(|def| def.class == omnia_symbols::SymbolClass::Instrument)
@@ -1559,10 +1597,17 @@ impl OverlayView {
             omnia_symbols::SymbolLibrary::builtin()
                 .try_get(part.symbol)
                 .is_some_and(|def| def.class == omnia_symbols::SymbolClass::Instrument)
-        };
-        if !is_instrument {
+        }
+    }
+
+    fn is_primary_instrument_part(&self, id: omnia_doc::PartId, cx: &App) -> bool {
+        if !self.is_instrument_part(id, cx) {
             return false;
         }
+        let doc = self.doc.read(cx);
+        let Some(part) = doc.part(id) else {
+            return false;
+        };
         !doc.parts().any(|(other_id, other)| {
             other.symbol == part.symbol
                 && (other.designator.as_ref(), other_id) < (part.designator.as_ref(), id)
@@ -1635,6 +1680,21 @@ impl OverlayView {
             cx.emit(OverlayEvent::PartActivated(id));
             return false;
         }
+        // A double-press on a regular part may still become a drag (quick select, then drag):
+        // remember it and decide at release (`ToolRequest::Click`).
+        let activation_candidate = if self.tools.tool() == tool::Tool::Select
+            && event.button == MouseButton::Left
+            && event.click_count == 2
+            && !event.modifiers.shift
+            && let Some(ItemId::Part(id)) =
+                self.state
+                    .hit_test_at(self.doc.read(cx), &self.camera, world)
+            && !self.is_instrument_part(id, cx)
+        {
+            Some(id)
+        } else {
+            None
+        };
         let outcome = self.tools.pointer_down_with_radii_and_modifiers(
             self.doc.read(cx),
             tool::doc_key(&self.doc),
@@ -1649,6 +1709,8 @@ impl OverlayView {
                 tool::ToolState::DraggingSegment(seg) => Some(ItemId::Wire(seg.wire)),
                 _ => None,
             };
+            self.pending_activation =
+                activation_candidate.filter(|&id| pressed == Some(ItemId::Part(id)));
             if let Some(pressed) = pressed {
                 // A press on an unselected item selects it; the drag then moves it alone.
                 let mut update = SelectionUpdate {
@@ -1809,6 +1871,7 @@ impl OverlayView {
             Some(window),
             Some(cx),
         );
+        self.pending_activation = None;
     }
 
     pub(crate) fn on_modifiers_changed(
@@ -1870,8 +1933,15 @@ impl ToolHost for OverlayView {
             ToolRequest::Click { item, base } => {
                 // T5.2: a click selects its item only on the document it was made on, and only if
                 // the item still exists there (another command may have deleted it mid-press).
+                let pending = self.pending_activation.take();
                 if tool::doc_key(&self.doc) == base.key && item_exists(self.doc.read(cx), item) {
                     self.set_selection([item], cx);
+                    // A double-press on a regular part that ended as a click activates it.
+                    if let ItemId::Part(id) = item
+                        && pending == Some(id)
+                    {
+                        cx.emit(OverlayEvent::PartActivated(id));
+                    }
                 }
             }
             ToolRequest::Place { symbol, at, orient } => {
@@ -4506,6 +4576,105 @@ mod tests {
         );
         let moved_at = cx.update(|_, cx| doc.read(cx).part(r1_id).unwrap().at);
         assert_eq!(moved_at, dest_pt, "quick select-then-drag must move R1");
+    }
+
+    /// A double-click (press and release without a drag) on a regular component in
+    /// `Tool::Select` selects it and emits `PartActivated` on release; a single click does not,
+    /// and the sheet is not repainted (UB3).
+    #[gpui::test]
+    fn double_click_regular_part_without_drag_emits_part_activated_on_release(
+        cx: &mut TestAppContext,
+    ) {
+        let (
+            OverlayFixture {
+                overlay,
+                doc,
+                sheet_notifies,
+                ..
+            },
+            cx,
+        ) = open_overlay(cx);
+        let activated: Rc<RefCell<Vec<omnia_doc::PartId>>> = Rc::new(RefCell::new(Vec::new()));
+        let activated_sub = activated.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&overlay, move |_, event: &OverlayEvent, _| {
+                if let OverlayEvent::PartActivated(part_id) = *event {
+                    activated_sub.borrow_mut().push(part_id);
+                }
+            })
+            .detach();
+        });
+        let g = GRID_NM;
+        let r1_pt = Pt { x: -6 * g, y: 0 };
+        let (r1_id, r1_at) = cx.update(|_, cx| {
+            doc.read(cx)
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, p)| (id, p.at))
+                .unwrap()
+        });
+        let r1_screen = screen_of(&overlay, cx, r1_pt);
+        let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+        sheet_notifies.set(0);
+        let sheet_paints_before = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        cx.simulate_mouse_move(r1_screen, None, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: r1_screen,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(r1_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            activated.borrow().is_empty(),
+            "a single click does not activate"
+        );
+
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: r1_screen,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        assert!(
+            activated.borrow().is_empty(),
+            "a regular part activates on release, never on the press"
+        );
+        cx.simulate_mouse_up(r1_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(activated.borrow().as_slice(), &[r1_id]);
+        cx.update(|window, cx| {
+            let view = overlay.read(cx);
+            assert_eq!(view.selection(), &[ItemId::Part(r1_id)]);
+            assert!(view.pending_activation.is_none());
+            assert!(!view.tools.holds_capture());
+            assert!(window.captured_hitbox().is_none());
+            assert_eq!(view.sheet_paint_count(cx), sheet_paints_before);
+            assert_eq!(doc.read(cx).part(r1_id).unwrap().at, r1_at, "no move");
+        });
+        assert_eq!(sheet_notifies.get(), 0);
+
+        // A double-press cancelled with Escape before release does not activate.
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: r1_screen,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.update(|window, cx| {
+            overlay.update(cx, |view, cx| {
+                view.end_gesture(GestureEndReason::Cancel, Some(window), Some(cx));
+            });
+        });
+        cx.simulate_mouse_up(r1_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(activated.borrow().as_slice(), &[r1_id], "cancelled press");
     }
 
     #[gpui::test]

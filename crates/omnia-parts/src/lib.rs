@@ -12,7 +12,7 @@ pub use catalog::{Catalog, LicenseInfo, PartDef, PartQuery, PartSummary, Provena
 pub use container::{
     LibraryError, LibrarySource, PackSummary, ResolvedPart, pack_olib, pack_opart,
 };
-pub use embed::{DefUpdateAvailable, PlaceError};
+pub use embed::{DefUpdateAvailable, PlaceError, rail_default_name};
 pub use hash::ContentHash;
 pub use schema::PartIdSlug;
 pub use spice::{Deck, DeckSource, DefKind, EntryKind, Extraction, MemSource, SpiceError, extract};

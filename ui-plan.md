@@ -536,6 +536,35 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - The Toolbox dock is left of the sheet. Spreadsheet and Results share the bottom dock and sit
   side by side when both are open. Sizes, limits and the sheet's minimum are UK11. Ctrl+1, 2 and
   3 toggle them, as the mockup's toggles show.
+- **Toolbox part inspector** (added 2026-12-09; drafts in `design/omnia.figcraft`, section
+  `07 · Part inspector (draft)`, Gray and Graphite, not yet signed off). The Toolbox dock's
+  content is `panels::inspector::PartInspector`, mounted with `StubPanel::set_content` (the
+  `dock-toolbox` selector, `KeyContext::Panel` and `PANEL_RADIUS` frame are unchanged). It shows
+  an empty state, a selection summary (several items, or one wire or label), or the one selected
+  part: header (definition name, else symbol name, and the binding: primitive kind, `.model`,
+  `.subckt` or unmodelled), Designator (`SetText`, empty refused inline), Value only when the
+  definition has no primary parameter (`SetText`), a Model switcher when the built-in catalog has
+  more than one entry for the part's symbol (sorted by name then `source_id`; applies
+  `Command::SetPartDef` to that part only, and a rail whose name is still its preset follows the
+  new preset in the same batch), and the parameters in `EmbeddedPartDef::params` order: reals and
+  ints as text fields parsed with `parse_value` and checked against `min`/`max`, text as a field,
+  bools as a switch, enums as pills, with Reset (`SetParam { value: None }`) beside each
+  override. Enter or focus-out commits a changed field as one `Doc::apply` through
+  `SheetCanvas::apply_command`, which hands it to the gesture owner's
+  `OverlayView::apply_command` (UINV14; the tool commit path, so history, modified state,
+  autosave, ERC and `SimController` staleness follow); invalid text shows an inline `role=alert` message in
+  `text/primary` with a `mark/conflict` border (3:1 non-text cue) and changes nothing; Esc
+  restores the document's value. Double-clicking a part that is not a primary instrument emits
+  `OverlayEvent::PartActivated` on release, only when the press did not lift into a drag; the
+  workspace opens the Toolbox if closed and focuses the primary parameter (else the first
+  editable parameter, else the designator). Primary instruments still activate on the press and
+  open their floating frame. The workspace feeds the inspector only while the Toolbox is open:
+  `Document` emits `DocumentEvent::SelectionTargetChanged` (single part or selection size)
+  only while tracking is on, `has_selection` stays the only selection input to `CommandState`,
+  and the inspector rebuilds fields only when the part, its definition or the document lineage
+  changes (a new revision of the same part updates texts and keeps focus and drafts). Focusing a
+  field refreshes the window once (UG15, UQ14); selection moves, drafts, errors and Esc paint
+  `SheetView` 0 times (UB3), and a closed inspector renders nothing (UB5).
 - Toggling is instant (UK12): no animated size changes, because an animated dock would resize
   the sheet every frame. A splitter drag changes the sheet's viewport and so repaints the sheet,
   at most once per frame (UB3).

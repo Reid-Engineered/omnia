@@ -1616,6 +1616,21 @@ impl SheetCanvas {
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.action_delete(window, cx);
     }
+
+    /// Applies `command` as one undoable edit through the gesture owner
+    /// ([`OverlayView::apply_command`]), so the shell's panels edit only through the canvas
+    /// (UINV14) on the same path tools commit through. Without an owner showing this canvas's
+    /// document nothing is applied and `Ok(None)` is returned.
+    pub fn apply_command(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Change>, omnia_doc::CommandError> {
+        match self.gesture_owner(cx) {
+            Some(overlay) => overlay.update(cx, |overlay, cx| overlay.apply_command(command, cx)),
+            None => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]

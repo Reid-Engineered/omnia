@@ -33,7 +33,9 @@ use crate::{
         compute_transfer_from_result, strip::STRIP_WIDTH,
     },
     key_target::KeyTargetRouter,
-    panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    panels::{
+        BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel, inspector::PartInspector,
+    },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
@@ -230,6 +232,8 @@ struct Sheet {
     last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
     results_panel: Entity<ResultsPanel>,
+    /// The Toolbox dock's part inspector; fed only while the Toolbox is open (UB5).
+    inspector: Entity<PartInspector>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     last_erc_version: Option<u64>,
@@ -396,6 +400,11 @@ impl Workspace {
         panels[Panel::Results as usize].update(cx, |panel, cx| {
             panel.set_content(results_panel.clone(), cx);
         });
+        // The part inspector replaces the Toolbox placeholder (`ui-plan.md` Toolbox inspector).
+        let inspector = cx.new(|_| PartInspector::new());
+        panels[Panel::Toolbox as usize].update(cx, |panel, cx| {
+            panel.set_content(inspector.clone(), cx);
+        });
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
             &sim_controller,
@@ -507,6 +516,7 @@ impl Workspace {
             last_pref_engine: default_engine,
             erc_bar,
             results_panel,
+            inspector,
             last_erc_version: None,
             scope_view: None,
             multimeter_view: None,
@@ -778,6 +788,10 @@ impl Workspace {
                 this.on_document_event(emitter, event, Some(window), cx);
             },
         );
+        let track = sheet.docks.toolbox;
+        document.update(cx, |document, cx| {
+            document.set_track_selection_target(track, cx)
+        });
         sheet.documents.push(document);
         sheet.doc_subscriptions.push(sub);
         let index = sheet.documents.len() - 1;
@@ -2138,6 +2152,12 @@ impl Workspace {
             return;
         };
         let is_active = sheet.active == Some(index);
+        if let DocumentEvent::SelectionTargetChanged(_) = event {
+            if is_active {
+                self.sync_inspector(cx);
+            }
+            return;
+        }
         if let DocumentEvent::PartActivated(part_id) = event {
             let kind = is_active
                 .then(|| {
@@ -2156,10 +2176,17 @@ impl Workspace {
                         })
                 })
                 .flatten();
-            if let (Some(kind), Some(window)) = (kind, window)
-                && self.action_enabled(crate::instruments::strip::spec_for(kind).id, cx)
-            {
-                self.open_live_instrument(kind, window, cx);
+            match (kind, window) {
+                (Some(kind), Some(window)) => {
+                    if self.action_enabled(crate::instruments::strip::spec_for(kind).id, cx) {
+                        self.open_live_instrument(kind, window, cx);
+                    }
+                }
+                // Any other part opens the Toolbox inspector on it and focuses its main field.
+                (None, Some(window)) if is_active => {
+                    self.inspect_part(*part_id, window, cx);
+                }
+                _ => {}
             }
             return;
         }
@@ -2306,6 +2333,54 @@ impl Workspace {
                     .update(cx, |bar, cx| bar.set_document(None, false, window, cx));
             }
         }
+        self.sync_inspector(cx);
+    }
+
+    /// Hands the active document to the Toolbox inspector. Does nothing while the Toolbox is
+    /// closed, so a closed inspector never renders (UB5); opening it syncs.
+    fn sync_inspector(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.docks.toolbox {
+            return;
+        }
+        let document = sheet
+            .active
+            .and_then(|index| sheet.documents.get(index))
+            .cloned();
+        sheet
+            .inspector
+            .update(cx, |inspector, cx| inspector.set_document(document, cx));
+    }
+
+    /// Opens the Toolbox (when closed), shows `part` in the inspector and focuses its primary
+    /// parameter, or its designator when it has none.
+    fn inspect_part(
+        &mut self,
+        part: omnia_doc::PartId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.sheet.as_ref().is_some_and(|sheet| sheet.docks.toolbox);
+        if !open {
+            self.toggle_panel(Panel::Toolbox, cx);
+        }
+        self.sync_inspector(cx);
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.docks.toolbox {
+            return;
+        }
+        sheet.inspector.update(cx, |inspector, cx| {
+            inspector.focus_primary(part, window, cx)
+        });
+    }
+
+    /// The Toolbox part inspector (tests and the agent host read it).
+    pub fn inspector(&self) -> Option<&Entity<PartInspector>> {
+        self.sheet.as_ref().map(|sheet| &sheet.inspector)
     }
 
     fn action_enabled(&self, id: &str, cx: &App) -> bool {
@@ -3122,6 +3197,15 @@ impl Workspace {
             state.results = docks.results;
             cx.notify();
         });
+        if panel == Panel::Toolbox {
+            // Selection-target events flow only while the inspector can show them (UB5).
+            for document in sheet.documents.clone() {
+                document.update(cx, |document, cx| {
+                    document.set_track_selection_target(docks.toolbox, cx);
+                });
+            }
+            self.sync_inspector(cx);
+        }
         cx.notify();
     }
 

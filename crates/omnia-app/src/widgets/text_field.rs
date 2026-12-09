@@ -41,6 +41,9 @@ pub struct TextField {
     cached: Option<CachedLine>,
     viewport: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
+    /// Inline validation failed: the border shows `mark/conflict` (a 3:1 non-text cue; the
+    /// message itself is drawn by the owner in `text/primary`, UD20).
+    invalid: bool,
     theme_observer: ThemeObserver,
 }
 
@@ -99,12 +102,25 @@ impl TextField {
             cached: None,
             viewport: None,
             scroll_x: px(0.),
+            invalid: false,
         }
     }
 
     /// The current field contents, including any in-progress IME composition.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Marks the field as failing validation (or clears it); notifies only on a change.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid != invalid {
+            self.invalid = invalid;
+            cx.notify();
+        }
+    }
+
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
     }
 
     /// Load a value and place the caret at the end without emitting Changed.
@@ -515,8 +531,15 @@ impl Render for TextField {
             .py(px(4.))
             .rounded(px(6.))
             .border(px(FOCUS_RING_WIDTH))
-            .border_color(theme::color(active.rule))
-            .focus(|style| style.border_color(theme::color(active.focus_ring)))
+            .map(|field| {
+                if self.invalid {
+                    field.border_color(theme::color(active.mark_conflict))
+                } else {
+                    field
+                        .border_color(theme::color(active.rule))
+                        .focus(|style| style.border_color(theme::color(active.focus_ring)))
+                }
+            })
             .bg(theme::color(active.bg_inset))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
