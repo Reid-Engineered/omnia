@@ -304,6 +304,8 @@ if [ "$os_tag" = "macos" ]; then
     install -m 644 "$stage/THIRD_PARTY-RUST.txt" "$dmg_stage/THIRD_PARTY-RUST.txt"
   fi
 
+  # Omit CFBundleDocumentTypes until omnia-app registers GPUI's Application::on_open_urls
+  # handler, otherwise Finder double-clicks launch without opening the clicked .omnia file.
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -335,19 +337,6 @@ if [ "$os_tag" = "macos" ]; then
   <string>${MACOSX_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key>
   <true/>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeExtensions</key>
-      <array>
-        <string>omnia</string>
-      </array>
-      <key>CFBundleTypeName</key>
-      <string>Omnia Schematic</string>
-      <key>CFBundleTypeRole</key>
-      <string>Editor</string>
-    </dict>
-  </array>
 </dict>
 </plist>
 EOF

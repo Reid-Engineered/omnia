@@ -19,20 +19,44 @@ platforms, known limitations and release checklist.
 
 ## Check the download
 
-For portable archives (`.tar.gz` / `.zip`) and Windows `.msi` installs, from the install or
-unpacked directory:
+Before installing, unpacking or removing macOS quarantine, verify the downloaded `.msi`, `.dmg`,
+`.zip` or `.tar.gz` file against the release's combined `SHA256SUMS.txt` (or workflow `.sha256`
+file) in the download folder:
 
 ```sh
-sha256sum -c SHA256SUMS.txt            # Linux
+sha256sum -c --ignore-missing SHA256SUMS.txt        # Linux
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt    # macOS (.dmg or .tar.gz)
+```
+
+```powershell
+# Windows PowerShell (.msi or .zip): prints True on match
+$pkg = "omnia-<ver>-windows-x86_64.msi"
+$line = Get-Content SHA256SUMS.txt | Where-Object { ($_ -split '  ', 2)[1] -eq $pkg }
+[bool]$line -and ((Get-FileHash -Algorithm SHA256 $pkg).Hash.ToLower() -eq ($line -split '  ', 2)[0])
+```
+
+After unpacking a portable archive or installing the Windows `.msi`, you can also verify every
+installed file from the install or unpacked directory:
+
+```sh
+sha256sum -c SHA256SUMS.txt            # Linux (.tar.gz)
 shasum -a 256 -c SHA256SUMS.txt        # macOS (.tar.gz)
 ```
 
 ```powershell
-# Windows PowerShell: every line must print True
+# Windows PowerShell (installed .msi or unpacked .zip): every line must print True
 Get-Content SHA256SUMS.txt | ForEach-Object {
   $hash, $file = $_ -split '  ', 2
   (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() -eq $hash
 }
+```
+
+For macOS `.dmg` installs (where `Omnia.app` has no top-level `SHA256SUMS.txt`), verify the app's
+ad-hoc seal and bundled ngspice manifest after copying `Omnia.app` to `/Applications`:
+
+```sh
+codesign --verify --strict /Applications/Omnia.app
+(cd /Applications/Omnia.app/Contents/Resources/ngspice && shasum -a 256 -c MANIFEST.sha256)
 ```
 
 ## What is in the package

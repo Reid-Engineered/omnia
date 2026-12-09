@@ -132,12 +132,8 @@ ls "$ngspice_root"/source/ngspice-*.tar.gz >/dev/null 2>&1 || die "missing the u
 grep -q "Apache License" "$doc_root/LICENSE" || die "LICENSE is not the Apache-2.0 text"
 grep -q "LGPLv2.1 section 6" "$ngspice_root/REPLACING-LIBNGSPICE.txt" || die "ngspice/REPLACING-LIBNGSPICE.txt lacks the LGPLv2.1 s.6 notice"
 grep -q "ngspice" "$doc_root/THIRD_PARTY.md" || die "THIRD_PARTY.md has no ngspice entry"
-if [ -s "$doc_root/THIRD_PARTY-RUST.txt" ]; then
-  pass "licence, notice and source material present (including THIRD_PARTY-RUST.txt)"
-else
-  echo "WARN  THIRD_PARTY-RUST.txt is absent: Rust crate licence notices are missing"
-  pass "licence, notice and source material present"
-fi
+[ -s "$doc_root/THIRD_PARTY-RUST.txt" ] || die "missing or empty: $doc_root/THIRD_PARTY-RUST.txt"
+pass "licence, notice and source material present (including THIRD_PARTY-RUST.txt)"
 
 # 3. Version and help.
 [ "$("$bin_root/omnia" version)" = "omnia $version" ] || die "omnia version printed '$("$bin_root/omnia" version)', expected 'omnia $version'"

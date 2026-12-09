@@ -36,7 +36,7 @@
         <RemoveFolder Id="RemoveApplicationProgramsFolder"
                       Directory="ApplicationProgramsFolder"
                       On="uninstall" />
-        <ProgId Id="Omnia.Schematic" Description="Omnia Schematic" Icon="OmniaIcon">
+        <ProgId Id="Omnia.Schematic" Description="Omnia Schematic" Icon="OmniaAppExeFile">
           <Extension Id="omnia" ContentType="application/x-omnia-schematic">
             <Verb Id="open" Command="Open" TargetFile="OmniaAppExeFile" Argument="&quot;%1&quot;" />
           </Extension>

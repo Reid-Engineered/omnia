@@ -48,6 +48,18 @@ NOTICE_PREFIXES = (
 )
 IGNORED_SUFFIXES = (".RS", ".TOML", ".JSON", ".C", ".H", ".SH", ".PY", ".YML", ".YAML")
 EXCLUDED_COPYLEFT_MARKERS = ("GPL", "AGPL", "LGPL", "CC0", "BSL")
+LICENSE_TEXT_MARKERS = (
+    "PERMISSION IS HEREBY GRANTED",
+    "APACHE LICENSE",
+    "REDISTRIBUTION AND USE",
+    "THIS SOFTWARE IS PROVIDED",
+    "PUBLIC DOMAIN",
+    "CREATIVE COMMONS",
+    "ISC LICENSE",
+    "BOOST SOFTWARE LICENSE",
+    "UNICODE",
+    "COPYRIGHT",
+)
 
 
 def die(msg: str) -> None:
@@ -162,6 +174,16 @@ def is_excluded_copyleft_file(path: Path, license_expr: str) -> bool:
     return False
 
 
+def looks_like_notice_text(path: Path, txt: str) -> bool:
+    """Reject empty files and one-line stubs (e.g. `../LICENSE` or SPDX expressions)."""
+    if not txt:
+        return False
+    if path.name.upper().startswith(("NOTICE", "COPYRIGHT", "AUTHORS")):
+        return True
+    upper = txt.upper()
+    return len(txt) >= 200 and any(marker in upper for marker in LICENSE_TEXT_MARKERS)
+
+
 def find_crate_notice_files(pkg: dict) -> list[Path]:
     manifest_dir = Path(pkg["manifest_path"]).parent
     if not manifest_dir.is_dir():
@@ -173,18 +195,24 @@ def find_crate_notice_files(pkg: dict) -> list[Path]:
     license_expr = pkg.get("license") or ""
     candidates: list[Path] = []
 
+    def maybe_add(path: Path) -> None:
+        resolved = path.resolve()
+        raw = resolved.read_text(encoding="utf-8", errors="replace")
+        if looks_like_notice_text(resolved, normalize_text(raw)):
+            candidates.append(resolved)
+
     if pkg.get("license_file"):
-        lf = (manifest_dir / pkg["license_file"]).resolve()
+        lf = manifest_dir / pkg["license_file"]
         if lf.is_file():
-            candidates.append(lf)
+            maybe_add(lf)
 
     for entry in sorted(manifest_dir.iterdir(), key=lambda p: p.name):
         if is_notice_file(entry) and not is_excluded_copyleft_file(entry, license_expr):
-            candidates.append(entry.resolve())
+            maybe_add(entry)
 
     # For git workspace members that store their LICENSE/THIRD_PARTY_NOTICES at the
     # repository root (e.g., RIS-C), fall back to the git root only when the crate
-    # directory itself has no license files.
+    # directory itself has no valid notice files.
     source = pkg.get("source") or ""
     if not candidates and source.startswith("git+"):
         for ancestor in list(manifest_dir.parents)[:4]:
@@ -193,7 +221,7 @@ def find_crate_notice_files(pkg: dict) -> list[Path]:
                     if is_notice_file(entry) and not is_excluded_copyleft_file(
                         entry, license_expr
                     ):
-                        candidates.append(entry.resolve())
+                        maybe_add(entry)
                 break
 
     seen: set[Path] = set()
@@ -309,7 +337,7 @@ def generate_notices(repo_root: Path) -> str:
             for path in files:
                 raw = path.read_text(encoding="utf-8", errors="replace")
                 txt = normalize_text(raw)
-                if not txt:
+                if not looks_like_notice_text(path, txt):
                     continue
                 h = sha256_text(txt)
                 bucket = text_buckets.setdefault(

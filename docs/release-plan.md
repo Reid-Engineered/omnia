@@ -208,27 +208,49 @@ Measured on macOS (Apple M1 Max, local build; certifies nothing): bridge 6.66667
 ## 8. Clean-install verification (manual, `RC9`)
 
 Run on a machine, or a fresh user account, that has never had Omnia, a Rust toolchain or ngspice
-installed, at the desktop, with other applications closed.
+installed, at the desktop, with other applications closed. `RC9` requires running the primary
+platform package (Windows `.msi`, Linux `.tar.gz`, macOS `.dmg`) and also supports verifying the
+portable `.zip` / `.tar.gz` archives.
 
-1. Download the archive. From a workflow run, its `<archive>.sha256` comes with it; from the
-   draft release, the release's `SHA256SUMS.txt` lists every archive. Check the archive's hash,
-   unpack it to a path with a space in it, and verify the archive's own `SHA256SUMS.txt` as
-   `QUICKSTART.md` shows. On macOS, follow `QUICKSTART.md` to clear the download quarantine and
-   record what Gatekeeper showed first.
+1. Download the candidate package (`.msi`, `.dmg`, `.zip` or `.tar.gz`). From a workflow run, its
+   `<package>.sha256` comes with it; from the draft release, the release's combined
+   `SHA256SUMS.txt` lists every package. Verify the downloaded file's SHA-256 first as
+   `QUICKSTART.md` shows, then prepare the installation by package type:
+   - **Windows `.msi`:** Run the `.msi` installer (record the Windows SmartScreen prompt), install
+     to `C:\Program Files\Omnia`, verify `SHA256SUMS.txt` inside the install folder, confirm the
+     Start Menu shortcut exists, confirm `omnia version` works in a new terminal via the
+     installer's machine `PATH` entry, and confirm `.omnia` is associated with `Omnia`.
+   - **Windows `.zip` / Linux `.tar.gz` / macOS `.tar.gz`:** Unpack to a path containing a space
+     and verify its internal `SHA256SUMS.txt` as `QUICKSTART.md` shows.
+   - **macOS `.dmg`:** Mount the `.dmg` and drag `Omnia.app` to `/Applications` (the `.dmg` has
+     no top-level `SHA256SUMS.txt`). Record what Gatekeeper showed on first open, then clear the
+     download quarantine as `QUICKSTART.md` shows and verify
+     `codesign --verify --strict /Applications/Omnia.app` and
+     `/Applications/Omnia.app/Contents/Resources/ngspice/MANIFEST.sha256`.
 2. Confirm no `OMNIA_NGSPICE_*` or `NGSPICE_LIB` variable is set.
-3. Run `omnia version` and `omnia-app --version`; they print the release version.
-4. Start `omnia-app`. The first-boot screen appears; both engine self-tests report passing.
-5. Open each example from `examples/`, run its analysis (section 7) on `ngspice` and on `RIS-C`,
-   and look at the Results dock and the instrument (Oscilloscope on the Wien example; place a
-   Multimeter and a Bode Plotter on the others).
+3. Run `omnia version` and `omnia-app --version` (`Omnia.app/Contents/MacOS/omnia{,-app}` on
+   macOS `.dmg` installs); they print the release version.
+4. Start `omnia-app` (or open `/Applications/Omnia.app`). The first-boot screen appears; both
+   engine self-tests report passing.
+5. Open each example from `examples/` (`Omnia.app/Contents/Resources/examples/` on `.dmg`), run
+   its analysis (section 7) on `ngspice` and on `RIS-C`, and look at the Results dock and the
+   instrument (Oscilloscope on the Wien example; place a Multimeter and a Bode Plotter on the
+   others).
 6. Build a small circuit from scratch, save it, quit, reopen it, and simulate it.
 7. Make an edit, end the process from the task manager or `kill -9`, restart, and accept the
    recovery copy (`UD9`).
-8. Run the repository's `scripts/smoke-test-release.{sh,ps1}` on the same archive at the desktop
-   (step 7 of section 5 runs here).
-9. Delete the unpacked directory and the per-user folders `QUICKSTART.md` names, then look for
-   any other file or folder named Omnia in the user profile and record it (the agent-connection
-   socket lives in the session runtime directory and goes away at logout).
+8. Run the repository's `scripts/smoke-test-release.{sh,ps1}` on the same downloaded package at
+   the desktop (step 7 of section 5 runs here).
+9. Remove the installed package and inspect cleanup by package type, then remove the per-user
+   folders `QUICKSTART.md` names and scan the user profile for any remaining file or folder named
+   Omnia (the agent-connection socket lives in the session runtime directory and goes away at
+   logout):
+   - **Windows `.msi`:** Uninstall via Windows Installed Apps or `msiexec /x`, confirm
+     `C:\Program Files\Omnia` and the Start Menu shortcut are removed, and verify in a new shell
+     and registry check that Windows Installer removed its machine `PATH` entry and `.omnia`
+     file association.
+   - **macOS `.dmg`:** Delete `/Applications/Omnia.app` and eject the mounted `.dmg` volume.
+   - **Portable archives (`.zip` / `.tar.gz`):** Delete the unpacked directory.
 
 Record the OS version, GPU and driver, display session and scale factor, and the result of each
 step.

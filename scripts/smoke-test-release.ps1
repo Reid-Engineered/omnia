@@ -151,10 +151,11 @@ try {
         # Every MinGW runtime DLL beside the library has its own package/version line in the
         # notice and exactly the recorded licence files (shared with package-release.ps1).
         & (Join-Path $PSScriptRoot "check-mingw-licences.ps1") -NgspiceDir (Join-Path $Pkg "ngspice")
-        if (-not (Test-Path -PathType Leaf "THIRD_PARTY-RUST.txt")) {
-            Write-Host "WARN  THIRD_PARTY-RUST.txt is absent: Rust crate licence notices are an open release item (docs/release-plan.md)"
+        $rustNotices = Join-Path $Pkg "THIRD_PARTY-RUST.txt"
+        if (-not ((Test-Path -PathType Leaf $rustNotices) -and ((Get-Item $rustNotices).Length -gt 0))) {
+            throw "missing or empty: THIRD_PARTY-RUST.txt"
         }
-        Pass "licence, notice and source material present"
+        Pass "licence, notice and source material present (including THIRD_PARTY-RUST.txt)"
 
         # 3. Version and help.
         $v = (& .\omnia.exe version | Out-String).Trim()
