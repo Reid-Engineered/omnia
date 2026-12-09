@@ -906,6 +906,7 @@ mod tests {
 
         #[test]
         fn headless_instrument_anim_driver_isolates_1k_sheet_allocates_zero_and_stops_on_close() {
+            let _guard = crate::alloc::lock_ours_tests();
             let state = TempStateDir::new("headless-instrument-anim").expect("temp dir");
             let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
 
@@ -1108,6 +1109,7 @@ mod tests {
 
         #[test]
         fn headless_shell_pan_with_animated_instrument_60hz_and_30hz_allocates_zero() {
+            let _guard = crate::alloc::lock_ours_tests();
             let frames = 12u32;
             let warmup = 3u32;
             for (rate, expected_stride) in [(InstrumentRate::Hz60, 1u64), (InstrumentRate::Hz30, 2)]

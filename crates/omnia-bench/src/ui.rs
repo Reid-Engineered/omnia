@@ -389,10 +389,16 @@ pub(crate) fn run_shell_app(
 ) -> Result<Value, String> {
     let outcome: Outcome = Rc::new(RefCell::new(None));
     let slot = outcome.clone();
+    #[cfg(target_os = "macos")]
+    let quit_what = what.to_string();
+    #[cfg(target_os = "macos")]
+    let quit_slot = outcome.clone();
     omnia_app::application().run(move |cx: &mut App| {
         let cleanup_state = state.clone();
         cx.on_app_quit(move |_| {
             cleanup_state.cleanup();
+            #[cfg(target_os = "macos")]
+            crate::harness::flush_macos_outcome(&quit_what, &quit_slot);
             async {}
         })
         .detach();
@@ -4042,6 +4048,45 @@ struct ShellRunDriver {
 }
 
 impl ShellRunDriver {
+    fn new(
+        config: ShellRunConfig,
+        shell: Entity<Shell>,
+        ws: Entity<Workspace>,
+        docs: Vec<Entity<Document>>,
+        trace: Option<FrameTrace>,
+        outcome: Outcome,
+    ) -> Self {
+        let frames = config.frames as usize;
+        Self {
+            config,
+            shell,
+            ws,
+            docs,
+            instrument_stub: None,
+            frame_opened: false,
+            erc_settled: false,
+            erc_deadline: None,
+            step: 0,
+            startup: 3,
+            anchor: None,
+            anchor_geometry: None,
+            baseline: None,
+            draws_before_warmup: 0,
+            draws_start: 0,
+            sheet_paints_start: 0,
+            renders_start: ShellRenderSnapshot::default(),
+            inst_layer_renders_start: 0,
+            stub_ticks_start: 0,
+            stub_paints_start: 0,
+            stub_renders_start: 0,
+            previous_counts: AllocCounts::now(),
+            allocs: Vec::with_capacity(frames),
+            started: Instant::now(),
+            trace,
+            outcome,
+        }
+    }
+
     fn total_sheet_paints(&self, cx: &App) -> u64 {
         self.docs
             .iter()
@@ -4471,34 +4516,14 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
         config.size,
         move |mounted, outcome, cx| {
             let trace = tracing.then(|| FrameTrace::new(cx));
-            let driver = Rc::new(RefCell::new(ShellRunDriver {
+            let driver = Rc::new(RefCell::new(ShellRunDriver::new(
                 config,
-                shell: mounted.shell,
-                ws: mounted.ws,
-                docs: mounted.docs,
-                instrument_stub: None,
-                frame_opened: false,
-                erc_settled: false,
-                erc_deadline: None,
-                step: 0,
-                startup: 3,
-                anchor: None,
-                anchor_geometry: None,
-                baseline: None,
-                draws_before_warmup: 0,
-                draws_start: 0,
-                sheet_paints_start: 0,
-                renders_start: ShellRenderSnapshot::default(),
-                inst_layer_renders_start: 0,
-                stub_ticks_start: 0,
-                stub_paints_start: 0,
-                stub_renders_start: 0,
-                previous_counts: AllocCounts::now(),
-                allocs: Vec::with_capacity(config.frames as usize),
-                started: Instant::now(),
+                mounted.shell,
+                mounted.ws,
+                mounted.docs,
                 trace,
                 outcome,
-            }));
+            )));
             (
                 driver,
                 ShellRunDriver::step as fn(&mut ShellRunDriver, &mut Window, &mut App) -> bool,
@@ -4559,34 +4584,14 @@ pub(crate) fn run_headless_shell_pan_instrument(
 
     let trace = Some(cx.update(|_, cx| FrameTrace::new(cx)));
     let outcome: Outcome = Rc::new(RefCell::new(None));
-    let driver = Rc::new(RefCell::new(ShellRunDriver {
+    let driver = Rc::new(RefCell::new(ShellRunDriver::new(
         config,
         shell,
         ws,
-        docs: vec![doc_handle],
-        instrument_stub: None,
-        frame_opened: false,
-        erc_settled: false,
-        erc_deadline: None,
-        step: 0,
-        startup: 3,
-        anchor: None,
-        anchor_geometry: None,
-        baseline: None,
-        draws_before_warmup: 0,
-        draws_start: 0,
-        sheet_paints_start: 0,
-        renders_start: ShellRenderSnapshot::default(),
-        inst_layer_renders_start: 0,
-        stub_ticks_start: 0,
-        stub_paints_start: 0,
-        stub_renders_start: 0,
-        previous_counts: AllocCounts::now(),
-        allocs: Vec::with_capacity(frames as usize),
-        started: Instant::now(),
+        vec![doc_handle],
         trace,
-        outcome: outcome.clone(),
-    }));
+        outcome.clone(),
+    )));
     cx.update(|window, _| schedule_driver(window, driver, ShellRunDriver::step));
 
     for _ in 0..400 {
@@ -6676,10 +6681,15 @@ mod tests {
             );
         }
 
-        /// Runs one `U4.7` chrome script on the headless shell and returns its report.
-        fn run_headless_chrome(what: &'static str, script: UiScript, iterations: u32) -> Value {
+        /// Runs one chrome script on the headless shell and returns its report.
+        fn run_headless_chrome_on(
+            what: &'static str,
+            sheet: Sheet,
+            script: UiScript,
+            iterations: u32,
+        ) -> Value {
             let state = TempStateDir::new(what).expect("temp dir");
-            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let doc = build_doc(sheet, 0).expect("doc");
             let mut app = TestAppContext::single();
             let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
@@ -6697,7 +6707,7 @@ mod tests {
             cx.run_until_parked();
             let outcome: Outcome = Rc::new(RefCell::new(None));
             let config = UiConfig {
-                sheet: Sheet::Stress(StressSheet::Parts1k),
+                sheet,
                 script,
                 docs: 1,
                 iterations,
@@ -6720,6 +6730,151 @@ mod tests {
             let report = drive_until_outcome(&mut cx, &outcome);
             assert!(recovery_dir_is_empty(&state.recovery_dir()));
             report
+        }
+
+        fn run_headless_chrome(what: &'static str, script: UiScript, iterations: u32) -> Value {
+            run_headless_chrome_on(
+                what,
+                Sheet::Stress(StressSheet::Parts1k),
+                script,
+                iterations,
+            )
+        }
+
+        fn run_headless_shell_run(
+            what: &'static str,
+            sheet: Sheet,
+            script: Script,
+            frames: u32,
+        ) -> Value {
+            let state = TempStateDir::new(what).expect("temp dir");
+            let doc = build_doc(sheet, 0).expect("doc");
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let docs = cx.update(|window, cx| {
+                let entity = cx.new(|_| doc);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                    })
+                    .expect("open tab");
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                vec![handle]
+            });
+            cx.run_until_parked();
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = ShellRunConfig {
+                sheet,
+                script,
+                frames,
+                warmup: 10,
+                size: SHELL_WINDOW,
+                instrument: None,
+            };
+            let driver = Rc::new(RefCell::new(ShellRunDriver::new(
+                config,
+                shell,
+                ws,
+                docs,
+                None,
+                outcome.clone(),
+            )));
+            cx.update(|window, _| schedule_driver(window, driver, ShellRunDriver::step));
+            let report = drive_until_outcome(&mut cx, &outcome);
+            assert!(recovery_dir_is_empty(&state.recovery_dir()));
+            report
+        }
+
+        #[test]
+        fn headless_menus_driver_opens_and_closes_each_menu_with_zero_sheet_paints() {
+            let iterations = (2 * MENU_KEYS.len()) as u32;
+            let report =
+                run_headless_chrome_on("headless-menus", Sheet::Empty, UiScript::Menus, iterations);
+            assert_eq!(report["config"]["script"], json!("menus"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["metrics"]["shell_sheet_paints"], json!(0));
+            assert_eq!(report["metrics"]["modality_paints"], json!(0));
+        }
+
+        #[test]
+        fn headless_panels_driver_toggles_each_dock_every_step() {
+            let report =
+                run_headless_chrome_on("headless-panels", Sheet::Empty, UiScript::Panels, 12);
+            assert_eq!(report["config"]["script"], json!("panels"));
+            assert_only_headless_warnings(&report);
+            assert!(
+                report["metrics"]["max_sheet_paints_per_frame"]
+                    .as_u64()
+                    .unwrap_or(u64::MAX)
+                    <= 1
+            );
+        }
+
+        #[test]
+        fn headless_chrome_hover_driver_sweeps_chrome_with_zero_sheet_paints() {
+            let report = run_headless_chrome_on(
+                "headless-chrome-hover",
+                Sheet::Empty,
+                UiScript::ChromeHover,
+                360,
+            );
+            assert_eq!(report["config"]["script"], json!("chrome-hover"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["metrics"]["shell_sheet_paints"], json!(0));
+            assert_eq!(report["metrics"]["modality_paints"], json!(0));
+        }
+
+        #[test]
+        fn headless_resize_driver_drags_toolbox_splitter_within_ub3() {
+            let report =
+                run_headless_chrome_on("headless-resize", Sheet::Empty, UiScript::Resize, 80);
+            assert_eq!(report["config"]["script"], json!("resize"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["details"]["toolbox_width"]["min"], json!(260.0));
+            assert_eq!(report["details"]["toolbox_width"]["max"], json!(420.0));
+            assert!(
+                report["metrics"]["max_sheet_paints_per_frame"]
+                    .as_u64()
+                    .unwrap_or(u64::MAX)
+                    <= 1
+            );
+        }
+
+        #[test]
+        fn headless_run_shell_pan_and_zoom_attribute_zero_overlay_allocs() {
+            let _guard = crate::alloc::lock_ours_tests();
+            for (label, sheet, script) in [
+                ("headless-pan-empty", Sheet::Empty, Script::Pan),
+                ("headless-zoom-empty", Sheet::Empty, Script::Zoom),
+                (
+                    "headless-pan-1k",
+                    Sheet::Stress(StressSheet::Parts1k),
+                    Script::Pan,
+                ),
+                (
+                    "headless-zoom-1k",
+                    Sheet::Stress(StressSheet::Parts1k),
+                    Script::Zoom,
+                ),
+            ] {
+                let report = run_headless_shell_run(label, sheet, script, 20);
+                assert_only_headless_warnings(&report);
+                assert_eq!(report["config"]["ours_scope"], json!("overlay"), "{label}");
+                assert_eq!(
+                    report["metrics"]["allocs_per_frame"]["ours"]["max"],
+                    json!(0.0),
+                    "UB5/Q5 {label}: {report}"
+                );
+                assert!(
+                    report["details"]["view_renders"]["readouts"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        >= 10,
+                    "readouts must update during {label}: {report}"
+                );
+            }
         }
 
         #[test]
@@ -6816,6 +6971,7 @@ mod tests {
 
         #[test]
         fn headless_sim_live_driver_streams_wien_to_xsc1_and_populates_results() {
+            let _guard = crate::alloc::lock_ours_tests();
             // S4.4 / SB5 / SB6: streams Wien output to XSC1 with Results open and 1k background.
             let state = TempStateDir::new("headless-sim-live").expect("temp dir");
             let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
