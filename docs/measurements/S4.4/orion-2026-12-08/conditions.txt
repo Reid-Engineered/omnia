@@ -1,0 +1,35 @@
+mode: remote: tailscaled kept running (active)
+commit 0dd49705319206bbfd74663d89305b904373077c
+rustc rustc 1.98.1 (48a229cea 2026-09-01)
+ngspice_lib /tmp/omnia-s44-ngspice/libngspice.so
+ngspice_build_stamp f2e461eca467ea35030da7a2a477724d5c130e29664ed132d81985df91b5086e
+sim_bench_bin /home/marcus/omnia/target/release/deps/sim-6d7759b4df60a6d2
+governors before: /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor:performance /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor:performance /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor:performance /sys/devices/system/cpu/cpu3/cpufreq/scaling_governor:performance 
+tailscaled before: kept running (active)
+kernel 7.2.7-arch1-1; started 2026-12-09T03:01:00Z
+baloo before:
+Baloo File Indexer is running
+Indexer state: Indexing file content
+Total files indexed: 100209
+Files waiting for content indexing: 1
+Files failed to index: 0
+Current size of index is 4.44 GiB
+SimulateUserActivity before inhibit: exit 0
+finished 2026-12-09T03:57:28Z, run_rc=0, gate_exit=2
+inhibition 6 s into inhibitor:
+PowerManagement.HasInhibit: true
+PolicyAgent.HasInhibition(1): true
+PolicyAgent.HasInhibition(4): true
+Brightness/dimming:
+[01;33m	Brightness control: [0;0msupported, set to 30% and dimming to 100%
+[01;33m	Automatic brightness: [0;0munsupported
+brightness/dimming after:
+[01;33m	Brightness control: [0;0msupported, set to 30% and dimming to 100%
+[01;33m	Automatic brightness: [0;0munsupported
+baloo after:
+Baloo File Indexer is running
+Indexer state: Idle
+Total files indexed: 100528
+Files waiting for content indexing: 0
+Files failed to index: 0
+Current size of index is 4.44 GiB
