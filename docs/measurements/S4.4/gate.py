@@ -486,7 +486,17 @@ def capture(scale=None):
 
 
 def validate_conditions(conditions, scale):
-    screen = conditions["panel"]
+    if not isinstance(conditions, dict):
+        raise ValueError(f"expected conditions object, got {type(conditions).__name__}")
+    screen = conditions.get("panel")
+    mains_online = conditions.get("mains_online")
+    governors = conditions.get("governor")
+    if (
+        not isinstance(screen, dict)
+        or not isinstance(mains_online, dict)
+        or not isinstance(governors, dict)
+    ):
+        raise ValueError(f"expected dict fields in conditions: {conditions!r}")
     size = screen.get("size")
     panel_scale = screen.get("scale")
     if (
@@ -500,17 +510,10 @@ def validate_conditions(conditions, scale):
         or not 59.9 <= screen["refreshRate"] <= 60.1
     ):
         raise ValueError(f"expected 1920x1080 60 Hz panel: {screen}")
-    if scale is not None:
-        if not number_equal(panel_scale, scale):
-            raise ValueError(f"panel scale mismatch: expected {scale!r}, got {panel_scale!r}")
-        check_conditions(conditions, scale)
-    else:
-        if "1" not in conditions["mains_online"].values():
-            raise ValueError("reference runs require AC power")
-    governors = conditions["governor"]
+    if "1" not in mains_online.values():
+        raise ValueError("reference runs require AC power")
     if (
-        not isinstance(governors, dict)
-        or len(governors) != 4
+        len(governors) != 4
         or not isinstance(conditions.get("processes"), list)
         or not conditions["processes"]
         or not isinstance(conditions.get("time_utc"), str)
@@ -525,6 +528,10 @@ def validate_conditions(conditions, scale):
         for line in dpms.splitlines()
     ):
         raise ValueError(f"expected active eDP-1 panel: {dpms!r}")
+    if scale is not None:
+        if not number_equal(panel_scale, scale):
+            raise ValueError(f"panel scale mismatch: expected {scale!r}, got {panel_scale!r}")
+        check_conditions(conditions, scale)
 
 
 def write_record(journal, case, phase, conditions, exit_code):
