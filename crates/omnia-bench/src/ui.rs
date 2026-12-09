@@ -94,12 +94,14 @@ pub enum UiScript {
     Dialogs,
     /// `U4.7` (UB3): drags a floating instrument frame by its header.
     InstrumentDrag,
+    /// `U5.5` (`T7.3` + `U4.1`): animated `InstrumentStub` inside `FloatingFrame` over a `1k` sheet.
+    InstrumentAnim,
     /// `S4.4` (SB5, SB6): live Wien simulation streaming into `XSC1` with `Results` open over `1k`.
     SimLive,
 }
 
 impl UiScript {
-    pub const NAMES: [&str; 13] = [
+    pub const NAMES: [&str; 14] = [
         "open",
         "save",
         "autosave",
@@ -112,6 +114,7 @@ impl UiScript {
         "popovers",
         "dialogs",
         "instrument-drag",
+        "instrument-anim",
         "sim-live",
     ];
 
@@ -129,6 +132,7 @@ impl UiScript {
             "popovers" => Ok(Self::Popovers),
             "dialogs" => Ok(Self::Dialogs),
             "instrument-drag" => Ok(Self::InstrumentDrag),
+            "instrument-anim" => Ok(Self::InstrumentAnim),
             "sim-live" => Ok(Self::SimLive),
             _ => Err(format!(
                 "unknown ui script `{name}` (available: {})",
@@ -151,6 +155,7 @@ impl UiScript {
             Self::Popovers => "popovers",
             Self::Dialogs => "dialogs",
             Self::InstrumentDrag => "instrument-drag",
+            Self::InstrumentAnim => "instrument-anim",
             Self::SimLive => "sim-live",
         }
     }
@@ -185,7 +190,7 @@ impl UiScript {
             Self::Menus => 180,
             // Ten passes over the three docks, each opened then closed.
             Self::Panels => 60,
-            Self::ChromeHover | Self::Resize | Self::SimLive => 600,
+            Self::ChromeHover | Self::Resize | Self::InstrumentAnim | Self::SimLive => 600,
             // Twenty switches, 30 frames apart.
             Self::Theme => 600,
             // 120 open and close pairs of the part picker popover.
@@ -205,7 +210,11 @@ impl UiScript {
             Self::Menus => 18,
             Self::Panels | Self::Dialogs => 6,
             Self::Popovers => 12,
-            Self::ChromeHover | Self::Resize | Self::Theme | Self::InstrumentDrag => 60,
+            Self::ChromeHover
+            | Self::Resize
+            | Self::Theme
+            | Self::InstrumentDrag
+            | Self::InstrumentAnim => 60,
             Self::SimLive => 600,
         }
     }
@@ -245,6 +254,14 @@ impl UiConfig {
             return Err(format!(
                 "--script theme requires --iterations >= {THEME_SWITCH_PERIOD} (one switch)"
             ));
+        }
+        if self.script == UiScript::InstrumentAnim {
+            if self.docs != 1 {
+                return Err("--script instrument-anim requires --docs 1".into());
+            }
+            if self.warmup == 0 {
+                return Err("--script instrument-anim requires --warmup >= 1".into());
+            }
         }
         if self.script == UiScript::SimLive {
             if self.docs != 1 {
@@ -316,12 +333,12 @@ impl ShellIdleConfig {
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-struct TempStateDir {
+pub(crate) struct TempStateDir {
     root: PathBuf,
 }
 
 impl TempStateDir {
-    fn new(tag: &str) -> Result<Self, String> {
+    pub(crate) fn new(tag: &str) -> Result<Self, String> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -340,11 +357,11 @@ impl TempStateDir {
         Self { root }
     }
 
-    fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         &self.root
     }
 
-    fn recovery_dir(&self) -> PathBuf {
+    pub(crate) fn recovery_dir(&self) -> PathBuf {
         self.root.join("recovery")
     }
 
@@ -361,9 +378,9 @@ impl Drop for TempStateDir {
 
 // ---- Shell app bootstrap -------------------------------------------------------------------
 
-type Outcome = Rc<RefCell<Option<Result<Value, String>>>>;
+pub(crate) type Outcome = Rc<RefCell<Option<Result<Value, String>>>>;
 
-fn run_shell_app(
+pub(crate) fn run_shell_app(
     what: &str,
     state: Rc<TempStateDir>,
     open: impl FnOnce(&mut App, Outcome) -> Result<(), String> + 'static,
@@ -388,7 +405,7 @@ fn run_shell_app(
         .unwrap_or_else(|| Err(format!("bench {what}: the app quit without a result")))
 }
 
-fn install_shell_globals(
+pub(crate) fn install_shell_globals(
     state: &TempStateDir,
     autosave_enabled: bool,
     cx: &mut App,
@@ -409,13 +426,17 @@ fn install_shell_globals(
     Ok(())
 }
 
-fn recovery_dir_is_empty(dir: &Path) -> bool {
+pub(crate) fn recovery_dir_is_empty(dir: &Path) -> bool {
     std::fs::read_dir(dir)
         .map(|mut it| it.next().is_none())
         .unwrap_or(true)
 }
 
-fn shell_window_options(size_logical: (f32, f32), cx: &App, unthrottled: bool) -> WindowOptions {
+pub(crate) fn shell_window_options(
+    size_logical: (f32, f32),
+    cx: &App,
+    unthrottled: bool,
+) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(size_logical.0), px(size_logical.1)), cx);
     let mut options = omnia_app::chrome::title_bar::window_options(bounds);
     options.window_min_size = Some(size(
@@ -434,7 +455,7 @@ fn shell_window_options(size_logical: (f32, f32), cx: &App, unthrottled: bool) -
     options
 }
 
-fn build_doc(sheet: Sheet, seed_offset: u64) -> Result<Doc, String> {
+pub(crate) fn build_doc(sheet: Sheet, seed_offset: u64) -> Result<Doc, String> {
     match sheet {
         Sheet::Empty => Ok(Doc::new()),
         Sheet::Stress(kind) => Ok(generate(kind, STRESS_SEED.wrapping_add(seed_offset))),
@@ -507,19 +528,19 @@ fn toggle_undo_redo_dirty(
 
 // ---- Histogram accumulator -----------------------------------------------------------------
 
-struct FrameAccumulator {
+pub(crate) struct FrameAccumulator {
     work: Histogram<u64>,
     draw: Histogram<u64>,
     dirty_to_present: Histogram<u64>,
     present_interval: Histogram<u64>,
-    on_time: u64,
-    late: u64,
-    unmeasured: u64,
+    pub(crate) on_time: u64,
+    pub(crate) late: u64,
+    pub(crate) unmeasured: u64,
     work_missed: u64,
 }
 
 impl FrameAccumulator {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             work: Histogram::new(3).expect("valid hdrhistogram precision"),
             draw: Histogram::new(3).expect("valid hdrhistogram precision"),
@@ -532,7 +553,7 @@ impl FrameAccumulator {
         }
     }
 
-    fn record_span(
+    pub(crate) fn record_span(
         &mut self,
         earlier: &FrameDurationSnapshot,
         later: &FrameDurationSnapshot,
@@ -606,7 +627,7 @@ impl FrameAccumulator {
         })
     }
 
-    fn write_metrics(
+    pub(crate) fn write_metrics(
         &self,
         metrics: &mut Map<String, Value>,
         window: &Window,
@@ -675,7 +696,7 @@ impl FrameAccumulator {
     }
 }
 
-struct SpanStats {
+pub(crate) struct SpanStats {
     max_frame_ms: f64,
 }
 
@@ -688,25 +709,25 @@ fn insert_summary(metrics: &mut Map<String, Value>, key: &str, summary: Option<S
 // ---- Shell view render snapshot (UB4 / UTC-idle) -------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ShellRenderSnapshot {
-    shell: u64,
-    modal: u64,
-    workspace: u64,
-    title_bar: u64,
-    menu_bar: u64,
-    toolbar: u64,
-    tab_strip: u64,
-    status_bar: u64,
-    readouts: u64,
-    toast_layer: u64,
-    instrument_strip: u64,
-    panels: u64,
-    canvases: u64,
-    sheet_paints: u64,
+pub(crate) struct ShellRenderSnapshot {
+    pub(crate) shell: u64,
+    pub(crate) modal: u64,
+    pub(crate) workspace: u64,
+    pub(crate) title_bar: u64,
+    pub(crate) menu_bar: u64,
+    pub(crate) toolbar: u64,
+    pub(crate) tab_strip: u64,
+    pub(crate) status_bar: u64,
+    pub(crate) readouts: u64,
+    pub(crate) toast_layer: u64,
+    pub(crate) instrument_strip: u64,
+    pub(crate) panels: u64,
+    pub(crate) canvases: u64,
+    pub(crate) sheet_paints: u64,
 }
 
 impl ShellRenderSnapshot {
-    fn capture(shell: &Entity<Shell>, cx: &App) -> Self {
+    pub(crate) fn capture(shell: &Entity<Shell>, cx: &App) -> Self {
         let s = shell.read(cx);
         let mut snap = Self {
             shell: s.render_count(),
@@ -756,7 +777,7 @@ impl ShellRenderSnapshot {
         snap
     }
 
-    fn delta(&self, earlier: &Self) -> Self {
+    pub(crate) fn delta(&self, earlier: &Self) -> Self {
         Self {
             shell: self.shell.saturating_sub(earlier.shell),
             modal: self.modal.saturating_sub(earlier.modal),
@@ -777,7 +798,7 @@ impl ShellRenderSnapshot {
         }
     }
 
-    fn total_view_renders(&self) -> u64 {
+    pub(crate) fn total_view_renders(&self) -> u64 {
         self.shell
             + self.modal
             + self.workspace
@@ -793,7 +814,7 @@ impl ShellRenderSnapshot {
             + self.canvases
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({
             "shell": self.shell,
             "modal": self.modal,
@@ -1298,6 +1319,7 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         | UiScript::Dialogs
         | UiScript::InstrumentDrag => 60 + u64::from(config.iterations + config.warmup) / 10,
         UiScript::Theme => 120 + u64::from(config.iterations + config.warmup) / 10,
+        UiScript::InstrumentAnim => 120 + u64::from(config.iterations + config.warmup) / 5,
         UiScript::SimLive => 120 + u64::from(config.iterations + config.warmup) / 5,
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
@@ -1314,11 +1336,12 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         | UiScript::Dialogs
         | UiScript::InstrumentDrag => run_chrome(config),
         UiScript::Theme => run_theme(config),
+        UiScript::InstrumentAnim => crate::instrument_anim::run_instrument_anim(config),
         UiScript::SimLive => run_sim_live(config),
     }
 }
 
-fn schedule_driver<D: 'static>(
+pub(crate) fn schedule_driver<D: 'static>(
     window: &Window,
     driver: Rc<RefCell<D>>,
     step_fn: fn(&mut D, &mut Window, &mut App) -> bool,
@@ -3478,7 +3501,10 @@ fn parse_keystroke(text: &'static str) -> Keystroke {
     Keystroke::parse(text).expect("bench keystrokes parse")
 }
 
-fn mouse_move(position: gpui::Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformInput {
+pub(crate) fn mouse_move(
+    position: gpui::Point<Pixels>,
+    pressed_button: Option<MouseButton>,
+) -> PlatformInput {
     PlatformInput::MouseMove(MouseMoveEvent {
         position,
         pressed_button,
@@ -3544,11 +3570,11 @@ fn mount_shell<D: 'static>(
     result
 }
 
-struct MountedShell {
-    shell: Entity<Shell>,
-    ws: Entity<Workspace>,
-    docs: Vec<Entity<Document>>,
-    recovery_dir: PathBuf,
+pub(crate) struct MountedShell {
+    pub(crate) shell: Entity<Shell>,
+    pub(crate) ws: Entity<Workspace>,
+    pub(crate) docs: Vec<Entity<Document>>,
+    pub(crate) recovery_dir: PathBuf,
 }
 
 fn run_chrome(config: UiConfig) -> Result<Value, String> {

@@ -16,6 +16,7 @@ pub mod follow;
 pub mod generate;
 pub mod harness;
 pub mod hover;
+pub mod instrument_anim;
 pub mod paint_probe;
 pub mod scene;
 #[cfg(feature = "headless")]
