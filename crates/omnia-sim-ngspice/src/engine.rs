@@ -25,8 +25,8 @@ pub const DEFAULT_BATCH_SIZE: u32 = 256;
 /// Configuration for [`NgspiceEngine`].
 #[derive(Debug, Clone)]
 pub struct NgspiceConfig {
-    /// Explicit path to `omnia-ngspice-worker`. If `None`, discovered from `OMNIA_NGSPICE_WORKER`
-    /// or adjacent to the current executable.
+    /// Explicit path to `omnia-ngspice-worker`. If `None`, discovered from `OMNIA_NGSPICE_WORKER`,
+    /// beside the current executable, in its [`RELEASE_BUNDLE_SUBDIR`], or in its parent directory.
     pub worker_bin: Option<PathBuf>,
     /// Explicit path to `libngspice` (`libngspice-0.dll` / `libngspice.so` / `libngspice.dylib`).
     /// If `None`, discovered from `OMNIA_NGSPICE_LIB`, `NGSPICE_LIB`, or adjacent to the worker.
@@ -1412,66 +1412,87 @@ fn lib_candidate_names() -> &'static [&'static str] {
     }
 }
 
+/// Subdirectory of the executable's directory that holds the audited `SD12` ngspice bundle
+/// (`omnia-ngspice-worker`, the replaceable `libngspice` and its licence and source material) in
+/// a release archive laid out by `scripts/package-release.{sh,ps1}` (`docs/release-plan.md`).
+pub const RELEASE_BUNDLE_SUBDIR: &str = "ngspice";
+
+/// Process inputs for worker and library discovery, captured once so the search order itself
+/// is a pure function that tests can drive without mutating the process environment.
+#[derive(Debug, Default, Clone)]
+struct DiscoveryEnv {
+    /// `OMNIA_NGSPICE_WORKER`.
+    worker_override: Option<PathBuf>,
+    /// `OMNIA_NGSPICE_LIB` then `NGSPICE_LIB`, in that priority order.
+    lib_overrides: Vec<PathBuf>,
+    /// Directory of the running executable (`std::env::current_exe`).
+    exe_dir: Option<PathBuf>,
+}
+
+impl DiscoveryEnv {
+    fn from_process() -> Self {
+        Self {
+            worker_override: std::env::var_os("OMNIA_NGSPICE_WORKER").map(PathBuf::from),
+            lib_overrides: ["OMNIA_NGSPICE_LIB", "NGSPICE_LIB"]
+                .iter()
+                .filter_map(|var| std::env::var_os(var).map(PathBuf::from))
+                .collect(),
+            exe_dir: std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        }
+    }
+}
+
 fn resolve_worker_bin(explicit: Option<&Path>) -> Option<PathBuf> {
-    if let Some(p) = explicit {
-        return p.is_file().then(|| p.to_path_buf());
-    }
-    if let Some(p) = std::env::var_os("OMNIA_NGSPICE_WORKER") {
-        let pb = PathBuf::from(p);
-        if pb.is_file() {
-            return Some(pb);
-        }
-    }
-    let name = worker_binary_name();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let direct = dir.join(name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        if let Some(parent) = dir.parent() {
-            let up = parent.join(name);
-            if up.is_file() {
-                return Some(up);
-            }
-        }
-    }
-    None
+    find_worker_bin(explicit, &DiscoveryEnv::from_process())
 }
 
 fn resolve_lib_path(explicit: Option<&Path>, worker_bin: &Path) -> Option<PathBuf> {
+    find_lib_path(explicit, worker_bin, &DiscoveryEnv::from_process())
+}
+
+/// Worker search order: an explicit path (no fallback when it is missing), then
+/// `OMNIA_NGSPICE_WORKER` when it names a file, then beside the executable, then the release
+/// bundle subdirectory beside the executable, then the executable's parent directory (Cargo's
+/// `target/<profile>/deps` test layout).
+fn find_worker_bin(explicit: Option<&Path>, env: &DiscoveryEnv) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return p.is_file().then(|| p.to_path_buf());
     }
-    for var in ["OMNIA_NGSPICE_LIB", "NGSPICE_LIB"] {
-        if let Some(p) = std::env::var_os(var) {
-            let pb = PathBuf::from(p);
-            if pb.is_file() {
-                return Some(pb);
-            }
-        }
-    }
-    let candidates = lib_candidate_names();
-    if let Some(dir) = worker_bin.parent() {
-        for name in candidates {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
+    if let Some(p) = &env.worker_override
+        && p.is_file()
     {
-        for name in candidates {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
+        return Some(p.clone());
     }
-    None
+    let name = worker_binary_name();
+    let dir = env.exe_dir.as_deref()?;
+    let mut candidates = vec![dir.join(name), dir.join(RELEASE_BUNDLE_SUBDIR).join(name)];
+    if let Some(parent) = dir.parent() {
+        candidates.push(parent.join(name));
+    }
+    candidates.into_iter().find(|c| c.is_file())
+}
+
+/// Library search order: an explicit path (no fallback when it is missing), then
+/// `OMNIA_NGSPICE_LIB` and `NGSPICE_LIB` when they name a file (the LGPLv2.1 s.6 replacement
+/// route), then beside the worker, then beside the executable.
+fn find_lib_path(
+    explicit: Option<&Path>,
+    worker_bin: &Path,
+    env: &DiscoveryEnv,
+) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    if let Some(p) = env.lib_overrides.iter().find(|p| p.is_file()) {
+        return Some(p.clone());
+    }
+    let dirs = [worker_bin.parent(), env.exe_dir.as_deref()];
+    dirs.into_iter()
+        .flatten()
+        .flat_map(|dir| lib_candidate_names().iter().map(move |name| dir.join(name)))
+        .find(|c| c.is_file())
 }
 
 struct SpawnedWorker {
@@ -1724,4 +1745,156 @@ pub fn pid_is_alive(pid: u32) -> io::Result<bool> {
         return Err(e);
     }
     Ok(code == STILL_ACTIVE)
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    //! Release-archive discovery (`SD12`, `SINV11`, `docs/release-plan.md`): a freshly unpacked
+    //! archive finds its co-located worker and `libngspice` with no environment variables, and
+    //! the `OMNIA_NGSPICE_*` overrides still take precedence for LGPLv2.1 s.6 replacement.
+
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "omnia-sim-ngspice-discovery-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn touch(&self, rel: &str) -> PathBuf {
+            let path = self.0.join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+            fs::write(&path, b"").expect("write file");
+            path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn lib_name() -> &'static str {
+        lib_candidate_names()[0]
+    }
+
+    fn env_in(exe_dir: &Path) -> DiscoveryEnv {
+        DiscoveryEnv {
+            exe_dir: Some(exe_dir.to_path_buf()),
+            ..DiscoveryEnv::default()
+        }
+    }
+
+    #[test]
+    fn release_layout_finds_bundle_subdir_worker_and_lib_without_env() {
+        let root = TempDir::new("bundle");
+        let worker = root.touch(&format!("{RELEASE_BUNDLE_SUBDIR}/{}", worker_binary_name()));
+        let lib = root.touch(&format!("{RELEASE_BUNDLE_SUBDIR}/{}", lib_name()));
+        let env = env_in(&root.0);
+        let found_worker = find_worker_bin(None, &env).expect("worker found");
+        assert_eq!(found_worker, worker);
+        assert_eq!(find_lib_path(None, &found_worker, &env), Some(lib));
+    }
+
+    #[test]
+    fn co_located_worker_and_lib_are_found_and_preferred_over_bundle_subdir() {
+        let root = TempDir::new("colocated");
+        let worker = root.touch(worker_binary_name());
+        let lib = root.touch(lib_name());
+        root.touch(&format!("{RELEASE_BUNDLE_SUBDIR}/{}", worker_binary_name()));
+        root.touch(&format!("{RELEASE_BUNDLE_SUBDIR}/{}", lib_name()));
+        let env = env_in(&root.0);
+        let found_worker = find_worker_bin(None, &env).expect("worker found");
+        assert_eq!(found_worker, worker);
+        assert_eq!(find_lib_path(None, &found_worker, &env), Some(lib));
+    }
+
+    #[test]
+    fn parent_directory_worker_is_found_for_cargo_test_layout() {
+        let root = TempDir::new("parent");
+        let worker = root.touch(worker_binary_name());
+        let deps = root.0.join("deps");
+        fs::create_dir_all(&deps).expect("create deps");
+        assert_eq!(find_worker_bin(None, &env_in(&deps)), Some(worker));
+    }
+
+    #[test]
+    fn env_overrides_win_over_co_located_files() {
+        let root = TempDir::new("override");
+        let bundled_worker = root.touch(worker_binary_name());
+        root.touch(lib_name());
+        let custom_worker = root.touch(&format!("custom/{}", worker_binary_name()));
+        let omnia_lib = root.touch(&format!("replacement/{}", lib_name()));
+        let ngspice_lib = root.touch(&format!("other/{}", lib_name()));
+
+        let mut env = env_in(&root.0);
+        env.worker_override = Some(custom_worker.clone());
+        env.lib_overrides = vec![omnia_lib.clone(), ngspice_lib.clone()];
+        assert_eq!(find_worker_bin(None, &env), Some(custom_worker));
+        assert_eq!(
+            find_lib_path(None, &bundled_worker, &env),
+            Some(omnia_lib),
+            "OMNIA_NGSPICE_LIB outranks NGSPICE_LIB and the bundled library"
+        );
+
+        env.lib_overrides = vec![ngspice_lib.clone()];
+        assert_eq!(
+            find_lib_path(None, &bundled_worker, &env),
+            Some(ngspice_lib)
+        );
+    }
+
+    #[test]
+    fn override_naming_no_file_falls_back_to_bundled_files() {
+        let root = TempDir::new("missing-override");
+        let worker = root.touch(worker_binary_name());
+        let lib = root.touch(lib_name());
+        let mut env = env_in(&root.0);
+        env.worker_override = Some(root.0.join("absent-worker"));
+        env.lib_overrides = vec![root.0.join("absent-lib")];
+        assert_eq!(find_worker_bin(None, &env), Some(worker.clone()));
+        assert_eq!(find_lib_path(None, &worker, &env), Some(lib));
+    }
+
+    #[test]
+    fn explicit_paths_win_and_do_not_fall_back() {
+        let root = TempDir::new("explicit");
+        let worker = root.touch(worker_binary_name());
+        root.touch(lib_name());
+        let explicit_lib = root.touch(&format!("explicit/{}", lib_name()));
+        let env = env_in(&root.0);
+        assert_eq!(find_worker_bin(Some(&worker), &env), Some(worker.clone()));
+        assert_eq!(
+            find_lib_path(Some(&explicit_lib), &worker, &env),
+            Some(explicit_lib)
+        );
+        let missing = root.0.join("missing");
+        assert_eq!(find_worker_bin(Some(&missing), &env), None);
+        assert_eq!(find_lib_path(Some(&missing), &worker, &env), None);
+    }
+
+    #[test]
+    fn nothing_found_reports_none() {
+        let root = TempDir::new("empty");
+        let env = env_in(&root.0);
+        assert_eq!(find_worker_bin(None, &env), None);
+        assert_eq!(
+            find_lib_path(None, &root.0.join(worker_binary_name()), &env),
+            None
+        );
+        assert_eq!(find_worker_bin(None, &DiscoveryEnv::default()), None);
+    }
 }

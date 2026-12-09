@@ -1,11 +1,18 @@
 use gpui::App;
 use std::{num::NonZeroU64, path::PathBuf, process::ExitCode, time::Duration};
 
+const USAGE: &str = "usage: omnia-app [--frames N] [--home] [paths...] | --version | --help";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CliArgs {
     frames: Option<NonZeroU64>,
     home: bool,
     paths: Vec<PathBuf>,
+    /// `--version`: print `omnia-app <version>` and exit without opening a window, so a release
+    /// smoke test can identify the binary on a machine with no display (`docs/release-plan.md`).
+    version: bool,
+    /// `--help`: print the usage and exit without opening a window.
+    help: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String> {
@@ -29,8 +36,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String>
             parsed.home = true;
             continue;
         }
+        if !after_double_dash && (arg == "--version" || arg == "-V") {
+            parsed.version = true;
+            continue;
+        }
+        if !after_double_dash && (arg == "--help" || arg == "-h") {
+            parsed.help = true;
+            continue;
+        }
         if !after_double_dash && arg.starts_with('-') {
-            return Err("usage: omnia-app [--frames N] [--home] [paths...]".into());
+            return Err(USAGE.into());
         }
         parsed.paths.push(PathBuf::from(arg));
     }
@@ -45,6 +60,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if cli.help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if cli.version {
+        println!("omnia-app {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let frames_remaining = cli.frames;
     let home = cli.home;
     let paths = if home && cli.paths.is_empty() {
@@ -84,8 +107,7 @@ mod tests {
             parse(&["--frames", "60"]),
             Ok(CliArgs {
                 frames: NonZeroU64::new(60),
-                home: false,
-                paths: Vec::new(),
+                ..CliArgs::default()
             })
         );
         assert_eq!(
@@ -94,18 +116,48 @@ mod tests {
                 frames: NonZeroU64::new(10),
                 home: true,
                 paths: vec![PathBuf::from("a.omnia"), PathBuf::from("b.omnia")],
+                ..CliArgs::default()
             })
         );
         assert_eq!(
             parse(&["--", "-weird.omnia"]),
             Ok(CliArgs {
-                frames: None,
-                home: false,
                 paths: vec![PathBuf::from("-weird.omnia")],
+                ..CliArgs::default()
             })
         );
         assert!(parse(&["--frames", "0"]).is_err());
         assert!(parse(&["--frames"]).is_err());
         assert!(parse(&["--unknown"]).is_err());
+    }
+
+    #[test]
+    fn parses_version_and_help_flags() {
+        for flag in ["--version", "-V"] {
+            assert_eq!(
+                parse(&[flag]),
+                Ok(CliArgs {
+                    version: true,
+                    ..CliArgs::default()
+                })
+            );
+        }
+        for flag in ["--help", "-h"] {
+            assert_eq!(
+                parse(&[flag]),
+                Ok(CliArgs {
+                    help: true,
+                    ..CliArgs::default()
+                })
+            );
+        }
+        assert_eq!(
+            parse(&["--", "--version"]),
+            Ok(CliArgs {
+                paths: vec![PathBuf::from("--version")],
+                ..CliArgs::default()
+            })
+        );
+        assert_eq!(parse(&["--unknown"]), Err(USAGE.to_owned()));
     }
 }

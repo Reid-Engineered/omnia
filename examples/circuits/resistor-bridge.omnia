@@ -1,0 +1,454 @@
+(
+    version: 3,
+    revision: 23,
+    part_defs: [
+        Some((
+            source_id: "omnia:ground",
+            content_hash: Some("9e5c6cf72b1b09704f4f02da1eb73c4712708c63b98b662663428e9e943cf11f"),
+            name: "Ground",
+            category: "Sources",
+            description: "Reference ground node (SPICE node 0)",
+            designator_prefix: "",
+            symbol: 2,
+            local_pins: [
+                (0, 0),
+            ],
+            local_bounds: ((-3048000, 0), (3048000, 6096000)),
+            pins: [
+                (
+                    number: "1",
+                    name: "gnd",
+                    role: Ground,
+                ),
+            ],
+            params: [],
+            primary_param: None,
+            sim: Primitive(
+                kind: Ground,
+                terminals: [
+                    0,
+                ],
+            ),
+        )),
+        Some((
+            source_id: "omnia:vsource-dc",
+            content_hash: Some("10e0a4b31b970de8e3cb238638b74e7ffc57056c9f3419848f93fcc265530882"),
+            name: "DC voltage source",
+            category: "Sources",
+            description: "Independent voltage source defaulting to a DC waveform",
+            designator_prefix: "V",
+            symbol: 7,
+            local_pins: [
+                (5080000, 0),
+                (-5080000, 0),
+            ],
+            local_bounds: ((-5080000, -5080000), (5080000, 5080000)),
+            pins: [
+                (
+                    number: "1",
+                    name: "+",
+                    role: Power,
+                ),
+                (
+                    number: "2",
+                    name: "-",
+                    role: Power,
+                ),
+            ],
+            params: [
+                (
+                    name: "ac_mag",
+                    label: "AC magnitude",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "ac_phase",
+                    label: "AC phase (deg)",
+                    kind: Real(
+                        unit: None,
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "ampl",
+                    label: "Sine amplitude",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "dc",
+                    label: "DC voltage",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "5",
+                        value: 5.0,
+                    ),
+                    optional: false,
+                ),
+                (
+                    name: "delay",
+                    label: "Delay",
+                    kind: Real(
+                        unit: Some("s"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "fall",
+                    label: "Pulse fall time",
+                    kind: Real(
+                        unit: Some("s"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "1u",
+                        value: 1e-6,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "freq",
+                    label: "Sine frequency",
+                    kind: Real(
+                        unit: Some("Hz"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "1k",
+                        value: 1000.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "offset",
+                    label: "Sine offset",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "period",
+                    label: "Pulse period",
+                    kind: Real(
+                        unit: Some("s"),
+                        min: Some(1e-12),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "1m",
+                        value: 0.001,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "rise",
+                    label: "Pulse rise time",
+                    kind: Real(
+                        unit: Some("s"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "1u",
+                        value: 1e-6,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "v1",
+                    label: "Pulse initial value",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "v2",
+                    label: "Pulse pulsed value",
+                    kind: Real(
+                        unit: Some("V"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "5",
+                        value: 5.0,
+                    ),
+                    optional: true,
+                ),
+                (
+                    name: "waveform",
+                    label: "Waveform",
+                    kind: Enum([
+                        "dc",
+                        "sin",
+                        "pulse",
+                    ]),
+                    default: Enum("dc"),
+                    optional: false,
+                ),
+                (
+                    name: "width",
+                    label: "Pulse width",
+                    kind: Real(
+                        unit: Some("s"),
+                        min: Some(0.0),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "500u",
+                        value: 0.0005,
+                    ),
+                    optional: true,
+                ),
+            ],
+            primary_param: Some("dc"),
+            sim: Primitive(
+                kind: VSource,
+                terminals: [
+                    0,
+                    1,
+                ],
+            ),
+        )),
+        Some((
+            source_id: "omnia:resistor",
+            content_hash: Some("9380e9b2ba061b2e7e74376795e9dc5150fef758933f7b7981e0d50ffa126e3d"),
+            name: "Resistor",
+            category: "Passives",
+            description: "Ideal linear two-terminal resistor",
+            designator_prefix: "R",
+            symbol: 5,
+            local_pins: [
+                (-5080000, 0),
+                (5080000, 0),
+            ],
+            local_bounds: ((-5080000, -5080000), (5080000, 5080000)),
+            pins: [
+                (
+                    number: "1",
+                    name: "a",
+                    role: Passive,
+                ),
+                (
+                    number: "2",
+                    name: "b",
+                    role: Passive,
+                ),
+            ],
+            params: [
+                (
+                    name: "resistance",
+                    label: "Resistance",
+                    kind: Real(
+                        unit: Some("ohm"),
+                        min: Some(1e-6),
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "10k",
+                        value: 10000.0,
+                    ),
+                    optional: false,
+                ),
+                (
+                    name: "tc1",
+                    label: "Linear tempco",
+                    kind: Real(
+                        unit: Some("1/K"),
+                        min: None,
+                        max: None,
+                    ),
+                    default: Real(
+                        raw: "0",
+                        value: 0.0,
+                    ),
+                    optional: true,
+                ),
+            ],
+            primary_param: Some("resistance"),
+            sim: Primitive(
+                kind: Resistor,
+                terminals: [
+                    0,
+                    1,
+                ],
+            ),
+        )),
+    ],
+    parts: [
+        Some((
+            symbol: 2,
+            at: (0, 0),
+            orient: 0,
+            designator: "",
+            value: "",
+            def: 0,
+            params: {},
+        )),
+        Some((
+            symbol: 7,
+            at: (30480000, 0),
+            orient: 0,
+            designator: "V1",
+            value: "10",
+            def: 1,
+            params: {
+                "dc": Real(
+                    raw: "10",
+                    value: 10.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (60960000, 0),
+            orient: 0,
+            designator: "R1",
+            value: "1k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "1k",
+                    value: 1000.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (91440000, 0),
+            orient: 0,
+            designator: "R2",
+            value: "2k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "2k",
+                    value: 2000.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (121920000, 0),
+            orient: 0,
+            designator: "R3",
+            value: "1k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "1k",
+                    value: 1000.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (152400000, 0),
+            orient: 0,
+            designator: "R4",
+            value: "2k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "2k",
+                    value: 2000.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (182880000, 0),
+            orient: 0,
+            designator: "R5",
+            value: "3k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "3k",
+                    value: 3000.0,
+                ),
+            },
+        )),
+        Some((
+            symbol: 5,
+            at: (213360000, 0),
+            orient: 0,
+            designator: "R6",
+            value: "4k",
+            def: 2,
+            params: {
+                "resistance": Real(
+                    raw: "4k",
+                    value: 4000.0,
+                ),
+            },
+        )),
+    ],
+    wires: [],
+    labels: [
+        Some(((0, 0), "com")),
+        Some(((35560000, 0), "vin")),
+        Some(((25400000, 0), "com")),
+        Some(((55880000, 0), "vin")),
+        Some(((66040000, 0), "vdiv")),
+        Some(((86360000, 0), "vdiv")),
+        Some(((96520000, 0), "com")),
+        Some(((116840000, 0), "vin")),
+        Some(((127000000, 0), "vleft")),
+        Some(((147320000, 0), "vleft")),
+        Some(((157480000, 0), "com")),
+        Some(((177800000, 0), "vin")),
+        Some(((187960000, 0), "vright")),
+        Some(((208280000, 0), "vright")),
+        Some(((218440000, 0), "com")),
+    ],
+)
