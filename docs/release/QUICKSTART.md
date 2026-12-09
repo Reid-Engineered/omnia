@@ -122,7 +122,7 @@ simulator preference chooses between them.
 
 ## Command line
 
-From an unpacked portable archive or Windows install directory:
+From an unpacked portable archive on Linux or macOS:
 
 ```sh
 ./omnia version
@@ -131,6 +131,18 @@ printf '%s\n' \
   '{"id":1,"op":"open","params":{"path":"rc-lowpass.omnia"}}' \
   '{"id":2,"op":"sim_erc","params":{"doc_id":"d1"}}' \
   | ./omnia serve --root examples
+```
+
+From a Windows PowerShell prompt in the install or unpacked directory (`C:\Program Files\Omnia`
+for `.msi` installs):
+
+```powershell
+.\omnia.exe version
+.\omnia.exe help
+@(
+  '{"id":1,"op":"open","params":{"path":"rc-lowpass.omnia"}}'
+  '{"id":2,"op":"sim_erc","params":{"doc_id":"d1"}}'
+) | .\omnia.exe serve --root examples
 ```
 
 From a macOS `.dmg` install in `/Applications/Omnia.app`:

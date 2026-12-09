@@ -66,7 +66,7 @@ Choose supported platforms, package the app and simulation dependencies, validat
 
 **Planning needed:** a release checklist with concrete platform, packaging, and validation ownership.
 
-**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC2`–`RC5`, `RC7`–`RC9`, `RC11`) close with evidence.
+**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC2`–`RC12`) close with evidence.
 
 ## 6. Grow from a reliable baseline
 

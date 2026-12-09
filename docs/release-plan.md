@@ -8,9 +8,10 @@ are not used anywhere else in the repository.
 
 Stage 5 is **not complete**. It is complete only when every `RC` item below holds with linked
 evidence. All six owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 and are recorded
-below; the remaining gates are the UI performance gates (`RC2`), Windows golden baselines (`RC3`),
-CI/Orion release-bundle runs (`RC4`, `RC5`, `RC8`), manual clean installs (`RC9`) and final
-tagging/publication (`RC11`).
+below; the remaining open items (`RC2`–`RC12`) are the UI performance gates (`RC2`), Windows
+golden baselines (`RC3`), CI/Orion release-bundle runs (`RC4`, `RC5`, `RC8`), licence,
+compatibility, documentation and macOS hygiene verification (`RC6`, `RC7`, `RC10`, `RC12`),
+manual clean installs (`RC9`) and final tagging/publication (`RC11`).
 
 Sources this plan relies on: `sim-plan.md` `SD12` and `SINV11` (bundled ngspice licensing and
 build hygiene), `sim-roadmap.md` `S4.2` and `HS2` (bundle packaging, signed 2026-12-08 with

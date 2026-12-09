@@ -35,8 +35,10 @@ Release packages (`0.1.0`) are built by [`.github/workflows/release.yml`](https:
 for Windows 10/11 x86_64 (`.msi` installer and portable `.zip`), Linux x86_64 Wayland + Vulkan
 (`.tar.gz`), and macOS 13.0+ on both Apple silicon (`arm64`) and Intel (`x86_64`) (`.dmg` with
 `Omnia.app` and portable `.tar.gz`). Release validation status is tracked in the
-[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). Each
-package carries `QUICKSTART.md`, `THIRD_PARTY-RUST.txt`, the bundled ngspice engine and
+[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). Read the
+[quick start (`QUICKSTART.md`)](https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md)
+before installing to verify download checksums; each package also carries `QUICKSTART.md`,
+`THIRD_PARTY-RUST.txt`, the bundled ngspice engine and
 instructions for replacing `libngspice` under the LGPL v2.1, section 6.
 
 To build and run from source with the pinned toolchain (`rust-toolchain.toml`):
