@@ -2387,9 +2387,17 @@ mod tests {
                 );
             });
             let recorded = events.lock().unwrap();
-            assert!(
-                recorded.contains(&SimEvent::RunFailed(expected_failure.clone())),
-                "expected RunFailed({expected_failure:?}) in {recorded:?}"
+            let run_failed: Vec<&SimFailure> = recorded
+                .iter()
+                .filter_map(|event| match event {
+                    SimEvent::RunFailed(failure) => Some(failure),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                run_failed,
+                vec![&expected_failure],
+                "expected exactly one RunFailed({expected_failure:?}) in {recorded:?}"
             );
         }
     }
