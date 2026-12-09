@@ -292,3 +292,9 @@ Newest last.
   with a stubbed ID-only listing). `check-mingw-licences.ps1` requires the licence directory to be
   `mingw-runtime-<package>` for the package on the same line. The Windows smoke test reports the
   DLL precedence check as skipped when a bundle ships no MinGW runtime DLLs.
+- **2026-12-08 · fourth review round:** The macOS audit compares each dependency's complete
+  install name (the `otool -l` `name` field without its `(offset N)` suffix), so a name with
+  spaces such as `/usr/lib/libSystem.B.dylib extra` fails instead of being truncated to an
+  allowlisted prefix. `check-mingw-licences.ps1` accepts only MSYS2 package-name characters and
+  reads the licence directory it derives from the package with `-LiteralPath`, so a notice cannot
+  point the check at another directory.

@@ -230,7 +230,15 @@ audit_macos_binary() {
   fi
   deps="$(printf '%s\n' "$listing" | awk '
     $1 == "cmd" { dep = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/) }
-    $1 == "name" && dep { print $2; dep = 0 }
+    $1 == "name" && dep {
+      # The complete install name: everything between "name " and the trailing "(offset N)",
+      # so a name containing spaces is compared whole, never truncated to its first word.
+      line = $0
+      sub(/^[ \t]*name /, "", line)
+      sub(/ \(offset [0-9]+\)[ \t]*$/, "", line)
+      print line
+      dep = 0
+    }
   ')"
   echo "--- dependency load commands (otool -l) ---"
   printf '%s\n' "$deps"
@@ -246,7 +254,7 @@ audit_macos_binary() {
   bad="$(printf '%s\n' "$deps" | grep -vE "$regex" || true)"
   if [ -n "$bad" ]; then
     echo "FAIL: non-allowlisted dynamic libraries in $(basename "$file") (SD12/SINV11):"
-    printf '  %s\n' $bad
+    printf '%s\n' "$bad" | sed 's/^/  /'
     status=1
   fi
   if command -v nm >/dev/null 2>&1; then

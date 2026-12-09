@@ -36,7 +36,9 @@ if (-not (Test-Path -PathType Leaf $NoticePath)) {
 }
 $Notice = @(Get-Content $NoticePath)
 foreach ($dll in $RuntimeDlls) {
-    $pattern = "^\s+$([regex]::Escape($dll.Name)) : (\S+) (\S+) -> licenses/(mingw-runtime-[^/]+)/ \((\d+) files\)$"
+    # Package names are MSYS2 package names: letters, digits and @ . _ + - only (no separators),
+    # so the directory derived from one cannot point anywhere else.
+    $pattern = "^\s+$([regex]::Escape($dll.Name)) : ([A-Za-z0-9@._+-]+) (\S+) -> licenses/(mingw-runtime-[A-Za-z0-9@._+-]+)/ \((\d+) files\)$"
     $line = @($Notice | Where-Object { $_ -match $pattern }) | Select-Object -First 1
     if (-not $line) {
         throw "MinGW-RUNTIME-NOTICE.txt has no package/version/licence line for $($dll.Name)"
@@ -50,8 +52,11 @@ foreach ($dll in $RuntimeDlls) {
     if ($dirName -ne "mingw-runtime-$package") {
         throw "$($dll.Name): notice names package $package but points at licenses\$dirName"
     }
-    $licDir = Join-Path $NgspiceDir "licenses\$dirName"
-    $files = @(Get-ChildItem -Path $licDir -Recurse -File -ErrorAction SilentlyContinue)
+    $licDir = Join-Path (Join-Path $NgspiceDir "licenses") "mingw-runtime-$package"
+    $files = @()
+    if (Test-Path -LiteralPath $licDir -PathType Container) {
+        $files = @(Get-ChildItem -LiteralPath $licDir -Recurse -File)
+    }
     if ($files.Count -eq 0 -or $files.Count -ne $expected) {
         throw "$($dll.Name): expected $expected licence files of $package $version in licenses\$dirName, found $($files.Count)"
     }
