@@ -7,7 +7,8 @@ reporting. Ids in this file use the `R` prefix (`RQ` open questions, `RC` checkl
 are not used anywhere else in the repository.
 
 Stage 5 is **not complete**. It is complete only when every `RC` item below holds with linked
-evidence, and the open owner decisions (`RQ1`–`RQ6`) have dated answers. Until then this plan
+evidence, and the open owner decisions (`RQ1`–`RQ6`) have dated answers. `RQ1` is partly answered:
+the owner made macOS a supported platform on 2026-12-08. Until then this plan
 records proposed defaults, marked as proposals, and the tooling builds release *candidates*.
 
 Sources this plan relies on: `sim-plan.md` `SD12` and `SINV11` (bundled ngspice licensing and
@@ -24,10 +25,10 @@ here with its date, and ROADMAP.md's "Decisions still open" is updated to match.
 
 | Id | Question | Proposal (not decided) | Blocks |
 | --- | --- | --- | --- |
-| `RQ1` | Which operating systems and versions are supported at launch? (ROADMAP.md "Decisions still open") | Windows x86_64 and Linux x86_64 as release targets, matching the `SD12` bundle targets. Minimum versions to be set by the owner: Windows 10 or 11 x64; on Linux, the glibc baseline of the build image (`ubuntu-latest` today) with Wayland or X11 and a Vulkan driver. macOS stays a developer/source platform. | `RC1`, `RC9`, `RC10` |
+| `RQ1` | Which operating systems and versions are supported at launch? (ROADMAP.md "Decisions still open") | **Partly answered (owner, 2026-12-08): macOS must be included as a supported platform**, beside Windows and Linux. Still open, with proposals: Windows 10 or 11 x64; Linux x86_64 at the glibc baseline of the build image (`ubuntu-latest` today) with Wayland and a Vulkan driver (X11 is not built today: `omnia-app` enables only GPUI's `wayland` backend on Linux, so X11 support is a separate decision); macOS on Apple silicon (`macos-latest`, arm64) at a minimum version to be set, with Intel Macs undecided. | `RC1`, `RC9`, `RC10` |
 | `RQ2` | Who provides the licence notices of the Rust crates compiled into `omnia-app`, `omnia` and `omnia-ngspice-worker` (MIT, BSD and Apache-2.0 require them on binary redistribution), and with which tool? (`HS2` follow-up 5, `sim-roadmap.md` 2026-12-07 `S4.2` log) | A generated `THIRD_PARTY-RUST.txt` passed to the packaging scripts with `--rust-notices` / `-RustNotices`. The generator is a new tool and needs its licence logged before it is added (AGENTS.md "Dependencies"). | `RC6`; tagged builds stop at this gate |
-| `RQ3` | Are the binaries code-signed, and are the archives signed? | No signing for v1 candidates: archives carry SHA-256 checksums only, and Windows shows an unknown-publisher prompt. | `RC11` |
-| `RQ4` | How is Omnia distributed and updated? | `.zip` / `.tar.gz` archives attached to a GitHub release that the owner publishes by hand from the workflow's draft. No installer, package-manager entry or automatic update in v1. | `RC11` |
+| `RQ3` | Are the binaries code-signed (Windows Authenticode; macOS Developer ID signing and notarisation), and are the archives signed? | No signing for v1 candidates: archives carry SHA-256 checksums only. Windows shows an unknown-publisher prompt, and macOS Gatekeeper refuses quarantined, unnotarised programs until the user clears the quarantine (`QUICKSTART.md`). With macOS now supported, notarisation is the most user-visible part of this question. | `RC11` |
+| `RQ4` | How is Omnia distributed and updated? | `.zip` / `.tar.gz` archives attached to a GitHub release that the owner publishes by hand from the workflow's draft. No installer, macOS `.app` bundle or disk image, package-manager entry or automatic update in v1. | `RC11` |
 | `RQ5` | What versioning and file-compatibility promise does v1 make? (`UD9` defers any file compatibility promise to stage 5; ROADMAP.md "Decisions still open") | Semantic versioning of the workspace version (`0.x` until the owner calls a release `1.0`). Files: a release opens every `.omnia` file saved by an earlier release; the loader today reads document format versions 2, 3 and 4 and refuses others with a typed error. A format version change is called out in the release notes. | `RC7`, `RC11` |
 | `RQ6` | Who owns each checklist item on each platform? | Owner: decisions, desktop clean-install runs, the Orion and Windows desktop sessions, publishing. Agents: scripts, workflow, documentation and evidence write-ups. CI: archive builds and headless smoke tests. | Every `RC` item |
 
@@ -35,16 +36,16 @@ here with its date, and ROADMAP.md's "Decisions still open" is updated to match.
 
 | Platform | Status for v1 | Archive | Bundled ngspice | Verified by |
 | --- | --- | --- | --- | --- |
-| Windows x86_64 (MSVC build, MSYS2 UCRT64 `libngspice-0.dll`) | Proposed release target (`RQ1`) | `omnia-<ver>-windows-x86_64.zip` | `SD12` bundle with exempt MinGW runtime DLLs | Release workflow on `windows-latest` (headless); owner desktop clean install (`RC9`) |
-| Linux x86_64 (glibc, Wayland or X11, Vulkan) | Proposed release target (`RQ1`) | `omnia-<ver>-linux-x86_64.tar.gz` | `SD12` bundle, `libngspice.so` | Release workflow on `ubuntu-latest` (headless); Orion desktop clean install (`RC9`) |
-| macOS (Apple silicon) | Developer/source platform, not a release target (`SD12`) | `package-release.sh` builds an unsigned developer archive | Developer build only, not `SD12`-audited for release | Local developer runs; certifies nothing |
+| Windows x86_64 (MSVC build, MSYS2 UCRT64 `libngspice-0.dll`) | Proposed release platform (`RQ1`) | `omnia-<ver>-windows-x86_64.zip` | `SD12` bundle with exempt MinGW runtime DLLs | Release workflow on `windows-latest` (headless); owner desktop clean install (`RC9`) |
+| Linux x86_64 (glibc, Wayland, Vulkan) | Proposed release platform (`RQ1`); Wayland only, X11 open | `omnia-<ver>-linux-x86_64.tar.gz` | `SD12` bundle, `libngspice.so` | Release workflow on `ubuntu-latest` (headless); Orion desktop clean install (`RC9`) |
+| macOS arm64 (Apple silicon) | **Supported platform (owner, 2026-12-08)**; minimum version and Intel Macs open (`RQ1`) | `omnia-<ver>-macos-arm64.tar.gz` | `SD12` recipe, `libngspice.dylib`, macOS branch of the linked-library audit (system libraries only) | Release workflow on `macos-latest` (headless); owner desktop clean install (`RC9`) |
 
 Performance budgets are certified only on the Orion reference machine (AGENTS.md hard rule 3);
 a platform's presence in this matrix says nothing about budgets.
 
 ## 3. Archive layout and runtime discovery
 
-`scripts/package-release.sh` (Linux, macOS developer builds) and `scripts/package-release.ps1`
+`scripts/package-release.sh` (Linux, macOS) and `scripts/package-release.ps1`
 (Windows) build the same layout:
 
 ```
@@ -82,12 +83,13 @@ overrides, the fallback and the explicit paths.
 
 | Where | Command | Result |
 | --- | --- | --- |
-| Linux | `bash scripts/package-release.sh --out dist --smoke-test` | Builds the three binaries, the `SD12` bundle, the archive and its `.sha256`, then runs the smoke test |
+| Linux, macOS | `bash scripts/package-release.sh --out dist --smoke-test` | Builds the three binaries, the `SD12` bundle, the archive and its `.sha256`, then runs the smoke test |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir dist -MsysRoot C:\msys64 -SmokeTest` | Same, with MSYS2 UCRT64 for libngspice |
-| GitHub Actions | `.github/workflows/release.yml`, run by hand (`workflow_dispatch`) or by pushing a `v*` tag | Both archives as workflow artifacts; on a tag, a **draft** release after the tag/version and `RQ2` notices checks |
+| GitHub Actions | `.github/workflows/release.yml`, run by hand (`workflow_dispatch`) or by pushing a `v*` tag | Windows, Linux and macOS archives built and smoke-tested. They are uploaded as workflow artifacts only when `THIRD_PARTY-RUST.txt` exists at the repository root (`RQ2`): a workflow artifact is a redistribution of the binaries. On a tag, the notices are required and a **draft** release is created after the tag/version check |
 
 `--no-build` / `-NoBuild` reuses existing release binaries; `--ngspice-bundle` / `-NgspiceBundle`
-reuses an existing bundle directory. `--require-rust-notices` / `-RequireRustNotices` fails when
+reuses an existing bundle directory; otherwise each run builds the bundle into a fresh
+`ngspice-bundle/` directory and requires exactly one result there. `--require-rust-notices` / `-RequireRustNotices` fails when
 no notices file is supplied; the workflow sets it for tags.
 
 Reproducibility: the inputs are pinned (Rust toolchain, `Cargo.lock` with `--locked`, the
@@ -104,8 +106,10 @@ unpack into a fresh temporary directory with `OMNIA_NGSPICE_LIB`, `OMNIA_NGSPICE
 1. `SHA256SUMS.txt` verifies and lists exactly the archive's files; `ngspice/MANIFEST.sha256`
    verifies.
 2. `LICENSE` (Apache-2.0), `NOTICE`, `BRAND.md`, `THIRD_PARTY.md` (with its ngspice entry), the
-   LGPLv2.1 §6 notice, the ngspice licence texts, the unmodified source tarball and, on Windows,
-   the MinGW runtime licence notice without a missing-licence warning are present.
+   LGPLv2.1 §6 notice, the ngspice licence texts and the unmodified source tarball are present.
+   On Windows, every MinGW runtime DLL beside the library has its own line in
+   `MinGW-RUNTIME-NOTICE.txt` (owning MSYS2 package and version, found with `pacman -Qo` when the
+   bundle is built) and that package's licence files are in the archive.
 3. `omnia version`, `omnia help`, `omnia-app --version` and `omnia-app --help` run and report the
    archive's version.
 4. The archive's own `ngspice/source/build-ngspice.{sh,ps1}` audit (`--audit` / `-Audit`) passes
@@ -113,12 +117,15 @@ unpack into a fresh temporary directory with `OMNIA_NGSPICE_LIB`, `OMNIA_NGSPICE
    `libngspice` (`SINV11`); their dynamic dependencies are printed for the record.
 5. `scripts/release_smoke.py` opens every example, requires zero ERC diagnostics, and runs each
    on `RIS-C` and the bundled `ngspice` against the values in section 7, plus engine parity.
-6. LGPLv2.1 §6: with the bundled library moved out of the archive, `OMNIA_NGSPICE_LIB` pointing at
-   the moved copy runs `ngspice` again.
+6. LGPLv2.1 §6: with the bundled library moved out of the archive (on Windows, every bundled DLL,
+   with copies placed beside the replacement), `OMNIA_NGSPICE_LIB` pointing at the replacement
+   runs `ngspice` again.
 7. `omnia-app --frames 5 examples/wien-bridge-oscillator.omnia` opens and exits, unless
    `OMNIA_HEADLESS_CI` is set or (Linux) there is no display; the skip is printed.
 
-Hosted runners have no desktop or GPU, so step 7 runs only in the manual clean install (`RC9`).
+Every reply from `omnia serve` is awaited for at most 120 s and each simulation job for at most
+300 s, so a stalled process fails the smoke test instead of hanging it. The release workflow sets
+`OMNIA_HEADLESS_CI`, so step 7 runs only in the manual clean install (`RC9`).
 
 ## 6. Release checklist
 
@@ -130,13 +137,14 @@ under `docs/measurements/` or in the release pull request, and link it here when
 | `RC1` | Supported platforms decided | Owner | `RQ1` answered with a date; ROADMAP.md "Decisions still open" updated |
 | `RC2` | Required gates accepted | Owner (Orion, Windows desktop) | Every gate the owner names as release-blocking is accepted in its roadmap. As of 2026-12-08 these are open: `S4.4` / `HS4` (needs-human, Orion campaign in progress), `U1.10` (needs-human), `U3.8` and `U4.7` (needs-human after Orion FAIL results), `U5.5` (needs-human) and `U5.6` / `UH4` (todo) |
 | `RC3` | Windows golden baselines captured | Owner (Windows desktop) | The `S3.6` desktop baselines waived on 2026-12-08 to pre-release (PR #299, `docs/measurements/S3.6.md`) are captured and committed |
-| `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
-| `RC5` | Release workflow green | Agent / CI | A `workflow_dispatch` run of `release.yml` on the release commit passes both jobs; artifacts and logs linked |
-| `RC6` | Licences complete | Owner decides (`RQ2`), agent implements | `THIRD_PARTY-RUST.txt` (or the owner's chosen form) ships in both archives; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and the ngspice/MinGW material reviewed against the archive contents; `cargo deny check` green |
+| `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`, and so does `build-ngspice.sh --bundle` on macOS; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
+| `RC5` | Release workflow green | Agent / CI | A `workflow_dispatch` run of `release.yml` on the release commit passes the Windows, Linux and macOS jobs; logs (and artifacts, once `RQ2` is answered) linked |
+| `RC6` | Licences complete | Owner decides (`RQ2`), agent implements | `THIRD_PARTY-RUST.txt` (or the owner's chosen form) ships in every archive; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and the ngspice/MinGW material reviewed against the archive contents; `cargo deny check` green |
 | `RC7` | File compatibility checked | Agent, owner approves `RQ5` | Files saved by the previous release (and the committed v2, v3 and v4 fixtures) open in the candidate; the promise chosen in `RQ5` is written into the release notes |
-| `RC8` | Reference circuits validated | CI | `crates/omnia-cli/tests/release_examples.rs` and the simulation gates pass in `ci.yml` with `OMNIA_NGSPICE_REQUIRED=1`; the smoke test passes on both archives |
-| `RC9` | Clean install on each platform | Owner | Section 8 completed on a Windows desktop and on a Linux desktop (Orion), from the workflow's archives, with notes recorded |
+| `RC8` | Reference circuits validated | CI | `crates/omnia-cli/tests/release_examples.rs` and the simulation gates pass in `ci.yml` with `OMNIA_NGSPICE_REQUIRED=1`; the smoke test passes on every archive |
+| `RC9` | Clean install on each platform | Owner | Section 8 completed on a Windows desktop, on a Linux Wayland desktop (Orion) and on an Apple silicon Mac, from the candidate archives, with notes recorded |
 | `RC10` | Documentation matches the archives | Agent | README.md, QUICKSTART.md, this plan's limitations (section 9) and the examples README describe what the candidate does |
+| `RC12` | macOS release hygiene | Agent, owner decides `RQ3`/`RQ4` | The macOS `libngspice.dylib` install name (today the absolute path of the build directory, which works because the worker opens the library by path) is reviewed, and the `RQ3` signing/notarisation and `RQ4` packaging (`.app`, disk image) answers are implemented or recorded as v1 limitations |
 | `RC11` | Version, tag and publication | Owner | Version set in `Cargo.toml` (`RQ5`), tag `v<version>` pushed, draft release reviewed (archives, `SHA256SUMS.txt`, notes, `RQ3`/`RQ4` choices) and published by the owner |
 
 ## 7. Reference circuits
@@ -149,11 +157,11 @@ circuits; none is looser.
 
 | Example | Source | Analysis | Check |
 | --- | --- | --- | --- |
-| `resistor-bridge.omnia` | `STC-lin-01` (`crates/omnia-app/src/sim/selftest.rs`) | `OP` | `vdiv` = 20/3 V within 1 mV |
+| `resistor-bridge.omnia` | `STC-lin-01` (`crates/omnia-app/src/sim/selftest.rs`) | `OP` | `vdiv` = 20/3 V within `SK4` (`|a − b| ≤ 1e-7·max(|a|, |b|) + 1e-12`), as the first-boot self-test checks it |
 | `rc-lowpass.omnia` | `Catalog::builtin()` builder of the `S4.1` RC filter (1 kΩ, 159.15494309 nF) | `AC`, 40 points/decade, 10 Hz–100 kHz | −3 dB bandwidth 1 kHz within 0.5%; engine parity within 0.5% |
 | `wien-bridge-oscillator.omnia` | `tests/golden/sim/wien-oscillator-live.ron` (`STC-wien-01`) | `TRAN` 20 µs to 40 ms, `uic` | Frequency after 20 ms within 0.5% of the loaded target (719.84 Hz); engine parity within 0.5% |
 
-Measured on macOS (developer build; certifies nothing): bridge 6.66667 V on both engines; RC
+Measured on macOS (Apple M1 Max, local build; certifies nothing): bridge 6.66667 V on both engines; RC
 1000.1 Hz on both; Wien 719.235 Hz (`RIS-C`) and 718.81 Hz (`ngspice`), parity 0.059%.
 
 ## 8. Clean-install verification (manual, `RC9`)
@@ -161,9 +169,11 @@ Measured on macOS (developer build; certifies nothing): bridge 6.66667 V on both
 Run on a machine, or a fresh user account, that has never had Omnia, a Rust toolchain or ngspice
 installed, at the desktop, with other applications closed.
 
-1. Download the archive and its `.sha256` from the workflow run or the draft release. Check the
-   archive's hash, unpack it to a path with a space in it, and verify `SHA256SUMS.txt` as
-   `QUICKSTART.md` shows.
+1. Download the archive. From a workflow run, its `<archive>.sha256` comes with it; from the
+   draft release, the release's `SHA256SUMS.txt` lists every archive. Check the archive's hash,
+   unpack it to a path with a space in it, and verify the archive's own `SHA256SUMS.txt` as
+   `QUICKSTART.md` shows. On macOS, follow `QUICKSTART.md` to clear the download quarantine and
+   record what Gatekeeper showed first.
 2. Confirm no `OMNIA_NGSPICE_*` or `NGSPICE_LIB` variable is set.
 3. Run `omnia version` and `omnia-app --version`; they print the release version.
 4. Start `omnia-app`. The first-boot screen appears; both engine self-tests report passing.
@@ -189,16 +199,20 @@ step.
   (`docs/measurements/S3.6.md`).
 - **Windows golden baselines** for the live simulation workspace were waived to pre-release
   (`RC3`).
-- **No macOS release.** macOS builds are for development; the macOS libngspice is not an `SD12`
-  release build.
-- **Unsigned, archive-only distribution** pending `RQ3` and `RQ4`: no installer, no automatic
-  updates, and Windows shows an unknown-publisher prompt.
+- **Unsigned, archive-only distribution** pending `RQ3` and `RQ4`: no installer, no macOS `.app`
+  bundle, no automatic updates; Windows shows an unknown-publisher prompt, and macOS Gatekeeper
+  refuses the unnotarised programs until the user clears the download quarantine.
+- **macOS on Apple silicon only** in the release workflow; Intel Macs are undecided (`RQ1`).
 - **No file compatibility promise** until `RQ5` is answered (`UD9`).
 - **Rust crate licence notices** are not yet in the archives (`RQ2`); candidates without them are
   not final releases, and `BUILD-INFO.txt` says so.
 - **`RIS-C` is a preview engine**; `ngspice` is the default (`SQ6`).
-- **Linux needs a working Vulkan driver** and a Wayland or X11 session; hosted CI cannot launch
-  the application, so launch is verified by hand (`RC9`).
+- **Linux is Wayland-only.** `omnia-app` enables only GPUI's `wayland` backend on Linux
+  (`crates/omnia-app/Cargo.toml`), so an X11-only session cannot open a window even though the
+  version, audit and simulation checks pass there. X11 support is open under `RQ1`. Linux also
+  needs a working Vulkan driver.
+- **Hosted CI cannot launch the application** on any platform; launch is verified by hand
+  (`RC9`).
 - **An `OMNIA_NGSPICE_LIB` or `OMNIA_NGSPICE_WORKER` value that names no file is ignored** and the
   bundled file is used; check the path when replacing the library.
 
@@ -213,6 +227,11 @@ Omnia's executables contain no LGPL code; `omnia-ngspice-worker` loads the libra
 - `ngspice/REPLACING-LIBNGSPICE.txt` with the steps: replace the library file in `ngspice/` with
   a build of the same name (on Windows keeping the runtime DLLs it imports beside it), or set
   `OMNIA_NGSPICE_LIB` to the replacement. No Omnia program is relinked.
+
+On Windows the worker opens the library by absolute path with `LOAD_WITH_ALTERED_SEARCH_PATH`
+(`crates/omnia-ngspice-worker/src/ngspice.rs`), so the DLLs a replacement imports resolve from the
+replacement's own directory before the worker's directory: a replacement built with a different
+runtime version uses its own runtime DLLs, not the bundled ones.
 
 The smoke test proves the override route on every candidate (section 5, step 6).
 
@@ -241,3 +260,14 @@ Newest last.
   discovery and the bug report form. Verified on macOS only (developer platform; certifies
   nothing): a developer archive built, unpacked and passed every smoke-test step, including both
   engines and the replacement route. The Windows and Linux paths run first in `release.yml`.
+- **2026-12-08 · owner decision and review fixes:** The owner made macOS a supported platform
+  (`RQ1`, partly answered): the plan, `release.yml` (new `macos-latest` job), the packaging
+  scripts, `build-ngspice.sh` wording, README and QUICKSTART now treat macOS as a release
+  platform, with `RC12` for its remaining hygiene. Fixes from the independent review of PR #308:
+  MinGW runtime licence texts resolved per DLL through `pacman -Qo` (the bundle fails without
+  them) and checked per DLL by the Windows smoke test; workflow uploads held until the Rust crate
+  notices exist (`RQ2`); fresh bundle directory per packaging run; Linux documented as
+  Wayland-only; Windows replacement library loaded with `LOAD_WITH_ALTERED_SEARCH_PATH` and the
+  smoke test run with every bundled DLL removed; bounded waits and a stderr log file in
+  `release_smoke.py`; the bridge check uses `SK4`; workflow refs read from the environment;
+  archive-safe links in README and the checksum file named correctly for each download source.

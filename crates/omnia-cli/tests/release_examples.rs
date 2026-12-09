@@ -224,21 +224,20 @@ struct Example {
     /// `None` reads the operating-point table; `Some((measure, extra params))` runs `sim_measure`.
     measure: Option<(&'static str, Value)>,
     expected: f64,
-    /// Absolute tolerance for operating points, relative tolerance for measures.
+    /// Relative tolerance for measures; operating points use `SK4` instead.
     tol: f64,
 }
 
 fn examples() -> Vec<Example> {
     vec![
-        // STC-lin-01: vdiv = 10 V * 2k / 3k; 1 mV is a floor for "the engine ran this circuit",
-        // far wider than SK4, which the S4.3 self-test checks.
+        // STC-lin-01: vdiv = 10 V * 2k / 3k within `SK4`, as the S4.3 self-test checks it.
         Example {
             file: "resistor-bridge.omnia",
             analysis: json!({ "kind": "op" }),
             probe: ("vdiv", "vdiv"),
             measure: None,
             expected: 10.0 * 2.0 / 3.0,
-            tol: 1e-3,
+            tol: 0.0,
         },
         // S4.1 RC filter: 0.5% on bandwidth_3db at 40 points per decade (sim_mcp.rs).
         Example {
@@ -265,6 +264,12 @@ fn examples() -> Vec<Example> {
             tol: 0.005,
         },
     ]
+}
+
+/// `SK4` linear tolerance (`sim-plan.md`; `sk4_within_tolerance` in
+/// `crates/omnia-app/src/sim/selftest.rs`): `|a - b| <= 1e-7 * max(|a|, |b|) + 1e-12`.
+fn sk4_within_tolerance(actual: f64, expected: f64) -> bool {
+    (actual - expected).abs() <= 1e-7 * actual.abs().max(expected.abs()) + 1e-12
 }
 
 struct Serve {
@@ -382,11 +387,10 @@ fn run(serve: &mut Serve, doc_id: &str, ex: &Example, engine: &str) -> f64 {
                 .unwrap_or_else(|| panic!("{} [{engine}]: no {name} row", ex.file));
             let value = row["value"].as_f64().expect("numeric value");
             assert!(
-                (value - ex.expected).abs() <= ex.tol,
-                "{} [{engine}]: {name} = {value} V, expected {} V +/- {} V",
+                sk4_within_tolerance(value, ex.expected),
+                "{} [{engine}]: {name} = {value} V, expected {} V within SK4",
                 ex.file,
-                ex.expected,
-                ex.tol
+                ex.expected
             );
             value
         }

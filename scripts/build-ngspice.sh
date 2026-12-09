@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checksum-pinned SD12 libngspice build, linked-library audit and release-bundle packaging for
-# Linux (release target) and macOS (developer convenience; not an SD12 release target).
+# Linux and macOS (both release platforms; macOS added by the owner on 2026-12-08, docs/release-plan.md).
 # See sim-plan.md SD12, SINV11, SQ9 and sim-roadmap.md S1.6 / S4.2; the verified configure flags
 # come from docs/measurements/S0.3.md.
 #
@@ -72,7 +72,7 @@ ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|l
 # libsndfile, libsamplerate, Tcl, X11) leaked into the build. NEEDED/ldd already catch the
 # libraries; this catches a mis-detected module whose library was resolved some other way.
 FORBIDDEN_SYMBOL_REGEX='^_?(klu_|fftw_|fftwf_|GOMP_|omp_|readline$|rl_|add_history$|sf_open$|sf_command$|src_process$|src_new$|Tcl_|XOpenDisplay$)'
-# macOS (developer builds only): system C/C++ runtime plus the library's own install name.
+# macOS: system C/C++ runtime plus the library's own install name.
 ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
 # macOS worker: any Apple system library; anything else (Homebrew, MacPorts, ...) fails.
 ALLOWED_MACOS_WORKER_REGEX='^(/usr/lib/[^ ]+\.dylib|/System/Library/[^ ]+)$'
@@ -201,7 +201,7 @@ audit_linux_binary() {
 
 audit_macos_binary() {
   local file="$1" kind="$2" status=0 regex bad
-  echo "=== $(basename "$file") ($kind; macOS developer build, not an SD12 release target) ==="
+  echo "=== $(basename "$file") ($kind; macOS) ==="
   printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
   echo "--- otool -L ---"
   otool -L "$file"

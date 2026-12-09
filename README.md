@@ -31,13 +31,14 @@ See the [project roadmap](ROADMAP.md) for the overall path from the technical fo
 
 ## Installing and running
 
-Release archives are built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-for Windows x86_64 (`.zip`) and Linux x86_64 (`.tar.gz`). The supported platforms, signing and
-distribution are still open owner decisions, and no release has been published yet; the
-[release plan](docs/release-plan.md) tracks the checklist. An archive needs no installer: unpack
-it and run `omnia-app` (the desktop application) or `omnia` (the command-line tool). Its
-`QUICKSTART.md` covers checksums, first run, the bundled ngspice engine and how to replace
-`libngspice` under the LGPL v2.1, section 6.
+Release archives are built by [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml)
+for Windows x86_64 (`.zip`), Linux x86_64 (`.tar.gz`) and macOS on Apple silicon (`.tar.gz`). No
+release has been published yet: the exact OS versions, signing, distribution and the Rust crate
+licence notices are still open owner decisions, tracked with the checklist in the
+[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). An archive needs no installer: unpack it and run
+`omnia-app` (the desktop application) or `omnia` (the command-line tool). Its `QUICKSTART.md`
+covers checksums, first run, the bundled ngspice engine and how to replace `libngspice` under the
+LGPL v2.1, section 6.
 
 To build and run from source with the pinned toolchain (`rust-toolchain.toml`):
 
@@ -54,16 +55,17 @@ check it in a clean directory.
 
 ## Example circuits
 
-[`examples/circuits/`](examples/circuits/README.md) holds the circuits shipped in release
-archives: a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`, −3 dB at 1 kHz) and a
-Wien bridge oscillator (`Transient`, about 720 Hz). Each is checked on every pull request on both
-engines.
+[`examples/circuits/`](https://github.com/Reid-Engineered/omnia/blob/main/examples/circuits/README.md) holds the circuits shipped in release
+archives (as `examples/` there): a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`,
+−3 dB at 1 kHz) and a Wien bridge oscillator (`Transient`, about 720 Hz). Each is checked on every
+pull request on both engines.
 
 ## Known limitations
 
-The [release plan](docs/release-plan.md#9-known-v1-limitations) lists them. Among them: the
-Multimeter's current and resistance modes are not populated yet, macOS is a development platform
-only, release archives are unsigned, and there is no file compatibility promise yet.
+The [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md#9-known-v1-limitations) lists them. Among them: the
+Multimeter's current and resistance modes are not populated yet, the Linux build opens windows on
+Wayland only, the archives are unsigned (macOS Gatekeeper and Windows show warnings), and there is
+no file compatibility promise yet.
 
 Report problems with the [bug report form](https://github.com/Reid-Engineered/omnia/issues/new/choose).
 

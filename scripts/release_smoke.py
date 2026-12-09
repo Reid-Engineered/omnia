@@ -30,11 +30,17 @@ import argparse
 import json
 import math
 import os
+import queue
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
+# Longest wait for any single reply from `omnia serve`; a stalled process fails the check
+# instead of hanging the smoke test.
+REPLY_TIMEOUT_S = 120.0
 TERMINAL_STATES = ("succeeded", "failed", "cancelled_by_client", "cancelled_by_system")
 JOB_TIMEOUT_S = 300.0
 
@@ -53,9 +59,7 @@ EXAMPLES: Dict[str, Dict[str, Any]] = {
         "check": "op",
         "signal": "vdiv",
         "expected": BRIDGE_VDIV_V,
-        # SK4 absolute voltage tolerance used by the STC-lin-01 self-test is far tighter; 1 mV
-        # is a floor for "the engine ran this circuit", not a loosened accuracy claim.
-        "abs_tol": 1e-3,
+        # Checked within SK4, as the STC-lin-01 first-boot self-test checks it.
     },
     "rc-lowpass.omnia": {
         "analysis": {
@@ -99,27 +103,53 @@ class Failure(Exception):
     pass
 
 
+def sk4_within_tolerance(actual: float, expected: float) -> bool:
+    """SK4 linear tolerance (sim-plan.md): |a - b| <= 1e-7 * max(|a|, |b|) + 1e-12."""
+    return abs(actual - expected) <= 1e-7 * max(abs(actual), abs(expected)) + 1e-12
+
+
 class Session:
-    """One `omnia serve --root <examples>` process; one JSON request per line."""
+    """One `omnia serve --root <examples>` process; one JSON request per line.
+
+    Standard error goes to a temporary file (read back at the end), and a reader thread feeds
+    standard output into a queue, so every reply wait is bounded by REPLY_TIMEOUT_S.
+    """
 
     def __init__(self, omnia: str, root: str) -> None:
+        self.stderr_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
         self.proc = subprocess.Popen(
             [omnia, "serve", "--root", root],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=self.stderr_file,
             text=True,
             encoding="utf-8",
         )
+        self.lines: "queue.Queue[str]" = queue.Queue()
+        self.reader = threading.Thread(target=self._read_stdout, daemon=True)
+        self.reader.start()
         self.next_id = 0
+
+    def _read_stdout(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put("")  # end of output
 
     def call(self, op: str, params: Dict[str, Any]) -> Dict[str, Any]:
         self.next_id += 1
         line = json.dumps({"id": self.next_id, "op": op, "params": params}, allow_nan=False)
-        assert self.proc.stdin is not None and self.proc.stdout is not None
-        self.proc.stdin.write(line + "\n")
-        self.proc.stdin.flush()
-        reply = self.proc.stdout.readline()
+        assert self.proc.stdin is not None
+        try:
+            self.proc.stdin.write(line + "\n")
+            self.proc.stdin.flush()
+        except OSError as exc:
+            raise Failure(f"`omnia serve` stopped accepting requests during `{op}`: {exc}") from exc
+        try:
+            reply = self.lines.get(timeout=REPLY_TIMEOUT_S)
+        except queue.Empty:
+            self.proc.kill()
+            raise Failure(f"`omnia serve` gave no reply to `{op}` within {REPLY_TIMEOUT_S:.0f} s")
         if not reply:
             raise Failure(f"`omnia serve` closed its output during `{op}`")
         response = json.loads(reply)
@@ -143,14 +173,22 @@ class Session:
                 raise Failure(f"job {job_id} did not finish within {JOB_TIMEOUT_S:.0f} s")
             time.sleep(0.05)
 
-    def close(self) -> None:
+    def close(self) -> str:
+        """Ends the session and returns what the process wrote to standard error."""
         assert self.proc.stdin is not None
-        self.proc.stdin.close()
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
         try:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
+        self.stderr_file.seek(0)
+        stderr = self.stderr_file.read()
+        self.stderr_file.close()
+        return stderr
 
 
 def check_document(session: Session, name: str) -> str:
@@ -190,10 +228,10 @@ def run_engine(session: Session, name: str, doc_id: str, engine: str) -> float:
         if len(rows) != 1:
             raise Failure(f"{name} [{engine}]: no operating-point row for {spec['signal']}")
         value = float(rows[0]["value"])
-        if abs(value - spec["expected"]) > spec["abs_tol"]:
+        if not sk4_within_tolerance(value, spec["expected"]):
             raise Failure(
-                f"{name} [{engine}]: {spec['signal']} = {value:.6g} V, expected "
-                f"{spec['expected']:.6g} V +/- {spec['abs_tol']:g} V"
+                f"{name} [{engine}]: {spec['signal']} = {value!r} V, expected "
+                f"{spec['expected']!r} V within SK4"
             )
     else:
         params = {
@@ -268,9 +306,7 @@ def main(argv: List[str]) -> int:
                 else:
                     print(f"PASS  {name}: RIS-C/ngspice parity {diff * 100:.3f}%")
     finally:
-        session.close()
-        assert session.proc.stderr is not None
-        stderr = session.proc.stderr.read()
+        stderr = session.close()
         if stderr.strip():
             print("omnia serve stderr:\n" + stderr)
 

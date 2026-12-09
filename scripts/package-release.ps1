@@ -145,6 +145,9 @@ foreach ($bin in @("omnia-app.exe", "omnia.exe", "omnia-ngspice-worker.exe")) {
 if ($NgspiceBundle -eq "") {
     Write-Host "==> Building the SD12 ngspice bundle (scripts/build-ngspice.ps1 -BundleDir)"
     $BundleRoot = Join-Path $OutDirAbs "ngspice-bundle"
+    # A fresh directory every run, so a bundle left by an earlier run (another ngspice version or
+    # an older worker) can never be picked up instead of the one built now.
+    if (Test-Path $BundleRoot) { Remove-Item -Recurse -Force $BundleRoot }
     if ($NgspiceOutDir -eq "") { $NgspiceOutDir = Join-Path $OutDirAbs "ngspice-artifact" }
     $BuildArgs = @{
         OutDir    = $NgspiceOutDir
@@ -154,8 +157,8 @@ if ($NgspiceBundle -eq "") {
     }
     if ($NgspiceWorkDir -ne "") { $BuildArgs.WorkDir = $NgspiceWorkDir }
     & (Join-Path $PSScriptRoot "build-ngspice.ps1") @BuildArgs
-    $Found = @(Get-ChildItem -Path $BundleRoot -Directory -Filter "omnia-ngspice-*-windows-$Arch" | Sort-Object Name)
-    if ($Found.Count -eq 0) { throw "build-ngspice.ps1 did not write a bundle under $BundleRoot" }
+    $Found = @(Get-ChildItem -Path $BundleRoot -Directory -Filter "omnia-ngspice-*-windows-$Arch")
+    if ($Found.Count -ne 1) { throw "expected exactly one bundle under $BundleRoot, found $($Found.Count)" }
     $NgspiceBundle = $Found[0].FullName
 }
 if (-not (Test-Path -PathType Container $NgspiceBundle)) {
@@ -209,7 +212,7 @@ rust host        : $HostLine
 cargo profile    : release (--locked)
 ngspice bundle   : ngspice\ (from $(Split-Path -Leaf $NgspiceBundle); see ngspice\BUILD-INFO.txt)
 rust notices     : $NoticesLine
-release target   : yes (SD12 release platform)
+release platform : yes (docs/release-plan.md section 2)
 
 Verify: see QUICKSTART.md (Get-FileHash against SHA256SUMS.txt)
 Replace libngspice (LGPLv2.1 section 6): see ngspice\REPLACING-LIBNGSPICE.txt

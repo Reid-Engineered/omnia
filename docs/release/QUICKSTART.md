@@ -36,8 +36,18 @@ Get-Content SHA256SUMS.txt | ForEach-Object {
 Keep the files together: `omnia-app` and `omnia` find the ngspice engine in `ngspice/` beside
 them. There is no installer: unpack the archive anywhere you can run programs from. Omnia keeps
 its preferences, recent files, window state and autosave recovery copies in per-user folders
-(Windows `%APPDATA%\Omnia` and `%LOCALAPPDATA%\Omnia`; Linux `$XDG_CONFIG_HOME/omnia` and
-`$XDG_STATE_HOME/omnia`, by default under `~/.config` and `~/.local/state`).
+(Windows `%APPDATA%\Omnia` and `%LOCALAPPDATA%\Omnia`; Linux and macOS `$XDG_CONFIG_HOME/omnia`
+and `$XDG_STATE_HOME/omnia`, by default `~/.config/omnia` and `~/.local/state/omnia`).
+
+## Platform notes
+
+- **macOS (Apple silicon):** the binaries are not signed or notarised yet, so Gatekeeper refuses
+  to start programs from a downloaded archive. After checking `SHA256SUMS.txt`, clear the
+  download quarantine on the unpacked directory: `xattr -dr com.apple.quarantine <directory>`.
+  Start `./omnia-app` from Terminal; there is no `.app` bundle yet.
+- **Linux:** the application opens its window through Wayland (an X11-only session is not
+  supported yet) and renders with Vulkan, so a working Vulkan driver is required.
+- **Windows:** the binaries are not signed yet, so Windows may show an unknown-publisher prompt.
 
 ## First run
 

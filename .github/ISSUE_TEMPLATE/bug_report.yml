@@ -22,6 +22,7 @@ body:
       options:
         - Release archive (Windows .zip)
         - Release archive (Linux .tar.gz)
+        - Release archive (macOS .tar.gz)
         - Built from source
     validations:
       required: true
@@ -30,7 +31,7 @@ body:
     attributes:
       label: Operating system
       description: Name, version and architecture.
-      placeholder: Windows 11 23H2 x86_64 / Ubuntu 24.04 x86_64
+      placeholder: Windows 11 23H2 x86_64 / Ubuntu 24.04 x86_64 / macOS 15.2 arm64
     validations:
       required: true
   - type: input

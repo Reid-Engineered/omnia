@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assembles an Omnia release archive for Linux (release target) or macOS (developer convenience;
-# not a release target) from this checkout. See docs/release-plan.md (ROADMAP.md stage 5),
+# Assembles an Omnia release archive for Linux or macOS (both release platforms; macOS added by
+# the owner on 2026-12-08) from this checkout. See docs/release-plan.md (ROADMAP.md stage 5),
 # sim-plan.md SD12 / SINV11 and sim-roadmap.md S4.2.
 #
 # Usage:
@@ -164,13 +164,17 @@ out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
 
 if [ -z "$ngspice_bundle" ]; then
   echo "==> Building the SD12 ngspice bundle (scripts/build-ngspice.sh --bundle)"
+  # A fresh directory every run, so a bundle left by an earlier run (another ngspice version or
+  # an older worker) can never be picked up instead of the one built now.
+  rm -rf "$out_dir/ngspice-bundle"
   bundle_args=(--bundle "$out_dir/ngspice-bundle" --worker "$bin_dir/omnia-ngspice-worker")
   if [ -n "$ngspice_work_dir" ]; then
     bundle_args+=(--work-dir "$ngspice_work_dir")
   fi
   bash "$SCRIPT_DIR/build-ngspice.sh" "${bundle_args[@]}"
-  ngspice_bundle="$(find "$out_dir/ngspice-bundle" -mindepth 1 -maxdepth 1 -type d -name "omnia-ngspice-*-${os_tag}-${arch}" | LC_ALL=C sort | awk 'NR == 1 { print }')"
-  [ -n "$ngspice_bundle" ] || die "build-ngspice.sh did not write a bundle under $out_dir/ngspice-bundle"
+  bundles="$(find "$out_dir/ngspice-bundle" -mindepth 1 -maxdepth 1 -type d -name "omnia-ngspice-*-${os_tag}-${arch}")"
+  [ "$(printf '%s\n' "$bundles" | grep -c .)" -eq 1 ] || die "expected exactly one bundle under $out_dir/ngspice-bundle, found: ${bundles:-none}"
+  ngspice_bundle="$bundles"
 fi
 [ -d "$ngspice_bundle" ] || die "ngspice bundle directory not found: $ngspice_bundle"
 ngspice_bundle="$(CDPATH='' cd -- "$ngspice_bundle" && pwd)"
@@ -215,7 +219,7 @@ rust host        : ${host_line:-unknown}
 cargo profile    : release (--locked)
 ngspice bundle   : ngspice/ (from $(basename "$ngspice_bundle"); see ngspice/BUILD-INFO.txt)
 rust notices     : $( [ -n "$rust_notices" ] && echo "THIRD_PARTY-RUST.txt" || echo "NOT INCLUDED (open release item; not a final release)" )
-release target   : $( [ "$os_tag" = linux ] && echo "yes (SD12 release platform)" || echo "no (macOS is a developer/source platform; see docs/release-plan.md)" )
+release platform : yes (docs/release-plan.md section 2)
 
 Verify: sha256sum -c SHA256SUMS.txt (or shasum -a 256 -c SHA256SUMS.txt)
 Replace libngspice (LGPLv2.1 section 6): see ngspice/REPLACING-LIBNGSPICE.txt

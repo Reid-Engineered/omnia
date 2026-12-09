@@ -66,7 +66,7 @@ Choose supported platforms, package the app and simulation dependencies, validat
 
 **Planning needed:** a release checklist with concrete platform, packaging, and validation ownership.
 
-**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC11`), the proposed platform matrix, the archive layout and packaging scripts, the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. Its open owner decisions (`RQ1`–`RQ6`: platforms, Rust crate licence notices, signing, distribution and updates, versioning and file compatibility, ownership) are not yet answered, so this stage is not complete.
+**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the archive layout and packaging scripts, the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. Its owner decisions (`RQ1`–`RQ6`: platforms, Rust crate licence notices, signing, distribution and updates, versioning and file compatibility, ownership) are open apart from part of `RQ1`, so this stage is not complete.
 
 ## 6. Grow from a reliable baseline
 
@@ -77,7 +77,7 @@ The [plugin plan](plugin-plan.md) and [plugin roadmap](plugin-roadmap.md) define
 ## Decisions still open
 
 - Which operating systems are supported at launch?
-  *(Open; proposal in [docs/release-plan.md](docs/release-plan.md) `RQ1`: Windows x86_64 and Linux x86_64, the `SD12` bundle targets, with macOS as a developer platform.)*
+  *(Partly answered by the owner on 2026-12-08: macOS must be included as a supported platform, beside Windows and Linux. Minimum OS versions, Intel Macs and Linux X11 remain open in [docs/release-plan.md](docs/release-plan.md) `RQ1`.)*
 - Does the initial file experience use standalone documents or a project container?
   *(Default kept at UH0, 2026-11-23, in [ui-plan.md](ui-plan.md) `UQ3`: standalone `.omnia` files, one sheet each; Home's "Projects" are folders.)*
 - What autosave, crash recovery, and file compatibility guarantees are required?

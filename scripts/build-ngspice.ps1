@@ -502,24 +502,42 @@ foreach ($f in @("LICENSE", "NOTICE", "THIRD_PARTY.md")) {
     }
 }
 
-# Licence texts of the redistributed MinGW runtime DLLs, when the MSYS2 packages ship them.
-$MingwLicenseRoot = Join-Path $MsysRoot "ucrt64\share\licenses"
-$MingwCopied = @()
-if (($RuntimeDlls.Count -gt 0) -and (Test-Path $MingwLicenseRoot)) {
-    foreach ($d in (Get-ChildItem -Path $MingwLicenseRoot -Directory | Where-Object { $_.Name -match 'gcc-libs|winpthreads|libwinpthread' })) {
-        Copy-Item -Recurse -Force $d.FullName (Join-Path $BundleOut "licenses\mingw-runtime-$($d.Name)")
-        $MingwCopied += $d.Name
+# Licence texts of the redistributed MinGW runtime DLLs: for each DLL, the MSYS2 package that owns
+# it (pacman -Qo), that package's version, and every file it installs under share/licenses. A DLL
+# whose package ships no licence file fails the bundle; nothing is guessed from directory names.
+function Invoke-Pacman([string]$Arguments) {
+    $out = @(& $MsysBash -lc "pacman $Arguments")
+    if ($LASTEXITCODE -ne 0) {
+        throw "pacman $Arguments failed (exit code $LASTEXITCODE)"
     }
+    return $out
+}
+$MingwLines = @()
+foreach ($dll in $RuntimeDlls) {
+    $owner = (Invoke-Pacman "-Qoq /ucrt64/bin/$dll" | Select-Object -First 1).Trim()
+    if (-not $owner) {
+        throw "No MSYS2 package owns /ucrt64/bin/$dll; cannot ship its licence text"
+    }
+    $pkgVersion = (Invoke-Pacman "-Q $owner" | Select-Object -First 1).Trim()
+    $licenceFiles = @(Invoke-Pacman "-Qlq $owner" | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -match '^/ucrt64/share/licenses/.+[^/]$' } | Sort-Object)
+    if ($licenceFiles.Count -eq 0) {
+        throw "MSYS2 package $owner (which ships $dll) installs no licence file under /ucrt64/share/licenses; the bundle cannot ship $dll without it"
+    }
+    $destDir = Join-Path $BundleOut "licenses\mingw-runtime-$owner"
+    foreach ($lf in $licenceFiles) {
+        $rel = $lf.Substring("/ucrt64/share/licenses/".Length)
+        $src = Join-Path $MsysRoot ("ucrt64\share\licenses\" + ($rel -replace '/', '\'))
+        $dest = Join-Path $destDir ($rel -replace '/', '\')
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Copy-Item -Force $src $dest
+    }
+    $MingwLines += "  $dll : $pkgVersion -> licenses/mingw-runtime-$owner/ ($($licenceFiles.Count) files)"
 }
 $MingwNote = if ($RuntimeDlls.Count -eq 0) {
     "This bundle redistributes no MinGW runtime DLLs."
-} elseif ($MingwCopied.Count -gt 0) {
-    "Licence texts shipped by the MSYS2 packages are in licenses\mingw-runtime-*: $($MingwCopied -join ', ')."
 } else {
-    "WARNING: the MSYS2 packages' licence directories were not found under $MingwLicenseRoot; add the licence texts for the DLLs above before release."
-}
-if ($MingwNote.StartsWith("WARNING")) {
-    Write-Warning $MingwNote
+    "Each DLL, the MSYS2 package and version it comes from, and that package's licence files:`n" + ($MingwLines -join "`n")
 }
 Write-Utf8Lf (Join-Path $BundleOut "licenses\MinGW-RUNTIME-NOTICE.txt") @"
 MinGW runtime DLLs beside libngspice-0.dll
@@ -530,9 +548,10 @@ dynamic-library rule. The DLLs shipped here, built by the MSYS2 UCRT64 GCC toolc
 libstdc++-6.dll and libgcc_s_seh-1.dll are GCC runtime libraries distributed under the GNU GPL
 with the GCC Runtime Library Exception; libwinpthread-1.dll is the mingw-w64 winpthreads library
 under a permissive (MIT/BSD-style) licence (recorded in docs/measurements/S0.3.md).
-Corresponding sources: https://gcc.gnu.org/ and the MSYS2 package sources at
-https://github.com/msys2/MINGW-packages.
 $MingwNote
+Corresponding sources: the MSYS2 source package of each version above, at
+https://repo.msys2.org/mingw/sources/ (recipes at https://github.com/msys2/MINGW-packages), and
+GCC at https://gcc.gnu.org/.
 "@
 
 Write-Utf8Lf (Join-Path $BundleOut "BUILD-INFO.txt") @"

@@ -123,8 +123,17 @@ try {
         if ((Get-Content -Raw LICENSE) -notmatch "Apache License") { throw "LICENSE is not the Apache-2.0 text" }
         if ((Get-Content -Raw "ngspice\REPLACING-LIBNGSPICE.txt") -notmatch "LGPLv2\.1 section 6") { throw "REPLACING-LIBNGSPICE.txt lacks the LGPLv2.1 s.6 notice" }
         if ((Get-Content -Raw THIRD_PARTY.md) -notmatch "ngspice") { throw "THIRD_PARTY.md has no ngspice entry" }
-        if ((Get-Content -Raw "ngspice\licenses\MinGW-RUNTIME-NOTICE.txt") -match "WARNING") {
-            throw "ngspice\licenses\MinGW-RUNTIME-NOTICE.txt reports missing MinGW runtime licence texts"
+        # Every MinGW runtime DLL beside the library has its own line in the notice, naming the
+        # package and version it came from, and that package's licence files are in the archive.
+        $MingwNotice = Get-Content (Join-Path $Pkg "ngspice\licenses\MinGW-RUNTIME-NOTICE.txt")
+        foreach ($dll in (Get-ChildItem -Path (Join-Path $Pkg "ngspice") -Filter "*.dll" | Where-Object { $_.Name -notlike "libngspice*" })) {
+            $line = @($MingwNotice | Where-Object { $_ -match "^\s+$([regex]::Escape($dll.Name)) : \S+ \S+ -> licenses/(mingw-runtime-[^/]+)/" }) | Select-Object -First 1
+            if (-not $line) { throw "MinGW-RUNTIME-NOTICE.txt has no package/licence line for $($dll.Name)" }
+            $null = $line -match "-> licenses/(mingw-runtime-[^/]+)/"
+            $licDir = Join-Path $Pkg "ngspice\licenses\$($Matches[1])"
+            if (@(Get-ChildItem -Path $licDir -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) {
+                throw "no licence files for $($dll.Name) in ngspice\licenses\$($Matches[1])"
+            }
         }
         if (-not (Test-Path -PathType Leaf "THIRD_PARTY-RUST.txt")) {
             Write-Host "WARN  THIRD_PARTY-RUST.txt is absent: Rust crate licence notices are an open release item (docs/release-plan.md)"
@@ -161,23 +170,28 @@ try {
         Pass "example circuits validated on RIS-C and the bundled ngspice"
 
         # 6. LGPLv2.1 s.6: a library outside the archive, named by OMNIA_NGSPICE_LIB, replaces the
-        #    bundled one. Its runtime DLLs go with it, as REPLACING-LIBNGSPICE.txt says.
+        #    bundled one. Its runtime DLLs go with it, as REPLACING-LIBNGSPICE.txt says, and every
+        #    bundled DLL is moved away first so the run cannot fall back to the copies beside the
+        #    worker (the worker loads the library with LOAD_WITH_ALTERED_SEARCH_PATH).
         $Replacement = Join-Path $Work "replacement"
-        New-Item -ItemType Directory -Force -Path $Replacement | Out-Null
-        foreach ($dll in (Get-ChildItem -Path (Join-Path $Pkg "ngspice") -Filter "*.dll")) {
+        $Moved = Join-Path $Work "moved-bundle-dlls"
+        New-Item -ItemType Directory -Force -Path $Replacement, $Moved | Out-Null
+        $BundledDlls = @(Get-ChildItem -Path (Join-Path $Pkg "ngspice") -Filter "*.dll")
+        foreach ($dll in $BundledDlls) {
             Copy-Item $dll.FullName (Join-Path $Replacement $dll.Name)
+            Move-Item $dll.FullName (Join-Path $Moved $dll.Name)
         }
-        $Bundled = Join-Path $Pkg "ngspice\libngspice-0.dll"
-        Move-Item $Bundled (Join-Path $Work "libngspice-0.dll.moved")
         try {
             $env:OMNIA_NGSPICE_LIB = Join-Path $Replacement "libngspice-0.dll"
             & $Python -I $SmokePy --omnia (Join-Path $Pkg "omnia.exe") --examples (Join-Path $Pkg "examples") --engines "ngspice"
             if ($LASTEXITCODE -ne 0) { throw "ngspice did not run with OMNIA_NGSPICE_LIB pointing at a replacement library" }
         } finally {
             Remove-Item -Path Env:OMNIA_NGSPICE_LIB -ErrorAction SilentlyContinue
-            Move-Item (Join-Path $Work "libngspice-0.dll.moved") $Bundled
+            foreach ($dll in $BundledDlls) {
+                Move-Item (Join-Path $Moved $dll.Name) $dll.FullName
+            }
         }
-        Pass "OMNIA_NGSPICE_LIB replacement library used with the bundled one removed (LGPLv2.1 s.6)"
+        Pass "OMNIA_NGSPICE_LIB replacement library and its runtime DLLs used with every bundled DLL removed (LGPLv2.1 s.6)"
 
         # 7. Desktop application launch (bounded by --frames).
         if ($env:OMNIA_HEADLESS_CI) {
