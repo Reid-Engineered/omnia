@@ -7,6 +7,7 @@ designator_prefix = "XBP"
 
 [symbol]
 builtin = "Instrument-Omnia-XBP"
+default = true
 
 [[pins]]
 number = "IN"

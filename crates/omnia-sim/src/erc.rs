@@ -1316,6 +1316,52 @@ fn check_erc003_for_part(
                     },
                 );
             }
+        } else if sym_class == SymbolClass::Instrument {
+            let mut failed_params: BTreeSet<String> = BTreeSet::new();
+            for spec in &def.params {
+                if let Some(val) = doc.resolved_param(part_id, &spec.name)
+                    && let Err(reason) = validate_param_against_spec(spec, val)
+                {
+                    failed_params.insert(spec.name.to_string());
+                    emit_erc003(entries, part_id, part, &label, reason);
+                }
+            }
+            if !matches!(
+                doc.resolved_param(part_id, "ideal_open"),
+                Some(ParamValue::Bool(true))
+            ) && !failed_params.contains("input_resistance")
+            {
+                match doc.resolved_param(part_id, "input_resistance") {
+                    Some(ParamValue::Real { value, .. }) if value.get() > 0.0 => {}
+                    Some(ParamValue::Real { value, .. }) => emit_erc003(
+                        entries,
+                        part_id,
+                        part,
+                        &label,
+                        format!(
+                            "parameter `input_resistance` must be strictly positive, got {}",
+                            value.get()
+                        ),
+                    ),
+                    Some(other) => emit_erc003(
+                        entries,
+                        part_id,
+                        part,
+                        &label,
+                        format!(
+                            "parameter `input_resistance` expected real, got {}",
+                            other.kind_name()
+                        ),
+                    ),
+                    None => emit_erc003(
+                        entries,
+                        part_id,
+                        part,
+                        &label,
+                        "missing required parameter `input_resistance`".to_owned(),
+                    ),
+                }
+            }
         }
         return;
     }
@@ -2559,6 +2605,7 @@ fn check_probe_net_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Analysis, CircuitIr};
     use omnia_circuit::Circuit;
     use omnia_doc::{Command, Doc, ItemId, Label, Orient, PIN_LATTICE_NM, Params, PlaceDef, Wire};
     use omnia_parts::Catalog;
@@ -4260,5 +4307,332 @@ mod tests {
         assert_eq!(msgs, vec!["tie", "tie", "a", "b", "c", "d", "d", "e"]);
         assert_eq!(sorted[0].nets, vec![NetId(10)]);
         assert_eq!(sorted[1].nets, vec![NetId(20)]);
+    }
+
+    fn wire_dc_loop_with_instrument(doc: &mut Doc, v1: PartId, r1: PartId, xmm: PartId) {
+        let catalog = Catalog::builtin();
+        let v1_pins = doc.pins(v1).unwrap().to_vec();
+        let r1_pins = doc.pins(r1).unwrap().to_vec();
+        let xmm_pins = doc.pins(xmm).unwrap().to_vec();
+        let g = place(
+            doc,
+            &catalog,
+            "omnia:ground",
+            Pt {
+                x: r1_pins[0].x,
+                y: r1_pins[0].y + 8 * G,
+            },
+            "",
+            None,
+        );
+        let g_pin = doc.pins(g).unwrap()[0];
+        wire(doc, v1_pins[0], r1_pins[1]);
+        wire(doc, xmm_pins[0], v1_pins[0]);
+        wire(doc, v1_pins[1], r1_pins[0]);
+        wire(doc, xmm_pins[1], v1_pins[1]);
+        wire(doc, r1_pins[0], g_pin);
+    }
+
+    /// `SD8` / `SD10` / `ERC003`: an unmodelled `Instrument-Omnia-XMM` (or an instrument with a
+    /// non-positive `input_resistance` and `ideal_open = false`) emits blocking `ERC003`.
+    #[test]
+    fn sd10_unmodelled_and_non_positive_instrument_emit_erc003() {
+        let catalog = Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+
+        let v1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:vsource-dc",
+            pt(0, 0),
+            "V1",
+            Some("5"),
+        );
+        let r1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 8),
+            "R1",
+            Some("1k"),
+        );
+        let xmm = place_unmodelled(
+            &mut doc,
+            &symbols,
+            "Instrument-Omnia-XMM",
+            pt(0, -10),
+            "XMM1",
+            "",
+        );
+        wire_dc_loop_with_instrument(&mut doc, v1, r1, xmm);
+
+        let diags = erc_on(&doc);
+        assert!(blocks_run(&diags));
+        assert!(
+            diags.iter().any(|d| {
+                d.code == ErcCode::Erc003
+                    && d.severity == ErcSeverity::Error
+                    && d.parts == vec![xmm]
+                    && d.message.contains("input_resistance")
+            }),
+            "expected blocking ERC003 mentioning input_resistance, got {diags:?}"
+        );
+
+        // Non-positive `input_resistance` with `ideal_open = false` also emits blocking ERC003.
+        let mut doc_zero = Doc::new();
+        let v1_z = place(
+            &mut doc_zero,
+            &catalog,
+            "omnia:vsource-dc",
+            pt(0, 0),
+            "V1",
+            Some("5"),
+        );
+        let r1_z = place(
+            &mut doc_zero,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 8),
+            "R1",
+            Some("1k"),
+        );
+        let mut zero_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        zero_def.source_id = "test:zero-rin-xmm".into();
+        zero_def.content_hash = None;
+        let rin_spec = zero_def
+            .params
+            .iter_mut()
+            .find(|s| s.name.as_ref() == "input_resistance")
+            .unwrap();
+        rin_spec.kind = ParamKind::Real {
+            unit: Some(Arc::from("Ohm")),
+            min: None,
+            max: None,
+        };
+        rin_spec.default = ParamValue::Real {
+            raw: Arc::from("0"),
+            value: FiniteF64::new(0.0).unwrap(),
+        };
+        let xmm_sym = symbols.by_name("Instrument-Omnia-XMM").unwrap();
+        let xmm_z = embed(&mut doc_zero, zero_def, xmm_sym, pt(0, -10), "XMM1");
+        wire_dc_loop_with_instrument(&mut doc_zero, v1_z, r1_z, xmm_z);
+
+        let diags_zero = erc_on(&doc_zero);
+        assert!(blocks_run(&diags_zero));
+        assert!(
+            diags_zero.iter().any(|d| {
+                d.code == ErcCode::Erc003
+                    && d.severity == ErcSeverity::Error
+                    && d.parts == vec![xmm_z]
+                    && d.message.contains("input_resistance")
+                    && d.message.contains("strictly positive")
+            }),
+            "expected blocking ERC003 for zero input_resistance, got {diags_zero:?}"
+        );
+
+        // Wrong-type `input_resistance` (non-real) with `ideal_open = false` emits blocking ERC003.
+        let mut doc_wrong_type = Doc::new();
+        let v1_w = place(
+            &mut doc_wrong_type,
+            &catalog,
+            "omnia:vsource-dc",
+            pt(0, 0),
+            "V1",
+            Some("5"),
+        );
+        let r1_w = place(
+            &mut doc_wrong_type,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 8),
+            "R1",
+            Some("1k"),
+        );
+        let mut wrong_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        wrong_def.source_id = "test:bool-rin-xmm".into();
+        wrong_def.content_hash = None;
+        let wrong_rin = wrong_def
+            .params
+            .iter_mut()
+            .find(|s| s.name.as_ref() == "input_resistance")
+            .unwrap();
+        wrong_rin.kind = ParamKind::Bool;
+        wrong_rin.default = ParamValue::Bool(false);
+        let xmm_w = embed(&mut doc_wrong_type, wrong_def, xmm_sym, pt(0, -10), "XMM1");
+        wire_dc_loop_with_instrument(&mut doc_wrong_type, v1_w, r1_w, xmm_w);
+
+        let diags_wrong = erc_on(&doc_wrong_type);
+        assert!(blocks_run(&diags_wrong));
+        assert!(
+            diags_wrong.iter().any(|d| {
+                d.code == ErcCode::Erc003
+                    && d.severity == ErcSeverity::Error
+                    && d.parts == vec![xmm_w]
+                    && d.message.contains("input_resistance")
+                    && d.message.contains("expected real, got bool")
+            }),
+            "expected blocking ERC003 for non-real input_resistance, got {diags_wrong:?}"
+        );
+    }
+
+    /// `SD10` / `ERC003`: an instrument with `ideal_open = true` and no `input_resistance`
+    /// parameter passes ERC cleanly and lowers via `CircuitIr::lower`, while declared parameter
+    /// spec validation (`PD6`/`PD10`) still catches invalid parameters when `ideal_open = true`.
+    #[test]
+    fn sd10_instrument_ideal_open_without_input_resistance_passes_erc() {
+        let catalog = Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+
+        let v1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:vsource-dc",
+            pt(0, 0),
+            "V1",
+            Some("5"),
+        );
+        let r1 = place(
+            &mut doc,
+            &catalog,
+            "omnia:resistor",
+            pt(0, 8),
+            "R1",
+            Some("1k"),
+        );
+        let mut ideal_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        ideal_def.source_id = "test:ideal-open-xmm".into();
+        ideal_def.content_hash = None;
+        ideal_def
+            .params
+            .retain(|spec| spec.name.as_ref() != "input_resistance");
+        ideal_def
+            .params
+            .iter_mut()
+            .find(|spec| spec.name.as_ref() == "ideal_open")
+            .unwrap()
+            .default = ParamValue::Bool(true);
+        let xmm_sym = symbols.by_name("Instrument-Omnia-XMM").unwrap();
+        let xmm = embed(&mut doc, ideal_def, xmm_sym, pt(0, -10), "XMM1");
+        wire_dc_loop_with_instrument(&mut doc, v1, r1, xmm);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let diags = run_erc(&doc, &bindings).unwrap();
+        assert!(
+            diags.is_empty(),
+            "ideal_open = true instrument without input_resistance should pass ERC cleanly, got {diags:?}"
+        );
+        assert!(!blocks_run(&diags));
+        CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
+            .expect("ideal_open instrument lowers cleanly");
+
+        // Declared parameters still undergo `PD6`/`PD10` spec validation when `ideal_open = true`.
+        let mut doc_bad_param = Doc::new();
+        let xmm_b = place(
+            &mut doc_bad_param,
+            &catalog,
+            "omnia:multimeter",
+            pt(0, -10),
+            "XMM1",
+            None,
+        );
+        doc_bad_param
+            .apply(Command::SetParam {
+                part: xmm_b,
+                name: "ideal_open".into(),
+                value: Some(ParamValue::Bool(true)),
+            })
+            .unwrap();
+        let mut strict_def = (*catalog.to_embedded("omnia:multimeter").unwrap()).clone();
+        strict_def
+            .params
+            .iter_mut()
+            .find(|s| s.name.as_ref() == "input_resistance")
+            .unwrap()
+            .kind = ParamKind::Real {
+            unit: Some(Arc::from("Ohm")),
+            min: Some(FiniteF64::new(1e9).unwrap()),
+            max: None,
+        };
+        let mut entries = Vec::new();
+        check_erc003_for_part(
+            &doc_bad_param,
+            xmm_b,
+            doc_bad_param.part(xmm_b).unwrap(),
+            &strict_def,
+            Some("Instrument-Omnia-XMM"),
+            SymbolClass::Instrument,
+            &mut entries,
+        );
+        let bad_diags = finalize_sorted_diags(entries);
+        assert!(blocks_run(&bad_diags));
+        assert_eq!(bad_diags.len(), 1);
+        assert_eq!(bad_diags[0].code, ErcCode::Erc003);
+        assert_eq!(bad_diags[0].severity, ErcSeverity::Error);
+        assert_eq!(bad_diags[0].parts, vec![xmm_b]);
+        assert!(
+            bad_diags[0].message.contains("input_resistance")
+                && bad_diags[0].message.contains("below minimum"),
+            "expected ERC003 below-minimum diagnostic when ideal_open=true, got {bad_diags:?}"
+        );
+    }
+
+    /// `PD11` / `SD10` / `S3.6`: placing `Source-COM-DC`, `Resistor-IEEE-Standard`,
+    /// `Ground-COM-General`, and `Instrument-Omnia-XMM` via `Catalog::builtin().place_symbol`
+    /// passes `run_erc` with 0 diagnostics and lowers cleanly via `CircuitIr::lower`.
+    #[test]
+    fn sd10_place_symbol_dc_instrument_passes_erc_and_lowers() {
+        let catalog = Catalog::builtin();
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+
+        let place_sym = |doc: &mut Doc, sym_name: &str, at: Pt, designator: &str| {
+            let sym_id = symbols.by_name(sym_name).expect(sym_name);
+            let cmd = catalog
+                .place_symbol(sym_id, at, Orient::IDENTITY, designator.into(), None)
+                .expect("place_symbol");
+            let ch = doc.apply(cmd).expect("apply place_symbol");
+            let [ItemId::Part(pid)] = ch.added.as_slice() else {
+                panic!("expected one part");
+            };
+            *pid
+        };
+
+        let v1 = place_sym(&mut doc, "Source-COM-DC", pt(0, 0), "V1");
+        let r1 = place_sym(&mut doc, "Resistor-IEEE-Standard", pt(0, 8), "R1");
+        let xmm = place_sym(&mut doc, "Instrument-Omnia-XMM", pt(0, -10), "XMM1");
+
+        let v1_pins = doc.pins(v1).unwrap().to_vec();
+        let r1_pins = doc.pins(r1).unwrap().to_vec();
+        let xmm_pins = doc.pins(xmm).unwrap().to_vec();
+        let g = place_sym(
+            &mut doc,
+            "Ground-COM-General",
+            Pt {
+                x: r1_pins[0].x,
+                y: r1_pins[0].y + 8 * G,
+            },
+            "",
+        );
+        let g_pin = doc.pins(g).unwrap()[0];
+
+        wire(&mut doc, v1_pins[0], r1_pins[1]);
+        wire(&mut doc, xmm_pins[0], v1_pins[0]);
+        wire(&mut doc, v1_pins[1], r1_pins[0]);
+        wire(&mut doc, xmm_pins[1], v1_pins[1]);
+        wire(&mut doc, r1_pins[0], g_pin);
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let bindings = circuit.bindings(&doc).unwrap();
+        let diags = run_erc(&doc, &bindings).unwrap();
+        assert!(
+            diags.is_empty(),
+            "place_symbol circuit should pass ERC with 0 diagnostics, got {diags:?}"
+        );
+        assert!(!blocks_run(&diags));
+        CircuitIr::lower(&doc, &bindings, &Analysis::Op, &[])
+            .expect("place_symbol circuit lowers cleanly via CircuitIr::lower");
     }
 }
