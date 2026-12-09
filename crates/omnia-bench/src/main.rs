@@ -28,9 +28,9 @@ usage: bench <command> [options]
   spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell | --home [--recent 20]] [--runs 10] [--size 960x640] [--json FILE]
 
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
-          [--docs N] [--modified] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
-  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|popovers|dialogs|instrument-drag
-          [--sheet 1k|10k|embedded-10k|empty|...]
+          [--docs N] [--modified] [--sim-idle] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
+  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|popovers|dialogs|instrument-drag|sim-live
+          [--sheet 1k|10k|embedded-10k|empty|...] [--engine ngspice|risc]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
   follow  [--sheet 10k|1k|100|dense|text|embedded-10k|modelled-1k|modelled-10k]
@@ -383,7 +383,7 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let args = usage(Args::parse_with_flags(
         args,
         &["sheet", "docs", "seconds", "settle-ms", "size", "json"],
-        &["shell", "modified"],
+        &["shell", "modified", "sim-idle"],
     ))?;
     usage(args.no_positionals())?;
     let seconds: f64 = usage(args.number("seconds", 10.0))?;
@@ -402,6 +402,7 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             sheet,
             docs,
             modified: args.flag("modified"),
+            sim_idle: args.flag("sim-idle"),
             size,
             seconds,
             settle: Duration::from_millis(settle_ms),
@@ -410,9 +411,9 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         let report = ui::idle_shell(config).map_err(Failure::Run)?;
         return finish(&report, args.get("json"));
     }
-    if args.get("docs").is_some() || args.flag("modified") {
+    if args.get("docs").is_some() || args.flag("modified") || args.flag("sim-idle") {
         return Err(Failure::Usage(
-            "--docs and --modified require --shell".into(),
+            "--docs, --modified, and --sim-idle require --shell".into(),
         ));
     }
     let config = IdleConfig {
@@ -431,6 +432,7 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         &[
             "sheet",
             "script",
+            "engine",
             "docs",
             "iterations",
             "warmup",
@@ -446,6 +448,16 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         ))
     })?;
     let script = usage(UiScript::parse(script_name))?;
+    let engine = match args.get("engine") {
+        Some("ngspice") => Some(EngineKind::Ngspice),
+        Some("risc") => Some(EngineKind::RisC),
+        Some(other) => {
+            return Err(Failure::Usage(format!(
+                "unknown --engine '{other}' (expected ngspice|risc)"
+            )));
+        }
+        None => None,
+    };
     let sheet = usage(Sheet::parse(args.get("sheet").unwrap_or("1k")))?;
     let docs: usize = usage(args.number("docs", script.default_docs()))?;
     let iterations: u32 = usage(args.number("iterations", script.default_iterations()))?;
@@ -461,6 +473,7 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         iterations,
         warmup,
         size,
+        engine,
     };
     usage(config.validate())?;
     let report = ui::run_ui(config).map_err(Failure::Run)?;

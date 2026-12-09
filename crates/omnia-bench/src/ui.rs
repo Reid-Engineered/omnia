@@ -13,6 +13,7 @@ use crate::harness::{READY_LINE, environment, fullscreen_requested, memory_metri
 use crate::scene::{STRESS_SEED, Sheet};
 use crate::stats::{self, Summary, round};
 use crate::sys;
+use crate::trace::FrameTrace;
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
@@ -39,21 +40,32 @@ use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
     delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
 };
+use omnia_app::sim::SimPhase;
 use omnia_app::status_bar::STATUS_BAR_HEIGHT;
 use omnia_app::theme::{ActiveTheme, ThemeChoice};
 use omnia_app::widgets::splitter::SPLITTER_HIT_SIZE;
 use omnia_app::workspace::{EDGE_INSET, TAB_ROW_GAP};
 use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
 use omnia_canvas::tool::{Tool, ToolState};
+use omnia_circuit::Circuit;
 use omnia_doc::{Command, Doc, ItemId, Label, Pt};
+use omnia_sim::{
+    Analysis, CircuitIr, EngineKind, ProbeSpec, Sample, SampleRing, SampleRingProducer, SimError,
+    SimResult, SimRunHandle, SimState, SolverOptions, SourceMap, Trace, blocks_run, run_erc,
+    validate_probes,
+};
+use omnia_sim_ngspice::{NgspiceConfig, NgspiceEngine, pid_is_alive};
+use omnia_sim_risc::RiscEngine;
+use omnia_symbols::SymbolLibrary;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Default window size for `bench ui` and `bench idle --shell` (UK1).
@@ -79,10 +91,12 @@ pub enum UiScript {
     Dialogs,
     /// `U4.7` (UB3): drags a floating instrument frame by its header.
     InstrumentDrag,
+    /// `S4.4` (SB5, SB6): live Wien simulation streaming into `XSC1` with `Results` open over `1k`.
+    SimLive,
 }
 
 impl UiScript {
-    pub const NAMES: [&str; 12] = [
+    pub const NAMES: [&str; 13] = [
         "open",
         "save",
         "autosave",
@@ -95,6 +109,7 @@ impl UiScript {
         "popovers",
         "dialogs",
         "instrument-drag",
+        "sim-live",
     ];
 
     pub fn parse(name: &str) -> Result<Self, String> {
@@ -111,6 +126,7 @@ impl UiScript {
             "popovers" => Ok(Self::Popovers),
             "dialogs" => Ok(Self::Dialogs),
             "instrument-drag" => Ok(Self::InstrumentDrag),
+            "sim-live" => Ok(Self::SimLive),
             _ => Err(format!(
                 "unknown ui script `{name}` (available: {})",
                 Self::NAMES.join(", ")
@@ -132,6 +148,7 @@ impl UiScript {
             Self::Popovers => "popovers",
             Self::Dialogs => "dialogs",
             Self::InstrumentDrag => "instrument-drag",
+            Self::SimLive => "sim-live",
         }
     }
 
@@ -165,7 +182,7 @@ impl UiScript {
             Self::Menus => 180,
             // Ten passes over the three docks, each opened then closed.
             Self::Panels => 60,
-            Self::ChromeHover | Self::Resize => 600,
+            Self::ChromeHover | Self::Resize | Self::SimLive => 600,
             // Twenty switches, 30 frames apart.
             Self::Theme => 600,
             // 120 open and close pairs of the part picker popover.
@@ -186,6 +203,7 @@ impl UiScript {
             Self::Panels | Self::Dialogs => 6,
             Self::Popovers => 12,
             Self::ChromeHover | Self::Resize | Self::Theme | Self::InstrumentDrag => 60,
+            Self::SimLive => 600,
         }
     }
 }
@@ -199,6 +217,8 @@ pub struct UiConfig {
     pub iterations: u32,
     pub warmup: u32,
     pub size: (f32, f32),
+    /// Simulation backend for `--script sim-live` (`S4.4`, `SD1`).
+    pub engine: Option<EngineKind>,
 }
 
 impl UiConfig {
@@ -223,11 +243,17 @@ impl UiConfig {
                 "--script theme requires --iterations >= {THEME_SWITCH_PERIOD} (one switch)"
             ));
         }
+        if self.script == UiScript::SimLive && self.warmup == 0 {
+            return Err("--script sim-live requires --warmup >= 1".into());
+        }
+        if self.script != UiScript::SimLive && self.engine.is_some() {
+            return Err("--engine is only supported with --script sim-live".into());
+        }
         Ok(self)
     }
 
     pub fn to_json(self) -> Value {
-        json!({
+        let mut cfg = json!({
             "sheet": self.sheet.name(),
             "script": self.script.name(),
             "docs": self.docs,
@@ -235,7 +261,12 @@ impl UiConfig {
             "warmup": self.warmup,
             "window_logical": [self.size.0, self.size.1],
             "scene_counts": cfg!(feature = "scene-counts"),
-        })
+        });
+        if self.script == UiScript::SimLive {
+            cfg["engine"] = json!(sim_engine_name(self.engine.unwrap_or(EngineKind::RisC)));
+            cfg["frames"] = json!(self.iterations);
+        }
+        cfg
     }
 }
 
@@ -245,6 +276,7 @@ pub struct ShellIdleConfig {
     pub sheet: Sheet,
     pub docs: usize,
     pub modified: bool,
+    pub sim_idle: bool,
     pub size: (f32, f32),
     pub seconds: f64,
     pub settle: Duration,
@@ -812,13 +844,24 @@ impl DocStateOracle {
     }
 }
 
-// ---- bench idle --shell (UB4 / UTC-idle) ---------------------------------------------------
+// ---- bench idle --shell (UB4 / UTC-idle / S4.4 SB8) ---------------------------------------
 
-/// Runs `bench idle --shell` (`UB4`, `UTC-idle`): mounts the full `Shell` + `Workspace` with
-/// `config.docs` open documents (and the first modified when `config.modified` is set), settles,
-/// then measures frames drawn and every shell view render over `config.seconds`.
+/// Runs `bench idle --shell` (`UB4`, `UTC-idle`, and `S4.4` `SB8` with `--sim-idle`): mounts
+/// the full `Shell` + `Workspace` with `config.docs` open documents (and the first modified when
+/// `config.modified` is set; plus static `XSC1` and `Results` dock populated from a completed
+/// Wien transient when `config.sim_idle` is set), settles, then measures frames drawn and every
+/// shell view render over `config.seconds`.
 pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
     let config = config.validate()?;
+    let sim_idle_data = if config.sim_idle {
+        Some(prepare_wien_live_with_stop(
+            EngineKind::RisC,
+            WIEN_SIM_QUICK_STOP_S,
+            WIEN_SIM_STREAM_STOP_S,
+        )?)
+    } else {
+        None
+    };
     let state = Rc::new(TempStateDir::new("idle-shell")?);
     let measure = Duration::from_secs_f64(config.seconds);
     watchdog(
@@ -892,7 +935,7 @@ pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
         let state_keep = state_for_app.clone();
         cx.spawn(async move |cx| {
             let _keep_temp = state_keep;
-            let report = measure_idle_shell(cx, window, shell, config).await;
+            let report = measure_idle_shell(cx, window, shell, config, sim_idle_data).await;
             *outcome.borrow_mut() = Some(report);
             cx.update(|cx| cx.quit());
         })
@@ -903,11 +946,98 @@ pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
     result
 }
 
+#[derive(Clone, Copy, Default)]
+struct SimIdleViewSnapshot {
+    scope_ticks: u64,
+    scope_paints: u64,
+    scope_renders: u64,
+    results_renders: u64,
+    inst_layer_renders: u64,
+}
+
+impl SimIdleViewSnapshot {
+    fn capture(shell: &Entity<Shell>, cx: &App) -> Self {
+        let Some(ws_entity) = shell.read(cx).workspace() else {
+            return Self::default();
+        };
+        let ws = ws_entity.read(cx);
+        let (scope_ticks, scope_paints, scope_renders) =
+            ws.oscilloscope_view().map_or((0, 0, 0), |s| {
+                let s = s.read(cx);
+                (s.tick_count(), s.paint_count(), s.render_count())
+            });
+        let results_renders = ws.results_panel().map_or(0, |r| r.read(cx).render_count());
+        let inst_layer_renders = ws
+            .instrument_layer()
+            .map_or(0, |l| l.read(cx).render_count());
+        Self {
+            scope_ticks,
+            scope_paints,
+            scope_renders,
+            results_renders,
+            inst_layer_renders,
+        }
+    }
+
+    fn extra_renders_since(self, earlier: Self) -> u64 {
+        self.scope_renders.saturating_sub(earlier.scope_renders)
+            + self.results_renders.saturating_sub(earlier.results_renders)
+            + self
+                .inst_layer_renders
+                .saturating_sub(earlier.inst_layer_renders)
+    }
+}
+
+fn mount_sim_idle_views(
+    shell: &Entity<Shell>,
+    wien: &PreparedWienLive,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
+    let ws = shell
+        .read(cx)
+        .workspace()
+        .cloned()
+        .ok_or("shell has no workspace")?;
+    let is_idle = ws
+        .read(cx)
+        .sim_controller()
+        .is_some_and(|sc| matches!(sc.read(cx).phase(), SimPhase::Idle));
+    if !is_idle {
+        return Err("sim-idle requires SimController to start in SimPhase::Idle".into());
+    }
+    ws.update(cx, |ws, cx| {
+        ws.open_live_instrument(InstrumentKind::Oscilloscope, window, cx);
+        if !ws.docks().is_some_and(|d| d.results) {
+            ws.toggle_panel(Panel::Results, cx);
+        }
+    });
+    let scope = ws
+        .read(cx)
+        .oscilloscope_view()
+        .cloned()
+        .ok_or("sim-idle failed to mount OscilloscopeView")?;
+    scope.update(cx, |s, cx| {
+        s.load_static_traces(&wien.ch_a, &wien.ch_b, cx);
+        s.set_subtitle("Ch A: V(OUT) · Ch B: V(N+)", cx);
+    });
+    let results = ws
+        .read(cx)
+        .results_panel()
+        .cloned()
+        .ok_or("sim-idle failed to mount ResultsPanel")?;
+    results.update(cx, |r, cx| {
+        r.set_result(Some(&wien.initial_result), false, cx)
+    });
+    Ok(())
+}
+
 async fn measure_idle_shell(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
     shell: Entity<Shell>,
     config: ShellIdleConfig,
+    sim_idle_data: Option<PreparedWienLive>,
 ) -> Result<Value, String> {
     let draws = |cx: &mut AsyncApp| {
         cx.update_window(window, |_, window, _| {
@@ -920,10 +1050,44 @@ async fn measure_idle_shell(
     };
     let snap_renders = |cx: &mut AsyncApp| cx.update(|cx| ShellRenderSnapshot::capture(&shell, cx));
 
+    if let Some(wien) = sim_idle_data {
+        // Wait for the initial debounced ERC on the open sheet to complete so ErcChanged
+        // cannot clear ResultsPanel after static Wien results are mounted.
+        let mut waited_ms = 0u64;
+        loop {
+            let erc_done = cx.update(|cx| {
+                shell.read(cx).workspace().is_some_and(|ws| {
+                    ws.read(cx)
+                        .sim_controller()
+                        .is_some_and(|sc| sc.read(cx).erc_pair().is_some())
+                })
+            });
+            if erc_done {
+                break;
+            }
+            if waited_ms >= 10_000 {
+                return Err("sim-idle timed out waiting for initial debounced ERC".into());
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+            waited_ms += 20;
+        }
+        let mount_res = cx.update_window(window, |_, window, cx| {
+            mount_sim_idle_views(&shell, &wien, window, cx)
+        });
+        match mount_res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(e) => return Err(format!("sim-idle mount window update failed: {e}")),
+        }
+    }
+
     cx.background_executor().timer(config.settle).await;
 
     let startup_draws = draws(cx)?;
     let startup_snap = snap_renders(cx);
+    let startup_sim = cx.update(|cx| SimIdleViewSnapshot::capture(&shell, cx));
     let start_cpu = sys::cpu_time();
     let start_wall = Instant::now();
 
@@ -935,11 +1099,20 @@ async fn measure_idle_shell(
     let end_cpu = sys::cpu_time();
     let end_draws = draws(cx)?;
     let end_snap = snap_renders(cx);
+    let end_sim = cx.update(|cx| SimIdleViewSnapshot::capture(&shell, cx));
     let delta = end_snap.delta(&startup_snap);
 
-    let (modified_count, toast_count, autosave_timer_armed, toast_timer_armed) = cx.update(|cx| {
+    let (
+        modified_count,
+        toast_count,
+        autosave_timer_armed,
+        toast_timer_armed,
+        sim_idle_phase_idle,
+        scope_open,
+        results_open,
+    ) = cx.update(|cx| {
         let Some(ws) = shell.read(cx).workspace() else {
-            return (0usize, 0usize, false, false);
+            return (0usize, 0usize, false, false, false, false, false);
         };
         let ws_ref = ws.read(cx);
         let modified = ws_ref
@@ -953,20 +1126,41 @@ async fn measure_idle_shell(
         let toast_timer = ws_ref
             .toast_layer()
             .is_some_and(|t| t.read(cx).has_active_timer());
+        let phase_idle = ws_ref
+            .sim_controller()
+            .is_some_and(|sc| matches!(sc.read(cx).phase(), SimPhase::Idle));
+        let scope_open = ws_ref
+            .instrument_layer()
+            .is_some_and(|l| l.read(cx).is_open(InstrumentKind::Oscilloscope));
+        let results_open = ws_ref.docks().is_some_and(|d| d.results)
+            && ws_ref
+                .results_panel()
+                .is_some_and(|r| r.read(cx).plot_model().is_some());
         (
             modified,
             toasts,
             ws_ref.has_active_autosave_timer(),
             toast_timer,
+            phase_idle,
+            scope_open,
+            results_open,
         )
     });
 
+    let extra_sim_renders = if config.sim_idle {
+        end_sim.extra_renders_since(startup_sim)
+    } else {
+        0
+    };
     let mut metrics = Map::new();
     metrics.insert(
         "frames".into(),
         json!(end_draws.saturating_sub(startup_draws)),
     );
-    metrics.insert("renders".into(), json!(delta.total_view_renders()));
+    metrics.insert(
+        "renders".into(),
+        json!(delta.total_view_renders() + extra_sim_renders),
+    );
     if let (Some(a), Some(b)) = (start_cpu, end_cpu) {
         let percent = (b - a).as_secs_f64() / wall.as_secs_f64() * 100.0;
         metrics.insert("cpu_percent".into(), json!(round(percent)));
@@ -977,18 +1171,23 @@ async fn measure_idle_shell(
         .update_window(window, |_, window, cx| environment(window, cx))
         .map_err(|e| e.to_string())?;
 
-    Ok(json!({
+    let mut cfg = json!({
+        "sheet": config.sheet.name(),
+        "shell": true,
+        "docs": config.docs,
+        "modified": config.modified,
+        "seconds": config.seconds,
+        "settle_ms": config.settle.as_millis() as u64,
+        "window_logical": [config.size.0, config.size.1],
+    });
+    if config.sim_idle {
+        cfg["sim_idle"] = json!(true);
+    }
+
+    let mut report = json!({
         "schema": SCHEMA,
         "kind": "idle",
-        "config": {
-            "sheet": config.sheet.name(),
-            "shell": true,
-            "docs": config.docs,
-            "modified": config.modified,
-            "seconds": config.seconds,
-            "settle_ms": config.settle.as_millis() as u64,
-            "window_logical": [config.size.0, config.size.1],
-        },
+        "config": cfg,
         "environment": environment,
         "startup": {
             "frames": startup_draws,
@@ -1004,13 +1203,29 @@ async fn measure_idle_shell(
         },
         "measured_s": round(wall.as_secs_f64()),
         "metrics": metrics,
-    }))
+    });
+    if config.sim_idle {
+        report["sim_idle"] = json!({
+            "phase": if sim_idle_phase_idle { "idle" } else { "non-idle" },
+            "scope_open": scope_open,
+            "results_open": results_open,
+            "scope_ticks": end_sim.scope_ticks.saturating_sub(startup_sim.scope_ticks),
+            "scope_paints": end_sim.scope_paints.saturating_sub(startup_sim.scope_paints),
+            "scope_renders": end_sim.scope_renders.saturating_sub(startup_sim.scope_renders),
+            "results_renders": end_sim.results_renders.saturating_sub(startup_sim.results_renders),
+            "instrument_layer_renders": end_sim
+                .inst_layer_renders
+                .saturating_sub(startup_sim.inst_layer_renders),
+            "worker_processes_alive": 0,
+        });
+    }
+    Ok(report)
 }
 
 // ---- bench ui (UB2 tabs, UB6 tabs, UB9 memory, UB10 open/save/autosave) --------------------
 
 /// Runs `bench ui --sheet S --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|
-/// popovers|dialogs|instrument-drag`.
+/// popovers|dialogs|instrument-drag|sim-live`.
 pub fn run_ui(config: UiConfig) -> Result<Value, String> {
     let config = config.validate()?;
     let timeout_secs = match config.script {
@@ -1027,6 +1242,7 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         | UiScript::Dialogs
         | UiScript::InstrumentDrag => 60 + u64::from(config.iterations + config.warmup) / 10,
         UiScript::Theme => 120 + u64::from(config.iterations + config.warmup) / 10,
+        UiScript::SimLive => 120 + u64::from(config.iterations + config.warmup) / 5,
     };
     watchdog("ui", Duration::from_secs(timeout_secs));
     match config.script {
@@ -1042,6 +1258,7 @@ pub fn run_ui(config: UiConfig) -> Result<Value, String> {
         | UiScript::Dialogs
         | UiScript::InstrumentDrag => run_chrome(config),
         UiScript::Theme => run_theme(config),
+        UiScript::SimLive => run_sim_live(config),
     }
 }
 
@@ -4066,6 +4283,874 @@ pub fn start_child_home(
     result.map(|_| ())
 }
 
+// ---- S4.4: Live Wien simulation streaming (`sim-live`, SB5, SB6) -------------------------
+
+const WIEN_SIM_FIXTURE_BYTES: &[u8] =
+    include_bytes!("../../../tests/sim/fixtures/wien-oscillator-sim.ron");
+const WIEN_SIM_STEP_S: f64 = 20e-6;
+const WIEN_SIM_QUICK_STOP_S: f64 = 40e-3;
+const WIEN_SIM_STREAM_STOP_S: f64 = 4.0;
+
+fn sim_engine_name(kind: EngineKind) -> &'static str {
+    match kind {
+        EngineKind::Ngspice => "ngspice",
+        EngineKind::RisC => "risc",
+    }
+}
+
+struct PreparedWienLive {
+    engine_kind: EngineKind,
+    ngspice: Option<NgspiceEngine>,
+    ir: Arc<CircuitIr>,
+    source_map: Arc<SourceMap>,
+    stream_tran: Analysis,
+    initial_result: SimResult,
+    ch_a: Vec<Sample>,
+    ch_b: Vec<Sample>,
+}
+
+fn prepare_wien_live_with_stop(
+    engine_kind: EngineKind,
+    quick_stop_s: f64,
+    stream_stop_s: f64,
+) -> Result<PreparedWienLive, String> {
+    let doc = Doc::load(WIEN_SIM_FIXTURE_BYTES)
+        .map_err(|e| format!("load wien-oscillator-sim.ron: {e:?}"))?;
+    let symbols = SymbolLibrary::builtin();
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit
+        .bindings(&doc)
+        .map_err(|e| format!("wien bindings failed: {e}"))?;
+    let probes = vec![
+        ProbeSpec::net_voltage("out", "OUT"),
+        ProbeSpec::net_voltage("n_plus", "N+"),
+    ];
+    let mut diags = run_erc(&doc, &bindings).map_err(|e| format!("wien ERC failed: {e}"))?;
+    diags.extend(
+        validate_probes(&doc, &bindings, &probes)
+            .map_err(|e| format!("wien probe validation failed: {e}"))?,
+    );
+    if blocks_run(&diags) {
+        return Err(format!("wien fixture failed ERC preflight: {diags:?}"));
+    }
+
+    let quick_tran = Analysis::Tran {
+        step_s: WIEN_SIM_STEP_S,
+        stop_s: quick_stop_s,
+        start_s: 0.0,
+        max_step_s: Some(WIEN_SIM_STEP_S),
+        uic: true,
+    };
+    let stream_tran = Analysis::Tran {
+        step_s: WIEN_SIM_STEP_S,
+        stop_s: stream_stop_s,
+        start_s: 0.0,
+        max_step_s: Some(WIEN_SIM_STEP_S),
+        uic: true,
+    };
+
+    let (quick_ir, quick_sm) = CircuitIr::lower(&doc, &bindings, &quick_tran, &probes)
+        .map_err(|e| format!("quick wien lowering failed: {e:?}"))?;
+    let (stream_ir, stream_sm) = CircuitIr::lower(&doc, &bindings, &stream_tran, &probes)
+        .map_err(|e| format!("stream wien lowering failed: {e:?}"))?;
+
+    let ngspice = match engine_kind {
+        EngineKind::Ngspice => {
+            let cfg = NgspiceConfig {
+                worker_bin: None,
+                lib_path: None,
+                options: SolverOptions::INTERACTIVE,
+                batch_size: 256,
+            };
+            let engine = NgspiceEngine::with_config(cfg)
+                .map_err(|e| format!("invalid ngspice config: {e:?}"))?;
+            engine.resolve_paths().map_err(|_| {
+                "ngspice worker or library not found; set OMNIA_NGSPICE_WORKER and \
+                 OMNIA_NGSPICE_LIB"
+                    .to_owned()
+            })?;
+            Some(engine)
+        }
+        EngineKind::RisC => None,
+    };
+
+    let quick_ir = Arc::new(quick_ir);
+    let quick_sm = Arc::new(quick_sm);
+    let handle = match &ngspice {
+        Some(engine) => engine
+            .start_with_source_map(quick_ir, quick_sm, quick_tran, Vec::new(), Vec::new())
+            .map_err(|e| format!("ngspice quick wien start failed: {e:?}"))?,
+        None => RiscEngine::new()
+            .start_with_source_map(quick_ir, quick_sm, quick_tran, Vec::new(), Vec::new())
+            .map_err(|e| format!("RIS-C quick wien start failed: {e:?}"))?,
+    };
+    let initial_result = handle
+        .wait()
+        .map_err(|e| format!("quick wien run failed: {e:?}"))?;
+    let ch_a = match initial_result
+        .trace("out")
+        .map_err(|e| format!("missing quick wien `out` trace: {e:?}"))?
+    {
+        Trace::Real(_, samples) => samples.clone(),
+        Trace::Ac(_) => return Err("unexpected AC trace for quick wien `out`".into()),
+    };
+    let ch_b = match initial_result
+        .trace("n_plus")
+        .map_err(|e| format!("missing quick wien `n_plus` trace: {e:?}"))?
+    {
+        Trace::Real(_, samples) => samples.clone(),
+        Trace::Ac(_) => return Err("unexpected AC trace for quick wien `n_plus`".into()),
+    };
+
+    Ok(PreparedWienLive {
+        engine_kind,
+        ngspice,
+        ir: Arc::new(stream_ir),
+        source_map: Arc::new(stream_sm),
+        stream_tran,
+        initial_result,
+        ch_a,
+        ch_b,
+    })
+}
+
+#[derive(Default)]
+struct SimLiveWorkerShared {
+    stop: AtomicBool,
+    first_sample_ready: AtomicBool,
+    samples_forwarded: AtomicU64,
+    runs_started: AtomicU64,
+    runs_completed: AtomicU64,
+    worker_orphan_alive: AtomicBool,
+    error: Mutex<Option<String>>,
+}
+
+impl SimLiveWorkerShared {
+    fn set_error(&self, message: String) {
+        let mut guard = self.error.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(message);
+        }
+    }
+
+    fn take_error(&self) -> Option<String> {
+        self.error.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+struct SimLiveWorker {
+    shared: Arc<SimLiveWorkerShared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SimLiveWorker {
+    fn spawn(
+        engine_kind: EngineKind,
+        ngspice: Option<NgspiceEngine>,
+        ir: Arc<CircuitIr>,
+        source_map: Arc<SourceMap>,
+        stream_tran: Analysis,
+        mut scope_tx_a: SampleRingProducer,
+        mut scope_tx_b: SampleRingProducer,
+    ) -> Result<Self, String> {
+        let shared = Arc::new(SimLiveWorkerShared::default());
+        let worker_shared = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("bench-sim-live".into())
+            .spawn(move || {
+                let risc = (engine_kind == EngineKind::RisC).then(RiscEngine::new);
+                let mut t_offset = 0.0_f64;
+                let mut last_emitted_a = f64::NEG_INFINITY;
+                let mut last_emitted_b = f64::NEG_INFINITY;
+                let mut seen_a = false;
+                let mut seen_b = false;
+
+                while !worker_shared.stop.load(Ordering::Acquire) {
+                    let (eng_tx_a, mut eng_rx_a) = SampleRing::split();
+                    let (eng_tx_b, mut eng_rx_b) = SampleRing::split();
+                    let started: Result<(Box<dyn SimRunHandle>, Option<u32>), SimError> =
+                        match (&ngspice, &risc) {
+                            (Some(engine), _) => engine
+                                .start_with_pid(
+                                    Arc::clone(&ir),
+                                    Some(Arc::clone(&source_map)),
+                                    stream_tran.clone(),
+                                    Vec::new(),
+                                    vec![eng_tx_a, eng_tx_b],
+                                )
+                                .map(|(h, pid)| (h, Some(pid))),
+                            (_, Some(engine)) => engine
+                                .start_with_source_map(
+                                    Arc::clone(&ir),
+                                    Arc::clone(&source_map),
+                                    stream_tran.clone(),
+                                    Vec::new(),
+                                    vec![eng_tx_a, eng_tx_b],
+                                )
+                                .map(|h| (h, None)),
+                            _ => Err(SimError::EngineUnavailable),
+                        };
+                    let (handle, pid) = match started {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            worker_shared.set_error(format!("sim-live start failed: {err:?}"));
+                            break;
+                        }
+                    };
+                    worker_shared.runs_started.fetch_add(1, Ordering::AcqRel);
+
+                    let mut drain_pass = || -> bool {
+                        let mut any = false;
+                        while let Some(s) = eng_rx_a.pop() {
+                            if s.t.is_finite() && s.y.is_finite() {
+                                let t = t_offset + s.t;
+                                if t > last_emitted_a {
+                                    last_emitted_a = t;
+                                    let _ = scope_tx_a.push(Sample { t, y: s.y });
+                                    seen_a = true;
+                                    worker_shared
+                                        .samples_forwarded
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    any = true;
+                                }
+                            }
+                        }
+                        while let Some(s) = eng_rx_b.pop() {
+                            if s.t.is_finite() && s.y.is_finite() {
+                                let t = t_offset + s.t;
+                                if t > last_emitted_b {
+                                    last_emitted_b = t;
+                                    let _ = scope_tx_b.push(Sample { t, y: s.y });
+                                    seen_b = true;
+                                    worker_shared
+                                        .samples_forwarded
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    any = true;
+                                }
+                            }
+                        }
+                        if seen_a && seen_b {
+                            worker_shared
+                                .first_sample_ready
+                                .store(true, Ordering::Release);
+                        }
+                        any
+                    };
+
+                    loop {
+                        let drained = drain_pass();
+                        if worker_shared.stop.load(Ordering::Acquire) {
+                            handle.cancel();
+                            if let Err(err) = handle.wait()
+                                && err != SimError::Cancelled
+                            {
+                                worker_shared
+                                    .set_error(format!("sim-live cancel wait failed: {err:?}"));
+                            }
+                            if let Some(worker_pid) = pid
+                                && pid_is_alive(worker_pid).unwrap_or(true)
+                            {
+                                worker_shared
+                                    .worker_orphan_alive
+                                    .store(true, Ordering::Release);
+                            }
+                            return;
+                        }
+                        match handle.state() {
+                            SimState::Completed => {
+                                let _ = drain_pass();
+                                match handle.wait() {
+                                    Ok(_) | Err(SimError::Cancelled) => {}
+                                    Err(err) => {
+                                        worker_shared
+                                            .set_error(format!("sim-live wait failed: {err:?}"));
+                                        return;
+                                    }
+                                }
+                                if let Some(worker_pid) = pid
+                                    && pid_is_alive(worker_pid).unwrap_or(true)
+                                {
+                                    worker_shared
+                                        .worker_orphan_alive
+                                        .store(true, Ordering::Release);
+                                }
+                                worker_shared.runs_completed.fetch_add(1, Ordering::AcqRel);
+                                t_offset =
+                                    last_emitted_a.max(last_emitted_b).max(0.0) + WIEN_SIM_STEP_S;
+                                break;
+                            }
+                            SimState::Failed(err) => {
+                                worker_shared.set_error(format!("sim-live failed: {err:?}"));
+                                let _ = handle.wait();
+                                return;
+                            }
+                            SimState::Idle | SimState::Running { .. } | SimState::Paused { .. } => {
+                                if !drained {
+                                    std::thread::sleep(Duration::from_millis(1));
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("spawn sim-live worker thread: {e}"))?;
+        Ok(Self {
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    fn first_sample_ready(&self) -> bool {
+        self.shared.first_sample_ready.load(Ordering::Acquire)
+    }
+
+    fn error(&self) -> Option<String> {
+        self.shared.take_error()
+    }
+
+    fn stop_and_join(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for SimLiveWorker {
+    fn drop(&mut self) {
+        self.stop_and_join();
+    }
+}
+
+enum SimLivePhase {
+    Startup(u32),
+    PrepareWait { deadline: Instant },
+    SettleResults { remaining: u32, deadline: Instant },
+    Measuring,
+    Done,
+}
+
+struct SimLiveDriver {
+    config: UiConfig,
+    engine_kind: EngineKind,
+    ngspice: Option<NgspiceEngine>,
+    ir: Arc<CircuitIr>,
+    source_map: Arc<SourceMap>,
+    stream_tran: Analysis,
+    initial_result: Option<SimResult>,
+    shell: Entity<Shell>,
+    ws: Entity<Workspace>,
+    docs: Vec<Entity<Document>>,
+    recovery_dir: PathBuf,
+    worker: Option<SimLiveWorker>,
+    phase: SimLivePhase,
+    draws_before_warmup: u64,
+    prev_draws: u64,
+    step: u32,
+    draws_start: u64,
+    baseline: Option<Box<FrameDurationSnapshot>>,
+    sheet_paints_start: u64,
+    renders_start: ShellRenderSnapshot,
+    scope_ticks_start: u64,
+    scope_paints_start: u64,
+    scope_renders_start: u64,
+    results_renders_start: u64,
+    inst_layer_renders_start: u64,
+    previous_counts: AllocCounts,
+    allocs: Vec<AllocCounts>,
+    multi_draw_steps: u64,
+    started: Instant,
+    trace: Option<FrameTrace>,
+    outcome: Outcome,
+}
+
+impl SimLiveDriver {
+    fn total_sheet_paints(&self, cx: &App) -> u64 {
+        self.docs
+            .iter()
+            .filter_map(|d| d.read(cx).canvas().read(cx).overlay())
+            .map(|o| o.read(cx).sheet_paint_count(cx))
+            .sum()
+    }
+
+    fn fail(&mut self, error: String, window: &Window, cx: &mut App) -> bool {
+        if let Some(scope) = self.ws.read(cx).oscilloscope_view().cloned() {
+            scope.update(cx, |s, cx| s.detach_channels(cx));
+        }
+        if let Some(worker) = &mut self.worker {
+            worker.stop_and_join();
+        }
+        *self.outcome.borrow_mut() = Some(Err(error));
+        window.on_next_frame(|_, cx| cx.quit());
+        false
+    }
+
+    fn step(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::replace(&mut self.phase, SimLivePhase::Done) {
+            SimLivePhase::Startup(remaining) => {
+                if remaining > 0 {
+                    self.ws.update(cx, |_, cx| cx.notify());
+                    self.phase = SimLivePhase::Startup(remaining - 1);
+                    return true;
+                }
+                let Some(doc) = self.docs.first().cloned() else {
+                    return self.fail("no bench document".into(), window, cx);
+                };
+                let viewport = doc.read(cx).canvas().read(cx).viewport();
+                if f32::from(viewport.size.width) <= 0.0 || f32::from(viewport.size.height) <= 0.0 {
+                    return self.fail("the sheet area was not laid out".into(), window, cx);
+                }
+                if let Some(overlay) = doc.read(cx).canvas().read(cx).overlay() {
+                    overlay.update(cx, |o, _| {
+                        o.set_paint_scope(Some(Rc::new(crate::hover::BenchOverlayScope)));
+                    });
+                }
+                let centre = point(
+                    viewport.origin.x + viewport.size.width * 0.5,
+                    viewport.origin.y + viewport.size.height * 0.5,
+                );
+                window.dispatch_event(mouse_move(centre, None), cx);
+                self.ws.update(cx, |ws, cx| {
+                    ws.open_live_instrument(InstrumentKind::Oscilloscope, window, cx);
+                    if !ws.docks().is_some_and(|d| d.results) {
+                        ws.toggle_panel(Panel::Results, cx);
+                    }
+                });
+                let Some(scope) = self.ws.read(cx).oscilloscope_view().cloned() else {
+                    return self.fail("OscilloscopeView was not mounted".into(), window, cx);
+                };
+                let (scope_tx_a, scope_rx_a) = SampleRing::split();
+                let (scope_tx_b, scope_rx_b) = SampleRing::split();
+                scope.update(cx, |s, cx| {
+                    s.set_subtitle("Ch A: V(OUT) · Ch B: V(N+)", cx);
+                    s.attach_channels(Some(scope_rx_a), Some(scope_rx_b), cx);
+                });
+                let worker = match SimLiveWorker::spawn(
+                    self.engine_kind,
+                    self.ngspice.take(),
+                    Arc::clone(&self.ir),
+                    Arc::clone(&self.source_map),
+                    self.stream_tran.clone(),
+                    scope_tx_a,
+                    scope_tx_b,
+                ) {
+                    Ok(worker) => worker,
+                    Err(err) => return self.fail(err, window, cx),
+                };
+                self.worker = Some(worker);
+                self.ws.update(cx, |_, cx| cx.notify());
+                self.phase = SimLivePhase::PrepareWait {
+                    deadline: Instant::now() + Duration::from_secs(30),
+                };
+                true
+            }
+            SimLivePhase::PrepareWait { deadline } => {
+                if let Some(err) = self.worker.as_ref().and_then(SimLiveWorker::error) {
+                    return self.fail(err, window, cx);
+                }
+                if Instant::now() > deadline {
+                    return self.fail(
+                        "sim-live timed out waiting for ERC and first sample".into(),
+                        window,
+                        cx,
+                    );
+                }
+                let first_sample = self
+                    .worker
+                    .as_ref()
+                    .is_some_and(SimLiveWorker::first_sample_ready);
+                let erc_ready = self
+                    .ws
+                    .read(cx)
+                    .sim_controller()
+                    .is_some_and(|sc| sc.read(cx).erc_pair().is_some());
+                let scope_painted = self
+                    .ws
+                    .read(cx)
+                    .oscilloscope_view()
+                    .is_some_and(|s| s.read(cx).paint_count() > 0);
+                if !(first_sample && erc_ready && scope_painted) {
+                    self.phase = SimLivePhase::PrepareWait { deadline };
+                    return true;
+                }
+                let Some(results) = self.ws.read(cx).results_panel().cloned() else {
+                    return self.fail("ResultsPanel was not mounted".into(), window, cx);
+                };
+                if let Some(initial) = self.initial_result.take() {
+                    results.update(cx, |r, cx| r.set_result(Some(&initial), false, cx));
+                }
+                self.phase = SimLivePhase::SettleResults {
+                    remaining: 2,
+                    deadline: Instant::now() + Duration::from_secs(15),
+                };
+                true
+            }
+            SimLivePhase::SettleResults {
+                remaining,
+                deadline,
+            } => {
+                if let Some(err) = self.worker.as_ref().and_then(SimLiveWorker::error) {
+                    return self.fail(err, window, cx);
+                }
+                if Instant::now() > deadline {
+                    return self.fail(
+                        "sim-live timed out waiting for XSC1 sample drain".into(),
+                        window,
+                        cx,
+                    );
+                }
+                let ready = {
+                    let ws_ref = self.ws.read(cx);
+                    let scope_ok = ws_ref.oscilloscope_view().is_some_and(|s| {
+                        let s = s.read(cx);
+                        let c = s.consumed_counts();
+                        c.0 > 0 && c.1 > 0 && s.paint_count() > 0
+                    });
+                    let results_ok = ws_ref
+                        .results_panel()
+                        .is_some_and(|r| r.read(cx).plot_model().is_some());
+                    scope_ok && results_ok
+                };
+                if remaining > 0 || !ready {
+                    self.phase = SimLivePhase::SettleResults {
+                        remaining: remaining.saturating_sub(1),
+                        deadline,
+                    };
+                    return true;
+                }
+                let draws = window
+                    .frame_duration_snapshot()
+                    .draw_duration_histogram
+                    .len();
+                self.draws_before_warmup = draws;
+                self.prev_draws = draws;
+                self.step = 0;
+                self.phase = SimLivePhase::Measuring;
+                true
+            }
+            SimLivePhase::Measuring => {
+                let draws_now = window
+                    .frame_duration_snapshot()
+                    .draw_duration_histogram
+                    .len();
+                if draws_now > self.prev_draws {
+                    let delta = (draws_now - self.prev_draws) as u32;
+                    if delta > 1 {
+                        self.multi_draw_steps += 1;
+                    }
+                    self.prev_draws = draws_now;
+                    if self.step < self.config.warmup {
+                        self.step += delta;
+                        if self.step >= self.config.warmup {
+                            let snapshot = window.frame_duration_snapshot();
+                            self.draws_start = draws_now;
+                            self.baseline = Some(Box::new(snapshot));
+                            self.sheet_paints_start = self.total_sheet_paints(cx);
+                            self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
+                            let sim_snap = SimIdleViewSnapshot::capture(&self.shell, cx);
+                            self.scope_ticks_start = sim_snap.scope_ticks;
+                            self.scope_paints_start = sim_snap.scope_paints;
+                            self.scope_renders_start = sim_snap.scope_renders;
+                            self.results_renders_start = sim_snap.results_renders;
+                            self.inst_layer_renders_start = sim_snap.inst_layer_renders;
+                            self.previous_counts = AllocCounts::now();
+                            self.started = Instant::now();
+                        }
+                    } else {
+                        let counts = AllocCounts::now();
+                        self.allocs.push(counts.since(self.previous_counts));
+                        self.previous_counts = counts;
+                        self.step += delta;
+                        if self.step >= self.config.warmup + self.config.iterations {
+                            let mut report = self.build_report(window, cx);
+                            if let Some(scope) = self.ws.read(cx).oscilloscope_view().cloned() {
+                                scope.update(cx, |s, cx| s.detach_channels(cx));
+                            }
+                            if let Some(mut worker) = self.worker.take() {
+                                worker.stop_and_join();
+                                let orphan =
+                                    worker.shared.worker_orphan_alive.load(Ordering::Acquire);
+                                let err = worker.shared.take_error();
+                                let starts = worker.shared.runs_started.load(Ordering::Acquire);
+                                let completed =
+                                    worker.shared.runs_completed.load(Ordering::Acquire);
+                                let forwarded =
+                                    worker.shared.samples_forwarded.load(Ordering::Acquire);
+                                if let Ok(ref mut doc) = report {
+                                    doc["sim_live"]["worker_orphan_alive"] = json!(orphan);
+                                    doc["sim_live"]["solver_runs_started"] = json!(starts);
+                                    doc["sim_live"]["solver_runs_completed"] = json!(completed);
+                                    doc["sim_live"]["solver_samples_forwarded"] = json!(forwarded);
+                                    doc["sim_live"]["solver_error"] = json!(err);
+                                    if let Some(warnings) = doc["warnings"].as_array_mut() {
+                                        if let Some(e) = err {
+                                            warnings.push(json!(format!("solver error: {e}")));
+                                        }
+                                        if orphan {
+                                            warnings.push(json!(
+                                                "ngspice worker process remained alive after stop"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            *self.outcome.borrow_mut() = Some(report);
+                            window.on_next_frame(|_, cx| cx.quit());
+                            return false;
+                        }
+                    }
+                }
+                self.phase = SimLivePhase::Measuring;
+                true
+            }
+            SimLivePhase::Done => false,
+        }
+    }
+
+    fn build_report(&mut self, window: &Window, cx: &App) -> Result<Value, String> {
+        let base = self.baseline.as_deref().ok_or("no baseline snapshot")?;
+        let end = window.frame_duration_snapshot();
+        let warmup_draws = base
+            .draw_duration_histogram
+            .len()
+            .checked_sub(self.draws_before_warmup)
+            .ok_or("draw count regressed during warm-up")?;
+        let mut acc = FrameAccumulator::new();
+        acc.record_span(base, &end)?;
+        let drawn = end
+            .draw_duration_histogram
+            .len()
+            .saturating_sub(self.draws_start);
+        let sheet_paints = self
+            .total_sheet_paints(cx)
+            .saturating_sub(self.sheet_paints_start);
+        let renders = ShellRenderSnapshot::capture(&self.shell, cx).delta(&self.renders_start);
+        let sim_end = SimIdleViewSnapshot::capture(&self.shell, cx);
+        let scope_ticks = sim_end.scope_ticks.saturating_sub(self.scope_ticks_start);
+        let scope_paints = sim_end.scope_paints.saturating_sub(self.scope_paints_start);
+        let scope_renders = sim_end
+            .scope_renders
+            .saturating_sub(self.scope_renders_start);
+        let results_renders = sim_end
+            .results_renders
+            .saturating_sub(self.results_renders_start);
+        let inst_layer_renders = sim_end
+            .inst_layer_renders
+            .saturating_sub(self.inst_layer_renders_start);
+
+        let mut metrics = Map::new();
+        let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
+        let mut ours: Vec<f64> = self.allocs.iter().map(|a| a.ours_allocs as f64).collect();
+        let mut total: Vec<f64> = self.allocs.iter().map(|a| a.total_allocs as f64).collect();
+        let mut ours_bytes: Vec<f64> = self.allocs.iter().map(|a| a.ours_bytes as f64).collect();
+        let mut total_bytes: Vec<f64> = self.allocs.iter().map(|a| a.total_bytes as f64).collect();
+        let summary = |samples: &mut Vec<f64>| {
+            Summary::from_samples(samples).map_or(Value::Null, |s| s.to_json())
+        };
+        metrics.insert(
+            "allocs_per_frame".into(),
+            json!({ "ours": summary(&mut ours), "total": summary(&mut total) }),
+        );
+        metrics.insert(
+            "alloc_bytes_per_frame".into(),
+            json!({ "ours": summary(&mut ours_bytes), "total": summary(&mut total_bytes) }),
+        );
+        metrics.insert("sheet_paints".into(), json!(sheet_paints));
+        memory_metrics(&mut metrics);
+
+        let ws_ref = self.ws.read(cx);
+        let (consumed, dropped, triggered, freq_a_hz, vpp_a_v) =
+            ws_ref
+                .oscilloscope_view()
+                .map_or(((0, 0), (0, 0), false, None, None), |s| {
+                    let s = s.read(cx);
+                    let m = s.measurements();
+                    (
+                        s.consumed_counts(),
+                        s.dropped_counts(),
+                        m.triggered,
+                        m.ch_a.freq_hz.map(round),
+                        m.ch_a.vpp.map(round),
+                    )
+                });
+        let results_open = ws_ref.docks().is_some_and(|d| d.results);
+        let results_traces = ws_ref
+            .results_panel()
+            .and_then(|r| r.read(cx).plot_model().map(|p| p.trace_names().len()))
+            .unwrap_or(0);
+
+        if !recovery_dir_is_empty(&self.recovery_dir) {
+            warnings.push("unexpected recovery files written during sim-live".into());
+        }
+        if warmup_draws != u64::from(self.config.warmup) {
+            warnings.push(format!(
+                "baseline snapshot covers {warmup_draws} warm-up draws, expected {}",
+                self.config.warmup
+            ));
+        }
+        if drawn != u64::from(self.config.iterations) {
+            warnings.push(format!(
+                "GPUI drew {drawn} frames, expected {}",
+                self.config.iterations
+            ));
+        }
+        if self.allocs.len() != self.config.iterations as usize {
+            warnings.push(format!("sampled {} frames", self.allocs.len()));
+        }
+        if self.multi_draw_steps > 0 {
+            warnings.push(format!(
+                "observed {} steps spanning multiple draws",
+                self.multi_draw_steps
+            ));
+        }
+        if scope_ticks < u64::from(self.config.iterations) / 2 {
+            warnings.push(format!(
+                "XSC1 ticked only {scope_ticks} times in {} frames",
+                self.config.iterations
+            ));
+        }
+        if scope_paints < u64::from(self.config.iterations) / 2 {
+            warnings.push(format!(
+                "XSC1 painted only {scope_paints} times in {} frames",
+                self.config.iterations
+            ));
+        }
+        if consumed.0 == 0 || consumed.1 == 0 {
+            warnings.push(format!(
+                "XSC1 consumed samples {consumed:?} missing a channel"
+            ));
+        }
+        if !results_open || results_traces == 0 {
+            warnings.push("Results dock is not open or holds 0 traces".into());
+        }
+
+        let diagnostic_trace = self.trace.as_mut().map(FrameTrace::collect);
+        let mut cfg = self.config.to_json();
+        cfg["ours_scope"] = json!("overlay+driver");
+        if diagnostic_trace.is_some() {
+            cfg["diagnostic_trace"] = json!(true);
+        }
+
+        Ok(json!({
+            "schema": SCHEMA,
+            "kind": "ui",
+            "config": cfg,
+            "environment": environment(window, cx),
+            "frames": {
+                "startup_draws": self.draws_before_warmup,
+                "drawn": drawn,
+                "on_time": acc.on_time,
+                "late": acc.late,
+                "unmeasured": acc.unmeasured,
+                "wall_s": round(self.started.elapsed().as_secs_f64()),
+            },
+            "sim_live": {
+                "engine": sim_engine_name(self.engine_kind),
+                "scope_ticks": scope_ticks,
+                "scope_paints": scope_paints,
+                "scope_renders": scope_renders,
+                "results_renders": results_renders,
+                "instrument_layer_renders": inst_layer_renders,
+                "samples_consumed": [consumed.0, consumed.1],
+                "samples_dropped": [dropped.0, dropped.1],
+                "solver_runs_started": 0,
+                "solver_runs_completed": 0,
+                "solver_samples_forwarded": 0,
+                "solver_error": Value::Null,
+                "worker_orphan_alive": false,
+                "results_panel_open": results_open,
+                "results_traces": results_traces,
+                "triggered": triggered,
+                "freq_a_hz": freq_a_hz,
+                "vpp_a_v": vpp_a_v,
+            },
+            "details": { "view_renders": renders.to_json() },
+            "warnings": warnings,
+            "metrics": metrics,
+            "diagnostic_trace": diagnostic_trace,
+        }))
+    }
+}
+
+fn run_sim_live(config: UiConfig) -> Result<Value, String> {
+    let engine_kind = config.engine.unwrap_or(EngineKind::RisC);
+    let prepared =
+        prepare_wien_live_with_stop(engine_kind, WIEN_SIM_QUICK_STOP_S, WIEN_SIM_STREAM_STOP_S)?;
+    let tracing = std::env::var_os("OMNIA_BENCH_TRACE").is_some();
+    let enabled_trace = tracing && gpui::set_trace_enabled(true);
+
+    let state = Rc::new(TempStateDir::new("ui-sim-live")?);
+    let doc_value = build_doc(config.sheet, 0)?;
+    let recovery_dir = state.recovery_dir();
+    let state_for_app = state.clone();
+    let frames = config.iterations as usize;
+
+    let result = run_shell_app("ui-sim-live", state.clone(), move |cx, outcome| {
+        install_shell_globals(&state_for_app, false, cx)?;
+        let options = shell_window_options(config.size, cx, true);
+        let mut prepared = Some(prepared);
+        cx.open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "linux"))]
+            window.resize(size(px(config.size.0), px(config.size.1)));
+            let trace = tracing.then(|| FrameTrace::new(cx));
+            let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+            let shell = cx.new(|cx| Shell::new(ws.clone(), window, cx));
+            let doc_entity = cx.new(|_| doc_value);
+            let doc_handle = ws
+                .update(cx, |ws, cx| {
+                    ws.open_doc(doc_entity, None, "Sheet 1".into(), window, cx)
+                })
+                .expect("workspace mounts the bench document");
+            ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+            let prep = prepared.take().expect("prepared wien once");
+            let driver = Rc::new(RefCell::new(SimLiveDriver {
+                config,
+                engine_kind: prep.engine_kind,
+                ngspice: prep.ngspice,
+                ir: prep.ir,
+                source_map: prep.source_map,
+                stream_tran: prep.stream_tran,
+                initial_result: Some(prep.initial_result),
+                shell: shell.clone(),
+                ws,
+                docs: vec![doc_handle],
+                recovery_dir,
+                worker: None,
+                phase: SimLivePhase::Startup(3),
+                draws_before_warmup: 0,
+                prev_draws: 0,
+                step: 0,
+                draws_start: 0,
+                baseline: None,
+                sheet_paints_start: 0,
+                renders_start: ShellRenderSnapshot::default(),
+                scope_ticks_start: 0,
+                scope_paints_start: 0,
+                scope_renders_start: 0,
+                results_renders_start: 0,
+                inst_layer_renders_start: 0,
+                previous_counts: AllocCounts::now(),
+                allocs: Vec::with_capacity(frames),
+                multi_draw_steps: 0,
+                started: Instant::now(),
+                trace,
+                outcome,
+            }));
+            schedule_driver(window, driver, SimLiveDriver::step);
+            shell
+        })
+        .map_err(|e| format!("open shell window: {e}"))?;
+        cx.activate(true);
+        Ok(())
+    });
+
+    drop(state);
+    if enabled_trace {
+        gpui::set_trace_enabled(false);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4105,6 +5190,7 @@ mod tests {
             iterations: 600,
             warmup: 60,
             size: SHELL_WINDOW,
+            engine: None,
         };
         assert!(base.validate().is_ok());
         assert!(
@@ -4149,6 +5235,7 @@ mod tests {
             iterations: 5,
             warmup: 1,
             size: SHELL_WINDOW,
+            engine: None,
         };
         assert!(base.validate().is_ok());
         assert!(
@@ -4237,6 +5324,7 @@ mod tests {
                 iterations,
                 warmup,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             assert!(config.validate().is_ok());
         }
@@ -4364,6 +5452,7 @@ mod tests {
             size: SHELL_WINDOW,
             seconds: 10.0,
             settle: Duration::from_secs(1),
+            sim_idle: false,
         };
         assert!(ok.validate().is_ok());
         assert!(ShellIdleConfig { docs: 0, ..ok }.validate().is_err());
@@ -4453,6 +5542,55 @@ mod tests {
         assert_eq!(reloaded.part_defs().count(), 50);
     }
 
+    #[test]
+    fn s4_4_sim_live_and_sim_idle_config_validation() {
+        let parsed = UiScript::parse("sim-live").expect("sim-live script parses");
+        assert_eq!(parsed, UiScript::SimLive);
+        assert_eq!(parsed.name(), "sim-live");
+        assert_eq!(parsed.default_docs(), 1);
+        assert_eq!(parsed.default_warmup(), 600);
+        assert_eq!(parsed.default_iterations(), 600);
+
+        let live_ok = UiConfig {
+            sheet: Sheet::Stress(StressSheet::Parts1k),
+            script: UiScript::SimLive,
+            docs: 1,
+            iterations: 600,
+            warmup: 600,
+            size: SHELL_WINDOW,
+            engine: Some(EngineKind::Ngspice),
+        };
+        assert!(live_ok.validate().is_ok());
+        assert!(
+            UiConfig {
+                warmup: 0,
+                ..live_ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiConfig {
+                script: UiScript::Open,
+                engine: Some(EngineKind::RisC),
+                ..live_ok
+            }
+            .validate()
+            .is_err()
+        );
+
+        let sim_idle_ok = ShellIdleConfig {
+            sheet: Sheet::Stress(StressSheet::Parts10k),
+            docs: 1,
+            modified: false,
+            sim_idle: true,
+            size: SHELL_WINDOW,
+            seconds: 10.0,
+            settle: Duration::from_secs(1),
+        };
+        assert!(sim_idle_ok.validate().is_ok());
+    }
+
     #[cfg(feature = "headless")]
     mod headless_drivers {
         use super::*;
@@ -4517,6 +5655,7 @@ mod tests {
                 iterations: 2,
                 warmup: 1,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(OpenDriver {
                 config,
@@ -4577,6 +5716,7 @@ mod tests {
                 iterations: 1,
                 warmup: 0,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(OpenDriver {
                 config,
@@ -4663,6 +5803,7 @@ mod tests {
                 iterations: 3,
                 warmup: 1,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(SaveDriver {
                 config,
@@ -4727,6 +5868,7 @@ mod tests {
                 iterations: 3,
                 warmup: 1,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(AutosaveDriver {
                 config,
@@ -4803,6 +5945,7 @@ mod tests {
                 iterations: 6,
                 warmup: 2,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(TabsDriver {
                 config,
@@ -4867,6 +6010,7 @@ mod tests {
                 iterations: 2 * THEME_SWITCH_PERIOD,
                 warmup: 4,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let driver = Rc::new(RefCell::new(ThemeDriver {
                 config,
@@ -4940,6 +6084,7 @@ mod tests {
                 iterations,
                 warmup: 2,
                 size: SHELL_WINDOW,
+                engine: None,
             };
             let mounted = MountedShell {
                 shell,
@@ -5048,6 +6193,202 @@ mod tests {
             assert_eq!(modified_docs, 1);
             assert_eq!(toasts, 0);
             assert!(autosave_armed);
+        }
+
+        #[test]
+        fn headless_sim_live_driver_streams_wien_to_xsc1_and_populates_results() {
+            // S4.4 / SB5 / SB6: streams Wien output to XSC1 with Results open and 1k background.
+            let state = TempStateDir::new("headless-sim-live").expect("temp dir");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let prepared =
+                prepare_wien_live_with_stop(EngineKind::RisC, 2e-3, WIEN_SIM_STREAM_STOP_S)
+                    .expect("prepare wien live");
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            let doc_handle = cx.update(|window, cx| {
+                let entity = cx.new(|_| doc);
+                let handle = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                    })
+                    .expect("open doc");
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+                handle
+            });
+            cx.run_until_parked();
+
+            let outcome: Outcome = Rc::new(RefCell::new(None));
+            let config = UiConfig {
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                script: UiScript::SimLive,
+                docs: 1,
+                iterations: 4,
+                warmup: 2,
+                size: SHELL_WINDOW,
+                engine: Some(EngineKind::RisC),
+            };
+            let driver = Rc::new(RefCell::new(SimLiveDriver {
+                config,
+                engine_kind: prepared.engine_kind,
+                ngspice: prepared.ngspice,
+                ir: prepared.ir,
+                source_map: prepared.source_map,
+                stream_tran: prepared.stream_tran,
+                initial_result: Some(prepared.initial_result),
+                shell: shell.clone(),
+                ws: ws.clone(),
+                docs: vec![doc_handle],
+                recovery_dir: state.recovery_dir(),
+                worker: None,
+                phase: SimLivePhase::Startup(3),
+                draws_before_warmup: 0,
+                prev_draws: 0,
+                step: 0,
+                draws_start: 0,
+                baseline: None,
+                sheet_paints_start: 0,
+                renders_start: ShellRenderSnapshot::default(),
+                scope_ticks_start: 0,
+                scope_paints_start: 0,
+                scope_renders_start: 0,
+                results_renders_start: 0,
+                inst_layer_renders_start: 0,
+                previous_counts: AllocCounts::now(),
+                allocs: Vec::with_capacity(4),
+                multi_draw_steps: 0,
+                started: Instant::now(),
+                trace: None,
+                outcome: outcome.clone(),
+            }));
+            cx.update(|window, _| schedule_driver(window, driver, SimLiveDriver::step));
+
+            let mut report = None;
+            for _ in 0..400 {
+                cx.background_executor
+                    .advance_clock(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(2));
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                cx.run_until_parked();
+                if let Some(res) = outcome.borrow_mut().take() {
+                    report = Some(res.expect("sim-live driver succeeded"));
+                    break;
+                }
+            }
+            let report = report.expect("sim-live driver finished within 400 frames");
+            assert_eq!(report["config"]["script"], json!("sim-live"));
+            assert_eq!(report["config"]["engine"], json!("risc"));
+            assert_eq!(report["config"]["ours_scope"], json!("overlay+driver"));
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["metrics"]["sheet_paints"], json!(0));
+            assert_eq!(
+                report["metrics"]["allocs_per_frame"]["ours"]["max"],
+                json!(0.0)
+            );
+            assert_eq!(report["sim_live"]["results_panel_open"], json!(true));
+            assert!(report["sim_live"]["results_traces"].as_u64().unwrap_or(0) > 0);
+            assert!(
+                report["sim_live"]["samples_consumed"][0]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+            );
+            assert!(
+                report["sim_live"]["samples_consumed"][1]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+            );
+            assert!(
+                report["sim_live"]["scope_ticks"].as_u64().unwrap_or(0) >= 4,
+                "report: {report}"
+            );
+            assert!(
+                report["sim_live"]["scope_paints"].as_u64().unwrap_or(0) >= 4,
+                "report: {report}"
+            );
+            assert_eq!(report["sim_live"]["worker_orphan_alive"], json!(false));
+            assert!(report["sim_live"]["solver_error"].is_null());
+        }
+
+        #[test]
+        fn headless_sim_idle_shell_has_zero_renders_with_xsc1_and_results() {
+            // S4.4 / SB8 / SB6: paused XSC1 + Results + 1k sheet produces 0 renders over 10 s idle.
+            let state = TempStateDir::new("headless-sim-idle").expect("temp dir");
+            let wien = prepare_wien_live_with_stop(EngineKind::RisC, 2e-3, WIEN_SIM_STREAM_STOP_S)
+                .expect("prepare wien live");
+            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let mut app = TestAppContext::single();
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+                Workspace::new(None).with_empty_sheet(cx)
+            });
+            cx.update(|window, cx| {
+                let entity = cx.new(|_| doc);
+                ws.update(cx, |ws, cx| {
+                    ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                })
+                .expect("open 1k doc");
+                ws.update(cx, |ws, cx| ws.activate(0, window, cx));
+            });
+            // Let initial 150 ms debounced ERC run before mounting static Results.
+            cx.background_executor
+                .advance_clock(Duration::from_millis(250));
+            cx.run_until_parked();
+            let erc_ready = cx.update(|_, cx| {
+                ws.read(cx)
+                    .sim_controller()
+                    .is_some_and(|sc| sc.read(cx).erc_pair().is_some())
+            });
+            assert!(
+                erc_ready,
+                "initial debounced ERC must settle before mounting sim-idle"
+            );
+
+            cx.update(|window, cx| {
+                mount_sim_idle_views(&shell, &wien, window, cx).expect("mount sim-idle views");
+            });
+            cx.run_until_parked();
+            // Advance 1 s settle window.
+            cx.background_executor.advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+
+            let start_shell = cx.update(|_, cx| ShellRenderSnapshot::capture(&shell, cx));
+            let start_sim = cx.update(|_, cx| SimIdleViewSnapshot::capture(&shell, cx));
+            cx.background_executor
+                .advance_clock(Duration::from_secs(10));
+            cx.run_until_parked();
+            let end_shell = cx.update(|_, cx| ShellRenderSnapshot::capture(&shell, cx));
+            let end_sim = cx.update(|_, cx| SimIdleViewSnapshot::capture(&shell, cx));
+
+            let shell_delta = end_shell.delta(&start_shell);
+            assert_eq!(shell_delta.total_view_renders(), 0, "{shell_delta:?}");
+            assert_eq!(shell_delta.sheet_paints, 0);
+            assert_eq!(end_sim.scope_ticks.saturating_sub(start_sim.scope_ticks), 0);
+            assert_eq!(
+                end_sim.scope_paints.saturating_sub(start_sim.scope_paints),
+                0
+            );
+            assert_eq!(
+                end_sim
+                    .scope_renders
+                    .saturating_sub(start_sim.scope_renders),
+                0
+            );
+            assert_eq!(
+                end_sim
+                    .results_renders
+                    .saturating_sub(start_sim.results_renders),
+                0
+            );
+            assert_eq!(
+                end_sim
+                    .inst_layer_renders
+                    .saturating_sub(start_sim.inst_layer_renders),
+                0
+            );
         }
     }
 }
