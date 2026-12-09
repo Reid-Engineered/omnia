@@ -218,8 +218,12 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             size,
         };
         let config = usage(config.validate())?;
-        let report = ui::run_shell(config).map_err(Failure::Run)?;
-        return finish(&report, args.get("json"));
+        let json_path = args.get("json");
+        harness::arm_macos_quit_flush(json_path);
+        let result = ui::run_shell(config);
+        harness::disarm_macos_quit_flush();
+        let report = result.map_err(Failure::Run)?;
+        return finish(&report, json_path);
     }
     let size = usage(parse_size(args.get("size").unwrap_or("1280x800")))?;
     let instrument = if args.flag("instrument") {
@@ -298,12 +302,16 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--headless requires a build with --features headless".into(),
         ));
     }
-    let report = if wired {
-        omnia_bench::drag_part::run_drag_part_wired(config).map_err(Failure::Run)?
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = if wired {
+        omnia_bench::drag_part::run_drag_part_wired(config)
     } else {
-        harness::run(config).map_err(Failure::Run)?
+        harness::run(config)
     };
-    finish(&report, args.get("json"))
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -429,8 +437,12 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             settle: Duration::from_millis(settle_ms),
         };
         usage(config.validate())?;
-        let report = ui::idle_shell(config).map_err(Failure::Run)?;
-        return finish(&report, args.get("json"));
+        let json_path = args.get("json");
+        harness::arm_macos_quit_flush(json_path);
+        let result = ui::idle_shell(config);
+        harness::disarm_macos_quit_flush();
+        let report = result.map_err(Failure::Run)?;
+        return finish(&report, json_path);
     }
     if args.get("docs").is_some()
         || args.get("engine").is_some()
@@ -447,8 +459,12 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         seconds,
         settle: Duration::from_millis(settle_ms),
     };
-    let report = harness::idle(config).map_err(Failure::Run)?;
-    finish(&report, args.get("json"))
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = harness::idle(config);
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -492,8 +508,12 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         engine,
     };
     usage(config.validate())?;
-    let report = ui::run_ui(config).map_err(Failure::Run)?;
-    finish(&report, args.get("json"))
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = ui::run_ui(config);
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_hit(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -717,12 +737,7 @@ fn parse_size(text: &str) -> Result<(f32, f32), String> {
 
 /// Prints the report and writes it to `--json FILE` when given.
 fn finish(report: &Value, json_path: Option<&str>) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(report).expect("reports serialise");
-    println!("{text}");
-    if let Some(path) = json_path {
-        write_json(path, report)?;
-    }
-    Ok(())
+    harness::write_report_files(report, json_path.map(std::path::Path::new)).map_err(Failure::Run)
 }
 
 fn write_json(path: &str, value: &Value) -> Result<(), Failure> {

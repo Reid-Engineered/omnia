@@ -1679,6 +1679,7 @@ mod tests {
 
     #[test]
     fn fixed_text_formats_without_heap_allocations() {
+        let _guard = crate::alloc::lock_ours_tests();
         let status = CanvasStatus {
             cursor: Some(Pt {
                 x: 12_700_000,

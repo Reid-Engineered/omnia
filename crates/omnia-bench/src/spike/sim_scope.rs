@@ -656,6 +656,7 @@ mod tests {
 
     #[test]
     fn sinv9_warm_ring_and_trace_update_do_not_allocate() {
+        let _guard = crate::alloc::lock_ours_tests();
         let (mut producer, mut consumer) = SampleRing::split(RING_CAPACITY);
         let mut trace = TraceBuffer::new();
         let ((), allocations) = crate::count_allocs(|| {

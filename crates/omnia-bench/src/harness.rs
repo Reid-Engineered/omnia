@@ -41,13 +41,89 @@ pub fn watchdog(what: &'static str, limit: Duration) {
 
 type Outcome = Rc<RefCell<Option<Result<Value, String>>>>;
 
+#[cfg(target_os = "macos")]
+static MACOS_QUIT_JSON: std::sync::Mutex<Option<Option<std::path::PathBuf>>> =
+    std::sync::Mutex::new(None);
+
+/// Arms a macOS-only pre-quit flush for CLI commands whose `Application::run` ends the process
+/// inside `cx.quit()` before returning to `main` (`U1.10.md` Finding #2).
+pub fn arm_macos_quit_flush(json_path: Option<&str>) {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut guard) = MACOS_QUIT_JSON.lock() {
+        *guard = Some(json_path.map(std::path::PathBuf::from));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = json_path;
+}
+
+/// Clears any armed macOS pre-quit flush if `Application::run` returns before quitting.
+pub fn disarm_macos_quit_flush() {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut guard) = MACOS_QUIT_JSON.lock() {
+        *guard = None;
+    }
+}
+
+/// Writes `report` to stdout and `--json` path on disk.
+pub fn write_report_files(
+    report: &Value,
+    json_path: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(report).expect("reports serialise");
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{text}").map_err(|e| format!("write stdout: {e}"))?;
+    stdout.flush().map_err(|e| format!("flush stdout: {e}"))?;
+    if let Some(path) = json_path {
+        std::fs::write(path, format!("{text}\n"))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+        eprintln!("bench: wrote {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn flush_macos_outcome(what: &str, outcome: &Outcome) {
+    let Ok(mut armed) = MACOS_QUIT_JSON.lock() else {
+        return;
+    };
+    let Some(json_path) = armed.take() else {
+        return;
+    };
+    match outcome.borrow_mut().take() {
+        Some(Ok(report)) => {
+            if let Err(err) = write_report_files(&report, json_path.as_deref()) {
+                eprintln!("bench: {err}");
+                std::process::exit(3);
+            }
+        }
+        Some(Err(err)) => {
+            eprintln!("bench: {err}");
+            std::process::exit(3);
+        }
+        None => {
+            eprintln!("bench {what}: the app quit without a result");
+            std::process::exit(3);
+        }
+    }
+}
+
 pub(crate) fn run_app(
     what: &str,
     open: impl FnOnce(&mut App, Outcome) -> Result<(), String> + 'static,
 ) -> Result<Value, String> {
     let outcome: Outcome = Rc::new(RefCell::new(None));
     let slot = outcome.clone();
+    #[cfg(target_os = "macos")]
+    let quit_what = what.to_string();
+    #[cfg(target_os = "macos")]
+    let quit_slot = outcome.clone();
     gpui_platform::application().run(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        cx.on_app_quit(move |_| {
+            flush_macos_outcome(&quit_what, &quit_slot);
+            async {}
+        })
+        .detach();
         if let Err(error) = open(cx, slot.clone()) {
             *slot.borrow_mut() = Some(Err(error));
             cx.quit();
@@ -988,6 +1064,7 @@ mod tests {
 
     #[test]
     fn instrument_stub_paint_makes_zero_warm_allocations() {
+        let _guard = crate::alloc::lock_ours_tests();
         let stub = InstrumentStub::new(&omnia_theme::GRAPHITE);
         let bounds = Bounds::new(
             gpui::point(px(20.0), px(20.0)),
@@ -1051,5 +1128,20 @@ mod tests {
         .to_json();
         assert_eq!(agent["agent_load"], json!(true));
         assert!(agent.get("instrument").is_none());
+    }
+
+    #[test]
+    fn write_report_files_writes_pretty_json_and_arm_disarm_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("omnia-bench-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("report.json");
+        let report = json!({ "schema": SCHEMA, "ok": true });
+        write_report_files(&report, Some(&path)).expect("write report");
+        let raw = std::fs::read_to_string(&path).expect("read written report");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed, report);
+        arm_macos_quit_flush(path.to_str());
+        disarm_macos_quit_flush();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

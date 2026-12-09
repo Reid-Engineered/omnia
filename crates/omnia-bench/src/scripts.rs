@@ -1037,6 +1037,7 @@ mod tests {
 
     #[test]
     fn headless_pan_with_instrument_60hz_and_30hz_allocates_zero_and_paints_on_cadence() {
+        let _guard = crate::alloc::lock_ours_tests();
         let base_cfg = RunConfig {
             sheet: Sheet::Stress(StressSheet::Parts100),
             script: Script::Pan,
