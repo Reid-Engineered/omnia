@@ -9,6 +9,7 @@ primary_param = "dc"
 
 [symbol]
 builtin = "Source-COM-DC"
+default = true
 
 [[pins]]
 number = "1"

@@ -9,6 +9,7 @@ primary_param = "ampl"
 
 [symbol]
 builtin = "Source-COM-AC"
+default = true
 
 [[pins]]
 number = "1"

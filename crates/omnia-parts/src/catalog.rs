@@ -504,6 +504,14 @@ impl Catalog {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) const fn empty_for_test() -> Self {
+        Self {
+            builtins: &[],
+            mounted: BTreeMap::new(),
+        }
+    }
+
     /// Static slice of all compiled built-in parts in deterministic `source_id` order.
     #[inline]
     pub const fn builtins(&self) -> &'static [BuiltinPart] {
@@ -1328,7 +1336,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use omnia_doc::{EmbeddedSimBinding, FiniteF64, SupplyDecl, part_def::validate};
+    use omnia_doc::{EmbeddedSimBinding, FiniteF64, PlaceDef, SupplyDecl, part_def::validate};
     use omnia_symbols::SymbolLibrary;
 
     use super::*;
@@ -1440,7 +1448,7 @@ mod tests {
             "opamp-generic carries SupplyDecl with pins 8/4 and +/-15 V implicit fallback"
         );
 
-        // PD11 / PTC-builtin-load / S1.1: each symbol default is the only default for its symbol.
+        // PD11 / PTC-builtin-load / S1.1 / S3.6: each symbol default is the only default for its symbol.
         let expected_defaults = [
             ("Resistor-IEEE-Standard", "resistor"),
             ("Resistor-IEEE-Potentiometer", "potentiometer"),
@@ -1449,6 +1457,8 @@ mod tests {
             ("Ground-COM-General", "ground"),
             ("Diode-COM-Standard", "diode-signal"),
             ("IC-COM-OpAmp", "opamp-generic"),
+            ("Source-COM-AC", "vsource-ac"),
+            ("Source-COM-DC", "vsource-dc"),
             ("Source-COM-Square", "vsource-pulse"),
             ("Source-COM-Current", "isource-dc"),
             ("Source-Omnia-VCVS", "vcvs"),
@@ -1459,6 +1469,9 @@ mod tests {
             ("Transistor-COM-MOSFET-P-Enhancement", "mosfet-pmos-enh"),
             ("Power-Omnia-RailPos", "rail-pos-5v"),
             ("Power-Omnia-RailNeg", "rail-neg-12v"),
+            ("Instrument-Omnia-XSC", "oscilloscope"),
+            ("Instrument-Omnia-XMM", "multimeter"),
+            ("Instrument-Omnia-XBP", "bode-plotter"),
         ];
         assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
         for (sym_name, expected_part_id) in expected_defaults {
@@ -1473,6 +1486,118 @@ mod tests {
                 .expect("default_for_symbol");
             assert_eq!(&*default_def.source_id, format!("omnia:{expected_part_id}"));
         }
+
+        // Every SymbolId referenced by any built-in part resolves to a symbol default.
+        for entry in catalog.builtins() {
+            assert!(
+                catalog.default_for_symbol(entry.symbol).is_some(),
+                "built-in {} references {:?} which has no default_for_symbol",
+                entry.id,
+                entry.symbol
+            );
+        }
+
+        // PD11 / S3.6: place_symbol embeds modelled definitions with expected default params for
+        // instruments and AC/DC voltage sources (never PlaceDef::Unmodelled).
+        for (sym_name, designator, expected_source_id) in [
+            ("Instrument-Omnia-XSC", "XSC1", "omnia:oscilloscope"),
+            ("Instrument-Omnia-XMM", "XMM1", "omnia:multimeter"),
+            ("Instrument-Omnia-XBP", "XBP1", "omnia:bode-plotter"),
+        ] {
+            let sym_id = symbols.by_name(sym_name).expect(sym_name);
+            let cmd = catalog
+                .place_symbol(sym_id, Pt::ZERO, Orient::IDENTITY, designator.into(), None)
+                .expect("place_symbol instrument");
+            let Command::PlacePart { def, params, .. } = cmd else {
+                panic!("expected Command::PlacePart for {sym_name}");
+            };
+            assert!(params.is_empty(), "{sym_name} default placement params");
+            let PlaceDef::Embed(embedded) = def else {
+                panic!("expected PlaceDef::Embed for {sym_name}, got {def:?}");
+            };
+            assert_eq!(&*embedded.source_id, expected_source_id);
+            assert_eq!(embedded.sim, EmbeddedSimBinding::None);
+            assert!(matches!(
+                embedded.param("input_resistance").map(|p| &p.default),
+                Some(ParamValue::Real { value, .. }) if *value == FiniteF64::new(10e6).unwrap()
+            ));
+            assert_eq!(
+                embedded.param("ideal_open").map(|p| &p.default),
+                Some(&ParamValue::Bool(false))
+            );
+        }
+
+        let ac_sym = symbols.by_name("Source-COM-AC").expect("Source-COM-AC");
+        let Command::PlacePart {
+            def: ac_def,
+            params: ac_params,
+            ..
+        } = catalog
+            .place_symbol(ac_sym, Pt::ZERO, Orient::IDENTITY, "V1".into(), None)
+            .expect("place_symbol Source-COM-AC")
+        else {
+            panic!("expected Command::PlacePart for Source-COM-AC");
+        };
+        assert!(ac_params.is_empty());
+        let PlaceDef::Embed(ac_embedded) = ac_def else {
+            panic!("expected PlaceDef::Embed for Source-COM-AC, got {ac_def:?}");
+        };
+        assert_eq!(&*ac_embedded.source_id, "omnia:vsource-ac");
+        assert_eq!(
+            ac_embedded.sim,
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::VSource,
+                terminals: vec![0, 1],
+            }
+        );
+        assert_eq!(
+            ac_embedded.param("waveform").map(|p| &p.default),
+            Some(&ParamValue::Enum(Arc::from("sin")))
+        );
+        assert!(matches!(
+            ac_embedded.param("ac_mag").map(|p| &p.default),
+            Some(ParamValue::Real { value, .. }) if *value == FiniteF64::new(1.0).unwrap()
+        ));
+        assert!(matches!(
+            ac_embedded.param("ampl").map(|p| &p.default),
+            Some(ParamValue::Real { value, .. }) if *value == FiniteF64::new(1.0).unwrap()
+        ));
+        assert!(matches!(
+            ac_embedded.param("freq").map(|p| &p.default),
+            Some(ParamValue::Real { value, .. }) if *value == FiniteF64::new(1_000.0).unwrap()
+        ));
+
+        let dc_sym = symbols.by_name("Source-COM-DC").expect("Source-COM-DC");
+        let Command::PlacePart {
+            def: dc_def,
+            params: dc_params,
+            ..
+        } = catalog
+            .place_symbol(dc_sym, Pt::ZERO, Orient::IDENTITY, "V2".into(), None)
+            .expect("place_symbol Source-COM-DC")
+        else {
+            panic!("expected Command::PlacePart for Source-COM-DC");
+        };
+        assert!(dc_params.is_empty());
+        let PlaceDef::Embed(dc_embedded) = dc_def else {
+            panic!("expected PlaceDef::Embed for Source-COM-DC, got {dc_def:?}");
+        };
+        assert_eq!(&*dc_embedded.source_id, "omnia:vsource-dc");
+        assert_eq!(
+            dc_embedded.sim,
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::VSource,
+                terminals: vec![0, 1],
+            }
+        );
+        assert_eq!(
+            dc_embedded.param("waveform").map(|p| &p.default),
+            Some(&ParamValue::Enum(Arc::from("dc")))
+        );
+        assert!(matches!(
+            dc_embedded.param("dc").map(|p| &p.default),
+            Some(ParamValue::Real { value, .. }) if *value == FiniteF64::new(5.0).unwrap()
+        ));
 
         // S1.1 (`SD3`, `SD10`, `XD3`): verify rail definitions (dc param, no primary_param,
         // PowerRail symbol class) and explicit-supply op-amp macromodels (R/C/E/G/D only).

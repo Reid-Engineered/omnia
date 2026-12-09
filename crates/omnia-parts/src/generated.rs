@@ -1925,7 +1925,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         datasheet: None,
         designator_prefix: "XBP",
         symbol: SymbolId(21),
-        symbol_default: false,
+        symbol_default: true,
         local_pins: PART_BODE_HPLOTTER_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
@@ -2226,7 +2226,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         datasheet: None,
         designator_prefix: "XMM",
         symbol: SymbolId(20),
-        symbol_default: false,
+        symbol_default: true,
         local_pins: PART_MULTIMETER_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
@@ -2394,7 +2394,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         datasheet: None,
         designator_prefix: "XSC",
         symbol: SymbolId(19),
-        symbol_default: false,
+        symbol_default: true,
         local_pins: PART_OSCILLOSCOPE_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
@@ -2811,7 +2811,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         datasheet: None,
         designator_prefix: "V",
         symbol: SymbolId(6),
-        symbol_default: false,
+        symbol_default: true,
         local_pins: PART_VSOURCE_HAC_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
@@ -2847,7 +2847,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         datasheet: None,
         designator_prefix: "V",
         symbol: SymbolId(7),
-        symbol_default: false,
+        symbol_default: true,
         local_pins: PART_VSOURCE_HDC_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
