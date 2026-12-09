@@ -4,7 +4,7 @@
 #
 # Usage:
 #   bash docs/measurements/S4.4/owner-run.sh --check   # preflight only; changes nothing
-#   bash docs/measurements/S4.4/owner-run.sh           # full S4.4 Orion campaign (~45 min)
+#   bash docs/measurements/S4.4/owner-run.sh           # full S4.4 Orion campaign (~50 min)
 #
 # Remote start (with owner approval, lid open, panel active/unlocked, AC power):
 #   umask 077; cat > /run/user/$UID/s44-pw
@@ -19,7 +19,8 @@ main() {
         export PATH="$HOME/.cargo/bin:$PATH"
     fi
     unset RUSTUP_TOOLCHAIN RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
-        CARGO CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+        CARGO CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER \
+        OMNIA_NGSPICE_LIB OMNIA_NGSPICE_WORKER
 
     local root check=0 remote=0 arg
     root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -30,7 +31,7 @@ main() {
             *) echo "usage: owner-run.sh [--check] [--remote]" >&2; return 2 ;;
         esac
     done
-    if ((remote)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
+    if ((remote && !check)) && [[ -n ${OWNER_RUN_PASSFILE:-} ]]; then
         trap 'rm -f -- "$OWNER_RUN_PASSFILE"' EXIT
     fi
 
@@ -60,7 +61,7 @@ main() {
     if [[ -n $(git -C "$root" status --porcelain) ]]; then
         blockers+=("the checkout at $root is not clean (untracked files count too)")
     fi
-    for tool in kscreen-doctor kde-inhibit qdbus6 balooctl6 python3 cargo rustc sudo tee ldd; do
+    for tool in kscreen-doctor kde-inhibit qdbus6 balooctl6 python3 cargo cargo-deny rustc sudo tee ldd; do
         if ! command -v "$tool" >/dev/null; then blockers+=("missing $tool"); fi
     done
 
@@ -99,30 +100,17 @@ with open(sys.argv[1], "rb") as f:
     local commit
     commit=$(git -C "$root" rev-parse HEAD)
 
-    # Resolve or build SD12 libngspice.so before timing starts.
-    local ngspice_lib="${OMNIA_NGSPICE_LIB:-}"
-    if [[ -z $ngspice_lib ]]; then
-        for cand in \
-            "/tmp/omnia-ngspice-local/libngspice.so" \
-            "/tmp/omnia-s23-ngspice/libngspice.so" \
-            "/tmp/omnia-s03-ngspice/install-linux/lib/libngspice.so" \
-            "/tmp/omnia-ngspice-build/out/libngspice.so"; do
-            if [[ -f $cand ]]; then
-                ngspice_lib=$cand
-                break
-            fi
-        done
-    fi
-    if [[ -z $ngspice_lib ]]; then
-        local ngspice_out="/tmp/omnia-s44-ngspice"
-        mkdir -p "$ngspice_out"
-        (cd "$root" && bash scripts/build-ngspice.sh --out "$ngspice_out")
-        ngspice_lib="$ngspice_out/libngspice.so"
-    fi
-    if [[ ! -f $ngspice_lib ]]; then
-        echo "owner-run: missing SD12 libngspice.so at $ngspice_lib" >&2
-        return 2
-    fi
+    # Always build/verify checksum-pinned SD12 libngspice.so from source recipe before timing.
+    local ngspice_out="/tmp/omnia-s44-ngspice"
+    mkdir -p "$ngspice_out"
+    (cd "$root" && bash scripts/build-ngspice.sh --out "$ngspice_out")
+    local ngspice_lib="$ngspice_out/libngspice.so"
+    for req_file in "$ngspice_lib" "$ngspice_out/libngspice.sha256" "$ngspice_out/audit.txt" "$ngspice_out/build.stamp"; do
+        if [[ ! -f $req_file ]]; then
+            echo "owner-run: missing SD12 build provenance artifact: $req_file" >&2
+            return 2
+        fi
+    done
 
     # Warm cargo cache offline if possible, fallback online once before timing.
     if ! (cd "$root" && cargo fetch --locked --offline >/dev/null 2>&1); then
@@ -164,6 +152,7 @@ sys.exit(1)
         echo "commit $commit"
         echo "rustc $(rustc --version)"
         echo "ngspice_lib $ngspice_lib"
+        echo "ngspice_build_stamp $(cat "$ngspice_out/build.stamp")"
         echo "sim_bench_bin $sim_bench_bin"
         echo "governors before: $(echo "$governors" | tr '\n' ' ')"
         echo "tailscaled before: $tailscale_was"
@@ -254,7 +243,6 @@ except ProcessLookupError:
     echo "SimulateUserActivity before inhibit: exit $wake_rc${wake_out:+ ($wake_out)}" >> "$out/conditions.txt"
     sleep 1
 
-    local run_rc=0
     kde-inhibit --power --screenSaver --colorCorrect --notifications bash -c '
         sleep 6
         {
@@ -270,8 +258,9 @@ except ProcessLookupError:
     ' owner-run "$out" "$root/docs/measurements/S4.4/gate.py" "$bench_bin" "$sim_bench_bin" "$worker_bin" "$ngspice_lib" || true
     cpu_times > "$out/cpu-after.json"
 
+    local run_rc status
     run_rc=$(cat "$out/run-exit.txt" 2>/dev/null || echo 2)
-    local status="$run_rc"
+    status="$run_rc"
     if [[ $run_rc == 0 ]]; then
         local inv_rc=0
         python3 -B "$root/docs/measurements/S4.4/gate.py" invariants "$out/gate" \
@@ -344,7 +333,8 @@ for pid in sorted((p for p in os.listdir("/proc") if p.isdigit()), key=int):
         "/t3code/" in a or "/t3-code/" in a or "/claude-code/" in a for a in argv
     )
     if hit:
-        print(f"  pid {pid}: {comm}: {\" \".join(argv[:4])}")
+        cmd = " ".join(argv[:4])
+        print(f"  pid {pid}: {comm}: {cmd}")
 '
 }
 

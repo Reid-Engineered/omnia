@@ -9,7 +9,9 @@ use crate::alloc::AllocCounts;
 use crate::compare::SCHEMA;
 use crate::driver::Script;
 use crate::generate::{StressSheet, generate};
-use crate::harness::{READY_LINE, environment, fullscreen_requested, memory_metrics, watchdog};
+use crate::harness::{
+    BenchInstrumentScope, READY_LINE, environment, fullscreen_requested, memory_metrics, watchdog,
+};
 use crate::scene::{STRESS_SEED, Sheet};
 use crate::stats::{self, Summary, round};
 use crate::sys;
@@ -47,6 +49,7 @@ use omnia_app::widgets::splitter::SPLITTER_HIT_SIZE;
 use omnia_app::workspace::{EDGE_INSET, TAB_ROW_GAP};
 use omnia_app::{PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace};
 use omnia_canvas::tool::{Tool, ToolState};
+use omnia_canvas::{InstrumentRate, frame_stride};
 use omnia_circuit::Circuit;
 use omnia_doc::{Command, Doc, ItemId, Label, Pt};
 use omnia_sim::{
@@ -243,8 +246,13 @@ impl UiConfig {
                 "--script theme requires --iterations >= {THEME_SWITCH_PERIOD} (one switch)"
             ));
         }
-        if self.script == UiScript::SimLive && self.warmup == 0 {
-            return Err("--script sim-live requires --warmup >= 1".into());
+        if self.script == UiScript::SimLive {
+            if self.docs != 1 {
+                return Err("--script sim-live requires --docs 1".into());
+            }
+            if self.warmup == 0 {
+                return Err("--script sim-live requires --warmup >= 1".into());
+            }
         }
         if self.script != UiScript::SimLive && self.engine.is_some() {
             return Err("--engine is only supported with --script sim-live".into());
@@ -277,6 +285,7 @@ pub struct ShellIdleConfig {
     pub docs: usize,
     pub modified: bool,
     pub sim_idle: bool,
+    pub engine: Option<EngineKind>,
     pub size: (f32, f32),
     pub seconds: f64,
     pub settle: Duration,
@@ -292,6 +301,9 @@ impl ShellIdleConfig {
         }
         if self.docs == 0 {
             return Err("--docs must be at least 1".into());
+        }
+        if !self.sim_idle && self.engine.is_some() {
+            return Err("--engine requires --sim-idle".into());
         }
         if !(self.seconds.is_finite() && self.seconds > 0.0 && self.seconds <= 3600.0) {
             return Err("--seconds must be in (0, 3600]".into());
@@ -854,8 +866,17 @@ impl DocStateOracle {
 pub fn idle_shell(config: ShellIdleConfig) -> Result<Value, String> {
     let config = config.validate()?;
     let sim_idle_data = if config.sim_idle {
+        let engine_kind = config.engine.unwrap_or_else(|| {
+            if std::env::var_os("OMNIA_NGSPICE_WORKER").is_some()
+                || std::env::var_os("OMNIA_NGSPICE_LIB").is_some()
+            {
+                EngineKind::Ngspice
+            } else {
+                EngineKind::RisC
+            }
+        });
         Some(prepare_wien_live_with_stop(
-            EngineKind::RisC,
+            engine_kind,
             WIEN_SIM_QUICK_STOP_S,
             WIEN_SIM_STREAM_STOP_S,
         )?)
@@ -1006,10 +1027,20 @@ fn mount_sim_idle_views(
     if !is_idle {
         return Err("sim-idle requires SimController to start in SimPhase::Idle".into());
     }
+    let fixed_ms = (WIEN_SIM_QUICK_STOP_S * 1_000.0).round().max(0.0) as u64;
     ws.update(cx, |ws, cx| {
         ws.open_live_instrument(InstrumentKind::Oscilloscope, window, cx);
         if !ws.docks().is_some_and(|d| d.results) {
             ws.toggle_panel(Panel::Results, cx);
+        }
+        if let Some(readouts) = ws.readouts().cloned() {
+            readouts.update(cx, |r, cx| r.set_sim_time_ms(Some(fixed_ms), cx));
+        }
+        if let Some(cmd_state) = ws.command_state().cloned() {
+            cmd_state.update(cx, |s, cx| {
+                s.sim_time_ms = Some(fixed_ms);
+                cx.notify();
+            });
         }
     });
     let scope = ws
@@ -1050,16 +1081,24 @@ async fn measure_idle_shell(
     };
     let snap_renders = |cx: &mut AsyncApp| cx.update(|cx| ShellRenderSnapshot::capture(&shell, cx));
 
-    if let Some(wien) = sim_idle_data {
-        // Wait for the initial debounced ERC on the open sheet to complete so ErcChanged
-        // cannot clear ResultsPanel after static Wien results are mounted.
+    let sim_meta = if let Some(wien) = sim_idle_data {
+        let engine_kind = wien.engine_kind;
+        let worker_pid = wien.quick_worker_pid;
+        // Wait for the initial debounced ERC on the open active document to complete so
+        // ErcChanged cannot clear ResultsPanel after static Wien results are mounted.
         let mut waited_ms = 0u64;
         loop {
             let erc_done = cx.update(|cx| {
                 shell.read(cx).workspace().is_some_and(|ws| {
-                    ws.read(cx)
-                        .sim_controller()
-                        .is_some_and(|sc| sc.read(cx).erc_pair().is_some())
+                    let ws_ref = ws.read(cx);
+                    let doc_pair = ws_ref.active_document().map(|d| {
+                        let raw = d.read(cx).doc().read(cx);
+                        (raw.lineage(), raw.revision())
+                    });
+                    ws_ref.sim_controller().is_some_and(|sc| {
+                        let pair = sc.read(cx).erc_pair();
+                        pair.is_some() && pair == doc_pair
+                    })
                 })
             });
             if erc_done {
@@ -1081,7 +1120,10 @@ async fn measure_idle_shell(
             Ok(Err(e)) => return Err(e),
             Err(e) => return Err(format!("sim-idle mount window update failed: {e}")),
         }
-    }
+        Some((engine_kind, worker_pid))
+    } else {
+        None
+    };
 
     cx.background_executor().timer(config.settle).await;
 
@@ -1110,9 +1152,10 @@ async fn measure_idle_shell(
         sim_idle_phase_idle,
         scope_open,
         results_open,
+        fixed_sim_time_ms,
     ) = cx.update(|cx| {
         let Some(ws) = shell.read(cx).workspace() else {
-            return (0usize, 0usize, false, false, false, false, false);
+            return (0usize, 0usize, false, false, false, false, false, None);
         };
         let ws_ref = ws.read(cx);
         let modified = ws_ref
@@ -1136,6 +1179,13 @@ async fn measure_idle_shell(
             && ws_ref
                 .results_panel()
                 .is_some_and(|r| r.read(cx).plot_model().is_some());
+        let cmd_sim_time = ws_ref.command_state().and_then(|s| s.read(cx).sim_time_ms);
+        let readout_sim_time = ws_ref.readouts().and_then(|r| r.read(cx).sim_time_ms());
+        let fixed_sim_time = if cmd_sim_time == readout_sim_time {
+            cmd_sim_time
+        } else {
+            None
+        };
         (
             modified,
             toasts,
@@ -1144,6 +1194,7 @@ async fn measure_idle_shell(
             phase_idle,
             scope_open,
             results_open,
+            fixed_sim_time,
         )
     });
 
@@ -1180,8 +1231,9 @@ async fn measure_idle_shell(
         "settle_ms": config.settle.as_millis() as u64,
         "window_logical": [config.size.0, config.size.1],
     });
-    if config.sim_idle {
+    if let Some((engine_kind, _)) = sim_meta {
         cfg["sim_idle"] = json!(true);
+        cfg["engine"] = json!(sim_engine_name(engine_kind));
     }
 
     let mut report = json!({
@@ -1204,9 +1256,12 @@ async fn measure_idle_shell(
         "measured_s": round(wall.as_secs_f64()),
         "metrics": metrics,
     });
-    if config.sim_idle {
+    if let Some((engine_kind, worker_pid)) = sim_meta {
+        let worker_orphan_alive = worker_pid.is_some_and(|pid| pid_is_alive(pid).unwrap_or(true));
         report["sim_idle"] = json!({
+            "engine": sim_engine_name(engine_kind),
             "phase": if sim_idle_phase_idle { "idle" } else { "non-idle" },
+            "fixed_sim_time_ms": fixed_sim_time_ms,
             "scope_open": scope_open,
             "results_open": results_open,
             "scope_ticks": end_sim.scope_ticks.saturating_sub(startup_sim.scope_ticks),
@@ -1216,7 +1271,8 @@ async fn measure_idle_shell(
             "instrument_layer_renders": end_sim
                 .inst_layer_renders
                 .saturating_sub(startup_sim.inst_layer_renders),
-            "worker_processes_alive": 0,
+            "worker_pid": worker_pid,
+            "worker_orphan_alive": worker_orphan_alive,
         });
     }
     Ok(report)
@@ -4301,6 +4357,7 @@ fn sim_engine_name(kind: EngineKind) -> &'static str {
 struct PreparedWienLive {
     engine_kind: EngineKind,
     ngspice: Option<NgspiceEngine>,
+    quick_worker_pid: Option<u32>,
     ir: Arc<CircuitIr>,
     source_map: Arc<SourceMap>,
     stream_tran: Analysis,
@@ -4376,13 +4433,19 @@ fn prepare_wien_live_with_stop(
 
     let quick_ir = Arc::new(quick_ir);
     let quick_sm = Arc::new(quick_sm);
-    let handle = match &ngspice {
-        Some(engine) => engine
-            .start_with_source_map(quick_ir, quick_sm, quick_tran, Vec::new(), Vec::new())
-            .map_err(|e| format!("ngspice quick wien start failed: {e:?}"))?,
-        None => RiscEngine::new()
-            .start_with_source_map(quick_ir, quick_sm, quick_tran, Vec::new(), Vec::new())
-            .map_err(|e| format!("RIS-C quick wien start failed: {e:?}"))?,
+    let (handle, quick_worker_pid) = match &ngspice {
+        Some(engine) => {
+            let (handle, pid) = engine
+                .start_with_pid(quick_ir, Some(quick_sm), quick_tran, Vec::new(), Vec::new())
+                .map_err(|e| format!("ngspice quick wien start failed: {e:?}"))?;
+            (handle, Some(pid))
+        }
+        None => (
+            RiscEngine::new()
+                .start_with_source_map(quick_ir, quick_sm, quick_tran, Vec::new(), Vec::new())
+                .map_err(|e| format!("RIS-C quick wien start failed: {e:?}"))?,
+            None,
+        ),
     };
     let initial_result = handle
         .wait()
@@ -4405,6 +4468,7 @@ fn prepare_wien_live_with_stop(
     Ok(PreparedWienLive {
         engine_kind,
         ngspice,
+        quick_worker_pid,
         ir: Arc::new(stream_ir),
         source_map: Arc::new(stream_sm),
         stream_tran,
@@ -4417,12 +4481,21 @@ fn prepare_wien_live_with_stop(
 #[derive(Default)]
 struct SimLiveWorkerShared {
     stop: AtomicBool,
+    exited: AtomicBool,
     first_sample_ready: AtomicBool,
     samples_forwarded: AtomicU64,
     runs_started: AtomicU64,
     runs_completed: AtomicU64,
     worker_orphan_alive: AtomicBool,
     error: Mutex<Option<String>>,
+}
+
+struct WorkerExitGuard(Arc<SimLiveWorkerShared>);
+
+impl Drop for WorkerExitGuard {
+    fn drop(&mut self) {
+        self.0.exited.store(true, Ordering::Release);
+    }
 }
 
 impl SimLiveWorkerShared {
@@ -4458,6 +4531,7 @@ impl SimLiveWorker {
         let thread = std::thread::Builder::new()
             .name("bench-sim-live".into())
             .spawn(move || {
+                let _exit_guard = WorkerExitGuard(Arc::clone(&worker_shared));
                 let risc = (engine_kind == EngineKind::RisC).then(RiscEngine::new);
                 let mut t_offset = 0.0_f64;
                 let mut last_emitted_a = f64::NEG_INFINITY;
@@ -4604,14 +4678,25 @@ impl SimLiveWorker {
         self.shared.first_sample_ready.load(Ordering::Acquire)
     }
 
+    fn samples_forwarded(&self) -> u64 {
+        self.shared.samples_forwarded.load(Ordering::Acquire)
+    }
+
+    fn exited_unexpectedly(&self) -> bool {
+        self.shared.exited.load(Ordering::Acquire) && !self.shared.stop.load(Ordering::Acquire)
+    }
+
     fn error(&self) -> Option<String> {
         self.shared.take_error()
     }
 
     fn stop_and_join(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        if let Some(handle) = self.thread.take()
+            && handle.join().is_err()
+        {
+            self.shared
+                .set_error("sim-live worker thread panicked".into());
         }
     }
 }
@@ -4656,6 +4741,8 @@ struct SimLiveDriver {
     scope_renders_start: u64,
     results_renders_start: u64,
     inst_layer_renders_start: u64,
+    samples_consumed_start: (u64, u64),
+    solver_samples_forwarded_start: u64,
     previous_counts: AllocCounts,
     allocs: Vec<AllocCounts>,
     multi_draw_steps: u64,
@@ -4724,6 +4811,7 @@ impl SimLiveDriver {
                 scope.update(cx, |s, cx| {
                     s.set_subtitle("Ch A: V(OUT) · Ch B: V(N+)", cx);
                     s.attach_channels(Some(scope_rx_a), Some(scope_rx_b), cx);
+                    s.set_paint_scope(Some(Rc::new(BenchInstrumentScope)));
                 });
                 let worker = match SimLiveWorker::spawn(
                     self.engine_kind,
@@ -4759,11 +4847,14 @@ impl SimLiveDriver {
                     .worker
                     .as_ref()
                     .is_some_and(SimLiveWorker::first_sample_ready);
-                let erc_ready = self
-                    .ws
-                    .read(cx)
-                    .sim_controller()
-                    .is_some_and(|sc| sc.read(cx).erc_pair().is_some());
+                let doc_pair = self.ws.read(cx).active_document().map(|d| {
+                    let raw = d.read(cx).doc().read(cx);
+                    (raw.lineage(), raw.revision())
+                });
+                let erc_ready = self.ws.read(cx).sim_controller().is_some_and(|sc| {
+                    let pair = sc.read(cx).erc_pair();
+                    pair.is_some() && pair == doc_pair
+                });
                 let scope_painted = self
                     .ws
                     .read(cx)
@@ -4829,6 +4920,20 @@ impl SimLiveDriver {
                 true
             }
             SimLivePhase::Measuring => {
+                if let Some(err) = self.worker.as_ref().and_then(SimLiveWorker::error) {
+                    return self.fail(err, window, cx);
+                }
+                if self
+                    .worker
+                    .as_ref()
+                    .is_some_and(SimLiveWorker::exited_unexpectedly)
+                {
+                    return self.fail(
+                        "sim-live worker exited unexpectedly during measurement".into(),
+                        window,
+                        cx,
+                    );
+                }
                 let draws_now = window
                     .frame_duration_snapshot()
                     .draw_duration_histogram
@@ -4853,6 +4958,15 @@ impl SimLiveDriver {
                             self.scope_renders_start = sim_snap.scope_renders;
                             self.results_renders_start = sim_snap.results_renders;
                             self.inst_layer_renders_start = sim_snap.inst_layer_renders;
+                            self.samples_consumed_start = self
+                                .ws
+                                .read(cx)
+                                .oscilloscope_view()
+                                .map_or((0, 0), |s| s.read(cx).consumed_counts());
+                            self.solver_samples_forwarded_start = self
+                                .worker
+                                .as_ref()
+                                .map_or(0, SimLiveWorker::samples_forwarded);
                             self.previous_counts = AllocCounts::now();
                             self.started = Instant::now();
                         }
@@ -4978,6 +5092,20 @@ impl SimLiveDriver {
             .results_panel()
             .and_then(|r| r.read(cx).plot_model().map(|p| p.trace_names().len()))
             .unwrap_or(0);
+        let measured_consumed = (
+            consumed.0.saturating_sub(self.samples_consumed_start.0),
+            consumed.1.saturating_sub(self.samples_consumed_start.1),
+        );
+        let forwarded_end = self
+            .worker
+            .as_ref()
+            .map_or(0, SimLiveWorker::samples_forwarded);
+        let measured_forwarded = forwarded_end.saturating_sub(self.solver_samples_forwarded_start);
+        let stride = u64::from(frame_stride(
+            window.refresh_interval(cx),
+            InstrumentRate::Hz60,
+        ));
+        let expected_scope_updates = drawn / stride.max(1);
 
         if !recovery_dir_is_empty(&self.recovery_dir) {
             warnings.push("unexpected recovery files written during sim-live".into());
@@ -5003,16 +5131,14 @@ impl SimLiveDriver {
                 self.multi_draw_steps
             ));
         }
-        if scope_ticks < u64::from(self.config.iterations) / 2 {
+        if scope_ticks < expected_scope_updates {
             warnings.push(format!(
-                "XSC1 ticked only {scope_ticks} times in {} frames",
-                self.config.iterations
+                "XSC1 ticked only {scope_ticks} times in {drawn} frames (expected >= {expected_scope_updates} at 60 Hz)"
             ));
         }
-        if scope_paints < u64::from(self.config.iterations) / 2 {
+        if scope_paints < expected_scope_updates {
             warnings.push(format!(
-                "XSC1 painted only {scope_paints} times in {} frames",
-                self.config.iterations
+                "XSC1 painted only {scope_paints} times in {drawn} frames (expected >= {expected_scope_updates} at 60 Hz)"
             ));
         }
         if consumed.0 == 0 || consumed.1 == 0 {
@@ -5020,13 +5146,21 @@ impl SimLiveDriver {
                 "XSC1 consumed samples {consumed:?} missing a channel"
             ));
         }
+        if measured_consumed.0 == 0 || measured_consumed.1 == 0 {
+            warnings.push(format!(
+                "XSC1 consumed {measured_consumed:?} samples during measurement window"
+            ));
+        }
+        if measured_forwarded == 0 {
+            warnings.push("solver forwarded 0 samples during measurement window".into());
+        }
         if !results_open || results_traces == 0 {
             warnings.push("Results dock is not open or holds 0 traces".into());
         }
 
         let diagnostic_trace = self.trace.as_mut().map(FrameTrace::collect);
         let mut cfg = self.config.to_json();
-        cfg["ours_scope"] = json!("overlay+driver");
+        cfg["ours_scope"] = json!("overlay+scope+driver");
         if diagnostic_trace.is_some() {
             cfg["diagnostic_trace"] = json!(true);
         }
@@ -5046,16 +5180,19 @@ impl SimLiveDriver {
             },
             "sim_live": {
                 "engine": sim_engine_name(self.engine_kind),
+                "expected_scope_updates": expected_scope_updates,
                 "scope_ticks": scope_ticks,
                 "scope_paints": scope_paints,
                 "scope_renders": scope_renders,
                 "results_renders": results_renders,
                 "instrument_layer_renders": inst_layer_renders,
                 "samples_consumed": [consumed.0, consumed.1],
+                "measured_samples_consumed": [measured_consumed.0, measured_consumed.1],
                 "samples_dropped": [dropped.0, dropped.1],
                 "solver_runs_started": 0,
                 "solver_runs_completed": 0,
                 "solver_samples_forwarded": 0,
+                "measured_solver_samples_forwarded": measured_forwarded,
                 "solver_error": Value::Null,
                 "worker_orphan_alive": false,
                 "results_panel_open": results_open,
@@ -5129,6 +5266,8 @@ fn run_sim_live(config: UiConfig) -> Result<Value, String> {
                 scope_renders_start: 0,
                 results_renders_start: 0,
                 inst_layer_renders_start: 0,
+                samples_consumed_start: (0, 0),
+                solver_samples_forwarded_start: 0,
                 previous_counts: AllocCounts::now(),
                 allocs: Vec::with_capacity(frames),
                 multi_draw_steps: 0,
@@ -5449,13 +5588,22 @@ mod tests {
             sheet: Sheet::Empty,
             docs: 2,
             modified: true,
+            sim_idle: false,
+            engine: None,
             size: SHELL_WINDOW,
             seconds: 10.0,
             settle: Duration::from_secs(1),
-            sim_idle: false,
         };
         assert!(ok.validate().is_ok());
         assert!(ShellIdleConfig { docs: 0, ..ok }.validate().is_err());
+        assert!(
+            ShellIdleConfig {
+                engine: Some(EngineKind::Ngspice),
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
         assert!(
             ShellIdleConfig {
                 sheet: Sheet::T01,
@@ -5569,6 +5717,7 @@ mod tests {
             .validate()
             .is_err()
         );
+        assert!(UiConfig { docs: 2, ..live_ok }.validate().is_err());
         assert!(
             UiConfig {
                 script: UiScript::Open,
@@ -5584,11 +5733,20 @@ mod tests {
             docs: 1,
             modified: false,
             sim_idle: true,
+            engine: Some(EngineKind::Ngspice),
             size: SHELL_WINDOW,
             seconds: 10.0,
             settle: Duration::from_secs(1),
         };
         assert!(sim_idle_ok.validate().is_ok());
+        assert!(
+            ShellIdleConfig {
+                sim_idle: false,
+                ..sim_idle_ok
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[cfg(feature = "headless")]
@@ -6255,6 +6413,8 @@ mod tests {
                 scope_renders_start: 0,
                 results_renders_start: 0,
                 inst_layer_renders_start: 0,
+                samples_consumed_start: (0, 0),
+                solver_samples_forwarded_start: 0,
                 previous_counts: AllocCounts::now(),
                 allocs: Vec::with_capacity(4),
                 multi_draw_steps: 0,
@@ -6268,7 +6428,7 @@ mod tests {
             for _ in 0..400 {
                 cx.background_executor
                     .advance_clock(Duration::from_millis(20));
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(15));
                 cx.update(|window, cx| {
                     window.simulate_next_frame(cx);
                 });
@@ -6281,7 +6441,10 @@ mod tests {
             let report = report.expect("sim-live driver finished within 400 frames");
             assert_eq!(report["config"]["script"], json!("sim-live"));
             assert_eq!(report["config"]["engine"], json!("risc"));
-            assert_eq!(report["config"]["ours_scope"], json!("overlay+driver"));
+            assert_eq!(
+                report["config"]["ours_scope"],
+                json!("overlay+scope+driver")
+            );
             assert_only_headless_warnings(&report);
             assert_eq!(report["metrics"]["sheet_paints"], json!(0));
             assert_eq!(
@@ -6290,6 +6453,7 @@ mod tests {
             );
             assert_eq!(report["sim_live"]["results_panel_open"], json!(true));
             assert!(report["sim_live"]["results_traces"].as_u64().unwrap_or(0) > 0);
+            assert_eq!(report["sim_live"]["expected_scope_updates"], json!(4));
             assert!(
                 report["sim_live"]["samples_consumed"][0]
                     .as_u64()
@@ -6301,6 +6465,27 @@ mod tests {
                     .as_u64()
                     .unwrap_or(0)
                     > 0
+            );
+            assert!(
+                report["sim_live"]["measured_samples_consumed"][0]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0,
+                "report: {report}"
+            );
+            assert!(
+                report["sim_live"]["measured_samples_consumed"][1]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0,
+                "report: {report}"
+            );
+            assert!(
+                report["sim_live"]["measured_solver_samples_forwarded"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0,
+                "report: {report}"
             );
             assert!(
                 report["sim_live"]["scope_ticks"].as_u64().unwrap_or(0) >= 4,
@@ -6316,31 +6501,46 @@ mod tests {
 
         #[test]
         fn headless_sim_idle_shell_has_zero_renders_with_xsc1_and_results() {
-            // S4.4 / SB8 / SB6: paused XSC1 + Results + 1k sheet produces 0 renders over 10 s idle.
+            // S4.4 / SB8 / UB4 / SB6: paused XSC1 + Results + fixed sim readout + 2 docs (1
+            // modified) produces 0 renders over 10 s idle.
             let state = TempStateDir::new("headless-sim-idle").expect("temp dir");
             let wien = prepare_wien_live_with_stop(EngineKind::RisC, 2e-3, WIEN_SIM_STREAM_STOP_S)
                 .expect("prepare wien live");
-            let doc = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let doc0 = build_doc(Sheet::Stress(StressSheet::Parts1k), 0).expect("1k doc");
+            let doc1 = Doc::new();
             let mut app = TestAppContext::single();
-            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, false, |cx| {
+            let (shell, ws, mut cx) = open_headless_shell(&mut app, &state, true, |cx| {
                 Workspace::new(None).with_empty_sheet(cx)
             });
             cx.update(|window, cx| {
-                let entity = cx.new(|_| doc);
+                let entity0 = cx.new(|_| doc0);
+                let h0 = ws
+                    .update(cx, |ws, cx| {
+                        ws.open_doc(entity0, None, "Sheet 1".into(), window, cx)
+                    })
+                    .expect("open 1k doc");
+                apply_dirty_edit(&h0, "SIM_IDLE_DIRTY", cx).expect("dirty edit");
+                let entity1 = cx.new(|_| doc1);
                 ws.update(cx, |ws, cx| {
-                    ws.open_doc(entity, None, "Sheet 1".into(), window, cx)
+                    ws.open_doc(entity1, None, "Sheet 2".into(), window, cx)
                 })
-                .expect("open 1k doc");
+                .expect("open doc 2");
                 ws.update(cx, |ws, cx| ws.activate(0, window, cx));
             });
-            // Let initial 150 ms debounced ERC run before mounting static Results.
+            // Let initial 150 ms debounced ERC settle for the active doc before mounting views.
             cx.background_executor
                 .advance_clock(Duration::from_millis(250));
             cx.run_until_parked();
             let erc_ready = cx.update(|_, cx| {
-                ws.read(cx)
-                    .sim_controller()
-                    .is_some_and(|sc| sc.read(cx).erc_pair().is_some())
+                let ws_ref = ws.read(cx);
+                let doc_pair = ws_ref.active_document().map(|d| {
+                    let raw = d.read(cx).doc().read(cx);
+                    (raw.lineage(), raw.revision())
+                });
+                ws_ref.sim_controller().is_some_and(|sc| {
+                    let pair = sc.read(cx).erc_pair();
+                    pair.is_some() && pair == doc_pair
+                })
             });
             assert!(
                 erc_ready,
@@ -6389,6 +6589,32 @@ mod tests {
                     .saturating_sub(start_sim.inst_layer_renders),
                 0
             );
+            let (modified_docs, doc_count, toasts, cmd_sim_time, readout_sim_time, autosave_armed) =
+                cx.update(|_, cx| {
+                    let ws_ref = ws.read(cx);
+                    let modified = ws_ref
+                        .documents()
+                        .iter()
+                        .filter(|d| d.read(cx).is_modified(cx))
+                        .count();
+                    let toasts = ws_ref
+                        .toast_layer()
+                        .map_or(0, |t| t.read(cx).toasts().len());
+                    (
+                        modified,
+                        ws_ref.documents().len(),
+                        toasts,
+                        ws_ref.command_state().and_then(|s| s.read(cx).sim_time_ms),
+                        ws_ref.readouts().and_then(|r| r.read(cx).sim_time_ms()),
+                        ws_ref.has_active_autosave_timer(),
+                    )
+                });
+            assert_eq!(doc_count, 2);
+            assert_eq!(modified_docs, 1);
+            assert_eq!(toasts, 0);
+            assert_eq!(cmd_sim_time, Some(40));
+            assert_eq!(readout_sim_time, Some(40));
+            assert!(autosave_armed);
         }
     }
 }

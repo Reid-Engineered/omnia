@@ -21,7 +21,6 @@ from statistics import median
 import subprocess
 import sys
 import tarfile
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "bench-baseline"))
@@ -32,6 +31,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "T1.6"))
 from attribute import attribute, describe
 
 CPU = "i5-7300U"
+
+# Checksum-pinned SD12 libngspice recipe constants (scripts/build-ngspice.sh).
+SD12_NGSPICE_VER = "47"
+SD12_NGSPICE_SHA256 = "894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f"
+SD12_BUILD_CFLAGS = "-O2"
+SD12_BUILD_EPOCH = "1735689600"
+SD12_CONFIGURE_FLAGS = (
+    "--disable-dependency-tracking",
+    "--with-ngshared",
+    "--disable-debug",
+    "--enable-xspice",
+    "--disable-cider",
+    "--disable-klu",
+    "--disable-osdi",
+    "--disable-openmp",
+    "--without-x",
+    "--with-readline=no",
+    "--with-editline=no",
+    "--with-fftw3=no",
+    "ac_cv_header_sndfile_h=no",
+    "ac_cv_lib_sndfile_sf_command=no",
+    "ac_cv_header_samplerate_h=no",
+    "ac_cv_lib_samplerate_src_process=no",
+)
+SD12_BUILD_SUBDIRS = (
+    "src/misc",
+    "src/maths",
+    "src/frontend",
+    "src/spicelib",
+    "src/xspice/mif",
+    "src/xspice/cm",
+    "src/xspice/enh",
+    "src/xspice/evt",
+    "src/xspice/idn",
+)
 
 # Phase A: frozen 20-case CPU/solver workload matching S2.3 / sim-plan SB1-SB4 + XD9.
 # (name, budget_id, expected_samples, limit_ms_or_None)
@@ -59,18 +93,53 @@ CPU_CASES = (
 )
 CPU_META = {name: (budget, count, limit) for name, budget, count, limit in CPU_CASES}
 CPU_CASE_NAMES = tuple(name for name, *_ in CPU_CASES)
-CPU_JSON_CASES = {"sb3_wien_ngspice", "sb3_wien_risc", "sb4_cancel_ngspice", "sb4_cancel_risc"}
+CPU_JSON_CONFIGS = {
+    "sb3_wien_ngspice": {
+        "budget": "SB3",
+        "circuit": "wien",
+        "engine": "ngspice",
+        "iterations": 20,
+        "warmup": 2,
+        "threshold_p99_ms": 150.0,
+    },
+    "sb3_wien_risc": {
+        "budget": "SB3",
+        "circuit": "wien",
+        "engine": "risc",
+        "iterations": 20,
+        "warmup": 2,
+        "threshold_p99_ms": 50.0,
+    },
+    "sb4_cancel_ngspice": {
+        "budget": "SB4",
+        "script": "cancel",
+        "engine": "ngspice",
+        "iterations": 10,
+        "warmup": 1,
+        "threshold_p99_ms": 100.0,
+    },
+    "sb4_cancel_risc": {
+        "budget": "SB4",
+        "script": "cancel",
+        "engine": "risc",
+        "iterations": 10,
+        "warmup": 1,
+        "threshold_p99_ms": 100.0,
+    },
+}
 
-# Phase B: frozen 5-case Wayland GUI workload per scale (SB5, SB6, SB8, B3-B5, B9, B10, UB3, UB4).
+# Phase B: frozen 6-case Wayland GUI workload per scale (SB5, SB6, SB8, B3-B5, B9, B10, UB3, UB4).
 GUI_CASES = (
     "sim-live-ngspice",
     "sim-live-risc",
     "10k-pan-b4",
     "10k-zoom-b4",
     "sim-idle-10k",
+    "sim-idle-ub4",
 )
 SIM_LIVE_CASES = {"sim-live-ngspice", "sim-live-risc"}
 B4_CASES = {"10k-pan-b4", "10k-zoom-b4"}
+IDLE_CASES = {"sim-idle-10k", "sim-idle-ub4"}
 REQUIRED_INVARIANT_CHECKS = (
     "sinv1_tree",
     "sim_crates_test",
@@ -80,6 +149,7 @@ REQUIRED_INVARIANT_CHECKS = (
     "cli_sim_mcp",
     "bench_sim_and_s44",
     "sd12_ngspice_audit",
+    "cargo_deny",
 )
 
 B3_MAX_P99_MS = 16.7
@@ -89,10 +159,53 @@ B4_B5_MAX_MS = 50.0
 B9_MAX_MB = 300.0
 IDLE_SECONDS = 10.0
 IDLE_SETTLE_MS = 1_000
+IDLE_FIXED_SIM_TIME_MS = 40
 IDLE_MAX_CPU_PERCENT = 1.0
-SCENE_1K_COUNTS = (1_000, 2_000)
 SCENE_10K_COUNTS = (10_000, 20_000)
-MIN_SCOPE_UPDATES_PER_RUN = FRAMES // 2
+
+
+def expected_sd12_build_stamp(target_tag="linux"):
+    payload = (
+        f"os={target_tag}\n"
+        f"ver={SD12_NGSPICE_VER}\n"
+        f"sha256={SD12_NGSPICE_SHA256}\n"
+        f"cflags={SD12_BUILD_CFLAGS}\n"
+        f"flags={' '.join(SD12_CONFIGURE_FLAGS)}\n"
+        f"subdirs={' '.join(SD12_BUILD_SUBDIRS)}\n"
+        f"epoch={SD12_BUILD_EPOCH}\n"
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_sd12_provenance(ngspice_lib, expected_sha=None):
+    out_dir = ngspice_lib.parent
+    stamp_path = out_dir / "build.stamp"
+    sha_path = out_dir / "libngspice.sha256"
+    audit_path = out_dir / "audit.txt"
+    for p in (ngspice_lib, stamp_path, sha_path, audit_path):
+        if not p.is_file():
+            raise ValueError(f"missing SD12 ngspice provenance file: {p}")
+    actual_stamp = stamp_path.read_text(encoding="utf-8").strip()
+    want_stamp = expected_sd12_build_stamp("linux")
+    if actual_stamp != want_stamp:
+        raise ValueError(
+            f"SD12 libngspice build.stamp mismatch ({actual_stamp!r} != {want_stamp!r})"
+        )
+    sha_line = sha_path.read_text(encoding="utf-8").strip()
+    recorded_sha = sha_line.split()[0] if sha_line else ""
+    actual_sha = expected_sha or sha256_file(ngspice_lib)
+    if recorded_sha != actual_sha:
+        raise ValueError(
+            f"SD12 libngspice.sha256 mismatch ({recorded_sha!r} != {actual_sha!r})"
+        )
+    audit_text = audit_path.read_text(encoding="utf-8")
+    if "PASS:" not in audit_text or want_stamp not in audit_text:
+        raise ValueError("SD12 audit.txt missing matching build stamp or PASS line")
+    return {
+        "build_stamp": actual_stamp,
+        "recorded_sha256": recorded_sha,
+        "audit_present": True,
+    }
 
 
 def schedule_phase_a():
@@ -290,8 +403,12 @@ def args_for_gui(case, size):
                 "idle",
                 "--shell",
                 "--sim-idle",
+                "--engine",
+                "ngspice",
                 "--sheet",
                 "10k",
+                "--docs",
+                "1",
                 "--seconds",
                 "10",
                 "--settle-ms",
@@ -300,7 +417,30 @@ def args_for_gui(case, size):
                 size,
             ],
             False,
+            True,
+        )
+    if case == "sim-idle-ub4":
+        return (
+            [
+                "idle",
+                "--shell",
+                "--sim-idle",
+                "--engine",
+                "ngspice",
+                "--sheet",
+                "empty",
+                "--docs",
+                "2",
+                "--modified",
+                "--seconds",
+                "10",
+                "--settle-ms",
+                str(IDLE_SETTLE_MS),
+                "--size",
+                size,
+            ],
             False,
+            True,
         )
     raise ValueError(f"unknown S4.4 Phase B case: {case!r}")
 
@@ -426,6 +566,8 @@ def collect(bench, sim_bench, worker, ngspice_lib, output):
         "ngspice_lib": ngspice_lib,
     }
     cpu, source_status = verify_orion_preflight(artifacts)
+    fp = fingerprint(bench, sim_bench, worker, ngspice_lib)
+    provenance = verify_sd12_provenance(ngspice_lib, fp["ngspice_lib_sha256"])
     original_scale = active_panel()["scale"]
 
     output.mkdir(parents=True)
@@ -450,12 +592,13 @@ def collect(bench, sim_bench, worker, ngspice_lib, output):
             "sim_bench": str(sim_bench),
             "worker": str(worker),
             "ngspice_lib": str(ngspice_lib),
+            "ngspice_provenance": provenance,
             "source_status": source_status,
         },
     )
     dump(phase_a_dir / "order.json", order_a)
     dump(phase_b_dir / "order.json", order_b)
-    dump(output / "binary-before.json", fingerprint(bench, sim_bench, worker, ngspice_lib))
+    dump(output / "binary-before.json", fp)
 
     base_env = {**os.environ}
     base_env.pop("WAYLAND_DEBUG", None)
@@ -463,20 +606,20 @@ def collect(bench, sim_bench, worker, ngspice_lib, output):
     base_env.pop("OMNIA_BENCH_FULLSCREEN", None)
 
     try:
-        # Phase A: CPU & simulation engine micro/run benchmarks.
-        with tempfile.TemporaryDirectory(prefix="s44-phase-a-") as tmp_str:
-            tmp_dir = Path(tmp_str)
-            raw_dir = tmp_dir / "raw"
-            criterion_dir = tmp_dir / "criterion"
-            raw_dir.mkdir()
-            criterion_dir.mkdir()
+        # Phase A: keep raw CSVs/JSONs directly under phase-a/raw until packing completes, so
+        # partial artifacts remain intact on interruption/failure alongside status=incomplete.
+        raw_dir = phase_a_dir / "raw"
+        criterion_dir = output / ".criterion-tmp"
+        raw_dir.mkdir()
+        criterion_dir.mkdir()
+        try:
             with (phase_a_dir / "runs.jsonl").open("x", encoding="utf-8") as journal_a:
                 for repetition, case in order_a:
                     tag = f"{repetition:02d}-{case}"
                     csv_path = raw_dir / f"{tag}.csv"
                     json_path = raw_dir / f"{tag}.json"
                     cli_args, extra_env = args_for_cpu(case, csv_path, json_path, worker, ngspice_lib)
-                    if case in CPU_JSON_CASES:
+                    if case in CPU_JSON_CONFIGS:
                         cmd = [str(bench), *cli_args]
                         run_env = dict(base_env)
                     else:
@@ -499,12 +642,15 @@ def collect(bench, sim_bench, worker, ngspice_lib, output):
                     after = capture()
                     write_record(journal_a, identity, "after", after, result.returncode)
                     if result.returncode != 0:
-                        (phase_a_dir / f"{tag}.failed.log").write_bytes(result.stdout)
+                        (raw_dir / f"{tag}.failed.log").write_bytes(result.stdout)
                     result.check_returncode()
                     validate_conditions(after, None)
-            pack_tar_gz(raw_dir, phase_a_dir / "raw.tar.gz")
+        finally:
+            shutil.rmtree(criterion_dir, ignore_errors=True)
+        pack_tar_gz(raw_dir, phase_a_dir / "raw.tar.gz")
+        shutil.rmtree(raw_dir)
 
-        # Phase B: Wayland GUI live-sim and 10k B4/SB8 benchmarks.
+        # Phase B: Wayland GUI live-sim and 10k B4/SB8/UB4 benchmarks.
         gui_base_env = {**base_env, "OMNIA_BENCH_FULLSCREEN": "1"}
         previous_tag = None
         with (phase_b_dir / "runs.jsonl").open("x", encoding="utf-8") as journal_b:
@@ -562,6 +708,7 @@ def run_invariants(bench, sim_bench, worker, ngspice_lib, output):
     after = load(output / "binary-after.json")
     if binary_now != before or binary_now != after or before["tracked_status"]:
         raise ValueError("binaries or tracked checkout changed before Phase C invariants")
+    provenance = verify_sd12_provenance(ngspice_lib, binary_now["ngspice_lib_sha256"])
 
     cargo = shutil.which("cargo") or "cargo"
     base_env = {
@@ -613,6 +760,10 @@ def run_invariants(bench, sim_bench, worker, ngspice_lib, output):
             "sd12_ngspice_audit",
             ["bash", str(ROOT / "scripts/build-ngspice.sh"), "--audit", str(ngspice_lib), str(worker)],
         ),
+        (
+            "cargo_deny",
+            [cargo, "deny", "check"],
+        ),
     ]
 
     transcript = []
@@ -642,29 +793,14 @@ def run_invariants(bench, sim_bench, worker, ngspice_lib, output):
                 extra["forbidden_deps"] = forbidden
         results[name] = {"passed": passed, "exit_code": proc.returncode, **extra}
 
-    if shutil.which("cargo-deny"):
-        deny = subprocess.run(
-            [cargo, "deny", "check"],
-            cwd=ROOT,
-            env=base_env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=300,
-        )
-        transcript.append(f"=== cargo_deny (exit {deny.returncode}) ===\n{deny.stdout}\n")
-        cargo_deny_status = "passed" if deny.returncode == 0 else "failed"
-    else:
-        cargo_deny_status = "not_installed"
-
     log_bytes = "".join(transcript).encode("utf-8", errors="replace")
     (output / "invariants-release.txt.gz").write_bytes(gzip.compress(log_bytes, mtime=0))
     dump(
         output / "invariants.json",
         {
             "binary_after": fingerprint(bench, sim_bench, worker, ngspice_lib),
+            "ngspice_provenance": provenance,
             "checks": results,
-            "cargo_deny": cargo_deny_status,
         },
     )
 
@@ -734,7 +870,7 @@ def validate_sim_live_report(report, case, scale, viewport):
         "window_logical": viewport,
         "scene_counts": False,
         "diagnostic_trace": True,
-        "ours_scope": "overlay+driver",
+        "ours_scope": "overlay+scope+driver",
     }
     if report.get("kind") != "ui" or report.get("schema") != 1 or report.get("config") != expected_config:
         raise ValueError(f"unexpected sim-live config/schema: {report.get('config')}")
@@ -750,18 +886,25 @@ def validate_sim_live_report(report, case, scale, viewport):
         raise ValueError(f"incomplete frame sampling or warnings: {frames}, {report['warnings']}")
 
     sim_live = report.get("sim_live") or {}
+    if "solver_error" not in sim_live or sim_live["solver_error"] is not None:
+        raise ValueError(f"missing or non-null solver_error in sim_live: {sim_live}")
     consumed = sim_live.get("samples_consumed") or []
+    measured_consumed = sim_live.get("measured_samples_consumed") or []
     if (
         sim_live.get("engine") != expected_engine
         or sim_live.get("worker_orphan_alive") is not False
-        or sim_live.get("solver_error") is not None
         or sim_live.get("results_panel_open") is not True
         or integer_count(sim_live.get("results_traces")) < 1
+        or integer_count(sim_live.get("expected_scope_updates")) != FRAMES
+        or integer_count(sim_live.get("scope_ticks")) < FRAMES
+        or integer_count(sim_live.get("scope_paints")) < FRAMES
         or len(consumed) != 2
         or integer_count(consumed[0]) < 1
         or integer_count(consumed[1]) < 1
-        or integer_count(sim_live.get("scope_ticks")) < MIN_SCOPE_UPDATES_PER_RUN
-        or integer_count(sim_live.get("scope_paints")) < MIN_SCOPE_UPDATES_PER_RUN
+        or len(measured_consumed) != 2
+        or integer_count(measured_consumed[0]) < 1
+        or integer_count(measured_consumed[1]) < 1
+        or integer_count(sim_live.get("measured_solver_samples_forwarded")) < 1
         or integer_count(sim_live.get("solver_runs_started")) < 1
     ):
         raise ValueError(f"incomplete or failing sim-live state: {sim_live}")
@@ -825,13 +968,15 @@ def validate_b4_report(report, case, scale, viewport):
     return (p99, max(work_max, max_frame), ours_max, memory, traced_b4)
 
 
-def validate_sim_idle_report(report, scale, viewport):
+def validate_sim_idle_report(report, case, scale, viewport):
+    is_ub4 = case == "sim-idle-ub4"
     expected_config = {
-        "sheet": "10k",
+        "sheet": "empty" if is_ub4 else "10k",
         "shell": True,
-        "docs": 1,
-        "modified": False,
+        "docs": 2 if is_ub4 else 1,
+        "modified": is_ub4,
         "sim_idle": True,
+        "engine": "ngspice",
         "seconds": IDLE_SECONDS,
         "settle_ms": IDLE_SETTLE_MS,
         "window_logical": viewport,
@@ -839,13 +984,32 @@ def validate_sim_idle_report(report, scale, viewport):
     if report.get("kind") != "idle" or report.get("schema") != 1 or report.get("config") != expected_config:
         raise ValueError(f"unexpected sim-idle config: {report.get('config')}")
     check_orion_env(report["environment"], scale, viewport)
-    sim_idle = report.get("sim_idle") or {}
+
+    shell = report.get("shell") or {}
     if (
-        sim_idle.get("phase") != "idle"
+        integer_count(shell.get("docs")) != (2 if is_ub4 else 1)
+        or integer_count(shell.get("modified_docs")) != (1 if is_ub4 else 0)
+        or integer_count(shell.get("toasts")) != 0
+        or shell.get("toast_timer_armed") is not False
+    ):
+        raise ValueError(f"unexpected shell state during {case}: {shell}")
+    if is_ub4 and shell.get("autosave_timer_armed") is not True:
+        raise ValueError(f"expected autosave timer armed on dirty UB4 doc: {shell}")
+
+    sim_idle = report.get("sim_idle") or {}
+    worker_pid = sim_idle.get("worker_pid")
+    if (
+        sim_idle.get("engine") != "ngspice"
+        or sim_idle.get("phase") != "idle"
+        or sim_idle.get("fixed_sim_time_ms") != IDLE_FIXED_SIM_TIME_MS
         or sim_idle.get("scope_open") is not True
         or sim_idle.get("results_open") is not True
+        or type(worker_pid) is not int
+        or worker_pid <= 0
+        or type(sim_idle.get("worker_orphan_alive")) is not bool
     ):
-        raise ValueError(f"sim-idle views missing or non-idle: {sim_idle}")
+        raise ValueError(f"sim-idle state incomplete or mismatched: {sim_idle}")
+
     metrics = report["metrics"]
     return {
         "frames": integer_count(metrics["frames"]),
@@ -857,7 +1021,7 @@ def validate_sim_idle_report(report, scale, viewport):
         "scope_renders": integer_count(sim_idle["scope_renders"]),
         "results_renders": integer_count(sim_idle["results_renders"]),
         "instrument_layer_renders": integer_count(sim_idle["instrument_layer_renders"]),
-        "worker_processes_alive": integer_count(sim_idle["worker_processes_alive"]),
+        "worker_orphan_alive": sim_idle["worker_orphan_alive"],
     }
 
 
@@ -893,15 +1057,21 @@ def replay_phase_a(phase_a_dir):
             csv_bytes = tar.extractfile(members[csv_name]).read()
             p99_ms = read_ns_csv(csv_bytes, expected_rows, csv_name)
             case_p99s[case].append(p99_ms)
-            if case in CPU_JSON_CASES:
+            if case in CPU_JSON_CONFIGS:
                 json_name = f"raw/{rep:02d}-{case}.json"
                 if json_name not in members:
                     raise ValueError(f"missing {json_name} in phase-a/raw.tar.gz")
                 report = json.loads(tar.extractfile(members[json_name]).read().decode("utf-8"))
-                expected_budget = "SB3" if case.startswith("sb3_") else "SB4"
-                if report.get("kind") != "sim" or report.get("config", {}).get("budget") != expected_budget:
-                    raise ValueError(f"{json_name}: unexpected budget report")
-                if expected_budget == "SB4":
+                expected_cfg = CPU_JSON_CONFIGS[case]
+                if (
+                    report.get("schema") != 1
+                    or report.get("kind") != "sim"
+                    or report.get("config") != expected_cfg
+                ):
+                    raise ValueError(
+                        f"{json_name}: config/schema mismatch ({report.get('config')} != {expected_cfg})"
+                    )
+                if expected_cfg["budget"] == "SB4":
                     orphan_counts.append(integer_count(report.get("orphans")))
 
     passed = True
@@ -926,7 +1096,7 @@ def replay_phase_a(phase_a_dir):
 def replay_phase_b(phase_b_dir):
     order = schedule_phase_b()
     if load(phase_b_dir / "order.json") != order:
-        raise ValueError("phase-b/order.json does not match frozen 100-run schedule")
+        raise ValueError("phase-b/order.json does not match frozen 120-run schedule")
     records = [
         json.loads(line)
         for line in (phase_b_dir / "runs.jsonl").read_text(encoding="utf-8").splitlines()
@@ -968,8 +1138,8 @@ def replay_phase_b(phase_b_dir):
             res = validate_b4_report(report, case, scale, viewport)
             b4_runs[tag, case].append(res)
             attribution.extend(describe(f"{tag}/{stem.name}", res[-1]))
-        elif case == "sim-idle-10k":
-            idle_runs[tag].append(validate_sim_idle_report(report, scale, viewport))
+        elif case in IDLE_CASES:
+            idle_runs[tag, case].append(validate_sim_idle_report(report, case, scale, viewport))
         else:
             raise ValueError(f"unexpected Phase B case: {case!r}")
 
@@ -1002,23 +1172,24 @@ def replay_phase_b(phase_b_dir):
             verdict(max(ours_max) == 0, f"B10 {case} max allocs_per_frame.ours {max(ours_max):.0f} (== 0)")
             verdict(max(memory) < B9_MAX_MB, f"B9/SB6 {case} private memory {med_range(memory)} MB (all < {B9_MAX_MB})")
 
-        idles = idle_runs[tag]
-        max_frames = max(r["frames"] for r in idles)
-        max_renders = max(r["renders"] for r in idles)
-        max_ticks = max(r["scope_ticks"] for r in idles)
-        max_paints = max(r["scope_paints"] for r in idles)
-        max_view_renders = max(
-            r["scope_renders"] + r["results_renders"] + r["instrument_layer_renders"] for r in idles
-        )
-        max_workers = max(r["worker_processes_alive"] for r in idles)
-        cpus = [r["cpu_percent"] for r in idles]
-        mems = [r["memory_mb"] for r in idles]
-        verdict(
-            max_frames == 0 and max_renders == 0 and max_ticks == 0 and max_paints == 0 and max_view_renders == 0 and max_workers == 0,
-            f"SB8/UB4 sim-idle-10k zero renders/ticks/workers (frames={max_frames}, renders={max_renders}, ticks={max_ticks}, paints={max_paints}, view_renders={max_view_renders}, workers={max_workers})",
-        )
-        verdict(max(cpus) <= IDLE_MAX_CPU_PERCENT, f"SB8 sim-idle-10k CPU {med_range(cpus)}% (<= {IDLE_MAX_CPU_PERCENT}%)")
-        verdict(max(mems) < B9_MAX_MB, f"SB6/B9 sim-idle-10k private memory {med_range(mems)} MB (all < {B9_MAX_MB})")
+        for case, label in (("sim-idle-10k", "SB8/SB6/B9"), ("sim-idle-ub4", "UB4/SB8")):
+            idles = idle_runs[tag, case]
+            max_frames = max(r["frames"] for r in idles)
+            max_renders = max(r["renders"] for r in idles)
+            max_ticks = max(r["scope_ticks"] for r in idles)
+            max_paints = max(r["scope_paints"] for r in idles)
+            max_view_renders = max(
+                r["scope_renders"] + r["results_renders"] + r["instrument_layer_renders"] for r in idles
+            )
+            any_orphan = any(r["worker_orphan_alive"] for r in idles)
+            cpus = [r["cpu_percent"] for r in idles]
+            mems = [r["memory_mb"] for r in idles]
+            verdict(
+                max_frames == 0 and max_renders == 0 and max_ticks == 0 and max_paints == 0 and max_view_renders == 0 and not any_orphan,
+                f"{label} {case} zero renders/ticks/orphans (frames={max_frames}, renders={max_renders}, ticks={max_ticks}, paints={max_paints}, view_renders={max_view_renders}, any_orphan={any_orphan})",
+            )
+            verdict(max(cpus) <= IDLE_MAX_CPU_PERCENT, f"{label} {case} CPU {med_range(cpus)}% (<= {IDLE_MAX_CPU_PERCENT}%)")
+            verdict(max(mems) < B9_MAX_MB, f"{label} {case} private memory {med_range(mems)} MB (all < {B9_MAX_MB})")
 
     print("\n== Missed-Refresh Attribution")
     print("\n".join(attribution))
@@ -1026,9 +1197,19 @@ def replay_phase_b(phase_b_dir):
 
 
 def replay_phase_c(output, binary_before):
+    source = load(output / "source.json")
     inv = load(output / "invariants.json")
     if inv.get("binary_after") != binary_before:
         raise ValueError("invariants.json binary_after does not match binary-before.json")
+    want_prov = {
+        "build_stamp": expected_sd12_build_stamp("linux"),
+        "recorded_sha256": binary_before["ngspice_lib_sha256"],
+        "audit_present": True,
+    }
+    if source.get("ngspice_provenance") != want_prov or inv.get("ngspice_provenance") != want_prov:
+        raise ValueError(
+            f"SD12 ngspice provenance mismatch (source={source.get('ngspice_provenance')}, inv={inv.get('ngspice_provenance')}, want={want_prov})"
+        )
     checks = inv.get("checks") or {}
     print("\n== Phase C: Determinism, Differential Accuracy & Invariants (SB7, SINV1-SINV12)")
     ok = True
@@ -1037,14 +1218,6 @@ def replay_phase_c(output, binary_before):
         entry_ok = bool(entry and entry.get("passed") is True and entry.get("exit_code") == 0)
         ok &= entry_ok
         print(f"{'PASS' if entry_ok else 'FAIL'} {name}: {entry}")
-    deny_status = inv.get("cargo_deny")
-    if deny_status == "failed":
-        ok = False
-        print("FAIL cargo_deny failed")
-    elif deny_status in ("passed", "not_installed"):
-        print(f"INFO cargo_deny={deny_status}")
-    else:
-        raise ValueError(f"unexpected cargo_deny status: {deny_status!r}")
     return ok
 
 
@@ -1121,8 +1294,7 @@ def main():
         buf = io.StringIO()
         with redirect_stdout(buf):
             passed = summarize(output)
-        text = buf.getvalue()
-        sys.stdout.write(text)
+        sys.stdout.write(buf.getvalue())
         return 0 if passed else 1
     except KeyboardInterrupt:
         print("campaign interrupted", file=sys.stderr)

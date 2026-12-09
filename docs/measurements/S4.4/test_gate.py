@@ -6,6 +6,8 @@ import gzip
 import io
 import json
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -98,12 +100,51 @@ def orion_env(scale, viewport):
     }
 
 
-def make_sim_live_report(case, scale, viewport, p99=2.0, max_ms=5.0, sheet_paints=0, ours_max=0.0, memory=150.0, orphan=False, late_idx=None, compositor=True):
+def make_sim_live_report(
+    case,
+    scale,
+    viewport,
+    p99=2.0,
+    max_ms=5.0,
+    sheet_paints=0,
+    ours_max=0.0,
+    memory=150.0,
+    orphan=False,
+    late_idx=None,
+    compositor=True,
+    scope_ticks=600,
+    scope_paints=600,
+    measured_consumed=(600, 600),
+    measured_forwarded=5000,
+    include_solver_error=True,
+    ours_scope="overlay+scope+driver",
+):
     max_ms = max(max_ms, p99)
     engine = "ngspice" if case == "sim-live-ngspice" else "risc"
     trace = make_trace(late_index=late_idx, compositor=compositor)
     missed = 1 if late_idx is not None else 0
     over_2_5 = 1 if late_idx is not None else 0
+    sim_live = {
+        "engine": engine,
+        "expected_scope_updates": 600,
+        "scope_ticks": scope_ticks,
+        "scope_paints": scope_paints,
+        "scope_renders": scope_ticks,
+        "results_renders": 1,
+        "instrument_layer_renders": scope_ticks,
+        "samples_consumed": [1200, 1200],
+        "measured_samples_consumed": list(measured_consumed),
+        "samples_dropped": [0, 0],
+        "solver_runs_started": 1,
+        "solver_runs_completed": 1,
+        "solver_samples_forwarded": 5000,
+        "measured_solver_samples_forwarded": measured_forwarded,
+        "worker_orphan_alive": orphan,
+        "results_panel_open": True,
+        "results_traces": 2,
+    }
+    if include_solver_error:
+        sim_live["solver_error"] = None
     return {
         "schema": 1,
         "kind": "ui",
@@ -118,27 +159,11 @@ def make_sim_live_report(case, scale, viewport, p99=2.0, max_ms=5.0, sheet_paint
             "window_logical": viewport,
             "scene_counts": False,
             "diagnostic_trace": True,
-            "ours_scope": "overlay+driver",
+            "ours_scope": ours_scope,
         },
         "environment": orion_env(scale, viewport),
         "frames": {"startup_draws": 3, "drawn": 600, "on_time": 600 - missed, "late": missed, "unmeasured": 0},
-        "sim_live": {
-            "engine": engine,
-            "scope_ticks": 600,
-            "scope_paints": 600,
-            "scope_renders": 600,
-            "results_renders": 1,
-            "instrument_layer_renders": 600,
-            "samples_consumed": [1200, 1200],
-            "samples_dropped": [0, 0],
-            "solver_runs_started": 1,
-            "solver_runs_completed": 1,
-            "solver_samples_forwarded": 5000,
-            "solver_error": None,
-            "worker_orphan_alive": orphan,
-            "results_panel_open": True,
-            "results_traces": 2,
-        },
+        "sim_live": sim_live,
         "warnings": [],
         "metrics": {
             "frame_ms": {"p99": p99, "max": max_ms},
@@ -186,24 +211,52 @@ def make_b4_report(case, scale, viewport, p99=12.0, max_ms=18.0, ours_max=0.0, m
     }
 
 
-def make_idle_report(scale, viewport, frames=0, renders=0, cpu_pct=0.0, memory=180.0, scope_ticks=0, scope_renders=0, workers=0):
+def make_idle_report(
+    case,
+    scale,
+    viewport,
+    frames=0,
+    renders=0,
+    cpu_pct=0.0,
+    memory=180.0,
+    scope_ticks=0,
+    scope_renders=0,
+    orphan_alive=False,
+    worker_pid=4242,
+    fixed_sim_time_ms=40,
+    modified_docs=None,
+    autosave_armed=True,
+):
+    is_ub4 = case == "sim-idle-ub4"
+    exp_docs = 2 if is_ub4 else 1
+    exp_mod = modified_docs if modified_docs is not None else (1 if is_ub4 else 0)
     return {
         "schema": 1,
         "kind": "idle",
         "config": {
-            "sheet": "10k",
+            "sheet": "empty" if is_ub4 else "10k",
             "shell": True,
-            "docs": 1,
-            "modified": False,
+            "docs": exp_docs,
+            "modified": is_ub4,
             "sim_idle": True,
+            "engine": "ngspice",
             "seconds": 10.0,
             "settle_ms": 1000,
             "window_logical": viewport,
         },
         "environment": orion_env(scale, viewport),
+        "shell": {
+            "docs": exp_docs,
+            "modified_docs": exp_mod,
+            "toasts": 0,
+            "toast_timer_armed": False,
+            "autosave_timer_armed": autosave_armed,
+        },
         "metrics": {"frames": frames, "renders": renders, "cpu_percent": cpu_pct, "memory_mb": memory},
         "sim_idle": {
+            "engine": "ngspice",
             "phase": "idle",
+            "fixed_sim_time_ms": fixed_sim_time_ms,
             "scope_open": True,
             "results_open": True,
             "scope_ticks": scope_ticks,
@@ -211,13 +264,22 @@ def make_idle_report(scale, viewport, frames=0, renders=0, cpu_pct=0.0, memory=1
             "scope_renders": scope_renders,
             "results_renders": 0,
             "instrument_layer_renders": 0,
-            "worker_processes_alive": workers,
+            "worker_pid": worker_pid,
+            "worker_orphan_alive": orphan_alive,
         },
     }
 
 
-def write_passing_campaign(root: Path, phase_a_overrides=None, phase_b_overrides=None, invariants_override=None):
+def write_passing_campaign(
+    root: Path,
+    phase_a_overrides=None,
+    phase_a_json_override=None,
+    phase_b_overrides=None,
+    invariants_override=None,
+    source_override=None,
+):
     phase_a_overrides = phase_a_overrides or {}
+    phase_a_json_override = phase_a_json_override or {}
     phase_b_overrides = phase_b_overrides or {}
     fp = {
         "bench_sha256": "a" * 64,
@@ -227,6 +289,14 @@ def write_passing_campaign(root: Path, phase_a_overrides=None, phase_b_overrides
         "commit": "0" * 40,
         "tracked_status": "",
     }
+    prov = {
+        "build_stamp": gate.expected_sd12_build_stamp("linux"),
+        "recorded_sha256": fp["ngspice_lib_sha256"],
+        "audit_present": True,
+    }
+    if source_override:
+        source_override(prov)
+    (root / "source.json").write_text(json.dumps({"ngspice_provenance": prov}), encoding="utf-8")
     (root / "binary-before.json").write_text(json.dumps(fp), encoding="utf-8")
     (root / "binary-after.json").write_text(json.dumps(fp), encoding="utf-8")
     (root / "hardware.json").write_text(
@@ -254,11 +324,13 @@ def write_passing_campaign(root: Path, phase_a_overrides=None, phase_b_overrides
             ti = tarfile.TarInfo(f"raw/{rep:02d}-{case}.csv")
             ti.size = len(csv_bytes)
             tar.addfile(ti, io.BytesIO(csv_bytes))
-            if case in gate.CPU_JSON_CASES:
+            if case in gate.CPU_JSON_CONFIGS:
+                cfg = dict(gate.CPU_JSON_CONFIGS[phase_a_json_override.get(case, case)])
                 orphans = phase_a_overrides.get(f"{case}:orphans", 0)
                 jbytes = json.dumps({
+                    "schema": 1,
                     "kind": "sim",
-                    "config": {"budget": "SB3" if case.startswith("sb3_") else "SB4"},
+                    "config": cfg,
                     "orphans": orphans,
                 }).encode("utf-8")
                 ti2 = tarfile.TarInfo(f"raw/{rep:02d}-{case}.json")
@@ -282,12 +354,12 @@ def write_passing_campaign(root: Path, phase_a_overrides=None, phase_b_overrides
             elif case in gate.B4_CASES:
                 rep_obj = make_b4_report(case, scale, viewport, **ovr)
             else:
-                rep_obj = make_idle_report(scale, viewport, **ovr)
+                rep_obj = make_idle_report(case, scale, viewport, **ovr)
             raw = json.dumps(rep_obj).encode("utf-8")
             (pb / tag / f"{case}-{rep}.json.gz").write_bytes(gzip.compress(raw, mtime=0))
 
     checks = {name: {"passed": True, "exit_code": 0} for name in gate.REQUIRED_INVARIANT_CHECKS}
-    inv = {"binary_after": fp, "checks": checks, "cargo_deny": "passed"}
+    inv = {"binary_after": fp, "ngspice_provenance": dict(prov), "checks": checks}
     if invariants_override:
         invariants_override(inv)
     (root / "invariants.json").write_text(json.dumps(inv), encoding="utf-8")
@@ -301,18 +373,52 @@ class GateTest(unittest.TestCase):
         self.assertEqual(oa[20], [2, "sb1_erc_inc_1k"])
 
         ob = gate.schedule_phase_b()
-        self.assertEqual(len(ob), 100)
+        self.assertEqual(len(ob), 120)
         self.assertEqual(ob[0], ["s100", 1, "sim-live-ngspice"])
-        self.assertEqual(ob[5], ["s100", 2, "sim-live-risc"])
+        self.assertEqual(ob[6], ["s100", 2, "sim-live-risc"])
 
         args, traced, needs_worker = gate.args_for_gui("sim-live-ngspice", "1920x1080")
         self.assertTrue(traced)
         self.assertTrue(needs_worker)
         self.assertEqual(args, ["ui", "--sheet", "1k", "--script", "sim-live", "--engine", "ngspice", "--warmup", "600", "--iterations", "600", "--size", "1920x1080"])
 
-        cargs, env = gate.args_for_cpu("sb1_erc_cold_1k", Path("/tmp/a.csv"), Path("/tmp/a.json"), Path("/tmp/w"), Path("/tmp/lib.so"))
-        self.assertEqual(cargs, ["--bench", "--exact", "sb1_erc_cold_1k", "--noplot"])
-        self.assertEqual(env["OMNIA_SIM_CASE"], "sb1_erc_cold_1k")
+        iargs, itraced, iworker = gate.args_for_gui("sim-idle-ub4", "1536x864")
+        self.assertFalse(itraced)
+        self.assertTrue(iworker)
+        self.assertIn("--modified", iargs)
+        self.assertIn("--docs", iargs)
+
+    def test_owner_run_embedded_python_compiles_and_executes(self):
+        import builtins
+        from unittest import mock
+
+        script = (S44_DIR / "owner-run.sh").read_text(encoding="utf-8")
+        # Extract every embedded python3 snippet and compile it strictly.
+        snippets = re.findall(r"python3(?:\s+-I)?\s+-c\s+'\n(.*?)\n'", script, re.DOTALL)
+        self.assertGreaterEqual(len(snippets), 4)
+        for code in snippets:
+            compile(code, "owner-run.sh-embedded", "exec")
+
+        # Execute the busy_processes snippet with a synthetic /proc tree (covers f-strings on all OSes).
+        busy_code = next(s for s in snippets if "t3code" in s)
+        fake_files = {
+            "/proc/999999/comm": io.StringIO("t3code\n"),
+            "/proc/999999/cmdline": io.BytesIO(b"/opt/t3code/bin/t3code\x00--flag\x00"),
+        }
+
+        def fake_open(path, mode="r", *args, **kwargs):
+            if path in fake_files:
+                return fake_files[path]
+            raise FileNotFoundError(path)
+
+        buf = io.StringIO()
+        with (
+            mock.patch("os.listdir", return_value=["999999"]),
+            mock.patch.object(builtins, "open", side_effect=fake_open),
+            redirect_stdout(buf),
+        ):
+            exec(compile(busy_code, "busy_processes", "exec"), {})
+        self.assertIn("pid 999999: t3code:", buf.getvalue())
 
     def test_full_passing_replay_with_compositor_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -329,7 +435,7 @@ class GateTest(unittest.TestCase):
                 self.assertTrue(gate.summarize(root))
             self.assertIn("S4.4 Milestone S4 Gate: PASS", buf.getvalue())
 
-    def test_phase_a_budget_and_orphan_failures_reject(self):
+    def test_phase_a_budget_orphan_and_engine_swap_reject(self):
         for case, bad_ns in (
             ("sb1_erc_cold_1k", 5_100_000),
             ("sb2_lower_inc_10k", 40_500_000),
@@ -344,8 +450,15 @@ class GateTest(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     self.assertFalse(gate.summarize(root), case)
 
-    def test_phase_b_budget_and_attribution_failures_reject(self):
-        bad_cases = [
+        # Swapped engine JSON report under an ngspice case must be rejected (P2-1).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_passing_campaign(root, phase_a_json_override={"sb3_wien_ngspice": "sb3_wien_risc"})
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
+
+    def test_phase_b_budget_and_malformed_stream_or_idle_reject(self):
+        fail_cases = [
             ("sim-live-ngspice", {"p99": 16.8}),
             ("sim-live-risc", {"max_ms": 33.4}),
             ("sim-live-ngspice", {"sheet_paints": 1}),
@@ -361,31 +474,56 @@ class GateTest(unittest.TestCase):
             ("sim-idle-10k", {"renders": 1}),
             ("sim-idle-10k", {"scope_ticks": 1}),
             ("sim-idle-10k", {"cpu_pct": 1.1}),
-            ("sim-idle-10k", {"workers": 1}),
+            ("sim-idle-10k", {"orphan_alive": True}),
+            ("sim-idle-ub4", {"frames": 1}),
+            ("sim-idle-ub4", {"renders": 1}),
         ]
-        for case, ovr in bad_cases:
+        for case, ovr in fail_cases:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                write_passing_campaign(root, phase_b_overrides={("s100", 1, case): ovr} if len(ovr) == 1 and "p99" not in ovr else {case: ovr})
+                overrides = {case: ovr} if "p99" in ovr else {("s100", 1, case): ovr}
+                write_passing_campaign(root, phase_b_overrides=overrides)
                 with redirect_stdout(io.StringIO()):
                     self.assertFalse(gate.summarize(root), f"{case} {ovr}")
 
-        # Orphan alive in sim-live is malformed/failing
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_passing_campaign(root, phase_b_overrides={("s100", 1, "sim-live-ngspice"): {"orphan": True}})
-            with self.assertRaises(ValueError):
-                gate.summarize(root)
+        malformed_cases = [
+            ("sim-live-ngspice", {"orphan": True}),
+            ("sim-live-ngspice", {"scope_ticks": 300}),
+            ("sim-live-ngspice", {"scope_paints": 300}),
+            ("sim-live-ngspice", {"measured_consumed": (0, 100)}),
+            ("sim-live-ngspice", {"measured_forwarded": 0}),
+            ("sim-live-ngspice", {"include_solver_error": False}),
+            ("sim-live-ngspice", {"ours_scope": "overlay+driver"}),
+            ("sim-idle-ub4", {"modified_docs": 0}),
+            ("sim-idle-ub4", {"fixed_sim_time_ms": None}),
+            ("sim-idle-ub4", {"worker_pid": None}),
+        ]
+        for case, ovr in malformed_cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_passing_campaign(root, phase_b_overrides={("s100", 1, case): ovr})
+                with self.assertRaises(ValueError, msg=f"{case} {ovr}"):
+                    gate.summarize(root)
 
-    def test_phase_c_and_integrity_failures_reject(self):
+    def test_phase_c_provenance_cargo_deny_and_integrity_reject(self):
+        for check_name in ("sim_tests_sb7_sinv8", "cargo_deny", "sd12_ngspice_audit"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_passing_campaign(
+                    root,
+                    invariants_override=lambda inv, n=check_name: inv["checks"][n].update({"passed": False, "exit_code": 1}),
+                )
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(gate.summarize(root), check_name)
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_passing_campaign(
                 root,
-                invariants_override=lambda inv: inv["checks"]["sim_tests_sb7_sinv8"].update({"passed": False, "exit_code": 1}),
+                invariants_override=lambda inv: inv["ngspice_provenance"].update({"build_stamp": "0" * 64}),
             )
-            with redirect_stdout(io.StringIO()):
-                self.assertFalse(gate.summarize(root))
+            with self.assertRaises(ValueError):
+                gate.summarize(root)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
