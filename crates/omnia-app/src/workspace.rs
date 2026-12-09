@@ -338,11 +338,14 @@ impl Workspace {
     ) -> Self {
         let theme = theme::theme(cx);
         let wiring_prefs = validated_wiring_prefs(cx);
+        let always_draw_sprites = validated_render_prefs(cx);
         for doc in &documents {
             let doc_canvas = doc.read(cx).canvas().clone();
             sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
+            sync_canvas_render_prefs(&doc_canvas, always_draw_sprites, cx);
         }
         sync_canvas_wiring_prefs(&readout_canvas, wiring_prefs, cx);
+        sync_canvas_render_prefs(&readout_canvas, always_draw_sprites, cx);
         let library = SymbolLibrary::builtin();
         let tabs: Vec<(u64, TabInfo)> = documents
             .iter()
@@ -581,11 +584,12 @@ impl Workspace {
         }
     }
 
-    /// Propagates validated [`WiringPrefs`] and simulator defaults from [`Prefs`] (`UD14`,
-    /// `WD12`, `SQ6`, `SK2`), without notifying `Workspace` or repainting `SheetView` (`UINV2`,
-    /// `UB3`).
+    /// Propagates validated [`WiringPrefs`], render flags, and simulator defaults from [`Prefs`]
+    /// (`UD14`, `WD12`, `SQ6`, `SK2`, `K9`), without notifying `Workspace` or repainting
+    /// `SheetView` when unrelated fields change (`UINV2`, `UB3`).
     fn apply_prefs(&mut self, cx: &mut Context<Self>) {
         self.apply_wiring_prefs(cx);
+        self.apply_render_prefs(cx);
         self.apply_simulator_prefs(cx);
     }
 
@@ -601,6 +605,21 @@ impl Workspace {
             .collect();
         for canvas in canvases {
             sync_canvas_wiring_prefs(&canvas, prefs, cx);
+        }
+    }
+
+    fn apply_render_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let always_draw_sprites = validated_render_prefs(cx);
+        let canvases: Vec<Entity<SheetCanvas>> = sheet
+            .documents
+            .iter()
+            .map(|doc| doc.read(cx).canvas().clone())
+            .collect();
+        for canvas in canvases {
+            sync_canvas_render_prefs(&canvas, always_draw_sprites, cx);
         }
     }
 
@@ -745,8 +764,10 @@ impl Workspace {
     ) {
         self.bind_window_subscriptions(window, cx);
         let wiring_prefs = validated_wiring_prefs(cx);
+        let always_draw_sprites = validated_render_prefs(cx);
         let doc_canvas = document.read(cx).canvas().clone();
         sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
+        sync_canvas_render_prefs(&doc_canvas, always_draw_sprites, cx);
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -1090,8 +1111,10 @@ impl Workspace {
                     );
                 });
                 let wiring_prefs = validated_wiring_prefs(cx);
+                let always_draw_sprites = validated_render_prefs(cx);
                 let loaded_canvas = doc_handle.read(cx).canvas().clone();
                 sync_canvas_wiring_prefs(&loaded_canvas, wiring_prefs, cx);
+                sync_canvas_render_prefs(&loaded_canvas, always_draw_sprites, cx);
                 let is_active = self
                     .sheet
                     .as_ref()
@@ -2115,6 +2138,31 @@ impl Workspace {
             return;
         };
         let is_active = sheet.active == Some(index);
+        if let DocumentEvent::PartActivated(part_id) = event {
+            let kind = is_active
+                .then(|| {
+                    let doc = emitter.read(cx).doc().read(cx);
+                    doc.part(*part_id)
+                        .and_then(|part| sheet.library.try_get(part.symbol))
+                        .filter(|sym| {
+                            crate::sim::primary_instrument_part(doc, &sheet.library, sym.name)
+                                == Some(*part_id)
+                        })
+                        .and_then(|sym| {
+                            SHEET_INSTRUMENTS
+                                .iter()
+                                .find(|&&(_, name, _)| name == sym.name)
+                                .map(|&(kind, _, _)| kind)
+                        })
+                })
+                .flatten();
+            if let (Some(kind), Some(window)) = (kind, window)
+                && self.action_enabled(crate::instruments::strip::spec_for(kind).id, cx)
+            {
+                self.open_live_instrument(kind, window, cx);
+            }
+            return;
+        }
         let tab_info = emitter.read(cx).tab_info(cx);
         sheet
             .tab_strip
@@ -2296,13 +2344,16 @@ impl Workspace {
         let erc_bar = sheet.erc_bar.clone();
         let results_panel = sheet.results_panel.clone();
         let last_erc_version = sheet.last_erc_version;
-        let (phase, analysis, engine) = {
+        let (phase, analysis, engine, transient_time_s) = {
             let c = controller.read(cx);
-            (c.phase().clone(), c.analysis(), c.engine())
+            (
+                c.phase().clone(),
+                c.analysis(),
+                c.engine(),
+                c.transient_time_s(),
+            )
         };
-        let sim_time_ms = phase
-            .sim_time_s()
-            .map(|t| (t * 1_000.0).round().max(0.0) as u64);
+        let sim_time_ms = transient_time_s.map(|t| (t * 1_000.0).round().max(0.0) as u64);
         sheet.state.update(cx, |state, cx| {
             let mut next = *state;
             next.sim = phase.command_state();
@@ -2314,6 +2365,9 @@ impl Workspace {
                 cx.notify();
             }
         });
+        sheet
+            .readouts
+            .update(cx, |readouts, cx| readouts.set_sim_time_ms(sim_time_ms, cx));
         let active_doc = self.active_ready_doc_entity(cx);
         let live_pair = active_doc.as_ref().map(|doc_entity| {
             let doc = doc_entity.read(cx);
@@ -3887,8 +3941,10 @@ impl Workspace {
                     );
                 });
                 let wiring_prefs = validated_wiring_prefs(cx);
+                let always_draw_sprites = validated_render_prefs(cx);
                 let recovered_canvas = doc_handle.read(cx).canvas().clone();
                 sync_canvas_wiring_prefs(&recovered_canvas, wiring_prefs, cx);
+                sync_canvas_render_prefs(&recovered_canvas, always_draw_sprites, cx);
 
                 let Some(current_idx) = self
                     .sheet
@@ -4019,6 +4075,22 @@ fn validated_simulator_prefs(cx: &App) -> (EngineChoice, SolverOptions) {
 fn sync_canvas_wiring_prefs(canvas: &Entity<SheetCanvas>, prefs: WiringPrefs, cx: &mut App) {
     if canvas.read(cx).wiring_prefs() != prefs {
         canvas.update(cx, |canvas, cx| canvas.set_wiring_prefs(prefs, cx));
+    }
+}
+
+/// Returns the user's far-zoom sprite rendering override from global [`Prefs`] (`K9`, `UD14`).
+fn validated_render_prefs(cx: &App) -> bool {
+    cx.try_global::<Prefs>()
+        .is_some_and(|prefs| prefs.always_draw_sprites)
+}
+
+/// Pushes `always_draw_sprites` onto `canvas` only when it differs, avoiding unnecessary sheet
+/// repaints on unrelated preference changes (`UINV2`, `UB3`, `INV11`).
+fn sync_canvas_render_prefs(canvas: &Entity<SheetCanvas>, always_draw_sprites: bool, cx: &mut App) {
+    if canvas.read(cx).always_draw_sprites() != always_draw_sprites {
+        canvas.update(cx, |canvas, cx| {
+            canvas.set_always_draw_sprites(always_draw_sprites, cx)
+        });
     }
 }
 

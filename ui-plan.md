@@ -601,8 +601,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   tracks). Contains Appearance (`Graphite`, `Gray`, `Match system` following macOS); Schematic
   symbols (`IEEE · ANSI`, `IEC 60617`; stored for new sheets, UQ12); Wiring (the four WK10
   preferences: follow attached wires on move, follow pin threshold, rubber-band mode, delete wires
-  with part); and Files (`Autosave recovery copies`). Changes apply at once and are written to
-  `prefs.ron`.
+  with part); Files (`Autosave recovery copies`); Simulator (`ngspice` / `RIS-C preview` default engine and tolerances); and Rendering (`Always draw symbol sprites`, default off, keeping full symbol sprites at far zoom even on 500+ part sheets per K9 owner decision 2026-12-08). Changes apply at once and are written to `prefs.ron`.
 - WD12's wiring preferences are added here, with persistence. `omnia-doc`'s `WiringPrefs` is
   unchanged: the shell keeps a plain mirror struct for the file and builds `WiringPrefs` through
   its checked constructor, so an invalid threshold in the file is rejected and reported, never
