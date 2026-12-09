@@ -1,0 +1,181 @@
+Orion: Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz, Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux, wayland, eDP-1, commit 0dd49705319206bbfd74663d89305b904373077c
+
+== Phase A: CPU & Engine Benchmarks (SB1-SB4, XD9)
+PASS SB1 sb1_erc_cold_1k p99 1.895 [1.849, 2.488] ms (< 5.0)
+PASS SB1 sb1_erc_inc_1k p99 1.431 [1.419, 1.531] ms (< 5.0)
+PASS SB1 sb1_erc_cached_1k p99 0.000 [0.000, 0.000] ms (< 5.0)
+PASS SB1 sb1_erc_cold_10k p99 25.174 [24.724, 26.147] ms (< 40.0)
+PASS SB1 sb1_erc_inc_10k p99 16.150 [15.862, 16.512] ms (< 40.0)
+PASS SB1 sb1_erc_cached_10k p99 0.000 [0.000, 0.000] ms (< 40.0)
+PASS SB2 sb2_lower_cold_1k p99 1.588 [1.563, 1.615] ms (< 5.0)
+PASS SB2 sb2_lower_inc_1k p99 1.220 [1.206, 1.277] ms (< 5.0)
+PASS SB2 sb2_lower_cached_1k p99 0.000 [0.000, 0.000] ms (< 5.0)
+PASS SB2 sb2_lower_cold_10k p99 23.763 [23.328, 24.374] ms (< 40.0)
+PASS SB2 sb2_lower_inc_10k p99 14.860 [13.977, 15.270] ms (< 40.0)
+PASS SB2 sb2_lower_cached_10k p99 0.000 [0.000, 0.000] ms (< 40.0)
+INFO XD9 xd9_bindings_cold_1k p99 0.020 [0.016, 0.031] ms
+INFO XD9 xd9_bindings_inc_1k p99 0.021 [0.016, 0.031] ms
+INFO XD9 xd9_bindings_cold_10k p99 0.190 [0.180, 0.307] ms
+INFO XD9 xd9_bindings_inc_10k p99 0.188 [0.184, 0.276] ms
+PASS SB3 sb3_wien_ngspice p99 4.650 [4.555, 4.994] ms (< 150.0)
+PASS SB3 sb3_wien_risc p99 1.452 [1.389, 1.586] ms (< 50.0)
+PASS SB4 sb4_cancel_ngspice p99 0.574 [0.560, 0.602] ms (< 100.0)
+PASS SB4 sb4_cancel_risc p99 2.629 [2.142, 2.755] ms (< 100.0)
+PASS SB4/SINV5 worker orphans max=0 (== 0)
+
+== Phase B: Wayland GUI Benchmarks (Vulkan adapters: [('Intel(R) HD Graphics 620 (KBL GT2)', 'Intel open-source Mesa driver')])
+
+-- s100: scale 1.0, [1920, 1080], governors/profiles [(('performance',), None, ())]
+PASS SB5/B3 sim-live-ngspice frame p99 4.950 [4.788, 4.997] ms (< 16.7)
+PASS SB5/B3 sim-live-ngspice 1.5R attribution 10/10 passed
+PASS SB5/B5 sim-live-ngspice worst frame 8.303 ms (<= 33.3)
+PASS SB5/UB3/SINV9 sim-live-ngspice max sheet_paints 0 (== 0)
+PASS SB5/B10/SINV9 sim-live-ngspice max allocs_per_frame.ours 0 (== 0)
+PASS SB6/B9 sim-live-ngspice private memory 106.582 [97.812, 107.191] MB (all < 300.0)
+PASS SB5/B3 sim-live-risc frame p99 4.268 [3.617, 4.649] ms (< 16.7)
+PASS SB5/B3 sim-live-risc 1.5R attribution 10/10 passed
+PASS SB5/B5 sim-live-risc worst frame 5.071 ms (<= 33.3)
+PASS SB5/UB3/SINV9 sim-live-risc max sheet_paints 0 (== 0)
+PASS SB5/B10/SINV9 sim-live-risc max allocs_per_frame.ours 0 (== 0)
+PASS SB6/B9 sim-live-risc private memory 98.478 [97.695, 98.949] MB (all < 300.0)
+PASS B4 10k-pan-b4 frame p99 2.252 [2.142, 2.476] ms (< 33.3)
+PASS B4 10k-pan-b4 2.5R attribution 10/10 passed
+PASS B5 10k-pan-b4 worst frame 4.379 ms (<= 50.0)
+PASS B10 10k-pan-b4 max allocs_per_frame.ours 0 (== 0)
+PASS B9/SB6 10k-pan-b4 private memory 143.080 [142.816, 143.309] MB (all < 300.0)
+PASS B4 10k-zoom-b4 frame p99 5.403 [5.325, 5.448] ms (< 33.3)
+PASS B4 10k-zoom-b4 2.5R attribution 10/10 passed
+PASS B5 10k-zoom-b4 worst frame 6.160 ms (<= 50.0)
+PASS B10 10k-zoom-b4 max allocs_per_frame.ours 0 (== 0)
+PASS B9/SB6 10k-zoom-b4 private memory 166.248 [165.410, 166.441] MB (all < 300.0)
+PASS SB8/SB6/B9 sim-idle-10k zero renders/ticks/orphans (frames=0, renders=0, ticks=0, paints=0, view_renders=0, any_orphan=False)
+PASS SB8/SB6/B9 sim-idle-10k CPU 0.000 [0.000, 0.100]% (<= 1.0%)
+PASS SB8/SB6/B9 sim-idle-10k private memory 180.703 [180.637, 181.273] MB (all < 300.0)
+PASS UB4/SB8 sim-idle-ub4 zero renders/ticks/orphans (frames=0, renders=0, ticks=0, paints=0, view_renders=0, any_orphan=False)
+PASS UB4/SB8 sim-idle-ub4 CPU 0.000 [0.000, 0.100]% (<= 1.0%)
+PASS UB4/SB8 sim-idle-ub4 private memory 75.830 [75.426, 76.383] MB (all < 300.0)
+
+-- s125: scale 1.25, [1536, 864], governors/profiles [(('performance',), None, ())]
+PASS SB5/B3 sim-live-ngspice frame p99 4.323 [4.223, 4.407] ms (< 16.7)
+PASS SB5/B3 sim-live-ngspice 1.5R attribution 10/10 passed
+PASS SB5/B5 sim-live-ngspice worst frame 5.530 ms (<= 33.3)
+PASS SB5/UB3/SINV9 sim-live-ngspice max sheet_paints 0 (== 0)
+PASS SB5/B10/SINV9 sim-live-ngspice max allocs_per_frame.ours 0 (== 0)
+PASS SB6/B9 sim-live-ngspice private memory 105.547 [96.691, 108.019] MB (all < 300.0)
+PASS SB5/B3 sim-live-risc frame p99 3.799 [2.808, 4.020] ms (< 16.7)
+PASS SB5/B3 sim-live-risc 1.5R attribution 10/10 passed
+PASS SB5/B5 sim-live-risc worst frame 5.329 ms (<= 33.3)
+PASS SB5/UB3/SINV9 sim-live-risc max sheet_paints 0 (== 0)
+PASS SB5/B10/SINV9 sim-live-risc max allocs_per_frame.ours 0 (== 0)
+PASS SB6/B9 sim-live-risc private memory 96.893 [96.594, 97.273] MB (all < 300.0)
+PASS B4 10k-pan-b4 frame p99 1.720 [1.692, 1.757] ms (< 33.3)
+PASS B4 10k-pan-b4 2.5R attribution 10/10 passed
+PASS B5 10k-pan-b4 worst frame 3.047 ms (<= 50.0)
+PASS B10 10k-pan-b4 max allocs_per_frame.ours 0 (== 0)
+PASS B9/SB6 10k-pan-b4 private memory 141.730 [140.820, 141.941] MB (all < 300.0)
+PASS B4 10k-zoom-b4 frame p99 5.284 [5.231, 5.382] ms (< 33.3)
+PASS B4 10k-zoom-b4 2.5R attribution 10/10 passed
+PASS B5 10k-zoom-b4 worst frame 6.341 ms (<= 50.0)
+PASS B10 10k-zoom-b4 max allocs_per_frame.ours 0 (== 0)
+PASS B9/SB6 10k-zoom-b4 private memory 163.441 [163.234, 163.691] MB (all < 300.0)
+PASS SB8/SB6/B9 sim-idle-10k zero renders/ticks/orphans (frames=0, renders=0, ticks=0, paints=0, view_renders=0, any_orphan=False)
+PASS SB8/SB6/B9 sim-idle-10k CPU 0.000 [0.000, 0.000]% (<= 1.0%)
+PASS SB8/SB6/B9 sim-idle-10k private memory 179.049 [178.844, 179.223] MB (all < 300.0)
+PASS UB4/SB8 sim-idle-ub4 zero renders/ticks/orphans (frames=0, renders=0, ticks=0, paints=0, view_renders=0, any_orphan=False)
+PASS UB4/SB8 sim-idle-ub4 CPU 0.000 [0.000, 0.000]% (<= 1.0%)
+PASS UB4/SB8 sim-idle-ub4 private memory 75.000 [74.578, 75.453] MB (all < 300.0)
+
+== Missed-Refresh Attribution
+s100/sim-live-ngspice-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-zoom-b4-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-ngspice-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/sim-live-risc-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s100/10k-pan-b4-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-1: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-2: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-3: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-4: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-5: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-6: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-7: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-8: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-9: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-zoom-b4-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-ngspice-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/sim-live-risc-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+s125/10k-pan-b4-10: PASS; over limit 0 traced, 0 untraced; compositor-side 0, counted 0
+
+== Phase C: Determinism, Differential Accuracy & Invariants (SB7, SINV1-SINV12)
+PASS sinv1_tree: {'passed': True, 'exit_code': 0}
+PASS sim_crates_test: {'passed': True, 'exit_code': 0}
+PASS sim_tests_sb7_sinv8: {'passed': True, 'exit_code': 0}
+PASS app_sinv9: {'passed': True, 'exit_code': 0}
+FAIL app_sim_gate_s3: {'passed': False, 'exit_code': 101}
+PASS cli_sim_mcp: {'passed': True, 'exit_code': 0}
+PASS bench_sim_and_s44: {'passed': True, 'exit_code': 0}
+PASS sd12_ngspice_audit: {'passed': True, 'exit_code': 0}
+PASS cargo_deny: {'passed': True, 'exit_code': 0}
+
+S4.4 Milestone S4 Gate: FAIL (A=True, B=True, C=False)

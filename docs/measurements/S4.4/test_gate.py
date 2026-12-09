@@ -201,7 +201,6 @@ def make_b4_report(case, scale, viewport, p99=12.0, max_ms=18.0, ours_max=0.0, m
         "warnings": [],
         "metrics": {
             "frame_ms": {"p99": p99, "max": max_ms},
-            "max_frame_ms": max_ms,
             "missed_refreshes": int(over_2_5),
             "present_intervals_over_2_5_refreshes": int(over_2_5),
             "allocs_per_frame": {"ours": {"max": ours_max}},
@@ -665,12 +664,16 @@ class GateTest(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertTrue(gate.summarize(root))
 
-        # Phase C headless cargo test invocations must pass `--lib` so integration bins do not overwrite release bench.
+        # Phase C headless cargo test invocations must pass `--lib` so integration bins do not overwrite release bench,
+        # and `app_sim_gate_s3` must omit `--release` so GPUI `debug_selector()` stays compiled in.
         gate_src = (S44_DIR / "gate.py").read_text(encoding="utf-8")
         headless_lines = [line for line in gate_src.splitlines() if "--features headless" in line]
         self.assertGreaterEqual(len(headless_lines), 2)
         for line in headless_lines:
             self.assertIn("--lib", line)
+        sim_gate_match = re.search(r'"app_sim_gate_s3",\s*(?:#[^\n]*\n\s*)?\[([^\]]+)\]', gate_src)
+        self.assertIsNotNone(sim_gate_match)
+        self.assertNotIn("--release", sim_gate_match.group(1))
 
     def test_phase_c_provenance_cargo_deny_and_integrity_reject(self):
         for check_name in ("sim_tests_sb7_sinv8", "cargo_deny", "sd12_ngspice_audit"):

@@ -1,0 +1,8 @@
+{
+  "bench_sha256": "6bbcdfda4e3d353f8962f3a5a289fb821543fb3ec85cf34637293ed63cb3ceb0",
+  "sim_bench_sha256": "2fb0c899f83fb4f3b70bbb285038a037c1bdfd391b7b5461e1a003ae42cee6ab",
+  "worker_sha256": "22d11128e4739991168487941417ea33b4478bd444aa2ec183e78fed12e51231",
+  "ngspice_lib_sha256": "ec6df64d5c061bc7116db1b59d254b86c0e76427154cca78f0505bb572132de8",
+  "commit": "0dd49705319206bbfd74663d89305b904373077c",
+  "tracked_status": ""
+}
