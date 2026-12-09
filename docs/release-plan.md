@@ -107,19 +107,25 @@ unpack into a fresh temporary directory with `OMNIA_NGSPICE_LIB`, `OMNIA_NGSPICE
    verifies.
 2. `LICENSE` (Apache-2.0), `NOTICE`, `BRAND.md`, `THIRD_PARTY.md` (with its ngspice entry), the
    LGPLv2.1 §6 notice, the ngspice licence texts and the unmodified source tarball are present.
-   On Windows, every MinGW runtime DLL beside the library has its own line in
-   `MinGW-RUNTIME-NOTICE.txt` (owning MSYS2 package and version, found with `pacman -Qo` when the
-   bundle is built) and that package's licence files are in the archive.
+   On Windows, `scripts/check-mingw-licences.ps1` requires every MinGW runtime DLL beside the
+   library to have its own line in `MinGW-RUNTIME-NOTICE.txt` (owning MSYS2 package and version,
+   found with `pacman -Qo` when the bundle is built, and the number of licence files) and exactly
+   that many non-empty licence files in the archive. `package-release.ps1` runs the same check on
+   every bundle it packages, built or reused.
 3. `omnia version`, `omnia help`, `omnia-app --version` and `omnia-app --help` run and report the
    archive's version.
 4. The archive's own `ngspice/source/build-ngspice.{sh,ps1}` audit (`--audit` / `-Audit`) passes
-   on `libngspice` and `omnia-ngspice-worker`, and neither `omnia` nor `omnia-app` links
+   on `libngspice` and `omnia-ngspice-worker`. The audit fails closed: a file it cannot inspect
+   (not ELF / Mach-O / PE, no dependency listing, or a failing `nm`) is a failure, never a pass.
+   Neither `omnia` nor `omnia-app` links
    `libngspice` (`SINV11`); their dynamic dependencies are printed for the record.
 5. `scripts/release_smoke.py` opens every example, requires zero ERC diagnostics, and runs each
    on `RIS-C` and the bundled `ngspice` against the values in section 7, plus engine parity.
-6. LGPLv2.1 §6: with the bundled library moved out of the archive (on Windows, every bundled DLL,
-   with copies placed beside the replacement), `OMNIA_NGSPICE_LIB` pointing at the replacement
-   runs `ngspice` again.
+6. LGPLv2.1 §6: with the bundled library moved out of the archive, `OMNIA_NGSPICE_LIB` pointing at
+   a replacement outside it runs `ngspice` again. On Windows the replacement directory holds the
+   library and copies of its runtime DLLs, while the runtime DLLs beside the worker are swapped for
+   invalid files of the same names, so the run passes only if the replacement's own runtime DLLs
+   win the search.
 7. `omnia-app --frames 5 examples/wien-bridge-oscillator.omnia` opens and exits, unless
    `OMNIA_HEADLESS_CI` is set or (Linux) there is no display; the skip is printed.
 
@@ -271,3 +277,11 @@ Newest last.
   smoke test run with every bundled DLL removed; bounded waits and a stderr log file in
   `release_smoke.py`; the bridge check uses `SK4`; workflow refs read from the environment;
   archive-safe links in README and the checksum file named correctly for each download source.
+- **2026-12-08 · re-check fixes:** The macOS linked-library audit in `build-ngspice.sh` now fails
+  closed (non-Mach-O input, empty `otool -L` listing or a failing `nm` is a failure; the Linux
+  `nm` step likewise), verified with a text file, a fake DLL and a shell script. Windows MinGW
+  licence validation moved into `scripts/check-mingw-licences.ps1`, run by the packager on every
+  bundle (built or reused) and by the smoke test, and it checks the recorded licence file count.
+  The worker refuses a library path it cannot make absolute on Windows. The Windows replacement
+  test now swaps the worker-side runtime DLLs for invalid files, so it proves search precedence.
+  `SK4` checks reject non-finite values. The README lead image uses a repository URL.

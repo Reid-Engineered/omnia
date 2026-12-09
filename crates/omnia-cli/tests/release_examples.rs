@@ -268,8 +268,11 @@ fn examples() -> Vec<Example> {
 
 /// `SK4` linear tolerance (`sim-plan.md`; `sk4_within_tolerance` in
 /// `crates/omnia-app/src/sim/selftest.rs`): `|a - b| <= 1e-7 * max(|a|, |b|) + 1e-12`.
+/// Non-finite values never pass, as in the self-test.
 fn sk4_within_tolerance(actual: f64, expected: f64) -> bool {
-    (actual - expected).abs() <= 1e-7 * actual.abs().max(expected.abs()) + 1e-12
+    actual.is_finite()
+        && expected.is_finite()
+        && (actual - expected).abs() <= 1e-7 * actual.abs().max(expected.abs()) + 1e-12
 }
 
 struct Serve {

@@ -3,7 +3,7 @@
 Schematic capture and simulation, in the spirit of Multisim, rebuilt for today. The app is being written in Rust with GPUI.
 This repository holds the Rust workspace (`crates/`: app shell, canvas, document model, symbols, theme and benchmarks) alongside the design work: FigCraft mockups, brand assets and the generators that build them.
 
-![Workspace · Graphite](design/mockups/workspace-graphite.png)
+![Workspace · Graphite](https://github.com/Reid-Engineered/omnia/raw/main/design/mockups/workspace-graphite.png)
 
 ## Contents
 

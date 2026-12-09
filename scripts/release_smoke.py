@@ -104,7 +104,12 @@ class Failure(Exception):
 
 
 def sk4_within_tolerance(actual: float, expected: float) -> bool:
-    """SK4 linear tolerance (sim-plan.md): |a - b| <= 1e-7 * max(|a|, |b|) + 1e-12."""
+    """SK4 linear tolerance (sim-plan.md): |a - b| <= 1e-7 * max(|a|, |b|) + 1e-12.
+
+    Non-finite values never pass, as in the first-boot self-test.
+    """
+    if not (math.isfinite(actual) and math.isfinite(expected)):
+        return False
     return abs(actual - expected) <= 1e-7 * max(abs(actual), abs(expected)) + 1e-12
 
 
@@ -244,7 +249,12 @@ def run_engine(session: Session, name: str, doc_id: str, engine: str) -> float:
         measured = session.result("sim_measure", params)["result"]
         found: Optional[float] = None
         for m in measured.get("measures", []):
-            if m.get("name") == spec["measure"] and isinstance(m.get("value"), (int, float)):
+            value_raw = m.get("value")
+            if (
+                m.get("name") == spec["measure"]
+                and isinstance(value_raw, (int, float))
+                and math.isfinite(value_raw)
+            ):
                 found = float(m["value"])
         if found is None:
             raise Failure(f"{name} [{engine}]: no {spec['measure']} in {json.dumps(measured)}")

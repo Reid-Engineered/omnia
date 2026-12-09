@@ -675,22 +675,27 @@ pub struct NgspiceLib {
 /// the worker's directory: a replacement library in another directory uses the runtime DLLs
 /// beside it, not the bundled ones beside `omnia-ngspice-worker.exe` (`docs/release-plan.md`).
 ///
+/// The absolute path is required: `LOAD_WITH_ALTERED_SEARCH_PATH` with a relative path has
+/// undefined search behaviour, so a path that cannot be made absolute is an error.
+///
 /// # Safety
 ///
 /// Runs the library's initialisation routines, as [`Library::new`] does.
-unsafe fn open_library(path: &Path) -> Result<Library, libloading::Error> {
+unsafe fn open_library(path: &Path) -> Result<Library, String> {
     #[cfg(windows)]
     {
         use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as WinLibrary};
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let absolute =
+            std::path::absolute(path).map_err(|e| format!("cannot make the path absolute: {e}"))?;
         // SAFETY: forwarded to the caller (same contract as `Library::new`).
         unsafe { WinLibrary::load_with_flags(&absolute, LOAD_WITH_ALTERED_SEARCH_PATH) }
             .map(Library::from)
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
         // SAFETY: forwarded to the caller.
-        unsafe { Library::new(path) }
+        unsafe { Library::new(path) }.map_err(|e| e.to_string())
     }
 }
 

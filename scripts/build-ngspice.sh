@@ -185,7 +185,12 @@ audit_linux_binary() {
 
   if command -v nm >/dev/null 2>&1; then
     local syms
-    syms="$(nm -D --undefined-only "$file" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    local undefined
+    if ! undefined="$(nm -D --undefined-only "$file" 2>&1)"; then
+      echo "FAIL: nm -D failed for $(basename "$file"): $undefined"
+      return 1
+    fi
+    syms="$(printf '%s\n' "$undefined" | awk '{print $NF}' | sed 's/@.*//' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
     if [ -n "$syms" ]; then
       echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
       printf '  %s\n' $syms
@@ -203,22 +208,48 @@ audit_macos_binary() {
   local file="$1" kind="$2" status=0 regex bad
   echo "=== $(basename "$file") ($kind; macOS) ==="
   printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
+  # Fail closed: the audit only passes on a binary it could actually inspect. `otool` exits zero
+  # on a non-object file, so require a Mach-O file and at least one dependency (every Mach-O
+  # executable or dylib links libSystem).
+  local kind_line deps listing
+  kind_line="$(file -b "$file" 2>&1 || true)"
+  case "$kind_line" in
+    *Mach-O*) ;;
+    *)
+      echo "FAIL: $(basename "$file") is not a Mach-O binary ($kind_line)"
+      return 1
+      ;;
+  esac
   echo "--- otool -L ---"
-  otool -L "$file"
+  if ! listing="$(otool -L "$file" 2>&1)"; then
+    printf '%s\n' "$listing"
+    echo "FAIL: otool -L failed for $(basename "$file")"
+    return 1
+  fi
+  printf '%s\n' "$listing"
+  deps="$(printf '%s\n' "$listing" | tail -n +2 | awk 'NF { print $1 }')"
+  if [ -z "$deps" ] || printf '%s\n' "$listing" | grep -q 'is not an object file'; then
+    echo "FAIL: otool -L listed no dependencies for $(basename "$file"); the audit cannot verify it"
+    return 1
+  fi
   if [ "$kind" = "worker" ]; then
     regex="$ALLOWED_MACOS_WORKER_REGEX"
   else
     regex="$ALLOWED_MACOS_LIB_REGEX"
   fi
-  bad="$(otool -L "$file" | tail -n +2 | awk '{ print $1 }' | grep -vE "$regex" || true)"
+  bad="$(printf '%s\n' "$deps" | grep -vE "$regex" || true)"
   if [ -n "$bad" ]; then
     echo "FAIL: non-allowlisted dynamic libraries in $(basename "$file") (SD12/SINV11):"
     printf '  %s\n' $bad
     status=1
   fi
   if command -v nm >/dev/null 2>&1; then
-    local syms
-    syms="$(nm -u "$file" 2>/dev/null | awk '{print $NF}' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    local syms undefined
+    if ! undefined="$(nm -u "$file" 2>&1)"; then
+      echo "FAIL: nm -u failed for $(basename "$file"): $undefined"
+      return 1
+    fi
+    syms="$(printf '%s\n' "$undefined" | awk '{print $NF}' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
     if [ -n "$syms" ]; then
       echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
       printf '  %s\n' $syms

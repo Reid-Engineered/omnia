@@ -172,6 +172,8 @@ foreach ($f in @("MANIFEST.sha256", "AUDIT.txt", "REPLACING-LIBNGSPICE.txt", "BU
 }
 Write-Host "==> Verifying the ngspice bundle manifest"
 Test-Manifest $NgspiceBundle (Join-Path $NgspiceBundle "MANIFEST.sha256")
+# Built or reused, the bundle must carry the licence texts of every MinGW runtime DLL it ships.
+& (Join-Path $PSScriptRoot "check-mingw-licences.ps1") -NgspiceDir $NgspiceBundle
 $AuditText = Get-Content -Raw (Join-Path $NgspiceBundle "AUDIT.txt")
 if ($AuditText -notmatch '(?m)^PASS: libngspice') { throw "ngspice bundle AUDIT.txt has no PASS line for libngspice" }
 if ($AuditText -notmatch '(?m)^PASS: omnia-ngspice-worker') { throw "ngspice bundle AUDIT.txt has no PASS line for omnia-ngspice-worker" }
