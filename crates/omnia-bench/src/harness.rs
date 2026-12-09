@@ -1064,6 +1064,7 @@ mod tests {
 
     #[test]
     fn instrument_stub_paint_makes_zero_warm_allocations() {
+        let _guard = crate::alloc::lock_ours_tests();
         let stub = InstrumentStub::new(&omnia_theme::GRAPHITE);
         let bounds = Bounds::new(
             gpui::point(px(20.0), px(20.0)),

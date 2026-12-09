@@ -933,6 +933,7 @@ mod tests {
 
     #[test]
     fn wire_pointer_move_makes_zero_heap_allocations() {
+        let _guard = crate::alloc::lock_ours_tests();
         for sheet in [StressSheet::Parts1k, StressSheet::DenseWiring] {
             let doc = generate(sheet, STRESS_SEED);
             let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1536.0), px(864.0)));
@@ -1045,6 +1046,7 @@ mod tests {
     #[cfg(feature = "headless")]
     #[test]
     fn headless_drag_wire_inv5_inv11_b10_on_100_and_dense() {
+        let _guard = crate::alloc::lock_ours_tests();
         for sheet in [StressSheet::Parts100, StressSheet::DenseWiring] {
             let config = RunConfig {
                 sheet: Sheet::Stress(sheet),
