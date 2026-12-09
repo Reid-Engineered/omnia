@@ -252,6 +252,27 @@ for scale in 100 125; do
 done > "$attempt/planned-order.txt"
 : > "$attempt/order.txt"
 
+verify_trace_present() { # $1 = json report path, $2 = case tag
+    python3 -B -c '
+import json, sys
+path, tag = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    report = json.load(f)
+cfg = report.get("config") or {}
+trace = report.get("diagnostic_trace")
+if cfg.get("diagnostic_trace") is not True or not isinstance(trace, dict):
+    raise SystemExit(f"{tag}: missing diagnostic_trace in {path}")
+events = trace.get("events")
+fg = trace.get("foreground")
+if not isinstance(events, list) or len(events) == 0:
+    raise SystemExit(f"{tag}: empty or missing diagnostic_trace.events in {path}")
+if not isinstance(fg, list):
+    raise SystemExit(f"{tag}: missing diagnostic_trace.foreground in {path}")
+if trace.get("journal_lost") != 0:
+    raise SystemExit(f"{tag}: diagnostic_trace.journal_lost={trace.get(\"journal_lost\")!r} in {path}")
+' "$1" "$2" || fail "diagnostic trace missing or incomplete for $2"
+}
+
 run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     local scale=$1 size=$2 tag=$3 name=$4 result=0
     local args
@@ -275,6 +296,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
         printf 'Invocation failed (%s): %s; incomplete campaign\n' "$result" "$tag" >&2
         exit "$result"
     }
+    verify_trace_present "$attempt/$tag.json" "$tag"
 }
 
 export OMNIA_BENCH_FULLSCREEN=1

@@ -289,6 +289,8 @@ impl UiConfig {
         });
         if self.script == UiScript::SimLive {
             cfg["engine"] = json!(sim_engine_name(self.engine.unwrap_or(EngineKind::RisC)));
+        }
+        if matches!(self.script, UiScript::SimLive | UiScript::InstrumentAnim) {
             cfg["frames"] = json!(self.iterations);
         }
         cfg
@@ -3522,6 +3524,7 @@ fn mount_shell<D: 'static>(
     build: impl FnOnce(
         MountedShell,
         Outcome,
+        &mut App,
     ) -> (Rc<RefCell<D>>, fn(&mut D, &mut Window, &mut App) -> bool)
     + 'static,
 ) -> Result<Value, String> {
@@ -3558,7 +3561,7 @@ fn mount_shell<D: 'static>(
                 docs,
                 recovery_dir,
             };
-            let (driver, step) = build(mounted, outcome);
+            let (driver, step) = build(mounted, outcome, cx);
             schedule_driver(window, driver, step);
             shell
         })
@@ -3583,7 +3586,7 @@ fn run_chrome(config: UiConfig) -> Result<Value, String> {
         config.sheet,
         config.docs,
         config.size,
-        move |mounted, outcome| {
+        move |mounted, outcome, _cx| {
             let driver = Rc::new(RefCell::new(ChromeDriver::new(config, mounted, outcome)));
             (
                 driver,
@@ -3866,7 +3869,7 @@ fn run_theme(config: UiConfig) -> Result<Value, String> {
         config.sheet,
         config.docs,
         config.size,
-        move |mounted, outcome| {
+        move |mounted, outcome, _cx| {
             let driver = Rc::new(RefCell::new(ThemeDriver {
                 config,
                 shell: mounted.shell,
@@ -3940,7 +3943,7 @@ const SHELL_PAN_LEG: u32 = 60;
 const INSTRUMENT_PAN_CLEARANCE_PX: f32 = 32.0;
 const INSTRUMENT_VIEWPORT_MARGIN_PX: f32 = 16.0;
 
-fn shell_pan_anchor_outside_frame(
+pub(crate) fn shell_pan_anchor_outside_frame(
     viewport: Bounds<Pixels>,
     frame_origin: Option<gpui::Point<Pixels>>,
 ) -> Result<gpui::Point<Pixels>, String> {
@@ -3973,6 +3976,42 @@ fn shell_pan_anchor_outside_frame(
     Err("no scroll anchor outside floating instrument frame inside sheet viewport".into())
 }
 
+pub(crate) fn shell_pan_anchor_valid(
+    anchor: gpui::Point<Pixels>,
+    viewport: Bounds<Pixels>,
+    frame_origin: Option<gpui::Point<Pixels>>,
+) -> Result<(), String> {
+    let Some(origin) = frame_origin else {
+        return Err("floating instrument frame disappeared during pan".into());
+    };
+    let (stub_w, stub_h) = DEFAULT_INSTRUMENT_SIZE;
+    let vp_left = f32::from(viewport.origin.x);
+    let vp_top = f32::from(viewport.origin.y);
+    let vp_right = vp_left + f32::from(viewport.size.width);
+    let vp_bottom = vp_top + f32::from(viewport.size.height);
+    let ax = f32::from(anchor.x);
+    let ay = f32::from(anchor.y);
+    if ax < vp_left + INSTRUMENT_VIEWPORT_MARGIN_PX
+        || ax > vp_right - INSTRUMENT_VIEWPORT_MARGIN_PX
+        || ay < vp_top + INSTRUMENT_VIEWPORT_MARGIN_PX
+        || ay > vp_bottom - INSTRUMENT_VIEWPORT_MARGIN_PX
+    {
+        return Err(format!(
+            "pan scroll anchor ({ax}, {ay}) fell outside sheet viewport margins"
+        ));
+    }
+    let frame_left = vp_left + f32::from(origin.x);
+    let frame_top = vp_top + f32::from(origin.y);
+    let frame_right = frame_left + stub_w;
+    let frame_bottom = frame_top + stub_h;
+    if (frame_left..=frame_right).contains(&ax) && (frame_top..=frame_bottom).contains(&ay) {
+        return Err(format!(
+            "pan scroll anchor ({ax}, {ay}) is covered by floating instrument frame"
+        ));
+    }
+    Ok(())
+}
+
 struct ShellRunDriver {
     config: ShellRunConfig,
     shell: Entity<Shell>,
@@ -3985,7 +4024,9 @@ struct ShellRunDriver {
     step: u32,
     startup: u32,
     anchor: Option<gpui::Point<Pixels>>,
+    anchor_geometry: Option<(Bounds<Pixels>, gpui::Point<Pixels>)>,
     baseline: Option<Box<FrameDurationSnapshot>>,
+    draws_before_warmup: u64,
     draws_start: u64,
     sheet_paints_start: u64,
     renders_start: ShellRenderSnapshot,
@@ -3996,6 +4037,7 @@ struct ShellRunDriver {
     previous_counts: AllocCounts,
     allocs: Vec<AllocCounts>,
     started: Instant,
+    trace: Option<FrameTrace>,
     outcome: Outcome,
 }
 
@@ -4117,6 +4159,7 @@ impl ShellRunDriver {
                     Err(err) => return self.fail(err, window),
                 };
                 self.anchor = Some(anchor);
+                self.anchor_geometry = frame_origin.map(|origin| (viewport, origin));
                 window.dispatch_event(mouse_move(anchor, None), cx);
                 return true;
             }
@@ -4138,6 +4181,12 @@ impl ShellRunDriver {
         let warmup = self.config.warmup;
         let last = warmup + self.config.frames;
         let step = self.step;
+        if step == 0 {
+            self.draws_before_warmup = window
+                .frame_duration_snapshot()
+                .draw_duration_histogram
+                .len();
+        }
         if step == warmup {
             let snapshot = window.frame_duration_snapshot();
             self.draws_start = snapshot.draw_duration_histogram.len();
@@ -4173,6 +4222,21 @@ impl ShellRunDriver {
         }
 
         let anchor = self.anchor.unwrap_or_default();
+        if self.config.instrument.is_some() {
+            let viewport = doc.read(cx).canvas().read(cx).viewport();
+            let frame_origin = self.instrument_layer(cx).and_then(|layer| {
+                layer
+                    .read(cx)
+                    .frame_origin(crate::instrument_anim::ANIM_INSTRUMENT_KIND)
+            });
+            let current_geometry = frame_origin.map(|origin| (viewport, origin));
+            if current_geometry != self.anchor_geometry {
+                if let Err(err) = shell_pan_anchor_valid(anchor, viewport, frame_origin) {
+                    return self.fail(err, window);
+                }
+                self.anchor_geometry = current_geometry;
+            }
+        }
         match self.config.script {
             Script::Pan => {
                 // A touchpad pan under a still pointer, back and forth along a diagonal: the
@@ -4219,6 +4283,11 @@ impl ShellRunDriver {
     fn report(&mut self, window: &Window, cx: &App) -> Result<Value, String> {
         let base = self.baseline.as_deref().ok_or("no baseline snapshot")?;
         let end = window.frame_duration_snapshot();
+        let warmup_draws = base
+            .draw_duration_histogram
+            .len()
+            .checked_sub(self.draws_before_warmup)
+            .ok_or("draw count regressed during warm-up")?;
         let mut acc = FrameAccumulator::new();
         acc.record_span(base, &end)?;
         let draws = end
@@ -4232,6 +4301,12 @@ impl ShellRunDriver {
 
         let mut metrics = Map::new();
         let mut warnings = acc.write_metrics(&mut metrics, window, cx, 0.0);
+        if warmup_draws != u64::from(self.config.warmup) {
+            warnings.push(format!(
+                "baseline snapshot covers {warmup_draws} warm-up draws, expected {}",
+                self.config.warmup
+            ));
+        }
         let mut ours: Vec<f64> = self.allocs.iter().map(|a| a.ours_allocs as f64).collect();
         let mut total: Vec<f64> = self.allocs.iter().map(|a| a.total_allocs as f64).collect();
         let mut ours_bytes: Vec<f64> = self.allocs.iter().map(|a| a.ours_bytes as f64).collect();
@@ -4264,6 +4339,7 @@ impl ShellRunDriver {
             ));
         }
 
+        let diagnostic_trace = self.trace.as_mut().map(FrameTrace::collect);
         let mut cfg = json!({
             "sheet": self.config.sheet.name(),
             "script": self.config.script.name(),
@@ -4276,6 +4352,9 @@ impl ShellRunDriver {
             // run outside any scope and count in `total` only (see U1.10.md).
             "ours_scope": "overlay",
         });
+        if diagnostic_trace.is_some() {
+            cfg["diagnostic_trace"] = json!(true);
+        }
         let mut view_renders = renders.to_json();
         let mut details = Map::new();
         let mut instrument_report = None;
@@ -4357,6 +4436,7 @@ impl ShellRunDriver {
             "config": cfg,
             "environment": environment(window, cx),
             "frames": {
+                "startup_draws": self.draws_before_warmup,
                 "drawn": draws,
                 "on_time": acc.on_time,
                 "late": acc.late,
@@ -4366,6 +4446,7 @@ impl ShellRunDriver {
             "details": details,
             "warnings": warnings,
             "metrics": metrics,
+            "diagnostic_trace": diagnostic_trace,
         });
         if let Some(instrument) = instrument_report {
             report["instrument"] = instrument;
@@ -4377,16 +4458,19 @@ impl ShellRunDriver {
 /// Runs `bench run --shell --sheet S --script pan|zoom` (UB5) or `--script pan --instrument` (U5.5).
 pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
     let config = config.validate()?;
+    let tracing = std::env::var_os("OMNIA_BENCH_TRACE").is_some();
+    let enabled_trace = tracing && gpui::set_trace_enabled(true);
     watchdog(
         "run --shell",
         Duration::from_secs(60) + Duration::from_millis(100) * (config.frames + config.warmup),
     );
-    mount_shell(
+    let result = mount_shell(
         "run-shell",
         config.sheet,
         1,
         config.size,
-        move |mounted, outcome| {
+        move |mounted, outcome, cx| {
+            let trace = tracing.then(|| FrameTrace::new(cx));
             let driver = Rc::new(RefCell::new(ShellRunDriver {
                 config,
                 shell: mounted.shell,
@@ -4399,7 +4483,9 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
                 step: 0,
                 startup: 3,
                 anchor: None,
+                anchor_geometry: None,
                 baseline: None,
+                draws_before_warmup: 0,
                 draws_start: 0,
                 sheet_paints_start: 0,
                 renders_start: ShellRenderSnapshot::default(),
@@ -4410,6 +4496,7 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
                 previous_counts: AllocCounts::now(),
                 allocs: Vec::with_capacity(config.frames as usize),
                 started: Instant::now(),
+                trace,
                 outcome,
             }));
             (
@@ -4417,7 +4504,11 @@ pub fn run_shell(config: ShellRunConfig) -> Result<Value, String> {
                 ShellRunDriver::step as fn(&mut ShellRunDriver, &mut Window, &mut App) -> bool,
             )
         },
-    )
+    );
+    if enabled_trace {
+        gpui::set_trace_enabled(false);
+    }
+    result
 }
 
 #[cfg(all(test, feature = "headless"))]
@@ -4466,6 +4557,7 @@ pub(crate) fn run_headless_shell_pan_instrument(
     });
     cx.run_until_parked();
 
+    let trace = Some(cx.update(|_, cx| FrameTrace::new(cx)));
     let outcome: Outcome = Rc::new(RefCell::new(None));
     let driver = Rc::new(RefCell::new(ShellRunDriver {
         config,
@@ -4479,7 +4571,9 @@ pub(crate) fn run_headless_shell_pan_instrument(
         step: 0,
         startup: 3,
         anchor: None,
+        anchor_geometry: None,
         baseline: None,
+        draws_before_warmup: 0,
         draws_start: 0,
         sheet_paints_start: 0,
         renders_start: ShellRenderSnapshot::default(),
@@ -4490,6 +4584,7 @@ pub(crate) fn run_headless_shell_pan_instrument(
         previous_counts: AllocCounts::now(),
         allocs: Vec::with_capacity(frames as usize),
         started: Instant::now(),
+        trace,
         outcome: outcome.clone(),
     }));
     cx.update(|window, _| schedule_driver(window, driver, ShellRunDriver::step));

@@ -15,7 +15,7 @@ use crate::hover::BenchOverlayScope;
 use crate::stats::round;
 use crate::trace::FrameTrace;
 use crate::ui::{
-    FrameAccumulator, MountedShell, Outcome, ShellRenderSnapshot, TempStateDir, UiConfig,
+    FrameAccumulator, MountedShell, Outcome, ShellRenderSnapshot, TempStateDir, UiConfig, UiScript,
     build_doc, install_shell_globals, mouse_move, recovery_dir_is_empty, run_shell_app,
     schedule_driver, shell_window_options,
 };
@@ -366,14 +366,21 @@ impl InstrumentAnimDriver {
                     if !close_settle.is_zero() {
                         cx.background_executor().timer(close_settle).await;
                     }
-                    let start_draws = cx
-                        .update_window(handle, |_, window, _| {
-                            window
-                                .frame_duration_snapshot()
-                                .draw_duration_histogram
-                                .len()
-                        })
-                        .unwrap_or(0);
+                    let start_draws = match cx.update_window(handle, |_, window, _| {
+                        window
+                            .frame_duration_snapshot()
+                            .draw_duration_histogram
+                            .len()
+                    }) {
+                        Ok(draws) => draws,
+                        Err(err) => {
+                            *outcome.borrow_mut() = Some(Err(format!(
+                                "instrument-anim window unavailable before post-close idle: {err}"
+                            )));
+                            cx.update(|cx| cx.quit());
+                            return;
+                        }
+                    };
                     let (start_snap, start_layer, start_erc, start_results) = cx.update(|cx| {
                         let ws_ref = ws.read(cx);
                         (
@@ -392,14 +399,21 @@ impl InstrumentAnimDriver {
                         cx.background_executor().timer(close_idle).await;
                     }
 
-                    let end_draws = cx
-                        .update_window(handle, |_, window, _| {
-                            window
-                                .frame_duration_snapshot()
-                                .draw_duration_histogram
-                                .len()
-                        })
-                        .unwrap_or(0);
+                    let end_draws = match cx.update_window(handle, |_, window, _| {
+                        window
+                            .frame_duration_snapshot()
+                            .draw_duration_histogram
+                            .len()
+                    }) {
+                        Ok(draws) => draws,
+                        Err(err) => {
+                            *outcome.borrow_mut() = Some(Err(format!(
+                                "instrument-anim window unavailable after post-close idle: {err}"
+                            )));
+                            cx.update(|cx| cx.quit());
+                            return;
+                        }
+                    };
                     let (end_snap, end_layer, end_erc, end_results, open_count, is_open, stub_alive) =
                         cx.update(|cx| {
                             let ws_ref = ws.read(cx);
@@ -417,7 +431,13 @@ impl InstrumentAnimDriver {
                             )
                         });
 
-                    let post_close_frames = end_draws.saturating_sub(start_draws);
+                    let Some(post_close_frames) = end_draws.checked_sub(start_draws) else {
+                        *outcome.borrow_mut() = Some(Err(format!(
+                            "post-close draw count regressed ({end_draws} < {start_draws})"
+                        )));
+                        cx.update(|cx| cx.quit());
+                        return;
+                    };
                     let post_close_delta = end_snap.delta(&start_snap);
                     let post_close_layer_renders = end_layer.saturating_sub(start_layer);
                     let post_close_erc_renders = end_erc.saturating_sub(start_erc);
@@ -652,7 +672,13 @@ impl InstrumentAnimDriver {
 }
 
 /// Runs `bench ui --sheet 1k --script instrument-anim` (`U5.5` / `T7.3` + `U4.1`).
-pub fn run_instrument_anim(config: UiConfig) -> Result<Value, String> {
+pub(crate) fn run_instrument_anim(config: UiConfig) -> Result<Value, String> {
+    if config.script != UiScript::InstrumentAnim {
+        return Err(format!(
+            "run_instrument_anim requires script `instrument-anim`, got `{}`",
+            config.script.name()
+        ));
+    }
     let config = config.validate()?;
     let tracing = std::env::var_os("OMNIA_BENCH_TRACE").is_some();
     let enabled_trace = tracing && gpui::set_trace_enabled(true);
@@ -714,7 +740,7 @@ mod tests {
     use super::*;
     use crate::generate::StressSheet;
     use crate::scene::Sheet;
-    use crate::ui::{SHELL_WINDOW, UiScript};
+    use crate::ui::{SHELL_WINDOW, shell_pan_anchor_outside_frame, shell_pan_anchor_valid};
 
     #[test]
     fn u5_5_instrument_anim_script_parses_and_validates() {
@@ -744,6 +770,13 @@ mod tests {
                 ..ok
             }
             .validate()
+            .is_err()
+        );
+        assert!(
+            run_instrument_anim(UiConfig {
+                script: UiScript::Open,
+                ..ok
+            })
             .is_err()
         );
     }
@@ -803,6 +836,35 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn u5_5_shell_pan_anchor_validation_rejects_covered_or_out_of_bounds_anchor() {
+        let viewport = gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(1536.0), px(864.0)));
+        let anchor = shell_pan_anchor_outside_frame(viewport, Some(point(px(24.0), px(24.0))))
+            .expect("initial anchor outside default frame");
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(24.0)))).is_ok(),
+            "unchanged frame must keep initial anchor valid"
+        );
+        // Dragging the 576 px wide frame 120 px right places [144..720] over anchor x=632.
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(144.0), px(24.0)))).is_err(),
+            "moving frame over the pan anchor must fail validation"
+        );
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, None).is_err(),
+            "closing the frame must fail anchor validation"
+        );
+        let small = gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(600.0), px(400.0)));
+        assert!(
+            shell_pan_anchor_valid(anchor, small, Some(point(px(24.0), px(24.0)))).is_err(),
+            "shrinking the viewport past anchor bounds must fail validation"
+        );
+        assert!(
+            shell_pan_anchor_valid(anchor, viewport, Some(point(px(24.0), px(40.0)))).is_ok(),
+            "moving frame vertically while x stays outside frame remains valid"
         );
     }
 
@@ -1085,13 +1147,28 @@ mod tests {
                 assert_eq!(report["instrument"]["kind"], json!("FourChannelScope"));
                 assert_eq!(report["instrument"]["hz"], json!(rate.hz()));
                 assert_eq!(report["instrument"]["stride"], json!(expected_stride));
-                for key in ["ticks", "paints", "renders", "layer_renders"] {
+                assert_eq!(
+                    report["instrument"]["ticks"],
+                    json!(expected_inst),
+                    "expected exact {expected_inst} ticks at {} Hz (30 Hz vs 60 Hz cadence): {report}",
+                    rate.hz()
+                );
+                for key in ["paints", "renders", "layer_renders"] {
                     assert!(
                         report["instrument"][key].as_u64().unwrap_or(0) >= expected_inst,
                         "{key} below expected {expected_inst} at {} Hz: {report}",
                         rate.hz()
                     );
                 }
+                assert_eq!(report["config"]["diagnostic_trace"], json!(true));
+                assert!(report["frames"]["startup_draws"].is_u64());
+                assert_eq!(
+                    report["diagnostic_trace"]["units"],
+                    json!("nanoseconds since trace creation")
+                );
+                assert!(report["diagnostic_trace"]["events"].is_array());
+                assert!(report["diagnostic_trace"]["foreground"].is_array());
+                assert_eq!(report["diagnostic_trace"]["journal_lost"], json!(0));
                 assert_eq!(
                     report["metrics"]["allocs_per_frame"]["ours"]["max"],
                     json!(0.0),

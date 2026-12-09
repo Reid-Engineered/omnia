@@ -21,6 +21,9 @@ import statistics
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "T1.6"))
+from attribute import attribute, describe  # noqa: E402
+
 CASES = ["instrument-anim", "pan-10k-inst60"]
 SCALES = ["s100", "s125"]
 SCALE_SPECS = {
@@ -43,7 +46,7 @@ REFRESH_HZ_MAX = 61.0
 REFRESH_MS_MIN = 1000.0 / REFRESH_HZ_MAX
 REFRESH_MS_MAX = 1000.0 / REFRESH_HZ_MIN
 MIN_APP_TESTS = 2           # u5_5_frame_hosts_animated_stub_with_theme_and_lifecycle + full shell
-MIN_BENCH_TESTS = 6         # 3 unit + 3 headless driver tests in instrument_anim
+MIN_BENCH_TESTS = 7         # 4 unit + 3 headless driver tests in instrument_anim
 
 
 class Incomplete(Exception):
@@ -169,6 +172,14 @@ def env_and_config_problems(scale, case, expected_scale, expected_logical, runs)
                 f"{tag}: config.instrument_hz={cfg.get('instrument_hz')!r} "
                 f"(expected {HZ_EXPECTED})"
             )
+        if cfg.get("frames") != FRAMES_EXPECTED:
+            problems.append(
+                f"{tag}: config.frames={cfg.get('frames')!r} (expected {FRAMES_EXPECTED})"
+            )
+        if cfg.get("diagnostic_trace") is not True:
+            problems.append(
+                f"{tag}: config.diagnostic_trace={cfg.get('diagnostic_trace')!r} (expected True)"
+            )
         if case == "instrument-anim":
             if report.get("kind") != "ui" or cfg.get("sheet") != "1k" or cfg.get("script") != "instrument-anim":
                 problems.append(f"{tag}: unexpected workload config for instrument-anim: {cfg!r}")
@@ -200,6 +211,38 @@ def libtest_check(attempt: Path, name: str, label: str, minimum: int):
     ok = status == "ok" and failed == 0 and passed >= minimum
     return ok, (f"{label}: {passed} passed, {failed} failed "
                 f"(need >= {minimum} passed, 0 failed)")
+
+
+def b4_attribution_check(scale: str, case: str, runs):
+    """Enforce zero counted intervals > 2.5R via T1.6/attribute.py (canvas-plan 2.1)."""
+    label = "isolation" if case == "instrument-anim" else "10k pan+instrument"
+    unusable = 0
+    total_counted = 0
+    total_compositor = 0
+    total_aggregate = 0
+    clean_reps = 0
+    details = []
+    for index, report in enumerate(runs, 1):
+        res = attribute(report, 2.5)
+        agg = res["aggregate"] if isinstance(res["aggregate"], int) else 0
+        total_aggregate += agg
+        if not res["usable"]:
+            unusable += 1
+            details.extend(describe(f"{scale} {case} rep{index:02d}", res))
+            continue
+        total_compositor += res["compositor"]
+        total_counted += res["counted"]
+        if res["passed"]:
+            clean_reps += 1
+        else:
+            details.extend(describe(f"{scale} {case} rep{index:02d}", res))
+    ok = unusable == 0 and total_counted == 0
+    summary = (
+        f"B4 {label} counted intervals > 2.5R == 0: counted {total_counted}, "
+        f"compositor-side {total_compositor}, raw {total_aggregate}, unusable {unusable} "
+        f"({clean_reps}/{len(runs)} reps clean)"
+    )
+    return ok, summary, details
 
 
 def evaluate(reports, attempt: Path):
@@ -269,10 +312,10 @@ def evaluate(reports, attempt: Path):
         verdict(statistics.median(dtp) <= limit,
                 f"U5.5 isolation dirty-to-present p99 <= {limit:.3f} ms: {spread(dtp)}")
 
-        over_2_5 = [metric(r, "metrics", "present_intervals_over_2_5_refreshes") for r in runs]
-        verdict(max(over_2_5) == 0,
-                f"B4 isolation present intervals > 2.5R == 0: max {max(over_2_5)} "
-                f"({sum(1 for v in over_2_5 if v == 0)}/{REPS} reps clean)")
+        b4_ok, b4_text, b4_details = b4_attribution_check(scale, "instrument-anim", runs)
+        verdict(b4_ok, b4_text)
+        if not b4_ok:
+            lines.extend(f"INFO  {line}" for line in b4_details)
         missed = [metric(r, "metrics", "missed_refreshes") for r in runs]
         lines.append(f"INFO  {scale} instrument-anim missed refreshes (> 1.5R): max {max(missed)}, "
                      f"total {sum(missed)} across {REPS} reps")
@@ -357,14 +400,12 @@ def evaluate(reports, attempt: Path):
             f"T7.3/U5.5 10k pan+instrument frame_ms p99 < {TARGET_FRAME_P99_MS:.1f} ms: {spread(pan_frame_p99)}",
         )
 
-        pan_over_2_5 = [
-            metric(r, "metrics", "present_intervals_over_2_5_refreshes") for r in pan_runs
-        ]
-        verdict(
-            max(pan_over_2_5) == 0,
-            f"B4 10k pan+instrument present intervals > 2.5R == 0: max {max(pan_over_2_5)} "
-            f"({sum(1 for v in pan_over_2_5 if v == 0)}/{REPS} reps clean)",
+        pan_b4_ok, pan_b4_text, pan_b4_details = b4_attribution_check(
+            scale, "pan-10k-inst60", pan_runs
         )
+        verdict(pan_b4_ok, pan_b4_text)
+        if not pan_b4_ok:
+            lines.extend(f"INFO  {line}" for line in pan_b4_details)
         pan_missed = [metric(r, "metrics", "missed_refreshes") for r in pan_runs]
         lines.append(
             f"INFO  {scale} pan-10k-inst60 missed refreshes (> 1.5R): max {max(pan_missed)}, "

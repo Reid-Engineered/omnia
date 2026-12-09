@@ -12,7 +12,101 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import summarize  # noqa: E402
 
 APP_OK = "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured\n"
-BENCH_OK = "running 6 tests\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured\n"
+BENCH_OK = "running 7 tests\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured\n"
+
+REFRESH_NS = 16_664_445
+
+
+def make_trace(
+    startup_draws=4,
+    warmup=60,
+    frames=600,
+    late_measured_index=None,
+    busy_before_signal=False,
+    long_work=False,
+    local_signal=False,
+    journal_lost=0,
+    drop_foreground=False,
+    drop_last_present=False,
+):
+    total = startup_draws + warmup + frames
+    events = []
+    foreground = []
+    t = 0
+    for idx in range(total):
+        measured_idx = idx - startup_draws - warmup
+        is_late = late_measured_index is not None and measured_idx == late_measured_index
+        prev_end = t
+        if idx == 0:
+            signal_ns = 10_000
+            draw_start = 100_000
+            draw_end = 500_000
+            present_start = 600_000
+            present_end = 1_000_000
+            interval = None
+            source = "native"
+        elif is_late:
+            if long_work:
+                signal_ns = prev_end + 17_000_000
+                draw_start = signal_ns + 500_000
+                draw_end = prev_end + 48_000_000
+                present_start = prev_end + 49_000_000
+            else:
+                signal_ns = prev_end + 49_000_000
+                draw_start = signal_ns + 200_000
+                draw_end = signal_ns + 600_000
+                present_start = signal_ns + 700_000
+            present_end = prev_end + 50_000_000
+            interval = present_end - prev_end
+            source = "local" if local_signal else "native"
+            if busy_before_signal:
+                foreground.append(
+                    {
+                        "kind": "task_poll",
+                        "start_ns": prev_end + 40_000_000,
+                        "end_ns": signal_ns - 1_000_000,
+                    }
+                )
+        else:
+            signal_ns = prev_end + REFRESH_NS - 1_000_000
+            draw_start = signal_ns + 100_000
+            draw_end = signal_ns + 400_000
+            present_start = signal_ns + 500_000
+            present_end = prev_end + REFRESH_NS
+            interval = present_end - prev_end
+            source = "native"
+        events.append(
+            {
+                "event": "draw",
+                "window": "WindowId(1)",
+                "signal_ns": signal_ns,
+                "dirty_ns": signal_ns + 50_000,
+                "signal_source": source,
+                "start_ns": draw_start,
+                "end_ns": draw_end,
+            }
+        )
+        if not (drop_last_present and idx == total - 1):
+            events.append(
+                {
+                    "event": "present",
+                    "window": "WindowId(1)",
+                    "start_ns": present_start,
+                    "end_ns": present_end,
+                    "animation_interval_ns": interval,
+                }
+            )
+        t = present_end
+
+    trace = {
+        "units": "nanoseconds since trace creation",
+        "scope": "includes warmup; ends before reporting draw; diagnostic overhead enabled",
+        "events": events,
+        "journal_lost": journal_lost,
+    }
+    if not drop_foreground:
+        trace["foreground"] = foreground
+    return trace
 
 
 def orion_env(scale: str):
@@ -43,14 +137,16 @@ def make_instrument_anim_report(scale: str):
             "script": "instrument-anim",
             "docs": 1,
             "iterations": 600,
+            "frames": 600,
             "warmup": 60,
             "window_logical": list(logical),
             "instrument_hz": 60,
             "ours_scope": "overlay+stub",
+            "diagnostic_trace": True,
         },
         "environment": orion_env(scale),
         "warnings": [],
-        "frames": {"drawn": 600, "unmeasured": 0},
+        "frames": {"startup_draws": 4, "drawn": 600, "unmeasured": 0},
         "details": {"refresh_interval_ms": 16.664, "modality_switches": 0},
         "instrument": {
             "kind": "FourChannelScope",
@@ -83,6 +179,7 @@ def make_instrument_anim_report(scale: str):
             "frame_open": False,
             "stub_alive": False,
         },
+        "diagnostic_trace": make_trace(),
     }
 
 
@@ -101,10 +198,11 @@ def make_pan_report(scale: str):
             "instrument": True,
             "instrument_hz": 60,
             "ours_scope": "overlay+stub",
+            "diagnostic_trace": True,
         },
         "environment": orion_env(scale),
         "warnings": [],
-        "frames": {"drawn": 600, "unmeasured": 0},
+        "frames": {"startup_draws": 4, "drawn": 600, "unmeasured": 0},
         "details": {
             "refresh_interval_ms": 16.664,
             "view_renders": {"readouts": 600, "instrument_layer": 600},
@@ -128,6 +226,7 @@ def make_pan_report(scale: str):
             "allocs_per_frame": {"ours": {"max": 0.0}, "total": {"max": 18.0}},
             "memory_mb": 215.0,
         },
+        "diagnostic_trace": make_trace(),
     }
 
 
@@ -346,6 +445,58 @@ class Summarize(unittest.TestCase):
                 report["environment"]["refresh_hz"] = 30.0
         _, passed = self.run_with(pan_overrides=pan_30hz)
         self.assertFalse(passed)
+
+    def test_b4_attribution_allows_compositor_side_and_rejects_counted_or_unusable(self):
+        for target in ("overrides", "pan_overrides"):
+            def compositor_side(scale, rep, report):
+                if scale == "s100" and rep == 1:
+                    report["metrics"]["present_intervals_over_2_5_refreshes"] = 1
+                    report["diagnostic_trace"] = make_trace(late_measured_index=10)
+            lines, passed = self.run_with(**{target: compositor_side})
+            self.assertTrue(passed, f"{target} compositor-side should pass:\n" + "\n".join(lines))
+
+            for bad_kwargs in (
+                {"late_measured_index": 10, "busy_before_signal": True},
+                {"late_measured_index": 10, "long_work": True},
+                {"late_measured_index": 10, "local_signal": True},
+            ):
+                def counted_miss(scale, rep, report, kw=bad_kwargs):
+                    if rep == 1:
+                        report["metrics"]["present_intervals_over_2_5_refreshes"] = 1
+                        report["diagnostic_trace"] = make_trace(**kw)
+                _, passed = self.run_with(**{target: counted_miss})
+                self.assertFalse(passed, f"{target} should reject counted miss {bad_kwargs}")
+
+            def aggregate_below_traced(scale, rep, report):
+                if rep == 1:
+                    report["metrics"]["present_intervals_over_2_5_refreshes"] = 0
+                    report["diagnostic_trace"] = make_trace(late_measured_index=10)
+            _, passed = self.run_with(**{target: aggregate_below_traced})
+            self.assertFalse(passed, f"{target} should fail when bench count < traced")
+
+            def missing_trace(scale, rep, report):
+                if rep == 1:
+                    report.pop("diagnostic_trace", None)
+            _, passed = self.run_with(**{target: missing_trace})
+            self.assertFalse(passed, f"{target} should fail on missing diagnostic_trace")
+
+            def missing_fg(scale, rep, report):
+                if rep == 1:
+                    report["diagnostic_trace"] = make_trace(drop_foreground=True)
+            _, passed = self.run_with(**{target: missing_fg})
+            self.assertFalse(passed, f"{target} should fail on missing foreground journal")
+
+            def lost_journal(scale, rep, report):
+                if rep == 1:
+                    report["diagnostic_trace"] = make_trace(journal_lost=2)
+            _, passed = self.run_with(**{target: lost_journal})
+            self.assertFalse(passed, f"{target} should fail on journal_lost > 0")
+
+            def truncated_trace(scale, rep, report):
+                if rep == 1:
+                    report["diagnostic_trace"] = make_trace(drop_last_present=True)
+            _, passed = self.run_with(**{target: truncated_trace})
+            self.assertFalse(passed, f"{target} should fail on truncated trace")
 
 
 if __name__ == "__main__":
