@@ -345,6 +345,8 @@ EOF
 
   # Ad-hoc sign the outer bundle without --deep so ngspice/MANIFEST.sha256 stays unmodified
   # (omnia-ngspice-worker and libngspice.dylib are already ad-hoc signed before MANIFEST.sha256).
+  # The x86_64 linker does not ad-hoc sign omnia, so sign the nested CLI first.
+  codesign --force --sign - "$app/Contents/MacOS/omnia"
   codesign --force --sign - "$app"
   codesign --verify --strict "$app"
   (cd "$app/Contents/Resources/ngspice" && sha256_check MANIFEST.sha256)

@@ -1,9 +1,9 @@
 # Omnia quick start
 
 This package holds Omnia, a schematic capture and circuit simulation application, built for one
-platform. [`BUILD-INFO.txt`](BUILD-INFO.txt) names the version, the source commit and target
-platform. The release plan (`docs/release-plan.md` in the source repository) lists the supported
-platforms, known limitations and release checklist.
+platform. `BUILD-INFO.txt` (`Omnia.app/Contents/Resources/BUILD-INFO.txt` in `Omnia.app`) names
+the version, the source commit and target platform. The release plan (`docs/release-plan.md` in
+the source repository) lists the supported platforms, known limitations and release checklist.
 
 ## Installing
 
@@ -20,19 +20,28 @@ platforms, known limitations and release checklist.
 ## Check the download
 
 Before installing, unpacking or removing macOS quarantine, verify the downloaded `.msi`, `.dmg`,
-`.zip` or `.tar.gz` file against the release's combined `SHA256SUMS.txt` (or workflow `.sha256`
-file) in the download folder:
+`.zip` or `.tar.gz` file against the release's combined `SHA256SUMS.txt` — or against the
+package-specific `<package>.sha256` file from a workflow artifact — in the download folder:
 
 ```sh
+# Combined release checksums (SHA256SUMS.txt):
 sha256sum -c --ignore-missing SHA256SUMS.txt        # Linux
 shasum -a 256 -c --ignore-missing SHA256SUMS.txt    # macOS (.dmg or .tar.gz)
+
+# Single-package workflow artifact (.sha256):
+sha256sum -c omnia-<ver>-linux-x86_64.tar.gz.sha256 # Linux
+shasum -a 256 -c omnia-<ver>-macos-arm64.dmg.sha256 # macOS (or -x86_64.dmg / .tar.gz)
 ```
 
 ```powershell
-# Windows PowerShell (.msi or .zip): prints True on match
+# Windows PowerShell (.msi or .zip) against combined SHA256SUMS.txt: prints True on match
 $pkg = "omnia-<ver>-windows-x86_64.msi"
 $line = Get-Content SHA256SUMS.txt | Where-Object { ($_ -split '  ', 2)[1] -eq $pkg }
 [bool]$line -and ((Get-FileHash -Algorithm SHA256 $pkg).Hash.ToLower() -eq ($line -split '  ', 2)[0])
+
+# Or against a single-package workflow .sha256 file: prints True on match
+$hash, $file = (Get-Content "$pkg.sha256").Trim() -split '  ', 2
+($file -eq $pkg) -and ((Get-FileHash -Algorithm SHA256 $pkg).Hash.ToLower() -eq $hash)
 ```
 
 After unpacking a portable archive or installing the Windows `.msi`, you can also verify every
@@ -89,9 +98,13 @@ per-user folders (Windows `%APPDATA%\Omnia` and `%LOCALAPPDATA%\Omnia`; Linux an
 
 ## First run
 
-1. Start `omnia-app` (Windows: `omnia-app.exe`). On the first start the first-boot screen
+1. Start `omnia-app` (Windows: `omnia-app.exe`; macOS `.dmg`: `/Applications/Omnia.app` or
+   `/Applications/Omnia.app/Contents/MacOS/omnia-app`). On the first start the first-boot screen
    offers a simulator choice and runs a short self-test on each engine.
-2. Open an example: `omnia-app examples/rc-lowpass.omnia`, or use the application's file actions.
+2. Open an example (`./omnia-app examples/rc-lowpass.omnia` from an unpacked archive or Windows
+   install, or `/Applications/Omnia.app/Contents/MacOS/omnia-app
+   /Applications/Omnia.app/Contents/Resources/examples/rc-lowpass.omnia` from a macOS `.dmg`
+   install), or use the application's file actions.
 3. Pick an analysis in the toolbar (`DC OP`, `Transient`, `AC Sweep` or `DC Sweep`) and press
    `Run`. Results appear in the Results dock; place the Oscilloscope, Multimeter or Bode Plotter
    from the instruments strip to see them on an instrument.
@@ -102,6 +115,8 @@ simulator preference chooses between them.
 
 ## Command line
 
+From an unpacked portable archive or Windows install directory:
+
 ```sh
 ./omnia version
 ./omnia help
@@ -111,11 +126,24 @@ printf '%s\n' \
   | ./omnia serve --root examples
 ```
 
+From a macOS `.dmg` install in `/Applications/Omnia.app`:
+
+```sh
+/Applications/Omnia.app/Contents/MacOS/omnia version
+/Applications/Omnia.app/Contents/MacOS/omnia help
+printf '%s\n' \
+  '{"id":1,"op":"open","params":{"path":"rc-lowpass.omnia"}}' \
+  '{"id":2,"op":"sim_erc","params":{"doc_id":"d1"}}' \
+  | /Applications/Omnia.app/Contents/MacOS/omnia serve \
+      --root /Applications/Omnia.app/Contents/Resources/examples
+```
+
 ## Replacing libngspice
 
 `libngspice` is a replaceable shared library under the LGPL v2.1, section 6. Read
-[`ngspice/REPLACING-LIBNGSPICE.txt`](ngspice/REPLACING-LIBNGSPICE.txt): you can replace the file
-in `ngspice/` with your own build, or point the `OMNIA_NGSPICE_LIB` environment variable at it.
+`ngspice/REPLACING-LIBNGSPICE.txt` (`Omnia.app/Contents/Resources/ngspice/REPLACING-LIBNGSPICE.txt`
+in `Omnia.app`): you can replace the file in `ngspice/` with your own build, or point the
+`OMNIA_NGSPICE_LIB` environment variable at it.
 `OMNIA_NGSPICE_WORKER` likewise overrides the worker program. Neither variable is needed for the
 bundled engine.
 

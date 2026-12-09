@@ -71,8 +71,9 @@ omnia-<version>-<os>-<arch>/
   the system `PATH` so `omnia` is callable from the terminal.
 - **macOS `.dmg` disk image** (`Omnia <version>`): contains `Omnia.app` alongside an
   `/Applications` symlink and top-level `examples/` and licence files. Inside `Omnia.app`:
-  - `Contents/Info.plist` (`com.reid-engineered.omnia`, `LSMinimumSystemVersion=13.0`, `.omnia`
-    document type)
+  - `Contents/Info.plist` (`com.reid-engineered.omnia`, `LSMinimumSystemVersion=13.0`; Finder
+    `.omnia` document-type association is omitted until `omnia-app` registers GPUI's
+    `Application::on_open_urls` handler)
   - `Contents/MacOS/omnia-app` and `Contents/MacOS/omnia` (signed Mach-O executables only, per
     Apple bundle layout rules)
   - `Contents/Resources/ngspice/` (the unmodified `SD12` bundle, discovered via
