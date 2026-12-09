@@ -19,7 +19,7 @@ use gpui::{
     font, point, prelude::*, px, relative, size,
 };
 use omnia_canvas::{
-    InstrumentRate, frame_stride,
+    InstrumentPaintScope, InstrumentRate, frame_stride,
     snap_px::{device_rect, round_device, stroke_device_px, to_device},
 };
 use omnia_sim::{Sample, SampleRingConsumer, measure, ring::SAMPLE_RING_CAPACITY};
@@ -1018,22 +1018,69 @@ impl ScopeState {
 
 // ---- Test allocation scope (shares global allocator with widgets::text_field) ---------------
 
-fn scope_paint<T>(phase: usize, body: impl FnOnce() -> T) -> T {
-    #[cfg(test)]
-    {
-        let before = crate::widgets::text_field::tests::alloc_count();
-        let out = crate::widgets::text_field::tests::with_paint_scope(body);
-        phase_stats::record(
-            phase,
-            crate::widgets::text_field::tests::alloc_count() - before,
-        );
-        out
+fn run_scope_omnia<R>(scope: Option<&dyn InstrumentPaintScope>, f: impl FnOnce() -> R) -> R {
+    match scope {
+        Some(s) => {
+            let mut out = None;
+            let mut f = Some(f);
+            s.omnia(&mut || {
+                if let Some(f) = f.take() {
+                    out = Some(f());
+                }
+            });
+            out.expect("InstrumentPaintScope::omnia must execute its closure")
+        }
+        None => f(),
     }
-    #[cfg(not(test))]
-    {
-        let _ = phase;
-        body()
+}
+
+fn run_scope_gpui<R>(scope: Option<&dyn InstrumentPaintScope>, f: impl FnOnce() -> R) -> R {
+    match scope {
+        Some(s) => {
+            let mut out = None;
+            let mut f = Some(f);
+            s.gpui(&mut || {
+                if let Some(f) = f.take() {
+                    out = Some(f());
+                }
+            });
+            out.expect("InstrumentPaintScope::gpui must execute its closure")
+        }
+        None => f(),
     }
+}
+
+#[inline]
+fn paint_quad_scoped(
+    scope: Option<&dyn InstrumentPaintScope>,
+    window: &mut Window,
+    quad: gpui::PaintQuad,
+) {
+    run_scope_gpui(scope, || window.paint_quad(quad));
+}
+
+fn scope_paint<T>(
+    phase: usize,
+    scope: Option<&dyn InstrumentPaintScope>,
+    body: impl FnOnce() -> T,
+) -> T {
+    run_scope_omnia(scope, || {
+        #[cfg(test)]
+        {
+            let before = crate::widgets::text_field::tests::alloc_count();
+            let out = crate::widgets::text_field::tests::with_paint_scope(body);
+            phase_stats::record(
+                phase,
+                crate::widgets::text_field::tests::alloc_count() - before,
+            );
+            out
+        }
+        #[cfg(not(test))]
+        {
+            let _ = phase;
+            body()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1126,20 +1173,29 @@ impl ScopeGlyphCache {
     }
 
     #[inline]
-    fn paint_str(&self, origin: Point<Pixels>, text: &str, color: Hsla, window: &mut Window) {
+    fn paint_str(
+        &self,
+        origin: Point<Pixels>,
+        text: &str,
+        color: Hsla,
+        scope: Option<&dyn InstrumentPaintScope>,
+        window: &mut Window,
+    ) {
         let mut x = origin.x;
         let y = origin.y;
         for ch in text.chars() {
             if let Some(line) = self.line_for(ch) {
                 for run in &line.runs {
                     for glyph in &run.glyphs {
-                        let _ = window.paint_glyph(
-                            point(x, y) + glyph.position,
-                            run.font_id,
-                            glyph.id,
-                            self.font_size,
-                            color,
-                        );
+                        run_scope_gpui(scope, || {
+                            let _ = window.paint_glyph(
+                                point(x, y) + glyph.position,
+                                run.font_id,
+                                glyph.id,
+                                self.font_size,
+                                color,
+                            );
+                        });
                     }
                 }
             }
@@ -1243,6 +1299,7 @@ struct ScopeHeaderStripElement {
     state: Rc<RefCell<ScopeState>>,
     theme: &'static Theme,
     cache: Rc<ScopeGlyphCache>,
+    paint_scope: Option<Rc<dyn InstrumentPaintScope>>,
 }
 
 impl Element for ScopeHeaderStripElement {
@@ -1264,11 +1321,15 @@ impl Element for ScopeHeaderStripElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        scope_paint(1, || {
+        let scope = self.paint_scope.as_deref();
+        scope_paint(1, scope, || {
             let mut style = Style::default();
             style.size.width = relative(1.0).into();
             style.size.height = px(20.0).into();
-            (window.request_layout(style, [], cx), ())
+            (
+                run_scope_gpui(scope, || window.request_layout(style, [], cx)),
+                (),
+            )
         })
     }
 
@@ -1281,7 +1342,7 @@ impl Element for ScopeHeaderStripElement {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        scope_paint(2, || {})
+        scope_paint(2, self.paint_scope.as_deref(), || {})
     }
 
     fn paint(
@@ -1294,21 +1355,26 @@ impl Element for ScopeHeaderStripElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        scope_paint(3, || {
-            let st = self.state.borrow();
-            let m = &st.measurements;
-            let baseline_y = bounds.origin.y
-                + (bounds.size.height - self.cache.ascent - self.cache.descent) * 0.5
-                + self.cache.ascent;
-            let dot_y = bounds.origin.y + (bounds.size.height - px(7.0)) * 0.5;
-            let mut x = bounds.origin.x + px(2.0);
+        let scope = self.paint_scope.as_deref();
+        window.paint_layer(|window| {
+            scope_paint(3, scope, || {
+                let st = self.state.borrow();
+                let m = &st.measurements;
+                let baseline_y = bounds.origin.y
+                    + (bounds.size.height - self.cache.ascent - self.cache.descent) * 0.5
+                    + self.cache.ascent;
+                let dot_y = bounds.origin.y + (bounds.size.height - px(7.0)) * 0.5;
+                let mut x = bounds.origin.x + px(2.0);
 
-            window.paint_layer(|window| {
                 // Channel A indicator dot + Vpp / freq
-                window.paint_quad(fill(
-                    Bounds::new(point(x, dot_y), size(px(7.0), px(7.0))),
-                    theme::color(self.theme.probe_a),
-                ));
+                paint_quad_scoped(
+                    scope,
+                    window,
+                    fill(
+                        Bounds::new(point(x, dot_y), size(px(7.0), px(7.0))),
+                        theme::color(self.theme.probe_a),
+                    ),
+                );
                 x += px(11.0);
                 let mut buf = FixedText::<48>::new();
                 let _ = write!(buf, "A ");
@@ -1319,15 +1385,20 @@ impl Element for ScopeHeaderStripElement {
                     point(x, baseline_y),
                     buf.as_str(),
                     theme::color(self.theme.text_primary),
+                    scope,
                     window,
                 );
                 x += self.cache.advance * buf.as_str().chars().count() as f32 + px(14.0);
 
                 // Channel B indicator dot + Vpp / freq
-                window.paint_quad(fill(
-                    Bounds::new(point(x, dot_y), size(px(7.0), px(7.0))),
-                    theme::color(self.theme.probe_b),
-                ));
+                paint_quad_scoped(
+                    scope,
+                    window,
+                    fill(
+                        Bounds::new(point(x, dot_y), size(px(7.0), px(7.0))),
+                        theme::color(self.theme.probe_b),
+                    ),
+                );
                 x += px(11.0);
                 let mut buf_b = FixedText::<48>::new();
                 let _ = write!(buf_b, "B ");
@@ -1338,6 +1409,7 @@ impl Element for ScopeHeaderStripElement {
                     point(x, baseline_y),
                     buf_b.as_str(),
                     theme::color(self.theme.text_primary),
+                    scope,
                     window,
                 );
 
@@ -1371,17 +1443,22 @@ impl Element for ScopeHeaderStripElement {
 
                 let text_w = self.cache.advance * status_text.chars().count() as f32;
                 let text_x = bounds.right() - text_w - px(2.0);
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(text_x - px(10.0), dot_y + px(0.5)),
-                        size(px(6.0), px(6.0)),
+                paint_quad_scoped(
+                    scope,
+                    window,
+                    fill(
+                        Bounds::new(
+                            point(text_x - px(10.0), dot_y + px(0.5)),
+                            size(px(6.0), px(6.0)),
+                        ),
+                        dot_color,
                     ),
-                    dot_color,
-                ));
+                );
                 self.cache.paint_str(
                     point(text_x, baseline_y),
                     status_text,
                     theme::color(self.theme.text_primary),
+                    scope,
                     window,
                 );
             });
@@ -1396,6 +1473,7 @@ struct ScopeScreenElement {
     theme: &'static Theme,
     label_cache: Rc<ScopeGlyphCache>,
     paints: Rc<Cell<u64>>,
+    paint_scope: Option<Rc<dyn InstrumentPaintScope>>,
 }
 
 impl Element for ScopeScreenElement {
@@ -1417,11 +1495,15 @@ impl Element for ScopeScreenElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        scope_paint(1, || {
+        let scope = self.paint_scope.as_deref();
+        scope_paint(1, scope, || {
             let mut style = Style::default();
             style.size.width = relative(1.0).into();
             style.size.height = relative(1.0).into();
-            (window.request_layout(style, [], cx), ())
+            (
+                run_scope_gpui(scope, || window.request_layout(style, [], cx)),
+                (),
+            )
         })
     }
 
@@ -1434,7 +1516,7 @@ impl Element for ScopeScreenElement {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        scope_paint(2, || {})
+        scope_paint(2, self.paint_scope.as_deref(), || {})
     }
 
     fn paint(
@@ -1462,9 +1544,10 @@ impl Element for ScopeScreenElement {
 
         let theme = self.theme;
         let label_cache = &self.label_cache;
+        let scope = self.paint_scope.as_deref();
         window.paint_layer(|window| {
-            scope_paint(3, || {
-                paint_scope_screen(bounds, sf, theme, &state, label_cache, window);
+            scope_paint(3, scope, || {
+                paint_scope_screen(bounds, sf, theme, &state, label_cache, scope, window);
             });
         });
     }
@@ -1476,6 +1559,7 @@ fn paint_scope_screen(
     theme: &'static Theme,
     state: &ScopeState,
     label_cache: &ScopeGlyphCache,
+    paint_scope: Option<&dyn InstrumentPaintScope>,
     window: &mut Window,
 ) {
     if !scale_factor.is_finite() || scale_factor <= 0.0 {
@@ -1491,10 +1575,14 @@ fn paint_scope_screen(
     let width_dev = (right_dev - left_dev) as u32;
     let height_dev = (bottom_dev - top_dev) as u32;
 
-    window.paint_quad(fill(
-        device_rect(left_dev, top_dev, width_dev, height_dev, scale_factor),
-        theme::color(theme.instrument_screen),
-    ));
+    paint_quad_scoped(
+        paint_scope,
+        window,
+        fill(
+            device_rect(left_dev, top_dev, width_dev, height_dev, scale_factor),
+            theme::color(theme.instrument_screen),
+        ),
+    );
 
     let inset_dev = round_device(to_device(SCREEN_PADDING_PX, scale_factor)).max(0.0);
     let plot_left = left_dev + inset_dev;
@@ -1520,10 +1608,14 @@ fn paint_scope_screen(
         } else {
             minor_color
         };
-        window.paint_quad(fill(
-            device_rect(x, plot_top, line_dev, plot_h_u32, scale_factor),
-            col,
-        ));
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(x, plot_top, line_dev, plot_h_u32, scale_factor),
+                col,
+            ),
+        );
     }
     for d in 1..GRID_DIVS_Y {
         let y = round_device(plot_top + plot_h * (d as f64 / GRID_DIVS_Y as f64));
@@ -1532,10 +1624,14 @@ fn paint_scope_screen(
         } else {
             minor_color
         };
-        window.paint_quad(fill(
-            device_rect(plot_left, y, plot_w_u32, line_dev, scale_factor),
-            col,
-        ));
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(plot_left, y, plot_w_u32, line_dev, scale_factor),
+                col,
+            ),
+        );
     }
 
     // Center axis sub-division ticks (5 ticks per division).
@@ -1543,18 +1639,26 @@ fn paint_scope_screen(
     let mid_y_tick = round_device(plot_top + plot_h * 0.5 - f64::from(tick_len_dev) * 0.5);
     for t in 0..=(GRID_DIVS_X * 5) {
         let x = round_device(plot_left + plot_w * (t as f64 / (GRID_DIVS_X * 5) as f64));
-        window.paint_quad(fill(
-            device_rect(x, mid_y_tick, line_dev, tick_len_dev, scale_factor),
-            axis_color,
-        ));
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(x, mid_y_tick, line_dev, tick_len_dev, scale_factor),
+                axis_color,
+            ),
+        );
     }
     let mid_x_tick = round_device(plot_left + plot_w * 0.5 - f64::from(tick_len_dev) * 0.5);
     for t in 0..=(GRID_DIVS_Y * 5) {
         let y = round_device(plot_top + plot_h * (t as f64 / (GRID_DIVS_Y * 5) as f64));
-        window.paint_quad(fill(
-            device_rect(mid_x_tick, y, tick_len_dev, line_dev, scale_factor),
-            axis_color,
-        ));
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(mid_x_tick, y, tick_len_dev, line_dev, scale_factor),
+                axis_color,
+            ),
+        );
     }
 
     // Trigger level indicator line + left-edge tick
@@ -1566,20 +1670,28 @@ fn paint_scope_screen(
     let trig_y_norm = 0.5 - trig_y_div / GRID_DIVS_Y as f64;
     if (0.0..=1.0).contains(&trig_y_norm) {
         let ty = round_device(plot_top + trig_y_norm * plot_h);
-        window.paint_quad(fill(
-            device_rect(
-                plot_left,
-                ty,
-                stroke_device_px(8.0, scale_factor),
-                stroke_device_px(2.0, scale_factor),
-                scale_factor,
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(
+                    plot_left,
+                    ty,
+                    stroke_device_px(8.0, scale_factor),
+                    stroke_device_px(2.0, scale_factor),
+                    scale_factor,
+                ),
+                theme::color(trig_rgba),
             ),
-            theme::color(trig_rgba),
-        ));
-        window.paint_quad(fill(
-            device_rect(plot_left, ty, plot_w_u32, line_dev, scale_factor),
-            color_alpha(trig_rgba, TRIGGER_LINE_ALPHA),
-        ));
+        );
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(plot_left, ty, plot_w_u32, line_dev, scale_factor),
+                color_alpha(trig_rgba, TRIGGER_LINE_ALPHA),
+            ),
+        );
     }
 
     // Channel A & Channel B waveform traces
@@ -1616,10 +1728,11 @@ fn paint_scope_screen(
                 let span = ((y_max - y_min) as u32)
                     .saturating_add(stroke_dev)
                     .max(stroke_dev);
-                window.paint_quad(fill(
-                    device_rect(x0, y_min, col_w, span, scale_factor),
-                    color,
-                ));
+                paint_quad_scoped(
+                    paint_scope,
+                    window,
+                    fill(device_rect(x0, y_min, col_w, span, scale_factor), color),
+                );
                 prev_last_y = Some(y_of(bucket.last_y));
             }
         };
@@ -1648,10 +1761,11 @@ fn paint_scope_screen(
         let mut y = plot_top;
         while y < plot_bottom {
             let h = ((plot_bottom - y) as u32).min(dash_h).max(1);
-            window.paint_quad(fill(
-                device_rect(cx_dev, y, line_dev, h, scale_factor),
-                line_col,
-            ));
+            paint_quad_scoped(
+                paint_scope,
+                window,
+                fill(device_rect(cx_dev, y, line_dev, h, scale_factor), line_col),
+            );
             y += step_h;
         }
         // Top flag badge
@@ -1659,15 +1773,25 @@ fn paint_scope_screen(
         let flag_h = stroke_device_px(7.0, scale_factor);
         let flag_x =
             (cx_dev - f64::from(flag_w) * 0.5).clamp(plot_left, plot_right - f64::from(flag_w));
-        window.paint_quad(fill(
-            device_rect(flag_x, plot_top, flag_w, flag_h, scale_factor),
-            theme::color(rgba),
-        ));
+        paint_quad_scoped(
+            paint_scope,
+            window,
+            fill(
+                device_rect(flag_x, plot_top, flag_w, flag_h, scale_factor),
+                theme::color(rgba),
+            ),
+        );
         let label_x = bounds.origin.x
             + px(((cx_dev - left_dev) / f64::from(scale_factor)) as f32 + 5.0)
                 .min(bounds.size.width - px(16.0));
         let label_y = bounds.origin.y + px(SCREEN_PADDING_PX as f32 + 12.0);
-        label_cache.paint_str(point(label_x, label_y), label, theme::color(rgba), window);
+        label_cache.paint_str(
+            point(label_x, label_y),
+            label,
+            theme::color(rgba),
+            paint_scope,
+            window,
+        );
     };
 
     paint_cursor(state.cursors.t1_div, "1", theme.mark_conflict);
@@ -1682,6 +1806,7 @@ fn paint_scope_screen(
             ),
             "A",
             theme::color(theme.probe_a),
+            paint_scope,
             window,
         );
     }
@@ -1693,6 +1818,7 @@ fn paint_scope_screen(
             ),
             "B",
             theme::color(theme.probe_b),
+            paint_scope,
             window,
         );
     }
@@ -1704,6 +1830,7 @@ struct ScopeCursorTableElement {
     state: Rc<RefCell<ScopeState>>,
     theme: &'static Theme,
     cache: Rc<ScopeGlyphCache>,
+    paint_scope: Option<Rc<dyn InstrumentPaintScope>>,
 }
 
 impl Element for ScopeCursorTableElement {
@@ -1725,11 +1852,15 @@ impl Element for ScopeCursorTableElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        scope_paint(1, || {
+        let scope = self.paint_scope.as_deref();
+        scope_paint(1, scope, || {
             let mut style = Style::default();
             style.size.width = relative(1.0).into();
             style.size.height = relative(1.0).into();
-            (window.request_layout(style, [], cx), ())
+            (
+                run_scope_gpui(scope, || window.request_layout(style, [], cx)),
+                (),
+            )
         })
     }
 
@@ -1742,7 +1873,7 @@ impl Element for ScopeCursorTableElement {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        scope_paint(2, || {})
+        scope_paint(2, self.paint_scope.as_deref(), || {})
     }
 
     fn paint(
@@ -1755,23 +1886,24 @@ impl Element for ScopeCursorTableElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        scope_paint(3, || {
-            let st = self.state.borrow();
-            let c = &st.measurements.cursors;
-            let primary = theme::color(self.theme.text_primary);
-            let ch_a_col = theme::color(self.theme.probe_a);
-            let ch_b_col = theme::color(self.theme.probe_b);
+        let scope = self.paint_scope.as_deref();
+        window.paint_layer(|window| {
+            scope_paint(3, scope, || {
+                let st = self.state.borrow();
+                let c = &st.measurements.cursors;
+                let primary = theme::color(self.theme.text_primary);
+                let ch_a_col = theme::color(self.theme.probe_a);
+                let ch_b_col = theme::color(self.theme.probe_b);
 
-            let cols = [
-                bounds.origin.x + px(10.0),
-                bounds.origin.x + px(72.0),
-                bounds.origin.x + px(180.0),
-                bounds.origin.x + px(288.0),
-            ];
-            let row_h = px(15.0);
-            let top_y = bounds.origin.y + px(5.0) + self.cache.ascent;
+                let cols = [
+                    bounds.origin.x + px(10.0),
+                    bounds.origin.x + px(72.0),
+                    bounds.origin.x + px(180.0),
+                    bounds.origin.x + px(288.0),
+                ];
+                let row_h = px(15.0);
+                let top_y = bounds.origin.y + px(5.0) + self.cache.ascent;
 
-            window.paint_layer(|window| {
                 let swatch_size = px(6.0);
                 let swatch_y = top_y - self.cache.ascent
                     + (self.cache.ascent + self.cache.descent - swatch_size) * 0.5;
@@ -1779,25 +1911,35 @@ impl Element for ScopeCursorTableElement {
 
                 // Header row (note: `text/primary` on `bg/inset` satisfies 4.5:1 in both themes).
                 self.cache
-                    .paint_str(point(cols[1], top_y), "Time", primary, window);
-                window.paint_quad(fill(
-                    Bounds::new(point(cols[2], swatch_y), size(swatch_size, swatch_size)),
-                    ch_a_col,
-                ));
+                    .paint_str(point(cols[1], top_y), "Time", primary, scope, window);
+                paint_quad_scoped(
+                    scope,
+                    window,
+                    fill(
+                        Bounds::new(point(cols[2], swatch_y), size(swatch_size, swatch_size)),
+                        ch_a_col,
+                    ),
+                );
                 self.cache.paint_str(
                     point(cols[2] + swatch_offset, top_y),
                     "Channel A",
                     primary,
+                    scope,
                     window,
                 );
-                window.paint_quad(fill(
-                    Bounds::new(point(cols[3], swatch_y), size(swatch_size, swatch_size)),
-                    ch_b_col,
-                ));
+                paint_quad_scoped(
+                    scope,
+                    window,
+                    fill(
+                        Bounds::new(point(cols[3], swatch_y), size(swatch_size, swatch_size)),
+                        ch_b_col,
+                    ),
+                );
                 self.cache.paint_str(
                     point(cols[3] + swatch_offset, top_y),
                     "Channel B",
                     primary,
+                    scope,
                     window,
                 );
 
@@ -1809,22 +1951,22 @@ impl Element for ScopeCursorTableElement {
                                  window: &mut Window| {
                     let y = top_y + row_h * row_idx as f32;
                     self.cache
-                        .paint_str(point(cols[0], y), label, primary, window);
+                        .paint_str(point(cols[0], y), label, primary, scope, window);
 
                     let mut tb = FixedText::<32>::new();
                     format_si_time(&mut tb, t_val);
                     self.cache
-                        .paint_str(point(cols[1], y), tb.as_str(), primary, window);
+                        .paint_str(point(cols[1], y), tb.as_str(), primary, scope, window);
 
                     let mut ab = FixedText::<32>::new();
                     format_voltage(&mut ab, va);
                     self.cache
-                        .paint_str(point(cols[2], y), ab.as_str(), primary, window);
+                        .paint_str(point(cols[2], y), ab.as_str(), primary, scope, window);
 
                     let mut bb = FixedText::<32>::new();
                     format_voltage(&mut bb, vb);
                     self.cache
-                        .paint_str(point(cols[3], y), bb.as_str(), primary, window);
+                        .paint_str(point(cols[3], y), bb.as_str(), primary, scope, window);
                 };
 
                 paint_row(1, "T1", c.t1_s, c.va1, c.vb1, window);
@@ -1860,6 +2002,7 @@ pub struct OscilloscopeView {
     scheduled: Rc<Cell<bool>>,
     renders: u64,
     paints: Rc<Cell<u64>>,
+    paint_scope: Option<Rc<dyn InstrumentPaintScope>>,
 }
 
 impl OscilloscopeView {
@@ -1888,6 +2031,7 @@ impl OscilloscopeView {
             scheduled: Rc::new(Cell::new(false)),
             renders: 0,
             paints: Rc::new(Cell::new(0)),
+            paint_scope: None,
         }
     }
 
@@ -2014,6 +2158,10 @@ impl OscilloscopeView {
             self.reset_scheduler();
             cx.notify();
         }
+    }
+
+    pub fn set_paint_scope(&mut self, scope: Option<Rc<dyn InstrumentPaintScope>>) {
+        self.paint_scope = scope;
     }
 
     pub fn rate(&self) -> InstrumentRate {
@@ -2595,7 +2743,8 @@ impl Render for OscilloscopeView {
         }
         self.ensure_glyph_caches(window);
 
-        scope_paint(0, || {
+        let paint_scope = self.paint_scope.as_deref();
+        scope_paint(0, paint_scope, || {
             if self.pending_tick {
                 self.pending_tick = false;
                 self.tick = self.tick.wrapping_add(1);
@@ -2648,6 +2797,7 @@ impl Render for OscilloscopeView {
             state: self.state.clone(),
             theme,
             cache: glyph_cache.clone(),
+            paint_scope: self.paint_scope.clone(),
         };
 
         let screen = no_pointer_focus(div().id("scope-screen"))
@@ -2689,6 +2839,7 @@ impl Render for OscilloscopeView {
                 theme,
                 label_cache: screen_label_cache,
                 paints: self.paints.clone(),
+                paint_scope: self.paint_scope.clone(),
             });
 
         let cursor_row = div()
@@ -2710,6 +2861,7 @@ impl Render for OscilloscopeView {
                         state: self.state.clone(),
                         theme,
                         cache: glyph_cache,
+                        paint_scope: self.paint_scope.clone(),
                     }),
             )
             .child(
