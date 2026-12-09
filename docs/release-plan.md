@@ -285,3 +285,10 @@ Newest last.
   The worker refuses a library path it cannot make absolute on Windows. The Windows replacement
   test now swaps the worker-side runtime DLLs for invalid files, so it proves search precedence.
   `SK4` checks reject non-finite values. The README lead image uses a repository URL.
+- **2026-12-08 · third review round:** The macOS audit now reads dependencies from the
+  `LC_LOAD_DYLIB`-family load commands of `otool -l` and never from `LC_ID_DYLIB`, the
+  libngspice self-name exception is gone from the allowlist, and a binary with no dependency
+  load command fails (verified with a dylib linking an external `@rpath/libngspice.0.dylib` and
+  with a stubbed ID-only listing). `check-mingw-licences.ps1` requires the licence directory to be
+  `mingw-runtime-<package>` for the package on the same line. The Windows smoke test reports the
+  DLL precedence check as skipped when a bundle ships no MinGW runtime DLLs.

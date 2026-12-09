@@ -44,15 +44,20 @@ foreach ($dll in $RuntimeDlls) {
     $null = $line -match $pattern
     $package = $Matches[1]
     $version = $Matches[2]
-    $licDir = Join-Path $NgspiceDir "licenses\$($Matches[3])"
+    $dirName = $Matches[3]
     $expected = [int]$Matches[4]
+    # The licence directory must be the one of the package named on the same line.
+    if ($dirName -ne "mingw-runtime-$package") {
+        throw "$($dll.Name): notice names package $package but points at licenses\$dirName"
+    }
+    $licDir = Join-Path $NgspiceDir "licenses\$dirName"
     $files = @(Get-ChildItem -Path $licDir -Recurse -File -ErrorAction SilentlyContinue)
     if ($files.Count -eq 0 -or $files.Count -ne $expected) {
-        throw "$($dll.Name): expected $expected licence files of $package $version in licenses\$($Matches[3]), found $($files.Count)"
+        throw "$($dll.Name): expected $expected licence files of $package $version in licenses\$dirName, found $($files.Count)"
     }
     $empty = @($files | Where-Object { $_.Length -eq 0 })
     if ($empty.Count -gt 0) {
-        throw "$($dll.Name): empty licence file(s) in licenses\$($Matches[3]): $($empty.Name -join ', ')"
+        throw "$($dll.Name): empty licence file(s) in licenses\${dirName}: $($empty.Name -join ', ')"
     }
     Write-Host "PASS  $($dll.Name): $package $version, $expected licence files"
 }

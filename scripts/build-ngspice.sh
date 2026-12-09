@@ -72,8 +72,9 @@ ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|l
 # libsndfile, libsamplerate, Tcl, X11) leaked into the build. NEEDED/ldd already catch the
 # libraries; this catches a mis-detected module whose library was resolved some other way.
 FORBIDDEN_SYMBOL_REGEX='^_?(klu_|fftw_|fftwf_|GOMP_|omp_|readline$|rl_|add_history$|sf_open$|sf_command$|src_process$|src_new$|Tcl_|XOpenDisplay$)'
-# macOS: system C/C++ runtime plus the library's own install name.
-ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
+# macOS: system C/C++ runtime only. The library's own install name (LC_ID_DYLIB) is not a
+# dependency and is never matched against this list.
+ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib)$'
 # macOS worker: any Apple system library; anything else (Homebrew, MacPorts, ...) fails.
 ALLOWED_MACOS_WORKER_REGEX='^(/usr/lib/[^ ]+\.dylib|/System/Library/[^ ]+)$'
 
@@ -209,8 +210,10 @@ audit_macos_binary() {
   echo "=== $(basename "$file") ($kind; macOS) ==="
   printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
   # Fail closed: the audit only passes on a binary it could actually inspect. `otool` exits zero
-  # on a non-object file, so require a Mach-O file and at least one dependency (every Mach-O
-  # executable or dylib links libSystem).
+  # on a non-object file, so require a Mach-O file and at least one dependency load command
+  # (every Mach-O executable or dylib links libSystem). Dependencies come from the
+  # LC_LOAD_DYLIB-family load commands of `otool -l`, never from LC_ID_DYLIB (the library's own
+  # install name, which `otool -L` lists like a dependency).
   local kind_line deps listing
   kind_line="$(file -b "$file" 2>&1 || true)"
   case "$kind_line" in
@@ -220,16 +223,19 @@ audit_macos_binary() {
       return 1
       ;;
   esac
-  echo "--- otool -L ---"
-  if ! listing="$(otool -L "$file" 2>&1)"; then
-    printf '%s\n' "$listing"
-    echo "FAIL: otool -L failed for $(basename "$file")"
+  if ! listing="$(otool -l "$file" 2>&1)" || printf '%s\n' "$listing" | grep -q 'is not an object file'; then
+    printf '%s\n' "$listing" | head -n 5
+    echo "FAIL: otool -l failed for $(basename "$file")"
     return 1
   fi
-  printf '%s\n' "$listing"
-  deps="$(printf '%s\n' "$listing" | tail -n +2 | awk 'NF { print $1 }')"
-  if [ -z "$deps" ] || printf '%s\n' "$listing" | grep -q 'is not an object file'; then
-    echo "FAIL: otool -L listed no dependencies for $(basename "$file"); the audit cannot verify it"
+  deps="$(printf '%s\n' "$listing" | awk '
+    $1 == "cmd" { dep = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/) }
+    $1 == "name" && dep { print $2; dep = 0 }
+  ')"
+  echo "--- dependency load commands (otool -l) ---"
+  printf '%s\n' "$deps"
+  if [ -z "$deps" ]; then
+    echo "FAIL: $(basename "$file") has no dependency load commands; the audit cannot verify it"
     return 1
   fi
   if [ "$kind" = "worker" ]; then

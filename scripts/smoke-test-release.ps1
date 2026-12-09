@@ -190,7 +190,12 @@ try {
                 Move-Item (Join-Path $Moved $dll.Name) $dll.FullName
             }
         }
-        Pass "OMNIA_NGSPICE_LIB replacement used its own runtime DLLs over $RuntimeCount invalid same-name DLLs beside the worker (LGPLv2.1 s.6)"
+        Pass "OMNIA_NGSPICE_LIB replacement library used with the bundled one removed (LGPLv2.1 s.6)"
+        if ($RuntimeCount -gt 0) {
+            Pass "replacement used its own runtime DLLs over $RuntimeCount invalid same-name DLLs beside the worker"
+        } else {
+            Write-Host "SKIP  DLL search-precedence check: this bundle ships no MinGW runtime DLLs"
+        }
 
         # 7. Desktop application launch (bounded by --frames).
         if ($env:OMNIA_HEADLESS_CI) {
