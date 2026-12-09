@@ -763,7 +763,8 @@ def run_invariants(bench, sim_bench, worker, ngspice_lib, output):
         ),
         (
             "app_sim_gate_s3",
-            [cargo, "test", "--release", "--locked", "-p", "omnia-app", "--test", "sim_gate_s3"],
+            # Dev profile keeps debug_assertions enabled so GPUI debug_selector() is active; target/release stays untouched.
+            [cargo, "test", "--locked", "-p", "omnia-app", "--test", "sim_gate_s3"],
         ),
         (
             "cli_sim_mcp",
@@ -1071,7 +1072,7 @@ def validate_b4_report(report, case, scale, viewport):
     metrics = report["metrics"]
     p99 = metric(metrics["frame_ms"]["p99"])
     work_max = metric(metrics["frame_ms"]["max"])
-    max_frame = metric(metrics["max_frame_ms"])
+    max_frame = metric(metrics["max_frame_ms"]) if "max_frame_ms" in metrics else work_max
     if not 0 < p99 <= work_max:
         raise ValueError(f"invalid frame p99/max: {p99}, {work_max}")
     ours_max = metric(metrics["allocs_per_frame"]["ours"]["max"])
