@@ -39,7 +39,7 @@ ROADMAP.md's "Decisions still open" is updated to match.
 | Windows 10/11 x86_64 (MSVC build, MSYS2 UCRT64 `libngspice-0.dll`) | **Supported (`RQ1`, 2026-12-09)** | `omnia-<ver>-windows-x86_64.msi` (WiX v5) and `.zip` | `SD12` bundle with exempt MinGW runtime DLLs | Release workflow on `windows-latest` (headless); owner desktop clean install (`RC9`) |
 | Linux x86_64 (glibc `ubuntu-latest`, Wayland, Vulkan) | **Supported (`RQ1`, 2026-12-09)**; Wayland only | `omnia-<ver>-linux-x86_64.tar.gz` | `SD12` bundle, `libngspice.so` | Release workflow on `ubuntu-latest` (headless); Orion desktop clean install (`RC9`) |
 | macOS 13.0+ arm64 (Apple silicon) | **Supported (`RQ1`, 2026-12-08 & 2026-12-09)** | `omnia-<ver>-macos-arm64.dmg` (`Omnia.app`) and `.tar.gz` | `SD12` recipe, `libngspice.dylib` (`@loader_path/libngspice.dylib`) | Release workflow on `macos-latest` (headless); owner desktop clean install (`RC9`) |
-| macOS 13.0+ x86_64 (Intel) | **Supported (`RQ1`, 2026-12-09)** | `omnia-<ver>-macos-x86_64.dmg` (`Omnia.app`) and `.tar.gz` | `SD12` recipe, `libngspice.dylib` (`@loader_path/libngspice.dylib`) | Release workflow on `macos-15-intel` (headless); owner clean install if hardware available (`RC9`) |
+| macOS 13.0+ x86_64 (Intel) | **Supported (`RQ1`, 2026-12-09)** | `omnia-<ver>-macos-x86_64.dmg` (`Omnia.app`) and `.tar.gz` | `SD12` recipe, `libngspice.dylib` (`@loader_path/libngspice.dylib`) | Release workflow on `macos-15-intel` (headless); owner desktop clean install on Intel hardware (`RC9`) |
 
 Performance budgets are certified only on the Orion reference machine (AGENTS.md hard rule 3);
 a platform's presence in this matrix says nothing about budgets.
@@ -184,7 +184,7 @@ closes.
 | `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated deterministically from `Cargo.lock` by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--verify` in `ci.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
 | `RC7` | File compatibility checked | Agent, owner (`RQ5`) | **Open (`RQ5` decided 2026-12-09):** Files saved by earlier releases and committed v2, v3 and v4 fixtures open in `0.1.0`; compatibility promise written into the release notes |
 | `RC8` | Reference circuits validated | CI | **Open:** `crates/omnia-cli/tests/release_examples.rs` and the simulation gates pass in `ci.yml` with `OMNIA_NGSPICE_REQUIRED=1`; the smoke test passes on every `.msi`, `.dmg`, `.zip` and `.tar.gz` |
-| `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`) and on macOS (`.dmg`), from the candidate packages, with notes recorded |
+| `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`), on Apple silicon macOS (`arm64` `.dmg`) and on Intel macOS (`x86_64` `.dmg`), from the candidate packages, with notes recorded |
 | `RC10` | Documentation matches the packages | Agent | **Updated (verify on final candidate):** README.md, QUICKSTART.md, this plan's limitations (section 9) and the examples README describe what `0.1.0` ships |
 | `RC12` | macOS release hygiene | Agent, owner (`RQ3`/`RQ4`) | **Implemented (verify in CI):** `libngspice.dylib` install name set to `@loader_path/libngspice.dylib` (checked by `smoke-test-release.sh`), `Omnia.app` + `.dmg` built for both `arm64` and `x86_64` with `MACOSX_DEPLOYMENT_TARGET=13.0` and `brand/omnia.icns`, `-psn_*` ignored in `omnia-app`, and unsigned/unnotarised status documented under `RQ3` |
 | `RC11` | Version, tag and publication | Owner | **Open:** Version `0.1.0` confirmed in `Cargo.toml` (`RQ5`), tag `v0.1.0` pushed, draft release reviewed (`.msi`, `.dmg`, `.zip`, `.tar.gz`, `SHA256SUMS.txt`, notes) and published by the owner |
@@ -210,8 +210,9 @@ Measured on macOS (Apple M1 Max, local build; certifies nothing): bridge 6.66667
 
 Run on a machine, or a fresh user account, that has never had Omnia, a Rust toolchain or ngspice
 installed, at the desktop, with other applications closed. `RC9` requires running the primary
-platform package (Windows `.msi`, Linux `.tar.gz`, macOS `.dmg`) and also supports verifying the
-portable `.zip` / `.tar.gz` archives.
+platform package for each supported platform (Windows `.msi`, Linux `.tar.gz`, macOS `arm64`
+`.dmg`, and macOS `x86_64` `.dmg` on Intel hardware) and also supports verifying the portable
+`.zip` / `.tar.gz` archives.
 
 1. Download the candidate package (`.msi`, `.dmg`, `.zip` or `.tar.gz`). From a workflow run, its
    `<package>.sha256` comes with it; from the draft release, the release's combined
