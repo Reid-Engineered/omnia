@@ -84,7 +84,13 @@ if ($RustNotices -eq "" -and (Test-Path -PathType Leaf $GenNoticesScript)) {
     foreach ($candidate in @("python3", "python")) {
         $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
         if ($cmd) {
-            & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+            $savedPreference = $ErrorActionPreference
+            $ErrorActionPreference = "SilentlyContinue"
+            try {
+                & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+            } finally {
+                $ErrorActionPreference = $savedPreference
+            }
             if ($LASTEXITCODE -eq 0) { $Python = $cmd.Source; break }
         }
     }

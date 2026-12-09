@@ -289,7 +289,10 @@ Omnia's executables contain no LGPL code; `omnia-ngspice-worker` loads the libra
   `ngspice/BUILD-INFO.txt`) and the build recipe (`ngspice/source/build-ngspice.{sh,ps1}`);
 - `ngspice/REPLACING-LIBNGSPICE.txt` with the steps: replace the library file in `ngspice/` with
   a build of the same name (on Windows keeping the runtime DLLs it imports beside it), or set
-  `OMNIA_NGSPICE_LIB` to the replacement. No Omnia program is relinked.
+  `OMNIA_NGSPICE_LIB` to the replacement. No Omnia program is relinked. Inside a macOS
+  `Omnia.app` bundle, prefer `OMNIA_NGSPICE_LIB` so the bundle signature and
+  `ngspice/MANIFEST.sha256` remain intact, or re-sign the replacement library and outer `Omnia.app`
+  bundle after an in-place swap (`QUICKSTART.md`).
 
 On Windows the worker opens the library by absolute path with `LOAD_WITH_ALTERED_SEARCH_PATH`
 (`crates/omnia-ngspice-worker/src/ngspice.rs`), so the DLLs a replacement imports resolve from the

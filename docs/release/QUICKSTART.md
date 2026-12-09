@@ -149,8 +149,22 @@ printf '%s\n' \
 
 `libngspice` is a replaceable shared library under the LGPL v2.1, section 6. Read
 `ngspice/REPLACING-LIBNGSPICE.txt` (`Omnia.app/Contents/Resources/ngspice/REPLACING-LIBNGSPICE.txt`
-in `Omnia.app`): you can replace the file in `ngspice/` with your own build, or point the
-`OMNIA_NGSPICE_LIB` environment variable at it.
+in `Omnia.app`).
+
+- **Portable archives (`.zip` / `.tar.gz`) and Windows `.msi` installs:** replace the library in
+  `ngspice/` with your own build, or point the `OMNIA_NGSPICE_LIB` environment variable at it.
+- **macOS `Omnia.app` (`.dmg`):** point `OMNIA_NGSPICE_LIB` at your replacement library so the
+  app bundle's code signature and `ngspice/MANIFEST.sha256` remain intact. Modifying
+  `Omnia.app/Contents/Resources/ngspice/libngspice.dylib` in place invalidates the app's seal
+  (and `ngspice/MANIFEST.sha256`); if you replace it in place, ad-hoc sign the replacement and
+  re-sign the outer bundle before verifying:
+
+  ```sh
+  codesign --force --sign - /Applications/Omnia.app/Contents/Resources/ngspice/libngspice.dylib
+  codesign --force --sign - /Applications/Omnia.app
+  codesign --verify --strict /Applications/Omnia.app
+  ```
+
 `OMNIA_NGSPICE_WORKER` likewise overrides the worker program. Neither variable is needed for the
 bundled engine.
 
