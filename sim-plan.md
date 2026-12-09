@@ -485,6 +485,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - `THIRD_PARTY.md` records the exact `ngspice` version, checksum-pinned source tarball URL,
   reproducible build flags, and BSD-3-Clause + LGPLv2+ (`src/frontend/numparam`) licence
   notices, plus the pinned `RIS-C` attribution.
+- **Release platforms (owner, 2026-12-08):** macOS must be included as a supported platform,
+  beside Windows and Linux. The macOS bundle uses this recipe and the macOS branch of the
+  `build-ngspice.sh` linked-library audit (system libraries only); remaining platform questions
+  are `RQ1` in `docs/release-plan.md`.
 
 ### SD13 Structured errors and convergence diagnostics. DECIDED (HS1, 2026-11-23; amended per XD4)
 

@@ -806,7 +806,7 @@ must not depend on it.
 
 ```
 crates/omnia-app/src/
-  main.rs              args: [--frames N] [--home] [paths…]                          (U2.3)
+  main.rs              args: [--frames N] [--home] [paths…] | --version | --help        (U2.3; release)
   lib.rs               open_app, fonts, assets, globals                              (U1.1)
   theme.rs             ActiveTheme, ThemeChoice, color(), observe system appearance  (U1.1, U3.2)
   assets.rs            AssetSource over embedded Tabler icons                        (U1.2)

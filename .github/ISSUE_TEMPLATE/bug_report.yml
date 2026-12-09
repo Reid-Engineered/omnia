@@ -1,0 +1,87 @@
+name: Bug report
+description: Something in Omnia does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Check the known limitations in `docs/release-plan.md` first.
+        Attach the `.omnia` file if you can; remove anything you do not want to share.
+  - type: input
+    id: version
+    attributes:
+      label: Omnia version
+      description: Output of `omnia version` (or `omnia-app --version`), or the commit you built.
+      placeholder: omnia 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Omnia
+      options:
+        - Release archive (Windows .zip)
+        - Release archive (Linux .tar.gz)
+        - Release archive (macOS .tar.gz)
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name, version and architecture.
+      placeholder: Windows 11 23H2 x86_64 / Ubuntu 24.04 x86_64 / macOS 15.2 arm64
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU, driver and display session
+      description: GPU model and driver; on Linux also Wayland or X11 and the desktop environment. Display scale factor if relevant.
+      placeholder: Intel UHD 620, Mesa 24.2, Wayland (GNOME 46), 125 %
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Simulation engine
+      options:
+        - Not simulation-related
+        - ngspice
+        - RIS-C
+        - Both
+    validations:
+      required: true
+  - type: dropdown
+    id: analysis
+    attributes:
+      label: Analysis
+      options:
+        - Not simulation-related
+        - DC OP
+        - Transient
+        - AC Sweep
+        - DC Sweep
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From launch, or from opening the attached `.omnia` file.
+      placeholder: |
+        1. Open examples/rc-lowpass.omnia
+        2. Choose AC Sweep and press Run
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+      description: Include the exact error, ERC or simulator message text.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or command output
+      description: Terminal output, or the output of the `omnia` command that fails.
+      render: text

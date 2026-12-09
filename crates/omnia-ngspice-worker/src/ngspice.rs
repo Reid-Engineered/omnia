@@ -668,13 +668,44 @@ pub struct NgspiceLib {
     _not_sync: PhantomData<std::cell::Cell<()>>,
 }
 
+/// Opens the replaceable `libngspice` (`SD12`, LGPLv2.1 s.6).
+///
+/// On Windows the library is opened by absolute path with `LOAD_WITH_ALTERED_SEARCH_PATH`, so the
+/// DLLs it imports (the exempt MinGW runtimes) resolve from the library's own directory before
+/// the worker's directory: a replacement library in another directory uses the runtime DLLs
+/// beside it, not the bundled ones beside `omnia-ngspice-worker.exe` (`docs/release-plan.md`).
+///
+/// The absolute path is required: `LOAD_WITH_ALTERED_SEARCH_PATH` with a relative path has
+/// undefined search behaviour, so a path that cannot be made absolute is an error.
+///
+/// # Safety
+///
+/// Runs the library's initialisation routines, as [`Library::new`] does.
+unsafe fn open_library(path: &Path) -> Result<Library, String> {
+    #[cfg(windows)]
+    {
+        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as WinLibrary};
+        let absolute =
+            std::path::absolute(path).map_err(|e| format!("cannot make the path absolute: {e}"))?;
+        // SAFETY: forwarded to the caller (same contract as `Library::new`).
+        unsafe { WinLibrary::load_with_flags(&absolute, LOAD_WITH_ALTERED_SEARCH_PATH) }
+            .map(Library::from)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: forwarded to the caller.
+        unsafe { Library::new(path) }.map_err(|e| e.to_string())
+    }
+}
+
 impl NgspiceLib {
     /// Dynamically load `libngspice` and initialize callbacks.
     pub fn load(path: &Path) -> Result<Self, NgspiceError> {
         let guard = InstanceGuard::acquire()?;
 
         // SAFETY: Loading a configured replaceable `libngspice` shared library (`SD12`).
-        let lib = unsafe { Library::new(path) }
+        let lib = unsafe { open_library(path) }
             .map_err(|e| NgspiceError::init(format!("failed to load {}: {e}", path.display())))?;
 
         unsafe {

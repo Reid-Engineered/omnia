@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checksum-pinned SD12 libngspice build, linked-library audit and release-bundle packaging for
-# Linux (release target) and macOS (developer convenience; not an SD12 release target).
+# Linux and macOS (both release platforms; macOS added by the owner on 2026-12-08, docs/release-plan.md).
 # See sim-plan.md SD12, SINV11, SQ9 and sim-roadmap.md S1.6 / S4.2; the verified configure flags
 # come from docs/measurements/S0.3.md.
 #
@@ -72,8 +72,9 @@ ALLOWED_LINUX_REGEX='^(linux-vdso\.so\.[0-9]+|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|l
 # libsndfile, libsamplerate, Tcl, X11) leaked into the build. NEEDED/ldd already catch the
 # libraries; this catches a mis-detected module whose library was resolved some other way.
 FORBIDDEN_SYMBOL_REGEX='^_?(klu_|fftw_|fftwf_|GOMP_|omp_|readline$|rl_|add_history$|sf_open$|sf_command$|src_process$|src_new$|Tcl_|XOpenDisplay$)'
-# macOS (developer builds only): system C/C++ runtime plus the library's own install name.
-ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib|.*/libngspice(\.[0-9]+)?\.dylib)$'
+# macOS: system C/C++ runtime only. The library's own install name (LC_ID_DYLIB) is not a
+# dependency and is never matched against this list.
+ALLOWED_MACOS_LIB_REGEX='^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libc\+\+\.1\.dylib|/usr/lib/libc\+\+abi\.dylib|/usr/lib/libobjc\.A\.dylib|/usr/lib/libz\.1\.dylib)$'
 # macOS worker: any Apple system library; anything else (Homebrew, MacPorts, ...) fails.
 ALLOWED_MACOS_WORKER_REGEX='^(/usr/lib/[^ ]+\.dylib|/System/Library/[^ ]+)$'
 
@@ -185,7 +186,12 @@ audit_linux_binary() {
 
   if command -v nm >/dev/null 2>&1; then
     local syms
-    syms="$(nm -D --undefined-only "$file" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    local undefined
+    if ! undefined="$(nm -D --undefined-only "$file" 2>&1)"; then
+      echo "FAIL: nm -D failed for $(basename "$file"): $undefined"
+      return 1
+    fi
+    syms="$(printf '%s\n' "$undefined" | awk '{print $NF}' | sed 's/@.*//' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
     if [ -n "$syms" ]; then
       echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
       printf '  %s\n' $syms
@@ -201,24 +207,73 @@ audit_linux_binary() {
 
 audit_macos_binary() {
   local file="$1" kind="$2" status=0 regex bad
-  echo "=== $(basename "$file") ($kind; macOS developer build, not an SD12 release target) ==="
+  echo "=== $(basename "$file") ($kind; macOS) ==="
   printf '%s bytes  sha256 %s\n' "$(file_size "$file")" "$(sha256_file "$file")"
-  echo "--- otool -L ---"
-  otool -L "$file"
+  # Fail closed: the audit only passes on a binary it could actually inspect. `otool` exits zero
+  # on a non-object file, so require a Mach-O file and at least one dependency load command
+  # (every Mach-O executable or dylib links libSystem). Dependencies come from the
+  # LC_LOAD_DYLIB-family load commands of `otool -l`, never from LC_ID_DYLIB (the library's own
+  # install name, which `otool -L` lists like a dependency).
+  local kind_line deps listing
+  kind_line="$(file -b "$file" 2>&1 || true)"
+  case "$kind_line" in
+    *Mach-O*) ;;
+    *)
+      echo "FAIL: $(basename "$file") is not a Mach-O binary ($kind_line)"
+      return 1
+      ;;
+  esac
+  if ! listing="$(otool -l "$file" 2>&1)" || printf '%s\n' "$listing" | grep -q 'is not an object file'; then
+    printf '%s\n' "$listing" | head -n 5
+    echo "FAIL: otool -l failed for $(basename "$file")"
+    return 1
+  fi
+  deps="$(printf '%s\n' "$listing" | awk '
+    $1 == "cmd" { dep = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/) }
+    $1 == "name" && dep {
+      # The complete install name: everything between "name " and the trailing "(offset N)",
+      # so a name containing spaces is compared whole, never truncated to its first word.
+      line = $0
+      sub(/^[ \t]*name /, "", line)
+      sub(/ \(offset [0-9]+\)[ \t]*$/, "", line)
+      print line
+      dep = 0
+    }
+  ')"
+  echo "--- dependency load commands (otool -l) ---"
+  printf '%s\n' "$deps"
+  if [ -z "$deps" ]; then
+    echo "FAIL: $(basename "$file") has no dependency load commands; the audit cannot verify it"
+    return 1
+  fi
   if [ "$kind" = "worker" ]; then
     regex="$ALLOWED_MACOS_WORKER_REGEX"
   else
     regex="$ALLOWED_MACOS_LIB_REGEX"
   fi
-  bad="$(otool -L "$file" | tail -n +2 | awk '{ print $1 }' | grep -vE "$regex" || true)"
+  # A "." or ".." path component, or an empty one (including a trailing "/"), could leave the
+  # allowlisted system directories (for example /usr/lib/../../private/tmp/x.dylib) or name no
+  # library at all, so such a name always fails.
+  local dotted
+  dotted="$(printf '%s\n' "$deps" | grep -E '(^|/)\.\.?(/|$)|//|/$' || true)"
+  if [ -n "$dotted" ]; then
+    echo "FAIL: dependency names with '.', '..', empty or trailing-slash path components in $(basename "$file") (SD12/SINV11):"
+    printf '%s\n' "$dotted" | sed 's/^/  /'
+    status=1
+  fi
+  bad="$(printf '%s\n' "$deps" | grep -vE "$regex" || true)"
   if [ -n "$bad" ]; then
     echo "FAIL: non-allowlisted dynamic libraries in $(basename "$file") (SD12/SINV11):"
-    printf '  %s\n' $bad
+    printf '%s\n' "$bad" | sed 's/^/  /'
     status=1
   fi
   if command -v nm >/dev/null 2>&1; then
-    local syms
-    syms="$(nm -u "$file" 2>/dev/null | awk '{print $NF}' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
+    local syms undefined
+    if ! undefined="$(nm -u "$file" 2>&1)"; then
+      echo "FAIL: nm -u failed for $(basename "$file"): $undefined"
+      return 1
+    fi
+    syms="$(printf '%s\n' "$undefined" | awk '{print $NF}' | grep -E "$FORBIDDEN_SYMBOL_REGEX" || true)"
     if [ -n "$syms" ]; then
       echo "FAIL: $(basename "$file") imports symbols of a disallowed optional module (SD12):"
       printf '  %s\n' $syms

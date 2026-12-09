@@ -3,7 +3,7 @@
 Schematic capture and simulation, in the spirit of Multisim, rebuilt for today. The app is being written in Rust with GPUI.
 This repository holds the Rust workspace (`crates/`: app shell, canvas, document model, symbols, theme and benchmarks) alongside the design work: FigCraft mockups, brand assets and the generators that build them.
 
-![Workspace · Graphite](design/mockups/workspace-graphite.png)
+![Workspace · Graphite](https://github.com/Reid-Engineered/omnia/raw/main/design/mockups/workspace-graphite.png)
 
 ## Contents
 
@@ -16,7 +16,9 @@ See the [project roadmap](ROADMAP.md) for the overall path from the technical fo
 | `ROADMAP.md` | Product roadmap |
 | `canvas-plan.md`, `canvas-roadmap.md` | Canvas technical plan and task list |
 | `canvas-plan-prompt.md` | Original planning brief for the infinite-canvas workspace |
-| `docs/` | Measurements, spike results and reference notes |
+| `docs/` | Measurements, spike results and reference notes; `docs/release-plan.md` is the stage 5 release plan |
+| `examples/` | Example circuits (`examples/circuits/`) and plugin examples (`examples/plugins/`) |
+| `scripts/` | The `libngspice` build and audit, release packaging and release smoke tests |
 | `.github/wiki/` | Generator for the GitHub wiki, a read-only status view of the roadmaps rebuilt on each push to `main` |
 | `design/omnia.figcraft` | FigCraft document: Workspace, Home and First boot screens in the Graphite and Gray themes, the Mark component, and the logo and wordmark boards. Also the source of the theme tokens |
 | `design/mockups/` | Screen exports (Workspace, Home, First boot in both themes) |
@@ -26,6 +28,46 @@ See the [project roadmap](ROADMAP.md) for the overall path from the technical fo
 | `design/symbols.mjs` | Loads the vendored schematic symbols and icons and places them as vector paths |
 | `brand/` | The Omnia mark, the globe-O wordmark (Asimovian) and app icons as SVG |
 | `vendor/` | Third-party symbols, icons and fonts; see `THIRD_PARTY.md` |
+
+## Installing and running
+
+Release archives are built by [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml)
+for Windows x86_64 (`.zip`), Linux x86_64 (`.tar.gz`) and macOS on Apple silicon (`.tar.gz`). No
+release has been published yet: the exact OS versions, signing, distribution and the Rust crate
+licence notices are still open owner decisions, tracked with the checklist in the
+[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). An archive needs no installer: unpack it and run
+`omnia-app` (the desktop application) or `omnia` (the command-line tool). Its `QUICKSTART.md`
+covers checksums, first run, the bundled ngspice engine and how to replace `libngspice` under the
+LGPL v2.1, section 6.
+
+To build and run from source with the pinned toolchain (`rust-toolchain.toml`):
+
+```sh
+cargo build --release --locked -p omnia-app -p omnia-cli -p omnia-ngspice-worker
+target/release/omnia-app examples/circuits/rc-lowpass.omnia
+```
+
+The `ngspice` engine also needs a `libngspice` built by `scripts/build-ngspice.sh` (Linux, macOS)
+or `scripts/build-ngspice.ps1` (Windows), found beside `omnia-ngspice-worker` or named by
+`OMNIA_NGSPICE_LIB`; the `RIS-C` engine needs nothing else. `scripts/package-release.sh` and
+`scripts/package-release.ps1` build a release archive and, with `--smoke-test` / `-SmokeTest`,
+check it in a clean directory.
+
+## Example circuits
+
+[`examples/circuits/`](https://github.com/Reid-Engineered/omnia/blob/main/examples/circuits/README.md) holds the circuits shipped in release
+archives (as `examples/` there): a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`,
+−3 dB at 1 kHz) and a Wien bridge oscillator (`Transient`, about 720 Hz). Each is checked on every
+pull request on both engines.
+
+## Known limitations
+
+The [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md#9-known-v1-limitations) lists them. Among them: the
+Multimeter's current and resistance modes are not populated yet, the Linux build opens windows on
+Wayland only, the archives are unsigned (macOS Gatekeeper and Windows show warnings), and there is
+no file compatibility promise yet.
+
+Report problems with the [bug report form](https://github.com/Reid-Engineered/omnia/issues/new/choose).
 
 ## Rebuilding the design files
 
