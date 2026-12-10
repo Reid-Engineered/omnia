@@ -19,7 +19,7 @@ use crate::{
     widgets::{
         Icon, TextButton,
         button::no_pointer_focus,
-        text_field::{TextField, TextFieldEvent},
+        text_field::{TextField, TextFieldEvent, single_line},
     },
 };
 use gpui::{
@@ -72,8 +72,11 @@ pub enum FieldSlot {
 
 struct FieldState {
     field: Entity<TextField>,
-    /// The document's text for this field at the last sync; a draft differs from it.
+    /// The document's raw text for this field at the last sync.
     committed: SharedString,
+    /// What the single-line `TextField` widget displays for `committed`; draft detection
+    /// compares against this so display-only sanitization is never saved as a user edit.
+    displayed: SharedString,
     error: Option<SharedString>,
     _subscriptions: [Subscription; 2],
 }
@@ -160,6 +163,8 @@ pub struct PartInspector {
     mode: InspectorMode,
     panel: Option<PartPanel>,
     next_panel_id: u64,
+    /// Suppresses blur-triggered commits while an unsaved-changes modal owns focus (`UINV7`).
+    defer_blur_commit: bool,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -179,8 +184,70 @@ impl PartInspector {
             mode: InspectorMode::Empty,
             panel: None,
             next_panel_id: 1,
+            defer_blur_commit: false,
             renders: 0,
             theme_observer: ThemeObserver::default(),
+        }
+    }
+
+    /// Suppresses or re-enables blur-triggered commits while an unsaved-changes confirmation
+    /// dialog is open, so opening the modal does not silently mutate the document before the
+    /// user chooses Save, Don't Save, or Cancel (`UINV7`).
+    pub fn set_defer_blur_commit(&mut self, defer: bool) {
+        self.defer_blur_commit = defer;
+    }
+
+    /// Whether the inspector holds at least one valid, uncommitted field draft targeting
+    /// `document_id` (`UINV7`).
+    pub fn has_pending_valid_draft(&self, document_id: EntityId, cx: &App) -> bool {
+        let Some(panel) = self
+            .panel
+            .as_ref()
+            .filter(|panel| panel.document.entity_id() == document_id)
+        else {
+            return false;
+        };
+        let d = panel.document.read(cx);
+        let doc = d.doc().read(cx);
+        if d.state() == DocState::Loading
+            || doc.lineage() != panel.lineage
+            || doc.part_def_id(panel.part) != Some(panel.def_id)
+        {
+            return false;
+        }
+        let is_pending_valid = |slot: FieldSlot, state: &FieldState| {
+            let text = state.field.read(cx).text();
+            if text == state.displayed.as_ref() {
+                return false;
+            }
+            matches!(build_field_command(panel, &slot, text), Ok(Some(_)))
+        };
+        if is_pending_valid(FieldSlot::Designator, &panel.designator) {
+            return true;
+        }
+        if panel
+            .value
+            .as_ref()
+            .is_some_and(|state| is_pending_valid(FieldSlot::Value, state))
+        {
+            return true;
+        }
+        panel.params.iter().any(|row| match &row.control {
+            ParamControl::Field(state) => {
+                is_pending_valid(FieldSlot::Param(row.name.clone()), state)
+            }
+            _ => false,
+        })
+    }
+
+    /// Flushes valid pending drafts only when the active panel belongs to `document_id`.
+    pub fn flush_valid_drafts_for(&mut self, document_id: EntityId, cx: &mut Context<Self>) {
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.document.entity_id() == document_id)
+        {
+            self.flush_valid_drafts(cx);
         }
     }
 
@@ -300,7 +367,7 @@ impl PartInspector {
         let mut pending: Vec<(FieldSlot, Command, SharedString)> = Vec::new();
         let mut collect = |slot: FieldSlot, state: &FieldState| {
             let text = state.field.read(cx).text().to_owned();
-            if text == state.committed.as_ref() {
+            if text == state.displayed.as_ref() {
                 return;
             }
             if let Ok(Some((command, canonical))) = build_field_command(panel, &slot, &text) {
@@ -322,7 +389,9 @@ impl PartInspector {
                 && let Some(state) = self.field_state_mut(&slot)
                 && (applied || canonical == state.committed)
             {
+                let displayed: SharedString = single_line(&canonical).into_owned().into();
                 state.committed = canonical;
+                state.displayed = displayed;
                 state.error = None;
             }
         }
@@ -371,8 +440,35 @@ impl PartInspector {
                 if reuse {
                     self.refresh_panel(&snapshot, window, cx);
                 } else {
+                    // Preserve keyboard focus across a model switch on the same part (`UINV12`):
+                    // pointer clicks never focus variant rows (`no_pointer_focus`), so this
+                    // only triggers after keyboard activation.
+                    let focused_variant = self
+                        .panel
+                        .as_ref()
+                        .filter(|panel| {
+                            panel.document.entity_id() == snapshot.document.entity_id()
+                                && panel.part == snapshot.part
+                                && panel.lineage == snapshot.lineage
+                        })
+                        .and_then(|panel| {
+                            panel
+                                .variants
+                                .iter()
+                                .find(|variant| variant.focus.is_focused(window))
+                                .map(|variant| variant.source_id.clone())
+                        });
                     self.flush_valid_drafts(cx);
-                    self.panel = Some(self.build_panel(*snapshot, window, cx));
+                    let panel = self.build_panel(*snapshot, window, cx);
+                    if let Some(source_id) = focused_variant
+                        && let Some(variant) = panel
+                            .variants
+                            .iter()
+                            .find(|variant| variant.source_id == source_id)
+                    {
+                        window.focus(&variant.focus, cx);
+                    }
+                    self.panel = Some(panel);
                 }
             }
         }
@@ -451,6 +547,7 @@ impl PartInspector {
     ) -> FieldState {
         let field = cx.new(|cx| TextField::new(label, "", cx));
         field.update(cx, |field, cx| field.set_text(&text, window, cx));
+        let displayed: SharedString = field.read(cx).text().to_owned().into();
         let events = {
             let slot = slot.clone();
             cx.subscribe_in(
@@ -463,11 +560,14 @@ impl PartInspector {
         };
         let focus = field.read(cx).focus_handle(cx);
         let blur = cx.on_blur(&focus, window, move |this, window, cx| {
-            this.commit(panel_id, &slot, window, cx);
+            if !this.defer_blur_commit {
+                this.commit(panel_id, &slot, window, cx);
+            }
         });
         FieldState {
             field,
             committed: text,
+            displayed,
             error: None,
             _subscriptions: [events, blur],
         }
@@ -666,12 +766,12 @@ impl PartInspector {
                 let Some(state) = self.field_state_mut(slot) else {
                     return;
                 };
-                let committed = state.committed.clone();
+                let displayed = state.displayed.clone();
                 let had_error = state.error.take().is_some();
                 let field = state.field.clone();
                 field.update(cx, |field, cx| {
-                    if field.text() != committed.as_ref() {
-                        field.set_text(&committed, window, cx);
+                    if field.text() != displayed.as_ref() {
+                        field.set_text(&displayed, window, cx);
                     }
                     field.set_invalid(false, cx);
                 });
@@ -711,10 +811,10 @@ impl PartInspector {
             return;
         };
         let text = state.field.read(cx).text().to_owned();
-        if text == state.committed.as_ref() {
+        if text == state.displayed.as_ref() {
             return;
         }
-        let committed = state.committed.clone();
+        let displayed = state.displayed.clone();
         let built = build_field_command(panel, slot, &text);
         let result = match built {
             Ok(Some((command, canonical))) => self
@@ -738,10 +838,12 @@ impl PartInspector {
                 let had_error = state.error.take().is_some();
                 let field = state.field.clone();
                 if applied || canonical == state.committed {
-                    state.committed = canonical.clone();
+                    let next_displayed: SharedString = single_line(&canonical).into_owned().into();
+                    state.committed = canonical;
+                    state.displayed = next_displayed.clone();
                     field.update(cx, |field, cx| {
-                        if field.text() != canonical.as_ref() {
-                            field.set_text(&canonical, window, cx);
+                        if field.text() != next_displayed.as_ref() {
+                            field.set_text(&next_displayed, window, cx);
                         }
                         field.set_invalid(false, cx);
                     });
@@ -761,10 +863,10 @@ impl PartInspector {
                 }
             }
             Err(message) => {
-                let message = if committed.is_empty() {
+                let message = if displayed.is_empty() {
                     message
                 } else {
-                    format!("{message} Esc restores {committed}.")
+                    format!("{message} Esc restores {displayed}.")
                 };
                 let error = Some(SharedString::from(message));
                 if state.error != error {
@@ -826,8 +928,9 @@ impl PartInspector {
                 cx,
             )
             .unwrap_or(false);
-        // Resetting a parameter explicitly discards any dirty draft or inline error in its field
-        // so the subsequent refresh restores the definition default.
+        // Resetting a parameter transfers keyboard focus before the Reset button disappears
+        // (`UINV12`) and explicitly discards any dirty draft or inline error in its field so the
+        // subsequent refresh restores the definition default.
         if is_reset
             && applied
             && let Some(window) = window
@@ -835,19 +938,50 @@ impl PartInspector {
                 .panel
                 .as_ref()
                 .is_some_and(|panel| panel.id == panel_id)
-            && let Some(state) = self.field_state_mut(&FieldSlot::Param(name))
         {
-            let committed = state.committed.clone();
-            let had_error = state.error.take().is_some();
-            let field = state.field.clone();
-            field.update(cx, |field, cx| {
-                if field.text() != committed.as_ref() {
-                    field.set_text(&committed, window, cx);
+            let focus_target = self.panel.as_ref().and_then(|panel| {
+                let row = panel.params.iter().find(|row| row.name == name)?;
+                if !row.reset_focus.is_focused(window) {
+                    return None;
                 }
-                field.set_invalid(false, cx);
+                match &row.control {
+                    ParamControl::Field(state) => Some(state.field.read(cx).focus_handle(cx)),
+                    ParamControl::Bool { focus, .. } => Some(focus.clone()),
+                    ParamControl::Enum { variants, current } => {
+                        let resolved = document
+                            .read(cx)
+                            .doc()
+                            .read(cx)
+                            .resolved_param(part, &name)
+                            .and_then(|value| match value {
+                                ParamValue::Enum(selected) => Some(selected.clone()),
+                                _ => None,
+                            });
+                        let target_name = resolved.as_ref().unwrap_or(current);
+                        variants
+                            .iter()
+                            .find(|(variant, _)| variant == target_name)
+                            .or_else(|| variants.first())
+                            .map(|(_, focus)| focus.clone())
+                    }
+                }
             });
-            if had_error {
-                cx.notify();
+            if let Some(target) = focus_target {
+                window.focus(&target, cx);
+            }
+            if let Some(state) = self.field_state_mut(&FieldSlot::Param(name)) {
+                let displayed = state.displayed.clone();
+                let had_error = state.error.take().is_some();
+                let field = state.field.clone();
+                field.update(cx, |field, cx| {
+                    if field.text() != displayed.as_ref() {
+                        field.set_text(&displayed, window, cx);
+                    }
+                    field.set_invalid(false, cx);
+                });
+                if had_error {
+                    cx.notify();
+                }
             }
         }
     }
@@ -994,15 +1128,17 @@ fn refresh_field(
     if state.committed == text {
         return;
     }
-    let previous = std::mem::replace(&mut state.committed, text.clone());
+    let next_displayed: SharedString = single_line(&text).into_owned().into();
+    state.committed = text;
+    let previous_displayed = std::mem::replace(&mut state.displayed, next_displayed.clone());
     let current = state.field.read(cx).text().to_owned();
-    let is_clean = current == previous.as_ref();
-    let matches_next = current == text.as_ref();
+    let is_clean = current == previous_displayed.as_ref();
+    let matches_next = current == next_displayed.as_ref();
     if is_clean || matches_next {
         state.error = None;
         state.field.update(cx, |field, cx| {
             if !matches_next {
-                field.set_text(&text, window, cx);
+                field.set_text(&next_displayed, window, cx);
             }
             field.set_invalid(false, cx);
         });
@@ -1230,27 +1366,34 @@ impl PartInspector {
                     .child(row_label(row.label, active))
                     .child(
                         div()
-                            .id(SharedString::from(row.id))
+                            .id(SharedString::from(row.id.clone()))
                             .debug_selector(move || selector)
                             .flex_1()
                             .min_w_0()
-                            .relative()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
                             .font_family("Source Code Pro")
                             .text_size(px(11.5))
-                            .child(row.state.field.clone())
+                            .child({
+                                let input_selector = format!("{}-input", row.id);
+                                div()
+                                    .debug_selector(move || input_selector)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(row.state.field.clone())
+                            })
                             .when_some(row.unit, |cell, unit| {
+                                let unit_selector = format!("{}-unit", row.id);
                                 cell.child(
                                     div()
-                                        .absolute()
-                                        .right(px(10.0))
-                                        .top(px(0.0))
-                                        .bottom(px(0.0))
-                                        .flex()
-                                        .items_center()
+                                        .debug_selector(move || unit_selector)
+                                        .flex_none()
                                         .text_size(px(11.0))
-                                        // Gray `text/secondary` is 4.43:1 on `bg/inset`
-                                        // (UD20), so the unit inside a field is primary.
-                                        .text_color(theme::color(active.text_primary))
+                                        // On `bg/panel`, `text/secondary` keeps >=4.5:1 in both
+                                        // themes (UD20).
+                                        .text_color(theme::color(active.text_secondary))
                                         .child(unit),
                                 )
                             }),
@@ -3014,8 +3157,46 @@ mod workspace_tests {
             }),
             "omnia:opamp-jfet"
         );
+        // UINV12: keyboard model switch preserves focus on the corresponding variant row.
+        assert!(
+            cx.update(|window, cx| {
+                insp.read(cx)
+                    .panel
+                    .as_ref()
+                    .unwrap()
+                    .variants
+                    .iter()
+                    .find(|v| &*v.source_id == "omnia:opamp-jfet")
+                    .unwrap()
+                    .focus
+                    .is_focused(window)
+            }),
+            "keyboard model switch must preserve focus on the switched variant row"
+        );
+        // Pointer activation on a variant row must not steal focus from another control.
+        let designator = field(&h, FieldSlot::Designator, cx);
+        cx.update(|window, cx| {
+            let handle = designator.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+        click_on(cx, "inspector-variant-omnia:opamp-gp");
+        assert!(
+            cx.update(|window, cx| {
+                !insp
+                    .read(cx)
+                    .panel
+                    .as_ref()
+                    .unwrap()
+                    .variants
+                    .iter()
+                    .any(|v| v.focus.is_focused(window))
+            }),
+            "pointer model switch must not focus any variant row"
+        );
 
-        // 2. Reset button reachable via Tab and activated with Space.
+        // 2. Reset button reachable via Tab, activated with Space, and moves focus back to
+        // the parameter's field before Reset disappears (UINV12).
         select(&fx, &[ItemId::Part(r1)], cx);
         let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
         type_and(&res_field, "4.7k", "enter", cx);
@@ -3029,8 +3210,13 @@ mod workspace_tests {
         }));
         keys(cx, "space");
         assert_eq!(resistance(&fx, r1, cx).0, "10k");
+        assert!(
+            cx.update(|window, cx| res_field.read(cx).focus_handle(cx).is_focused(window)),
+            "resetting via keyboard moves focus to the parameter's field before Reset disappears"
+        );
 
-        // 3. Bool switch and Enum pills reachable via Tab and activated with Space/Enter.
+        // 3. Bool switch and Enum pills reachable via Tab and activated with Space/Enter;
+        // their Reset buttons also transfer focus back to the switch / default enum pill.
         select(&fx, &[ItemId::Part(custom)], cx);
         let designator = field(&h, FieldSlot::Designator, cx);
         cx.update(|window, cx| {
@@ -3045,12 +3231,44 @@ mod workspace_tests {
             cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "enabled").cloned()),
             Some(ParamValue::Bool(true))
         );
-        // Tab past Reset for Bool -> first Enum pill ("dc") -> second Enum pill ("ac").
-        keys(cx, "tab tab tab");
+        // Tab to Bool Reset -> Space resets Bool and moves focus back to Bool switch.
+        keys(cx, "tab");
+        keys(cx, "space");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "enabled").cloned()),
+            Some(ParamValue::Bool(false))
+        );
+        assert!(
+            cx.update(|window, cx| {
+                match &insp.read(cx).panel.as_ref().unwrap().params[0].control {
+                    ParamControl::Bool { focus, .. } => focus.is_focused(window),
+                    _ => false,
+                }
+            }),
+            "Bool reset transfers focus back to the Bool switch"
+        );
+        // Tab from Bool switch -> first Enum pill ("dc") -> second Enum pill ("ac").
+        keys(cx, "tab tab");
         keys(cx, "enter");
         assert_eq!(
             cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "mode").cloned()),
             Some(ParamValue::Enum("ac".into()))
+        );
+        // Tab to Enum Reset -> Space resets Enum to "dc" and focuses the "dc" pill.
+        keys(cx, "tab");
+        keys(cx, "space");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "mode").cloned()),
+            Some(ParamValue::Enum("dc".into()))
+        );
+        assert!(
+            cx.update(|window, cx| {
+                match &insp.read(cx).panel.as_ref().unwrap().params[1].control {
+                    ParamControl::Enum { variants, .. } => variants[0].1.is_focused(window),
+                    _ => false,
+                }
+            }),
+            "Enum reset transfers focus to the default selected pill"
         );
     }
 
@@ -3124,5 +3342,242 @@ mod workspace_tests {
                 "UB5: releasing a closed document does not render a closed Toolbox"
             );
         });
+    }
+
+    /// UINV7: a valid uncommitted inspector draft on a saved sheet counts as unsaved for
+    /// close and quit checks. Cancel leaves the document and draft untouched; Save commits
+    /// the draft before writing to disk; Don't Save discards without mutating the document.
+    #[gpui::test]
+    fn unsaved_changes_check_includes_pending_draft_for_close_and_quit(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "omnia-inspector-uinv7-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("saved.omnia");
+        let initial_bytes =
+            cx.update(|_, cx| crate::files::serialize_doc(fx.doc.read(cx)).unwrap().0);
+        std::fs::write(&path, &initial_bytes).unwrap();
+        cx.update(|_, cx| {
+            fx.document.update(cx, |doc, cx| {
+                doc.set_path(path.clone(), cx);
+                doc.mark_saved(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| fx.document.read(cx).is_modified(cx)));
+
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+
+        // An invalid draft does not mark a clean saved sheet dirty.
+        type_draft(&res_field, "not-a-number", cx);
+        assert!(
+            cx.update(|_, cx| h.workspace.read(cx).dirty_documents(cx).is_empty()),
+            "invalid draft must not mark clean doc dirty"
+        );
+
+        // A valid uncommitted draft marks the clean saved sheet dirty for close and quit.
+        type_draft(&res_field, "4.7k", cx);
+        assert!(!cx.update(|_, cx| fx.document.read(cx).is_modified(cx)));
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).dirty_documents(cx).len()),
+            1,
+            "pending valid draft included in dirty_documents"
+        );
+
+        // 1. Close -> Cancel leaves the document untouched and preserves the draft.
+        let rev = revision(&fx, cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("dialog-unsaved-cancel").is_some(),
+            "Ctrl+W prompts on pending valid draft"
+        );
+        click_on(cx, "dialog-unsaved-cancel");
+        assert_eq!(revision(&fx, cx), rev, "Cancel must not mutate Doc");
+        assert!(!cx.update(|_, cx| fx.document.read(cx).is_modified(cx)));
+        assert_eq!(text(&res_field, cx), "4.7k", "Cancel keeps the draft");
+        assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 1);
+
+        // 2. Close -> Save commits the valid draft before writing to disk and closes the tab.
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-unsaved-save").is_some());
+        click_on(cx, "dialog-unsaved-save");
+        for _ in 0..80 {
+            cx.run_until_parked();
+            if cx.update(|_, cx| h.workspace.read(cx).documents().is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            cx.update(|_, cx| h.workspace.read(cx).documents().is_empty()),
+            "tab closed after saving pending draft"
+        );
+        let saved_text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved_text.contains("4.7k"),
+            "saved file must contain the flushed draft: {saved_text}"
+        );
+
+        // 3. Close -> Don't Save discards the draft without mutating Doc or writing to disk.
+        let doc2 = cx
+            .update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)))
+            .expect("second tab opens");
+        cx.run_until_parked();
+        let fx2 = Fx {
+            document: doc2.clone(),
+            doc: cx.update(|_, cx| doc2.read(cx).doc().clone()),
+            overlay: cx.update(|_, cx| doc2.read(cx).canvas().read(cx).overlay().unwrap()),
+        };
+        let r2 = place(
+            &fx2,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        let path2 = dir.join("saved2.omnia");
+        let bytes2 = cx.update(|_, cx| crate::files::serialize_doc(fx2.doc.read(cx)).unwrap().0);
+        std::fs::write(&path2, &bytes2).unwrap();
+        cx.update(|_, cx| {
+            fx2.document.update(cx, |doc, cx| {
+                doc.set_path(path2.clone(), cx);
+                doc.mark_saved(cx);
+            });
+        });
+        cx.run_until_parked();
+        select(&fx2, &[ItemId::Part(r2)], cx);
+        let res_field2 = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_draft(&res_field2, "3.3k", cx);
+        let rev2 = revision(&fx2, cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-unsaved-dont-save").is_some());
+        click_on(cx, "dialog-unsaved-dont-save");
+        assert!(cx.update(|_, cx| h.workspace.read(cx).documents().is_empty()));
+        assert_eq!(revision(&fx2, cx), rev2, "Don't Save must not mutate Doc");
+        assert_eq!(resistance(&fx2, r2, cx).0, "10k");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A multiline Text parameter displayed in a single-line TextField must not be treated as
+    /// a user draft or saved as an override when switching parts without editing the field.
+    #[gpui::test]
+    fn multiline_text_param_is_not_overridden_without_user_edit(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let custom = place(&fx, "omnia:resistor", Pt { x: 0, y: 0 }, "K1", None, cx);
+        let other = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 6 * G, y: 0 },
+            "R2",
+            Some("10k"),
+            cx,
+        );
+        cx.update(|_, cx| {
+            let mut def = (*Catalog::builtin().to_embedded("omnia:resistor").unwrap()).clone();
+            def.source_id = "test:multiline-text".into();
+            def.name = "NotePart".into();
+            def.primary_param = None;
+            def.sim = EmbeddedSimBinding::None;
+            def.params = vec![omnia_doc::EmbeddedParamSpec {
+                name: "note".into(),
+                label: "Note".into(),
+                kind: ParamKind::Text,
+                default: ParamValue::Text("line 1\nline 2".into()),
+                optional: false,
+            }];
+            fx.doc.update(cx, |doc, cx| {
+                doc.apply(Command::SetPartDef {
+                    part: custom,
+                    to: Arc::new(def),
+                })
+                .expect("custom def applies");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        open_toolbox(&h, cx);
+
+        select(&fx, &[ItemId::Part(custom)], cx);
+        let note_field = field(&h, FieldSlot::Param("note".into()), cx);
+        assert_eq!(text(&note_field, cx), "line 1 line 2");
+        let rev = revision(&fx, cx);
+
+        // Switching parts without editing must not flush display-sanitized text as an override.
+        select(&fx, &[ItemId::Part(other)], cx);
+        assert_eq!(
+            revision(&fx, cx),
+            rev,
+            "untouched multiline field must not mutate Doc"
+        );
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "note").cloned()),
+            Some(ParamValue::Text("line 1\nline 2".into()))
+        );
+        assert!(cx.update(|_, cx| {
+            !fx.doc
+                .read(cx)
+                .part_params(custom)
+                .unwrap()
+                .contains_key("note")
+        }));
+
+        // An actual edit still commits normally.
+        select(&fx, &[ItemId::Part(custom)], cx);
+        let note_field = field(&h, FieldSlot::Param("note".into()), cx);
+        type_draft(&note_field, "edited note", cx);
+        select(&fx, &[ItemId::Part(other)], cx);
+        assert_eq!(revision(&fx, cx), rev + 1);
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "note").cloned()),
+            Some(ParamValue::Text("edited note".into()))
+        );
+    }
+
+    /// The unit suffix sits in its own cell beside the numeric TextField so long values and
+    /// the caret never overlap the unit label.
+    #[gpui::test]
+    fn unit_label_sits_outside_the_numeric_input_bounds(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let input = bounds(cx, "inspector-param-resistance-input");
+        let unit = bounds(cx, "inspector-param-resistance-unit");
+        assert!(
+            input.right() <= unit.left(),
+            "input right ({:?}) must not overlap unit left ({:?})",
+            input.right(),
+            unit.left()
+        );
     }
 }

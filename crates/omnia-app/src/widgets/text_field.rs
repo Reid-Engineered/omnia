@@ -9,8 +9,8 @@ use crate::{
     widgets::button::FOCUS_RING_WIDTH,
 };
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    App, Bounds, BoxShadow, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
+    Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Font, GlobalElementId, Hsla, InputPreference, InspectorElementId, Keystroke,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     Role, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, UTF16Selection,
@@ -333,7 +333,7 @@ fn utf16_to_byte(text: &str, offset: usize) -> usize {
     text.len()
 }
 
-fn single_line(text: &str) -> Cow<'_, str> {
+pub(crate) fn single_line(text: &str) -> Cow<'_, str> {
     // Each substitute has the same UTF-16 length as the original separator.
     // Native selections inside marked text therefore keep their offsets.
     const BREAKS: [char; 7] = [
@@ -533,7 +533,17 @@ impl Render for TextField {
             .border(px(FOCUS_RING_WIDTH))
             .map(|field| {
                 if self.invalid {
-                    field.border_color(theme::color(active.mark_conflict))
+                    field
+                        .border_color(theme::color(active.mark_conflict))
+                        .focus(|style| {
+                            style.shadow(vec![BoxShadow {
+                                color: theme::color(active.focus_ring),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(FOCUS_RING_WIDTH),
+                                inset: false,
+                            }])
+                        })
                 } else {
                     field
                         .border_color(theme::color(active.rule))

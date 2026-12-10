@@ -1312,6 +1312,12 @@ impl Workspace {
             self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
+        // Commit any valid pending inspector drafts for this document before serializing so
+        // Save (Ctrl+S, Save As, or Save in an unsaved-changes prompt) writes them to disk.
+        let inspector = sheet.inspector.clone();
+        inspector.update(cx, |inspector, cx| {
+            inspector.flush_valid_drafts_for(doc_handle.entity_id(), cx);
+        });
         let serialized = {
             let doc_entity = doc_handle.read(cx).doc().clone();
             let doc_ref = doc_entity.read(cx);
@@ -1476,13 +1482,13 @@ impl Workspace {
         else {
             return;
         };
-        let dirty = {
-            let doc = doc_handle.read(cx);
-            doc.state() != DocState::Loading && doc.is_modified(cx)
-        };
+        let dirty = self.document_has_unsaved_changes(&doc_handle, cx);
         if dirty {
             if let Some(sheet) = &mut self.sheet {
                 sheet.pending_close_dirty = Some(doc_handle.clone());
+                sheet
+                    .inspector
+                    .update(cx, |inspector, _| inspector.set_defer_blur_commit(true));
             }
             cx.emit(WorkspaceEvent::CloseDirty(doc_handle));
             return;
@@ -1502,6 +1508,10 @@ impl Workspace {
             && sheet.pending_close_dirty.as_ref() == Some(doc_handle)
         {
             sheet.pending_close_dirty = None;
+            let defer = sheet.pending_quit;
+            sheet
+                .inspector
+                .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
             true
         } else {
             false
@@ -1680,16 +1690,30 @@ impl Workspace {
         }
     }
 
-    /// All open documents with unsaved changes (`UD7`).
+    /// Whether `doc` has committed unsaved edits or a valid pending inspector draft (`UINV7`).
+    fn document_has_unsaved_changes(&self, doc: &Entity<Document>, cx: &App) -> bool {
+        let d = doc.read(cx);
+        if d.state() == DocState::Loading {
+            return false;
+        }
+        if d.is_modified(cx) {
+            return true;
+        }
+        self.sheet.as_ref().is_some_and(|sheet| {
+            sheet
+                .inspector
+                .read(cx)
+                .has_pending_valid_draft(doc.entity_id(), cx)
+        })
+    }
+
+    /// All open documents with unsaved changes, including valid pending inspector drafts (`UD7`, `UINV7`).
     pub fn dirty_documents(&self, cx: &App) -> Vec<Entity<Document>> {
         self.sheet.as_ref().map_or_else(Vec::new, |sheet| {
             sheet
                 .documents
                 .iter()
-                .filter(|doc| {
-                    let d = doc.read(cx);
-                    d.state() != DocState::Loading && d.is_modified(cx)
-                })
+                .filter(|doc| self.document_has_unsaved_changes(doc, cx))
                 .cloned()
                 .collect()
         })
@@ -1736,6 +1760,9 @@ impl Workspace {
         let items = self.unsaved_items(dirty, cx);
         if let Some(sheet) = &mut self.sheet {
             sheet.pending_quit = true;
+            sheet
+                .inspector
+                .update(cx, |inspector, _| inspector.set_defer_blur_commit(true));
         }
         cx.emit(WorkspaceEvent::QuitDirty(items));
     }
@@ -1754,13 +1781,31 @@ impl Workspace {
         else {
             return;
         };
+        let defer = self.sheet.as_ref().is_some_and(|sheet| sheet.pending_quit);
         match choice {
-            UnsavedChoice::Cancel => self.cancel_pending_close_flow_for(&doc_handle),
+            UnsavedChoice::Cancel => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
+            }
             UnsavedChoice::DontSave => {
                 self.cancel_pending_close_flow_for(&doc_handle);
                 self.force_close_document(&doc_handle, window, cx);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::Save => {
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
                 let state = self.sheet.as_ref().and_then(|sheet| {
                     sheet
                         .documents
@@ -1796,15 +1841,34 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.clear_pending_quit();
+        let defer = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.pending_close_dirty.is_some());
         match choice {
             UnsavedChoice::Cancel => {
                 self.cancel_pending_close_flow();
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::DontSave => {
                 self.cancel_pending_close_flow();
                 self.finish_quit(window, cx);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::Save => {
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
                 let dirty = self.dirty_documents(cx);
                 if dirty.is_empty() {
                     self.finish_quit(window, cx);
@@ -1893,7 +1957,7 @@ impl Workspace {
             };
             let doc_state = self.sheet.as_ref().and_then(|sheet| {
                 (sheet.documents.iter().any(|d| d == &doc_handle)
-                    && doc_handle.read(cx).is_modified(cx))
+                    && self.document_has_unsaved_changes(&doc_handle, cx))
                 .then(|| doc_handle.read(cx).state())
             });
             match doc_state {
