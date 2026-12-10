@@ -125,10 +125,23 @@ impl TextField {
 
     /// Load a value and place the caret at the end without emitting Changed.
     pub fn set_text(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
+        self.set_text_in(text, Some(window), cx);
+    }
+
+    pub(crate) fn set_text_in(
+        &mut self,
+        text: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let text = single_line(text);
         self.replace(0..self.text.len(), &text);
         self.marked = None;
-        self.input_changed(window, cx);
+        if let Some(window) = window {
+            self.input_changed(window, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn selection(&self) -> Range<usize> {

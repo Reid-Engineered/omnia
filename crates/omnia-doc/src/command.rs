@@ -7820,7 +7820,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(crate::proptest_config(64))]
 
         /// INV1/PD8/PINV12 property: any sequence of single-part definition switches and
         /// parameter edits keeps every instance valid, touches only the targeted part, and

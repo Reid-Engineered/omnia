@@ -1316,7 +1316,7 @@ impl Workspace {
         // Save (Ctrl+S, Save As, or Save in an unsaved-changes prompt) writes them to disk.
         let inspector = sheet.inspector.clone();
         inspector.update(cx, |inspector, cx| {
-            inspector.flush_valid_drafts_for(doc_handle.entity_id(), cx);
+            inspector.flush_valid_drafts_for(doc_handle.entity_id(), Some(window), cx);
         });
         let serialized = {
             let doc_entity = doc_handle.read(cx).doc().clone();
@@ -1424,12 +1424,12 @@ impl Workspace {
                     .and_then(|sheet| sheet.pending_close_flow.take());
                 match flow {
                     Some(PendingCloseFlow::CloseTabAfterSave(_))
-                        if !doc_handle.read(cx).is_modified(cx) =>
+                        if !self.document_has_unsaved_changes(doc_handle, cx) =>
                     {
                         self.force_close_document(doc_handle, window, cx);
                     }
                     Some(PendingCloseFlow::QuitAfterSaveAll { queue, .. })
-                        if !doc_handle.read(cx).is_modified(cx) =>
+                        if !self.document_has_unsaved_changes(doc_handle, cx) =>
                     {
                         if let Some(sheet) = &mut self.sheet {
                             sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
@@ -3273,7 +3273,7 @@ impl Workspace {
             if !docks.toolbox {
                 sheet
                     .inspector
-                    .update(cx, |inspector, cx| inspector.flush_valid_drafts(cx));
+                    .update(cx, |inspector, cx| inspector.flush_valid_drafts(None, cx));
             }
             // Selection-target events flow only while the inspector can show them (UB5).
             for document in sheet.documents.clone() {
@@ -3743,10 +3743,11 @@ impl Workspace {
                 if let RecoveryOrigin::Path(orig_path) = &entry.meta.origin {
                     let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
                         sheet.documents.iter().any(|other| {
-                            let dup = other.read(cx);
-                            dup.path().is_some_and(|p| files::paths_match(p, orig_path))
-                                && dup.state() != DocState::Loading
-                                && dup.is_modified(cx)
+                            other
+                                .read(cx)
+                                .path()
+                                .is_some_and(|p| files::paths_match(p, orig_path))
+                                && self.document_has_unsaved_changes(other, cx)
                         })
                     });
                     if dup_dirty {
@@ -3998,8 +3999,7 @@ impl Workspace {
                         });
                         if let Some(dup_idx) = existing_idx {
                             let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
-                                let dup = sheet.documents[dup_idx].read(cx);
-                                dup.state() != DocState::Loading && dup.is_modified(cx)
+                                self.document_has_unsaved_changes(&sheet.documents[dup_idx], cx)
                             });
                             if dup_dirty {
                                 let conflict_path = orig_path.clone();
@@ -4615,9 +4615,17 @@ impl Render for Workspace {
         let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
             canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
         });
+        let inspector_for_sheet = sheet.inspector.clone();
         let sheet_area = div()
             .id("sheet-area")
             .debug_selector(|| "sheet-area".to_owned())
+            .capture_any_mouse_down(move |event, window, cx| {
+                if event.button == gpui::MouseButton::Left {
+                    inspector_for_sheet.update(cx, |inspector, cx| {
+                        inspector.flush_valid_drafts(Some(window), cx);
+                    });
+                }
+            })
             .relative()
             .flex_1()
             .min_w_0()

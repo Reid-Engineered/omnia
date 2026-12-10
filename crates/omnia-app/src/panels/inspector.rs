@@ -30,6 +30,7 @@ use gpui::{
 use omnia_doc::{
     Command, DocLineage, EmbeddedPartDef, EmbeddedSimBinding, ItemId, ParamKind, ParamValue,
     Params, PartDefId, PartId, PrimitiveKind, TextField as DocTextField, parse_value,
+    part_def::MAX_PARAM_STRING_BYTES,
 };
 use omnia_parts::{Catalog, PartQuery, rail_default_name};
 use omnia_symbols::{SymbolId, SymbolLibrary};
@@ -241,13 +242,18 @@ impl PartInspector {
     }
 
     /// Flushes valid pending drafts only when the active panel belongs to `document_id`.
-    pub fn flush_valid_drafts_for(&mut self, document_id: EntityId, cx: &mut Context<Self>) {
+    pub fn flush_valid_drafts_for(
+        &mut self,
+        document_id: EntityId,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .panel
             .as_ref()
             .is_some_and(|panel| panel.document.entity_id() == document_id)
         {
-            self.flush_valid_drafts(cx);
+            self.flush_valid_drafts(window, cx);
         }
     }
 
@@ -333,7 +339,7 @@ impl PartInspector {
         let same_document = self.document.as_ref().map(Entity::entity_id)
             == document.as_ref().map(Entity::entity_id);
         if !same_document {
-            self.flush_valid_drafts(cx);
+            self.flush_valid_drafts(None, cx);
             self.document = document;
         }
         let key = self.current_key(cx);
@@ -344,8 +350,9 @@ impl PartInspector {
     }
 
     /// Applies any valid, uncommitted field drafts on the active panel to the document that
-    /// produced those fields. Invalid drafts are skipped and leave the document untouched.
-    pub fn flush_valid_drafts(&mut self, cx: &mut Context<Self>) {
+    /// produced those fields, normalizing each committed widget to its canonical text. Invalid
+    /// or refused drafts are skipped and leave the widget and document untouched.
+    pub fn flush_valid_drafts(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.as_ref() else {
             return;
         };
@@ -391,8 +398,19 @@ impl PartInspector {
             {
                 let displayed: SharedString = single_line(&canonical).into_owned().into();
                 state.committed = canonical;
-                state.displayed = displayed;
-                state.error = None;
+                state.displayed = displayed.clone();
+                let had_error = state.error.take().is_some();
+                let field = state.field.clone();
+                let win_ref = window.as_deref();
+                field.update(cx, |field, cx| {
+                    if field.text() != displayed.as_ref() {
+                        field.set_text_in(&displayed, win_ref, cx);
+                    }
+                    field.set_invalid(false, cx);
+                });
+                if had_error {
+                    cx.notify();
+                }
             }
         }
     }
@@ -420,12 +438,12 @@ impl PartInspector {
         self.key = key;
         match self.snapshot(cx) {
             Snapshot::Empty => {
-                self.flush_valid_drafts(cx);
+                self.flush_valid_drafts(Some(window), cx);
                 self.mode = InspectorMode::Empty;
                 self.panel = None;
             }
             Snapshot::Summary(count) => {
-                self.flush_valid_drafts(cx);
+                self.flush_valid_drafts(Some(window), cx);
                 self.mode = InspectorMode::Summary { count };
                 self.panel = None;
             }
@@ -440,26 +458,60 @@ impl PartInspector {
                 if reuse {
                     self.refresh_panel(&snapshot, window, cx);
                 } else {
-                    // Preserve keyboard focus across a model switch on the same part (`UINV12`):
-                    // pointer clicks never focus variant rows (`no_pointer_focus`), so this
-                    // only triggers after keyboard activation.
-                    let focused_variant = self
-                        .panel
-                        .as_ref()
-                        .filter(|panel| {
-                            panel.document.entity_id() == snapshot.document.entity_id()
-                                && panel.part == snapshot.part
-                                && panel.lineage == snapshot.lineage
-                        })
-                        .and_then(|panel| {
-                            panel
-                                .variants
-                                .iter()
-                                .find(|variant| variant.focus.is_focused(window))
-                                .map(|variant| variant.source_id.clone())
-                        });
-                    self.flush_valid_drafts(cx);
-                    let panel = self.build_panel(*snapshot, window, cx);
+                    self.flush_valid_drafts(Some(window), cx);
+                    // When rebuilding for the same part after a definition change (e.g. Undo
+                    // of SetPartDef or a keyboard model switch), preserve keyboard focus and
+                    // any unsubmitted field drafts on matching slots (`UINV12`, `ui-plan.md`).
+                    let same_part = self.panel.as_ref().filter(|panel| {
+                        panel.document.entity_id() == snapshot.document.entity_id()
+                            && panel.part == snapshot.part
+                            && panel.lineage == snapshot.lineage
+                    });
+                    let focused_variant = same_part.and_then(|panel| {
+                        panel
+                            .variants
+                            .iter()
+                            .find(|variant| variant.focus.is_focused(window))
+                            .map(|variant| variant.source_id.clone())
+                    });
+                    let mut carried_drafts: Vec<(FieldSlot, String, Option<SharedString>, bool)> =
+                        Vec::new();
+                    if let Some(old_panel) = same_part {
+                        let mut capture = |slot: FieldSlot, state: &FieldState| {
+                            let text = state.field.read(cx).text().to_owned();
+                            if text != state.displayed.as_ref() {
+                                let focused =
+                                    state.field.read(cx).focus_handle(cx).is_focused(window);
+                                carried_drafts.push((slot, text, state.error.clone(), focused));
+                            }
+                        };
+                        capture(FieldSlot::Designator, &old_panel.designator);
+                        if let Some(value) = old_panel.value.as_ref() {
+                            capture(FieldSlot::Value, value);
+                        }
+                        for row in &old_panel.params {
+                            if let ParamControl::Field(state) = &row.control {
+                                capture(FieldSlot::Param(row.name.clone()), state);
+                            }
+                        }
+                    }
+                    let mut panel = self.build_panel(*snapshot, window, cx);
+                    for (slot, draft, error, focused) in carried_drafts {
+                        if let Some(state) = panel_field_state_mut(&mut panel, &slot) {
+                            if draft != state.displayed.as_ref() {
+                                let invalid = error.is_some();
+                                state.error = error;
+                                state.field.update(cx, |field, cx| {
+                                    field.set_text(&draft, window, cx);
+                                    field.set_invalid(invalid, cx);
+                                });
+                            }
+                            if focused {
+                                let handle = state.field.read(cx).focus_handle(cx);
+                                window.focus(&handle, cx);
+                            }
+                        }
+                    }
                     if let Some(source_id) = focused_variant
                         && let Some(variant) = panel
                             .variants
@@ -475,8 +527,9 @@ impl PartInspector {
         self.key = self.current_key(cx);
     }
 
-    /// Syncs, then focuses the field a double-click on `part` should land in: the primary
-    /// parameter, else the first editable parameter, else the designator.
+    /// Syncs, then focuses the control a double-click on `part` should land in: the primary
+    /// parameter, else the first editable parameter (field, Bool switch, or selected Enum
+    /// pill), else the designator.
     pub fn focus_primary(&mut self, part: PartId, window: &mut Window, cx: &mut Context<Self>) {
         self.stale = true;
         self.sync(window, cx);
@@ -484,17 +537,19 @@ impl PartInspector {
             return;
         };
         let primary = panel.primary.as_ref().and_then(|primary| {
-            panel.params.iter().find_map(|row| match &row.control {
-                ParamControl::Field(state) if row.name == *primary => Some(&state.field),
-                _ => None,
-            })
+            panel
+                .params
+                .iter()
+                .find(|row| row.name == *primary)
+                .and_then(|row| control_focus(&row.control, cx))
         });
-        let first = panel.params.iter().find_map(|row| match &row.control {
-            ParamControl::Field(state) => Some(&state.field),
-            _ => None,
-        });
-        let field = primary.or(first).unwrap_or(&panel.designator.field);
-        let handle: FocusHandle = field.read(cx).focus_handle(cx);
+        let first = panel
+            .params
+            .iter()
+            .find_map(|row| control_focus(&row.control, cx));
+        let handle = primary
+            .or(first)
+            .unwrap_or_else(|| panel.designator.field.read(cx).focus_handle(cx));
         window.focus(&handle, cx);
         cx.notify();
     }
@@ -1003,7 +1058,7 @@ impl PartInspector {
         {
             return;
         }
-        self.flush_valid_drafts(cx);
+        self.flush_valid_drafts(None, cx);
         let Some(panel) = self.panel.as_ref().filter(|panel| panel.id == panel_id) else {
             return;
         };
@@ -1119,6 +1174,36 @@ fn build_field_command(
     }
 }
 
+/// Focus handle for any editable parameter control (field, Bool switch, or selected Enum pill).
+fn control_focus(control: &ParamControl, cx: &App) -> Option<FocusHandle> {
+    match control {
+        ParamControl::Field(state) => Some(state.field.read(cx).focus_handle(cx)),
+        ParamControl::Bool { focus, .. } => Some(focus.clone()),
+        ParamControl::Enum { variants, current } => variants
+            .iter()
+            .find(|(variant, _)| variant == current)
+            .or_else(|| variants.first())
+            .map(|(_, focus)| focus.clone()),
+    }
+}
+
+fn panel_field_state_mut<'a>(
+    panel: &'a mut PartPanel,
+    slot: &FieldSlot,
+) -> Option<&'a mut FieldState> {
+    match slot {
+        FieldSlot::Designator => Some(&mut panel.designator),
+        FieldSlot::Value => panel.value.as_mut(),
+        FieldSlot::Param(name) => panel
+            .params
+            .iter_mut()
+            .find_map(|row| match &mut row.control {
+                ParamControl::Field(state) if row.name == *name => Some(state),
+                _ => None,
+            }),
+    }
+}
+
 fn refresh_field(
     state: &mut FieldState,
     text: SharedString,
@@ -1192,6 +1277,11 @@ pub(crate) fn parse_param(label: &str, kind: &ParamKind, text: &str) -> Result<P
                     format_bound(max.get())
                 ));
             }
+            if trimmed.len() > MAX_PARAM_STRING_BYTES {
+                return Err(format!(
+                    "{label} must be at most {MAX_PARAM_STRING_BYTES} bytes."
+                ));
+            }
             Ok(ParamValue::Real {
                 raw: Arc::from(trimmed),
                 value,
@@ -1213,7 +1303,14 @@ pub(crate) fn parse_param(label: &str, kind: &ParamKind, text: &str) -> Result<P
             }
             Ok(ParamValue::Int(value))
         }
-        ParamKind::Text => Ok(ParamValue::Text(Arc::from(trimmed))),
+        ParamKind::Text => {
+            if text.len() > MAX_PARAM_STRING_BYTES {
+                return Err(format!(
+                    "{label} must be at most {MAX_PARAM_STRING_BYTES} bytes."
+                ));
+            }
+            Ok(ParamValue::Text(Arc::from(text)))
+        }
         ParamKind::Bool => match trimmed {
             "true" => Ok(ParamValue::Bool(true)),
             "false" => Ok(ParamValue::Bool(false)),
@@ -1521,6 +1618,7 @@ impl PartInspector {
                     .debug_selector(move || selector)
                     .role(Role::RadioButton)
                     .aria_label(variant.name.clone())
+                    .aria_toggled(current.into())
                     .track_focus(&variant.focus)
                     .flex()
                     .flex_row()
@@ -1814,6 +1912,7 @@ impl PartInspector {
                 .debug_selector(move || selector)
                 .role(Role::RadioButton)
                 .aria_label(SharedString::from(variant.to_string()))
+                .aria_toggled(selected.into())
                 .track_focus(focus)
                 .flex_1()
                 .flex()
@@ -2005,6 +2104,21 @@ mod tests {
             Ok(ParamValue::Enum("sin".into()))
         );
         assert!(parse_param("Waveform", &choice, "pulse").is_err());
+
+        // Text parameters preserve leading/trailing spaces and reject > MAX_PARAM_STRING_BYTES.
+        assert_eq!(
+            parse_param("Note", &ParamKind::Text, " NB "),
+            Ok(ParamValue::Text(" NB ".into()))
+        );
+        let max_text = "a".repeat(MAX_PARAM_STRING_BYTES);
+        assert_eq!(
+            parse_param("Note", &ParamKind::Text, &max_text),
+            Ok(ParamValue::Text(Arc::from(max_text.as_str())))
+        );
+        let oversized_text = "a".repeat(MAX_PARAM_STRING_BYTES + 1);
+        assert!(parse_param("Note", &ParamKind::Text, &oversized_text).is_err());
+        let oversized_real = format!("{}1", "0".repeat(MAX_PARAM_STRING_BYTES));
+        assert!(parse_param("Resistance", &kind, &oversized_real).is_err());
     }
 
     /// UINV1/UD20: every text and background pair the inspector draws keeps 4.5:1 in both
@@ -3578,6 +3692,239 @@ mod workspace_tests {
             "input right ({:?}) must not overlap unit left ({:?})",
             input.right(),
             unit.left()
+        );
+    }
+
+    /// Flushing a padded draft (e.g. `" R2 "` during Save) updates both the widget text and
+    /// its baseline to canonical `"R2"` so the draft is consumed and not re-flagged as unsaved.
+    #[gpui::test]
+    fn flush_consumes_padded_draft_into_canonical_widget_text(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let des_field = field(&h, FieldSlot::Designator, cx);
+        type_draft(&des_field, " R2 ", cx);
+        let insp = inspector(&h, cx);
+        assert!(cx.update(|_, cx| {
+            insp.read(cx)
+                .has_pending_valid_draft(fx.document.entity_id(), cx)
+        }));
+
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| {
+                insp.flush_valid_drafts_for(fx.document.entity_id(), Some(window), cx);
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(r1).unwrap().designator.to_string()),
+            "R2"
+        );
+        assert_eq!(
+            text(&des_field, cx),
+            "R2",
+            "widget text normalized to canonical text"
+        );
+        assert!(
+            !cx.update(|_, cx| insp
+                .read(cx)
+                .has_pending_valid_draft(fx.document.entity_id(), cx)),
+            "flushed draft is consumed"
+        );
+    }
+
+    /// Undoing a model change while Designator holds an unsubmitted draft preserves both the
+    /// draft and its keyboard focus across the panel rebuild, updating the Esc baseline.
+    #[gpui::test]
+    fn undo_of_model_switch_preserves_pending_designator_draft(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let u1 = place(&fx, "omnia:opamp-gp", Pt { x: 0, y: 0 }, "U1", None, cx);
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(u1)], cx);
+
+        click_on(cx, "inspector-variant-omnia:opamp-jfet");
+        assert_eq!(
+            cx.update(|_, cx| {
+                let doc = fx.doc.read(cx);
+                doc.part_def(doc.part_def_id(u1).unwrap())
+                    .unwrap()
+                    .source_id
+                    .to_string()
+            }),
+            "omnia:opamp-jfet"
+        );
+
+        let des_field = field(&h, FieldSlot::Designator, cx);
+        type_draft(&des_field, "U7", cx);
+
+        // Undo reverts the model switch while Designator still holds the unsubmitted "U7".
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.undo(window, cx)));
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_, cx| {
+                let doc = fx.doc.read(cx);
+                doc.part_def(doc.part_def_id(u1).unwrap())
+                    .unwrap()
+                    .source_id
+                    .to_string()
+            }),
+            "omnia:opamp-gp"
+        );
+        let rebuilt_des = field(&h, FieldSlot::Designator, cx);
+        assert_eq!(
+            text(&rebuilt_des, cx),
+            "U7",
+            "pending Designator draft survives Undo model rebuild"
+        );
+        assert!(
+            cx.update(|window, cx| rebuilt_des.read(cx).focus_handle(cx).is_focused(window)),
+            "keyboard focus stays in Designator across rebuild"
+        );
+        keys(cx, "escape");
+        assert_eq!(text(&rebuilt_des, cx), "U1");
+    }
+
+    /// `focus_primary` (double-click on a regular part) focuses Bool switches and selected
+    /// Enum pills when they are the primary or first parameter (`ui-plan.md`).
+    #[gpui::test]
+    fn focus_primary_focuses_bool_and_enum_parameters(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let bool_part = place(&fx, "omnia:resistor", Pt { x: 0, y: 0 }, "K1", None, cx);
+        let enum_part = place(&fx, "omnia:resistor", Pt { x: 6 * G, y: 0 }, "K2", None, cx);
+        cx.update(|_, cx| {
+            let base = (*Catalog::builtin().to_embedded("omnia:resistor").unwrap()).clone();
+            let mut def_bool = base.clone();
+            def_bool.source_id = "test:bool-primary".into();
+            def_bool.name = "BoolPart".into();
+            def_bool.sim = EmbeddedSimBinding::None;
+            def_bool.primary_param = Some("enabled".into());
+            def_bool.params = vec![omnia_doc::EmbeddedParamSpec {
+                name: "enabled".into(),
+                label: "Enabled".into(),
+                kind: ParamKind::Bool,
+                default: ParamValue::Bool(false),
+                optional: false,
+            }];
+            let mut def_enum = base;
+            def_enum.source_id = "test:enum-primary".into();
+            def_enum.name = "EnumPart".into();
+            def_enum.sim = EmbeddedSimBinding::None;
+            def_enum.primary_param = Some("mode".into());
+            def_enum.params = vec![omnia_doc::EmbeddedParamSpec {
+                name: "mode".into(),
+                label: "Mode".into(),
+                kind: ParamKind::Enum(vec!["dc".into(), "ac".into()]),
+                default: ParamValue::Enum("ac".into()),
+                optional: false,
+            }];
+            fx.doc.update(cx, |doc, cx| {
+                doc.apply(Command::SetPartDef {
+                    part: bool_part,
+                    to: Arc::new(def_bool),
+                })
+                .unwrap();
+                doc.apply(Command::SetPartDef {
+                    part: enum_part,
+                    to: Arc::new(def_enum),
+                })
+                .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        open_toolbox(&h, cx);
+        let insp = inspector(&h, cx);
+
+        select(&fx, &[ItemId::Part(bool_part)], cx);
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| insp.focus_primary(bool_part, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.update(|window, cx| {
+                match &insp.read(cx).panel.as_ref().unwrap().params[0].control {
+                    ParamControl::Bool { focus, .. } => focus.is_focused(window),
+                    _ => false,
+                }
+            }),
+            "Bool primary parameter gets focus"
+        );
+
+        select(&fx, &[ItemId::Part(enum_part)], cx);
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| insp.focus_primary(enum_part, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.update(|window, cx| {
+                match &insp.read(cx).panel.as_ref().unwrap().params[0].control {
+                    ParamControl::Enum { variants, .. } => variants[1].1.is_focused(window),
+                    _ => false,
+                }
+            }),
+            "selected Enum pill ('ac') gets focus"
+        );
+    }
+
+    /// Typing a valid draft in the inspector and then pressing and holding on a part on the
+    /// sheet flushes the draft before the drag starts so the deferred blur callback cannot
+    /// cancel the new drag.
+    #[gpui::test]
+    fn dragging_part_after_valid_draft_commits_draft_and_completes_drag(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place(&fx, "omnia:resistor", Pt::ZERO, "R1", Some("10k"), cx);
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_draft(&res_field, "4.7k", cx);
+        assert_eq!(resistance(&fx, r1, cx).0, "10k");
+
+        let start_screen = cx.update(|_, cx| h.canvas.read(cx).camera().world_to_pixels(Pt::ZERO));
+        let dest_pt = Pt { x: 0, y: -4 * G };
+        let dest_screen = cx.update(|_, cx| h.canvas.read(cx).camera().world_to_pixels(dest_pt));
+
+        // Press R1 and hold through a full draw so GPUI delivers the field's blur callback
+        // before mouse-move arrives.
+        cx.simulate_mouse_move(start_screen, None, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: start_screen,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            resistance(&fx, r1, cx),
+            ("4.7k".into(), "4.7k".into()),
+            "valid draft committed before drag started"
+        );
+        assert!(
+            cx.update(|_, cx| fx.overlay.read(cx).has_active_gesture()),
+            "blur did not cancel the new drag"
+        );
+
+        cx.simulate_mouse_move(dest_screen, gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(dest_screen, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(r1).unwrap().at),
+            dest_pt,
+            "R1 completed its drag to dest_pt"
         );
     }
 }
