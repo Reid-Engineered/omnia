@@ -1536,6 +1536,9 @@ impl Workspace {
             };
             sheet.documents.remove(index);
             let _ = sheet.doc_subscriptions.remove(index);
+            sheet.inspector.update(cx, |inspector, _| {
+                inspector.release_document(doc_handle.entity_id());
+            });
             let docs = sheet.documents.clone();
             sheet
                 .recovery
@@ -2337,12 +2340,17 @@ impl Workspace {
     }
 
     /// Hands the active document to the Toolbox inspector. Does nothing while the Toolbox is
-    /// closed, so a closed inspector never renders (UB5); opening it syncs.
+    /// closed, so a closed inspector never renders (UB5); opening it syncs. If a closed tab
+    /// was still held by the inspector, its handle is released without notifying.
     fn sync_inspector(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
         };
         if !sheet.docks.toolbox {
+            let docs = &sheet.documents;
+            sheet.inspector.update(cx, |inspector, _| {
+                inspector.release_closed_documents(docs);
+            });
             return;
         }
         let document = sheet
@@ -3198,6 +3206,11 @@ impl Workspace {
             cx.notify();
         });
         if panel == Panel::Toolbox {
+            if !docks.toolbox {
+                sheet
+                    .inspector
+                    .update(cx, |inspector, cx| inspector.flush_valid_drafts(cx));
+            }
             // Selection-target events flow only while the inspector can show them (UB5).
             for document in sheet.documents.clone() {
                 document.update(cx, |document, cx| {

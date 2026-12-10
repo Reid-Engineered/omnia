@@ -1241,7 +1241,7 @@ impl OverlayView {
         command: Command,
         cx: &mut Context<Self>,
     ) -> Result<Option<Change>, omnia_doc::CommandError> {
-        if self.tools.holds_capture() || self.state.is_rubber_banding() || self.is_editing_label() {
+        if self.has_active_gesture() {
             self.end_gesture(GestureEndReason::HistoryStep, None, Some(cx));
         }
         let result = self.doc.update(cx, |doc, _| {
@@ -4710,5 +4710,116 @@ mod tests {
             overlay.update(cx, |v, cx| v.set_always_draw_sprites(false, cx));
         });
         assert_eq!(sheet_notifies.get(), 2);
+    }
+
+    /// INV5: `OverlayView::apply_command` cancels an anchored wire gesture (which does not hold
+    /// pointer capture) before mutating the document, while preserving an idle unanchored wire
+    /// tool preview.
+    #[gpui::test]
+    fn inv5_apply_command_cancels_anchored_wire_but_preserves_idle_wire_preview(
+        cx: &mut TestAppContext,
+    ) {
+        let (OverlayFixture { overlay, doc, .. }, cx) = open_overlay(cx);
+        let r1_id = cx.update(|_, cx| {
+            doc.read(cx)
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, _)| id)
+                .unwrap()
+        });
+        let g = GRID_NM;
+        let anchor_screen = screen_of(&overlay, cx, Pt { x: 0, y: 0 });
+        let second_screen = screen_of(&overlay, cx, Pt { x: 4 * g, y: 0 });
+
+        // Idle wire tool (no anchor yet): apply_command leaves the wire tool active.
+        cx.update(|window, cx| {
+            overlay.update(cx, |view, cx| {
+                view.end_gesture(
+                    GestureEndReason::ToolChange(tool::Tool::Wire),
+                    Some(window),
+                    Some(cx),
+                );
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            v.tool() == tool::Tool::Wire && !v.has_active_gesture()
+        }));
+        let rev = cx.update(|_, cx| doc.read(cx).revision());
+        let applied = cx.update(|_, cx| {
+            overlay.update(cx, |view, cx| {
+                view.apply_command(
+                    Command::SetText {
+                        item: ItemId::Part(r1_id),
+                        field: omnia_doc::TextField::Designator,
+                        text: "R10".into(),
+                    },
+                    cx,
+                )
+            })
+        });
+        assert!(applied.unwrap().is_some());
+        assert_eq!(cx.update(|_, cx| doc.read(cx).revision()), rev + 1);
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).tool()),
+            tool::Tool::Wire,
+            "idle wire tool preview is preserved"
+        );
+
+        // Anchor a wire: holds_capture() is false, but has_active_gesture() is true.
+        cx.simulate_mouse_move(anchor_screen, None, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: anchor_screen,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(anchor_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert!(!v.tools.holds_capture());
+            assert!(v.has_active_gesture(), "anchored wire is an active gesture");
+        });
+
+        // apply_command cancels the active wire gesture before mutating Doc (INV5).
+        let wires_before = cx.update(|_, cx| doc.read(cx).wires().count());
+        let applied = cx.update(|_, cx| {
+            overlay.update(cx, |view, cx| {
+                view.apply_command(
+                    Command::SetText {
+                        item: ItemId::Part(r1_id),
+                        field: omnia_doc::TextField::Designator,
+                        text: "R11".into(),
+                    },
+                    cx,
+                )
+            })
+        });
+        assert!(applied.unwrap().is_some());
+        assert_eq!(cx.update(|_, cx| doc.read(cx).revision()), rev + 2);
+        assert!(
+            cx.update(|_, cx| !overlay.read(cx).has_active_gesture()),
+            "anchored wire gesture must be cancelled"
+        );
+
+        // The next click must start a fresh wire instead of committing the cancelled one.
+        cx.simulate_mouse_move(second_screen, None, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: second_screen,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(second_screen, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| doc.read(cx).wires().count()),
+            wires_before,
+            "stale wire must not complete after command cancellation"
+        );
     }
 }

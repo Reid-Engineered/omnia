@@ -24,11 +24,12 @@ use crate::{
 };
 use gpui::{
     App, ClickEvent, Context, Entity, EntityId, FocusHandle, Focusable, FontWeight, IntoElement,
-    Render, Role, SharedString, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Render, Role, SharedString, Subscription, Window, div, prelude::*, px,
+    transparent_black,
 };
 use omnia_doc::{
     Command, DocLineage, EmbeddedPartDef, EmbeddedSimBinding, ItemId, ParamKind, ParamValue,
-    Params, PartDefId, PartId, TextField as DocTextField, parse_value,
+    Params, PartDefId, PartId, PrimitiveKind, TextField as DocTextField, parse_value,
 };
 use omnia_parts::{Catalog, PartQuery, rail_default_name};
 use omnia_symbols::{SymbolId, SymbolLibrary};
@@ -79,9 +80,12 @@ struct FieldState {
 
 enum ParamControl {
     Field(FieldState),
-    Bool(bool),
+    Bool {
+        on: bool,
+        focus: FocusHandle,
+    },
     Enum {
-        variants: Vec<Arc<str>>,
+        variants: Vec<(Arc<str>, FocusHandle)>,
         current: Arc<str>,
     },
 }
@@ -92,6 +96,7 @@ struct ParamRow {
     kind: ParamKind,
     unit: Option<SharedString>,
     overridden: bool,
+    reset_focus: FocusHandle,
     control: ParamControl,
 }
 
@@ -100,10 +105,19 @@ struct Variant {
     name: SharedString,
 }
 
+struct VariantRow {
+    source_id: Arc<str>,
+    name: SharedString,
+    focus: FocusHandle,
+}
+
 struct PartPanel {
+    id: u64,
+    document: Entity<Document>,
     part: PartId,
     def_id: PartDefId,
     lineage: DocLineage,
+    is_rail: bool,
     designator_text: SharedString,
     title: SharedString,
     binding: SharedString,
@@ -113,13 +127,14 @@ struct PartPanel {
     primary: Option<Arc<str>>,
     /// Catalog entries for this part's symbol, by `(name, source_id)`; empty when there is
     /// only one.
-    variants: Vec<Variant>,
+    variants: Vec<VariantRow>,
     current_source: Arc<str>,
     variant_error: Option<SharedString>,
 }
 
 /// What a sync reads from the document, owned so no borrow outlives it.
 struct PartSnapshot {
+    document: Entity<Document>,
     part: PartId,
     def_id: PartDefId,
     lineage: DocLineage,
@@ -144,6 +159,7 @@ pub struct PartInspector {
     stale: bool,
     mode: InspectorMode,
     panel: Option<PartPanel>,
+    next_panel_id: u64,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -162,8 +178,52 @@ impl PartInspector {
             stale: false,
             mode: InspectorMode::Empty,
             panel: None,
+            next_panel_id: 1,
             renders: 0,
             theme_observer: ThemeObserver::default(),
+        }
+    }
+
+    /// The entity id of the document the inspector is currently pointing at, if any.
+    pub fn document_id(&self) -> Option<EntityId> {
+        self.document.as_ref().map(Entity::entity_id)
+    }
+
+    /// Releases any handles held for closed document `id` without notifying (UB5: a closed
+    /// Toolbox must not render when a tab closes).
+    pub fn release_document(&mut self, id: EntityId) {
+        let mut released = false;
+        if self.document.as_ref().is_some_and(|d| d.entity_id() == id) {
+            self.document = None;
+            released = true;
+        }
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.document.entity_id() == id)
+        {
+            self.panel = None;
+            released = true;
+        }
+        if released {
+            self.key = None;
+            self.stale = true;
+            self.mode = InspectorMode::Empty;
+        }
+    }
+
+    /// Releases any held document or panel handle that is no longer present in `live`,
+    /// without notifying (UB5).
+    pub fn release_closed_documents(&mut self, live: &[Entity<Document>]) {
+        if let Some(id) = self.document.as_ref().map(Entity::entity_id)
+            && !live.iter().any(|doc| doc.entity_id() == id)
+        {
+            self.release_document(id);
+        }
+        if let Some(id) = self.panel.as_ref().map(|panel| panel.document.entity_id())
+            && !live.iter().any(|doc| doc.entity_id() == id)
+        {
+            self.release_document(id);
         }
     }
 
@@ -198,19 +258,73 @@ impl PartInspector {
         })
     }
 
-    /// Points the inspector at `document` (the active tab, or `None`). Notifies only when the
-    /// document, its revision or its selection target changed since the last sync, so an
-    /// unchanged state renders nothing.
+    /// Points the inspector at `document` (the active tab, or `None`). Commits valid pending
+    /// drafts to the outgoing document before switching tabs. Notifies only when the document,
+    /// its revision or its selection target changed since the last sync, so an unchanged state
+    /// renders nothing.
     pub fn set_document(&mut self, document: Option<Entity<Document>>, cx: &mut Context<Self>) {
         let same_document = self.document.as_ref().map(Entity::entity_id)
             == document.as_ref().map(Entity::entity_id);
         if !same_document {
+            self.flush_valid_drafts(cx);
             self.document = document;
         }
         let key = self.current_key(cx);
         if !same_document || key != self.key {
             self.stale = true;
             cx.notify();
+        }
+    }
+
+    /// Applies any valid, uncommitted field drafts on the active panel to the document that
+    /// produced those fields. Invalid drafts are skipped and leave the document untouched.
+    pub fn flush_valid_drafts(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.panel.as_ref() else {
+            return;
+        };
+        let panel_id = panel.id;
+        let document = panel.document.clone();
+        let lineage = panel.lineage;
+        let part = panel.part;
+        let def_id = panel.def_id;
+        let still_valid = {
+            let d = document.read(cx);
+            let doc = d.doc().read(cx);
+            d.state() != DocState::Loading
+                && doc.lineage() == lineage
+                && doc.part_def_id(part) == Some(def_id)
+        };
+        if !still_valid {
+            return;
+        }
+        let mut pending: Vec<(FieldSlot, Command, SharedString)> = Vec::new();
+        let mut collect = |slot: FieldSlot, state: &FieldState| {
+            let text = state.field.read(cx).text().to_owned();
+            if text == state.committed.as_ref() {
+                return;
+            }
+            if let Ok(Some((command, canonical))) = build_field_command(panel, &slot, &text) {
+                pending.push((slot, command, canonical));
+            }
+        };
+        collect(FieldSlot::Designator, &panel.designator);
+        if let Some(value) = panel.value.as_ref() {
+            collect(FieldSlot::Value, value);
+        }
+        for row in &panel.params {
+            if let ParamControl::Field(state) = &row.control {
+                collect(FieldSlot::Param(row.name.clone()), state);
+            }
+        }
+        for (slot, command, canonical) in pending {
+            if let Ok(applied) = self.commit_command_to(&document, lineage, command, cx)
+                && self.panel.as_ref().is_some_and(|p| p.id == panel_id)
+                && let Some(state) = self.field_state_mut(&slot)
+                && (applied || canonical == state.committed)
+            {
+                state.committed = canonical;
+                state.error = None;
+            }
         }
     }
 
@@ -237,27 +351,32 @@ impl PartInspector {
         self.key = key;
         match self.snapshot(cx) {
             Snapshot::Empty => {
+                self.flush_valid_drafts(cx);
                 self.mode = InspectorMode::Empty;
                 self.panel = None;
             }
             Snapshot::Summary(count) => {
+                self.flush_valid_drafts(cx);
                 self.mode = InspectorMode::Summary { count };
                 self.panel = None;
             }
             Snapshot::Part(snapshot) => {
                 self.mode = InspectorMode::Part(snapshot.part);
                 let reuse = self.panel.as_ref().is_some_and(|panel| {
-                    panel.part == snapshot.part
+                    panel.document.entity_id() == snapshot.document.entity_id()
+                        && panel.part == snapshot.part
                         && panel.def_id == snapshot.def_id
                         && panel.lineage == snapshot.lineage
                 });
                 if reuse {
                     self.refresh_panel(&snapshot, window, cx);
                 } else {
+                    self.flush_valid_drafts(cx);
                     self.panel = Some(self.build_panel(*snapshot, window, cx));
                 }
             }
         }
+        self.key = self.current_key(cx);
     }
 
     /// Syncs, then focuses the field a double-click on `part` should land in: the primary
@@ -306,6 +425,7 @@ impl PartInspector {
                     return Snapshot::Empty;
                 };
                 Snapshot::Part(Box::new(PartSnapshot {
+                    document: document.clone(),
                     part,
                     def_id,
                     lineage: doc.lineage(),
@@ -322,6 +442,7 @@ impl PartInspector {
 
     fn new_field(
         &mut self,
+        panel_id: u64,
         slot: FieldSlot,
         label: SharedString,
         text: SharedString,
@@ -336,13 +457,13 @@ impl PartInspector {
                 &field,
                 window,
                 move |this, _, event: &TextFieldEvent, window, cx| {
-                    this.on_field_event(&slot, *event, window, cx);
+                    this.on_field_event(panel_id, &slot, *event, window, cx);
                 },
             )
         };
         let focus = field.read(cx).focus_handle(cx);
         let blur = cx.on_blur(&focus, window, move |this, window, cx| {
-            this.commit(&slot, window, cx);
+            this.commit(panel_id, &slot, window, cx);
         });
         FieldState {
             field,
@@ -358,8 +479,18 @@ impl PartInspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PartPanel {
+        let panel_id = self.next_panel_id;
+        self.next_panel_id = self.next_panel_id.wrapping_add(1);
         let def = &snap.def;
+        let is_rail = matches!(
+            def.sim,
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::Rail,
+                ..
+            }
+        );
         let designator = self.new_field(
+            panel_id,
             FieldSlot::Designator,
             "Designator".into(),
             SharedString::from(snap.designator.to_string()),
@@ -368,6 +499,7 @@ impl PartInspector {
         );
         let value = def.primary_param.is_none().then(|| {
             self.new_field(
+                panel_id,
                 FieldSlot::Value,
                 "Value".into(),
                 SharedString::from(snap.value.to_string()),
@@ -379,12 +511,19 @@ impl PartInspector {
         for spec in &def.params {
             let resolved = snap.params.get(&spec.name).unwrap_or(&spec.default);
             let control = match (&spec.kind, resolved) {
-                (ParamKind::Bool, ParamValue::Bool(on)) => ParamControl::Bool(*on),
+                (ParamKind::Bool, ParamValue::Bool(on)) => ParamControl::Bool {
+                    on: *on,
+                    focus: cx.focus_handle().tab_stop(true),
+                },
                 (ParamKind::Enum(variants), ParamValue::Enum(current)) => ParamControl::Enum {
-                    variants: variants.clone(),
+                    variants: variants
+                        .iter()
+                        .map(|variant| (variant.clone(), cx.focus_handle().tab_stop(true)))
+                        .collect(),
                     current: current.clone(),
                 },
                 _ => ParamControl::Field(self.new_field(
+                    panel_id,
                     FieldSlot::Param(spec.name.clone()),
                     SharedString::from(spec.label.to_string()),
                     display_text(resolved),
@@ -404,13 +543,25 @@ impl PartInspector {
                 kind: spec.kind.clone(),
                 unit,
                 overridden: snap.params.contains_key(&spec.name),
+                reset_focus: cx.focus_handle().tab_stop(true),
                 control,
             });
         }
+        let variants = catalog_variants(snap.symbol)
+            .into_iter()
+            .map(|variant| VariantRow {
+                source_id: variant.source_id,
+                name: variant.name,
+                focus: cx.focus_handle().tab_stop(true),
+            })
+            .collect();
         PartPanel {
+            id: panel_id,
+            document: snap.document,
             part: snap.part,
             def_id: snap.def_id,
             lineage: snap.lineage,
+            is_rail,
             designator_text: SharedString::from(snap.designator.to_string()),
             title: part_title(def, snap.symbol),
             binding: binding_summary(&def.sim),
@@ -418,7 +569,7 @@ impl PartInspector {
             value,
             params,
             primary: def.primary_param.clone(),
-            variants: catalog_variants(snap.symbol),
+            variants,
             current_source: def.source_id.clone(),
             variant_error: None,
         }
@@ -456,7 +607,7 @@ impl PartInspector {
                 (ParamControl::Field(state), resolved) => {
                     refresh_field(state, display_text(resolved), window, cx);
                 }
-                (ParamControl::Bool(on), ParamValue::Bool(value)) => *on = *value,
+                (ParamControl::Bool { on, .. }, ParamValue::Bool(value)) => *on = *value,
                 (ParamControl::Enum { current, .. }, ParamValue::Enum(value)) => {
                     *current = value.clone();
                 }
@@ -496,13 +647,21 @@ impl PartInspector {
 
     fn on_field_event(
         &mut self,
+        panel_id: u64,
         slot: &FieldSlot,
         event: TextFieldEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.id == panel_id)
+        {
+            return;
+        }
         match event {
-            TextFieldEvent::Submit => self.commit(slot, window, cx),
+            TextFieldEvent::Submit => self.commit(panel_id, slot, window, cx),
             TextFieldEvent::Cancel => {
                 let Some(state) = self.field_state_mut(slot) else {
                     return;
@@ -534,12 +693,20 @@ impl PartInspector {
         }
     }
 
-    /// Validates `slot`'s text and, when it differs from the document, applies one command.
-    fn commit(&mut self, slot: &FieldSlot, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.as_ref() else {
+    /// Validates `slot`'s text and, when it differs from the document, applies one command to
+    /// the document that produced `panel_id`.
+    fn commit(
+        &mut self,
+        panel_id: u64,
+        slot: &FieldSlot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.panel.as_ref().filter(|panel| panel.id == panel_id) else {
             return;
         };
-        let part = panel.part;
+        let document = panel.document.clone();
+        let lineage = panel.lineage;
         let Some(state) = self.field_state(slot) else {
             return;
         };
@@ -548,108 +715,190 @@ impl PartInspector {
             return;
         }
         let committed = state.committed.clone();
-        let built = match slot {
-            FieldSlot::Designator => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    Err("Designator can't be empty.".to_owned())
-                } else {
-                    Ok(Some(Command::SetText {
-                        item: ItemId::Part(part),
-                        field: DocTextField::Designator,
-                        text: Arc::from(trimmed),
-                    }))
-                }
-            }
-            FieldSlot::Value => Ok(Some(Command::SetText {
-                item: ItemId::Part(part),
-                field: DocTextField::Value,
-                text: Arc::from(text.trim()),
-            })),
-            FieldSlot::Param(name) => {
-                let Some(row) = panel.params.iter().find(|row| row.name == *name) else {
-                    return;
-                };
-                parse_param(&row.label, &row.kind, &text).map(|value| {
-                    Some(Command::SetParam {
-                        part,
-                        name: name.clone(),
-                        value: Some(value),
-                    })
-                })
-            }
-        };
+        let built = build_field_command(panel, slot, &text);
         let result = match built {
-            Ok(Some(command)) => self.commit_command(command, cx).map(|_| ()),
-            Ok(None) => Ok(()),
+            Ok(Some((command, canonical))) => self
+                .commit_command_to(&document, lineage, command, cx)
+                .map(|applied| Some((applied, canonical))),
+            Ok(None) => Ok(None),
             Err(message) => Err(message),
         };
+        if !self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.id == panel_id)
+        {
+            return;
+        }
         let Some(state) = self.field_state_mut(slot) else {
             return;
         };
-        let error = result.err().map(|message| {
-            let message = if committed.is_empty() {
-                message
-            } else {
-                format!("{message} Esc restores {committed}.")
-            };
-            SharedString::from(message)
-        });
-        let invalid = error.is_some();
-        if state.error != error {
-            state.error = error;
-            cx.notify();
+        match result {
+            Ok(Some((applied, canonical))) => {
+                let had_error = state.error.take().is_some();
+                let field = state.field.clone();
+                if applied || canonical == state.committed {
+                    state.committed = canonical.clone();
+                    field.update(cx, |field, cx| {
+                        if field.text() != canonical.as_ref() {
+                            field.set_text(&canonical, window, cx);
+                        }
+                        field.set_invalid(false, cx);
+                    });
+                } else {
+                    field.update(cx, |field, cx| field.set_invalid(false, cx));
+                }
+                if had_error {
+                    cx.notify();
+                }
+            }
+            Ok(None) => {
+                let had_error = state.error.take().is_some();
+                let field = state.field.clone();
+                field.update(cx, |field, cx| field.set_invalid(false, cx));
+                if had_error {
+                    cx.notify();
+                }
+            }
+            Err(message) => {
+                let message = if committed.is_empty() {
+                    message
+                } else {
+                    format!("{message} Esc restores {committed}.")
+                };
+                let error = Some(SharedString::from(message));
+                if state.error != error {
+                    state.error = error;
+                    cx.notify();
+                }
+                let field = state.field.clone();
+                field.update(cx, |field, cx| field.set_invalid(true, cx));
+            }
         }
-        let field = state.field.clone();
-        field.update(cx, |field, cx| field.set_invalid(invalid, cx));
     }
 
-    /// Commits `command` through the active tab's `SheetCanvas` (UINV14), on the history path.
-    fn commit_command(&mut self, command: Command, cx: &mut Context<Self>) -> Result<bool, String> {
-        let canvas = self
-            .document
-            .as_ref()
-            .filter(|document| document.read(cx).state() != DocState::Loading)
-            .map(|document| document.read(cx).canvas().clone())
-            .ok_or_else(|| "This document can't be edited right now.".to_owned())?;
+    /// Commits `command` through `document`'s `SheetCanvas` (UINV14), on the history path,
+    /// verifying that `document` still holds `lineage`.
+    fn commit_command_to(
+        &self,
+        document: &Entity<Document>,
+        lineage: DocLineage,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        let canvas = {
+            let d = document.read(cx);
+            if d.state() == DocState::Loading || d.doc().read(cx).lineage() != lineage {
+                return Err("This document can't be edited right now.".to_owned());
+            }
+            d.canvas().clone()
+        };
         canvas
             .update(cx, |canvas, cx| canvas.apply_command(command, cx))
             .map(|change| change.is_some())
             .map_err(|err| format!("Omnia refused this value ({err})."))
     }
 
-    fn set_param(&mut self, name: Arc<str>, value: Option<ParamValue>, cx: &mut Context<Self>) {
-        let Some(part) = self.panel.as_ref().map(|panel| panel.part) else {
+    fn set_param(
+        &mut self,
+        panel_id: u64,
+        name: Arc<str>,
+        value: Option<ParamValue>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.panel.as_ref().filter(|panel| panel.id == panel_id) else {
             return;
         };
-        let _ = self.commit_command(Command::SetParam { part, name, value }, cx);
+        let document = panel.document.clone();
+        let lineage = panel.lineage;
+        let part = panel.part;
+        let is_reset = value.is_none();
+        let applied = self
+            .commit_command_to(
+                &document,
+                lineage,
+                Command::SetParam {
+                    part,
+                    name: name.clone(),
+                    value,
+                },
+                cx,
+            )
+            .unwrap_or(false);
+        // Resetting a parameter explicitly discards any dirty draft or inline error in its field
+        // so the subsequent refresh restores the definition default.
+        if is_reset
+            && applied
+            && let Some(window) = window
+            && self
+                .panel
+                .as_ref()
+                .is_some_and(|panel| panel.id == panel_id)
+            && let Some(state) = self.field_state_mut(&FieldSlot::Param(name))
+        {
+            let committed = state.committed.clone();
+            let had_error = state.error.take().is_some();
+            let field = state.field.clone();
+            field.update(cx, |field, cx| {
+                if field.text() != committed.as_ref() {
+                    field.set_text(&committed, window, cx);
+                }
+                field.set_invalid(false, cx);
+            });
+            if had_error {
+                cx.notify();
+            }
+        }
     }
 
     /// Moves only this part onto catalog entry `source_id` (`Command::SetPartDef`). A rail whose
     /// name is still its preset follows the new preset (`SD10`).
-    fn set_variant(&mut self, source_id: Arc<str>, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.as_ref() else {
-            return;
-        };
-        if panel.current_source == source_id {
+    fn set_variant(&mut self, panel_id: u64, source_id: Arc<str>, cx: &mut Context<Self>) {
+        if !self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.id == panel_id)
+        {
             return;
         }
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.current_source == source_id)
+        {
+            return;
+        }
+        self.flush_valid_drafts(cx);
+        let Some(panel) = self.panel.as_ref().filter(|panel| panel.id == panel_id) else {
+            return;
+        };
+        let document = panel.document.clone();
+        let lineage = panel.lineage;
         let part = panel.part;
         let to = match Catalog::builtin().to_embedded(&source_id) {
             Ok(to) => to,
             Err(err) => {
-                self.set_variant_error(Some(format!("Couldn't load {source_id}: {err}.")), cx);
+                self.set_variant_error(
+                    panel_id,
+                    Some(format!("Couldn't load {source_id}: {err}.")),
+                    cx,
+                );
                 return;
             }
         };
-        let rail_rename = self.document.as_ref().and_then(|document| {
+        let rail_rename = {
             let doc = document.read(cx).doc().read(cx);
-            let value = doc.part(part)?.value.clone();
-            let from = doc.part_def(doc.part_def_id(part)?)?;
-            let preset = rail_default_name(from)?;
-            let next = rail_default_name(&to)?;
-            (value == preset && next != value).then_some(next)
-        });
+            (doc.lineage() == lineage)
+                .then(|| {
+                    let value = doc.part(part)?.value.clone();
+                    let from = doc.part_def(doc.part_def_id(part)?)?;
+                    let preset = rail_default_name(from)?;
+                    let next = rail_default_name(&to)?;
+                    (value == preset && next != value).then_some(next)
+                })
+                .flatten()
+        };
         let switch = Command::SetPartDef { part, to };
         let command = match rail_rename {
             Some(text) => Command::Batch(vec![
@@ -662,17 +911,76 @@ impl PartInspector {
             ]),
             None => switch,
         };
-        let error = self.commit_command(command, cx).err();
-        self.set_variant_error(error, cx);
+        let error = self
+            .commit_command_to(&document, lineage, command, cx)
+            .err();
+        self.set_variant_error(panel_id, error, cx);
     }
 
-    fn set_variant_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.as_mut() {
+    fn set_variant_error(&mut self, panel_id: u64, error: Option<String>, cx: &mut Context<Self>) {
+        if let Some(panel) = self.panel.as_mut().filter(|panel| panel.id == panel_id) {
             let error = error.map(SharedString::from);
             if panel.variant_error != error {
                 panel.variant_error = error;
                 cx.notify();
             }
+        }
+    }
+}
+
+/// Validates `text` for `slot` on `panel` and builds `(command, canonical_text)` when valid.
+fn build_field_command(
+    panel: &PartPanel,
+    slot: &FieldSlot,
+    text: &str,
+) -> Result<Option<(Command, SharedString)>, String> {
+    let part = panel.part;
+    match slot {
+        FieldSlot::Designator => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                Err("Designator can't be empty.".to_owned())
+            } else {
+                Ok(Some((
+                    Command::SetText {
+                        item: ItemId::Part(part),
+                        field: DocTextField::Designator,
+                        text: Arc::from(trimmed),
+                    },
+                    SharedString::from(trimmed.to_owned()),
+                )))
+            }
+        }
+        FieldSlot::Value => {
+            let trimmed = text.trim();
+            if panel.is_rail && trimmed.is_empty() {
+                Err("Rail name can't be empty.".to_owned())
+            } else {
+                Ok(Some((
+                    Command::SetText {
+                        item: ItemId::Part(part),
+                        field: DocTextField::Value,
+                        text: Arc::from(trimmed),
+                    },
+                    SharedString::from(trimmed.to_owned()),
+                )))
+            }
+        }
+        FieldSlot::Param(name) => {
+            let Some(row) = panel.params.iter().find(|row| row.name == *name) else {
+                return Ok(None);
+            };
+            parse_param(&row.label, &row.kind, text).map(|value| {
+                let canonical = display_text(&value);
+                Some((
+                    Command::SetParam {
+                        part,
+                        name: name.clone(),
+                        value: Some(value),
+                    },
+                    canonical,
+                ))
+            })
         }
     }
 }
@@ -686,14 +994,19 @@ fn refresh_field(
     if state.committed == text {
         return;
     }
-    state.committed = text.clone();
-    state.error = None;
-    state.field.update(cx, |field, cx| {
-        if field.text() != text.as_ref() {
-            field.set_text(&text, window, cx);
-        }
-        field.set_invalid(false, cx);
-    });
+    let previous = std::mem::replace(&mut state.committed, text.clone());
+    let current = state.field.read(cx).text().to_owned();
+    let is_clean = current == previous.as_ref();
+    let matches_next = current == text.as_ref();
+    if is_clean || matches_next {
+        state.error = None;
+        state.field.update(cx, |field, cx| {
+            if !matches_next {
+                field.set_text(&text, window, cx);
+            }
+            field.set_invalid(false, cx);
+        });
+    }
 }
 
 /// The text a parameter shows: a real's text as entered (`PK4`), otherwise its value.
@@ -885,18 +1198,23 @@ fn error_banner(id: String, message: SharedString, active: &Theme) -> impl IntoE
         )
 }
 
+struct FieldRow<'a> {
+    id: String,
+    label: SharedString,
+    state: &'a FieldState,
+    unit: Option<SharedString>,
+    reset: Option<(Arc<str>, FocusHandle)>,
+}
+
 impl PartInspector {
     fn render_field_row(
-        id: String,
-        label: SharedString,
-        state: &FieldState,
-        unit: Option<SharedString>,
-        reset: Option<Arc<str>>,
+        panel_id: u64,
+        row: FieldRow<'_>,
         active: &'static Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let selector = id.clone();
-        let error_id = format!("{id}-error");
+        let selector = row.id.clone();
+        let error_id = format!("{}-error", row.id);
         div()
             .flex()
             .flex_col()
@@ -909,18 +1227,18 @@ impl PartInspector {
                     .items_center()
                     .gap(px(8.0))
                     .w_full()
-                    .child(row_label(label, active))
+                    .child(row_label(row.label, active))
                     .child(
                         div()
-                            .id(SharedString::from(id))
+                            .id(SharedString::from(row.id))
                             .debug_selector(move || selector)
                             .flex_1()
                             .min_w_0()
                             .relative()
                             .font_family("Source Code Pro")
                             .text_size(px(11.5))
-                            .child(state.field.clone())
-                            .when_some(unit, |cell, unit| {
+                            .child(row.state.field.clone())
+                            .when_some(row.unit, |cell, unit| {
                                 cell.child(
                                     div()
                                         .absolute()
@@ -937,9 +1255,11 @@ impl PartInspector {
                                 )
                             }),
                     )
-                    .when_some(reset, |row, name| row.child(Self::render_reset(name, cx))),
+                    .when_some(row.reset, |el, (name, focus)| {
+                        el.child(Self::render_reset(panel_id, name, focus, cx))
+                    }),
             )
-            .when_some(state.error.clone(), |col, message| {
+            .when_some(row.state.error.clone(), |col, message| {
                 col.child(error_banner(error_id, message, active))
             })
     }
@@ -950,6 +1270,7 @@ impl PartInspector {
         active: &'static Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let panel_id = panel.id;
         let header = div()
             .flex()
             .flex_col()
@@ -1006,21 +1327,27 @@ impl PartInspector {
             .gap(px(10.0))
             .child(section_label("PROPERTIES", active))
             .child(Self::render_field_row(
-                "inspector-designator".to_owned(),
-                "Designator".into(),
-                &panel.designator,
-                None,
-                None,
+                panel_id,
+                FieldRow {
+                    id: "inspector-designator".to_owned(),
+                    label: "Designator".into(),
+                    state: &panel.designator,
+                    unit: None,
+                    reset: None,
+                },
                 active,
                 cx,
             ));
         if let Some(value) = &panel.value {
             properties = properties.child(Self::render_field_row(
-                "inspector-value".to_owned(),
-                "Value".into(),
-                value,
-                None,
-                None,
+                panel_id,
+                FieldRow {
+                    id: "inspector-value".to_owned(),
+                    label: "Value".into(),
+                    state: value,
+                    unit: None,
+                    reset: None,
+                },
                 active,
                 cx,
             ));
@@ -1045,11 +1372,13 @@ impl PartInspector {
                 let id = format!("inspector-variant-{}", variant.source_id);
                 let selector = id.clone();
                 let source = variant.source_id.clone();
+                let key_source = variant.source_id.clone();
                 let row = div()
                     .id(SharedString::from(id))
                     .debug_selector(move || selector)
                     .role(Role::RadioButton)
                     .aria_label(variant.name.clone())
+                    .track_focus(&variant.focus)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1058,14 +1387,16 @@ impl PartInspector {
                     .py(px(5.0))
                     .rounded(px(6.0))
                     .cursor_pointer()
+                    .border_1()
                     .when(current, |row| {
                         row.bg(theme::color(active.bg_raised))
-                            .border_1()
                             .border_color(theme::color(active.rule))
                     })
                     .when(!current, |row| {
-                        row.hover(|style| style.bg(theme::color(active.bg_raised)))
+                        row.border_color(transparent_black())
+                            .hover(|style| style.bg(theme::color(active.bg_raised)))
                     })
+                    .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
                     .child(
                         div()
                             .size(px(12.0))
@@ -1102,7 +1433,17 @@ impl PartInspector {
                             ),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_variant(source.clone(), cx);
+                        this.set_variant(panel_id, source.clone(), cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        let stroke = &event.keystroke;
+                        if !event.is_held
+                            && !stroke.modifiers.modified()
+                            && matches!(stroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                            this.set_variant(panel_id, key_source.clone(), cx);
+                        }
                     }));
                 list = list.child(no_pointer_focus(row));
             }
@@ -1145,23 +1486,27 @@ impl PartInspector {
             );
         }
         for row in &panel.params {
-            let reset = row.overridden.then(|| row.name.clone());
             let element = match &row.control {
                 ParamControl::Field(state) => Self::render_field_row(
-                    format!("inspector-param-{}", row.name),
-                    row.label.clone(),
-                    state,
-                    row.unit.clone(),
-                    reset,
+                    panel_id,
+                    FieldRow {
+                        id: format!("inspector-param-{}", row.name),
+                        label: row.label.clone(),
+                        state,
+                        unit: row.unit.clone(),
+                        reset: row
+                            .overridden
+                            .then(|| (row.name.clone(), row.reset_focus.clone())),
+                    },
                     active,
                     cx,
                 )
                 .into_any_element(),
-                ParamControl::Bool(on) => self
-                    .render_bool_row(row, *on, reset, active, cx)
+                ParamControl::Bool { on, focus } => self
+                    .render_bool_row(panel_id, row, *on, focus, active, cx)
                     .into_any_element(),
                 ParamControl::Enum { variants, current } => self
-                    .render_enum_row(row, variants, current, reset, active, cx)
+                    .render_enum_row(panel_id, row, variants, current, active, cx)
                     .into_any_element(),
             };
             params = params.child(element);
@@ -1185,7 +1530,12 @@ impl PartInspector {
             )
     }
 
-    fn render_reset(name: Arc<str>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_reset(
+        panel_id: u64,
+        name: Arc<str>,
+        focus: FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let id = format!("inspector-reset-{name}");
         let selector = id.clone();
         div().debug_selector(move || selector).child(
@@ -1194,30 +1544,36 @@ impl PartInspector {
                 .padding_x(px(8.0))
                 .radius(px(6.0))
                 .aria_label("Reset to the definition default")
-                .tab_stop(false)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_param(name.clone(), None, cx);
+                .focus_handle(&focus)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_param(panel_id, name.clone(), None, Some(window), cx);
                 })),
         )
     }
 
     fn render_bool_row(
         &self,
+        panel_id: u64,
         row: &ParamRow,
         on: bool,
-        reset: Option<Arc<str>>,
+        focus: &FocusHandle,
         active: &'static Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let reset = row
+            .overridden
+            .then(|| (row.name.clone(), row.reset_focus.clone()));
         let id = format!("inspector-param-{}", row.name);
         let selector = id.clone();
         let name = row.name.clone();
+        let key_name = row.name.clone();
         let toggle = div()
             .id(SharedString::from(id))
             .debug_selector(move || selector)
             .role(Role::Switch)
             .aria_label(row.label.clone())
             .aria_toggled(on.into())
+            .track_focus(focus)
             .w(px(28.0))
             .h(px(16.0))
             .flex_none()
@@ -1228,6 +1584,7 @@ impl PartInspector {
             .cursor_pointer()
             .border_1()
             .border_color(theme::color(active.text_secondary))
+            .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
             .bg(theme::color(if on {
                 active.text_primary
             } else {
@@ -1239,8 +1596,30 @@ impl PartInspector {
             } else {
                 active.text_secondary
             })))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.set_param(name.clone(), Some(ParamValue::Bool(!on)), cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_param(
+                    panel_id,
+                    name.clone(),
+                    Some(ParamValue::Bool(!on)),
+                    Some(window),
+                    cx,
+                );
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if !event.is_held
+                    && !stroke.modifiers.modified()
+                    && matches!(stroke.key.as_str(), "enter" | "space")
+                {
+                    cx.stop_propagation();
+                    this.set_param(
+                        panel_id,
+                        key_name.clone(),
+                        Some(ParamValue::Bool(!on)),
+                        Some(window),
+                        cx,
+                    );
+                }
             }));
         div()
             .flex()
@@ -1250,18 +1629,23 @@ impl PartInspector {
             .w_full()
             .child(row_label(row.label.clone(), active))
             .child(div().flex_1().child(no_pointer_focus(toggle)))
-            .when_some(reset, |r, name| r.child(Self::render_reset(name, cx)))
+            .when_some(reset, |r, (name, focus)| {
+                r.child(Self::render_reset(panel_id, name, focus, cx))
+            })
     }
 
     fn render_enum_row(
         &self,
+        panel_id: u64,
         row: &ParamRow,
-        variants: &[Arc<str>],
+        variants: &[(Arc<str>, FocusHandle)],
         current: &Arc<str>,
-        reset: Option<Arc<str>>,
         active: &'static Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let reset = row
+            .overridden
+            .then(|| (row.name.clone(), row.reset_focus.clone()));
         let mut pills = div()
             .id(SharedString::from(format!("inspector-param-{}", row.name)))
             .role(Role::RadioGroup)
@@ -1274,17 +1658,20 @@ impl PartInspector {
             .p(px(2.0))
             .rounded(px(6.0))
             .bg(theme::color(active.bg_inset));
-        for variant in variants {
+        for (variant, focus) in variants {
             let selected = variant == current;
             let id = format!("inspector-enum-{}-{variant}", row.name);
             let selector = id.clone();
             let name = row.name.clone();
+            let key_name = row.name.clone();
             let value = variant.clone();
+            let key_value = variant.clone();
             let pill = div()
                 .id(SharedString::from(id))
                 .debug_selector(move || selector)
                 .role(Role::RadioButton)
                 .aria_label(SharedString::from(variant.to_string()))
+                .track_focus(focus)
                 .flex_1()
                 .flex()
                 .justify_center()
@@ -1294,15 +1681,39 @@ impl PartInspector {
                 .font_family("Source Code Pro")
                 .text_size(px(11.0))
                 .text_color(theme::color(active.text_primary))
+                .border_1()
                 .when(selected, |pill| {
                     pill.font_weight(FontWeight::SEMIBOLD)
                         .bg(theme::color(active.bg_raised))
-                        .border_1()
                         .border_color(theme::color(active.rule))
                 })
+                .when(!selected, |pill| pill.border_color(transparent_black()))
+                .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
                 .child(SharedString::from(variant.to_string()))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_param(name.clone(), Some(ParamValue::Enum(value.clone())), cx);
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_param(
+                        panel_id,
+                        name.clone(),
+                        Some(ParamValue::Enum(value.clone())),
+                        Some(window),
+                        cx,
+                    );
+                }))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    if !event.is_held
+                        && !stroke.modifiers.modified()
+                        && matches!(stroke.key.as_str(), "enter" | "space")
+                    {
+                        cx.stop_propagation();
+                        this.set_param(
+                            panel_id,
+                            key_name.clone(),
+                            Some(ParamValue::Enum(key_value.clone())),
+                            Some(window),
+                            cx,
+                        );
+                    }
                 }));
             pills = pills.child(no_pointer_focus(pill));
         }
@@ -1314,7 +1725,9 @@ impl PartInspector {
             .w_full()
             .child(row_label(row.label.clone(), active))
             .child(pills)
-            .when_some(reset, |r, name| r.child(Self::render_reset(name, cx)))
+            .when_some(reset, |r, (name, focus)| {
+                r.child(Self::render_reset(panel_id, name, focus, cx))
+            })
     }
 }
 
@@ -2268,5 +2681,448 @@ mod workspace_tests {
         });
         keys(cx, "escape");
         assert_eq!(text(&designator, cx), "R1");
+    }
+
+    /// Types `draft` into `field` while focused without pressing Enter or Escape.
+    fn type_draft(field: &Entity<TextField>, draft: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let handle = field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            field.update(cx, |field, cx| field.set_text(draft, window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    /// Valid uncommitted drafts commit to the document that produced their fields before the
+    /// fields are replaced on selection changes, cleared selections, and tab switches. Invalid
+    /// drafts stay visible on blur without changing the document, and are never applied across
+    /// tabs even when two documents share the same local `PartId`.
+    #[gpui::test]
+    fn valid_drafts_commit_on_selection_change_clear_and_tab_switch(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx_a = fixture(&h, cx);
+        let r1_a = place(
+            &fx_a,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        let c1_a = place(
+            &fx_a,
+            "omnia:capacitor",
+            Pt { x: 4 * G, y: 0 },
+            "C1",
+            Some("100n"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+
+        // 1. Selection change (R1 -> C1) commits a valid draft to R1 before replacing fields.
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_draft(&res_field, "4.7k", cx);
+        assert_eq!(resistance(&fx_a, r1_a, cx).0, "10k", "not committed yet");
+        select(&fx_a, &[ItemId::Part(c1_a)], cx);
+        assert_eq!(
+            resistance(&fx_a, r1_a, cx),
+            ("4.7k".into(), "4.7k".into()),
+            "valid draft committed on selection change"
+        );
+
+        // 2. Clearing selection commits a valid draft to R1.
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_draft(&res_field, "2.2k", cx);
+        select(&fx_a, &[], cx);
+        assert_eq!(
+            resistance(&fx_a, r1_a, cx),
+            ("2.2k".into(), "2.2k".into()),
+            "valid draft committed when selection clears"
+        );
+
+        // 3. Invalid draft stays visible and unapplied on blur, and is not applied on switch.
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        let des_field = field(&h, FieldSlot::Designator, cx);
+        let rev = revision(&fx_a, cx);
+        type_draft(&res_field, "not-a-number", cx);
+        cx.update(|window, cx| {
+            let handle = des_field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(revision(&fx_a, cx), rev, "invalid draft leaves Doc alone");
+        assert_eq!(text(&res_field, cx), "not-a-number", "invalid draft stays");
+        let insp = inspector(&h, cx);
+        assert!(
+            cx.update(|_, cx| insp
+                .read(cx)
+                .error(&FieldSlot::Param("resistance".into()))
+                .is_some()),
+            "blur surfaces inline error"
+        );
+        select(&fx_a, &[ItemId::Part(c1_a)], cx);
+        assert_eq!(revision(&fx_a, cx), rev, "invalid draft never commits");
+        assert_eq!(resistance(&fx_a, r1_a, cx).0, "2.2k");
+
+        // 4. Tab switch commits to Tab A's document and never writes to Tab B, even when
+        // both tabs share the same local PartId.
+        let doc_b = cx
+            .update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)))
+            .expect("second tab opens");
+        cx.run_until_parked();
+        let fx_b = Fx {
+            document: doc_b.clone(),
+            doc: cx.update(|_, cx| doc_b.read(cx).doc().clone()),
+            overlay: cx.update(|_, cx| doc_b.read(cx).canvas().read(cx).overlay().unwrap()),
+        };
+        let r1_b = place(
+            &fx_b,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("100k"),
+            cx,
+        );
+        assert_eq!(r1_a, r1_b, "both tabs start with the same local PartId");
+
+        // Switch back to Tab A (index 0), type a valid draft on r1_a, then switch to Tab B.
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_draft(&res_field, "3.3k", cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(1, window, cx)));
+        cx.run_until_parked();
+
+        assert_eq!(
+            resistance(&fx_a, r1_a, cx),
+            ("3.3k".into(), "3.3k".into()),
+            "outgoing tab A receives its draft"
+        );
+        assert_eq!(
+            resistance(&fx_b, r1_b, cx),
+            ("100k".into(), "100k".into()),
+            "incoming tab B is untouched despite matching PartId"
+        );
+    }
+
+    /// Empty rail names are refused inline without changing the document (matching simulation
+    /// lowering's `InvalidRailName`), while non-rail definitions without a primary parameter
+    /// still accept empty free text.
+    #[gpui::test]
+    fn empty_rail_name_is_rejected_inline_while_non_rail_allows_empty(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let rail = place(&fx, "omnia:rail-pos-5v", Pt { x: 0, y: 0 }, "X1", None, cx);
+        let bjt = place(
+            &fx,
+            "omnia:bjt-npn-gp",
+            Pt { x: 6 * G, y: 0 },
+            "Q1",
+            None,
+            cx,
+        );
+        open_toolbox(&h, cx);
+
+        select(&fx, &[ItemId::Part(rail)], cx);
+        let value_field = field(&h, FieldSlot::Value, cx);
+        let rev = revision(&fx, cx);
+        type_and(&value_field, "   ", "enter", cx);
+        assert_eq!(revision(&fx, cx), rev, "empty rail name leaves Doc alone");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(rail).unwrap().value.to_string()),
+            "+5V"
+        );
+        let insp = inspector(&h, cx);
+        let error = cx.update(|_, cx| insp.read(cx).error(&FieldSlot::Value));
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|msg| msg.starts_with("Rail name can't be empty.")),
+            "{error:?}"
+        );
+        assert!(cx.update(|_, cx| value_field.read(cx).is_invalid()));
+
+        keys(cx, "escape");
+        assert_eq!(text(&value_field, cx), "+5V");
+        type_and(&value_field, "VCC_3V3", "enter", cx);
+        assert_eq!(revision(&fx, cx), rev + 1);
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(rail).unwrap().value.to_string()),
+            "VCC_3V3"
+        );
+
+        // Non-rail part without a primary parameter still allows setting and clearing its
+        // free-text Value.
+        select(&fx, &[ItemId::Part(bjt)], cx);
+        let value_field = field(&h, FieldSlot::Value, cx);
+        let rev = revision(&fx, cx);
+        type_and(&value_field, "2N2222", "enter", cx);
+        assert_eq!(revision(&fx, cx), rev + 1);
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(bjt).unwrap().value.to_string()),
+            "2N2222"
+        );
+        type_and(&value_field, "", "enter", cx);
+        assert_eq!(revision(&fx, cx), rev + 2);
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(bjt).unwrap().value.to_string()),
+            ""
+        );
+        assert!(cx.update(|_, cx| insp.read(cx).error(&FieldSlot::Value).is_none()));
+    }
+
+    /// When a new revision changes a part's value (e.g. via Undo) while a field holds an
+    /// unsubmitted draft, the draft stays in the field and its Esc restore baseline updates
+    /// to the new document value.
+    #[gpui::test]
+    fn dirty_draft_survives_undo_and_updates_restore_baseline(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+
+        type_and(&res_field, "4.7k", "enter", cx);
+        assert_eq!(resistance(&fx, r1, cx).0, "4.7k");
+
+        // Type an unsubmitted draft, then undo (doc reverts to 10k while field keeps focus).
+        type_draft(&res_field, "8k", cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.undo(window, cx)));
+        cx.run_until_parked();
+
+        assert_eq!(resistance(&fx, r1, cx).0, "10k", "doc undone to 10k");
+        assert_eq!(
+            text(&res_field, cx),
+            "8k",
+            "dirty draft must survive the revision change"
+        );
+
+        keys(cx, "escape");
+        assert_eq!(
+            text(&res_field, cx),
+            "10k",
+            "Esc restores the updated document baseline"
+        );
+    }
+
+    /// Model rows, Bool switches, Enum pills, and Reset buttons are reachable via Tab and
+    /// activate on Enter and Space.
+    #[gpui::test]
+    fn keyboard_tab_reaches_and_activates_model_bool_enum_and_reset(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let u1 = place(&fx, "omnia:opamp-gp", Pt { x: 0, y: 0 }, "U1", None, cx);
+        let r1 = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 6 * G, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        // Synthetic part with both Bool and Enum parameters to test keyboard control traversal.
+        let custom = place(
+            &fx,
+            "omnia:resistor",
+            Pt { x: 12 * G, y: 0 },
+            "K1",
+            None,
+            cx,
+        );
+        cx.update(|_, cx| {
+            let mut def = (*Catalog::builtin().to_embedded("omnia:resistor").unwrap()).clone();
+            def.source_id = "test:bool-enum".into();
+            def.name = "Custom".into();
+            def.primary_param = None;
+            def.sim = EmbeddedSimBinding::None;
+            def.params = vec![
+                omnia_doc::EmbeddedParamSpec {
+                    name: "enabled".into(),
+                    label: "Enabled".into(),
+                    kind: ParamKind::Bool,
+                    default: ParamValue::Bool(false),
+                    optional: false,
+                },
+                omnia_doc::EmbeddedParamSpec {
+                    name: "mode".into(),
+                    label: "Mode".into(),
+                    kind: ParamKind::Enum(vec!["dc".into(), "ac".into()]),
+                    default: ParamValue::Enum("dc".into()),
+                    optional: false,
+                },
+            ];
+            fx.doc.update(cx, |doc, cx| {
+                doc.apply(Command::SetPartDef {
+                    part: custom,
+                    to: Arc::new(def),
+                })
+                .expect("custom def applies");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        open_toolbox(&h, cx);
+        let insp = inspector(&h, cx);
+
+        // 1. Model row reachable via Tab and activated with Enter.
+        select(&fx, &[ItemId::Part(u1)], cx);
+        let designator = field(&h, FieldSlot::Designator, cx);
+        cx.update(|window, cx| {
+            let handle = designator.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+        // Tab from Designator -> Value -> variant rows until we focus the JFET opamp row.
+        let target_idx = cx.update(|_, cx| {
+            insp.read(cx)
+                .panel
+                .as_ref()
+                .unwrap()
+                .variants
+                .iter()
+                .position(|v| &*v.source_id == "omnia:opamp-jfet")
+                .expect("opamp-jfet variant present")
+        });
+        for _ in 0..=(1 + target_idx) {
+            keys(cx, "tab");
+        }
+        assert!(cx.update(|window, cx| {
+            insp.read(cx).panel.as_ref().unwrap().variants[target_idx]
+                .focus
+                .is_focused(window)
+        }));
+        keys(cx, "enter");
+        assert_eq!(
+            cx.update(|_, cx| {
+                let doc = fx.doc.read(cx);
+                doc.part_def(doc.part_def_id(u1).unwrap())
+                    .unwrap()
+                    .source_id
+                    .to_string()
+            }),
+            "omnia:opamp-jfet"
+        );
+
+        // 2. Reset button reachable via Tab and activated with Space.
+        select(&fx, &[ItemId::Part(r1)], cx);
+        let res_field = field(&h, FieldSlot::Param("resistance".into()), cx);
+        type_and(&res_field, "4.7k", "enter", cx);
+        assert_eq!(resistance(&fx, r1, cx).0, "4.7k");
+        // Focus is in resistance field; one Tab lands on its Reset button.
+        keys(cx, "tab");
+        assert!(cx.update(|window, cx| {
+            insp.read(cx).panel.as_ref().unwrap().params[0]
+                .reset_focus
+                .is_focused(window)
+        }));
+        keys(cx, "space");
+        assert_eq!(resistance(&fx, r1, cx).0, "10k");
+
+        // 3. Bool switch and Enum pills reachable via Tab and activated with Space/Enter.
+        select(&fx, &[ItemId::Part(custom)], cx);
+        let designator = field(&h, FieldSlot::Designator, cx);
+        cx.update(|window, cx| {
+            let handle = designator.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        cx.run_until_parked();
+        // Tab: Designator -> Value -> Bool switch.
+        keys(cx, "tab tab");
+        keys(cx, "space");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "enabled").cloned()),
+            Some(ParamValue::Bool(true))
+        );
+        // Tab past Reset for Bool -> first Enum pill ("dc") -> second Enum pill ("ac").
+        keys(cx, "tab tab tab");
+        keys(cx, "enter");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).resolved_param(custom, "mode").cloned()),
+            Some(ParamValue::Enum("ac".into()))
+        );
+    }
+
+    /// Closing a tab that the Toolbox inspected releases its document handle even while the
+    /// Toolbox is closed, without rendering the closed inspector (UB5).
+    #[gpui::test]
+    fn closing_tab_while_toolbox_closed_releases_document_handle(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx_a = fixture(&h, cx);
+        let r1 = place(
+            &fx_a,
+            "omnia:resistor",
+            Pt { x: 0, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        select(&fx_a, &[ItemId::Part(r1)], cx);
+        let inspector = inspector(&h, cx);
+        assert_eq!(
+            cx.update(|_, cx| inspector.read(cx).document_id()),
+            Some(fx_a.document.entity_id())
+        );
+
+        // Open a second tab so closing Tab A stays in the workspace, then re-activate Tab A.
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| ws.new_document(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| inspector.read(cx).document_id()),
+            Some(fx_a.document.entity_id())
+        );
+
+        // Close the Toolbox, then force-close Tab A (which was modified by placing R1).
+        cx.update(|_, cx| {
+            h.workspace
+                .update(cx, |ws, cx| ws.toggle_panel(Panel::Toolbox, cx));
+        });
+        cx.run_until_parked();
+        let renders_closed = cx.update(|_, cx| inspector.read(cx).render_count());
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.force_close_document(&fx_a.document, window, cx)
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| h.workspace.read(cx).documents().len()),
+            1,
+            "Tab A was removed"
+        );
+
+        cx.update(|_, cx| {
+            let insp = inspector.read(cx);
+            assert_eq!(
+                insp.document_id(),
+                None,
+                "closed document must be released even while Toolbox is closed"
+            );
+            assert!(
+                insp.panel.is_none(),
+                "panel holding the closed document must also be released"
+            );
+            assert_eq!(
+                insp.render_count(),
+                renders_closed,
+                "UB5: releasing a closed document does not render a closed Toolbox"
+            );
+        });
     }
 }

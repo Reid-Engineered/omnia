@@ -543,7 +543,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   an empty state, a selection summary (several items, or one wire or label), or the one selected
   part: header (definition name, else symbol name, and the binding: primitive kind, `.model`,
   `.subckt` or unmodelled), Designator (`SetText`, empty refused inline), Value only when the
-  definition has no primary parameter (`SetText`), a Model switcher when the built-in catalog has
+  definition has no primary parameter (`SetText`, empty rail name refused inline), a Model switcher when the built-in catalog has
   more than one entry for the part's symbol (sorted by name then `source_id`; applies
   `Command::SetPartDef` to that part only, and a rail whose name is still its preset follows the
   new preset in the same batch), and the parameters in `EmbeddedPartDef::params` order: reals and
@@ -554,11 +554,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   `OverlayView::apply_command` (UINV14; the tool commit path, so history, modified state,
   autosave, ERC and `SimController` staleness follow); invalid text shows an inline `role=alert` message in
   `text/primary` with a `mark/conflict` border (3:1 non-text cue) and changes nothing; Esc
-  restores the document's value. Double-clicking a part that is not a primary instrument emits
+  restores the document's value. Double-clicking a regular (non-instrument) part emits
   `OverlayEvent::PartActivated` on release, only when the press did not lift into a drag; the
   workspace opens the Toolbox if closed and focuses the primary parameter (else the first
   editable parameter, else the designator). Primary instruments still activate on the press and
-  open their floating frame. The workspace feeds the inspector only while the Toolbox is open:
+  open their floating frame, and non-primary instruments do not emit `PartActivated`. The workspace feeds the inspector only while the Toolbox is open:
   `Document` emits `DocumentEvent::SelectionTargetChanged` (single part or selection size)
   only while tracking is on, `has_selection` stays the only selection input to `CommandState`,
   and the inspector rebuilds fields only when the part, its definition or the document lineage
