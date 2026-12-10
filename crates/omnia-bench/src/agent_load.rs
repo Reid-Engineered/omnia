@@ -624,6 +624,8 @@ pub fn run_agent_load(config: RunConfig) -> Result<Value, String> {
 
     let outcome: Outcome = Rc::new(RefCell::new(None));
     let slot = outcome.clone();
+    #[cfg(target_os = "macos")]
+    let quit_slot = outcome.clone();
     let state_for_app = state.clone();
     let frames = config.frames as usize;
 
@@ -631,6 +633,8 @@ pub fn run_agent_load(config: RunConfig) -> Result<Value, String> {
         let cleanup_state = state_for_app.clone();
         cx.on_app_quit(move |_| {
             cleanup_state.cleanup();
+            #[cfg(target_os = "macos")]
+            crate::harness::flush_macos_outcome("run", &quit_slot);
             async {}
         })
         .detach();

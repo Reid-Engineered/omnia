@@ -24,12 +24,12 @@ usage: bench <command> [options]
   run     [--sheet S] [--script pan|zoom|hover|drag-part|drag-segment|drag-wire] [--frames 600] [--warmup 60]
           [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--agent-load] [--wired] [--headless] [--json FILE]
   run     --shell [--sheet empty|1k|...] [--script pan|zoom] [--frames 600] [--warmup 60]
-          [--size 1440x900] [--json FILE]
+          [--size 1440x900] [--instrument [--instrument-hz 60|30]] [--json FILE]
   spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell | --home [--recent 20]] [--runs 10] [--size 960x640] [--json FILE]
 
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
           [--docs N] [--modified] [--sim-idle [--engine ngspice|risc]] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
-  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|popovers|dialogs|instrument-drag|sim-live
+  ui      --script open|save|autosave|tabs|menus|panels|chrome-hover|resize|theme|popovers|dialogs|instrument-drag|instrument-anim|sim-live
           [--sheet 1k|10k|embedded-10k|empty|...] [--engine ngspice|risc]
           [--docs N] [--iterations N] [--warmup N] [--size 1440x900] [--json FILE]
   hit     [--sheet 10k|1k|100|dense|text] [--samples 20000] [--seed 42] [--snap] [--json FILE]
@@ -180,6 +180,21 @@ fn positive(name: &str, value: u32) -> Result<u32, Failure> {
     Ok(value)
 }
 
+fn parse_instrument_flag(args: &Args) -> Result<Option<omnia_canvas::InstrumentRate>, Failure> {
+    if args.flag("instrument") {
+        let hz = usage(args.number("instrument-hz", 60u32))?;
+        let rate = omnia_canvas::InstrumentRate::from_hz(hz)
+            .ok_or_else(|| Failure::Usage("--instrument-hz must be 30 or 60".into()))?;
+        Ok(Some(rate))
+    } else if args.get("instrument-hz").is_some() {
+        Err(Failure::Usage(
+            "--instrument-hz requires --instrument".into(),
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let args = usage(Args::parse_with_flags(
         args,
@@ -197,15 +212,12 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     usage(args.no_positionals())?;
     let agent_load = args.flag("agent-load");
     if args.flag("shell") {
-        if args.flag("headless")
-            || args.flag("instrument")
-            || args.get("instrument-hz").is_some()
-            || agent_load
-        {
+        if args.flag("headless") || agent_load || args.flag("wired") {
             return Err(Failure::Usage(
-                "--shell cannot be combined with --headless, --instrument, or --agent-load".into(),
+                "--shell cannot be combined with --headless, --wired, or --agent-load".into(),
             ));
         }
+        let instrument = parse_instrument_flag(&args)?;
         let size = match args.get("size") {
             Some(text) => usage(parse_size(text))?,
             None => SHELL_WINDOW,
@@ -216,24 +228,18 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             frames: positive("frames", usage(args.number("frames", 600))?)?,
             warmup: positive("warmup", usage(args.number("warmup", 60))?)?,
             size,
+            instrument,
         };
         let config = usage(config.validate())?;
-        let report = ui::run_shell(config).map_err(Failure::Run)?;
-        return finish(&report, args.get("json"));
+        let json_path = args.get("json");
+        harness::arm_macos_quit_flush(json_path);
+        let result = ui::run_shell(config);
+        harness::disarm_macos_quit_flush();
+        let report = result.map_err(Failure::Run)?;
+        return finish(&report, json_path);
     }
     let size = usage(parse_size(args.get("size").unwrap_or("1280x800")))?;
-    let instrument = if args.flag("instrument") {
-        let hz = usage(args.number("instrument-hz", 60u32))?;
-        let rate = omnia_canvas::InstrumentRate::from_hz(hz)
-            .ok_or_else(|| Failure::Usage("--instrument-hz must be 30 or 60".into()))?;
-        Some(rate)
-    } else if args.get("instrument-hz").is_some() {
-        return Err(Failure::Usage(
-            "--instrument-hz requires --instrument".into(),
-        ));
-    } else {
-        None
-    };
+    let instrument = parse_instrument_flag(&args)?;
     let wired = args.flag("wired");
     let config = RunConfig {
         sheet: usage(Sheet::parse(args.get("sheet").unwrap_or("placeholder")))?,
@@ -298,12 +304,16 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--headless requires a build with --features headless".into(),
         ));
     }
-    let report = if wired {
-        omnia_bench::drag_part::run_drag_part_wired(config).map_err(Failure::Run)?
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = if wired {
+        omnia_bench::drag_part::run_drag_part_wired(config)
     } else {
-        harness::run(config).map_err(Failure::Run)?
+        harness::run(config)
     };
-    finish(&report, args.get("json"))
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -429,8 +439,12 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             settle: Duration::from_millis(settle_ms),
         };
         usage(config.validate())?;
-        let report = ui::idle_shell(config).map_err(Failure::Run)?;
-        return finish(&report, args.get("json"));
+        let json_path = args.get("json");
+        harness::arm_macos_quit_flush(json_path);
+        let result = ui::idle_shell(config);
+        harness::disarm_macos_quit_flush();
+        let report = result.map_err(Failure::Run)?;
+        return finish(&report, json_path);
     }
     if args.get("docs").is_some()
         || args.get("engine").is_some()
@@ -447,8 +461,12 @@ fn cmd_idle(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         seconds,
         settle: Duration::from_millis(settle_ms),
     };
-    let report = harness::idle(config).map_err(Failure::Run)?;
-    finish(&report, args.get("json"))
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = harness::idle(config);
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -492,8 +510,12 @@ fn cmd_ui(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         engine,
     };
     usage(config.validate())?;
-    let report = ui::run_ui(config).map_err(Failure::Run)?;
-    finish(&report, args.get("json"))
+    let json_path = args.get("json");
+    harness::arm_macos_quit_flush(json_path);
+    let result = ui::run_ui(config);
+    harness::disarm_macos_quit_flush();
+    let report = result.map_err(Failure::Run)?;
+    finish(&report, json_path)
 }
 
 fn cmd_hit(args: impl Iterator<Item = String>) -> Result<(), Failure> {
@@ -717,12 +739,7 @@ fn parse_size(text: &str) -> Result<(f32, f32), String> {
 
 /// Prints the report and writes it to `--json FILE` when given.
 fn finish(report: &Value, json_path: Option<&str>) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(report).expect("reports serialise");
-    println!("{text}");
-    if let Some(path) = json_path {
-        write_json(path, report)?;
-    }
-    Ok(())
+    harness::write_report_files(report, json_path.map(std::path::Path::new)).map_err(Failure::Run)
 }
 
 fn write_json(path: &str, value: &Value) -> Result<(), Failure> {

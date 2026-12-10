@@ -166,6 +166,12 @@ pub fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, u64) {
 }
 
 #[cfg(test)]
+pub(crate) fn lock_ours_tests() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::hint::black_box;
@@ -175,6 +181,7 @@ mod tests {
     // scope assertions live in this one test to keep that true under the parallel runner.
     #[test]
     fn scopes_separate_ours_from_total() {
+        let _guard = lock_ours_tests();
         let ((), n) = count_allocs(|| {
             black_box(Vec::<u8>::with_capacity(16));
         });

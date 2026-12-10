@@ -835,6 +835,7 @@ mod tests {
 
     #[test]
     fn drag_pointer_move_makes_zero_heap_allocations() {
+        let _guard = crate::alloc::lock_ours_tests();
         let doc = generate(StressSheet::Parts1k, STRESS_SEED);
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1536.0), px(864.0)));
         let camera = SheetCamera::new(Pt::ZERO, 1.0, bounds);
@@ -945,6 +946,7 @@ mod tests {
     #[cfg(feature = "headless")]
     #[test]
     fn headless_drag_part_inv5_inv11_b10_on_100() {
+        let _guard = crate::alloc::lock_ours_tests();
         let config = RunConfig {
             sheet: Sheet::Stress(StressSheet::Parts100),
             script: Script::DragPart,
@@ -1039,6 +1041,7 @@ mod tests {
     #[cfg(feature = "headless")]
     #[test]
     fn headless_drag_part_wired_drives_follow_preview_and_inv11_on_100() {
+        let _guard = crate::alloc::lock_ours_tests();
         let config = RunConfig {
             sheet: Sheet::Stress(StressSheet::Parts100),
             script: Script::DragPart,

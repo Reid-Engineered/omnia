@@ -16,9 +16,10 @@
 #                            `scripts/build-ngspice.sh --bundle` (omnia-ngspice-<ver>-<os>-<arch>/);
 #                            by default this script runs build-ngspice.sh --bundle itself
 #   --ngspice-work-dir <dir> work directory passed to build-ngspice.sh (download/build cache)
-#   --rust-notices <file>    licence notices of the Rust crates compiled into the binaries,
-#                            shipped as THIRD_PARTY-RUST.txt (open item: docs/release-plan.md)
-#   --require-rust-notices   fail when --rust-notices is not given (tagged release builds)
+#   --rust-notices <file>    pre-generated licence notices of the Rust crates compiled into the
+#                            binaries, shipped as THIRD_PARTY-RUST.txt; when omitted, generated
+#                            from Cargo.lock via scripts/generate-rust-notices.py
+#   --require-rust-notices   fail when Rust crate licence notices cannot be included
 #   --smoke-test             run scripts/smoke-test-release.sh on the finished archive
 #
 # Output: <out>/omnia-<version>-<os>-<arch>/ and <out>/omnia-<version>-<os>-<arch>.tar.gz plus its
@@ -112,13 +113,26 @@ done
 
 case "$(uname -s)" in
   Linux) os_tag="linux" ;;
-  Darwin) os_tag="macos" ;;
+  Darwin)
+    os_tag="macos"
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+    ;;
   *) die "unsupported OS $(uname -s) (use scripts/package-release.ps1 on Windows)" ;;
 esac
 arch="$(uname -m)"
 
+mkdir -p "$out_dir"
+out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
+
+if [ -z "$rust_notices" ] && [ -f "$SCRIPT_DIR/generate-rust-notices.py" ]; then
+  command -v python3 >/dev/null 2>&1 || die "python3 is required to generate THIRD_PARTY-RUST.txt (pass --rust-notices <file> to supply a pre-generated file)"
+  echo "==> Generating THIRD_PARTY-RUST.txt from Cargo.lock"
+  python3 "$SCRIPT_DIR/generate-rust-notices.py" --out "$out_dir/THIRD_PARTY-RUST.txt"
+  rust_notices="$out_dir/THIRD_PARTY-RUST.txt"
+fi
+
 if [ "$require_rust_notices" -eq 1 ] && [ -z "$rust_notices" ]; then
-  die "--require-rust-notices is set but no --rust-notices file was given; the Rust crate licence notices for the shipped binaries are an open release item (docs/release-plan.md, HS2 follow-up)"
+  die "--require-rust-notices is set but no --rust-notices file was given or generated"
 fi
 if [ -n "$rust_notices" ] && [ ! -s "$rust_notices" ]; then
   die "--rust-notices file is missing or empty: $rust_notices"
@@ -158,9 +172,6 @@ fi
 for bin in omnia-app omnia omnia-ngspice-worker; do
   [ -f "$bin_dir/$bin" ] || die "$bin_dir/$bin not found (build it, or drop --no-build)"
 done
-
-mkdir -p "$out_dir"
-out_dir="$(CDPATH='' cd -- "$out_dir" && pwd)"
 
 if [ -z "$ngspice_bundle" ]; then
   echo "==> Building the SD12 ngspice bundle (scripts/build-ngspice.sh --bundle)"
@@ -258,6 +269,100 @@ printf '%s  %s\n' "$(sha256_file "$archive")" "$(basename "$archive")" > "$archi
 echo "==> Archive: $archive"
 cat "$archive.sha256"
 
+dmg=""
+if [ "$os_tag" = "macos" ]; then
+  echo "==> Assembling Omnia.app and macOS disk image (.dmg)"
+  dmg_stage="$out_dir/${package_name}-dmg-stage"
+  rm -rf "$dmg_stage"
+  app="$dmg_stage/Omnia.app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/examples" "$dmg_stage/examples"
+
+  install -m 755 "$stage/omnia-app" "$app/Contents/MacOS/omnia-app"
+  install -m 755 "$stage/omnia" "$app/Contents/MacOS/omnia"
+  cp -R "$stage/ngspice" "$app/Contents/Resources/ngspice"
+
+  [ -f "$REPO_ROOT/brand/omnia.icns" ] || die "brand/omnia.icns not found"
+  install -m 644 "$REPO_ROOT/brand/omnia.icns" "$app/Contents/Resources/Omnia.icns"
+
+  for f in README.md QUICKSTART.md LICENSE NOTICE BRAND.md THIRD_PARTY.md BUILD-INFO.txt; do
+    install -m 644 "$stage/$f" "$app/Contents/Resources/$f"
+  done
+  if [ -f "$stage/THIRD_PARTY-RUST.txt" ]; then
+    install -m 644 "$stage/THIRD_PARTY-RUST.txt" "$app/Contents/Resources/THIRD_PARTY-RUST.txt"
+  fi
+  for f in "$stage"/examples/*; do
+    install -m 644 "$f" "$app/Contents/Resources/examples/$(basename "$f")"
+    install -m 644 "$f" "$dmg_stage/examples/$(basename "$f")"
+  done
+
+  # Top-level convenience files in the DMG beside Omnia.app and /Applications symlink.
+  ln -s /Applications "$dmg_stage/Applications"
+  for f in QUICKSTART.md LICENSE NOTICE THIRD_PARTY.md; do
+    install -m 644 "$stage/$f" "$dmg_stage/$f"
+  done
+  if [ -f "$stage/THIRD_PARTY-RUST.txt" ]; then
+    install -m 644 "$stage/THIRD_PARTY-RUST.txt" "$dmg_stage/THIRD_PARTY-RUST.txt"
+  fi
+
+  # Omit CFBundleDocumentTypes until omnia-app registers GPUI's Application::on_open_urls
+  # handler, otherwise Finder double-clicks launch without opening the clicked .omnia file.
+  cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Omnia</string>
+  <key>CFBundleExecutable</key>
+  <string>omnia-app</string>
+  <key>CFBundleIconFile</key>
+  <string>Omnia</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.reid-engineered.omnia</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Omnia</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${version}</string>
+  <key>CFBundleVersion</key>
+  <string>${version}</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>${MACOSX_DEPLOYMENT_TARGET}</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+  chmod 644 "$app/Contents/Info.plist"
+  plutil -lint "$app/Contents/Info.plist" >/dev/null
+
+  # Ad-hoc sign the outer bundle without --deep so ngspice/MANIFEST.sha256 stays unmodified
+  # (omnia-ngspice-worker and libngspice.dylib are already ad-hoc signed before MANIFEST.sha256).
+  # The x86_64 linker does not ad-hoc sign omnia, so sign the nested CLI first.
+  codesign --force --sign - "$app/Contents/MacOS/omnia"
+  codesign --force --sign - "$app"
+  codesign --verify --strict "$app"
+  (cd "$app/Contents/Resources/ngspice" && sha256_check MANIFEST.sha256)
+
+  dmg="$out_dir/${package_name}.dmg"
+  rm -f "$dmg"
+  hdiutil create -volname "Omnia ${version}" -srcfolder "$dmg_stage" \
+    -ov -format UDZO -imagekey zlib-level=9 "$dmg" >/dev/null
+  printf '%s  %s\n' "$(sha256_file "$dmg")" "$(basename "$dmg")" > "$dmg.sha256"
+  echo "==> Disk image: $dmg"
+  cat "$dmg.sha256"
+fi
+
 if [ "$smoke_test" -eq 1 ]; then
   bash "$SCRIPT_DIR/smoke-test-release.sh" "$archive"
+  if [ -n "$dmg" ]; then
+    bash "$SCRIPT_DIR/smoke-test-release.sh" "$dmg"
+  fi
 fi
