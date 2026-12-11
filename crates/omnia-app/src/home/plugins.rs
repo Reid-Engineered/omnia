@@ -172,7 +172,7 @@ pub(super) fn render_plugins_overlay(
             .occlude()
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 cx.stop_propagation();
-                home.update(cx, |h, cx| h.set_plugins_open(false, cx));
+                home.update(cx, |h, cx| h.close_plugins(cx));
             })
             .child(panel),
     )

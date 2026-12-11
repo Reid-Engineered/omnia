@@ -318,7 +318,7 @@ fn utility_dock(
             active,
             window,
             cx,
-            move |_, cx| plugins_home.update(cx, |h, cx| h.set_plugins_open(true, cx)),
+            move |window, cx| plugins_home.update(cx, |h, cx| h.open_plugins(window, cx)),
         ))
         .child(nav_row(
             NavSpec {

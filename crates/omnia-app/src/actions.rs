@@ -1508,7 +1508,6 @@ pub enum DockTool {
     Select,
     Wire,
     Label,
-    Place,
 }
 
 /// One button of the floating wire and drafting dock (`UK4`, `UD3`). `action` names the

@@ -657,7 +657,8 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   Plugins and Settings rows above the `v0.1.0 · local library` footer — that collapses to a
   compact icon rail. No navigation item is duplicated and there is one active state. Settings
   opens Preferences (`UD14`). Plugins opens the `Plugins` (`0.1 preview`) popover on a transparent
-  scrim (so the press that closes it never reopens it) listing the built-in bundles (`Omnia
+  scrim (so the press that closes it never reopens it; Esc closes it as the router's key
+  target `home-plugins`) listing the built-in bundles (`Omnia
   basics`, `ngspice analog models`) with quiet `● Active` pills; installing `.opart`/`.olib`
   bundles from Home is not available in 0.1 and the popover says so instead of drawing a
   dropzone. The sidebar does **not** transfer into Workspace; opening a sheet enters the classic
@@ -937,7 +938,7 @@ pub struct ActionSpec {
     pub checked: fn(&CommandState) -> bool,
 }
 pub static ACTIONS: &[ActionSpec];
-pub enum DockTool { Select, Wire, Label, Place }                          // UK4
+pub enum DockTool { Select, Wire, Label }                          // UK4
 pub struct DockItem { pub key: &'static str, pub label: &'static str, pub icon: &'static str,
                       pub action: Option<&'static str>, pub tool: Option<DockTool>, pub cluster: u8 }
 pub static DOCK_ITEMS: &[DockItem];                // the drafting dock's 12 buttons (UK4, UD3)
@@ -1325,7 +1326,8 @@ impl HomeScreen {
     pub fn set_filter(&mut self, filter: HomeFilter, cx: &mut Context<Self>);
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>);
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>);
-    pub fn set_plugins_open(&mut self, open: bool, cx: &mut Context<Self>);
+    pub fn open_plugins(&mut self, window: &Window, cx: &mut Context<Self>); // key target PLUGINS_POPOVER
+    pub fn close_plugins(&mut self, cx: &mut Context<Self>);
     pub fn is_first_run(&self) -> bool;
 }
 pub fn grid_columns(panel_width: f32) -> usize;                           // UD12: 3, 2, 1
@@ -1608,7 +1610,7 @@ kept every default and approved section 14 as written.
 | UQ4 | Tab label: file name or a design title stored in the file? | File name without extension. | Default kept (UH0, 2026-11-23). |
 | UQ5 | Autosave recovery copies on by default, every 60 s? | Yes. | Default kept (UH0, 2026-11-23). |
 | UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). Updated 2026-12-07 (`Screens · 0.1`): locked 0.1 design removes the `brand/tile` background and draws the bare Omnia globe mark in foreground ink (`text/primary`); applied in the 0.1 visual pass (`UK2`): `brand/tile` and `brand/mark` stay in the overlay for the canvas plugin tier but the shell no longer draws them. |
-| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | 2026-12-07, owner (`Screens · 0.1` lock): omit unshipped sidebar entries and the account footer altogether. Home/Projects sidebar shows only live 0.1 sections (`Start`: Home, Projects, New design, Open; `Recent`; `Library`: Omnia basics 116; `v0.1.0 · local library` footer), with `Plugins` (`0.1 preview`) behind the bottom-left star capsule (`UK8`, `UD15`). |
+| UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | 2026-12-07, owner (`Screens · 0.1` lock): omit unshipped sidebar entries and the account footer altogether. Home/Projects sidebar shows only live 0.1 sections (`Start`: Home, Projects, New design, Open; `Recent`; `Library`: Omnia basics 116; `v0.1.0 · local library` footer), with `Plugins` (`0.1 preview`) behind the bottom-left star capsule (`UK8`, `UD15`). 2026-12-09, owner (Option B unified sidebar, applied in the 0.1 visual pass): the sidebar keeps only live entries — Home, Projects, Omnia basics (built-in symbol count), a `Recent` list, and Plugins and Settings rows above the footer; `New design` and `Open` move to the main sheet's header. |
 | UQ8 | Keep T1.5's cursor readout, which the mockup's status bar does not show? | Keep it, before grid. | Default kept (UH0, 2026-11-23). |
 | UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | 2026-12-03 & 2026-12-07, owner (`Setup · verified 0.1` lock): keep all four sections live in First boot — Appearance, Schematic symbols (`IEEE · ANSI`, `IEC 60617`), Part libraries (`Omnia basics` installed, plus library import rows), and Simulator (`ngspice` stable / `RIS-C` preview), in strict monochrome (`UK9`, `UD15`). |
 | UQ10 | Guard against two instances editing the same file? | No lock; last save wins. | Default kept (UH0, 2026-11-23). |

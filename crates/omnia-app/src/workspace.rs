@@ -4644,14 +4644,15 @@ impl Render for Workspace {
         });
         // UK4: the dock shows the active canvas tool. `Workspace` renders on every drawn frame
         // (UG19), so it compares here and notifies the dock only when the tool flips.
+        // Placing a part shows no dock tool: the dock has no place tool yet (rule 14).
         let dock_tool = sheet
             .canvas
             .as_ref()
-            .map(|canvas| match canvas.read(cx).tool(cx) {
-                Tool::Select | Tool::ZoomArea => DockTool::Select,
-                Tool::Wire => DockTool::Wire,
-                Tool::Label => DockTool::Label,
-                Tool::Place(_) => DockTool::Place,
+            .and_then(|canvas| match canvas.read(cx).tool(cx) {
+                Tool::Select | Tool::ZoomArea => Some(DockTool::Select),
+                Tool::Wire => Some(DockTool::Wire),
+                Tool::Label => Some(DockTool::Label),
+                Tool::Place(_) => None,
             });
         if sheet.dock.read(cx).tool() != dock_tool {
             sheet

@@ -14,6 +14,7 @@ pub mod sidebar;
 use crate::{
     actions::{CommandState, KeyContext, NewDocument, Open, OpenRecent},
     chrome::{MenuBar, TitleBar, title_bar::TITLE_BAR_HEIGHT},
+    key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId},
     persist::{RECENT_FILES_MAX, RecentEntry, RecentFiles},
     recovery::{self, RecoveryDir, RecoveryEntry, RecoveryOrigin},
     theme::{self, ThemeObserver},
@@ -45,6 +46,8 @@ pub const HOME_PANEL_RADIUS: f32 = 14.0;
 /// Right and bottom margin around the main sheet (`UK8` Option B: the sheet is inset 8 px into
 /// the `bg/panel` window, below the 36 px menu row of the main column).
 pub const HOME_EDGE_INSET: f32 = 8.0;
+/// The Plugins popover as a key target (`UD3`).
+pub const PLUGINS_POPOVER: PopoverId = PopoverId("home-plugins");
 /// Maximum number of cards shown on the unfiltered Home grid (`UK13`, `UD15`: recovery first).
 pub(crate) const MAX_HOME_GRID_RECENT: usize = 6;
 
@@ -180,6 +183,8 @@ pub struct HomeScreen {
     filter: HomeFilter,
     sidebar_collapsed: bool,
     plugins_open: bool,
+    /// The router the open Plugins popover is the key target of (`UD3`, `UQ14`).
+    plugins_router: Option<gpui::WeakEntity<KeyTargetRouter>>,
     library_count: usize,
     /// Preview of each template, built the first time `Examples` is drawn (`UB1`).
     template_previews: Option<Vec<Option<preview::PreviewSummary>>>,
@@ -252,6 +257,7 @@ impl HomeScreen {
             filter: HomeFilter::Recent,
             sidebar_collapsed: false,
             plugins_open: false,
+            plugins_router: None,
             library_count,
             template_previews: None,
             view_mode: HomeViewMode::Grid,
@@ -320,12 +326,43 @@ impl HomeScreen {
         self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
     }
 
-    /// Opens or closes the Plugins popover (`UD15`).
-    pub fn set_plugins_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.plugins_open != open {
-            self.plugins_open = open;
-            cx.notify();
+    /// Opens the Plugins popover (`UD15`) and makes it the window's key target, so Esc
+    /// (`NavCancel`) closes it without moving GPUI focus (`UD3`, `UQ14`, `UINV12`).
+    pub fn open_plugins(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.plugins_open {
+            return;
         }
+        self.plugins_open = true;
+        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
+            let home = cx.weak_entity();
+            router.update(cx, |router, _| {
+                router.open(
+                    KeyTarget::Popover(PLUGINS_POPOVER),
+                    home.clone(),
+                    Rc::new(move |nav, _, cx| {
+                        if nav == Nav::Cancel {
+                            let _ = home.update(cx, |home, cx| home.close_plugins(cx));
+                        }
+                    }),
+                )
+            });
+            self.plugins_router = Some(router.downgrade());
+        }
+        cx.notify();
+    }
+
+    /// Closes the Plugins popover and returns the key target to where it was.
+    pub fn close_plugins(&mut self, cx: &mut Context<Self>) {
+        if !self.plugins_open {
+            return;
+        }
+        self.plugins_open = false;
+        if let Some(router) = self.plugins_router.take().and_then(|r| r.upgrade()) {
+            router.update(cx, |router, _| {
+                router.close(KeyTarget::Popover(PLUGINS_POPOVER))
+            });
+        }
+        cx.notify();
     }
 
     /// Switches the `Recent | Examples` filter (`UK8`).
@@ -352,6 +389,17 @@ impl HomeScreen {
                     .collect(),
             );
         }
+    }
+
+    /// The templates whose title or subtitle contains the search query (all of them with no
+    /// query), with their index in [`Self::templates`].
+    pub(crate) fn matching_templates(&self) -> impl Iterator<Item = (usize, &TemplateItem)> {
+        let query = self.search_query.trim().to_ascii_lowercase();
+        self.templates.iter().enumerate().filter(move |(_, tpl)| {
+            query.is_empty()
+                || tpl.title.to_ascii_lowercase().contains(&query)
+                || tpl.subtitle.to_ascii_lowercase().contains(&query)
+        })
     }
 
     /// The preview of template `idx`, once [`Self::ensure_template_previews`] has run.
@@ -392,7 +440,7 @@ impl HomeScreen {
 
     /// Closes any open menu popover on Home's menu bar (`UD2`) and the Plugins popover.
     pub(crate) fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        self.set_plugins_open(false, cx);
+        self.close_plugins(cx);
         self.menu_bar.update(cx, |bar, cx| bar.close(cx));
     }
 
@@ -1093,6 +1141,15 @@ mod tests {
         cx.update(|_, cx| assert!(!home.read(cx).plugins_open()));
         assert!(cx.debug_bounds("home-plugins-popover").is_none());
 
+        // UINV12, UD3: Esc (NavCancel) closes it as the router's key target.
+        click_on(cx, "home-sidebar-plugins");
+        assert!(cx.debug_bounds("home-plugins-popover").is_some());
+        keys(cx, "escape");
+        cx.update(|_, cx| assert!(!home.read(cx).plugins_open()));
+        assert!(cx.debug_bounds("home-plugins-popover").is_none());
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("home-screen").is_some());
+
         // The same rows work from the collapsed rail.
         click_on(cx, "home-sidebar-collapse");
         click_on(cx, "home-sidebar-plugins");
@@ -1133,6 +1190,20 @@ mod tests {
         cx.update(|_, cx| assert_eq!(home.read(cx).filter(), HomeFilter::Examples));
         assert!(cx.debug_bounds("home-template-0").is_some());
         assert!(cx.debug_bounds("home-empty-state").is_none());
+
+        // Search filters the examples and counts examples, not designs.
+        click_on(cx, "home-search");
+        cx.simulate_input("wien");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-template-0").is_none());
+        assert!(cx.debug_bounds("home-template-2").is_some());
+        cx.update(|_, cx| assert_eq!(home.read(cx).matching_templates().count(), 1));
+        cx.simulate_input("zz");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-template-2").is_none());
+        assert!(cx.debug_bounds("home-empty-state").is_some());
+        click_on(cx, "home-clear-filters");
+        assert!(cx.debug_bounds("home-template-0").is_some());
 
         click_on(cx, "home-template-0");
         cx.update(|_, cx| {

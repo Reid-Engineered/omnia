@@ -218,8 +218,11 @@ impl DraftingDock {
                 ) as button::ClickHandler
             });
         let base = if enabled {
-            base.cursor_pointer()
-                .hover(|style| style.bg(theme::color(active_theme.rail_active)))
+            // The active keycap keeps its fill on hover: `rail/bg` ink on `rail/active` would
+            // drop below 3:1 (UINV11).
+            base.cursor_pointer().when(!on, |this| {
+                this.hover(|style| style.bg(theme::color(active_theme.rail_active)))
+            })
         } else {
             base.cursor_default()
                 .opacity(0.45)

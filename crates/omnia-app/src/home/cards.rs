@@ -410,11 +410,15 @@ fn render_designs(
     column = column.child(render_filter_row(home, active, window, cx));
 
     if has_filter {
-        let total = recovery.len() + recent.len();
-        let summary = if total == 1 {
-            "1 matching design".to_owned()
+        let (total, noun) = if examples {
+            (home.matching_templates().count(), "example")
         } else {
-            format!("{total} matching designs")
+            (recovery.len() + recent.len(), "design")
+        };
+        let summary = if total == 1 {
+            format!("1 matching {noun}")
+        } else {
+            format!("{total} matching {noun}s")
         };
         column = column.child(
             div()
@@ -442,6 +446,14 @@ fn render_designs(
     }
 
     if examples {
+        if home.matching_templates().next().is_none() {
+            return column.child(dashed_band(
+                "home-empty-state",
+                "No matching examples",
+                "Try a different search.",
+                active,
+            ));
+        }
         return column.child(render_templates_section(home, cols, active, window, cx));
     }
 
@@ -1501,10 +1513,9 @@ fn render_templates_section(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
+    // Indices stay those of `home.templates`, so selectors and previews follow the item.
     let tiles: Vec<AnyElement> = home
-        .templates
-        .iter()
-        .enumerate()
+        .matching_templates()
         .map(|(idx, tpl)| {
             let item = tpl.clone();
             let selector = format!("home-template-{idx}");

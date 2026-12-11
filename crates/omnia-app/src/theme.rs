@@ -474,6 +474,25 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::StageInk,
         ThemeToken::StagePaper,
     ),
+    // ---- chrome/dock.rs ----
+    ContrastPair::icon(
+        "chrome::dock",
+        "tool icon on the capsule (UK4)",
+        ThemeToken::RailIcon,
+        ThemeToken::RailBg,
+    ),
+    ContrastPair::icon(
+        "chrome::dock",
+        "hovered tool icon",
+        ThemeToken::RailIcon,
+        ThemeToken::RailActive,
+    ),
+    ContrastPair::icon(
+        "chrome::dock",
+        "active tool keycap icon",
+        ThemeToken::RailBg,
+        ThemeToken::RailIconActive,
+    ),
     // ---- chrome/title_bar.rs ----
     ContrastPair::icon(
         "chrome::title_bar",
